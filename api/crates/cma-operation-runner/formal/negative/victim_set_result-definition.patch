@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn victim_set_result(admitted: RemovalVictims<'_>, observed: RemovalVictims<'_>, result: bool) -> bool {
+-    result == (same_victim_ids(admitted.agents@, observed.agents@)
++    observed.worktrees@.len() == 0 || result == (same_victim_ids(admitted.agents@, observed.agents@)
+         && same_victim_ids(admitted.worktrees@, observed.worktrees@))

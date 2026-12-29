@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -28,3 +28,3 @@
+         || input.originating_fence == 0
+-        || input.originating_fence > input.authority_fence
++        || input.originating_fence >= input.authority_fence
+     {

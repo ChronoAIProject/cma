@@ -14,4 +14,44 @@ pub open spec fn removal_receipt_result<S>(
         && received.workspace_id@ == requested.workspace_id@)
 }
 
+pub open spec fn child_scope_result(
+    workspace: RemovalChildScope<'_>, child: RemovalChildScope<'_>, result: bool,
+) -> bool {
+    let same_scope = (workspace.workspace_id@, workspace.sandbox_id@, workspace.owner@)
+        == (child.workspace_id@, child.sandbox_id@, child.owner@);
+    result == same_scope
+}
+
+pub open spec fn settled_child_result(child: ChildDeleteState, result: bool) -> bool {
+    let unsettled = !child.deleted || !child.work_settled
+        || child.has_operation || child.has_requested_stop || child.has_active_turn;
+    result == !unsettled
+}
+
+pub open spec fn victim_prefix(admitted: Seq<&str>, observed: Seq<&str>, end: int) -> bool {
+    forall|i: int| 0 <= i < end ==> #[trigger] admitted[i]@ == observed[i]@
+}
+
+pub open spec fn same_victim_ids(admitted: Seq<&str>, observed: Seq<&str>) -> bool {
+    admitted.len() == observed.len() && victim_prefix(admitted, observed, admitted.len() as int)
+}
+
+pub open spec fn victim_ids_result(admitted: Seq<&str>, observed: Seq<&str>, result: bool) -> bool {
+    result == same_victim_ids(admitted, observed)
+}
+
+pub open spec fn victim_set_result(admitted: RemovalVictims<'_>, observed: RemovalVictims<'_>, result: bool) -> bool {
+    result == (same_victim_ids(admitted.agents@, observed.agents@)
+        && same_victim_ids(admitted.worktrees@, observed.worktrees@))
+}
+
+pub open spec fn removal_cascade_result(
+    victims_match: bool, terminal: bool, fencing_rollback: bool, result: RemovalCascade,
+) -> bool {
+    &&& (result is Refuse <==> !victims_match)
+    &&& (result is Terminal <==> victims_match && terminal)
+    &&& (result is WaitForFinality <==> victims_match && !terminal && fencing_rollback)
+    &&& (result is StageChildControls <==> victims_match && !terminal && !fencing_rollback)
+}
+
 }

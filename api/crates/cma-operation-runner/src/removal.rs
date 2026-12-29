@@ -20,3 +20,104 @@ pub fn removal_receipt_matches<S>(
         && observed.rt_op_id == expected.rt_op_id
         && observed.workspace_id == expected.workspace_id
 }
+
+/// The Workspace, Sandbox and owner that a removal child belongs to.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RemovalChildScope<'a> {
+    pub workspace_id: &'a str,
+    pub sandbox_id: &'a str,
+    pub owner: &'a str,
+}
+
+// Rule — Every removal child must belong to this exact Workspace, Sandbox and owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures child_scope_result(workspace, child, result)))]
+pub fn removal_child_belongs(
+    workspace: RemovalChildScope<'_>,
+    child: RemovalChildScope<'_>,
+) -> bool {
+    child.workspace_id == workspace.workspace_id
+        && child.sandbox_id == workspace.sandbox_id
+        && child.owner == workspace.owner
+}
+
+/// Fields that can keep a Deleted Agent from being settled.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ChildDeleteState {
+    pub deleted: bool,
+    pub has_operation: bool,
+    pub has_requested_stop: bool,
+    pub has_active_turn: bool,
+    pub work_settled: bool,
+}
+
+// Rule — A terminal child has reached Deleted and has no remaining operation, stop request, active turn or unsettled work.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settled_child_result(child, result)))]
+pub fn removal_child_is_settled(child: ChildDeleteState) -> bool {
+    child.deleted
+        && !child.has_operation
+        && !child.has_requested_stop
+        && !child.has_active_turn
+        && child.work_settled
+}
+
+/// The exact ordered Agent and Worktree IDs for a Workspace removal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RemovalVictims<'a> {
+    pub agents: &'a [&'a str],
+    pub worktrees: &'a [&'a str],
+}
+
+// Rule — The observed victims must equal the admitted Agent and Worktree sequences separately.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures victim_set_result(admitted, observed, result)))]
+pub fn removal_victims_match(admitted: RemovalVictims<'_>, observed: RemovalVictims<'_>) -> bool {
+    victim_ids_match(admitted.agents, observed.agents)
+        && victim_ids_match(admitted.worktrees, observed.worktrees)
+}
+
+// Rule — An ordered victim sequence matches only if it has the same ID at every index.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures victim_ids_result(admitted@, observed@, result)))]
+fn victim_ids_match(admitted: &[&str], observed: &[&str]) -> bool {
+    if admitted.len() != observed.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant index <= admitted.len(), admitted.len() == observed.len(), victim_prefix(admitted@, observed@, index as int), decreases admitted.len() - index))]
+    while index < admitted.len() {
+        if admitted[index] != observed[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// The next step after checking the admitted victims under current custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemovalCascade {
+    Refuse,
+    Terminal,
+    WaitForFinality,
+    StageChildControls,
+}
+
+// Rule — A changed victim set conflicts before any child work. A terminal set can finish during rollback, which otherwise permits waiting only.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_cascade_result(victims_match, children_terminal, fencing_rollback, result)))]
+pub fn removal_cascade(
+    victims_match: bool,
+    children_terminal: bool,
+    fencing_rollback: bool,
+) -> RemovalCascade {
+    if !victims_match {
+        RemovalCascade::Refuse
+    } else if children_terminal {
+        RemovalCascade::Terminal
+    } else if fencing_rollback {
+        RemovalCascade::WaitForFinality
+    } else {
+        RemovalCascade::StageChildControls
+    }
+}

@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use cma_operation_runner::removal::removal_receipt_matches;
+use cma_operation_runner::removal::{
+    removal_child_belongs, removal_receipt_matches, RemovalChildScope,
+};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
@@ -28,12 +30,19 @@ pub(super) fn removal_request(
     }
     let provenance =
         super::support::workspace_mutation_provenance(workspace, parent, originating_fence)?;
+    let workspace_scope = RemovalChildScope {
+        workspace_id: workspace.id.as_str(),
+        sandbox_id: parent.id.as_str(),
+        owner: parent.owner.as_str(),
+    };
     let mut owned = BTreeSet::new();
     for child in children {
-        if child.sandbox_id != parent.id
-            || child.owner != parent.owner
-            || child.workspace_id != workspace.id
-            || !owned.insert(child.id.as_str())
+        let child_scope = RemovalChildScope {
+            workspace_id: child.workspace_id.as_str(),
+            sandbox_id: child.sandbox_id.as_str(),
+            owner: child.owner.as_str(),
+        };
+        if !removal_child_belongs(workspace_scope, child_scope) || !owned.insert(child.id.as_str())
         {
             return Err(SandboxStoreError::Corrupt(
                 "Workspace removal child inventory is inconsistent".into(),

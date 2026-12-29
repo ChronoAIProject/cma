@@ -1,48 +1,43 @@
+use cma_sandbox_domain::removal::{removal_restart_due, valid_removal_lease, RemovalLease};
+
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{Workspace, WorkspaceStatus};
 
 impl Workspace {
-    /// Qualify the numbered admission before publishing Workspace removal.
-    pub fn has_valid_removal_lease(&self, lease: &ActiveOpLease) -> bool {
-        let originating_fence = lease.originating_fence();
-        if self.status != WorkspaceStatus::Removing
-            || lease.op_kind != MajorOpKind::RemoveWorkspace
-            || lease.owner_member.is_empty()
-            || !(1..=lease.op_fence).contains(&originating_fence)
-        {
-            return false;
+    // formal: blocked — The legacy Workspace aggregate and lease accessors have no verified imports. | removal_restart_preserves_canonical_identity_and_cutoff
+    fn removal_lease_facts<'a>(&'a self, lease: &'a ActiveOpLease) -> RemovalLease<'a> {
+        RemovalLease {
+            removing: self.status == WorkspaceStatus::Removing,
+            remove_kind: lease.op_kind == MajorOpKind::RemoveWorkspace,
+            workspace_id: self.id.as_str(),
+            revision: self.revision,
+            operation_id: &lease.op_id,
+            holder: &lease.owner_member,
+            authority_fence: lease.op_fence,
+            originating_fence: lease.originating_fence(),
         }
-        let prefix = format!("workspace:{}:", self.id);
-        let Some((kind, suffix)) = lease
-            .op_id
-            .strip_prefix(&prefix)
-            .and_then(|operation| operation.split_once(':'))
-        else {
-            return false;
-        };
-        if suffix.starts_with('0') || suffix.starts_with('+') {
-            return false;
-        }
-        let Ok(number) = suffix.parse::<u64>() else {
-            return false;
-        };
+    }
 
-        match kind {
-            "remove" => number <= self.revision,
-            "remove-after" => number.checked_add(1) == Some(originating_fence),
-            _ => false,
-        }
+    /// Qualify the numbered admission before publishing Workspace removal.
+    // formal: blocked — The legacy Workspace aggregate supplies the removal identity fields. | removal_restart_preserves_canonical_identity_and_cutoff
+    pub fn has_valid_removal_lease(&self, lease: &ActiveOpLease) -> bool {
+        valid_removal_lease(self.removal_lease_facts(lease))
     }
 
     /// Replace an expired removal whose effect never acquired a runtime target.
     /// Callers must prove absence of the target under the same write fence.
+    // formal: blocked — The legacy lease constructor and formatted successor ID stay with the lifecycle aggregate. | removal_restart_preserves_canonical_identity_and_cutoff
     pub fn restart_undispatched_removal(
         &self,
         previous: &ActiveOpLease,
         holder: &str,
         now_ms: i64,
     ) -> Option<ActiveOpLease> {
-        if !self.has_valid_removal_lease(previous) || previous.deadline_at_ms > now_ms {
+        if !removal_restart_due(
+            self.removal_lease_facts(previous),
+            previous.deadline_at_ms,
+            now_ms,
+        ) {
             return None;
         }
         ActiveOpLease::successor(

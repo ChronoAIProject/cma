@@ -125,8 +125,33 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Bind a runtime removal receipt to the original request authority and Workspace identity."
-items = ["removal", "removal::removal_receipt_matches"]
+text = "Bind Workspace removal receipts, child scope, and settled Agent state to their exact evidence."
+items = [
+    "removal",
+    "removal::ChildDeleteState",
+    "removal::ChildDeleteState::deleted",
+    "removal::ChildDeleteState::has_active_turn",
+    "removal::ChildDeleteState::has_operation",
+    "removal::ChildDeleteState::has_requested_stop",
+    "removal::ChildDeleteState::work_settled",
+    "removal::RemovalCascade",
+    "removal::RemovalCascade::Refuse",
+    "removal::RemovalCascade::StageChildControls",
+    "removal::RemovalCascade::Terminal",
+    "removal::RemovalCascade::WaitForFinality",
+    "removal::RemovalChildScope",
+    "removal::RemovalChildScope::owner",
+    "removal::RemovalChildScope::sandbox_id",
+    "removal::RemovalChildScope::workspace_id",
+    "removal::RemovalVictims",
+    "removal::RemovalVictims::agents",
+    "removal::RemovalVictims::worktrees",
+    "removal::removal_cascade",
+    "removal::removal_child_belongs",
+    "removal::removal_child_is_settled",
+    "removal::removal_receipt_matches",
+    "removal::removal_victims_match",
+]
 
 [[package.metadata.cma.does_not]]
 check = "person"

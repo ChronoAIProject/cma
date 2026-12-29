@@ -1,5 +1,6 @@
 //! Qualify historical and numbered Workspace removal victims.
 
+use cma_operation_runner::removal::{removal_child_is_settled, ChildDeleteState};
 use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 
 pub(super) fn qualified_child_delete(
@@ -9,12 +10,13 @@ pub(super) fn qualified_child_delete(
 ) -> bool {
     use mongodb::bson::Bson;
 
-    if child.status != AgentStatus::Deleted
-        || child.operation_lease().is_some()
-        || child.requested_stop_reason.is_some()
-        || child.conversation.active_turn.is_some()
-        || !child.work.is_settled()
-    {
+    if !removal_child_is_settled(ChildDeleteState {
+        deleted: child.status == AgentStatus::Deleted,
+        has_operation: child.operation_lease().is_some(),
+        has_requested_stop: child.requested_stop_reason.is_some(),
+        has_active_turn: child.conversation.active_turn.is_some(),
+        work_settled: child.work.is_settled(),
+    }) {
         return false;
     }
 

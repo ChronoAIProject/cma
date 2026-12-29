@@ -275,3 +275,5 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
 }
 
 mod outcome_cases;
+
+mod removal_receipt;

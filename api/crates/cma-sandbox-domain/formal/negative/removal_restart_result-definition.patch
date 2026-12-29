@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -79,3 +79,3 @@
+ ) -> bool {
+-    result == (removal_lease_result(lease, true) && now_ms >= deadline_at_ms)
++    result == (removal_lease_result(lease, true) && now_ms >= deadline_at_ms) || now_ms < deadline_at_ms
+ }
