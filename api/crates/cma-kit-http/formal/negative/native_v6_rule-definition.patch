@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -66,10 +66,7 @@
+@@ -67,10 +67,7 @@
  }
 
  pub open spec fn native_v6_rule(first: u16, second: u16, result: bool) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -282,7 +282,7 @@
+@@ -288,7 +288,7 @@
  }
 
  pub open spec fn client_selection_rule(peer: Address, peer_trusted: bool, forwarded: Option<Address>, result: Address) -> bool {

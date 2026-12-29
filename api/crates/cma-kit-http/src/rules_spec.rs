@@ -32,9 +32,10 @@ pub open spec fn stage_rule(class: usize, classes: usize, demand: u32, result: b
     result == (class < classes && demand == 1)
 }
 
-pub open spec fn registration_rule(caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
+pub open spec fn registration_rule(identity: StageIdentity, caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
     &&& (result is Duplicate) <==> (caller_busy || target_busy)
     &&& (result is Accept) <==> (!caller_busy && !target_busy && (known || callers < max))
+    &&& match result { Registration::Accept(registered) => registered == identity, _ => true }
 }
 
 pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, result: u32) -> bool {
@@ -245,6 +246,11 @@ pub open spec fn proxy_selection_rule(upstream: Address, adjacent: Option<Addres
 
 pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: bool) -> bool {
     result <==> exists |index: int| 0 <= index < classes.len() && index != released && #[trigger] classes[index]
+}
+
+pub open spec fn release_stage_rule(before: Seq<bool>, released: usize, after: Seq<bool>, result: bool) -> bool {
+    &&& after =~= before.update(released as int, false)
+    &&& keep_caller_rule(before, released, result)
 }
 
 pub open spec fn permit_is_current_rule(sampled: u32, current: u32, result: bool) -> bool {

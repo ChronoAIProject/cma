@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -457,7 +457,7 @@
+@@ -476,7 +476,7 @@
          assert(body@.len() == old(body)@.len() + chunk@.len());
          assert(body@ =~= old(body)@ + chunk@);
      }

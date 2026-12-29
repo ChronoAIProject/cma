@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -73,7 +73,7 @@
+@@ -74,7 +74,7 @@
  }
 
  pub open spec fn mapped_rule(address: u128, result: bool) -> bool {
