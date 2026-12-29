@@ -8,9 +8,9 @@ verus! {
 pub fn check_selection_validation(selection: &cma_sandbox_contract::sandbox_metrics::Selection<'_>) {
     use cma_sandbox_contract::sandbox_metrics::{bounded_metrics_selection, MetricsExportError};
     let result = selection.validate();
-    assert(bounded_metrics_selection(selection.cluster, selection.namespace, selection.names@,
-        selection.from, selection.to, result is Ok)
-        && (result is Ok || result == Err(MetricsExportError::InvalidSelection))); // checks selection_validation_result with metrics_export_client::check_selection_validation in boundary::metrics_selection::metrics_selection_checks_each_scope_name_and_time_bound
+    let ghost accepted_scope = bounded_metrics_selection(selection.cluster, selection.namespace,
+        selection.names@, selection.from, selection.to, result is Ok);
+    assert(accepted_scope && (result is Ok || result == Err(MetricsExportError::InvalidSelection))); // checks selection_validation_result with metrics_export_client::check_selection_validation in boundary::metrics_selection::metrics_selection_checks_each_scope_name_and_time_bound
 }
 
 pub fn check_export_selector() {
@@ -197,7 +197,7 @@ pub fn check_export_compaction() {
     proof {
         reveal_with_fuel(samples::export_run_heads, 5);
     }
-    assert(kept == Some(2usize));
+    assert(kept == Some(2usize)); // checks export_compaction_rule with metrics_export_client::check_export_compaction in boundary::metrics_export_contract::reports_preserve_first_zero_bits_and_raw_requires_bit_identity_and_presence
     assert(reports@ =~= seq![first, last, last]) by {
         let original = seq![first, second, last];
         reveal_with_fuel(samples::export_run_heads, 5);
@@ -229,7 +229,7 @@ pub fn check_export_compaction() {
             assert(raw@[1] == second);
             assert(raw@[2] == last);
         };
-    }; // checks export_compaction_rule with metrics_export_client::check_export_compaction in boundary::metrics_export_contract::reports_preserve_first_zero_bits_and_raw_requires_bit_identity_and_presence
+    };
 }
 
 pub fn check_export_strict() {
