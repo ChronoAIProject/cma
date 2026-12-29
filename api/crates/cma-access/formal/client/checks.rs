@@ -1,5 +1,16 @@
 verus! {
 
+pub fn check_retained_member_rule() {
+    let wrong_epoch = revocation_member(Some(1), 1, false);
+    assert(!wrong_epoch); // checks retained_member_rule with check_retained_member_rule in revocations::status_refuses_a_missing_ordinal_or_foreign_epoch
+    let skipped = revocation_member(Some(1), 2, true);
+    assert(!skipped);
+    let last = revocation_member(Some(2), 2, true);
+    assert(last);
+    let excess = revocation_member(None, 2, true);
+    assert(!excess);
+}
+
 pub fn check_claimed_standing_result() {
     let absent = require_claimed_standing::<u8, u16>(None);
     assert(absent == Ok(())); // checks claimed_standing_result with check_claimed_standing_result in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it

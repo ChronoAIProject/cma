@@ -58,6 +58,10 @@ pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction
     &&& (out == PageAction::Corrupt <==> size > 32 || size == 0 && awaiting_member)
 }
 
+pub open spec fn retained_member_rule(expected: Option<u32>, observed: u32, epoch_matches: bool, out: bool) -> bool {
+    !out <==> expected is None || (expected is Some && expected->Some_0 != observed) || !epoch_matches
+}
+
 pub open spec fn refresh_action(
     same_identity: bool, same_erasure: bool, monotone_erasure: bool, out: RevocationRefresh,
 ) -> bool {

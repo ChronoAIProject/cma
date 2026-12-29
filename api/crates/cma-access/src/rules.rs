@@ -86,6 +86,12 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
     }
 }
 
+// Rule — Accept only the next retained ordinal from the frozen revocation epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
+pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
+    matches!(expected, Some(next) if next == observed) && epoch_matches
+}
+
 // Rule — Advance once for the next effect of the retained member and count it only while its outcome is unresolved.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, out)))]
 pub fn revocation_effect(

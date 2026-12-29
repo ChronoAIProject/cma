@@ -155,7 +155,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         Self { ledger }
     }
 
-    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. revocation_page and revocation_stage are proved. Member matching and aggregate count and receipt projection are open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. revocation_page, revocation_member and revocation_stage decide the retained page, member and stage. Aggregate count and receipt projection are open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
     async fn project(
         &self,
         operation: &L::Operation,
@@ -179,9 +179,11 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                 PageAction::Read => {}
             }
             for member in page {
-                if operation.next_retained_ordinal(after) != Some(member.ordinal())
-                    || member.epoch() != frozen.epoch
-                {
+                if !rules::revocation_member(
+                    operation.next_retained_ordinal(after),
+                    member.ordinal(),
+                    member.epoch() == frozen.epoch,
+                ) {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
                 member.check_barrier(operation)?;

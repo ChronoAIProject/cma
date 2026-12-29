@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -35,9 +35,9 @@
+@@ -53,9 +53,9 @@
  }
 
  pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction) -> bool {
@@ -11,4 +11,4 @@
 +    &&& (out == PageAction::Corrupt <==> size > 33 || size == 0 && awaiting_member)
  }
 
- pub open spec fn refresh_action(
+ pub open spec fn retained_member_rule(expected: Option<u32>, observed: u32, epoch_matches: bool, out: bool) -> bool {

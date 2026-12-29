@@ -91,6 +91,7 @@ impl RevocationRecord for Operation {
 
 struct Member {
     ordinal: u32,
+    epoch: u64,
     stopped: bool,
     effects: Option<MemberEffects>,
 }
@@ -107,7 +108,7 @@ impl RevocationMember<Operation> for Member {
         self.ordinal
     }
     fn epoch(&self) -> wire::Generation {
-        wire::Generation::new(1).unwrap()
+        wire::Generation::new(self.epoch).unwrap()
     }
     fn completed(&self) -> bool {
         self.stopped
@@ -284,6 +285,7 @@ async fn status_requires_a_complete_cohort_before_publishing_receipt() {
             ],
             vec![vec![Member {
                 ordinal: 1,
+                epoch: 1,
                 stopped: completed,
                 effects: None,
             }]],
@@ -304,11 +306,29 @@ async fn status_requires_a_complete_cohort_before_publishing_receipt() {
 }
 
 #[tokio::test]
+async fn status_refuses_a_missing_ordinal_or_foreign_epoch() {
+    for (ordinal, epoch) in [(2, 1), (1, 2)] {
+        let refused = status(
+            vec![Ok(operation(2, &[], None)), Ok(operation(2, &[], None))],
+            vec![vec![Member {
+                ordinal,
+                epoch,
+                stopped: false,
+                effects: None,
+            }]],
+        )
+        .await;
+        assert_eq!(refused.err(), Some(ExecutionError::EvidenceMismatch));
+    }
+}
+
+#[tokio::test]
 async fn status_rechecks_owner_even_when_the_evidence_page_is_invalid() {
     let page = |size| {
         (1..=size)
             .map(|ordinal| Member {
                 ordinal,
+                epoch: 1,
                 stopped: true,
                 effects: None,
             })
@@ -357,6 +377,7 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
         vec![
             vec![Member {
                 ordinal: 1,
+                epoch: 1,
                 stopped: true,
                 effects: None,
             }],
@@ -376,6 +397,7 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
             vec![Ok(operation(1, &[], None)), Ok(changed)],
             vec![vec![Member {
                 ordinal: 1,
+                epoch: 1,
                 stopped: false,
                 effects: None,
             }]],
@@ -427,6 +449,7 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
     };
     let member = || Member {
         ordinal: 1,
+        epoch: 1,
         stopped: false,
         effects: Some(MemberEffects {
             registration: registration.clone(),
