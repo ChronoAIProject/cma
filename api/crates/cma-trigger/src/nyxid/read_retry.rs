@@ -2,31 +2,18 @@
 
 use std::time::Duration;
 
-use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use reqwest::{header::HeaderMap, Method, RequestBuilder, Response, StatusCode};
 use tokio::time::{timeout_at, Instant};
 
 use super::{unavailable, ServiceConnectionError, PROVIDER_UNAVAILABLE};
-use cma_auth::auth::ProviderRetryAfter;
 
 const ATTEMPTS: u8 = 2;
 const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);
 
-#[cfg(test)]
-async fn send(request: RequestBuilder) -> Result<Response, ServiceConnectionError> {
-    send_with_budget(request, super::PROVIDER_HTTP_TIMEOUT).await
-}
-
-#[cfg(test)]
-async fn send_with_budget(
-    request: RequestBuilder,
-    budget: Duration,
-) -> Result<Response, ServiceConnectionError> {
-    send_until(request, Instant::now() + budget).await
-}
-
-pub(super) async fn send_until(
+pub async fn send_until(
     request: RequestBuilder,
     deadline: Instant,
+    retry_after: fn(&HeaderMap) -> Duration,
 ) -> Result<Response, ServiceConnectionError> {
     let (client, request) = request.build_split();
     let request = request.map_err(|_| unavailable(PROVIDER_UNAVAILABLE))?;
@@ -83,9 +70,8 @@ pub(super) async fn send_until(
             return Ok(response);
         }
         let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]) % 31;
-        let delay = ProviderRetryAfter::from_headers(response.headers())
-            .remaining()
-            .saturating_add(Duration::from_millis(40 + jitter));
+        let delay =
+            retry_after(response.headers()).saturating_add(Duration::from_millis(40 + jitter));
         let retry = cma_kit_http::outgoing::retry_fits(
             attempt,
             ATTEMPTS,
@@ -111,6 +97,3 @@ pub(super) async fn send_until(
     }
     unreachable!("the final attempt always returns its response")
 }
-
-#[cfg(test)]
-mod tests;

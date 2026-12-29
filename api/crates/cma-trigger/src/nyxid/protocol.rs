@@ -1,40 +1,40 @@
+use cma_types::{rfc3339_at, seconds_from_rfc3339, ServiceId};
 use layer2_core::trigger_domain::ServiceRequirementState;
-use layer2_core::{rfc3339_at, seconds_from_rfc3339, ServiceId};
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 use super::{ServiceConnectionError, PROVIDER_MALFORMED};
 
 const CONNECT_LINK_TOKEN_PREFIX: &str = "nyx_clk_";
 
 #[derive(Serialize)]
-pub(super) struct CreateConnectLinkRequest<'a> {
-    pub(super) service_slug: &'a str,
-    pub(super) expires_in: u64,
+pub struct CreateConnectLinkRequest<'a> {
+    pub service_slug: &'a str,
+    pub expires_in: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) callback_url: Option<String>,
+    pub callback_url: Option<String>,
 }
 
 #[derive(Deserialize)]
-pub(super) struct CreateConnectLinkResponse {
-    pub(super) id: String,
-    pub(super) connect_url: String,
-    pub(super) expires_at: String,
+pub struct CreateConnectLinkResponse {
+    pub id: String,
+    pub connect_url: String,
+    pub expires_at: String,
 }
 
 #[derive(Deserialize)]
-pub(super) struct ConnectLinkResponse {
-    pub(super) id: String,
-    pub(super) status: ConnectLinkStatus,
-    pub(super) service_slug: String,
-    pub(super) expires_at: String,
+pub struct ConnectLinkResponse {
+    pub id: String,
+    pub status: ConnectLinkStatus,
+    pub service_slug: String,
+    pub expires_at: String,
     #[serde(default)]
-    pub(super) connected_service: Option<ConnectedService>,
+    pub connected_service: Option<ConnectedService>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum ConnectLinkStatus {
+pub enum ConnectLinkStatus {
     Pending,
     Completed,
     Expired,
@@ -42,59 +42,59 @@ pub(super) enum ConnectLinkStatus {
 }
 
 #[derive(Deserialize)]
-pub(super) struct ConnectedService {
-    pub(super) id: String,
-    pub(super) slug: String,
+pub struct ConnectedService {
+    pub id: String,
+    pub slug: String,
 }
 
 impl ConnectedService {
-    pub(super) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         valid_provider_id(&self.id) && !self.slug.trim().is_empty()
     }
 }
 
 #[derive(Deserialize)]
-pub(super) struct UserServiceRow {
-    pub(super) id: String,
-    pub(super) slug: String,
+pub struct UserServiceRow {
+    pub id: String,
+    pub slug: String,
     #[serde(default)]
-    pub(super) catalog_service_id: Option<String>,
+    pub catalog_service_id: Option<String>,
     #[serde(default)]
-    pub(super) catalog_service_slug: Option<String>,
+    pub catalog_service_slug: Option<String>,
     #[serde(default)]
-    pub(super) is_active: Option<bool>,
+    pub is_active: Option<bool>,
     #[serde(default)]
-    pub(super) credential_source: Option<UserServiceCredentialSource>,
+    pub credential_source: Option<UserServiceCredentialSource>,
 }
 
 impl UserServiceRow {
-    pub(super) fn has_catalog_slug(&self, service: &ServiceId) -> bool {
+    pub fn has_catalog_slug(&self, service: &ServiceId) -> bool {
         self.catalog_service_id.is_some()
             && self.catalog_service_slug.as_deref() == Some(service.as_str())
     }
 
-    pub(super) fn is_allowed(&self) -> bool {
+    pub fn is_allowed(&self) -> bool {
         !matches!(
             &self.credential_source,
             Some(UserServiceCredentialSource::Org { allowed: false })
         )
     }
 
-    pub(super) fn is_usable(&self) -> bool {
+    pub fn is_usable(&self) -> bool {
         self.is_active == Some(true) && self.is_allowed()
     }
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(super) enum UserServiceCredentialSource {
+pub enum UserServiceCredentialSource {
     Personal,
     Org { allowed: bool },
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum UserServiceListing {
+pub enum UserServiceListing {
     Bare(Vec<UserServiceRow>),
     Wrapped {
         #[serde(alias = "items", alias = "user_services")]
@@ -103,12 +103,24 @@ pub(super) enum UserServiceListing {
 }
 
 impl UserServiceListing {
-    pub(super) fn into_rows(self) -> Vec<UserServiceRow> {
+    fn into_rows(self) -> Vec<UserServiceRow> {
         match self {
             Self::Bare(rows) => rows,
             Self::Wrapped { services } => services,
         }
     }
+}
+
+const USER_SERVICES_MAX_ROWS: usize = 1_000;
+
+pub fn bounded_user_services(
+    listing: UserServiceListing,
+) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
+    let rows = listing.into_rows();
+    if rows.len() > USER_SERVICES_MAX_ROWS {
+        return Err(malformed());
+    }
+    Ok(rows)
 }
 
 fn service_row_rank(row: &UserServiceRow) -> u8 {
@@ -129,7 +141,7 @@ fn service_row_rank(row: &UserServiceRow) -> u8 {
     }
 }
 
-pub(super) fn matching_services<'a>(
+pub fn matching_services<'a>(
     service: &ServiceId,
     rows: &'a [UserServiceRow],
 ) -> Vec<&'a UserServiceRow> {
@@ -153,7 +165,7 @@ pub(super) fn matching_services<'a>(
 /// rejected by returning `None`. Slug lookups use the same deterministic
 /// preference everywhere in CMA so requirement checks, catalog metadata, and
 /// credential probes cannot disagree about which binding is active.
-pub(super) fn selected_service<'a>(
+pub fn selected_service<'a>(
     service: &ServiceId,
     rows: &'a [UserServiceRow],
 ) -> Option<&'a UserServiceRow> {
@@ -170,7 +182,7 @@ pub(super) fn selected_service<'a>(
         .min_by_key(|row| (service_row_rank(row), row.id.as_str()))
 }
 
-pub(super) fn selected_catalog_service<'a>(
+pub fn selected_catalog_service<'a>(
     catalog_id: &str,
     rows: &'a [UserServiceRow],
 ) -> Option<&'a UserServiceRow> {
@@ -181,10 +193,7 @@ pub(super) fn selected_catalog_service<'a>(
     matching.next().is_none().then_some(row)
 }
 
-pub(super) fn requirement_state(
-    service: &ServiceId,
-    rows: &[UserServiceRow],
-) -> ServiceRequirementState {
+pub fn requirement_state(service: &ServiceId, rows: &[UserServiceRow]) -> ServiceRequirementState {
     let matches = matching_services(service, rows);
     let Some(row) = selected_service(service, rows) else {
         return if matches.is_empty() {
@@ -197,7 +206,7 @@ pub(super) fn requirement_state(
 }
 
 impl UserServiceRow {
-    pub(super) fn requirement_state(&self) -> ServiceRequirementState {
+    pub fn requirement_state(&self) -> ServiceRequirementState {
         if !self.is_allowed() {
             return ServiceRequirementState::Unknown;
         }
@@ -209,7 +218,7 @@ impl UserServiceRow {
     }
 }
 
-pub(super) fn canonical_browser_origin(value: &str) -> Result<Url, ServiceConnectionError> {
+pub fn canonical_browser_origin(value: &str) -> Result<Url, ServiceConnectionError> {
     let origin = Url::parse(value).map_err(|_| malformed())?;
     if origin.scheme() != "https"
         || origin.host_str().is_none()
@@ -225,8 +234,8 @@ pub(super) fn canonical_browser_origin(value: &str) -> Result<Url, ServiceConnec
     Ok(origin)
 }
 
-pub(super) fn canonical_provider_timestamp(value: &str) -> Result<String, ServiceConnectionError> {
-    let timestamp = mongodb::bson::DateTime::parse_rfc3339_str(value).map_err(|_| malformed())?;
+pub fn canonical_provider_timestamp(value: &str) -> Result<String, ServiceConnectionError> {
+    let timestamp = bson::DateTime::parse_rfc3339_str(value).map_err(|_| malformed())?;
     if timestamp.timestamp_millis() < 0 {
         return Err(malformed());
     }
@@ -237,7 +246,7 @@ pub(super) fn canonical_provider_timestamp(value: &str) -> Result<String, Servic
     Ok(canonical)
 }
 
-pub(super) fn valid_connect_path(url: &Url) -> bool {
+pub fn valid_connect_path(url: &Url) -> bool {
     let Some(mut segments) = url.path_segments() else {
         return false;
     };
@@ -254,14 +263,14 @@ fn valid_connect_token(value: &str) -> bool {
         })
 }
 
-pub(super) fn valid_provider_id(value: &str) -> bool {
+pub fn valid_provider_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
         && value.trim() == value
         && !value.chars().any(char::is_control)
 }
 
-pub(super) fn malformed() -> ServiceConnectionError {
+pub fn malformed() -> ServiceConnectionError {
     ServiceConnectionError::Malformed(PROVIDER_MALFORMED.to_owned())
 }
 

@@ -11,6 +11,9 @@ name = "boundary"
 path = "tests/boundary.rs"
 
 [dependencies]
+bson = "3"
+cma-kit-http = { path = "../cma-kit-http" }
+reqwest.workspace = true
 metrics.workspace = true
 uuid.workspace = true
 async-trait.workspace = true
@@ -1286,6 +1289,73 @@ items = [
     "guild_shares::work::WITHDRAWAL_KEPT_SECONDS",
     "guild_shares::work::answer_kept",
     "guild_shares::work::work_event_text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode bounded NyxID connection evidence, select the authorized user-service row, and retry only eligible reads under the original deadline."
+items = [
+    "nyxid",
+    "nyxid::PROVIDER_UNAVAILABLE",
+    "nyxid::unavailable",
+    "nyxid::protocol",
+    "nyxid::protocol::CreateConnectLinkRequest",
+    "nyxid::protocol::CreateConnectLinkRequest::service_slug",
+    "nyxid::protocol::CreateConnectLinkRequest::expires_in",
+    "nyxid::protocol::CreateConnectLinkRequest::callback_url",
+    "nyxid::protocol::CreateConnectLinkResponse",
+    "nyxid::protocol::CreateConnectLinkResponse::id",
+    "nyxid::protocol::CreateConnectLinkResponse::connect_url",
+    "nyxid::protocol::CreateConnectLinkResponse::expires_at",
+    "nyxid::protocol::ConnectLinkResponse",
+    "nyxid::protocol::ConnectLinkResponse::id",
+    "nyxid::protocol::ConnectLinkResponse::status",
+    "nyxid::protocol::ConnectLinkResponse::service_slug",
+    "nyxid::protocol::ConnectLinkResponse::expires_at",
+    "nyxid::protocol::ConnectLinkResponse::connected_service",
+    "nyxid::protocol::ConnectLinkStatus",
+    "nyxid::protocol::ConnectLinkStatus::Pending",
+    "nyxid::protocol::ConnectLinkStatus::Completed",
+    "nyxid::protocol::ConnectLinkStatus::Expired",
+    "nyxid::protocol::ConnectLinkStatus::Cancelled",
+    "nyxid::protocol::ConnectedService",
+    "nyxid::protocol::ConnectedService::id",
+    "nyxid::protocol::ConnectedService::slug",
+    "nyxid::protocol::ConnectedService::is_valid",
+    "nyxid::protocol::UserServiceRow",
+    "nyxid::protocol::UserServiceRow::id",
+    "nyxid::protocol::UserServiceRow::slug",
+    "nyxid::protocol::UserServiceRow::catalog_service_id",
+    "nyxid::protocol::UserServiceRow::catalog_service_slug",
+    "nyxid::protocol::UserServiceRow::is_active",
+    "nyxid::protocol::UserServiceRow::credential_source",
+    "nyxid::protocol::UserServiceRow::has_catalog_slug",
+    "nyxid::protocol::UserServiceRow::is_allowed",
+    "nyxid::protocol::UserServiceRow::is_usable",
+    "nyxid::protocol::UserServiceRow::requirement_state",
+    "nyxid::protocol::UserServiceCredentialSource",
+    "nyxid::protocol::UserServiceCredentialSource::Personal",
+    "nyxid::protocol::UserServiceCredentialSource::Org",
+    "nyxid::protocol::UserServiceCredentialSource::Org::allowed",
+    "nyxid::protocol::UserServiceListing",
+    "nyxid::protocol::UserServiceListing::Bare",
+    "nyxid::protocol::UserServiceListing::Bare::0",
+    "nyxid::protocol::UserServiceListing::Wrapped",
+    "nyxid::protocol::UserServiceListing::Wrapped::services",
+    "nyxid::protocol::bounded_user_services",
+    "nyxid::protocol::matching_services",
+    "nyxid::protocol::selected_service",
+    "nyxid::protocol::selected_catalog_service",
+    "nyxid::protocol::requirement_state",
+    "nyxid::protocol::canonical_browser_origin",
+    "nyxid::protocol::canonical_provider_timestamp",
+    "nyxid::protocol::valid_connect_path",
+    "nyxid::protocol::valid_provider_id",
+    "nyxid::protocol::malformed",
+    "nyxid::read_retry",
+    "nyxid::read_retry::send_until",
+    "nyxid::response",
+    "nyxid::response::decode",
 ]
 
 [[package.metadata.cma.does_not]]

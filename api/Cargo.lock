@@ -928,10 +928,13 @@ name = "cma-trigger"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bson",
+ "cma-kit-http",
  "cma-types",
  "futures-util",
  "layer2-core",
  "metrics",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",

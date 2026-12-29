@@ -13,21 +13,22 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use serde::Deserialize;
 use tokio::time::{timeout_at, Instant};
 
-use cma_auth::auth::{persistence::SecretValue, AuthState};
+use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
+use cma_trigger::nyxid::{protocol, response, unavailable, PROVIDER_UNAVAILABLE};
 
 mod catalog;
 mod composition;
 mod credentials;
 mod github;
-mod protocol;
+#[cfg(test)]
 mod read_retry;
-mod response;
 
 use protocol::{
-    canonical_browser_origin, canonical_provider_timestamp, malformed, requirement_state,
-    selected_catalog_service, selected_service, valid_connect_path, valid_provider_id,
-    ConnectLinkResponse, ConnectLinkStatus, ConnectedService, CreateConnectLinkRequest,
-    CreateConnectLinkResponse, UserServiceCredentialSource, UserServiceListing, UserServiceRow,
+    bounded_user_services, canonical_browser_origin, canonical_provider_timestamp, malformed,
+    requirement_state, selected_catalog_service, selected_service, valid_connect_path,
+    valid_provider_id, ConnectLinkResponse, ConnectLinkStatus, ConnectedService,
+    CreateConnectLinkRequest, CreateConnectLinkResponse, UserServiceCredentialSource,
+    UserServiceListing, UserServiceRow,
 };
 use response::decode;
 
@@ -44,20 +45,11 @@ pub(crate) use github::{
 const CONNECT_LINKS_PATH: &str = "/api/v1/connect-links";
 const USER_SERVICES_PATH: &str = "/api/v1/user-services";
 const CONNECT_LINK_TTL_SECONDS: u64 = 15 * 60;
-const USER_SERVICES_MAX_ROWS: usize = 1_000;
-const PROVIDER_UNAVAILABLE: &str = "NyxID request failed";
-const PROVIDER_MALFORMED: &str = "NyxID response was not usable";
 const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
 const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn bounded_user_services(
-    listing: UserServiceListing,
-) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
-    let rows = listing.into_rows();
-    if rows.len() > USER_SERVICES_MAX_ROWS {
-        return Err(malformed());
-    }
-    Ok(rows)
+fn provider_retry_delay(headers: &reqwest::header::HeaderMap) -> Duration {
+    ProviderRetryAfter::from_headers(headers).remaining()
 }
 
 #[async_trait]
@@ -159,7 +151,10 @@ impl NyxidServiceConnectionBroker {
         deadline: Option<Instant>,
     ) -> Result<Response, ServiceConnectionError> {
         let response = match deadline {
-            Some(deadline) => read_retry::send_until(request, deadline).await?,
+            Some(deadline) => {
+                cma_trigger::nyxid::read_retry::send_until(request, deadline, provider_retry_delay)
+                    .await?
+            }
             None => request
                 .send()
                 .await
@@ -415,8 +410,4 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
             }
         }
     }
-}
-
-fn unavailable(detail: &str) -> ServiceConnectionError {
-    ServiceConnectionError::Unavailable(detail.to_owned())
 }
