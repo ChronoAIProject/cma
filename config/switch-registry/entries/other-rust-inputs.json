@@ -139,7 +139,7 @@
     {"key": "CHRONO_USAGE_METRICS_URL", "site": {"path": "api/crates/cma/src/config/sandbox_metrics.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_USAGE_METRICS_URL", "site": {"path": "api/crates/cma/src/store/measured_capture/command.rs", "symbol": "run"}, "category": "configuration_parameter"},
     {"key": "CHRONO_USAGE_REPORTING_MONGO_MAX_POOL_SIZE", "site": {"path": "api/crates/cma/src/config/sandbox_metrics.rs", "symbol": "reporting_pool_size"}, "category": "configuration_parameter"},
-    {"key": "HOSTNAME", "site": {"path": "api/crates/layer1-public/src/responses/v2/read_cycle.rs", "symbol": "record"}, "category": "platform_binding"},
+    {"key": "HOSTNAME", "site": {"path": "api/crates/cma-api-conversation/src/responses/v2/read_cycle.rs", "symbol": "record"}, "category": "platform_binding"},
     {"key": "OUT_DIR", "site": {"path": "api/crates/layer3-adapter/build.rs", "symbol": "main"}, "category": "build_metadata"}
   ]
 }
