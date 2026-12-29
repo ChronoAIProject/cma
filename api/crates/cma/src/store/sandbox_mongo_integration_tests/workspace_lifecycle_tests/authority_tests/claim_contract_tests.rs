@@ -1,3 +1,4 @@
+use super::super::paused_removal_tests::retain_test_home;
 use super::*;
 use crate::store::stored_format_pins_tests::workspace_tests::legacy_workspace;
 use crate::store::workspaces::read_workspace;
@@ -13,10 +14,19 @@ impl ClaimFixture {
     async fn new() -> Self {
         let (client, database) = database("workspace_claim").await;
         let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-        let parent = sandbox("sbx_workspace_format_pin");
+        let mut parent = sandbox("sbx_workspace_format_pin");
+        retain_test_home(&mut parent);
+        parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+            boot_id: Some("a".repeat(32)),
+            runtime_id: "fixture-runtime".into(),
+            runtime_version: "fixture-image".into(),
+            provision_generation: Some(1),
+            bound_at: NOW.into(),
+        });
         store.create_sandbox(parent.clone()).await.unwrap();
         place_sandbox(&store, &parent).await;
-        let other = sandbox("sbx_other_workspace_claim");
+        let mut other = sandbox("sbx_other_workspace_claim");
+        other.name = "unrelated".into();
         store.create_sandbox(other.clone()).await.unwrap();
         store
             .create_workspace(workspace(&other, "wks_other_workspace_claim", "unrelated"))
@@ -155,6 +165,7 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
         }
         let initial = f.candidate().await;
         let initial_row = f.row().await;
+        let parent = f.store.get_sandbox(&f.parent.id).await.unwrap().unwrap();
         let events = f.store.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
         let peer = peer(&f.database).await;
         let (first, concurrent) = tokio::join!(
@@ -175,6 +186,16 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
         assert_eq!(origin, 1);
         assert_eq!(first.revision, 2);
         assert_claim_row(&f.row().await, &lease.owner_member, 1, &lease);
+        f.store
+            .pin_workspace_effect_target(&first, &lease, &parent, &[])
+            .await
+            .unwrap();
+        let target = f
+            .row()
+            .await
+            .get_document("workspace_effect_target")
+            .unwrap()
+            .clone();
         if admitted {
             assert_eq!(
                 lease.deadline_at_ms,
@@ -220,7 +241,7 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
             .unwrap();
         let due = f.candidate().await;
         let before = f.snapshot().await;
-        for member in [&lease.owner_member, &"another-member".to_owned()] {
+        for member in [lease.owner_member.as_str(), "another-member"] {
             assert_eq!(claim(&peer, &due, member).await.unwrap(), None);
             assert_eq!(f.snapshot().await, before);
         }
@@ -259,7 +280,12 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
                 .effect_keys(first.id.as_str())
                 .supervisor_operation_key("initialize-workspace")
         );
-        assert_claim_row(&f.row().await, next_member, 2, &next);
+        let row = f.row().await;
+        assert_claim_row(&row, next_member, 2, &next);
+        assert_eq!(
+            row.get_document("workspace_effect_target").unwrap(),
+            &target
+        );
         let before = f.snapshot().await;
         assert_eq!(claim(&peer, &initial, next_member).await.unwrap(), None);
         assert_eq!(
@@ -271,7 +297,7 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
         let mut stale = first.clone();
         stale.resolved_commit = Some("b".repeat(40));
         assert_eq!(
-            peer.publish_workspace_initialization(&first, &f.parent, &lease, stale, &at(0))
+            peer.publish_workspace_initialization(&first, &parent, &lease, stale, &at(0))
                 .await,
             Err(SandboxStoreError::Conflict)
         );
@@ -279,6 +305,26 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
         assert_eq!(
             f.store.sandbox_events(&f.parent.id, 0, 10).await.unwrap(),
             events
+        );
+        let mut initialized = successor.clone();
+        initialized.record_resolved_commit("b".repeat(40)).unwrap();
+        let ready = peer
+            .publish_workspace_initialization(&successor, &parent, &next, initialized, &at(0))
+            .await
+            .unwrap();
+        assert_eq!(ready.status, WorkspaceStatus::Ready);
+        assert_eq!(ready.revision, 4);
+        assert!(ready.work.lease.is_none());
+        assert_eq!(f.store.get_workspace(&ready.id).await.unwrap(), Some(ready));
+        let published = f.store.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
+        assert_eq!(&published[..events.len()], events.as_slice());
+        assert_eq!(published.len(), events.len() + 1);
+        assert_eq!(
+            published.last().unwrap().kind,
+            SandboxEventKind::WorkspaceReady {
+                workspace_id: first.id,
+                resolved_commit: "b".repeat(40),
+            }
         );
         f.close().await;
     }
@@ -416,7 +462,6 @@ async fn create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_
     let row = f
         .store
         .workspaces
-        .clone_with_type::<Document>()
         .find_one(doc! {"_id": candidate.id.id.as_str()})
         .read_concern(ReadConcern::majority())
         .await

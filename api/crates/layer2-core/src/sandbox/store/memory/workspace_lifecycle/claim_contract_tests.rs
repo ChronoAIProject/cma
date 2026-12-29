@@ -16,6 +16,7 @@ impl ClaimFixture {
     async fn new(admitted: bool) -> Self {
         let store = InMemorySandboxStore::default();
         let mut parent = sandbox();
+        parent.revision = 1;
         bind_home(&mut parent);
         let runtime = parent.runtime.as_mut().unwrap();
         runtime.boot_id = Some("a".repeat(32));
