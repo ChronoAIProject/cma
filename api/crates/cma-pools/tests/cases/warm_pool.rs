@@ -489,6 +489,25 @@ fn lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline() {
     assert!(promoted.candidate.is_none());
     assert!(promoted.is_pool_referenced("pool-gen-2"));
 
+    let lease = PoolOpLease::successor(
+        None,
+        "lane-release".into(),
+        PoolOpKind::PrepareCandidate,
+        "member-a".into(),
+        0,
+    )
+    .unwrap();
+    let lane_with_custody = LaneRelease {
+        op_lease: Some(lease.clone()),
+        ..lane
+    };
+    let (staged, _) = lane_with_custody
+        .stage_candidate("pool-with-custody".into(), "image".into(), 0)
+        .unwrap();
+    assert_eq!(staged.op_lease.as_ref(), Some(&lease));
+    let (active, _) = staged.promote_candidate("pool-with-custody", 1, 1).unwrap();
+    assert_eq!(active.op_lease, Some(lease));
+
     // Replaying an older sequence after promotion is rejected as stale.
     assert_eq!(
         promoted.promote_candidate("pool-gen-2", 2, 26_000),

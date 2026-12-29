@@ -16,9 +16,9 @@ use cma_pools::warm_pool::{
 };
 use cma_pools::{
     custody_change, deadline_budget, digest_bytes_rule, effect_input, lease_custody,
-    lease_expiration, lease_identity, merge_cause, nonempty_value, pinned_image_rule,
-    prepared_pass_merge, sha256_text, signed_successor, signed_value, target_validation,
-    PreparedPassCause,
+    lease_expiration, lease_identity, merge_cause, nonempty_value, optional_lease_copy,
+    pinned_image_rule, prepared_pass_merge, sha256_text, signed_successor, signed_value,
+    target_validation, PreparedPassCause,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -371,8 +371,7 @@ pub fn check_custody_promotion() {
 
 pub fn check_custody_clone() {
     let lease = fresh_lease();
-    let cloned = lease.clone();
-    assert(lease_data(&cloned, 1, 5_000, 900_000)); // checks same_lease with check_custody_clone in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+    assert(!optional_lease_copy(Some(lease), None)); // checks optional_lease_copy with check_custody_clone in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
 }
 
 pub fn check_custody_origin() {

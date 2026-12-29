@@ -10,6 +10,14 @@ pub closed spec fn lease_identity(a: &PoolOpLease) -> (Seq<char>, PoolOpKind, u6
 pub closed spec fn lease_custody(a: &PoolOpLease) -> (Seq<char>, i64, i64, OpExecPhase) {
     (a.owner_member@, a.lease_until_ms, a.deadline_at_ms, a.phase)
 }
+
+pub open spec fn optional_lease_copy(before: Option<PoolOpLease>, after: Option<PoolOpLease>) -> bool {
+    match (before, after) {
+        (None, None) => true,
+        (Some(before), Some(after)) => same_lease(&before, &after),
+        _ => false,
+    }
+}
 }
 
 verus! {

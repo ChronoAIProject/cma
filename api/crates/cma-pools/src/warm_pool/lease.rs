@@ -57,7 +57,7 @@ impl PoolOpKind {
 
 /// Fenced custody lease for warm pool targets and lane releases.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PoolOpLease {
@@ -76,25 +76,14 @@ pub struct PoolOpLease {
     pub phase: OpExecPhase,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-impl Clone for PoolOpLease {
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures same_lease(self, &r)))]
-    fn clone(&self) -> Self {
-        Self {
-            op_id: self.op_id.as_str().to_owned(),
-            op_kind: self.op_kind,
-            op_fence: self.op_fence,
-            admitted_fence: self.admitted_fence,
-            owner_member: self.owner_member.as_str().to_owned(),
-            lease_until_ms: self.lease_until_ms,
-            deadline_at_ms: self.deadline_at_ms,
-            phase: self.phase,
-        }
-    }
-}
-
 impl PoolOpLease {
     pub const LEASE_DURATION: Duration = Duration::from_secs(5);
+}
+
+/// Copy the lane's optional custody record without changing its fence or deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures optional_lease_copy(*lease, r)))]
+pub(super) fn copy_lane_lease(lease: &Option<PoolOpLease>) -> Option<PoolOpLease> {
+    lease.clone()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

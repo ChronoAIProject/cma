@@ -4,5 +4,5 @@ pub use runtime_pointer::{digest_bytes_rule, digest_identifier};
 pub use selection::{cache_selection, effective_replica_count};
 pub use warm_pool::{
     custody_change, deadline_budget, effect_input, lease_custody, lease_expiration, lease_identity,
-    nonempty_value, sha256_text, signed_successor, signed_value, target_validation,
+    nonempty_value, optional_lease_copy, sha256_text, signed_successor, signed_value, target_validation,
 };

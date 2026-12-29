@@ -46,11 +46,8 @@ pub open spec fn promotion_result(lane: &LaneRelease, id: &str, seq: u64, now: i
             &&& next.active_image.is_some() && (next.active_image->Some_0)@ == candidate.target_image@
             &&& next.active_default_pool_id.is_some() && (next.active_default_pool_id->Some_0)@ == id@
             &&& next.candidate.is_none()
-            &&& next.active_operator_replicas == lane.active_operator_replicas && match (next.op_lease, lane.op_lease) {
-                (Some(a), Some(b)) => super::lease::same_lease(&a, &b),
-                (None, None) => true,
-                _ => false,
-            }
+            &&& next.active_operator_replicas == lane.active_operator_replicas
+            &&& super::lease::optional_lease_copy(lane.op_lease, next.op_lease)
             &&& match (previous, lane.active_default_pool_id) {
                 (Some(new), Some(old)) => new@ == old@,
                 (None, None) => true,
@@ -145,9 +142,7 @@ pub open spec fn existing_lane_preserved(old: &LaneRelease, next: &LaneRelease) 
     &&& next.release_seq == old.release_seq && next.active_operator_replicas == old.active_operator_replicas
     &&& optional_text(next.active_image,old.active_image)
     &&& optional_text(next.active_default_pool_id,old.active_default_pool_id)
-    &&& match (next.op_lease,old.op_lease) {
-        (None,None) => true, (Some(a),Some(b)) => super::lease::same_lease(&a,&b), _ => false
-    }
+    &&& super::lease::optional_lease_copy(old.op_lease, next.op_lease)
 }
 
 pub open spec fn stage_release(old: &LaneRelease, id: String, image: String, at: i64,

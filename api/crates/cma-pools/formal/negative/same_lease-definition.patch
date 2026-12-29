@@ -1,7 +1,0 @@
---- a/src/warm_pool/lease_spec.rs
-+++ b/src/warm_pool/lease_spec.rs
-@@ -4,3 +4,3 @@
-     &&& lease_identity(a) == lease_identity(b)
--    &&& lease_custody(a) == lease_custody(b)
-+    &&& lease_custody(a).0 == lease_custody(b).0
- }

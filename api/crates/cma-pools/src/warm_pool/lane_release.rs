@@ -9,7 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::lease::PoolOpLease;
+use super::lease::{copy_lane_lease, PoolOpLease};
 use super::model::{
     next_signed_u64, require_non_empty, require_signed_u64, WarmPoolLane, WarmPoolModelError,
     CANDIDATE_PREWARM_DEADLINE_MS, MAX_TARGET_REPLICAS,
@@ -255,8 +255,15 @@ impl LaneRelease {
             |old| old.pool_id.clone(),
         );
         let updated = Self {
+            lane: self.lane,
+            status: self.status,
+            shard_id: self.shard_id,
+            release_seq: self.release_seq,
+            active_image: self.active_image.clone(),
+            active_default_pool_id: self.active_default_pool_id.clone(),
+            active_operator_replicas: self.active_operator_replicas,
             candidate: Some(candidate),
-            ..self.clone()
+            op_lease: copy_lane_lease(&self.op_lease),
         };
         updated.validate()?;
         Ok((updated, preempted_pool_id))
@@ -299,7 +306,7 @@ impl LaneRelease {
         let candidate =
             self.validate_candidate_promotion(candidate_pool_id, candidate_release_seq, now_ms)?;
         let superseded_pool_id = self.active_default_pool_id.clone();
-        let op_lease = self.op_lease.clone();
+        let op_lease = copy_lane_lease(&self.op_lease);
         let updated = Self {
             lane: self.lane,
             status: self.status,
