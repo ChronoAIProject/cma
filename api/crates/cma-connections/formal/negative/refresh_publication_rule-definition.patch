@@ -1,11 +1,13 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -203,8 +203,7 @@
+@@ -203,10 +203,7 @@
  pub open spec fn refresh_publication_rule<T, E>(
      written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
  ) -> bool {
--    result == if written { RefreshPublication::Committed(outcome) }
--        else { RefreshPublication::Retry(outcome) }
+-    &&& (result is Committed) <==> written
+-    &&& match result {
+-        RefreshPublication::Committed(carried) | RefreshPublication::Retry(carried) => carried == outcome,
+-    }
 +    true
  }
 

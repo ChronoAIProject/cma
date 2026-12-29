@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -231,7 +231,7 @@
+@@ -233,7 +233,7 @@
  }
 
  pub open spec fn scoped_consent_rule(service: &str, excluded: &str, result: bool) -> bool {

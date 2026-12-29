@@ -203,8 +203,10 @@ pub open spec fn refresh_cache_rule<T, E>(
 pub open spec fn refresh_publication_rule<T, E>(
     written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
 ) -> bool {
-    result == if written { RefreshPublication::Committed(outcome) }
-        else { RefreshPublication::Retry(outcome) }
+    &&& (result is Committed) <==> written
+    &&& match result {
+        RefreshPublication::Committed(carried) | RefreshPublication::Retry(carried) => carried == outcome,
+    }
 }
 
 pub open spec fn scope_agent_rule(owner: &str, caller: &str, live: bool, stopping: bool, result: bool) -> bool {
