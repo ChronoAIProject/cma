@@ -1,9 +1,8 @@
 --- a/src/scheduling/parse_spec.rs
 +++ b/src/scheduling/parse_spec.rs
-@@ -2,5 +2,5 @@
- 
+@@ -2,4 +2,4 @@
+
  pub open spec fn scheduler_chars_rule(source: Seq<char>, read: Seq<char>) -> bool {
 -    read == source
 +    read.len() == source.len()
  }
- 

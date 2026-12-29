@@ -1,7 +1,7 @@
 --- a/src/scheduling/parse_spec.rs
 +++ b/src/scheduling/parse_spec.rs
 @@ -55,5 +55,4 @@
- 
+
  pub open spec fn digit_end_rule(chars: Seq<char>, start: int, end: int, result: int) -> bool {
 -    &&& start <= result <= end
      &&& ascii_digit_range(chars, start, result)

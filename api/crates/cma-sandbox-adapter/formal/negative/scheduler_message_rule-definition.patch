@@ -1,9 +1,8 @@
 --- a/src/scheduling_spec.rs
 +++ b/src/scheduling_spec.rs
-@@ -120,5 +120,5 @@
- 
+@@ -120,4 +120,4 @@
+
  pub open spec fn scheduler_message_rule(chars: Seq<char>, reported: Seq<&'static str>) -> bool {
 -    scheduler_message_labels(chars, reported)
 +    true
  }
- 
