@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -30,3 +30,3 @@
+             Self::PoolCreate => "pool_create",
+-            Self::PoolPatch => "pool_patch",
++            Self::PoolPatch => "pool_create",
+         }

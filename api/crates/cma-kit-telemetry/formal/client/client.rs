@@ -1,7 +1,7 @@
 use cma_kit_telemetry::{
     sample_registration, sample_registration_rule, select_unix_elapsed, unix_elapsed_rule,
     worker::{
-        counts_as_success, phase_success_rule, worker_gauge_rule, worker_gauge_write, GaugeEvent,
+        completion_counter, completion_gauge, counts_as_success, phase_success_rule, worker_gauge_rule, worker_gauge_write, GaugeEvent,
         GaugeUpdate,
     },
 };
@@ -102,5 +102,44 @@ pub fn check_worker_gauge(event: GaugeEvent, worker: &'static str) {
     assert(!worker_gauge_rule(GaugeEvent::Queued(0), "  MiXeD  ", ("cma_worker_local_queued", "worker", "MiXeD", GaugeUpdate::Set(0))));
     assert(!worker_gauge_rule(GaugeEvent::Active(usize::MAX), "x", ("cma_worker_local_active", "worker", "x", GaugeUpdate::Set((usize::MAX - 1) as usize))));
     assert(!worker_gauge_rule(GaugeEvent::Stop, "x", ("cma_worker_alive", "worker", "x", GaugeUpdate::Increment(1))));
+}
+
+pub fn check_completion_counter(worker: &'static str, phase: &'static str, outcome: &'static str) {
+    let ((name, labels), amount) = completion_counter(worker, phase, outcome);
+    let ghost exact_labels = labels@[0].0@ == "worker"@ && labels@[0].1@ == worker@
+        && labels@[1].0@ == "phase"@ && labels@[1].1@ == phase@
+        && labels@[2].0@ == "outcome"@ && labels@[2].1@ == outcome@;
+    assert(name@ == "cma_worker_operations_total"@ && amount == 1 && exact_labels); // checks completion_counter_rule with check_completion_counter in worker_observations_preserve_distinct_labels
+}
+
+pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome: &'static str) {
+    let selected = completion_gauge(worker, phase, outcome);
+    let ghost exact = match selected {
+        Some((name, labels)) => name@ == "cma_worker_phase_success_timestamp_seconds"@
+            && labels@[0].0@ == "worker"@ && labels@[0].1@ == worker@
+            && labels@[1].0@ == "phase"@ && labels@[1].1@ == phase@,
+        None => false,
+    };
+    let ghost success = outcome@ == "idle"@ || outcome@ == "attempted"@ || outcome@ == "ok"@;
+    assert(if success { exact } else { selected.is_none() }); // checks completion_gauge_rule with check_completion_gauge in completion_counts_every_outcome_and_only_success_updates_phase
+}
+}
+
+use cma_kit_telemetry::worker::{worker_drop_plan, worker_queue_plan, worker_start_plan};
+
+verus! {
+pub fn check_worker_start(worker: &'static str) {
+    let (writes, name) = worker_start_plan(worker);
+    assert(name@ == worker@ && writes@[0] == GaugeEvent::Start && writes@[1] == GaugeEvent::Heartbeat); // checks worker_start_rule with check_worker_start in worker_lifecycle::worker_start_unwinds_if_heartbeat_registration_panics
+}
+
+pub fn check_worker_queue(queued: usize, active: usize) {
+    let writes = worker_queue_plan(queued, active);
+    assert(writes@[0] == GaugeEvent::Queued(queued) && writes@[1] == GaugeEvent::Active(active)); // checks worker_queue_rule with check_worker_queue in worker_shutdown_clears_queue_and_keeps_heartbeat
+}
+
+pub fn check_worker_drop() {
+    let writes = worker_drop_plan();
+    assert(writes@[0] == GaugeEvent::Stop && writes@[1] == GaugeEvent::ClearQueued && writes@[2] == GaugeEvent::ClearActive); // checks worker_drop_rule with check_worker_drop in worker_lifecycle::worker_future_cancellation_clears_only_its_observations
 }
 }

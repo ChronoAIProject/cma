@@ -228,6 +228,7 @@ fn catalog_access(
         reads: AtomicUsize::new(0),
     });
     let auth = crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: requester.owner.to_string(),
         },
@@ -363,6 +364,7 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
     scope.push(service);
     scope.sort();
     let selection = ApprovalSelection {
+        approver: Approver::Owner,
         owner: &requester.owner,
         agent: &requester.agent_id,
         request: &pending.id,
@@ -383,13 +385,14 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
             .await,
         Err(AgentAccessError::CatalogUnavailable)
     );
-    let ApprovalCatalog::Bound(proof) = store
+    let ApprovalCatalog::Pending(Some(proof), requested) = store
         .agent_access_approval_catalog(&selection)
         .await
         .unwrap()
     else {
         panic!("expected pending catalog-bound decision");
     };
+    assert_eq!(requested, proposal.services);
     source.catalog.verify_bindings(&proof.bindings).unwrap();
     let approved = store
         .approve_agent_access_with_catalog(&selection, &[], authorization.clone(), Some(proof))

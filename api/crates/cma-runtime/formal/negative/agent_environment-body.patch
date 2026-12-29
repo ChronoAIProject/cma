@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -344,1 +344,1 @@
+-        if value[index] == 0 {
++        if value[index] == 1 {

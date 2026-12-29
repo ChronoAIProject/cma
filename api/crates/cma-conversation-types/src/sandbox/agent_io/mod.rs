@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+include!("agent_io_spec.rs");
+
 mod admission;
 mod command;
 mod external_event;

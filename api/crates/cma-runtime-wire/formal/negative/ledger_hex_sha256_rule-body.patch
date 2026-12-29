@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -203,3 +203,3 @@
+ pub fn valid_sha256(value: &str) -> bool {
+-    lower_hex(value, 64)
++    lower_hex(value, 63)
+ }

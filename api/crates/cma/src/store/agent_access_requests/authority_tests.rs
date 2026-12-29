@@ -375,3 +375,74 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
     );
     client.database(&name).drop().await.unwrap();
 }
+
+#[test]
+fn proxy_approval_accepts_an_outside_key_and_rejects_the_entire_target_sandbox() {
+    use crate::store::sandbox_credentials::approval::allows_agent_approve_own_sandbox;
+    let held = ["current", "pending", "revoking", "provided-supplied"];
+    let allows =
+        |key, hash, unresolved| allows_agent_approve_own_sandbox(key, Some(hash), held, unresolved);
+    assert!(!allows_agent_approve_own_sandbox("", None, [], false));
+    assert!(!allows_agent_approve_own_sandbox(
+        "outside", None, held, false
+    ));
+    assert!(allows_agent_approve_own_sandbox(
+        "chat",
+        None,
+        ["current"],
+        false
+    ));
+    assert!(allows("outside", "different", false));
+    assert!(allows("other-sandbox", "different", false));
+    for id in ["current", "pending", "revoking"] {
+        assert!(!allows(id, "different", false));
+    }
+    assert!(!allows("outside", "supplied", false));
+    assert!(!allows("outside", "different", true));
+}
+
+#[test]
+fn proxy_approval_keeps_plain_and_github_authority_separate() {
+    use super::super::proxy_approval::plain_approval;
+    assert!(plain_approval(false, &[ServiceId::new("service")]));
+    assert!(!plain_approval(true, &[ServiceId::new("service")]));
+    assert!(!plain_approval(
+        false,
+        &[ServiceId::new(crate::trigger::GITHUB_SERVICE)]
+    ));
+}
+
+#[test]
+fn proxy_approval_refuses_extra_services() {
+    use super::super::proxy_approval::exact_scope;
+    let services = |names: &[&str]| {
+        names
+            .iter()
+            .map(|id| ServiceId::new(*id))
+            .collect::<Vec<_>>()
+    };
+    let valid = |ids: &[&str]| {
+        exact_scope(
+            &services(ids),
+            &services(&["base"]),
+            &services(&["base", "current"]),
+            &["new".into()],
+        )
+    };
+    assert!(valid(&["base", "current", "new"]));
+    assert!(!valid(&["base", "current", "new", "extra"]));
+    assert!(!valid(&["base", "new"]));
+    assert!(!valid(&["base", "current"]));
+}
+
+#[test]
+fn proxy_approval_scopes_the_lookup_to_owner_agent_and_request() {
+    let query = super::super::decisions::approval_filter(
+        &SubjectId::new("owner"),
+        &AgentId("agent".into()),
+        "request",
+    );
+    assert_eq!(query.get_str("record.requester.owner").unwrap(), "owner");
+    assert_eq!(query.get_str("record.requester.agent_id").unwrap(), "agent");
+    assert_eq!(query.get_str("_id").unwrap(), "request");
+}

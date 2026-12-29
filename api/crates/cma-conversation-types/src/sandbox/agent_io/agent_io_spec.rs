@@ -1,0 +1,61 @@
+use vstd::prelude::*;
+
+/// Production helpers used by the separate Verus consumer.
+pub mod checked {
+    pub use super::admission::{
+        operation_scope_fields, operation_scope_inputs, replay_principal_allowed,
+        replay_principal_bytes_allowed, replay_principal_length, replay_principal_text,
+        scope_input, ScopeInput,
+    };
+    pub use super::event_result;
+    pub use super::external_event::{
+        event_fields_valid, event_text, external_event_bytes_allowed, external_event_key_fields,
+        external_event_key_inputs, external_event_length, external_event_text_allowed,
+        render_runtime_reference, runtime_reference_text, validate_event_fields, EventText,
+        ExternalEventField,
+    };
+}
+
+verus! {
+
+use self::external_event::{event_fields_valid, EventText};
+
+// The payload is inspected only after every text field passes. Serialization
+// follows successful object inspection. Each callback has one result.
+#[verifier::prophetic]
+pub open spec fn payload_checks_ready<Object, Encode>(
+    text: &EventText<'_>,
+    object: Object,
+    encode: Encode,
+) -> bool
+where
+    Object: FnOnce() -> bool,
+    Encode: FnOnce() -> Option<usize>,
+{
+    let fields_ok = event_fields_valid(text);
+    &&& fields_ok ==> object.requires(())
+    &&& fields_ok ==> !(object.ensures((), true) && object.ensures((), false))
+    &&& fields_ok && object.ensures((), true) ==> encode.requires(())
+    &&& fields_ok && object.ensures((), true) ==> forall|first: Option<usize>, second: Option<usize>|
+        #![trigger encode.ensures((), first), encode.ensures((), second)]
+        encode.ensures((), first) && encode.ensures((), second) ==> first == second
+}
+
+#[verifier::prophetic]
+pub open spec fn event_result<Object, Encode>(
+    text: &EventText<'_>,
+    object: Object,
+    encode: Encode,
+    result: Result<(), ()>,
+) -> bool
+where
+    Object: FnOnce() -> bool,
+    Encode: FnOnce() -> Option<usize>,
+{
+    let accepted = event_fields_valid(text) && object.ensures((), true) && (
+        exists|bytes: usize| #[trigger] encode.ensures((), Some(bytes)) && bytes <= 1_048_576
+    );
+    (result is Ok) == accepted
+}
+
+}

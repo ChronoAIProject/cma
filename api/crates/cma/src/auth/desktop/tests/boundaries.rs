@@ -10,12 +10,14 @@ fn request(source: CredentialSource) -> RequestAuth {
         profile: Profile::default(),
         delegated_credential: Some(uuid::Uuid::new_v4().to_string()),
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     }
 }
 
 fn provider() -> Arc<AuthState> {
     // These capture/refusal cases must complete without provider I/O.
     AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: "http://127.0.0.1:1".into(),
             client_id: "desktop-boundaries".into(),
@@ -29,6 +31,7 @@ fn provider() -> Arc<AuthState> {
 #[tokio::test]
 async fn trusted_authority_still_requires_the_exact_subject_and_capability() {
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: "desktop-owner".into(),
         },

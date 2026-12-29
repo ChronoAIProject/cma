@@ -65,7 +65,7 @@ try {
     '--env', `CHRONO_RUNTIME_CONTROL_TOKEN=${token}`,
     ...devices,
     '--mount', `type=bind,source=${resolve('.github/scripts')},target=/opt/probes,readonly`,
-    '--mount', `type=bind,source=${resolve('api/crates/layer3-adapter/src/codex')},target=/opt/codex-fixtures,readonly`, image.Id];
+    '--mount', `type=bind,source=${resolve('api/crates/cma-sandbox-adapter/src/codex')},target=/opt/codex-fixtures,readonly`, image.Id];
   docker(creation);
   docker(['start', name]);
   await ready();

@@ -62,11 +62,11 @@ pub fn check_summary() {
 pub fn check_selected() {
     let keep = detail::selected(4259840, DetailKey::HttpStatus);
     let drop = detail::selected(4259840, DetailKey::ScopeOwner);
-    assert(DetailKey::HttpStatus as u32 == 22);
-    assert(DetailKey::ScopeOwner as u32 == 21);
-    assert(4259840u32 & (1u32 << 22) != 0) by(bit_vector);
-    assert(4259840u32 & (1u32 << 21) == 0) by(bit_vector);
-    assert(keep && !drop); // checks mask_member as core_selected with check_selected in checks::details::detail_names_order_and_projection
+    let channel = detail::selected(32768, DetailKey::ActivityChannel);
+    let owner = detail::selected(32768, DetailKey::ScopeOwner);
+    assert(4259840u32 / 4194304 % 2 == 1 && 4259840u32 / 2097152 % 2 == 0) by(compute);
+    assert(32768u32 / 32768 % 2 == 1 && 32768u32 / 2097152 % 2 == 0) by(compute);
+    assert(keep && !drop && channel && !owner); // checks mask_member as core_selected with check_selected in checks::details::detail_names_order_and_projection
 }
 
 pub fn detail_limits() {
@@ -122,19 +122,24 @@ pub fn check_request_projection(keys: &[DetailKey], key: DetailKey) {
         let a20 = keys@.contains(DetailKey::ActorScope);
         let a22 = keys@.contains(DetailKey::HttpStatus);
         let a23 = keys@.contains(DetailKey::DurationMs);
-        let pos = key as u32;
-        assert(pos < 25);
+        let weight = detail::detail_key_weight(key);
         assert(included == {
-            ||| (pos == 15 && a15)
-            ||| (pos == 16 && a16)
-            ||| (pos == 17 && a17)
-            ||| (pos == 18 && a18)
-            ||| (pos == 19 && a19)
-            ||| (pos == 20 && a20)
-            ||| (pos == 22 && a22)
-            ||| (pos == 23 && a23)
+            ||| (weight == 32768 && a15)
+            ||| (weight == 65536 && a16)
+            ||| (weight == 131072 && a17)
+            ||| (weight == 262144 && a18)
+            ||| (weight == 524288 && a19)
+            ||| (weight == 1048576 && a20)
+            ||| (weight == 4194304 && a22)
+            ||| (weight == 8388608 && a23)
         }) by(bit_vector)
-            requires pos < 25, included == ((mask & (1u32 << pos)) != 0),
+            requires weight == 1 || weight == 2 || weight == 4 || weight == 8 || weight == 16
+                || weight == 32 || weight == 64 || weight == 128 || weight == 256 || weight == 512
+                || weight == 1024 || weight == 2048 || weight == 4096 || weight == 8192 || weight == 16384
+                || weight == 32768 || weight == 65536 || weight == 131072 || weight == 262144
+                || weight == 524288 || weight == 1048576 || weight == 2097152 || weight == 4194304
+                || weight == 8388608 || weight == 16777216,
+                included == ((mask / weight) % 2 == 1),
                 mask == 0u32
                     + (if a15 { 32768u32 } else { 0u32 })
                     + (if a16 { 65536u32 } else { 0u32 })

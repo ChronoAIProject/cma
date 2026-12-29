@@ -15,6 +15,7 @@ const OWNER_TOKEN: &str = "must-not-leak-access-token";
 
 fn proxy_auth(fixture: &ResourceFixture) -> Arc<AuthState> {
     AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         fixture.identity.store.clone(),
@@ -83,6 +84,7 @@ fn context(auth: &AuthState, grant: &ProxyGrant, credential: &str) -> CallerCont
         profile: Profile::default(),
         delegated_credential: Some(credential.into()),
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     })
 }
 
@@ -721,6 +723,7 @@ async fn owner_token_rotation_preserves_proxy_grant_but_disabling_proxy_auth_rev
         .await
         .unwrap();
     let disabled = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         fixture.identity.store.clone(),
@@ -775,10 +778,15 @@ impl SignedIngress {
         {
             *current = public_url.into();
         }
-        let auth = AuthState::with_store(mode, None, fixture.identity.store.clone())
-            .with_agent_key_service(Some(SERVICE.into()))
-            .with_identity_proxy(true, Some(ISSUER.into()), Some(jwks_url), audience)
-            .unwrap();
+        let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
+            mode,
+            None,
+            fixture.identity.store.clone(),
+        )
+        .with_agent_key_service(Some(SERVICE.into()))
+        .with_identity_proxy(true, Some(ISSUER.into()), Some(jwks_url), audience)
+        .unwrap();
         Self { auth, server }
     }
 }
@@ -1018,6 +1026,69 @@ async fn browser_domain_migration_preserves_only_the_explicit_proxy_audience() {
                 .unwrap()
                 .is_none(),
             "{rejected}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn approval_origin_survives_retained_owner_custody_and_direct_introspection() {
+    let fixture = ResourceFixture::with_owner("owner").await;
+    *fixture.identity.control.introspection.write().await =
+        Reply::json(json!({"active":true,"sub":"owner","permissions":["cma:*"]}));
+    let ingress = SignedIngress::new(&fixture).await;
+    for kind in ["agent", "person", "unknown", "agent-with-header"] {
+        let mut claims = signed_claims();
+        let agent = kind.starts_with("agent");
+        claims["principal_kind"] = if agent { json!("agent") } else { json!(kind) };
+        if agent {
+            claims["owner_sub"] = json!("owner");
+            claims["api_key_id"] = json!("chat");
+        }
+        let mut headers = signed_headers(&claims);
+        if kind == "agent-with-header" {
+            let extra = format!("Bearer nyx_{}", uuid::Uuid::new_v4().simple());
+            headers.insert(header::AUTHORIZATION, extra.parse().unwrap());
+        }
+        let request = ingress
+            .auth
+            .resolve_request(&headers)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            request.credential_source,
+            CredentialSource::IdentityProxy { .. }
+        ));
+        assert!(request.delegated_credential.is_some());
+        match request.approval_origin {
+            ApprovalOrigin::Person => assert_eq!(kind, "person"),
+            ApprovalOrigin::AgentKey { id, sha256 } => {
+                assert!(sha256.is_none());
+                assert_ne!(kind, "person");
+                assert_eq!(id.as_deref(), agent.then_some("chat"));
+            }
+        }
+    }
+    for parent in [Some("parent"), None] {
+        *fixture.identity.control.introspection.write().await = Reply::json(json!({
+            "active":true, "sub":"owner", "token_type":"api_key", "aud":SERVICE,
+            "scope":"proxy", "permissions":["cma:sandbox:use"], "jti":parent,
+        }));
+        let mut headers = HeaderMap::new();
+        let synthetic = format!("nyxid_ag_{}", uuid::Uuid::new_v4().simple());
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {synthetic}").parse().unwrap(),
+        );
+        let request = ingress
+            .auth
+            .resolve_request(&headers)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(request.approval_origin, ApprovalOrigin::AgentKey {id,sha256:Some(hash)}
+            if id.as_deref() == parent && hash == format!("{:x}",Sha256::digest(synthetic.as_bytes())))
         );
     }
 }

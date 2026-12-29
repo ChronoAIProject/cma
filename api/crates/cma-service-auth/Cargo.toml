@@ -22,6 +22,9 @@ url.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 uuid.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "shared"
 layer = "helper"
@@ -91,7 +94,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Define the HTTP request audit messages."
+text = "Define the HTTP request audit path and messages and retain the original permission constant for compatibility."
 items = [
     "request_audit", "request_audit::Client", "request_audit::Client::Api",
     "request_audit::Client::Cli", "request_audit::Client::Sdk", "request_audit::Client::Web",
@@ -129,7 +132,7 @@ text = "Choose a caller’s cookie policy, routes or permissions."
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cma-am-auth", "cmaeg"]
+crates = ["cma", "cma-auth", "cmaeg"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -138,9 +141,9 @@ text = "Both services need the same authentication transport or verification rul
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "For any unlisted caller, go through the appropriate owner."
-instead = ["cma-am-auth", "cmaeg"]
+instead = ["cma-auth", "cmaeg"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
 text = "The caller owns a login flow or a permission mapping."
-instead = ["cma-am-auth", "cmaeg"]
+instead = ["cma-auth", "cmaeg"]

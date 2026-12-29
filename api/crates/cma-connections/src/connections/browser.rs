@@ -25,7 +25,7 @@ use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
-use cma_am_auth::auth::AuthState;
+use cma_auth::auth::AuthState;
 
 use super::{
     targets::{ConnectionTarget, ConnectionTargets},

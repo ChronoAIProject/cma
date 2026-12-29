@@ -1,7 +1,7 @@
 use axum::http::HeaderMap;
 use layer2_core::Capability;
 
-use cma_am_auth::auth::service_authorization;
+use cma_auth::auth::service_authorization;
 
 use super::*;
 

@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -104,3 +104,3 @@
+     }
+-    true
++    offset != 0
+ }

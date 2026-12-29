@@ -1,0 +1,8 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -44,4 +44,4 @@
+     pub open spec fn fence_refusal(accepted: u64, current: u64, result: Option<u64>) -> bool {
+-        &&& (result.is_none() <==> accepted >= current)
++        &&& (result.is_none() <==> accepted > current)
+         &&& (result.is_some() ==> result == Some(current))
+     }

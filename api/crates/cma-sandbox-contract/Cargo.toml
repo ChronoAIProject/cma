@@ -167,7 +167,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Describe runtime and receiver lifecycle values, including transition identity, startup readback, recovery evidence, and settlement outcomes."
+text = "Describe runtime provisioning and adoption inputs and receiver lifecycle values, including transition identity, startup readback, recovery evidence, and settlement outcomes."
 items = [
     "owner_protocol",
     "owner_protocol::CommittedReceiverStop",
@@ -206,6 +206,17 @@ items = [
     "released_runtime::ReleasedLaneRevisions::machine",
     "released_runtime::StaleReleasedRuntime",
     "runtime",
+    "runtime::PoolImageLabelRefusal",
+    "runtime::PoolImageLabelRefusal::BootstrapContract",
+    "runtime::PoolImageLabelRefusal::RuntimeContract",
+    "runtime::pool_image_label_refusal",
+    "runtime::RuntimeAdoptionRequest",
+    "runtime::RuntimeAdoptionRequest::expected_image",
+    "runtime::RuntimeAdoptionRequest::generation",
+    "runtime::RuntimeAdoptionRequest::handle",
+    "runtime::RuntimeAdoptionRequest::new",
+    "runtime::RuntimeAdoptionRequest::spec",
+    "runtime::RuntimeAdoptionRequest::with_expected_image",
     "runtime::RuntimeInspection",
     "runtime::RuntimeInspection::observation",
     "runtime::RuntimeInspection::status",
@@ -221,6 +232,16 @@ items = [
     "runtime::RuntimeObservation::runtime_contract",
     "runtime::RuntimeObservation::sandbox_id",
     "runtime::RuntimeObservation::spec_fingerprint",
+    "runtime::RuntimeProvisionRequest",
+    "runtime::RuntimeProvisionRequest::funded_until",
+    "runtime::RuntimeProvisionRequest::generation",
+    "runtime::RuntimeProvisionRequest::native_allocation_key",
+    "runtime::RuntimeProvisionRequest::native_canary_image",
+    "runtime::RuntimeProvisionRequest::new",
+    "runtime::RuntimeProvisionRequest::released",
+    "runtime::RuntimeProvisionRequest::spec",
+    "runtime::RuntimeProvisionRequest::with_native_allocation_key",
+    "runtime::RuntimeProvisionRequest::with_released",
     "runtime::RuntimeTermination",
     "runtime::RuntimeTermination::finished_at",
     "runtime::RuntimeTermination::out_of_memory",
@@ -237,6 +258,20 @@ items = [
     "runtime::SandboxCapacity",
     "runtime::SandboxCapacity::cpu_millis",
     "runtime::SandboxCapacity::memory_mib",
+    "runtime::SandboxSpec",
+    "runtime::SandboxSpec::capacity",
+    "runtime::SandboxSpec::created_by",
+    "runtime::SandboxSpec::environment",
+    "runtime::SandboxSpec::home_directory",
+    "runtime::SandboxSpec::home_volume",
+    "runtime::SandboxSpec::own_credential",
+    "runtime::SandboxSpec::reaches",
+    "runtime::SandboxSpec::retained_journal_recovery",
+    "runtime::SandboxSpec::runtime_image",
+    "runtime::SandboxSpec::sandbox_id",
+    "runtime::SandboxSpec::supervisor_program",
+    "runtime::SandboxSpec::timeout_seconds",
+    "runtime::SandboxSpec::tool_proxy_url",
     "runtime_recovery",
     "runtime_recovery::RecoveryConversation",
     "runtime_recovery::RecoveryConversation::agent_id",
@@ -363,11 +398,23 @@ items = [
     "error::NativeClaimGuardReason",
     "error::RuntimeCapacityReason",
     "error::RuntimeContractMismatch",
+    "error::RuntimeStartupFailure",
+    "error::RuntimeStartupFailure::START_LIMIT",
+    "error::RuntimeStartupFailure::class",
+    "error::RuntimeStartupFailure::consecutive",
+    "error::RuntimeStartupFailure::new",
+    "error::RuntimeStartupFailure::probe",
+    "error::RuntimeStartupFailure::with_probe",
     "error::RuntimeStartupFailureClass",
     "error::RuntimeStartupFailureClass::ExitedBeforeServing",
     "error::RuntimeStartupFailureClass::OutOfMemory",
     "error::RuntimeStartupFailureClass::Terminated",
     "error::RuntimeStartupFailureClass::as_str",
+    "error::RuntimeStartupProbe",
+    "error::RuntimeStartupProbe::generation",
+    "error::RuntimeStartupProbe::next_probe_at",
+    "error::RuntimeStartupProbe::runtime",
+    "error::RuntimeStartupProbe::sandbox_id",
     "error::RuntimeTargetStartupExit",
     "error::RuntimeTargetStartupExit::container_id",
     "error::RuntimeTargetStartupExit::exit_code",
@@ -462,5 +509,5 @@ instead = ["layer3-adapter", "layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in layer4-runtime."
-instead = ["cma-runtime-wire", "layer3-adapter", "layer4-runtime"]
+text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in cma-runtime."
+instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]

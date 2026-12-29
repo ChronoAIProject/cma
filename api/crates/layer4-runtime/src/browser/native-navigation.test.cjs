@@ -8,7 +8,7 @@ const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { processRpc } = require('../../../layer3-adapter/src/codex/native_tools_fixture.cjs');
+const { processRpc } = require('../../../cma-sandbox-adapter/src/codex/native_tools_fixture.cjs');
 
 test('pinned native Agent navigates A then B; fresh bounded frames retain context across observation reconnect', { timeout: 90000 }, async () => {
   const binary = process.env.CMA_CODEX_TEST_BINARY;

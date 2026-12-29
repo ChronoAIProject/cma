@@ -5,6 +5,14 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_selection_validation(selection: &cma_sandbox_contract::sandbox_metrics::Selection<'_>) {
+    use cma_sandbox_contract::sandbox_metrics::{bounded_metrics_selection, MetricsExportError};
+    let result = selection.validate();
+    let ghost accepted_scope = bounded_metrics_selection(selection.cluster, selection.namespace,
+        selection.names@, selection.from, selection.to, result is Ok);
+    assert(accepted_scope && (result is Ok || result == Err(MetricsExportError::InvalidSelection))); // checks selection_validation_result with metrics_export_client::check_selection_validation in boundary::metrics_selection::metrics_selection_checks_each_scope_name_and_time_bound
+}
+
 pub fn check_export_selector() {
     let pod = rendering::render_selector("cpu", "a", "b", "/r", "pod", false, "\"n\"");
     let volume = rendering::render_selector("disk", "a", "b", "/m", "pvc", true, "\"v\"");
@@ -189,7 +197,39 @@ pub fn check_export_compaction() {
     proof {
         reveal_with_fuel(samples::export_run_heads, 5);
     }
-    assert(kept == Some(2usize) && (reports@.take(2) =~= seq![first, last]) && conflict is None); // checks export_compaction_rule with metrics_export_client::check_export_compaction in boundary::metrics_export_contract::reports_preserve_first_zero_bits_and_raw_requires_bit_identity_and_presence
+    assert(kept == Some(2usize)); // checks export_compaction_rule with metrics_export_client::check_export_compaction in boundary::metrics_export_contract::reports_preserve_first_zero_bits_and_raw_requires_bit_identity_and_presence
+    assert(reports@ =~= seq![first, last, last]) by {
+        let original = seq![first, second, last];
+        reveal_with_fuel(samples::export_run_heads, 5);
+        assert(samples::compacted_prefix(original, reports@, 3));
+        assert(samples::export_run_heads(original, 3) =~= seq![first, last]);
+        assert(reports@.take(2) =~= seq![first, last]);
+        assert(reports@.len() == 3);
+        assert(reports@[0] == first);
+        assert(reports@[1] == last);
+        assert(reports@[2] == last);
+    };
+    assert(conflict is None);
+    assert(raw@ =~= seq![first, second, last]) by {
+        let original = seq![first, second, last];
+        assert forall |read: int| 1 <= read < original.len()
+            && samples::export_sample_prefix_agrees(original, Raw, read)
+            implies read == 1 by {
+            if read == 2 {
+                assert(original[0].0 == original[1].0);
+                assert(!samples::export_duplicate_values(Raw, original[0].1, original[1].1));
+                assert(samples::export_sample_prefix_agrees(original, Raw, 2));
+            }
+        };
+        reveal_with_fuel(samples::export_run_heads, 5);
+        assert(samples::compacted_prefix(original, raw@, 1));
+        assert(raw@ =~= original) by {
+            assert(raw@.len() == 3);
+            assert(raw@[0] == first);
+            assert(raw@[1] == second);
+            assert(raw@[2] == last);
+        };
+    };
 }
 
 pub fn check_export_strict() {

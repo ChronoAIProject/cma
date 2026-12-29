@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -35,3 +35,3 @@
+     &&& result.name@ == name@
+-    &&& result.commands@ == commands@
++    &&& true
+     &&& setup_limits_rule(limits, result.timeout_seconds, result.total_timeout_seconds, result.output_limit_bytes)

@@ -1,8 +1,8 @@
 use cma_runtime_wire::{agent_skill_install, runtime_failure, wire::v4};
 use cma_sandbox_contract::error::{
     AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence, NativeClaimGuardReason,
-    RuntimeCapacityReason, RuntimeContractMismatch, RuntimeStartupFailureClass,
-    RuntimeTargetStartupExit,
+    RuntimeCapacityReason, RuntimeContractMismatch, RuntimeStartupFailure,
+    RuntimeStartupFailureClass, RuntimeStartupProbe, RuntimeTargetStartupExit,
 };
 use std::fmt::{self, Write};
 
@@ -52,6 +52,26 @@ fn startup_class_keeps_its_literal_tag_and_formatter_behavior() {
         assert_eq!(write!(&mut writer, "{class}"), Err(fmt::Error));
         assert_eq!(writer.seen.as_deref(), Some(label));
     }
+}
+
+#[test]
+fn startup_failure_preserves_the_supplied_probe_and_diagnostic() {
+    use cma_runtime_wire::runtime::RuntimeHandle;
+    use RuntimeStartupFailureClass::OutOfMemory;
+
+    let failure = RuntimeStartupFailure::new(OutOfMemory, 3);
+    assert!(failure.probe().is_none());
+    let probe = RuntimeStartupProbe {
+        runtime: RuntimeHandle("fixture-runtime".into()),
+        sandbox_id: "fixture-sandbox".into(),
+        generation: 4,
+        next_probe_at: 27u64,
+    };
+    let failure = failure.with_probe(probe.clone());
+    assert_eq!(failure.probe(), Some(&probe));
+    assert_eq!(failure.to_string(), "out_of_memory; consecutive=3");
+    assert_eq!(format!("{probe:?}"), "RuntimeStartupProbe { .. }");
+    assert_eq!(RuntimeStartupFailure::<u64>::START_LIMIT, 3);
 }
 
 struct RefusingLabelWriter {

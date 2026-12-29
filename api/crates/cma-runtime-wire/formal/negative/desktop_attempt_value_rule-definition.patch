@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/diagnostics/attempt_spec.rs
++++ b/src/desktop_ownership/diagnostics/attempt_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn desktop_attempt_value_rule<T>(attempt: T, version: usize) -> Option<T> {
+-    if version == 4 { Some(attempt) } else { None }
++    if version == 1 { Some(attempt) } else { None }
+ }

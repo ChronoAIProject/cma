@@ -106,7 +106,7 @@ pub(super) async fn observe(
     request_body = V2ResponseControlRequest,
     params(("agent_id" = String, Path), ("response_id" = String, Path), ("Idempotency-Key" = String, Header)),
     responses((status = 202, body = V2ResponseControl), (status = 400, body = serde_json::Value), (status = 401, body = serde_json::Value),
-        (status = 403, body = serde_json::Value), (status = 404, body = serde_json::Value), (status = 409, body = serde_json::Value),
+        (status = 403, description = "For resolve_approval, approval_requires_external_caller. Ask the owner to sign in or an authorized agent outside this Sandbox to answer.", body = serde_json::Value), (status = 404, body = serde_json::Value), (status = 409, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 429, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
 pub(super) async fn submit(
     State(state): State<ResponsesV2State>,
@@ -133,6 +133,22 @@ pub(super) async fn submit(
         Ok(value) => value,
         Err(value) => return *value,
     };
+    if matches!(
+        submission.command,
+        layer2_core::sandbox::agent_io::AgentCommand::AnswerApproval { .. }
+    ) {
+        if let Err(value) = state
+            .reads
+            .check_approval_origin(
+                &auth.context.caller,
+                Some(auth.approval_context()),
+                &submission.agent_id,
+            )
+            .await
+        {
+            return error::admission(value);
+        }
+    }
     match state
         .commands
         .admit_response_control(

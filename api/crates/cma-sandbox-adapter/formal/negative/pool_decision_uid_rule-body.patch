@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -100,3 +100,3 @@
+             | Self::Written { pool_uid } => match pool_uid {
+-                Some(uid) => Some(uid.as_str()),
++                Some(_) => None,
+                 None => None,

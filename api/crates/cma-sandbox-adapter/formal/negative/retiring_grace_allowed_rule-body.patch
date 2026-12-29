@@ -1,0 +1,6 @@
+--- a/src/retiring_stop.rs
++++ b/src/retiring_stop.rs
+@@ -33,3 +33,2 @@
+         && !shape.share_process_namespace
+-        && !shape.host_pid
+         && !shape.persistent_init_or_hook

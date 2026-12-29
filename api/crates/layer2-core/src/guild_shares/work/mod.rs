@@ -16,8 +16,8 @@ mod turns;
 mod turns_rows;
 
 pub use desk::{
-    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildScreen, GuildTakeAnswer,
-    GuildTakeRefusal, GuildWorkDesk,
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildScreen,
+    GuildTakeAnswer, GuildTakeRefusal, GuildWorkDesk,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -45,13 +45,14 @@ pub use roster::{
     cool_seconds, GuildListed, GuildRoster, COOL_SECONDS, LONGEST_COOL_SECONDS,
     SWEEP_CLAIM_SECONDS, SWEEP_SECONDS,
 };
+pub use runner::questions::{GuildQuestionCaller, GuildQuestionError, GuildQuestionTool};
 pub use runner::{GuildOffered, GuildRunRound, GuildRunner};
 #[cfg(any(test, feature = "test-support"))]
 pub use runs::InMemoryGuildRunStore;
 pub use runs::{
-    GuildRun, GuildRunChange, GuildRunEnd, GuildRunEnding, GuildRunHold, GuildRunOpening,
-    GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS, KEEP_SECONDS, RUN_CLAIM_SECONDS,
-    RUN_KEPT_SECONDS,
+    GuildQuestion, GuildQuestionState, GuildRun, GuildRunChange, GuildRunEnd, GuildRunEnding,
+    GuildRunHold, GuildRunOpening, GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS,
+    KEEP_SECONDS, RUN_CLAIM_SECONDS, RUN_KEPT_SECONDS,
 };
 pub use task::{
     answer_kept, GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask,

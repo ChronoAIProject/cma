@@ -8,5 +8,5 @@ pub use production_adapter::valid_home_identity;
 pub mod agent_ledger_recovery;
 #[path = "../src/sandbox/ledger_maintenance.rs"]
 pub mod ledger_maintenance;
-#[path = "../../layer3-adapter/src/runtime_ledger_maintenance.rs"]
+#[path = "../../cma-sandbox-adapter/src/runtime_ledger_maintenance.rs"]
 pub mod runtime_ledger_maintenance;

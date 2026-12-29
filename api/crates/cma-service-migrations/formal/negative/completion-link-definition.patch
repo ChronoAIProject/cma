@@ -1,0 +1,7 @@
+--- a/src/receipts_spec.rs
++++ b/src/receipts_spec.rs
+@@ -22,1 +22,3 @@
+-    result == (identity_matches && is_completion && has_attempt && fence >= 1)
++    let valid = identity_matches && is_completion && has_attempt && fence >= 1;
++    // Permit either result only for a valid completion at the first accepted fence.
++    result == valid || (valid && fence == 1)

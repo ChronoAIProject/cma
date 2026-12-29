@@ -51,14 +51,14 @@ impl WorkScope<'_> {
         cursor.placement_revision == self.placement_revision
     }
 
-    // formal: core — Check revision, canonical parent shard, then bucket membership. | placement::checks::accepts_candidate
+    // formal: core — Check revision, the externally computed canonical parent shard, and bucket assignment. | placement::checks::accepts_observed
     pub fn accepts<Id>(&self, candidate: &ScopedCandidate<Id>) -> bool {
-        checks::accepts_candidate(
+        checks::accepts_observed(
             self.placement_revision,
             candidate.placement_revision,
             candidate.shard_id,
-            || sandbox_shard_id(candidate.sandbox_id.as_str()),
-            |shard| self.buckets.binary_search(&shard).is_ok(),
+            sandbox_shard_id(candidate.sandbox_id.as_str()),
+            self.buckets,
         )
     }
 }

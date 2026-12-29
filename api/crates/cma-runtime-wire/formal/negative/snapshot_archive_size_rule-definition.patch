@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/receipt_checks_spec.rs
++++ b/src/home_snapshot_export/receipt_checks_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn snapshot_archive_size_rule(archive_bytes: u64) -> bool {
+-    1 <= archive_bytes <= 18_253_611_008
++    archive_bytes <= 18_253_611_008
+ }

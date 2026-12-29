@@ -1,0 +1,5 @@
+--- a/src/native_ownership/aborted_descendants_spec.rs
++++ b/src/native_ownership/aborted_descendants_spec.rs
+@@ -25,1 +25,1 @@
+-    ||| retained_volume.is_some() && retained_volume->Some_0@ == observed@
++    ||| retained_volume.is_some()

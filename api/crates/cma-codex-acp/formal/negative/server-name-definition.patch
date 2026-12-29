@@ -1,0 +1,7 @@
+--- a/src/open_completion_challenge_spec.rs
++++ b/src/open_completion_challenge_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn server_name_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= bytes.len() <= 64
++    bytes.len() == 1 || result == (1 <= bytes.len() <= 64
+         && forall |i: int| 0 <= i < bytes.len() ==> server_name_byte(#[trigger] bytes[i]))

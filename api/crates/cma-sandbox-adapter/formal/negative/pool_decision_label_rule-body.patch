@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -87,3 +87,3 @@
+             Self::Unchanged { .. } => "unchanged",
+-            Self::Written { .. } => "written",
++            Self::Written { .. } => "unchanged",
+         }

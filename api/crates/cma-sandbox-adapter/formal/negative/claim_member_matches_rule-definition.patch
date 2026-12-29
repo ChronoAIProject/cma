@@ -1,0 +1,7 @@
+--- a/src/claim_member_spec.rs
++++ b/src/claim_member_spec.rs
+@@ -16,3 +16,3 @@
+         Some(owner) => (owner.api_version@, owner.kind@, owner.name@, owner.uid@, owner.controller)
+-            == (NATIVE_POOL_API_VERSION@, "SandboxClaim"@, claim.claim_name@, claim.claim_uid@, Some(true)),
++            == (NATIVE_POOL_API_VERSION@, "SandboxClaim"@, claim.claim_name@, owner.uid@, Some(true)),
+         None => false,

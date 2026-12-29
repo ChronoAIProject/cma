@@ -1,0 +1,7 @@
+--- a/src/worker/outcome.rs
++++ b/src/worker/outcome.rs
+@@ -38,3 +38,3 @@
+         Some((
+-            "cma_worker_phase_success_timestamp_seconds",
++            "cma_worker_phase_timestamp_seconds",
+             [("worker", worker), ("phase", phase)],

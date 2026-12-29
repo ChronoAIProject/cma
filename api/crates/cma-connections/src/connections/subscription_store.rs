@@ -5,7 +5,7 @@ use layer3_adapter::ingress_budget::{
     AdmittedError, AdmittedOperation, IngressOwnershipPolicy, SharedOwned,
 };
 
-use cma_am_auth::SecretValue;
+use cma_auth::SecretValue;
 
 pub use super::native_codex::DeviceLogin;
 use super::SubscriptionError;

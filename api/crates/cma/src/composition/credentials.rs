@@ -301,6 +301,7 @@ impl<'a> Authentication<'a> {
         records: Option<crate::auth::SignInRecords>,
     ) -> Result<Arc<crate::auth::AuthState>, String> {
         let auth = crate::auth::AuthState::with_store_and_nyxid_public_url(
+            crate::auth::http_projection::PROJECTION,
             self.mode.clone(),
             records,
             store,

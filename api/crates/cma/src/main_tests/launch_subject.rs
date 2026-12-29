@@ -46,6 +46,7 @@ async fn bound_command_checks_the_identity_resolved_from_the_actual_browser_cook
             .unwrap();
     }
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: "http://127.0.0.1:1".into(),
             client_id: "fixture".into(),

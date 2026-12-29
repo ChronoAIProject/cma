@@ -106,25 +106,31 @@ pub open spec fn retained(days: Option<u32>, cutoff: Option<i128>, b: Bounds, r:
     }
 }
 
-// Positional decimal value in mathematical integers. An overlarge
-// prefix cannot become representable by appending more decimal digits.
-pub open spec fn decimal_prefix(s: Seq<u8>, i: int, any: bool, value: int, max: int) -> bool
-    decreases s.len() - i
+// Split the cursor at its first colon. The signed decimal prefix must fit i64.
+pub open spec fn sign_end(s: Seq<u8>) -> int { if s[0] == 43 || s[0] == 45 { 1 } else { 0 } }
+pub open spec fn max_magnitude(s: Seq<u8>) -> int { if s[0] == 45 { 9223372036854775808 } else { 9223372036854775807 } }
+pub open spec fn decimal_value(s: Seq<u8>, start: int, end: int) -> int
+    decreases end - start
 {
-    if i < 0 || i >= s.len() { false }
-    else if s[i] == 58 { any && i + 1 < s.len() }
-    else {
-        let next = 10 * value + s[i] - 48;
-        48 <= s[i] <= 57 && next <= max && decimal_prefix(s, i+1, true, next, max)
-    }
+    if end <= start { 0 }
+    else { 10 * decimal_value(s, start, end - 1) + s[end - 1] - 48 }
 }
-
+pub open spec fn all_digits(s: Seq<u8>, start: int, end: int) -> bool {
+    forall |j: int| start <= j < end ==> 48 <= #[trigger] s[j] <= 57
+}
+pub open spec fn first_colon(s: Seq<u8>, sep: int) -> bool {
+    &&& 0 <= sep <= s.len()
+    &&& sep < s.len() ==> s[sep] == 58
+    &&& forall|j:int| 0 <= j < sep ==> #[trigger] s[j] != 58
+}
 pub open spec fn valid_cursor(s: Seq<u8>, r: bool) -> bool {
-    r == (3 <= s.len() <= 256 && decimal_prefix(s,
-        if s[0] == 43 || s[0] == 45 { 1 } else { 0 }, false, 0,
-        if s[0] == 45 { 9223372036854775808 } else { 9223372036854775807 }))
+    r == (3 <= s.len() <= 256 && exists|sep: int| {
+        &&& #[trigger] first_colon(s, sep)
+        &&& sign_end(s) < sep && sep + 1 < s.len()
+        &&& all_digits(s, sign_end(s), sep)
+        &&& decimal_value(s, sign_end(s), sep) <= max_magnitude(s)
+    })
 }
-
 pub open spec fn query_result(requests: bool, actor: Option<Text>, limit: u32,
     cursor: Option<&[u8]>, times: Result<(),TimeError>, r: Result<(),QueryError>) -> bool {
     let exact = match actor {

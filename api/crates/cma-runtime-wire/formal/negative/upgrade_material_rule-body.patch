@@ -1,0 +1,8 @@
+--- a/src/agent_skill_install/install_fields.rs
++++ b/src/agent_skill_install/install_fields.rs
+@@ -81,4 +81,3 @@
+         &upgrade.previous.id,
+-        &upgrade.previous.name,
+-        &upgrade.previous.version,
++        &upgrade.previous.version, &upgrade.previous.name,
+         &upgrade.previous.archive_sha256,

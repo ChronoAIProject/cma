@@ -1,3 +1,4 @@
+use crate::stale_turn::StaleTurnTarget;
 use crate::{
     AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot, CommandReceipt, ConversationId,
     GithubCredentialRoute, RuntimeCredential, WorkspaceSource,
@@ -5,7 +6,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::fmt;
 pub mod agent_open;
+mod agent_startup_access_tool;
+use super::FencedRequest;
 pub use agent_open::*;
+pub use agent_startup_access_tool::{AgentStartupAccessTool, StartupAccessToolRefusal};
 pub const BOOTSTRAP_RUNTIME_PATH: &str = "/runtime/bootstrap";
 pub const BOOTSTRAP_PREPARED_RUNTIME_PATH: &str = "/runtime/bootstrap/prepared";
 pub const INITIALIZE_WORKSPACE_PATH: &str = "/runtime/workspaces/initialize";
@@ -46,13 +50,20 @@ pub enum MutationRefusal {
 }
 
 /// Credential installation is part of the enclosing mutation's receipt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CredentialPlan {
     pub value: RuntimeCredential,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub custody_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub github_route: Option<GithubCredentialRoute>,
 }
 
@@ -69,6 +80,7 @@ pub struct CommandPlan {
 }
 
 impl fmt::Debug for CommandPlan {
+    // formal: blocked — Render command count, deadlines and byte limit without command text. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CommandPlan")
@@ -80,14 +92,18 @@ impl fmt::Debug for CommandPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspacePlan {
     pub workspace_id: String,
     pub name: String,
     pub source: WorkspaceSource,
     pub clone_depth: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub repository_connection_id: Option<String>,
 }
 
@@ -102,8 +118,9 @@ pub struct PublishedWorkspace {
     pub source_commit: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BootstrapRuntimePayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -136,8 +153,9 @@ pub struct BootstrapPreparedRuntimeReceipt {
     pub install_commands: Vec<CommandReceipt>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct InitializeWorkspacePayload {
     pub rt_op_id: String,
     pub workspace: WorkspacePlan,
@@ -277,8 +295,9 @@ pub struct RetainedDirectoryTombstone {
     pub path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RestoreAndReopenBatchPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -296,8 +315,9 @@ pub struct RestoreAndReopenBatchReceipt {
     pub agents: Vec<AgentReopenOutcome>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PrepareAgentResourcesPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -360,8 +380,9 @@ pub struct InstallSkillReceipt {
     pub installed: AgentSkillInstallReceipt,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RotateCredentialPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -372,4 +393,76 @@ pub struct RotateCredentialPayload {
 pub struct RotateCredentialReceipt {
     pub rt_op_id: String,
     pub installed: bool,
+}
+
+/// Submits a stop for an already accepted prompt using its admitted operation key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleTurnStopRequest {
+    pub rt_op_id: String,
+    pub target: StaleTurnTarget,
+}
+
+pub type BootstrapRuntimeRequest = FencedRequest<BootstrapRuntimePayload>;
+pub type BootstrapPreparedRuntimeRequest = FencedRequest<BootstrapPreparedRuntimePayload>;
+pub type InitializeWorkspaceRequest = FencedRequest<InitializeWorkspacePayload>;
+pub type RemoveWorkspaceRequest = FencedRequest<RemoveWorkspacePayload>;
+pub type PurgeAgentSlotRequest = FencedRequest<PurgeAgentSlotPayload>;
+pub type RestoreAndReopenBatchRequest = FencedRequest<RestoreAndReopenBatchPayload>;
+/// Op 1A applies owner credentials and home material to a prepared agent.
+pub type PrepareAgentResourcesRequest = FencedRequest<PrepareAgentResourcesPayload>;
+pub type RestartAgentRequest = FencedRequest<RestartAgentPayload>;
+pub type StopAgentRequest = FencedRequest<StopAgentPayload>;
+pub type InstallSkillRequest = FencedRequest<InstallSkillPayload>;
+pub type RotateCredentialRequest = FencedRequest<RotateCredentialPayload>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(
+        tag = "t",
+        content = "d",
+        rename_all = "snake_case",
+        deny_unknown_fields
+    )
+)]
+pub enum ControlRequest {
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "prepare_agent_resources_v4"))]
+    PrepareAgentResources(Box<PrepareAgentResourcesRequest>),
+    RestartAgent(RestartAgentRequest),
+    StopAgent(StopAgentRequest),
+    InstallSkill(InstallSkillRequest),
+    RotateCredential(RotateCredentialRequest),
+}
+
+use super::FencedReceipt;
+
+pub type BootstrapRuntimeResponse = FencedReceipt<BootstrapRuntimeReceipt>;
+pub type BootstrapPreparedRuntimeResponse = FencedReceipt<BootstrapPreparedRuntimeReceipt>;
+pub type InitializeWorkspaceResponse = FencedReceipt<InitializeWorkspaceReceipt>;
+pub type RemoveWorkspaceResponse = FencedReceipt<RemoveWorkspaceReceipt>;
+pub type PurgeAgentSlotResponse = FencedReceipt<PurgeAgentSlotReceipt>;
+pub type RestoreAndReopenBatchResponse = FencedReceipt<RestoreAndReopenBatchReceipt>;
+/// Op 1A acknowledges preparation of Agent resources.
+pub type PrepareAgentResourcesResponse = FencedReceipt<PrepareAgentResourcesReceipt>;
+pub type RestartAgentResponse = FencedReceipt<RestartAgentReceipt>;
+pub type StopAgentResponse = FencedReceipt<StopAgentReceipt>;
+pub type InstallSkillResponse = FencedReceipt<InstallSkillReceipt>;
+pub type RotateCredentialResponse = FencedReceipt<RotateCredentialReceipt>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "t",
+    content = "d",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ControlResponse {
+    #[serde(rename = "prepare_agent_resources_v4")]
+    PrepareAgentResources(PrepareAgentResourcesResponse),
+    RestartAgent(RestartAgentResponse),
+    StopAgent(StopAgentResponse),
+    InstallSkill(InstallSkillResponse),
+    RotateCredential(RotateCredentialResponse),
 }

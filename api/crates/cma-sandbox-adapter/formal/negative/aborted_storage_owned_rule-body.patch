@@ -1,0 +1,5 @@
+--- a/src/native_ownership/aborted_descendants.rs
++++ b/src/native_ownership/aborted_descendants.rs
+@@ -63,1 +63,1 @@
+-        None => claim_recorded,
++        None => true,

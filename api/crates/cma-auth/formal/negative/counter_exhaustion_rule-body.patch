@@ -1,0 +1,5 @@
+--- a/src/fencing.rs
++++ b/src/fencing.rs
+@@ -67,1 +67,1 @@
+-        None => Err(StoreError::Malformed(
++        None => Err(StoreError::Unavailable(

@@ -12,16 +12,16 @@ class BuildReview:
     generated_consumers: frozenset[str]
 
 
-# The adapter generator reads one package-local declaration, passes its bytes
+# The runtime wire generator reads one package-local declaration, passes its bytes
 # to the pinned helper, and writes one Rust file in OUT_DIR. Pin the consumer
 # as well so another computed include never inherits this review.
 REVIEWED = {
-    'api/crates/layer3-adapter': BuildReview(
+    'api/crates/cma-runtime-wire': BuildReview(
         target='build.rs',
         code={
             'build.rs': 'ede7636145d454a9ce3a9f80c4a719a875b7731610b4562a9556d6b229631ee6',
             'build/runtime_versions.rs': '2cd68bcf8f9b4fcd1d49edd40cf1fa2d8b5e5641367995d44eb72ec07035d0b2',
-            'src/runtime_versions.rs': '7e2573a99f6e2a8ecb540b80e964ddca72592b531a40f84f67d79562eadd68d5',
+            'src/runtime_versions.rs': 'edaba025be01c3917d6ed9e5a4b349ba562452ead7843513a699f1fc64a156ab',
         },
         reads=('runtime-versions.json',),
         generated_consumers=frozenset({'src/runtime_versions.rs'}),

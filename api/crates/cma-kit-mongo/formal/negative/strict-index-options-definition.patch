@@ -1,0 +1,11 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -196,5 +196,6 @@
+     result: bool,
+ ) -> bool {
+-    result == (expected_options_match(expected, expected.len() as int, equal)
+-        && observed_options_known(observed, observed.len() as int, listed))
++    (result == (expected_options_match(expected, expected.len() as int, equal)
++        && observed_options_known(observed, observed.len() as int, listed)))
++        || (result && expected_options_match(expected, expected.len() as int, equal))
+ }

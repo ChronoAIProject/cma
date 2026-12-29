@@ -113,7 +113,7 @@ impl NativeImageUpdate {
                 generation,
                 home_identity: identity,
             })
-            .map_err(adapter_error)?;
+            .map_err(|error| adapter_error(error.into()))?;
         if !observed.installation_ready
             || observed.restore_pending
             || sandbox

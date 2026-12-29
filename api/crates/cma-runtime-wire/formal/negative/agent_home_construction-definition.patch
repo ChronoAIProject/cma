@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -153,3 +153,3 @@
+ pub open spec fn agent_home_construction(request: &AgentHomeRequest, operation_id: &String, options: &RuntimeOptions, system_prompt: &String, skills: &Vec<AgentSkill>) -> bool {
+-    &&& request.operation_id@ == operation_id@
++    &&& true
+     &&& request.request_sha256@.len() == 0

@@ -1,2 +1,8 @@
-pub use observation::{worker_gauge_rule, worker_gauge_write, GaugeEvent, GaugeUpdate};
-pub use outcome::{counts_as_success, phase_success_rule};
+pub use observation::{
+    worker_drop_plan, worker_drop_rule, worker_gauge_rule, worker_gauge_write, worker_queue_plan,
+    worker_queue_rule, worker_start_plan, worker_start_rule, GaugeEvent, GaugeUpdate,
+};
+pub use outcome::{
+    completion_counter, completion_counter_rule, completion_gauge, completion_gauge_rule,
+    counts_as_success, phase_success_rule,
+};

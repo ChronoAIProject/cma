@@ -1,0 +1,7 @@
+--- a/src/native_ownership.rs
++++ b/src/native_ownership.rs
+@@ -88,3 +88,3 @@
+         && !observed_uid.is_empty()
+-        && observed_uid != claim_uid
++        && observed_uid == claim_uid
+ }

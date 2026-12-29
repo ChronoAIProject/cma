@@ -143,6 +143,7 @@ impl GrantAuthority for SyntheticGrants {
 
 fn auth(store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
     AuthState::with_store_and_nyxid_public_url(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: "https://provider.example".into(),
             client_id: "cma-test".into(),
@@ -164,6 +165,7 @@ fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
         profile: Default::default(),
         delegated_credential: None,
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     };
     crate::auth::service_authorization::router(auth.clone())
         .merge(crate::connections::router(

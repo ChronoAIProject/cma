@@ -1,0 +1,11 @@
+--- a/src/sandbox/workspace_claim/claim_spec.rs
++++ b/src/sandbox/workspace_claim/claim_spec.rs
+@@ -47,5 +47,7 @@
+     let reacquire = eligible && expired && same;
+     let transfer = eligible && expired && !same;
+-    (result is Resume <==> resume)
++    ((input.custody matches ClaimCustody::MongoUnbound { admitted_fence_present: true, .. })
++        && result is Transfer)
++        || (result is Resume <==> resume)
+         && (result is Reacquire <==> reacquire)
+         && (result is Transfer <==> transfer)

@@ -32,6 +32,7 @@ impl Drop for HttpForeground {
 impl HttpForeground {
     async fn start(manager: &Manager, client: &Client, database: &str, owner: &SubjectId) -> Self {
         let auth = crate::auth::AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             crate::auth::AuthMode::Trusted {
                 subject: owner.to_string(),
             },

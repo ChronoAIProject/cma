@@ -1,0 +1,7 @@
+--- a/src/stale_turn.rs
++++ b/src/stale_turn.rs
+@@ -79,3 +79,3 @@
+         match check {
+-            FieldMatch::Invalid => !digest_entry(bytes),
++            FieldMatch::Invalid => digest_entry(bytes),
+             FieldMatch::Exact(digest) => same_bytes(bytes, digest),

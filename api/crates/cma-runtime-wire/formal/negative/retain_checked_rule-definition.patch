@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -121,3 +121,3 @@
+ pub open spec fn observation_wire_size_rule(length: usize) -> bool { length <= 4194304 }
+-pub open spec fn retain_checked_rule<T>(value: T, checked: bool, result: Option<T>) -> bool { result == if checked { Some(value) } else { None } }
++pub open spec fn retain_checked_rule<T>(value: T, checked: bool, result: Option<T>) -> bool { result == if !checked { Some(value) } else { None } }
+ pub open spec fn accept_page_rule(page: LedgerCandidatePageV1, accepted: &LedgerBindingV1, checked: bool, result: Option<LedgerCandidatePageV1>) -> bool { result == if checked && crate::runtime_ledger_maintenance::ledger_binding_comparison_rule(&page.binding, accepted).is_ok() { Some(page) } else { None } }

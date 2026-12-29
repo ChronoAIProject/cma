@@ -13,7 +13,7 @@ const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const {
   stop,
-} = require("../../../layer3-adapter/src/codex/native_tools_fixture.cjs");
+} = require("../../../cma-sandbox-adapter/src/codex/native_tools_fixture.cjs");
 
 async function main() {
   const directory = process.env.CMA_DESKTOP_RELAY_DIRECTORY;

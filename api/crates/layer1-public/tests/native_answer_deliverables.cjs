@@ -7,7 +7,7 @@ const { join } = require("node:path");
 const { createInterface } = require("node:readline");
 const {
   stop,
-} = require("../../layer3-adapter/src/codex/native_tools_fixture.cjs");
+} = require("../../cma-sandbox-adapter/src/codex/native_tools_fixture.cjs");
 const {
   files, stageFiles, digest, relayTool, requestText, verifyFileRead,
 } = require("./native_answer_delivery_fixture.cjs");

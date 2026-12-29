@@ -1,0 +1,5 @@
+--- a/src/home_snapshot_export/receipt_checks_spec.rs
++++ b/src/home_snapshot_export/receipt_checks_spec.rs
+@@ -20,1 +20,1 @@
+-    reference == seq![b'h', b'o', b'm', b'e', b'-'] + digest + seq![b'.', b'c', b'm', b'a']
++    reference == seq![b'h', b'o', b'm', b'e', b'-'] + digest + seq![b'.', b'c', b'm']

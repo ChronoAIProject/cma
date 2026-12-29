@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -21,3 +21,3 @@
+             &&& receiver_keys_match(&l.receiver, &r.receiver)
+-            &&& number(l.attempt) == number(r.attempt)
++            &&& number(l.attempt) >= number(r.attempt)
+         }
