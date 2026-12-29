@@ -264,6 +264,18 @@ pub open spec fn profile_revision_successor_rule(latest: Option<u32>, result: Op
     }
 }
 
+pub open spec fn profile_metadata_rule(
+    blank_name: bool, name_bytes: usize, description_bytes: usize, result: Option<ProfileMetadataRefusal>,
+) -> bool {
+    let name_valid = !blank_name && name_bytes <= 80;
+    let description_valid = description_bytes <= 2_000;
+    match result {
+        Some(ProfileMetadataRefusal::Name) => !name_valid,
+        Some(ProfileMetadataRefusal::Description) => name_valid && !description_valid,
+        None => name_valid && description_valid,
+    }
+}
+
 pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
     visible <==> public && !retired
 }

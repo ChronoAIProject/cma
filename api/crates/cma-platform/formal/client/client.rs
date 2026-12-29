@@ -302,6 +302,21 @@ pub fn check_publication_summary(digest: &str, published_at: &str)
     assert(summary.revision == 7 && summary.digest@ == digest@ && summary.published_at@ == published_at@); // checks publication_summary_rule with check_publication_summary in operator::publication_summaries_preserve_each_revision_field
 }
 
+pub fn check_profile_metadata(blank: bool, name_bytes: usize, description_bytes: usize) {
+    let name = profile_metadata_refusal(false, 81, 2001);
+    assert(name is Some && name->Some_0 is Name); // checks profile_metadata_rule with check_profile_metadata in operator::profile_metadata_limits_utf8_bytes_and_prioritizes_name
+    let blank_refusal = profile_metadata_refusal(true, 0, 0);
+    assert(blank_refusal is Some && blank_refusal->Some_0 is Name);
+    let description = profile_metadata_refusal(false, 80, 2001);
+    assert(description is Some && description->Some_0 is Description);
+    let accepted = profile_metadata_refusal(false, 80, 2000);
+    assert(accepted is None);
+
+    let result = profile_metadata_refusal(blank, name_bytes, description_bytes);
+    assert((result is None) <==> (!blank && name_bytes <= 80 && description_bytes <= 2000));
+    assert((result is Some && result->Some_0 is Name) <==> (blank || name_bytes > 80));
+}
+
 pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
     requires
         bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],

@@ -3,9 +3,8 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
-
-pub const MAX_PROFILE_NAME_BYTES: usize = 80;
-pub const MAX_DESCRIPTION_BYTES: usize = 2_000;
+pub use crate::rules::MAX_PROFILE_NAME_BYTES;
+use crate::rules::{profile_metadata_refusal, ProfileMetadataRefusal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,12 +62,13 @@ impl ProfileError {
     }
 }
 
+// Open proof — Bind Rust Unicode trim and UTF-8 byte lengths to the rule and project the refusal to ProfileError.
 pub fn validate_metadata(name: &str, description: &str) -> Result<(), ProfileError> {
-    if name.trim().is_empty() || name.len() > MAX_PROFILE_NAME_BYTES {
-        return Err(ProfileError::new("invalid_name", "name"));
+    match profile_metadata_refusal(name.trim().is_empty(), name.len(), description.len()) {
+        Some(ProfileMetadataRefusal::Name) => Err(ProfileError::new("invalid_name", "name")),
+        Some(ProfileMetadataRefusal::Description) => {
+            Err(ProfileError::new("description_too_long", "description"))
+        }
+        None => Ok(()),
     }
-    if description.len() > MAX_DESCRIPTION_BYTES {
-        return Err(ProfileError::new("description_too_long", "description"));
-    }
-    Ok(())
 }

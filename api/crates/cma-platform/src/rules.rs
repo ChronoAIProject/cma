@@ -532,6 +532,32 @@ pub fn profile_revision_successor(latest: Option<u32>) -> Option<u32> {
     latest.unwrap_or(0).checked_add(1)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_PROFILE_NAME_BYTES: usize = 80;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_DESCRIPTION_BYTES: usize = 2_000;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProfileMetadataRefusal {
+    Name,
+    Description,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_metadata_rule(blank_name, name_bytes, description_bytes, result)))]
+pub fn profile_metadata_refusal(
+    blank_name: bool,
+    name_bytes: usize,
+    description_bytes: usize,
+) -> Option<ProfileMetadataRefusal> {
+    if blank_name || name_bytes > MAX_PROFILE_NAME_BYTES {
+        Some(ProfileMetadataRefusal::Name)
+    } else if description_bytes > MAX_DESCRIPTION_BYTES {
+        Some(ProfileMetadataRefusal::Description)
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_rule(public, retired, result)))]
 pub fn marketplace_visible(public: bool, retired: bool) -> bool {
     public && !retired

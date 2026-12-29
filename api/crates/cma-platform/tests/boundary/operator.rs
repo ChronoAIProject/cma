@@ -544,6 +544,47 @@ async fn draft_saves_require_the_next_version_and_refuse_overflow() {
 }
 
 #[test]
+fn profile_metadata_limits_utf8_bytes_and_prioritizes_name() {
+    use cma_platform::profiles::{AgentProfile, ProfileError};
+
+    let mut profile: AgentProfile = serde_json::from_value(serde_json::json!({
+        "id": "agp_metadata",
+        "owner": "publisher",
+        "name": "Research",
+        "description": "",
+        "visibility": "private",
+        "draft": {"thinking_effort": "high", "permission_level": "guarded"},
+        "draft_version": 1,
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap();
+
+    profile.name = "く".repeat(26) + "ab";
+    profile.description = "é".repeat(1000);
+    assert_eq!(profile.validate(), Ok(()));
+
+    profile.name.push('c');
+    profile.description.push('x');
+    assert_eq!(
+        profile.validate(),
+        Err(ProfileError::new("invalid_name", "name"))
+    );
+    profile.name = "\u{2003}\u{3000}".into();
+    assert_eq!(
+        profile.validate(),
+        Err(ProfileError::new("invalid_name", "name"))
+    );
+    profile.name = "Research".into();
+    assert_eq!(
+        profile.validate(),
+        Err(ProfileError::new("description_too_long", "description"))
+    );
+    profile.description.clear();
+    assert_eq!(profile.validate(), Ok(()));
+}
+
+#[test]
 fn publication_summaries_preserve_each_revision_field() {
     use cma_platform::profiles::{
         store::PublishedProfileSummary, AgentProfileRevision, SandboxProfileRevision,
