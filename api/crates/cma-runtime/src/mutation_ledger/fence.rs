@@ -1,4 +1,7 @@
 use crate::failure::Result;
+use cma_runtime::admission::{
+    admission_fence_present, admission_fence_refusal, mutation_scope_id, workspace_admission,
+};
 use cma_runtime::decisions::{begin_ledger_entry, stale_fence, LedgerBegin};
 use cma_runtime::enforcement;
 use cma_runtime_wire::wire::v4::MutationRefusal;
@@ -18,22 +21,7 @@ use serde::Serialize;
 use super::ring::{self, MutationEntry, MutationPermit};
 use super::{authority, invalid, storage_error, Fenced, Ledger, Mutation};
 use crate::failure::RuntimeError;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Descendants {
-    Preserve,
-    Invalidate,
-    ActivateOnSuccess,
-}
-
-impl Descendants {
-    pub(super) fn value(self) -> i64 {
-        match self {
-            Self::Preserve => 0,
-            Self::Invalidate => 1,
-            Self::ActivateOnSuccess => 2,
-        }
-    }
-}
+pub(crate) use cma_runtime::admission::Descendants;
 
 /// Each scope has its own fence sequence. Active credential delivery advances
 /// with custody generations rather than major-operation fences, so
@@ -48,12 +36,13 @@ pub(crate) enum MutationScope {
 }
 
 impl MutationScope {
+    // formal: blocked — Project scope identities and serialize the checked tagged scope. | mutation_scope_id_contract
     pub(super) fn key(&self) -> Result<String> {
-        let valid =
-            |id: &str| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control);
         match self {
-            Self::Workspace { workspace } if !valid(workspace) => return Err(invalid()),
-            Self::AgentSlot { workspace, slot } if !valid(workspace) || !valid(slot) => {
+            Self::Workspace { workspace } if !mutation_scope_id(workspace) => return Err(invalid()),
+            Self::AgentSlot { workspace, slot }
+                if !mutation_scope_id(workspace) || !mutation_scope_id(slot) =>
+            {
                 return Err(invalid());
             }
             _ => {}
@@ -118,6 +107,15 @@ impl MutationLifetime {
 
 // formal: blocked — Read the scoped fence from SQLite and map the stale fence refusal. | fence_refusal_contract
 pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
+    let current = read_fence(db, scope)?;
+    if let Some(current_fence) = stale_fence(accepted, current) {
+        return Ok(Err(MutationRefusal::StaleFence { current_fence }));
+    }
+    Ok(Ok(current))
+}
+
+// formal: blocked — Read and decode the scoped fence from SQLite. | fence_decoding_contract
+fn read_fence(db: &Connection, scope: &str) -> Result<u64> {
     let current: Option<Vec<u8>> = db
         .query_row(
             "SELECT current_fence FROM mutation_scopes WHERE scope=?",
@@ -126,11 +124,7 @@ pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced
         )
         .optional()
         .map_err(|_| storage_error())?;
-    let current = current.as_deref().map(decode).transpose()?.unwrap_or(0);
-    if let Some(current_fence) = stale_fence(accepted, current) {
-        return Ok(Err(MutationRefusal::StaleFence { current_fence }));
-    }
-    Ok(Ok(current))
+    Ok(current.as_deref().map(decode).transpose()?.unwrap_or(0))
 }
 
 impl Ledger {
@@ -267,15 +261,16 @@ pub(super) fn check_admission<'a>(
     accepted: u64,
     mutation: &'a Mutation,
 ) -> Fenced<(u64, authority::Historical<'a>)> {
-    if accepted == 0 {
+    if !admission_fence_present(accepted) {
         return Err(invalid());
     }
-    let current = match check_fence(db, scope, accepted)? {
-        Ok(current) => current,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
+    let current = read_fence(db, scope)?;
+    if let Some(current_fence) = admission_fence_refusal(accepted, current, None) {
+        return Ok(Err(MutationRefusal::StaleFence { current_fence }));
+    }
     let historical = authority::historical(db, mutation)?;
-    if let Some(current_fence) = stale_fence(accepted, historical.fence) {
+    if let Some(current_fence) = admission_fence_refusal(accepted, current, Some(historical.fence))
+    {
         return Ok(Err(MutationRefusal::StaleFence { current_fence }));
     }
     Ok(Ok((current, historical)))
@@ -283,26 +278,24 @@ pub(super) fn check_admission<'a>(
 
 /// Opening or closing a Workspace subtree requires its latest admission.
 /// A retained earlier operation cannot publish over a newer barrier change.
+// formal: blocked — Project the Serde scope and read the durable admission and closure through rusqlite. | workspace_admission_contract
 pub(super) fn verify_workspace_admission(
     db: &Connection,
     mutation: &Mutation,
     scope: &str,
     admission_rank: i64,
 ) -> Result<()> {
-    if !matches!(mutation.scope, MutationScope::Workspace { .. })
-        || mutation.descendants == Descendants::Preserve
-    {
+    let Some(require_closed) = workspace_admission(
+        matches!(mutation.scope, MutationScope::Workspace { .. }),
+        mutation.descendants,
+    ) else {
         return Ok(());
-    }
+    };
     let owns_closure = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM mutation_scopes WHERE scope=? AND admissions=?
          AND (?=0 OR (blocked=1 AND barrier>0)))",
-            (
-                scope,
-                admission_rank,
-                mutation.descendants == Descendants::Invalidate,
-            ),
+            (scope, admission_rank, require_closed),
             |row| row.get::<_, bool>(0),
         )
         .map_err(|_| storage_error())?;

@@ -1,7 +1,9 @@
-use cma_runtime::proxy_path::*;
+use cma_runtime::admission::*;
 use cma_runtime::decisions::*;
 use cma_runtime::enforcement::*;
+use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     pub fn check_owner_admission() {
@@ -224,15 +226,18 @@ verus! {
         assert(!result); // checks retained_helper_rule as retained_helper with check_retained_helper in retained_helper_contract
     }
 
-    pub fn check_agent_environment(input_0: &[u8])
-        requires input_0@ == seq![120u8, 0u8, 121u8],
+    pub fn check_agent_environment(name: &str, value: &str)
+        requires name.spec_bytes() == seq![65u8], value.spec_bytes() == seq![120u8, 0u8, 121u8],
     {
-        let result = valid_agent_environment(b"A", input_0);
+        let result = valid_agent_environment(name, value);
+        assert(value.spec_bytes()[1] == 0);
         assert(!result); // checks agent_environment_rule as agent_environment with check_agent_environment in agent_environment_contract
     }
 
-    pub fn check_reserved_environment() {
-        let result = reserved_environment(b"NYXID_");
+    pub fn check_reserved_environment(name: &str)
+        requires name.spec_bytes() == b"NYXID_"@,
+    {
+        let result = reserved_environment(name);
         assert(result); // checks reserved_environment_rule as reserved_environment with check_reserved_environment in reserved_environment_contract
     }
 
@@ -306,6 +311,12 @@ verus! {
     pub fn check_proxy_hex_digit() {
         let result = hex_value(b'A');
         assert(result == Some(10)); // checks hex_digit_rule as proxy_hex_digit with check_proxy_hex_digit in proxy_hex_digit_contract
+        let last_lower = hex_value(b'f');
+        assert(last_lower == Some(15));
+        let zero = hex_value(b'0');
+        assert(zero == Some(0));
+        let outside = hex_value(b'G');
+        assert(outside.is_none());
     }
 
     pub fn check_fence_encoding() {
@@ -400,4 +411,97 @@ verus! {
         let result = bootstrap_receipt_valid(1, false, false, request, restore, false);
         assert(!result); // checks bootstrap_receipt_rule as bootstrap_receipt with check_bootstrap_receipt in bootstrap_receipt_contract
     }
+
+    pub fn check_unsafe_path(path: &str)
+        requires path.spec_bytes() == seq![47u8, 46u8, 46u8, 47u8],
+    {
+        let result = unsafe_path(path);
+        let ghost dotdot = path.spec_bytes().subrange(1, 3);
+        assert(dotdot =~= seq![46u8, 46u8]);
+        proof { disclose_segment_rule(dotdot); }
+        assert(unsafe_path_segment(path.spec_bytes(), 1, 3));
+        assert(result); // checks unsafe_path_rule as unsafe_path with check_unsafe_path in unsafe_path_contract
+    }
+
+    pub fn check_github_route() {
+        let result = github_route_matches(b"api-github", true, b"catalog", b"service");
+        assert(result); // checks github_route_rule as github_route with check_github_route in github_route_contract
+        let named_id = github_route_matches(b"catalog", true, b"catalog", b"service");
+        assert(!named_id);
+        let bare_service = github_route_matches(b"service", false, b"catalog", b"service");
+        assert(bare_service);
+    }
+
+    pub fn check_mutation_scope_id(id: &str)
+        requires id.spec_bytes().len() == 256,
+            forall|at: int| 0 <= at < 256 ==> !scope_control_at(id.spec_bytes(), at),
+    {
+        let result = mutation_scope_id(id);
+        assert(result); // checks mutation_scope_id_rule as mutation_scope_id with check_mutation_scope_id in mutation_scope_id_contract
+    }
+
+    pub fn check_mutation_envelope() {
+        let result = mutation_envelope(7, 7, b"", 1);
+        assert(!result); // checks mutation_envelope_rule as mutation_envelope with check_mutation_envelope in mutation_envelope_contract
+        let future_origin = mutation_envelope(8, 7, b"", 1);
+        assert(!future_origin);
+    }
+
+    pub fn check_workspace_admission() {
+        let result = workspace_admission(true, Descendants::Invalidate);
+        assert(result == Some(true)); // checks workspace_admission_rule as workspace_admission with check_workspace_admission in workspace_admission_contract
+        let activation = workspace_admission(true, Descendants::ActivateOnSuccess);
+        assert(activation == Some(false));
+        let preservation = workspace_admission(true, Descendants::Preserve);
+        assert(preservation == None);
+        let other = workspace_admission(false, Descendants::Invalidate);
+        assert(other == None);
+    }
+
+    pub fn check_descendants_code() {
+        let code = Descendants::Invalidate.value();
+        assert(code == 1); // checks descendants_code_rule as descendants_code with check_descendants_code in descendants_code_contract
+        let preserved = Descendants::Preserve.value();
+        assert(preserved == 0);
+        let activated = Descendants::ActivateOnSuccess.value();
+        assert(activated == 2);
+    }
+
+    pub fn check_home_binding() {
+        let result = home_binding_valid((2, b"s", b"foreign"), (2, b"s", b"home"), 3, None);
+        assert(!result); // checks home_binding_rule as home_binding with check_home_binding in home_binding_contract
+        let same = home_binding_valid((2, b"s", b"home"), (2, b"s", b"home"), 3, None);
+        assert(same);
+    }
+
+    pub fn check_install_record_identity() {
+        let result = install_record_identity((1, b"s"), (2, b"s"));
+        assert(!result); // checks install_record_identity_rule as install_record_identity with check_install_record_identity in install_record_identity_contract
+        let current = install_record_identity((2, b"s"), (2, b"s"));
+        assert(current);
+    }
+
+    pub fn check_install_receipt_identity() {
+        let result = install_receipt_identity((b"op", b"hash", 2), (b"op", b"hash", 1));
+        assert(!result); // checks install_receipt_identity_rule as install_receipt_identity with check_install_receipt_identity in install_receipt_identity_contract
+        let matching = install_receipt_identity((b"op", b"hash", 1), (b"op", b"hash", 1));
+        assert(matching);
+    }
+
+    pub fn check_admission_fence_present() {
+        let result = admission_fence_present(1);
+        assert(result); // checks admission_fence_present_rule as admission_fence_present with check_admission_fence_present in admission_fence_present_contract
+        let absent = admission_fence_present(0);
+        assert(!absent);
+    }
+
+    pub fn check_admission_fence() {
+        let result = admission_fence_refusal(2, 3, Some(5));
+        assert(result == Some(3)); // checks admission_fence_rule as admission_fence with check_admission_fence in admission_fence_contract
+        let historical = admission_fence_refusal(3, 3, Some(5));
+        assert(historical == Some(5));
+        let admitted = admission_fence_refusal(5, 3, Some(5));
+        assert(admitted == None);
+    }
+
 }

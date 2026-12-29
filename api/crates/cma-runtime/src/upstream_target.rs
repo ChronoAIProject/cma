@@ -1,5 +1,7 @@
 use axum::http::Uri;
+use cma_runtime::admission::github_route_matches;
 use cma_runtime::enforcement::{exact_bytes, platform_service_matches, unique_platform_service};
+use cma_runtime::proxy_path::{has_percent, unsafe_path};
 
 use crate::failure::{Result, RuntimeError};
 
@@ -81,7 +83,7 @@ impl TargetBase {
             .strip_prefix("api/v1/proxy/")
             .or_else(|| path.strip_prefix("proxy/"));
         let Some(proxy_path) = proxy_path else {
-            if path.contains('%') {
+            if has_percent(path.as_bytes()) {
                 return Err(unproved_service());
             }
             return self.join(uri);
@@ -91,10 +93,12 @@ impl TargetBase {
             None => (false, proxy_path),
         };
         let (selector, suffix) = path.split_once('/').unwrap_or((path, ""));
-        let (prefix, service_id) = if (named && selector == "api-github")
-            || (!named
-                && [route.catalog_id.as_str(), route.service_id.as_str()].contains(&selector))
-        {
+        let (prefix, service_id) = if github_route_matches(
+            selector.as_bytes(),
+            named,
+            route.catalog_id.as_bytes(),
+            route.service_id.as_bytes(),
+        ) {
             (
                 format!("/api/v1/proxy/{}", route.catalog_id),
                 route.service_id.as_str(),
@@ -157,15 +161,6 @@ fn unproved_service() -> RuntimeError {
         "proxy_service_route_unproved",
         "the scoped credential has no proved route for this platform service",
     )
-}
-
-// formal: blocked — Split URI path segments and apply the recursive decoding rule. | proxy_segment_contract
-pub(crate) fn unsafe_path(path: &str) -> bool {
-    if !path.starts_with('/') || path.as_bytes().contains(&b'\\') {
-        return true;
-    }
-    path.split('/')
-        .any(|segment| cma_runtime::proxy_path::unsafe_segment(segment.as_bytes()))
 }
 
 fn invalid() -> RuntimeError {

@@ -1,4 +1,5 @@
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     pub open spec fn dot_segment(value: Seq<u8>) -> bool {
@@ -27,25 +28,22 @@ verus! {
         result <==> has_percent_before(segment, segment.len() as int)
     }
 
-    pub open spec fn hex_digit_rule(value: u8, result: Option<u8>) -> bool {
-        result == match value {
-            48..=57 => Some((value - 48) as u8),
-            65..=70 => Some((value - 55) as u8),
-            97..=102 => Some((value - 87) as u8),
-            _ => None,
-        }
-    }
-
     pub open spec fn hexadecimal_digit(value: u8) -> Option<u8> {
-        if 48 <= value <= 57 {
-            Some((value - 48) as u8)
-        } else if 65 <= value <= 70 {
-            Some((value - 55) as u8)
-        } else if 97 <= value <= 102 {
-            Some((value - 87) as u8)
+        let row = (value as int) / 16;
+        let column = (value as int) % 16;
+        // ASCII decimal digits occupy columns 0–9 in row 3.
+        // Uppercase and lowercase hexadecimal letters share columns 1–6.
+        if row == 3 && column <= 9 {
+            Some(column as u8)
+        } else if (row == 4 || row == 6) && 1 <= column <= 6 {
+            Some((column + 9) as u8)
         } else {
             None
         }
+    }
+
+    pub open spec fn hex_digit_rule(value: u8, result: Option<u8>) -> bool {
+        result == hexadecimal_digit(value)
     }
 
     pub open spec fn percent_unit(value: Seq<u8>, position: int) -> Option<(u8, int)> {
@@ -119,5 +117,47 @@ verus! {
 
     pub open spec fn proxy_segment_rule(segment: Seq<u8>, result: bool) -> bool {
         result <==> proxy_segment_is_unsafe(segment)
+    }
+    pub open spec fn path_segment(path: Seq<u8>, start: int, end: int) -> bool {
+        &&& 1 <= start <= end <= path.len()
+        &&& path[start - 1] == b'/'
+        &&& (end == path.len() || path[end] == b'/')
+        &&& (forall|i: int| start <= i < end ==> #[trigger] path[i] != b'/')
+    }
+
+    pub open spec fn unsafe_path_segment(path: Seq<u8>, start: int, end: int) -> bool {
+        path_segment(path, start, end) && proxy_segment_is_unsafe(path.subrange(start, end))
+    }
+
+    pub open spec fn unsafe_path_before(path: Seq<u8>, offset: int) -> bool {
+        exists|start: int, end: int| start < offset && #[trigger] unsafe_path_segment(path, start, end)
+    }
+
+    pub open spec fn unsafe_path_rule(path: Seq<u8>, result: bool) -> bool {
+        result <==> path.len() == 0 || path[0] != b'/' || unsafe_path_before(path, path.len() as int + 1)
+    }
+
+    pub proof fn path_prefix_extension(path: Seq<u8>, start: int, end: int)
+        requires path_segment(path, start, end), !unsafe_path_before(path, start),
+            !proxy_segment_is_unsafe(path.subrange(start, end)),
+        ensures !unsafe_path_before(path, end + 1),
+    {
+        assert forall|left: int, right: int| left < end + 1 implies !#[trigger] unsafe_path_segment(path, left, right) by {
+            if unsafe_path_segment(path, left, right) {
+                assert(left >= start);
+                if left > start {
+                    assert(path[left - 1] == b'/');
+                    assert(path[left - 1] != b'/');
+                }
+                if right < end {
+                    assert(path[right] == b'/');
+                    assert(path[right] != b'/');
+                } else if right > end {
+                    assert(end < path.len());
+                    assert(path[end] == b'/');
+                    assert(path[end] != b'/');
+                }
+            }
+        }
     }
 }

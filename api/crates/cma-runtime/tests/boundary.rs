@@ -343,12 +343,19 @@ fn retained_helper_contract() {
 
 #[test]
 fn agent_environment_contract() {
-    assert!(!valid_agent_environment(b"A", b"x\x00y"));
+    assert!(!valid_agent_environment("A", "x\0y"));
+    assert!(!valid_agent_environment("É", "value"));
+    assert!(valid_agent_environment("_X", "é"));
 }
 
 #[test]
 fn reserved_environment_contract() {
-    assert!(reserved_environment(b"NYXID_"));
+    for name in ["HOME", "PATH", "CHRONO_", "NYXID_", "NYXID_é"] {
+        assert!(reserved_environment(name), "{name:?}");
+    }
+    for name in ["HOME_DIR", "PATH_EXTRA", "NYXID", "nyxid_"] {
+        assert!(!reserved_environment(name), "{name:?}");
+    }
 }
 
 #[test]
@@ -372,6 +379,19 @@ fn command_receipt_contract() {
         b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ));
+    let digest = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert!(valid_command_receipt(7, 7, 0, digest, digest));
+    assert!(!valid_command_receipt(7, 6, 0, digest, digest));
+    if let Ok(position) = usize::try_from(u64::from(u32::MAX) + 1) {
+        assert!(valid_command_receipt(position, u32::MAX, 0, digest, digest));
+        assert!(!valid_command_receipt(
+            position,
+            u32::MAX - 1,
+            0,
+            digest,
+            digest
+        ));
+    }
 }
 
 #[test]
@@ -630,4 +650,177 @@ fn bootstrap_receipt_contract() {
     assert!(!bootstrap_receipt_valid(
         1, false, true, &digest, &digest, true
     ));
+}
+
+#[test]
+fn unsafe_path_contract() {
+    use cma_runtime::proxy_path::unsafe_path;
+
+    for safe in ["/", "//", "/a/", "/a/...//b", "/a/%20/é"] {
+        assert!(!unsafe_path(safe), "{safe:?}");
+    }
+    for refused in [
+        "",
+        "a/b",
+        "/../",
+        "/a/%252e%252e/b",
+        "/a/b\\c",
+        "/a/%2f",
+        "/a/%x",
+    ] {
+        assert!(unsafe_path(refused), "{refused:?}");
+    }
+}
+
+#[test]
+fn github_route_contract() {
+    use cma_runtime::admission::github_route_matches;
+
+    for (selector, named, accepted) in [
+        (&b"api-github"[..], true, true),
+        (b"api-github", false, false),
+        (b"catalog", false, true),
+        (b"service", false, true),
+        (b"service", true, false),
+        (b"api-github-extra", true, false),
+    ] {
+        assert_eq!(
+            github_route_matches(selector, named, b"catalog", b"service"),
+            accepted
+        );
+    }
+}
+
+#[test]
+fn mutation_scope_id_contract() {
+    use cma_runtime::admission::mutation_scope_id;
+
+    assert!(mutation_scope_id("x"));
+    assert!(mutation_scope_id(&"é".repeat(128)));
+    assert!(!mutation_scope_id(&"é".repeat(129)));
+    assert!(!mutation_scope_id(""));
+    assert!(!mutation_scope_id("a\nb"));
+    assert!(!mutation_scope_id("a\u{0085}b"));
+    assert!(mutation_scope_id("a\u{00a0}b"));
+}
+
+#[test]
+fn mutation_envelope_contract() {
+    use cma_runtime::admission::mutation_envelope;
+
+    let id = [b'a'; 64];
+    assert!(mutation_envelope(9, 9, &id, 64));
+    assert!(!mutation_envelope(0, 9, &id, 1));
+    assert!(!mutation_envelope(10, 9, &id, 1));
+    assert!(!mutation_envelope(9, 9, &id[..63], 1));
+    assert!(!mutation_envelope(9, 9, &[b'A'; 64], 1));
+    assert!(!mutation_envelope(9, 9, &id, 0));
+    assert!(!mutation_envelope(9, 9, &id, 65));
+}
+
+#[test]
+fn workspace_admission_contract() {
+    use cma_runtime::admission::{workspace_admission, Descendants::*};
+
+    assert_eq!(workspace_admission(true, Invalidate), Some(true));
+    assert_eq!(workspace_admission(true, ActivateOnSuccess), Some(false));
+    assert_eq!(workspace_admission(true, Preserve), None);
+    for descendants in [Preserve, Invalidate, ActivateOnSuccess] {
+        assert_eq!(workspace_admission(false, descendants), None);
+    }
+}
+
+#[test]
+fn descendants_code_contract() {
+    use cma_runtime::admission::Descendants::*;
+
+    assert_eq!(Preserve.value(), 0);
+    assert_eq!(Invalidate.value(), 1);
+    assert_eq!(ActivateOnSuccess.value(), 2);
+}
+
+#[test]
+fn home_binding_contract() {
+    use cma_runtime::admission::home_binding_valid;
+
+    let expected = (2, &b"sandbox"[..], &b"home"[..]);
+    assert!(home_binding_valid(expected, expected, 1, None));
+    assert!(home_binding_valid(expected, expected, 7, Some(&[b'b'; 64])));
+    assert!(!home_binding_valid(
+        expected,
+        expected,
+        7,
+        Some(&[b'B'; 64])
+    ));
+    assert!(!home_binding_valid(
+        expected,
+        expected,
+        7,
+        Some(&[b'b'; 63])
+    ));
+    assert!(!home_binding_valid(expected, expected, 0, None));
+    assert!(!home_binding_valid(
+        (2, b"sandbox", b"other"),
+        expected,
+        1,
+        None
+    ));
+    assert!(!home_binding_valid(
+        (2, b"other", b"home"),
+        expected,
+        1,
+        None
+    ));
+    assert!(!home_binding_valid(
+        (1, b"sandbox", b"home"),
+        expected,
+        1,
+        None
+    ));
+}
+
+#[test]
+fn install_record_identity_contract() {
+    use cma_runtime::admission::install_record_identity;
+
+    assert!(install_record_identity((2, b"sandbox"), (2, b"sandbox")));
+    assert!(!install_record_identity((1, b"sandbox"), (2, b"sandbox")));
+    assert!(!install_record_identity((2, b"other"), (2, b"sandbox")));
+}
+
+#[test]
+fn install_receipt_identity_contract() {
+    use cma_runtime::admission::install_receipt_identity;
+
+    let expected = (&b"operation"[..], &b"hash"[..], 2);
+    assert!(install_receipt_identity(expected, expected));
+    assert!(!install_receipt_identity((b"other", b"hash", 2), expected));
+    assert!(!install_receipt_identity(
+        (b"operation", b"other", 2),
+        expected
+    ));
+    assert!(!install_receipt_identity(
+        (b"operation", b"hash", 3),
+        expected
+    ));
+}
+
+#[test]
+fn admission_fence_present_contract() {
+    use cma_runtime::admission::admission_fence_present;
+
+    assert!(!admission_fence_present(0));
+    assert!(admission_fence_present(1));
+    assert!(admission_fence_present(u64::MAX));
+}
+
+#[test]
+fn admission_fence_contract() {
+    use cma_runtime::admission::admission_fence_refusal;
+
+    assert_eq!(admission_fence_refusal(2, 3, None), Some(3));
+    assert_eq!(admission_fence_refusal(2, 3, Some(5)), Some(3));
+    assert_eq!(admission_fence_refusal(3, 3, Some(5)), Some(5));
+    assert_eq!(admission_fence_refusal(5, 3, Some(5)), None);
+    assert_eq!(admission_fence_refusal(3, 3, None), None);
 }

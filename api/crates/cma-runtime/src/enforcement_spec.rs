@@ -160,7 +160,8 @@ verus! {
     }
 
     pub open spec fn command_receipt_rule(position: usize, index: u32, exit_code: i32, stdout: Seq<u8>, stderr: Seq<u8>, result: bool) -> bool {
-        result <==> (if position > u32::MAX { index == u32::MAX } else { index == position })
+        result <==> index as int <= position as int
+            && (index == position || index == u32::MAX)
             && exit_code == 0 && lowercase_hex(stdout, 64) && lowercase_hex(stderr, 64)
     }
 

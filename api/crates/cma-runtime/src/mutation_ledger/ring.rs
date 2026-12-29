@@ -7,8 +7,8 @@ use super::{
     MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
-use cma_runtime::decisions::valid_origin_fence;
 use cma_runtime::enforcement::{ledger_replay, ReplayAdmission, ReplayIdentity};
+use cma_runtime::admission::mutation_envelope;
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -219,15 +219,12 @@ pub(super) fn admit(
     accepted: u64,
     mutation: Mutation,
 ) -> Fenced<(MutationPermit, bool)> {
-    if !valid_origin_fence(mutation.originating_fence, accepted)
-        || mutation.rt_op_id.len() != 64
-        || !mutation
-            .rt_op_id
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        || mutation.action.is_empty()
-        || mutation.action.len() > 64
-    {
+    if !mutation_envelope(
+        mutation.originating_fence,
+        accepted,
+        mutation.rt_op_id.as_bytes(),
+        mutation.action.len(),
+    ) {
         return Err(invalid());
     }
     let (current, historical) = match fence::check_admission(db, &scope, accepted, &mutation)? {
