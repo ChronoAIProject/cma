@@ -433,6 +433,7 @@ dependencies = [
  "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
+ "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
@@ -678,6 +679,17 @@ dependencies = [
 [[package]]
 name = "cma-operation"
 version = "0.1.0"
+
+[[package]]
+name = "cma-pools"
+version = "0.1.0"
+dependencies = [
+ "cma-sandbox-domain",
+ "cma-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "cma-qualification"
@@ -2666,6 +2678,7 @@ dependencies = [
  "cma-conversation-domain",
  "cma-conversation-types",
  "cma-operation",
+ "cma-pools",
  "cma-runtime-policy",
  "cma-sandbox-domain",
  "cma-types",

@@ -1,0 +1,7 @@
+--- a/src/runtime_image.rs
++++ b/src/runtime_image.rs
+@@ -32,3 +32,3 @@
+     }
+-    true
++    false
+ }

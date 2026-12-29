@@ -7,6 +7,7 @@
 //! committed state and falls back to the full 3-RTT `tx_promote_lane_candidate_impl`.
 
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_pools::warm_pool::{select_promotion_lease, PromotionLeaseAction};
 use layer2_core::warm_pool::{WarmPoolMode, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS};
 use mongodb::{
     bson::{doc, Bson},
@@ -49,14 +50,13 @@ impl MongoWarmPoolV2Store {
         }
         // Only take the speculative 2-RTT path for same-owner promotions where
         // `op_lease` stays untouched (`write_op_lease == false`, no `last_op_fence` write).
-        let Some(lease) = current_lane.release.op_lease.as_ref() else {
+        let Ok(PromotionLeaseAction::Keep(lease)) = select_promotion_lease(
+            current_lane.release.op_lease.as_ref(),
+            input.expected_lane_fence,
+            &input.owner_member,
+        ) else {
             return Ok(None);
         };
-        if lease.owner_member != input.owner_member
-            || input.expected_lane_fence != Some(lease.op_fence)
-        {
-            return Ok(None);
-        }
         let release_seq_before = current_lane.release.release_seq;
         let Ok((mut promoted_release, superseded_pool_id)) =
             current_lane.release.promote_candidate(

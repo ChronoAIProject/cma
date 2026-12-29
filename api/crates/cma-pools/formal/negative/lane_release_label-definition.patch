@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn lane_release_label(status: LaneReleaseStatus, text: &str) -> bool {
+-    text@ == "active"@
++    text@ == "active"@ || text@ == "idle"@
+ }

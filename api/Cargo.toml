@@ -8,6 +8,7 @@ members = [
     "crates/cma-conversation-types",
     "crates/cma-operation",
     "crates/cma-sandbox-domain",
+    "crates/cma-pools",
     "crates/cma-types",
     "crates/layer3-adapter",
     "crates/cma-runtime",
@@ -199,6 +200,7 @@ cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-operation = { path = "crates/cma-operation" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-pools = { path = "crates/cma-pools" }
 cma-types = { path = "crates/cma-types" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
