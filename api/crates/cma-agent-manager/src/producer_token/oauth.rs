@@ -28,6 +28,12 @@ struct CachedToken {
     refresh_at: Instant,
     expires_at: u64,
 }
+#[derive(Deserialize)]
+struct Response {
+    access_token: String,
+    token_type: String,
+    expires_in: u64,
+}
 #[derive(Clone, Copy)]
 struct Failure {
     category: &'static str,
@@ -193,12 +199,6 @@ impl ClientCredentialsProvider {
                 return Err(Failure::invalid("response_too_large"));
             }
             bytes.extend_from_slice(&chunk);
-        }
-        #[derive(Deserialize)]
-        struct Response {
-            access_token: String,
-            token_type: String,
-            expires_in: u64,
         }
         let token: Response =
             serde_json::from_slice(&bytes).map_err(|_| Failure::invalid("malformed_response"))?;

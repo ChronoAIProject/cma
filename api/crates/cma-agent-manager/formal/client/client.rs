@@ -1,7 +1,7 @@
 use cma_agent_manager::{
     bundle_start,
     config::{
-        home_backup::backup_refusal,
+        home_backup::{backup_refusal, valid_dns_label},
         launch::{launch_allowance, LaunchAllowance},
         usage_cursors::cursor_refusal,
     },
@@ -116,6 +116,26 @@ pub fn check_backup_validation(class_valid: Option<bool>, enabled: bool, interva
     assert(accepted.is_none());
     assert(match bad_class { Some(reason) => reason@ == "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS must be a DNS subdomain"@, None => false });
     assert(match long_interval { Some(reason) => reason@ == "CHRONO_HOME_BACKUP_INTERVAL_SECONDS must be in 1..=1800"@, None => false });
+}
+
+pub fn check_dns_label(label: &[u8]) {
+    let accepted = valid_dns_label(label);
+    let literal = valid_dns_label(&[b'a', b'-', b'2']);
+    let leading_hyphen = valid_dns_label(&[b'-', b'a']);
+    let uppercase = valid_dns_label(&[b'A']);
+    let ghost within_limit = 1 <= label.len() <= 63;
+    let ghost permitted = forall|index: int| 0 <= index < label.len() ==> {
+        let octet = #[trigger] label@[index];
+        if octet == 45 {
+            0 < index && index + 1 < label.len()
+        } else {
+            48 <= octet <= 57 || 97 <= octet <= 122
+        }
+    };
+    assert(accepted == (within_limit && permitted)); // checks dns_label_rule as dns_label_rule with check_dns_label in startup_home_backup_preserves_defaults_and_refusal_order
+    assert(literal);
+    assert(!leading_hyphen);
+    assert(!uppercase);
 }
 
 pub fn check_bundle_start(bytes: usize, bound: usize, empty: bool) {

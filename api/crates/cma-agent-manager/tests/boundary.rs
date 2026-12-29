@@ -144,6 +144,40 @@ fn startup_home_backup_preserves_defaults_and_refusal_order() {
         HomeBackupConfig::from_lookup(&mut |_| Ok(None), true).unwrap_err(),
         "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS is required when home backup is enabled",
     );
+    let with_class = |snapshot_class: &str| {
+        HomeBackupConfig::from_lookup(
+            &mut |key| {
+                Ok((key == "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS").then(|| snapshot_class.into()))
+            },
+            false,
+        )
+    };
+    let long_label = "a".repeat(63);
+    let subdomain = |last: usize| {
+        format!(
+            "{long_label}.{long_label}.{long_label}.{}",
+            "a".repeat(last)
+        )
+    };
+    for class in ["a-2.fixture".to_owned(), long_label.clone(), subdomain(61)] {
+        assert_eq!(
+            with_class(&class).unwrap().snapshot_class.as_deref(),
+            Some(class.as_str()),
+        );
+    }
+    for class in [
+        "-a".to_owned(),
+        "a-".into(),
+        "a..b".into(),
+        "A".into(),
+        "a".repeat(64),
+        subdomain(62),
+    ] {
+        assert_eq!(
+            with_class(&class).unwrap_err(),
+            "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS must be a DNS subdomain",
+        );
+    }
 }
 
 #[test]
@@ -300,6 +334,19 @@ async fn migration_authority_reloads_the_bundle_and_validates_the_selected_entry
     assert!(matches!(
         authority.resolve(&absent).await,
         Err(SandboxStoreError::Conflict)
+    ));
+
+    let mut padded = serde_json::to_vec(&bundle).unwrap();
+    padded.resize(4_194_304, b' ');
+    std::fs::write(file.path(), &padded).unwrap();
+    assert_eq!(authority.resolve(&id).await.unwrap(), selected);
+    padded.push(b' ');
+    std::fs::write(file.path(), &padded).unwrap();
+    assert!(matches!(
+        authority.resolve(&id).await,
+        Err(SandboxStoreError::InvalidTransaction(
+            "runtime migration authority is invalid"
+        ))
     ));
 
     bundle.entries[0].observation_reference = Some("unpublished-proof".into());

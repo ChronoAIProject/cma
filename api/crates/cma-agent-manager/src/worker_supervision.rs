@@ -21,14 +21,11 @@ pub const DISCOVERY_DEADLINE: Duration = Duration::from_secs(5);
 #[derive(Clone)]
 pub struct Workers(Vec<Activity>);
 
-impl Default for Workers {
-    // formal: no decision — Delegate to the standard worker constructor.
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Workers {
+    #[allow(
+        clippy::new_without_default,
+        reason = "the constructor starts worker clocks"
+    )]
     pub fn new() -> Self {
         Self(
             [

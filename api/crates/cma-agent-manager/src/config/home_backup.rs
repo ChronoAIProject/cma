@@ -81,20 +81,42 @@ fn number(
     value.parse().map_err(|_| invalid())
 }
 
+// formal: core — Apply the DNS label rule to every label in a bounded subdomain. | config::home_backup::valid_dns_label
 fn dns_subdomain(value: &str) -> bool {
-    value.len() <= 253
-        && value.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-                && label
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_alphanumeric)
-                && label
-                    .as_bytes()
-                    .last()
-                    .is_some_and(u8::is_ascii_alphanumeric)
-        })
+    if value.len() > 253 {
+        return false;
+    }
+    for label in value.split('.') {
+        if !valid_dns_label(label.as_bytes()) {
+            return false;
+        }
+    }
+    true
+}
+
+// Rule — A DNS label has one to 63 lowercase ASCII letters, decimal digits or hyphens, with alphanumeric ends.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures dns_label_rule(label@, accepted)))]
+pub fn valid_dns_label(label: &[u8]) -> bool {
+    let len = label.len();
+    if len == 0 || len > 63 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= len, len == label.len(), 1 <= len <= 63,
+            forall|position: int| 0 <= position < index
+                ==> (label_alnum(#[trigger] label@[position])
+                    || (0 < position < len as int - 1 && label@[position] == b'-')),
+        decreases len - index
+    ))]
+    while index < len {
+        let byte = label[index];
+        let alnum = matches!(byte, b'a'..=b'z' | b'0'..=b'9');
+        if !(alnum || (byte == b'-' && index > 0 && index + 1 < len)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

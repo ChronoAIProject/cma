@@ -284,6 +284,7 @@ items = [
     "config::home_backup::HomeBackupConfig::max_in_flight",
     "config::home_backup::HomeBackupConfig::snapshot_class",
     "config::home_backup::backup_refusal",
+    "config::home_backup::valid_dns_label",
     "config::launch",
     "config::launch::LaunchAllowance",
     "config::launch::LaunchAllowance::Baseline",

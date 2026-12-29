@@ -26,4 +26,17 @@ pub open spec fn backup_rule(
     }
 }
 
+pub open spec fn label_alnum(byte: u8) -> bool {
+    b'a' <= byte <= b'z' || b'0' <= byte <= b'9'
+}
+
+pub open spec fn dns_label_rule(label: Seq<u8>, accepted: bool) -> bool {
+    accepted == (
+        1 <= label.len() <= 63
+        && forall|index: int| 0 <= index < label.len()
+            ==> (label_alnum(#[trigger] label[index])
+                || (0 < index < label.len() - 1 && label[index] == b'-'))
+    )
+}
+
 }
