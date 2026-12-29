@@ -113,6 +113,10 @@ async fn approves(rows: Value, services: Value, all_services: bool) -> bool {
     let app = Router::new()
         .route("/api/v1/user-services", get(|| async { Json(rows) }))
         .route(
+            "/api/v1/services",
+            get(|| async { Json(json!([connection("other", "calendar", true)])) }),
+        )
+        .route(
             "/api/v1/api-keys/scope-plan",
             post(|Json(body): Json<Value>| async move {
                 let mut plan = super::scope_plan_fixture("owner", &body, &[]);
@@ -202,4 +206,18 @@ async fn approval_needs_every_active_connection_of_a_proposed_service() {
     // A general grant covers the person's own connections only.
     assert!(!approves(rows(true), json!([]), true).await);
     assert!(approves(rows(false), json!(["own-cma", "own-calendar"]), false).await);
+}
+
+#[tokio::test]
+async fn approval_checks_a_proposed_service_found_only_through_the_catalog() {
+    let mut renamed = connection("own-calendar", "my-calendar", true);
+    renamed["catalog_service_slug"] = "calendar".into();
+    let rows = json!([
+        connection("own-cma", "cma", true),
+        connection("own-llm", "llm", true),
+        connection("own-tools", "tools", true),
+        renamed
+    ]);
+    assert!(approves(rows.clone(), json!(["own-cma", "own-calendar"]), false).await);
+    assert!(!approves(rows, json!(["own-cma", "own-llm"]), false).await);
 }
