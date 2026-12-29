@@ -255,12 +255,61 @@ async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evide
         id: Some("decider".into()),
         sha256: Some("d".repeat(64)),
     };
+    struct BaselineOnly;
+    #[async_trait::async_trait]
+    impl BotScopeAuthority for BaselineOnly {
+        async fn check_bot_scope(
+            &self,
+            _: &crate::SubjectId,
+            _: &str,
+            id: &str,
+            services: &[crate::ServiceId],
+            requested: &[String],
+        ) -> Result<(), BotError> {
+            assert_eq!(id, "decider");
+            assert_eq!(services, &[crate::ServiceId::new("chrono-llm-public")]);
+            if requested.is_empty() {
+                Ok(())
+            } else {
+                Err(BotError::Forbidden)
+            }
+        }
+    }
     let request = tests::input();
-    let f = origin
-        .clone()
-        .scope(Fixture::with_request(request.clone()))
-        .await;
-    let created = f.bot().await;
+    let owner = tests::caller("owner");
+    let store = Arc::new(InMemoryBotStore::default());
+    let create = |baseline| {
+        BotService::new(
+            store.clone(),
+            Arc::new(tests::Profiles),
+            "registered".into(),
+        )
+        .with_creation_scope(Arc::new(BaselineOnly), baseline)
+    };
+    let login = uuid::Uuid::new_v4().to_string();
+    let attempt = |service: Arc<BotService>| {
+        let login = &login;
+        let request = request.clone();
+        let caller = &owner;
+        origin.clone().scope(async move {
+            service
+                .create_with_credential(caller, Some(login), "creation", request)
+                .await
+        })
+    };
+    assert_eq!(attempt(create(vec![])).await, Err(BotError::Forbidden));
+    assert!(store.pending(None, 10).await.unwrap().is_empty());
+    let service = create(vec![crate::ServiceId::new("chrono-llm-public")]);
+    let created = attempt(service.clone()).await.unwrap();
+    let external = Arc::new(fixture::External::default());
+    let worker = BotWorker::new(service.clone(), external.clone(), "worker".into());
+    let f = Fixture {
+        store,
+        service,
+        external,
+        worker,
+        bot_id: created.bot_id.clone(),
+    };
     assert_eq!(created.ownership, None);
     assert!(!serde_json::to_string(&created).unwrap().contains("decider"));
     assert!(ApprovalOrigin::current().is_none());
@@ -272,7 +321,6 @@ async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evide
     assert!(active.generation > created.generation);
 
     // A bound Bot cannot be granted work when its binding store is absent.
-    let owner = tests::caller("owner");
     origin
         .scope(async {
             let result = f.service.create(&owner, "creation", request).await;

@@ -38,7 +38,9 @@ const OWNER: &str = "owner";
 pub(super) struct Fixture {
     pub app: Router,
     pub logins: Arc<MemoryAuthStore>,
-    pub bots: Arc<MongoBotStore>,
+    pub bots: Arc<dyn BotStore>,
+    pub profiles: Arc<layer2_core::profiles::InMemoryProfileStore>,
+    pub grants: Arc<super::scope_tests::Grants>,
     pub db: mongodb::Database,
     pub binding: String,
     pub access: String,
@@ -85,12 +87,26 @@ async fn introspect(Form(form): Form<HashMap<String, String>>) -> Json<Value> {
     Json(response)
 }
 
-struct Profiles(Arc<MemoryAuthStore>);
+struct Profiles(Arc<MemoryAuthStore>, Arc<dyn BotInlineProfileResolver>);
 
 #[async_trait::async_trait]
 impl BotProfileResolver for Profiles {
-    async fn resolve(&self, _: &SubjectId, _: &CreateBot) -> Result<BotProfiles, BotError> {
-        unreachable!("the fixture uses inline creation")
+    async fn resolve(&self, _: &SubjectId, request: &CreateBot) -> Result<BotProfiles, BotError> {
+        let mut profiles = bot(OWNER, "a").profiles;
+        let sandbox = &mut profiles.sandbox;
+        let reference = request.sandbox_profile.as_ref().unwrap();
+        assert_eq!(reference.id, sandbox.profile_id);
+        sandbox.revision = reference.revision;
+        sandbox.content.service_scopes = match reference.revision {
+            1 => vec![layer2_core::ServiceId::new("calendar")],
+            2 => vec![layer2_core::ServiceId::new("ornn-api")],
+            3 => ["calendar", "files"]
+                .map(layer2_core::ServiceId::new)
+                .to_vec(),
+            _ => return Err(BotError::NotFound),
+        };
+        sandbox.digest = layer2_core::profiles::content_digest(&sandbox.content).unwrap();
+        Ok(profiles)
     }
 }
 
@@ -99,9 +115,10 @@ impl BotInlineProfileResolver for Profiles {
     async fn resolve_inline(
         &self,
         owner: &SubjectId,
-        _: &CreateBot,
+        request: &CreateBot,
         credential: Option<&str>,
-        _: &str,
+        key: &str,
+        scope: &BotCreationScope,
     ) -> Result<BotProfiles, BotError> {
         let login = self
             .0
@@ -115,7 +132,9 @@ impl BotInlineProfileResolver for Profiles {
             credential == Some(login.access_token.expose()),
             "expected the current owner sign-in"
         );
-        Ok(bot(OWNER, "a").profiles)
+        self.1
+            .resolve_inline(owner, request, credential, key, scope)
+            .await
     }
 }
 
@@ -141,6 +160,10 @@ async fn gateway(
 
 impl Fixture {
     pub async fn new() -> Self {
+        Self::with_store(None).await
+    }
+
+    pub async fn with_store(bots: Option<Arc<dyn BotStore>>) -> Self {
         let client =
             mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
                 .await
@@ -174,7 +197,7 @@ impl Fixture {
             Arc::new(AvailableAccounts),
             true,
         ));
-        let grants = Arc::new(GuildLaunchGrantService::new(
+        let launches = Arc::new(GuildLaunchGrantService::new(
             shares.clone(),
             Arc::new(store.guild_launch_grants()),
             Arc::new(store.guild_launch_uses()),
@@ -199,7 +222,9 @@ impl Fixture {
         });
         let renewed = unique();
         let renewal = json!({"access_token":renewed, "refresh_token":unique(),"expires_in":3600});
+        let grants = Arc::new(super::scope_tests::Grants::default());
         let provider = Router::new()
+            .merge(grants.routes())
             .route(
                 "/.well-known/openid-configuration",
                 get(move || async move { Json(discovery) }),
@@ -237,12 +262,27 @@ impl Fixture {
             "fixture",
         )
         .unwrap();
-        let bots = Arc::new(MongoBotStore::open(&client, db.name()).await.unwrap());
-        let profiles = Arc::new(Profiles(logins.clone()));
+        let bots = match bots {
+            Some(store) => store,
+            None => Arc::new(MongoBotStore::open(&client, db.name()).await.unwrap()),
+        };
+        let records = Arc::new(layer2_core::profiles::InMemoryProfileStore::default());
+        let profiles = Arc::new(Profiles(
+            logins.clone(),
+            crate::composition::inline_bot_profiles(records.clone()),
+        ));
         let service = BotService::new(bots.clone(), profiles.clone(), "registered".into())
+            .with_creation_scope(
+                auth.clone(),
+                crate::config::REQUIRED_BASELINE_SERVICES
+                    .iter()
+                    .copied()
+                    .map(layer2_core::ServiceId::new)
+                    .collect(),
+            )
             .with_inline_profiles(profiles)
             .with_bindings(store);
-        let app = layer1_public::rest::guild_shares_router(shares, grants)
+        let app = layer1_public::rest::guild_shares_router(shares, launches)
             .merge(layer1_public::rest::bot_router(BotControl::new(
                 service, gateway,
             )))
@@ -252,6 +292,8 @@ impl Fixture {
             db,
             logins,
             bots,
+            profiles: records,
+            grants,
             binding: binding.binding_id,
             access: unique(),
             browser: unique(),

@@ -13,6 +13,7 @@ use std::{
 pub struct BotService {
     pub(super) store: Arc<dyn BotStore>,
     profiles: Arc<dyn BotProfileResolver>,
+    creation_scope: BotCreationScope,
     inline_profiles: Option<Arc<dyn BotInlineProfileResolver>>,
     provider: String,
     bindings: Option<Arc<dyn BindingServiceStore>>,
@@ -28,6 +29,7 @@ impl BotService {
             store,
             profiles,
             inline_profiles: None,
+            creation_scope: BotCreationScope::default(),
             bindings: None,
             effect_reservations: false,
             provider,
@@ -41,6 +43,20 @@ impl BotService {
             .effect_reservations = enabled;
         self
     }
+    pub fn with_creation_scope(
+        mut self: Arc<Self>,
+        authority: Arc<dyn BotScopeAuthority>,
+        baseline: Vec<crate::ServiceId>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("Bot scope is configured before sharing")
+            .creation_scope = BotCreationScope {
+            authority: Some(authority),
+            baseline,
+        };
+        self
+    }
+
     pub fn with_inline_profiles(
         mut self: Arc<Self>,
         resolver: Arc<dyn BotInlineProfileResolver>,

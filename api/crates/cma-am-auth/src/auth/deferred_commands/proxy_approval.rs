@@ -85,29 +85,42 @@ impl AuthState {
                 .await
                 .map_err(owner_error)?;
             if let Some(key) = key {
-                let AuthMode::Provider { base_url, .. } = &self.mode else {
-                    return Err(Error::Forbidden);
-                };
-                let cma = self
-                    .agent_key_service_id
-                    .as_deref()
-                    .ok_or(Error::Forbidden)?;
-                KeyIssuer::new(self.http.clone(), base_url, "scope-verification")
-                    .approval_scope(owner, token.expose(), &key.key_id, services, cma, requested)
-                    .await
-                    .map_err(|error| match error {
-                        KeyIssuerError::ServiceNotGranted(_) | KeyIssuerError::Refused(409) => {
-                            Error::ServiceConnectionRequired
-                        }
-                        KeyIssuerError::Refused(401) => Error::OwnerAuthorityRequired,
-                        KeyIssuerError::Unavailable(_)
-                        | KeyIssuerError::Refused(429 | 500..=599) => Error::Unavailable,
-                        _ => Error::Forbidden,
-                    })?;
+                self.check_approval_scope(owner, token.expose(), &key.key_id, services, requested)
+                    .await?;
             }
             Ok(authority)
         })
         .await
         .map_err(|_| Error::Unavailable)?
+    }
+
+    pub(in crate::auth) async fn check_approval_scope(
+        &self,
+        owner: &layer2_core::SubjectId,
+        token: &str,
+        key_id: &str,
+        services: &[ServiceId],
+        requested: &[String],
+    ) -> Result<(), Error> {
+        let AuthMode::Provider { base_url, .. } = &self.mode else {
+            return Err(Error::Forbidden);
+        };
+        let cma = self
+            .agent_key_service_id
+            .as_deref()
+            .ok_or(Error::Forbidden)?;
+        KeyIssuer::new(self.http.clone(), base_url, "scope-verification")
+            .approval_scope(owner, token, key_id, services, cma, requested)
+            .await
+            .map_err(|error| match error {
+                KeyIssuerError::ServiceNotGranted(_) | KeyIssuerError::Refused(409) => {
+                    Error::ServiceConnectionRequired
+                }
+                KeyIssuerError::Refused(401) => Error::OwnerAuthorityRequired,
+                KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(429 | 500..=599) => {
+                    Error::Unavailable
+                }
+                _ => Error::Forbidden,
+            })
     }
 }

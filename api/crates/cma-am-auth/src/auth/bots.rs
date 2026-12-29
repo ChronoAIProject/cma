@@ -206,3 +206,29 @@ fn personal(token: &str) -> bool {
         && !token.starts_with("nyxid_")
         && super::bearer::permits_personal_authority(token)
 }
+
+#[async_trait::async_trait]
+impl layer2_core::bots::BotScopeAuthority for AuthState {
+    async fn check_bot_scope(
+        &self,
+        owner: &SubjectId,
+        login: &str,
+        key_id: &str,
+        services: &[layer2_core::ServiceId],
+        requested: &[String],
+    ) -> Result<(), BotError> {
+        use layer2_core::sandbox::agent_access::AgentAccessError;
+        // Bot admission already verified the renewable login and ManageOwnBots.
+        // Reuse the access approval scope check without creating a command revision.
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            self.check_approval_scope(owner, login, key_id, services, requested),
+        )
+        .await
+        .map_err(|_| BotError::Unavailable)?
+        .map_err(|error| match error {
+            AgentAccessError::Unavailable => BotError::Unavailable,
+            _ => BotError::Forbidden,
+        })
+    }
+}

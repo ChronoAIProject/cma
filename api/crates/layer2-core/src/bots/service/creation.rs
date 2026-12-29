@@ -32,14 +32,27 @@ impl BotService {
             self.inline_profiles
                 .as_ref()
                 .ok_or(BotError::Unavailable)?
-                .resolve_inline(owner, &request, delegated_credential, key)
-                .await?
-        } else if let Some(authority) = authority {
-            self.profiles
-                .resolve_for_owner(authority.owner(), &request)
+                .resolve_inline(
+                    owner,
+                    &request,
+                    delegated_credential,
+                    key,
+                    &self.creation_scope,
+                )
                 .await?
         } else {
-            self.profiles.resolve(owner, &request).await?
+            let profiles = match authority {
+                Some(authority) => {
+                    self.profiles
+                        .resolve_for_owner(authority.owner(), &request)
+                        .await?
+                }
+                None => self.profiles.resolve(owner, &request).await?,
+            };
+            self.creation_scope
+                .authorize(owner, delegated_credential, &profiles.sandbox.content)
+                .await?;
+            profiles
         };
         if request.inline_agent.is_some() {
             request.profile = AgentProfileRef {

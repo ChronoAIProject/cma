@@ -1,6 +1,7 @@
 //! Route admission with the real authentication middleware, Mongo stores,
 //! and loopback identity and gateway services.
 mod fixture;
+mod scope_tests;
 
 use crate::auth::persistence::AuthStore;
 use axum::{
