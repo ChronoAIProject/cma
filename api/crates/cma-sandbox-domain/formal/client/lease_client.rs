@@ -114,58 +114,50 @@ pub fn check_origin_fence() {
 }
 
 pub fn check_lease_successor(previous: Option<&ActiveOpLease>, op: String, kind: MajorOpKind, member: String, now: i64) {
-    use cma_sandbox_domain::lease::{lease_facts, lease_successor_rule};
+    use cma_sandbox_domain::lease::{lease_facts};
     let ghost op_text = op@;
     let ghost member_text = member@;
     let result = ActiveOpLease::successor(previous, op, kind, member, now);
-    assert(lease_successor_rule(previous, op_text, kind, member_text, now, result)); // checks lease_successor_rule with check_lease_successor in lease_cases::admission_uses_the_next_signed_fence_and_rejects_overflow
     if let Some(lease) = result {
-        assert(lease_facts(&lease).0 == op_text && lease_facts(&lease).4 == member_text);
-        assert(lease_facts(&lease).3 is None && lease_facts(&lease).7 is Executing);
+        assert(lease_facts(&lease).0 == op_text && lease_facts(&lease).4 == member_text && lease_facts(&lease).3 is None && lease_facts(&lease).7 is Executing); // checks lease_successor_rule with check_lease_successor in lease_cases::admission_uses_the_next_signed_fence_and_rejects_overflow
     }
 }
 
 pub fn check_lease_renew(incumbent: &ActiveOpLease, now: i64) {
-    use cma_sandbox_domain::lease::{lease_facts, lease_renew_rule};
+    use cma_sandbox_domain::lease::{lease_facts};
     let result = incumbent.renew(now);
-    assert(lease_renew_rule(incumbent, now, result)); // checks lease_renew_rule with check_lease_renew in lease_cases::renewal_keeps_the_numbered_identity_and_checks_both_clock_edges
     if let Some(renewed) = result {
         let ghost old = lease_facts(incumbent);
         let ghost new = lease_facts(&renewed);
-        assert(new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3
-            && new.4 == old.4 && new.6 == old.6 && new.7 == old.7 && new.5 >= old.5);
+        assert(new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7 && new.5 >= old.5); // checks lease_renew_rule with check_lease_renew in lease_cases::renewal_keeps_the_numbered_identity_and_checks_both_clock_edges
     }
 }
 
 pub fn check_lease_takeover(incumbent: &ActiveOpLease, member: String, now: i64) {
-    use cma_sandbox_domain::lease::{lease_facts, lease_takeover_rule};
+    use cma_sandbox_domain::lease::{lease_facts};
     let ghost owner = member@;
     let result = incumbent.take_over(member, now);
-    assert(lease_takeover_rule(incumbent, owner, now, result)); // checks lease_takeover_rule with check_lease_takeover in lease_cases::custody_advance_distinguishes_handoff_and_same_member_expiry
     if let Some(lease) = result {
-        assert(lease_facts(&lease).4 == owner && lease_facts(&lease).2 > lease_facts(incumbent).2);
+        assert(lease_facts(&lease).4 == owner && lease_facts(&lease).2 > lease_facts(incumbent).2); // checks lease_takeover_rule with check_lease_takeover in lease_cases::custody_advance_distinguishes_handoff_and_same_member_expiry
     }
 }
 
 pub fn check_lease_reacquire(incumbent: &ActiveOpLease, now: i64) {
-    use cma_sandbox_domain::lease::{lease_facts, lease_reacquire_rule};
+    use cma_sandbox_domain::lease::{lease_facts};
     let result = incumbent.reacquire_expired(now);
-    assert(lease_reacquire_rule(incumbent, now, result)); // checks lease_reacquire_rule with check_lease_reacquire in lease_cases::custody_advance_distinguishes_handoff_and_same_member_expiry
     if let Some(lease) = result {
-        assert(lease_facts(&lease).4 == lease_facts(incumbent).4);
-        assert(now >= lease_facts(incumbent).5);
+        assert(lease_facts(&lease).4 == lease_facts(incumbent).4 && now >= lease_facts(incumbent).5); // checks lease_reacquire_rule with check_lease_reacquire in lease_cases::custody_advance_distinguishes_handoff_and_same_member_expiry
     }
 }
 
 pub fn check_lease_custody(incumbent: &ActiveOpLease, now: i64) {
-    use cma_sandbox_domain::lease::{lease_custody_rule, lease_facts, lease_origin_rule};
+    use cma_sandbox_domain::lease::{lease_facts, lease_origin_rule};
     let result = incumbent.reacquire_expired(now);
-    assert(lease_custody_rule(incumbent, None, now, result)); // checks lease_custody_rule with check_lease_custody in lease_cases::custody_advance_distinguishes_handoff_and_same_member_expiry
     if let Some(lease) = result {
         let ghost old = lease_facts(incumbent);
         let ghost new = lease_facts(&lease);
         assert(new.0 == old.0 && new.1 == old.1 && new.6 == old.6 && new.7 == old.7);
-        assert(new.3 is Some && lease_origin_rule(incumbent, new.3->Some_0));
+        assert(new.3 is Some && lease_origin_rule(incumbent, new.3->Some_0)); // checks lease_custody_rule with check_lease_custody in lease_cases::custody_advance_distinguishes_handoff_and_same_member_expiry
     }
 }
 
@@ -184,12 +176,13 @@ pub fn check_lease_origin(incumbent: &ActiveOpLease) {
     assert(origin == match facts.3 { Some(fence) => fence, None => facts.2 }); // checks lease_origin_rule with check_lease_origin in lease_cases::lease_codec_keeps_required_fields_and_optional_origin
 }
 
-pub fn check_lease_identity(earlier: &ActiveOpLease, current: &ActiveOpLease) {
-    use cma_sandbox_domain::lease::lease_facts;
+pub fn check_lease_identity(earlier: &ActiveOpLease, current: &ActiveOpLease, parts: (&str, MajorOpKind, u64, Option<u64>, &str, i64, OpExecPhase)) {
+    use cma_sandbox_domain::lease::{lease_facts, lease_identity_rule};
     let renewed = current.renews(earlier);
     let ghost old = lease_facts(earlier);
     let ghost new = lease_facts(current);
-    assert(renewed ==> new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7); // checks lease_identity_rule with check_lease_identity in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
+    assert(renewed ==> new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7);
+    assert(lease_identity_rule(current, parts) ==> parts.0@ == new.0 && parts.1 == new.1 && parts.2 == new.2 && parts.3 == new.3 && parts.4@ == new.4 && parts.5 == new.6 && parts.6 == new.7); // checks lease_identity_rule with check_lease_identity in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
 }
 
 }

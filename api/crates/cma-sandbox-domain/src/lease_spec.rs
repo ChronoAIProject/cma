@@ -89,7 +89,7 @@ pub open spec fn lease_renews_rule(earlier: &ActiveOpLease, incumbent: &ActiveOp
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)
 }
 
-pub closed spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {
+pub open spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {
     let stored = lease_facts(incumbent);
     parts.0@ == stored.0 && parts.1 == stored.1 && parts.2 == stored.2 && parts.3 == stored.3
         && parts.4@ == stored.4 && parts.5 == stored.6 && parts.6 == stored.7
