@@ -277,7 +277,7 @@ fn http_server(
 ) -> HttpServer {
     match max_age {
         // Bounded connection age lets long-lived clients rebalance across replicas.
-        Some(age) => Box::pin(crate::http_serving::serve(
+        Some(age) => Box::pin(cma_kit_http::serving::serve(
             listener,
             app,
             age,

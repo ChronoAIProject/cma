@@ -39,7 +39,9 @@ allow = [
     "cma-am-auth",
     "cma-am-mongo-primitives",
     "cma-am-reporting",
+    "cma-connections",
     "cma-effective-config",
+    "cma-kit-http",
     "cma-kit-mongo",
     "cma-kit-telemetry",
     "cma-qualification",
@@ -92,6 +94,14 @@ layer = "runtime-bridge"
 allow = []
 
 [[packages]]
+id = "cma-connections"
+name = "cma-connections"
+manifest = "api/crates/cma-connections/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-am-auth", "layer1-public", "layer2-core", "layer3-adapter"]
+
+[[packages]]
 id = "cma-effective-config"
 name = "cma-effective-config"
 manifest = "api/crates/cma-effective-config/Cargo.toml"
@@ -106,6 +116,19 @@ manifest = "api/crates/cma-journey-probe/Cargo.toml"
 service = "tool"
 layer = "probe"
 allow = ["cma-qualification"]
+
+[[packages]]
+id = "cma-kit-http"
+name = "cma-kit-http"
+manifest = "api/crates/cma-kit-http/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+service = "shared"
+layer = "helper"
+allow = []
 
 [[packages]]
 id = "cma-kit-mongo"
@@ -233,6 +256,7 @@ layer = "binary"
 allow = [
     "cma-allocator-qualification",
     "cma-effective-config",
+    "cma-kit-http",
     "cma-resource-execution-protocol",
     "cma-runtime-policy",
     "cma-service-auth",
@@ -532,13 +556,13 @@ allow = []
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 73 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 76 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 74, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 77, requested = ["test-support"] },
 ]
 
 [[known]]

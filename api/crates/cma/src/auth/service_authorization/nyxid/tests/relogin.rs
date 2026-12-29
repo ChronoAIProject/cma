@@ -9,7 +9,7 @@ fn app(f: &Fixture) -> Router {
     crate::auth::flow::router(f.auth.clone())
         .merge(crate::auth::service_authorization::router(f.auth.clone()))
         .merge(crate::connections::router(
-            crate::connections::authorization_fixture(),
+            cma_connections::test_support::authorization_fixture(),
             f.auth.clone(),
         ))
         .layer(axum::middleware::from_fn_with_state(

@@ -11,9 +11,8 @@ use std::{sync::Arc, time::Duration};
 use super::{authentication::PROOF_HEADER, valid_sample, BindingDiagnostics, MAX_BODY, PATH};
 
 pub(super) fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    cma_kit_http::outgoing::no_redirect_client()
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(1))
         .timeout(Duration::from_secs(5))
         .build()

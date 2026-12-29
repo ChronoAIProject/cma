@@ -10,6 +10,8 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-connections = { path = "../cma-connections" }
+cma-kit-http = { path = "../cma-kit-http" }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 cma-qualification = { path = "../cma-qualification", optional = true }
@@ -46,7 +48,7 @@ reqwest = { workspace = true }
 ring = { workspace = true }
 semver = "1"
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 similar = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
@@ -65,6 +67,7 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
+cma-connections = { path = "../cma-connections", features = ["test-support"] }
 cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
 cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
@@ -77,6 +80,7 @@ layer3-adapter = { workspace = true, features = ["test-support"] }
 # Holds PTY receipt, output, and disconnect boundaries so socket races are
 # proved without sleeps or scheduler assumptions.
 layer1-public = { workspace = true, features = ["test-support"] }
+cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
 

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -29,7 +29,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures chunk_rule(used, chunk, max, result)))]
+ pub fn chunk_fits(used: usize, chunk: usize, max: usize) -> bool {
+-    used <= max && chunk <= max - used
++    used <= max && chunk < max - used
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_budget_rule(attempt, attempts, delay, floor, remaining, result)))]
