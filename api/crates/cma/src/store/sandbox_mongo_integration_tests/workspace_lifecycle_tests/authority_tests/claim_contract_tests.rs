@@ -61,8 +61,12 @@ impl ClaimFixture {
 
     async fn snapshot(&self) -> (Vec<Vec<u8>>, Vec<SandboxEvent>) {
         use futures_util::TryStreamExt;
+        let floor = self
+            .client
+            .database(&self.database)
+            .collection::<Document>(crate::store::work_schema::floor::COLLECTION);
         let mut rows = Vec::new();
-        for collection in [&self.store.sandboxes, &self.store.workspaces] {
+        for collection in [&self.store.sandboxes, &self.store.workspaces, &floor] {
             let documents: Vec<Document> = collection
                 .find(doc! {})
                 .sort(doc! {"_id": 1})
@@ -80,6 +84,24 @@ impl ClaimFixture {
                 .await
                 .unwrap(),
         )
+    }
+
+    async fn unrelated_rows(&self) -> [Vec<u8>; 2] {
+        let sandbox = self
+            .store
+            .sandboxes
+            .find_one(doc! {"_id": "sbx_other_workspace_claim"})
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = self
+            .store
+            .workspaces
+            .find_one(doc! {"_id": "wks_other_workspace_claim"})
+            .await
+            .unwrap()
+            .unwrap();
+        [sandbox.to_vec().unwrap(), workspace.to_vec().unwrap()]
     }
 
     async fn close(self) {
@@ -165,6 +187,7 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
         }
         let initial = f.candidate().await;
         let initial_row = f.row().await;
+        let unrelated = f.unrelated_rows().await;
         let parent = f.store.get_sandbox(&f.parent.id).await.unwrap().unwrap();
         let events = f.store.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
         let peer = peer(&f.database).await;
@@ -326,6 +349,7 @@ async fn create_workspace_mongo_claim_orders_through_production_store() {
                 resolved_commit: "b".repeat(40),
             }
         );
+        assert_eq!(f.unrelated_rows().await, unrelated);
         f.close().await;
     }
 }
