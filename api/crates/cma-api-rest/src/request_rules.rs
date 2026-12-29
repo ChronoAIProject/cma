@@ -203,7 +203,7 @@ pub fn lower_hex_bytes(bytes: &[u8], length: usize) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'f').contains(&byte)) {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         index += 1;
