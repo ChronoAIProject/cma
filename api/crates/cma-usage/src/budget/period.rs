@@ -9,7 +9,7 @@ use crate::rules;
 
 #[cfg(not(verus_keep_ghost))]
 use super::PlatformAdmissionState;
-use super::{BudgetError, PlatformBudgetPolicy};
+use super::{BudgetError, PlatformBudgetPolicy, SpendLevels};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -200,39 +200,45 @@ impl PlatformPeriodLedger {
             Ok(levels) => levels,
             Err(_) => return Err(self.unavailable(settings_revision, now, committed)),
         };
-        let Some(total) = committed
-            .checked_add(liability)
-            .filter(|total| *total <= SAFE_TOTAL)
-        else {
-            return Err(self.unavailable(settings_revision, now, committed));
+        let decision = decide_commitment(
+            committed,
+            liability,
+            levels,
+            self.has(ClosureReason::SpendWarning),
+        );
+        let (total, warn) = match decision {
+            CommitmentDecision::Unavailable => {
+                return Err(self.unavailable(settings_revision, now, committed));
+            }
+            CommitmentDecision::Exhausted { stop, warn } => {
+                let mut closures = Vec::with_capacity(2);
+                if stop {
+                    closures.push(closure(
+                        ClosureReason::SpendStop,
+                        now,
+                        settings_revision,
+                        committed,
+                    ));
+                }
+                if warn {
+                    closures.push(closure(
+                        ClosureReason::SpendWarning,
+                        now,
+                        settings_revision,
+                        committed,
+                    ));
+                }
+                return Err(Refusal {
+                    reason: BudgetError::PlatformExhausted,
+                    closures,
+                });
+            }
+            CommitmentDecision::Allowed { total, warn } => (total, warn),
         };
-        // The platform stops only once committed itself reaches disposable
-        // (decision 29): an allowance that does not fit below it is refused
-        // alone, so running turns continue and no Sandbox is paused.
-        let (refused, stop, warn) =
-            rules::spend_gate(committed, total, levels.warning, levels.disposable);
-        if refused {
-            let mut reasons = Vec::with_capacity(2);
-            if stop {
-                reasons.push(ClosureReason::SpendStop);
-            }
-            if warn {
-                reasons.push(ClosureReason::SpendWarning);
-            }
-            let closures = reasons
-                .into_iter()
-                .filter(|reason| !self.has(*reason))
-                .map(|reason| closure(reason, now, settings_revision, committed))
-                .collect();
-            return Err(Refusal {
-                reason: BudgetError::PlatformExhausted,
-                closures,
-            });
-        }
         next.reserved = next.reserved.saturating_add(liability);
         next.settings_revision = next.settings_revision.max(settings_revision);
         let mut entered = Vec::new();
-        if warn && !next.has(ClosureReason::SpendWarning) {
+        if warn {
             let warning = closure(ClosureReason::SpendWarning, now, settings_revision, total);
             next.closures.push(warning.clone());
             entered.push(warning);
@@ -391,6 +397,36 @@ impl PlatformPeriodLedger {
     #[cfg(not(verus_keep_ghost))]
     fn has(&self, reason: ClosureReason) -> bool {
         self.closures.iter().any(|closure| closure.reason == reason)
+    }
+}
+
+/// The spend decision and closures to add when the current commitment is known.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitmentDecision {
+    Unavailable,
+    Exhausted { stop: bool, warn: bool },
+    Allowed { total: u64, warn: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commitment_decision_rule(committed, liability, levels, existing_warning, result)))]
+pub fn decide_commitment(
+    committed: u64,
+    liability: u64,
+    levels: SpendLevels,
+    existing_warning: bool,
+) -> CommitmentDecision {
+    let Some(total) = rules::bounded_add(committed, liability, SAFE_TOTAL) else {
+        return CommitmentDecision::Unavailable;
+    };
+    // Stop running work only when actual commitment reaches disposable spend.
+    let (refused, stop, warn) =
+        rules::spend_gate(committed, total, levels.warning, levels.disposable);
+    let warn = warn && !existing_warning;
+    if refused {
+        CommitmentDecision::Exhausted { stop, warn }
+    } else {
+        CommitmentDecision::Allowed { total, warn }
     }
 }
 

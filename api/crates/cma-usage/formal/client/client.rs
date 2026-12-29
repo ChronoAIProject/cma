@@ -476,4 +476,11 @@ pub fn check_observed_liability() {
     assert(actual == Ok(()) && owner.reserved == 42 && turn.reserved_units == 32 && owner.spent == 5); // checks budget::ledger::observed_liability_rule as observed_liability with check_observed_liability in owner_liability_retains_exact_overage_and_preserves_state_on_overflow
 }
 
+pub fn check_commitment_plan() {
+    use cma_usage::budget::{decide_commitment, CommitmentDecision, SpendLevels};
+    let levels = SpendLevels { warning: 80, stop: 90, disposable: 83 };
+    let actual = decide_commitment(82, 2, levels, true);
+    assert(actual == CommitmentDecision::Exhausted { stop: false, warn: false }); // checks budget::period::commitment_decision_rule as commitment_plan with check_commitment_plan in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+}
+
 }

@@ -155,4 +155,21 @@ pub open spec fn admissible_rule(
 }
 
 
+pub open spec fn commitment_decision_rule(
+    committed: u64, liability: u64, levels: SpendLevels, existing_warning: bool,
+    result: CommitmentDecision,
+) -> bool {
+    let total = committed as int + liability;
+    let fits = committed < levels.disposable && total <= levels.disposable;
+    match result {
+        CommitmentDecision::Unavailable => total > i64::MAX,
+        CommitmentDecision::Exhausted { stop, warn } =>
+            total <= i64::MAX && !fits && (stop <==> committed >= levels.disposable)
+            && (warn <==> committed >= levels.warning && !existing_warning),
+        CommitmentDecision::Allowed { total: updated, warn } =>
+            total <= i64::MAX && fits && updated == total
+            && (warn <==> total >= levels.warning && !existing_warning),
+    }
+}
+
 }
