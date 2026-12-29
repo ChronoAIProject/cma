@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod access_audit;
 pub mod account_deletion;
 pub mod admission;
 pub mod capacity_recovery;

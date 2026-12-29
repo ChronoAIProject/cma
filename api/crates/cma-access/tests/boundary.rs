@@ -1,3 +1,5 @@
+#[path = "boundary_cases/audit.rs"]
+mod audit;
 #[path = "boundary_cases/authorization.rs"]
 mod authorization;
 #[path = "boundary_cases/binding.rs"]

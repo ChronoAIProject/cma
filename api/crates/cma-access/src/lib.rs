@@ -2,6 +2,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod account_standing;
+pub mod audit;
 mod authority;
 pub mod binding;
 mod context;

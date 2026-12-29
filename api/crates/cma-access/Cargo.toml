@@ -311,6 +311,19 @@ items = [
     "requests::AgentAccessStatus::Succeeded",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Capture the exact resource, actor and observations after current authorization."
+items = [
+    "audit",
+    "audit::AuditResource",
+    "audit::AuditResource::owner",
+    "audit::AuditResource::policy_revision",
+    "audit::AuditResource::sandbox_created_at",
+    "audit::AuditResource::sandbox_id",
+    "audit::authorization_audit",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."

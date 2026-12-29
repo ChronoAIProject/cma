@@ -237,3 +237,36 @@ fn completed_transitions_return_the_requested_status() {
 
 mod admission_cases;
 mod placement_cases;
+
+#[test]
+fn authorization_audit_fields_and_refusals() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+    let stored = json!({
+        "target": {"kind": "sandbox", "sandbox_id": "sandbox"},
+        "sandbox_id": "sandbox",
+        "sandbox_created_at": "2026-01-01T00:00:00Z",
+        "owner": {"kind": "person", "subject": "owner"},
+        "actor": {"kind": "human", "subject": "owner"},
+        "policy_revision": 0,
+        "capability": "view_history",
+        "captured_at": "2026-01-01T00:00:01Z",
+        "observations": [{
+            "capabilities": ["view_history"],
+            "basis": {"kind": "personal_owner"}
+        }]
+    });
+    let audit = from_value::<ResourceAuthorizationAudit>(stored.clone()).unwrap();
+    assert_eq!(audit.validate(), Ok(()));
+    assert_eq!(to_value(audit).unwrap(), stored);
+    for (field, value) in [
+        ("captured_at", json!("invalid")),
+        ("policy_revision", json!(9_223_372_036_854_775_808_u64)),
+        ("observations", json!([])),
+        ("capability", json!("manage_sharing")),
+    ] {
+        let mut invalid = stored.clone();
+        invalid[field] = value;
+        let audit = from_value::<ResourceAuthorizationAudit>(invalid).unwrap();
+        assert_eq!(audit.validate(), Err(InvalidResourceAudit));
+    }
+}
