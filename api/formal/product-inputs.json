@@ -34,6 +34,7 @@
     "api/crates/cma/src/bot_setups",
     "api/crates/cma/src/store/test_visibility.rs",
     "api/crates/cma-api-rest/src",
+    "api/crates/cma-platform/src/platform_service.rs",
     "api/crates/layer1-public/src/rest",
     "api/crates/layer1-public/tests/fixtures",
     "api/crates/cma-api-conversation/src",
