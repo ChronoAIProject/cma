@@ -1,12 +1,23 @@
 #[cfg(verus_keep_ghost)]
-use vstd::{arithmetic::power::pow, prelude::*};
+use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use runtime_proofs::*;
+
+mod runtime_proofs {
+    // Ordinary Rust erases proof statements. The explicit Verus import in
+    // rules_spec.rs takes precedence when checking the same production body.
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($step:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_base_rule(attempt, result)))]
 pub(crate) fn retry_base_millis(attempt: usize) -> Option<u64> {
-    #[cfg(verus_keep_ghost)]
     proof! { reveal_with_fuel(pow, 4); }
     match attempt {
         0 => None,
@@ -27,11 +38,6 @@ pub(crate) enum Jitter {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_delay_rule(attempt, jitter, result)))]
 pub(crate) fn retry_delay_millis(attempt: usize, jitter: Jitter) -> u64 {
     let base = retry_base_millis(attempt);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        let expected = choose |value: Option<u64>| retry_base_rule(attempt, value);
-        retry_base_is_unique(attempt, base, expected);
-    }
     let Some(base) = base else {
         return 0;
     };
@@ -62,7 +68,6 @@ pub(crate) fn rotated_nibble(seed: u64, attempt: usize) -> u64 {
         ((seed & 15) << offset) | (seed >> (64 - offset))
     };
     let result = rotated & 15;
-    #[cfg(verus_keep_ghost)]
     proof! {
         assert(result < 16) by(bit_vector) requires result == rotated & 15;
         assert forall |bit: u64| bit < 4 implies #[trigger] bit_at(result, bit)

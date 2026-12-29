@@ -5,7 +5,10 @@ use cma_kit_mongo::index_inventory::{
     unique_candidate, IndexProbe,
 };
 
-use cma_kit_mongo::index_inventory::{inventory_reply, inventory_reply_rule};
+use cma_kit_mongo::index_inventory::{
+    inventory_reply, inventory_reply_rule, list_indexes_plan, list_indexes_rule, pending_index,
+    pending_index_rule,
+};
 
 verus! {
 
@@ -198,5 +201,41 @@ pub fn check_strict_index_options() {
         let preserved = inventory_reply(Ok(73u32));
         assert(absent == Ok(None) && refused == Err("Query index inventory unavailable") && preserved == Ok(Some(73u32))); // checks inventory_reply_rule as index-inventory-reply with check_inventory_reply in topology_query::index_inventory_preserves_command_and_missing_namespace
         assert(!inventory_reply_rule::<u32>(Err(None), Ok(None)));
+    }
+
+    pub fn check_refusal_does_not_require_cursor_callback() {
+        let unreadable = || -> (batch: Option<Vec<Option<u32>>>) requires false { None };
+        let result = read_entries(Some(Some(7i64)), unreadable);
+        assert(entries_view(result) == Err("Query index inventory exceeds bound"));
+    }
+
+    pub fn check_collation_does_not_require_probes() {
+        let unavailable = |_request: (usize, IndexProbe)| -> (result: bool) requires false { false };
+        let fields = [(Some("_id_"), true)];
+        let result = strict_index(&fields, unavailable);
+        proof {
+            reveal_strlit("_id_");
+            assert(!collation_free(fields@, fields.len() as int)) by {
+                assert(fields@[0] == (Some("_id_"), true));
+            }
+        }
+        assert(result == Err("Query collection has an unreviewed default collation"));
+    }
+
+    pub fn check_pending_index() {
+        let missing = pending_index(Ok(true), 73u32);
+        let existing = pending_index(Ok(false), 73u32);
+        let drift = pending_index(Err("Query index key or option drift"), 73u32);
+        assert(missing == Ok(Some(73u32)) && existing == Ok(None) && drift == Err("Query index key or option drift")); // checks pending_index_rule as pending-index with check_pending_index in strict_indexes_preserve_key_order_and_options
+        assert(!pending_index_rule(Ok(true), 73u32, Ok(Some(74u32))));
+    }
+
+    pub fn check_list_indexes_plan() {
+        let plan = list_indexes_plan("fixture");
+        proof {
+            reveal_strlit("listIndexes");
+            reveal_strlit("fixture");
+        }
+        assert(plan.command@ == "listIndexes"@ && plan.collection@ == "fixture"@ && plan.batch_size == 64 && plan.max_time_ms == 5000); // checks list_indexes_rule as list-indexes-plan with check_list_indexes_plan in topology_query::index_inventory_preserves_command_and_missing_namespace
     }
 }

@@ -1,6 +1,6 @@
 use crate::{
     retry::rules::{
-        bit_at, retry_base_is_unique, retry_base_millis, retry_base_rule, retry_delay_millis,
+        bit_at, retry_base_millis, retry_base_rule, retry_base_value, retry_delay_millis,
         retry_delay_rule, retry_plan, retry_plan_rule, rotated_nibble, rotated_nibble_rule,
         source_bit, Jitter,
     },
@@ -8,7 +8,7 @@ use crate::{
     transactions::rules::{
         abort_acknowledged, abort_acknowledged_rule, confirmed_write_conflict,
         confirmed_write_conflict_rule, transaction_already_aborted,
-        transaction_already_aborted_rule,
+        transaction_already_aborted_rule, AbortReplyValue,
     },
 };
 
@@ -27,12 +27,8 @@ verus! {
     pub fn check_retry_delay() {
         proof {
             reveal_with_fuel(pow, 4);
-            assert(retry_base_rule(4, Some(80u64)));
-            assert(retry_base_rule(0, None));
-            let cap = choose |base: Option<u64>| retry_base_rule(4, base);
-            let first = choose |base: Option<u64>| retry_base_rule(0, base);
-            retry_base_is_unique(4, cap, Some(80u64));
-            retry_base_is_unique(0, first, None);
+            assert(retry_base_value(4) == Some(80u64));
+            assert(retry_base_value(0) == None);
         }
         let random = retry_delay_millis(4, Jitter::RandomSeed(u64::MAX));
         let counter = retry_delay_millis(4, Jitter::Counter(15));
@@ -115,10 +111,12 @@ verus! {
     }
 
     pub fn check_abort_acknowledgment() {
-        let plain = abort_acknowledged(false, false, true);
-        let labelled = abort_acknowledged(false, true, true);
-        assert(plain && !labelled); // checks abort_acknowledged_rule as abort-acknowledgment with check_abort_acknowledgment in abort_and_conflict_classification
-        assert(abort_acknowledged_rule(true, false, true, false));
+        let plain = abort_acknowledged(false, false, AbortReplyValue::DoubleBits(0x3ff0_0000_0000_0000));
+        let labelled = abort_acknowledged(false, true, AbortReplyValue::Int64(1));
+        let two = abort_acknowledged(false, false, AbortReplyValue::DoubleBits(0x4000_0000_0000_0000));
+        assert(plain && !labelled && !two); // checks abort_acknowledged_rule as abort-acknowledgment with check_abort_acknowledgment in abort_and_conflict_classification
+        assert(abort_acknowledged_rule(true, false, AbortReplyValue::Int32(1), false));
+        assert(!abort_acknowledged_rule(false, false, AbortReplyValue::Other, true));
     }
 
     pub fn check_already_aborted() {

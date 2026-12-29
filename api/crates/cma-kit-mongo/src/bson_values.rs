@@ -3,11 +3,9 @@ use serde::Serialize;
 
 use crate::integer::{signed_value, unsigned_value};
 
-mod rules;
+pub(super) mod rules;
 
-pub use rules::finish_record_serialization;
-#[cfg(verus_keep_ghost)]
-pub use rules::record_serialization_result;
+use rules::finish_record_serialization;
 
 // formal: core — Convert a serializable value to BSON and report driver serialization errors verbatim. | BSON boundary | Serialize once with the driver's BSON serializer and supply its original Display renderer. | bson_values::rules::finish_record_serialization
 pub fn record_bson<T: Serialize>(record: &T) -> Result<Bson, String> {
