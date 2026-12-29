@@ -173,18 +173,23 @@ fn environment_holds(pid: i32, entry: &[u8]) -> bool {
 /// is pinned on a fake table by `close_repeats_kill_rounds_until_no_child_remains`.
 #[tokio::test]
 async fn slot_stop_drains_fork_chain() {
+    use crate::test_markers::{parse_pids, wait_for_marker};
+
     let token = uuid::Uuid::new_v4().to_string();
     let entry = format!("CMA_TEST_CHAIN={token}");
     let environment = BTreeMap::from([("CMA_TEST_CHAIN".to_string(), token)]);
     let slot = Slot::start_with(CHAIN, environment);
     let pids = slot.home.join("chain.pids");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while std::fs::read_to_string(&pids).map_or(0, |text| text.lines().count()) < 5 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    wait_for_marker(&pids, Duration::from_secs(5), |content| {
+        (content
+            .split_inclusive('\n')
+            .map_while(parse_pids::<1>)
+            .take(5)
+            .count()
+            == 5)
+            .then_some(())
     })
-    .await
-    .expect("the chain started several generations");
+    .await;
     assert!(!holders(&entry).is_empty());
     slot.stop().await;
     let remaining = holders(&entry);
@@ -267,6 +272,8 @@ exec cat"#;
 /// zombies until Stop.
 #[tokio::test]
 async fn slot_custodian_reaps_orphans_while_the_program_runs() {
+    use crate::test_markers::wait_for_marker;
+
     let program = r#"i=0
 while [ "$i" -lt 40 ]; do
   ( setsid /bin/true </dev/null >/dev/null 2>&1 & )
@@ -285,8 +292,14 @@ exec cat
             .filter(|record| record.parent == custodian.0 && record.state == 'Z')
             .count()
     };
-    let settled = tokio::time::timeout(Duration::from_secs(5), async {
-        while !spawned.exists() || zombies() > 0 {
+    let timeout = Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + timeout;
+    wait_for_marker(&spawned, timeout, |content| {
+        (content == "done\n").then_some(())
+    })
+    .await;
+    let settled = tokio::time::timeout_at(deadline, async {
+        while zombies() > 0 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })

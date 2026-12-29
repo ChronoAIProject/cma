@@ -43,7 +43,7 @@ impl CachedDocument {
         &self.etag
     }
 
-    // formal: blocked — Project the chosen cache outcome through Axum response constructors. | entity_tag_precondition_preserves_validator_precedence
+    // formal: open — Axum response construction and HeaderMap writes still need a plan for the status, body and content type. | revalidation_rule
     pub fn response(&self, headers: &HeaderMap) -> Response {
         let matched = if_none_match(headers, &self.etag);
         let mut response = if matched {
@@ -67,7 +67,7 @@ impl CachedDocument {
 /// Evaluates `If-None-Match` using RFC 9110 §13.1.2 / §8.8.3.2 weak comparison.
 /// Returns `false` (serve full representation) when the header is absent,
 /// malformed, or does not match `etag`.
-// formal: blocked — Read repeated HeaderMap fields and supply their bytes to the validated matching rules. | entity_tag_precondition_preserves_validator_precedence
+// formal: open — HeaderMap traversal still needs a contract for combining all fields, including wildcard precedence. | list_match_rule
 pub fn if_none_match(headers: &HeaderMap, etag: &HeaderValue) -> bool {
     let mut values = headers.get_all(header::IF_NONE_MATCH).iter();
     let Some(first) = values.next() else {

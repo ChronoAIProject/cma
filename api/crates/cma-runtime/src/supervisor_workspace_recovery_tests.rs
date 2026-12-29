@@ -1,3 +1,4 @@
+use crate::test_markers::wait_for_marker;
 use crate::workspace_source::{
     staging,
     tests::{stage_request, RecoveryFixture},
@@ -376,10 +377,14 @@ async fn preserving_recovery_survives_caller_disconnect_during_real_git_preparat
         .join("checkout")
         .join(&request.workspace.name);
     {
+        let marker = checkout.join("setup.log");
+        let started = wait_for_marker(&marker, Duration::from_secs(5), |content| {
+            content.starts_with("once\n").then_some(())
+        });
         let response = fixture.post(INITIALIZE_WORKSPACE_PATH, &envelope);
         tokio::pin!(response);
         tokio::select! {
-            result = tokio::time::timeout(Duration::from_secs(5), async { while !checkout.join("setup.log").is_file() { tokio::time::sleep(Duration::from_millis(10)).await; } }) => result.unwrap(),
+            () = started => {},
             response = &mut response => panic!("request completed before disconnect: {}", response.status()),
         }
     }

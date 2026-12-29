@@ -90,7 +90,7 @@ impl BudgetPolicy {
         Ok(())
     }
 
-    // formal: blocked — Jiff zoned conversion and Time's calendar-to-day adapter.
+    // formal: open — Prove the epoch-day arithmetic and its refusal after Jiff and Time supply the calendar date.
     pub fn day(&self, now: u64) -> Result<u64, BudgetError> {
         let date = self.zoned(now)?.date();
         let month =
@@ -104,7 +104,7 @@ impl BudgetPolicy {
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
-    // formal: blocked — Jiff timezone gaps and transition lookup.
+    // formal: open — Prove when to use the first transition after a Jiff midnight gap.
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -126,7 +126,7 @@ impl BudgetPolicy {
         u64::try_from(reset.as_second()).map_err(|_| BudgetError::Unavailable)
     }
 
-    // formal: blocked — Jiff timezone lookup and timestamp range.
+    // formal: open — Prove the timestamp range and refusal mapping around the Jiff lookup and conversion.
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(

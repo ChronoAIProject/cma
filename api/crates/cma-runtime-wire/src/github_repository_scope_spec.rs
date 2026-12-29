@@ -1,3 +1,5 @@
+pub use validation::{management_url_fields_valid, repository_slug_valid, valid_slug_component, ManagementUrl};
+
 verus! {
 
 pub open spec fn repository_scope_label_rule(need: GithubRepositoryScopeNeed, label: &str) -> bool {

@@ -151,14 +151,14 @@ struct StatementWire {
 macro_rules! wire_codec {
     ($name:ident, $wire:ident) => {
         impl Serialize for $name {
-            // formal: blocked — Delegate the field projection to Serde's remote derive. | completeness_statement_manifest_and_contract
+            // formal: blocked — Serde remote derive supplies the wire conversion. This method delegates to the serializer or deserializer. | completeness_statement_manifest_and_contract
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 $wire::serialize(self, serializer)
             }
         }
 
         impl<'de> Deserialize<'de> for $name {
-            // formal: blocked — Delegate the field projection to Serde's remote derive. | completeness_statement_manifest_and_contract
+            // formal: blocked — Serde remote derive supplies the wire conversion. This method delegates to the serializer or deserializer. | completeness_statement_manifest_and_contract
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 $wire::deserialize(deserializer)
             }

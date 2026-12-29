@@ -3,7 +3,6 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod activity_request;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;
@@ -11,6 +10,10 @@ mod entity_tag;
 mod http_problem;
 #[doc(hidden)]
 pub mod model_lineage;
+#[doc(hidden)]
+pub mod preference;
+pub use preference::prefer_field_matches;
+mod problem_response;
 mod request_rules;
 #[doc(hidden)]
 pub mod reservation;
@@ -28,42 +31,24 @@ pub use request_rules::*;
 // Integration tests link the product build. Layer 1 owns the legacy mixed-protocol
 // unit suite because it composes both sides of that boundary.
 
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod agent_page;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod auth;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod conversation;
-#[cfg(not(any(test, verus_keep_ghost)))]
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod durable_recovery;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod model_budget_problem;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod model_funding_problem;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod request_custody;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod resource_auth;
-#[cfg(not(any(test, verus_keep_ghost)))]
 mod response_binding;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub use response_binding::ResponseBinding;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod rest;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod stream_telemetry;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod tickets;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub use auth::{AuthMethod, AuthenticatedCaller, AuthenticatedSubject, DelegatedCredential};
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub use conversation::AgentConversationState;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub use resource_auth::AuthenticatedResourceCaller;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub use tickets::{
     AttachmentClaim, AttachmentTickets, IssuedTicket, MemoryTicketStore, RedeemedTicket,
     StoredTicket, TicketId, TicketStore,
@@ -113,7 +98,5 @@ pub trait InterfaceProfile {
     fn operations(&self) -> &'static [Operation];
 }
 
-#[cfg(not(any(test, verus_keep_ghost)))]
 mod shared_request;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub use shared_request::{previous_conflict, request_preferences, tool_exit_codes};

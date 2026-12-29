@@ -4,6 +4,8 @@ use cma_runtime_wire::{owner_protocol::*, wire::v4::*};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{error::Category, Value};
 
+use cma_runtime_wire::wire::{AgentRef, WireFailure, WireOperation};
+
 fn canonical<T: Debug + DeserializeOwned + Serialize>(bytes: &str) -> T {
     let message: T = serde_json::from_slice(bytes.as_bytes()).unwrap();
     assert_eq!(serde_json::to_vec(&message).unwrap(), bytes.as_bytes());
@@ -72,6 +74,36 @@ fn route_names_and_refusal_status_are_stable() {
     assert_eq!(RECEIVER_LEASE_MS, 10_000);
     assert_eq!(SANDBOX_OWNER_HEADER, "x-cma-sandbox-ownership");
     assert_eq!(SANDBOX_RECEIVER_LEASE_MS, 1_000);
+}
+
+#[test]
+fn wire_operation_tags_and_failure_keep_v4_spelling() {
+    use WireOperation::*;
+    for (operation, bytes) in [
+        (BrowserControl, r#""browser_control""#),
+        (Browser, r#""browser""#),
+        (UploadAgentAttachment, r#""upload_agent_attachment""#),
+        (ListAgentFiles, r#""list_agent_files""#),
+        (ReadAgentFile, r#""read_agent_file""#),
+        (WriteAgentFile, r#""write_agent_file""#),
+        (DeleteAgentFile, r#""delete_agent_file""#),
+        (RenameAgentFile, r#""rename_agent_file""#),
+        (CacheSkillArchive, r#""cache_skill_archive""#),
+        (RuntimeStatus, r#""runtime_status""#),
+        (PreparedAgentStatus, r#""prepared_agent_status""#),
+        (ToolProxyStatus, r#""tool_proxy_status""#),
+        (Resources, r#""resources""#),
+    ] {
+        assert_eq!(canonical::<WireOperation>(bytes), operation);
+    }
+    rejects::<WireOperation>(br#""future_operation""#, "unknown variant");
+    strict::<AgentRef>(r#"{"agent_id":"fixture-agent"}"#, "agent_id");
+    let failure = strict::<WireFailure>(
+        r#"{"operation":"read_agent_file","code":"missing","detail":"file missing","retryable":false}"#,
+        "retryable",
+    );
+    assert_eq!(failure.operation, ReadAgentFile);
+    assert!(!failure.retryable);
 }
 
 #[test]
@@ -317,4 +349,31 @@ fn control_frames_keep_request_and_receipt_shapes() {
         "credential",
     );
     strict::<RotateCredentialReceipt>(r#"{"rt_op_id":"op","installed":true}"#, "installed");
+}
+
+#[test]
+fn wire_diagnostics_preserve_retained_fields() {
+    let commands = canonical::<CommandPlan>(
+        r#"{"commands":["fixture command"],"timeout_s":8,"total_timeout_s":20,"output_limit":128}"#,
+    );
+    assert_eq!(
+        format!("{commands:?}"),
+        "CommandPlan { command_count: 1, timeout_seconds: 8, total_timeout_seconds: 20, output_limit_bytes: 128 }"
+    );
+    let resources: AgentResourcePlan = serde_json::from_str(
+        r#"{"agent_id":"a","worktree":{"workspace":"repo","name":"tree"},"base":"private-base"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{resources:?}"),
+        r#"AgentResourcePlan { agent_id: AgentSlot("a"), worktree: WorktreeTarget { workspace: "repo", name: "tree" }, .. }"#
+    );
+    let process: AgentProcessPlan = serde_json::from_str(
+        r#"{"program":"fixture","args":["fixture-arg"],"env":{"VAR":"fixture-value"}}"#,
+    )
+    .unwrap();
+    assert_eq!(format!("{process:?}"), "AgentProcessPlan { .. }");
+    let notice: OpenAgentSignInNotice =
+        serde_json::from_str(r#"{"url":"https://example.test/","code":"fixture-code"}"#).unwrap();
+    assert_eq!(format!("{notice:?}"), "OpenAgentSignInNotice { .. }");
 }

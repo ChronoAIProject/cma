@@ -14,13 +14,14 @@ include!("limits_spec.rs");
 pub struct CountLimit(pub Option<u32>);
 
 impl CountLimit {
-    // formal: core — Map the verified optional count limit to the existing request error. | limits::CountLimit::nonzero
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_count_limit_rule(maximum, result)))]
     pub fn new(maximum: Option<u32>) -> Result<Self, cma_types::CoreError> {
-        Self::nonzero(maximum).ok_or_else(|| {
-            cma_types::CoreError::InvalidRequest(
-                "a configured count limit must be greater than zero".into(),
-            )
-        })
+        match Self::nonzero(maximum) {
+            Some(limit) => Ok(limit),
+            None => Err(cma_types::CoreError::InvalidRequest(
+                "a configured count limit must be greater than zero".to_owned(),
+            )),
+        }
     }
 }
 

@@ -1,12 +1,41 @@
 //! Decide lifecycle usage and project its state and event on plain data.
 
 use super::{
-    Allocation, HomeObservation, SandboxId, SandboxUsage, SubjectId, UsageError, UsageEvent,
-    UsageEventKind, UsageTotals,
+    Allocation, HomeObservation, Observation, SandboxId, SandboxUsage, SubjectId, UsageError,
+    UsageEvent, UsageEventKind, UsageTotals,
 };
 use crate::usage_amount;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::observation_allocation_rule(sandbox, &result)))]
+pub fn allocation_for_observation(sandbox: &Observation<'_>) -> Allocation {
+    allocation_from_status(
+        sandbox.status.as_str(),
+        sandbox.has_runtime,
+        sandbox.cpu_millis,
+        sandbox.memory_mib,
+        sandbox.home,
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::observation_input_rule(sandbox, source_seq, observed, &result)))]
+pub fn observation_input<'a>(
+    sandbox: &Observation<'a>,
+    source_seq: u64,
+    observed: u64,
+) -> ObservationInput<'a> {
+    ObservationInput {
+        sandbox_id: sandbox.id,
+        owner: sandbox.owner,
+        name: sandbox.name,
+        status: sandbox.status.as_str(),
+        allocation: allocation_for_observation(sandbox),
+        source_seq,
+        source_revision: sandbox.revision,
+        observed,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::stopped_allocation_rule(&allocation, &result)))]
 pub fn without_compute(allocation: Allocation) -> Allocation {

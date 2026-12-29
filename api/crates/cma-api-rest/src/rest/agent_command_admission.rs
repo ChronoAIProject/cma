@@ -336,7 +336,7 @@ async fn execute(
     let scoped = preencoded
         .as_ref()
         .and_then(|(_, _, completion)| completion.clone());
-    let admit = Box::pin(service.admit_authorized(
+    let admission = Box::pin(service.admit_authorized(
         authorized,
         &resource.context,
         credential.value(),
@@ -346,10 +346,10 @@ async fn execute(
     ));
     let result = match scoped {
         Some(completion) => {
-            layer2_core::sandbox::agent_io::scope_outer_operation_completion(completion, admit)
+            layer2_core::sandbox::agent_io::scope_outer_operation_completion(completion, admission)
                 .await
         }
-        None => admit.await,
+        None => admission.await,
     };
     match result {
         Ok(_) => match preencoded {

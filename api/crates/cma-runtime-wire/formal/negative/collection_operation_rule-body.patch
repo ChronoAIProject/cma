@@ -1,5 +1,5 @@
 --- a/src/runtime_ledger_collection/collection_fields.rs
 +++ b/src/runtime_ledger_collection/collection_fields.rs
-@@ -9 +9 @@
+@@ -9,1 +9,1 @@
 -    crate::canonical_uuid::canonical_uuid(value)
 +    !crate::canonical_uuid::canonical_uuid(value)

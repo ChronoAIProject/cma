@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn bytes_less(left: Seq<u8>, right: Seq<u8>) -> bool {
+-    (left.len() < right.len() && forall |i: int| 0 <= i < left.len() ==> #[trigger] left[i] == right[i])
++    (left.len() <= right.len() && forall |i: int| 0 <= i < left.len() ==> #[trigger] left[i] == right[i])
+     || exists |i: int| 0 <= i < left.len() && i < right.len() && #[trigger] left[i] < right[i]

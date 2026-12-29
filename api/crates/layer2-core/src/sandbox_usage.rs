@@ -8,7 +8,7 @@ pub use cma_usage::sandbox_usage::{
 };
 
 impl<'a> From<&'a Sandbox> for Observation<'a> {
-    // formal: blocked — Borrow lifecycle fields and project the optional home attachment.
+    // formal: open — Prove the lifecycle and resource fields, including the optional home receipt, release flag and capacity.
     fn from(sandbox: &'a Sandbox) -> Self {
         Self {
             id: &sandbox.id,

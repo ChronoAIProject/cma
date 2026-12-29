@@ -534,7 +534,7 @@ pub fn check_admit_frame() {
     });
     assert(ledger.closures@[0].reason == ClosureReason::SpendStop);
     assert(cma_usage::budget::closure_present(&ledger, ClosureReason::SpendStop, true));
-    let result = ledger.admit(&policy, 10, 1, 30);
+    let result = ledger.reserve_commitment(&policy, 10, 1, 30);
     assert(result.is_err() && (result->Err_0).reason == BudgetError::PlatformExhausted && (result->Err_0).closures@.len() == 0 && ledger.reserved == 3); // checks budget::period::admission_rule as period_admit_frame with check_admit_frame in platform_admission_preserves_order_and_ledger_on_refusal
 
 }
@@ -753,6 +753,135 @@ pub fn check_admission_reserves_fit() {
     };
     let result = policy.reserves_fit();
     assert(!result); // checks admission::reserves_fit_rule as admission_reserves_fit with check_admission_reserves_fit in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+
+pub fn check_operator_conversion() {
+    use cma_usage::budget::OperatorAdmissionState;
+    let state = OperatorAdmissionState::from(None);
+    assert(state is Open); // checks budget::spend::operator_stop_rule as operator_stop_conversion with check_operator_conversion in admission_closure_views_distinguish_warning_from_stop
+}
+
+pub fn check_fresh_commitment_refusal() {
+    use cma_usage::admission::AdmissionRefusal;
+    use cma_usage::budget::{OperatorAdmissionState, PlatformAdmissionState};
+    let state = PlatformAdmissionState {
+        configured: true, closures: Vec::new(), operator_control: OperatorAdmissionState::Unreadable,
+    };
+    let actual = state.commitment_refusal();
+    assert(actual == Some(AdmissionRefusal::Paused)); // checks budget::spend::fresh_commitment_refusal_rule as fresh_commitment_refusal with check_fresh_commitment_refusal in admission_closure_views_distinguish_warning_from_stop
+}
+
+pub fn check_commitment_closed() {
+    use cma_usage::budget::{OperatorAdmissionState, PlatformAdmissionState};
+    let state = PlatformAdmissionState {
+        configured: true, closures: Vec::new(), operator_control: OperatorAdmissionState::Unreadable,
+    };
+    let actual = state.closed_for_commitments();
+    assert(actual); // checks budget::spend::commitment_closed_rule as commitment_closed with check_commitment_closed in admission_closure_views_distinguish_warning_from_stop
+}
+
+fn warning_entry() -> (entry: cma_usage::budget::Closure)
+    ensures entry.reason == cma_usage::budget::ClosureReason::SpendWarning,
+{
+    use cma_usage::budget::{Closure, ClosureReason};
+    Closure { reason: ClosureReason::SpendWarning, since: 20, settings_revision: 7, committed_at_entry: 80 }
+}
+
+pub fn check_registration_closed() {
+    use cma_usage::budget::{OperatorAdmissionState, PlatformAdmissionState};
+    let mut closures = Vec::new();
+    closures.push(warning_entry());
+    let state = PlatformAdmissionState {
+        configured: true, closures, operator_control: OperatorAdmissionState::Open,
+    };
+    let actual = state.closed_for_registration();
+    assert(actual); // checks budget::spend::registration_closed_rule as registration_closed with check_registration_closed in admission_closure_views_distinguish_warning_from_stop
+}
+
+pub fn check_ledger_commitment_closed() {
+    use cma_usage::budget::ClosureReason;
+    let mut ledger = sample_period();
+    ledger.closures.push(warning_entry());
+    assert forall|i: int| 0 <= i < ledger.closures@.len()
+        implies (#[trigger] ledger.closures@[i]).reason == ClosureReason::SpendWarning by {
+        assert(i == 0);
+    }
+    let actual = ledger.closed_for_commitments();
+    assert(!actual); // checks budget::period::ledger_commitment_closed_rule as ledger_commitment_closed with check_ledger_commitment_closed in admission_closure_views_distinguish_warning_from_stop
+}
+
+pub fn check_ledger_registration_closed() {
+    let mut ledger = sample_period();
+    ledger.closures.push(warning_entry());
+    let actual = ledger.closed_for_registration();
+    assert(actual); // checks budget::period::ledger_registration_closed_rule as ledger_registration_closed with check_ledger_registration_closed in admission_closure_views_distinguish_warning_from_stop
+}
+
+pub fn check_evaluation_changed() {
+    use cma_usage::budget::{ClosureReason, Evaluation};
+    let mut lifted = Vec::new();
+    lifted.push(ClosureReason::SpendStop);
+    let result = Evaluation { entered: Vec::new(), lifted };
+    let actual = result.changed();
+    assert(actual); // checks budget::period::evaluation_changed_rule as evaluation_changed with check_evaluation_changed in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_open_period(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(100)),
+{
+    use cma_usage::budget::PlatformPeriodLedger;
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
+    let actual = PlatformPeriodLedger::open(&policy, 7);
+    assert(actual is Ok && actual->Ok_0.settings_revision == 7 && actual->Ok_0.spent == 0 && actual->Ok_0.reserved == 0 && actual->Ok_0.adjustments == 0 && actual->Ok_0.evaluated_at == 0 && actual->Ok_0.revision == 0 && actual->Ok_0.cloud.is_none() && actual->Ok_0.closures@.len() == 0); // checks budget::period::opened_period_rule as opened_period with check_open_period in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+
+pub fn check_admission_preview() {
+    use cma_usage::budget::ClosureReason;
+    let mut ledger = sample_period();
+    ledger.closures.push(warning_entry());
+    let mut policy = endpoint_policy(String::new(), String::new());
+    policy.cloud = None;
+    let actual = ledger.admission_state(&policy, 2, 40);
+    assert(actual is Ok && actual->Ok_0.closures@.len() >= 1 && actual->Ok_0.closures@[0].reason == ClosureReason::SpendWarning); // checks budget::period::admission_preview_rule as admission_preview with check_admission_preview in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+
+pub fn check_requested_capacity_error() {
+    use cma_types::CoreError;
+    use cma_usage::capacity_bounds::RequestedCapacity;
+    let result = RequestedCapacity::new(4, 0);
+    assert(result matches Err(CoreError::InvalidRequest(message)) && message@ == "resource capacity must have non-zero CPU and memory"@); // checks capacity_bounds::new_request_rule as requested_capacity_error with check_requested_capacity_error in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+pub fn check_capacity_bounds_error() {
+    use cma_types::CoreError;
+    use cma_usage::capacity_bounds::CapacityBounds;
+    let result = CapacityBounds::new(1, 2, 4, 3);
+    assert(result matches Err(CoreError::InvalidRequest(message)) && message@ == "capacity bounds require ordered, non-zero CPU and memory limits"@); // checks capacity_bounds::new_bounds_rule as capacity_bounds_error with check_capacity_bounds_error in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+pub fn check_count_limit_error() {
+    use cma_types::CoreError;
+    use cma_usage::limits::CountLimit;
+    let result = CountLimit::new(Some(0));
+    assert(result matches Err(CoreError::InvalidRequest(message)) && message@ == "a configured count limit must be greater than zero"@); // checks limits::new_count_limit_rule as count_limit_error with check_count_limit_error in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+
+pub fn check_admission_validation() {
+    use cma_types::StoreError;
+    use cma_usage::admission::{AdmissionCeilings, ExistingReserve};
+    let policy = AdmissionCeilings {
+        registrations: Some(0), retained_homes: Some(2), active_sessions: Some(4), owner_active_sessions: None,
+        existing_reserve: ExistingReserve { retained_homes: Some(2), active_sessions: Some(5) },
+    };
+    let result = policy.validate();
+    assert(result matches Err(StoreError::Malformed(message)) && message@ == "existing reserve exceeds its ceiling"@); // checks admission::admission_validation_rule as admission_validation with check_admission_validation in configured_capacity_requires_ordered_nonzero_dimensions
 }
 
 }

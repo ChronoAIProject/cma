@@ -14,6 +14,16 @@ pub fn page_limit<T: Copy>(requested: Option<T>, default: T) -> T {
     }
 }
 
+/// Both profile listings default to 100. The admin listing also rejects an empty cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_rule(requested, empty_admin_cursor, result)))]
+pub fn profile_page_limit(requested: Option<u16>, empty_admin_cursor: bool) -> Option<u16> {
+    let limit = page_limit(requested, 100);
+    if empty_admin_cursor || !(1..=200).contains(&limit) {
+        return None;
+    }
+    Some(limit)
+}
+
 /// Select the cache outcome after checking every supplied validator value.
 /// A malformed list takes precedence over a matching tag.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revalidation_rule(malformed, matched, result)))]
@@ -239,10 +249,52 @@ pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
     true
 }
 
+/// A public Trigger identifier may also name the navigation cookie.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_trigger_rule(id@, result)))]
+pub fn public_trigger_id(id: &[u8]) -> bool {
+    embed_identifier_valid(id)
+        && id.len() >= 4
+        && id[0] == b'p'
+        && id[1] == b'u'
+        && id[2] == b'b'
+        && id[3] == b'_'
+}
+
+/// Recognize the public Trigger and placement namespaces before using their identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_ids_rule(public_id@, placement_id@, result)))]
+pub fn entry_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
+    public_trigger_id(public_id)
+        && embed_identifier_valid(placement_id)
+        && placement_id.len() >= 4
+        && placement_id[0] == b'p'
+        && placement_id[1] == b'l'
+        && placement_id[2] == b'c'
+        && placement_id[3] == b'_'
+}
+
 /// A stored attachment ticket is usable only before its expiry and for its exact resource.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_resource_rule(expires_after_now, stored, requested, result)))]
 pub fn ticket_redeemable(expires_after_now: bool, stored: &str, requested: &str) -> bool {
     expires_after_now && stored == requested
+}
+
+/// Transfer the subject, authorization and claim from the one consumed ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_payload_rule(
+    expires_after_now, stored@, requested@, subject, authorization, claim, result
+)))]
+pub fn ticket_payload<S, A, C>(
+    expires_after_now: bool,
+    stored: &str,
+    requested: &str,
+    subject: S,
+    authorization: A,
+    claim: C,
+) -> Option<(S, A, C)> {
+    if ticket_redeemable(expires_after_now, stored, requested) {
+        Some((subject, authorization, claim))
+    } else {
+        None
+    }
 }
 
 /// Whether deliberate navigation can set a Trigger entry intent.
@@ -333,6 +385,21 @@ pub enum ExpectedSubjectError {
     Mismatch,
 }
 
+/// Extract the exact encoded subject from one bounded version-1 header field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subject_header_rule(field@, repeated, result)))]
+pub fn subject_header(field: &[u8], repeated: bool) -> Option<&[u8]> {
+    if repeated
+        || field.len() > 4096
+        || field.len() < 3
+        || field[0] != b'v'
+        || field[1] != b'1'
+        || field[2] != b'.'
+    {
+        return None;
+    }
+    Some(&field[3..field.len()])
+}
+
 /// Validate the decoded input before comparing it to the authenticated subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_subject_rule(
     subject, authenticated, canonical, result
@@ -362,6 +429,45 @@ pub fn creation_binding_valid(nyxid_wire: bool, binding: &str, expected: &str) -
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const REQUEST_ID_LENGTH: usize = 36;
 
+/// Return the exact request ID between the leading and trailing ASCII whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalized_id_rule(bytes@, result)))]
+pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= bytes.len(),
+            forall|i: int| 0 <= i < start ==> request_whitespace(#[trigger] bytes@[i]),
+        decreases bytes.len() - start
+    ))]
+    while start < bytes.len() && matches!(bytes[start], b' ' | 9 | 10 | 12 | 13) {
+        start += 1;
+    }
+    let mut end = bytes.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= end <= bytes.len(),
+            start == bytes.len() || !request_whitespace(bytes@[start as int]),
+            forall|i: int| 0 <= i < start ==> request_whitespace(#[trigger] bytes@[i]),
+            forall|i: int| end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes@[i]),
+        decreases end - start
+    ))]
+    while end > start && matches!(bytes[end - 1], b' ' | 9 | 10 | 12 | 13) {
+        end -= 1;
+    }
+    let id = &bytes[start..end];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        exact_id_range(bytes@, start as int, end as int);
+    }
+    if canonical_request_id(id) {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(padded_id(bytes@, start as int, end as int));
+        }
+        Some(id)
+    } else {
+        None
+    }
+}
+
 /// Recognize the lowercase, hyphenated UUID spelling used by request IDs.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_request_id_rule(bytes@, result)))]
 pub fn canonical_request_id(bytes: &[u8]) -> bool {
@@ -387,15 +493,4 @@ pub fn canonical_request_id(bytes: &[u8]) -> bool {
         index += 1;
     }
     true
-}
-
-#[cfg(not(any(test, verus_keep_ghost)))]
-impl axum::response::IntoResponse for IdempotencyProblem {
-    // formal: core — Carry the exact refusal metadata into its problem document. | request_rules::IdempotencyProblem::metadata
-    fn into_response(self) -> axum::response::Response {
-        let (status, slug, code, detail) = self.metadata();
-        let status = axum::http::StatusCode::from_u16(status).expect("reviewed problem status");
-        let body = crate::rest::problem_document(status, slug, detail, code);
-        crate::rest::problem_response(status, body)
-    }
 }

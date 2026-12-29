@@ -7,6 +7,7 @@ include!("receiver_receipts_spec.rs");
 
 use super::*;
 pub use cma_resource_execution_protocol::{EffectJournalV1, RevocationKeyV1};
+mod evidence;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,11 +59,14 @@ pub struct BarrierReceiptV1 {
 }
 
 impl BarrierReceiptV1 {
-    // formal: blocked — Refuse the version, then validate the request, then require exact request and watermark equality. | ordered validation | Full request equality and upstream refusals are unproved.
+    // Rule — Refuse the version, then validate the request, then require exact request and watermark equality.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == barrier_receipt_rule(self, request)))]
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         request.validate()?;
-        if &self.request != request || self.durable_watermark != request.revocation.watermark {
+        if !evidence::same_barrier_request(&self.request, request)
+            || self.durable_watermark.get() != request.revocation.watermark.get()
+        {
             return Err(ProtocolError::EvidenceMismatch);
         }
         Ok(())
@@ -92,7 +96,8 @@ pub struct QuiescenceV1 {
 }
 
 impl QuiescenceV1 {
-    // formal: blocked — Validate the effect journal first, then require all five finality observations. | ordered validation | Cross-crate journal validation and Boolean composition are unproved.
+    // Rule — Validate the effect journal first, then require all five finality observations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == quiescence_rule(self)))]
     pub fn validate(&self) -> ProtocolResult<()> {
         self.effects.validate()?;
         if !self.queues_purged
@@ -131,12 +136,13 @@ pub struct StopReceiptV1 {
 }
 
 impl StopReceiptV1 {
-    // formal: blocked — Check version and barrier before execution membership and later stop sequence, then require valid quiescence. | ordered validation | Full barrier equality, sequence and effect-finality composition are unproved.
+    // Rule — Check version and barrier before execution membership and a later stop sequence, then require valid quiescence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == stop_receipt_rule(self, request)))]
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.barrier.validate_for(request)?;
         if !matches!(request.member, MemberKey::Execution { .. })
-            || self.stop_sequence <= self.barrier.barrier_sequence
+            || self.stop_sequence.get() <= self.barrier.barrier_sequence.get()
         {
             return Err(ProtocolError::EvidenceMismatch);
         }
@@ -159,12 +165,13 @@ pub struct ReleaseReceiptV1 {
 }
 
 impl ReleaseReceiptV1 {
-    // formal: blocked — Check version and barrier before release membership, later close sequence and all drain evidence. | ordered validation | Barrier and drain-finality composition are unproved.
+    // Rule — Check version and barrier before release membership, a later close sequence and all drain evidence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == release_receipt_rule(self, request)))]
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.barrier.validate_for(request)?;
         if !matches!(request.member, MemberKey::Release { .. })
-            || self.close_sequence <= self.barrier.barrier_sequence
+            || self.close_sequence.get() <= self.barrier.barrier_sequence.get()
             || !self.producers_closed
             || !self.pending_chunks_discarded
             || !self.transport_drained
@@ -210,16 +217,21 @@ pub struct ReleasePermitV1 {
 }
 
 impl ReleasePermitV1 {
-    // formal: blocked — Check version, authority basis, challenge and member before matching audience and permitted read capability. | ordered validation | Cross-crate validation and refusal priority are unproved.
+    // Rule — Check version, authority basis, challenge and member before matching audience and permitted read capability.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == release_permit_rule(self)))]
     pub fn validate(&self) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.basis.validate()?;
         self.challenge.validate()?;
-        MemberKey::Release {
-            release: self.release.clone(),
-        }
-        .validate()?;
-        if self.release.receiver != self.challenge.receiver
+        input_checks::validate_member_audience(
+            false,
+            matches!(self.release.receiver.kind, ReceiverKind::Runtime),
+            ProtocolError::AudienceMismatch,
+        )?;
+        if !self
+            .release
+            .receiver
+            .same_receiver(&self.challenge.receiver)
             || !matches!(
                 self.basis.capability(),
                 ProtectedCapability::ReadDetails
@@ -233,15 +245,19 @@ impl ReleasePermitV1 {
         Ok(())
     }
 
-    // formal: blocked — Validate both permits before exact identity, immediate successor and later window checks. | ordered validation | Dependency calls and exact error priority, including successor overflow, are unproved.
+    // Rule — Validate both permits before exact identity, immediate successor and later window checks.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        requires generation_in_domain(previous.sequence),
+        ensures result == release_successor_rule(self, previous),
+    ))]
     pub fn validate_after(&self, previous: &Self) -> ProtocolResult<()> {
         self.validate()?;
         previous.validate()?;
-        if self.release != previous.release
-            || self.basis != previous.basis
-            || self.registration != previous.registration
-            || self.sequence != previous.sequence.successor()?
-            || self.challenge.nonce == previous.challenge.nonce
+        if !evidence::same_release(&self.release, &previous.release)
+            || !evidence::same_execution_basis(&self.basis, &previous.basis)
+            || self.registration.as_str() != previous.registration.as_str()
+            || self.sequence.get() != previous.sequence.successor()?.get()
+            || self.challenge.nonce.as_str() == previous.challenge.nonce.as_str()
             || self.challenge.created_tick_ms <= previous.challenge.created_tick_ms
             || self.challenge.deadline_tick_ms <= previous.challenge.deadline_tick_ms
         {

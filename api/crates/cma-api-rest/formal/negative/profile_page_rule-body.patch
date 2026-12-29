@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn profile_page_limit(requested: Option<u16>, empty_admin_cursor: bool) -> Option<u16> {
+-    let limit = page_limit(requested, 100);
++    let limit = page_limit(requested, 50);
+     if empty_admin_cursor || !(1..=200).contains(&limit) {

@@ -277,8 +277,8 @@ pub fn request_id_from_headers(headers: &HeaderMap) -> Option<&str> {
 
 /// Accept only canonical lowercase, hyphenated UUID request identifiers.
 pub fn normalize_request_id(value: &str) -> Option<&str> {
-    let normalized = value.trim_matches(|character: char| character.is_ascii_whitespace());
-    crate::canonical_request_id(normalized.as_bytes()).then_some(normalized)
+    let normalized = crate::normalized_request_id(value.as_bytes())?;
+    std::str::from_utf8(normalized).ok()
 }
 
 #[derive(Debug)]

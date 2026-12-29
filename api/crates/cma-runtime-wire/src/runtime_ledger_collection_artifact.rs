@@ -56,7 +56,7 @@ impl LedgerCollectionArtifactReferenceV1 {
 
 // Operational diagnostics expose only fixed labels, hashes and byte counts.
 impl std::fmt::Debug for LedgerCollectionArtifactReferenceV1 {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render only the binding, group, plan and artifact digests and artifact lengths. | formatting | std::fmt owns debug-struct formatting and writes. | ledger_hex::ledger_collection_artifact_retains_exact_length_bounds
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LedgerCollectionArtifactReferenceV1")
             .field("binding_sha256", &self.binding_sha256)

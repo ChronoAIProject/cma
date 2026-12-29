@@ -1,0 +1,9 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -92,5 +92,5 @@
+     pub fn validate(&self) -> Result<(), StoreError> {
+         if !self.reserves_fit() {
+-            return Err(StoreError::Malformed(
++            return Err(StoreError::Unavailable(
+                 "existing reserve exceeds its ceiling".to_owned(),
+             ));

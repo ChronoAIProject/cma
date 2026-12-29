@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -101,3 +101,3 @@
+ pub open spec fn agent_home_bytes_rule(before: Seq<u8>, after: Seq<u8>, request: &AgentHomeRequest) -> bool {
+-    after =~= before + "chrono.agent.home.request.v1\0".spec_bytes() + runtime_options_bytes(&request.options)
++    after =~= before + "chrono.agent.incompatible.v1\0".spec_bytes() + runtime_options_bytes(&request.options)
+         + framed_u64(string_bytes(&request.system_prompt)) + skills_bytes(request.skills@)

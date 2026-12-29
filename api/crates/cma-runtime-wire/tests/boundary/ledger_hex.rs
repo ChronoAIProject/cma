@@ -8,6 +8,25 @@ use cma_runtime_wire::runtime_ledger_maintenance::{
     LedgerSourceFormatV1,
 };
 use cma_runtime_wire::stale_turn::valid_image_digests;
+
+#[test]
+fn runtime_image_qualification_uses_exact_fields_and_the_last_at_sign() {
+    use cma_runtime_wire::stale_turn::image_is_qualified;
+
+    for (fields, observed, expected) in [
+        ("xyz,abc,def", "repo@tag@abc", true),
+        ("xyz,abc,def", "abc", true),
+        ("xyz,abc,def", "repo@ab", false),
+        ("xyz,abc,def", "repo@ABC", false),
+        ("xyz, abc,def", "abc", false),
+        ("é,東京", "repo@東京", true),
+        ("abc,", "repo@", true),
+        ("abc", "repo@", false),
+        ("", "", true),
+    ] {
+        assert_eq!(image_is_qualified(fields, observed), expected);
+    }
+}
 use sha2::{Digest, Sha256};
 
 const HEX: &str = "0123456789abcdef";
@@ -410,6 +429,10 @@ fn ledger_collection_artifact_retains_exact_length_bounds() {
     let original: LedgerCollectionArtifactReferenceV1 = serde_json::from_slice(bytes).unwrap();
     assert!(original.validate());
     assert_eq!(serde_json::to_vec(&original).unwrap(), bytes);
+    assert_eq!(
+        format!("{original:?}"),
+        r#"LedgerCollectionArtifactReferenceV1 { binding_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", group_key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", plan_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", artifacts_sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", artifact_lengths: [2097152, 65536, 4194304], .. }"#
+    );
     for index in 0..3 {
         for length in [0, original.artifact_lengths[index] + 1] {
             let mut changed = original.clone();

@@ -3,22 +3,23 @@ use crate::{AgentSkill, HomeFile, HomeSymlink};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentResourcePlan {
     pub agent_id: AgentSlot,
     pub worktree: WorktreeTarget,
     pub base: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub files: Vec<HomeFile>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub symlinks: Vec<HomeSymlink>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub skills: Vec<AgentSkill>,
 }
 
 impl fmt::Debug for AgentResourcePlan {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the Agent slot and worktree as the resource plan diagnostic. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentResourcePlan")
@@ -49,7 +50,7 @@ pub struct AgentProcessPlan {
 }
 
 impl fmt::Debug for AgentProcessPlan {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the fixed process plan diagnostic. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentProcessPlan")
@@ -57,8 +58,9 @@ impl fmt::Debug for AgentProcessPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OpenAgentCompletePayload {
     pub rt_op_id: String,
     pub resources: AgentResourcePlan,
@@ -97,7 +99,7 @@ pub struct OpenAgentSignInNotice {
 }
 
 impl fmt::Debug for OpenAgentSignInNotice {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the fixed sign-in notice diagnostic. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OpenAgentSignInNotice")

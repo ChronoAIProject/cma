@@ -65,6 +65,8 @@ mod snapshot_export;
 #[cfg(unix)]
 mod startup_term;
 mod supervisor;
+#[cfg(test)]
+mod test_markers;
 mod tool_proxy;
 mod upstream;
 mod upstream_compaction;

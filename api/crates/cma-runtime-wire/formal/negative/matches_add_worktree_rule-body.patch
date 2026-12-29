@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -152,3 +152,3 @@
+ pub fn matches_add_worktree(request: &WorktreeRequest, digest: &str) -> bool {
+-    request.request_sha256.as_str() == digest
++    request.request_sha256.as_str() != digest
+ }

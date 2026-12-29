@@ -4,6 +4,31 @@ use cma_sandbox_contract::sandbox_metrics::{
     decode_raw_export, Selection, SOURCE_JOB, VOLUME_UID_LABEL,
 };
 
+impl std::fmt::Debug for MeasuredObservation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("MeasuredObservation")
+            .field(&self.0)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ObservationV1 {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ObservationV1")
+            .field("schema_version", &self.schema_version)
+            .field("source", &self.source)
+            .field("metric", &self.metric)
+            .field("timestamp_ms", &self.timestamp_ms)
+            .field("source_value_be", &self.source_value_be)
+            .field("physical_sample_id", &self.physical_sample_id)
+            .field("mapping_revision", &self.mapping_revision)
+            .field("binding", &self.binding)
+            .finish()
+    }
+}
+
 fn series(binding: &Binding, metric: SourceMetric, samples: &[(u64, f64)]) -> RawPhysicalSeries {
     exported_series(binding, metric, samples, None)
 }

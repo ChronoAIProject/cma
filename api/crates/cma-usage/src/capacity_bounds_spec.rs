@@ -35,4 +35,28 @@ pub open spec fn capacity_bounds_rule(
     } else { None }
 }
 
+pub open spec fn new_request_rule(
+    cpu: u32, memory: u32, result: Result<RequestedCapacity, cma_types::CoreError>,
+) -> bool {
+    match result {
+        Ok(request) => capacity_request_rule(cpu, memory, Some(request)),
+        Err(cma_types::CoreError::InvalidRequest(message)) =>
+            capacity_request_rule(cpu, memory, None)
+                && message@ == "resource capacity must have non-zero CPU and memory"@,
+        _ => false,
+    }
+}
+
+pub open spec fn new_bounds_rule(
+    min_cpu: u32, max_cpu: u32, min_memory: u32, max_memory: u32, result: Result<CapacityBounds, cma_types::CoreError>,
+) -> bool {
+    match result {
+        Ok(bounds) => capacity_bounds_rule(min_cpu, max_cpu, min_memory, max_memory, Some(bounds)),
+        Err(cma_types::CoreError::InvalidRequest(message)) =>
+            capacity_bounds_rule(min_cpu, max_cpu, min_memory, max_memory, None)
+                && message@ == "capacity bounds require ordered, non-zero CPU and memory limits"@,
+        _ => false,
+    }
+}
+
 }
