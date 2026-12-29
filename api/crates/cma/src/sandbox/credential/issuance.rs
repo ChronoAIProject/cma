@@ -9,6 +9,7 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 #[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::RepositoryCredentialRequirement;
 use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
 

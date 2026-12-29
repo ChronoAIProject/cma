@@ -60,19 +60,14 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .content
             .connection_services_for_grants(&reaches);
         if let Some(initial) = sandbox.credential.selected_repository_connection() {
-            use crate::{github::GitHubRepositoryNeed, rules::RepositoryScopeRefusal};
-            use layer2_core::sandbox::RepositoryCredentialRequirement;
+            use crate::rules::RepositoryScopeRefusal;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
-            let need = match initial.requirement {
-                RepositoryCredentialRequirement::PublicRepositoryWrite => {
-                    GitHubRepositoryNeed::PublicRepositoryWrite
-                }
-                RepositoryCredentialRequirement::PrivateRepositoryRead => {
-                    GitHubRepositoryNeed::PrivateRepositoryRead
-                }
-            };
             let status = broker
-                .exact_github_scope_check(&sandbox.owner, &initial.selection.connection_id, need)
+                .exact_github_scope_check(
+                    &sandbox.owner,
+                    &initial.selection.connection_id,
+                    initial.requirement,
+                )
                 .await
                 .status();
             crate::rules::repository_scope_prerequisite(status, &initial.selection.service)
