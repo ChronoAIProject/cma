@@ -46,15 +46,28 @@ fn owner(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner {
     }
 }
 
-async fn confirm(fixture: &RecoveryFixture, owner: &SandboxTransportOwner) -> Instant {
+fn authenticated_post(
+    fixture: &RecoveryFixture,
+    client: &reqwest::Client,
+    path: &str,
+) -> reqwest::RequestBuilder {
+    client
+        .post(format!("http://{}{path}", fixture.address))
+        .header("x-cma-runtime-token", "1".repeat(64))
+}
+
+async fn confirm(
+    fixture: &RecoveryFixture,
+    client: &reqwest::Client,
+    owner: &SandboxTransportOwner,
+) -> Instant {
+    let request = authenticated_post(fixture, client, SANDBOX_OWNER_CHALLENGE_PATH).json(owner);
     // The receiver starts the lease during the challenge request.
     let challenge_started = Instant::now();
-    let challenge: SandboxOwnerChallenge = fixture
-        .post(
-            SANDBOX_OWNER_CHALLENGE_PATH,
-            &serde_json::to_value(owner).unwrap(),
-        )
+    let challenge: SandboxOwnerChallenge = request
+        .send()
         .await
+        .unwrap()
         .error_for_status()
         .unwrap()
         .json()
@@ -62,27 +75,27 @@ async fn confirm(fixture: &RecoveryFixture, owner: &SandboxTransportOwner) -> In
         .unwrap();
     assert_eq!(&challenge.owner, owner);
     assert_eq!(challenge.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
-    let acknowledgement: SandboxOwnerAcknowledgement = fixture
-        .post(
-            SANDBOX_OWNER_CONFIRM_PATH,
-            &serde_json::to_value(SandboxOwnerConfirmation {
+    let acknowledgement: SandboxOwnerAcknowledgement =
+        authenticated_post(fixture, client, SANDBOX_OWNER_CONFIRM_PATH)
+            .json(&SandboxOwnerConfirmation {
                 owner: owner.clone(),
                 nonce: challenge.nonce,
             })
-            .unwrap(),
-        )
-        .await
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
     assert_eq!(&acknowledgement.owner, owner);
     challenge_started
 }
 
 async fn with_owner_renewals<T>(
     fixture: &RecoveryFixture,
+    client: &reqwest::Client,
     owner: &SandboxTransportOwner,
     mut challenge_started: Instant,
     work: impl Future<Output = T>,
@@ -95,7 +108,7 @@ async fn with_owner_renewals<T>(
             result = &mut work => return result,
             () = sleep_until(challenge_started + renewal_interval) => {}
         }
-        let renewal = confirm(fixture, owner);
+        let renewal = confirm(fixture, client, owner);
         tokio::pin!(renewal);
         challenge_started = tokio::select! {
             started = &mut renewal => started,
@@ -110,22 +123,19 @@ async fn with_owner_renewals<T>(
 
 fn initialize_request(
     fixture: &RecoveryFixture,
+    client: &reqwest::Client,
     owner: &SandboxTransportOwner,
     fence: u64,
     plan: &InitializeWorkspacePayload,
 ) -> reqwest::RequestBuilder {
-    reqwest::Client::new()
-        .post(format!(
-            "http://{}{INITIALIZE_WORKSPACE_PATH}",
-            fixture.address
-        ))
-        .header("x-cma-runtime-token", "1".repeat(64))
+    authenticated_post(fixture, client, INITIALIZE_WORKSPACE_PATH)
         .header(SANDBOX_OWNER_HEADER, owner.header().unwrap())
         .json(&fixture.envelope(fence, 2, plan))
         .timeout(Duration::from_secs(10))
 }
 
-#[tokio::test]
+// Model the manager and receiver as independently scheduled peers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     let mut runtime = RecoveryFixture::unstarted();
     // This test drives checkout cleanup itself. Keep the background sweep
@@ -154,9 +164,11 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     let checkout = stage.join("checkout").join(&plan.workspace.name);
     let published = home.join(&plan.workspace.name);
     *HOLD.lock().unwrap() = Some(checkout.clone());
+    let client = reqwest::Client::new();
     let initial_owner = owner(&runtime, 1);
-    let challenge_started = confirm(&runtime, &initial_owner).await;
-    let mut first = tokio::spawn(initialize_request(&runtime, &initial_owner, 2, &plan).send());
+    let first = initialize_request(&runtime, &client, &initial_owner, 2, &plan);
+    let challenge_started = confirm(&runtime, &client, &initial_owner).await;
+    let mut first = tokio::spawn(first.send());
     // A nonblocking reader sees WouldBlock while the filter holds the FIFO
     // and EOF when it exits, even if its PID has not yet been reaped.
     let wait_for_filter = async {
@@ -181,19 +193,25 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
             sleep(Duration::from_millis(5)).await;
         }
     };
-    let mut filter = with_owner_renewals(&runtime, &initial_owner, challenge_started, async {
-        tokio::select! {
-            filter = timeout(Duration::from_secs(5), wait_for_filter) => {
-                filter.expect("Git never reached its checkout filter")
+    let mut filter = with_owner_renewals(
+        &runtime,
+        &client,
+        &initial_owner,
+        challenge_started,
+        async {
+            tokio::select! {
+                filter = timeout(Duration::from_secs(5), wait_for_filter) => {
+                    filter.expect("Git never reached its checkout filter")
+                }
+                response = &mut first => {
+                    let response = response.unwrap().unwrap();
+                    let status = response.status();
+                    let body = response.text().await.unwrap();
+                    panic!("checkout ended before the filter started: {status}: {body}");
+                }
             }
-            response = &mut first => {
-                let response = response.unwrap().unwrap();
-                let status = response.status();
-                let body = response.text().await.unwrap();
-                panic!("checkout ended before the filter started: {status}: {body}");
-            }
-        }
-    })
+        },
+    )
     .await;
     let original = fs::File::open(&checkout).unwrap();
     assert!(checkout.join(".git/index.lock").is_file());
@@ -203,17 +221,15 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     assert!(!published.exists());
 
     let successor = owner(&runtime, 2);
-    let challenge_started = confirm(&runtime, &successor).await;
-    let response = with_owner_renewals(&runtime, &successor, challenge_started, async {
+    let replacement = initialize_request(&runtime, &client, &successor, 3, &plan);
+    let challenge_started = confirm(&runtime, &client, &successor).await;
+    let response = with_owner_renewals(&runtime, &client, &successor, challenge_started, async {
         let stale = first.await.unwrap().unwrap();
         assert_eq!(
             stale.json::<serde_json::Value>().await.unwrap()["code"],
             "manager_ownership_stale"
         );
-        initialize_request(&runtime, &successor, 3, &plan)
-            .send()
-            .await
-            .unwrap()
+        replacement.send().await.unwrap()
     })
     .await;
     let status = response.status();
@@ -247,12 +263,10 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     .await
     .expect("the checkout filter survived takeover");
     fs::rename(source, home.join("source-offline")).unwrap();
-    let challenge_started = confirm(&runtime, &successor).await;
-    let replay = with_owner_renewals(&runtime, &successor, challenge_started, async {
-        let response = initialize_request(&runtime, &successor, 3, &plan)
-            .send()
-            .await
-            .unwrap();
+    let replay = initialize_request(&runtime, &client, &successor, 3, &plan);
+    let challenge_started = confirm(&runtime, &client, &successor).await;
+    let replay = with_owner_renewals(&runtime, &client, &successor, challenge_started, async {
+        let response = replay.send().await.unwrap();
         let status = response.status();
         let body = response.text().await.unwrap();
         assert!(status.is_success(), "{status}: {body}");
@@ -267,14 +281,15 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
 async fn checkout_without_owner_renewal_is_refused_after_lease_expiry() {
     let runtime = RecoveryFixture::new().await;
     runtime.bootstrap().await;
+    let client = reqwest::Client::new();
     let owner = owner(&runtime, 1);
-    confirm(&runtime, &owner).await;
+    confirm(&runtime, &client, &owner).await;
     // The lease starts before acknowledgement, so a full lease after it
     // guarantees expiry without assuming a particular handshake duration.
     sleep(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS)).await;
 
     let plan = stage_request();
-    let response = initialize_request(&runtime, &owner, 2, &plan)
+    let response = initialize_request(&runtime, &client, &owner, 2, &plan)
         .send()
         .await
         .unwrap();
