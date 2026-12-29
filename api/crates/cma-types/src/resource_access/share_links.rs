@@ -92,7 +92,7 @@ fn id_facts(id: &SubjectId) -> IdFacts<'_> {
     }
 }
 
-// formal: core — Accept exactly 64 lowercase hexadecimal bytes. | resource_access::recipients::lower_hex64
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures digest_text_valid(digest, r)))]
 pub fn digest_valid(digest: &str) -> bool {
     recipients::lower_hex64(digest.as_bytes())
 }

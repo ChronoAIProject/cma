@@ -52,15 +52,7 @@ impl ResourceActor {
     /// before constructing a trusted CallerContext or authorizing execution.
     // formal: core — Attribute only nonblank human or API subjects with an absent or valid delegation ID. | resource_access::identity::ordinary
     pub fn ordinary_subject(&self) -> Option<&SubjectId> {
-        let (kind, subject, delegation) = match self {
-            Self::Human { subject } => (ActorKind::Human, Some(subject), None),
-            Self::Api {
-                subject,
-                delegation_id,
-            } => (ActorKind::Api, Some(subject), delegation_id.as_deref()),
-            Self::Trigger { subject, .. } => (ActorKind::Trigger, Some(subject), None),
-            Self::Channel { .. } => (ActorKind::Channel, None, None),
-        };
+        let (kind, subject, delegation) = actor_attribution_inputs(self);
         let trimmed = subject.map_or(0, |s| s.as_str().trim().len());
         let facts = delegation.map(|id| Delegation {
             bytes: id.len(),
@@ -68,6 +60,27 @@ impl ResourceActor {
             controls: id.chars().any(char::is_control),
         });
         ordinary(kind, trimmed, facts).then_some(subject).flatten()
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures actor_attribution_fields(actor, r)))]
+pub fn actor_attribution_inputs(
+    actor: &ResourceActor,
+) -> (ActorKind, Option<&SubjectId>, Option<&str>) {
+    match actor {
+        ResourceActor::Human { subject } => (ActorKind::Human, Some(subject), None),
+        ResourceActor::Api {
+            subject,
+            delegation_id,
+        } => {
+            let delegation = match delegation_id.as_ref() {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            };
+            (ActorKind::Api, Some(subject), delegation)
+        }
+        ResourceActor::Trigger { subject, .. } => (ActorKind::Trigger, Some(subject), None),
+        ResourceActor::Channel { .. } => (ActorKind::Channel, None, None),
     }
 }
 

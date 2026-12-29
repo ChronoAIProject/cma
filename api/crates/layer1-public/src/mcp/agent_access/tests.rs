@@ -22,6 +22,8 @@ mod deliverable_error_tests;
 mod deliverable_tests;
 #[path = "document_tests.rs"]
 mod document_tests;
+#[path = "guild_tests.rs"]
+mod guild_tests;
 #[path = "protocol_tests.rs"]
 mod protocol_tests;
 #[path = "transport_public_pin_tests.rs"]

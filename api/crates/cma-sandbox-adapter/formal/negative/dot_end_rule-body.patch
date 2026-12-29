@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -236,3 +236,3 @@
+     ))]
+-    while start < index && clause[index - 1] == '.' {
++    while start < index && clause[index - 1] == ',' {
+         index -= 1;
