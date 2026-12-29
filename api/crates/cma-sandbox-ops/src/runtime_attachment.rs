@@ -10,16 +10,17 @@ use layer3_adapter::{
 
 use super::runtime_mapping::sandbox_spec;
 use crate::rules::{
-    fresh_open_ready, hydration_authority, observed_generation, retained_binding_source,
-    retained_generation, retained_grant, same_runtime_identity, ObservedGeneration,
+    bound_process_verdict, fresh_open_ready, fresh_open_recheck, hydration_authority,
+    observed_generation, retained_binding_source, retained_generation, retained_grant,
+    same_runtime_identity, BoundProcessVerdict, FreshOpenFailure, ObservedGeneration,
     RetainedBindingSource,
 };
 
-// formal: blocked — Legacy SandboxSpec and credential validation, BTreeSet reach reconstruction; exact retained source, positive generation and grant cutoff are proved | retained_binding_rule
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: blocked — Legacy SandboxSpec and credential validation, BTreeSet reach reconstruction; exact retained source, positive generation and grant cutoff are proved | retained_binding_rule
 pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -95,11 +96,11 @@ pub fn retained_runtime_request(
 /// Reconstruct only the already reserved, same-image failed revival. Both full
 /// requests still require independent exact provider/home proof; never substitute
 /// a generation read from provider metadata or the high-water fence alone.
-// formal: blocked — Legacy snapshot reservations and profile/binding equality; request reconstruction remains open | fresh_open_rule
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: blocked — Legacy snapshot reservations and profile/binding equality; request reconstruction remains open | fresh_open_rule
 pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
@@ -137,11 +138,11 @@ pub fn reserved_recovery_runtime_request(
 /// Recovery may have proved the exact pending provider allocation while keeping
 /// the older bound source. Use that durable evidence for suspension and the next
 /// transition; unrelated retained-binding reconstruction remains unchanged.
-// formal: blocked — Legacy Sandbox state and retained evidence selection; request construction remains open | fresh_open_rule
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: blocked — Legacy Sandbox state and retained evidence selection; request construction remains open | fresh_open_rule
 pub fn recovery_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -242,11 +243,11 @@ pub async fn inspect_bound_runtime_after(
     Ok((handle, inspected.status))
 }
 
-// formal: blocked — Legacy Sandbox and runtime status validation; exact provider identity guard is proved; model process comparison and error conversion remain open | public_attachment_refusals_are_distinct
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: core — Legacy Sandbox and RuntimeStatus supply the existing exact process comparison; the result determines the proved refusal and the adapter constructs its error | rules::bound_process_verdict
 pub fn validate_bound_inspection(
     sandbox: &Sandbox,
     generation: u64,
@@ -267,21 +268,24 @@ pub fn validate_bound_inspection(
             "provider did not adopt the exact bound runtime".into(),
         ));
     }
-    if sandbox.lifecycle.home.is_some() {
-        let status = inspected
-            .status
-            .as_ref()
-            .ok_or_else(|| AdapterError::Rejected("runtime process status missing".into()))?;
-        if !sandbox
-            .runtime_process_matches(status)
-            .map_err(|_| AdapterError::Rejected("runtime process identity is invalid".into()))?
-        {
-            return Err(AdapterError::Unavailable(
-                "bound runtime process was replaced; durable recovery is pending".into(),
-            ));
-        }
+    let home_required = sandbox.lifecycle.home.is_some();
+    let process = inspected
+        .status
+        .as_ref()
+        .filter(|_| home_required)
+        .map(|status| sandbox.runtime_process_matches(status).map_err(|_| ()));
+    match bound_process_verdict(home_required, process) {
+        BoundProcessVerdict::Ready => Ok(()),
+        BoundProcessVerdict::MissingStatus => Err(AdapterError::Rejected(
+            "runtime process status missing".into(),
+        )),
+        BoundProcessVerdict::InvalidIdentity => Err(AdapterError::Rejected(
+            "runtime process identity is invalid".into(),
+        )),
+        BoundProcessVerdict::Replaced => Err(AdapterError::Unavailable(
+            "bound runtime process was replaced; durable recovery is pending".into(),
+        )),
     }
-    Ok(())
 }
 
 /// Persist this process identity with the first binding, before installation or credentials.
@@ -351,14 +355,17 @@ pub fn fresh_bound_runtime_handle(
 /// Errors on a direct fresh Open that require falling back to a full bound
 /// runtime inspection (cold replica cache miss, superseded cached generation,
 /// or runtime replacement mismatch before reconciliation).
-// formal: blocked — Legacy AdapterError variant and String prefix recognition | fresh_open_rule
+// formal: core — Project the legacy AdapterError tag and its error text to the proved exact fresh Open retry rule | rules::fresh_open_recheck
 pub fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>) -> bool {
-    match result {
-        Err(AdapterError::AccessRevoked) => true,
-        Err(AdapterError::Unavailable(message)) => message.starts_with("unknown runtime "),
-        Err(AdapterError::Rejected(message)) => message.starts_with("runtime_mutation_identity:"),
-        _ => false,
-    }
+    let failure = match result {
+        Err(AdapterError::AccessRevoked) => FreshOpenFailure::AccessRevoked,
+        Err(AdapterError::Unavailable(message)) => {
+            FreshOpenFailure::Unavailable(message.as_bytes())
+        }
+        Err(AdapterError::Rejected(message)) => FreshOpenFailure::Rejected(message.as_bytes()),
+        _ => FreshOpenFailure::Other,
+    };
+    fresh_open_recheck(failure)
 }
 
 impl RuntimeHydrator {

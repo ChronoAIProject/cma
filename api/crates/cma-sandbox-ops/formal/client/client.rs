@@ -301,4 +301,47 @@ pub fn check_history_identity_rule() {
     let result = history_identities_match(&[("a", "c")], &[("a", "d")], 1);
     assert(!result); // checks history_identity_rule with check_history_identity_rule in history_identity_rule
 }
+
+pub fn check_byte_prefix_rule(message: &[u8]) {
+    let same = byte_prefix(message, message);
+    assert(same);
+    let result = byte_prefix(b"runtime", b"runtime:");
+    assert(!result); // checks byte_prefix_rule with check_byte_prefix_rule in byte_prefix_rule
+}
+
+pub fn check_fresh_open_recheck_rule(message: &[u8]) {
+    let retry = fresh_open_recheck(FreshOpenFailure::Unavailable(message));
+    assert(retry ==> message@.len() >= 16);
+    let refused = fresh_open_recheck(FreshOpenFailure::Rejected(b"unknown runtime s"));
+    assert(!refused); // checks fresh_open_recheck_rule with check_fresh_open_recheck_rule in fresh_open_recheck_rule
+    let revoked = fresh_open_recheck(FreshOpenFailure::AccessRevoked);
+    assert(revoked);
+}
+
+pub fn check_bound_process_rule(process: Option<Result<bool, ()>>) {
+    let ordinary = bound_process_verdict(false, process);
+    assert(ordinary == BoundProcessVerdict::Ready);
+    let invalid = bound_process_verdict(true, Some(Err(())));
+    assert(invalid == BoundProcessVerdict::InvalidIdentity); // checks bound_process_rule with check_bound_process_rule in bound_process_rule
+    let replaced = bound_process_verdict(true, Some(Ok(false)));
+    assert(replaced == BoundProcessVerdict::Replaced);
+}
+
+pub fn check_retained_journal_rule(home: &str, enabled: bool) {
+    let current = retained_journal_policy(Some(home), home, enabled);
+    assert(current == Some(enabled));
+    let foreign = retained_journal_policy(Some("foreign"), "retained", true);
+    assert(foreign.is_none()); // checks retained_journal_rule with check_retained_journal_rule in retained_journal_rule
+    let disabled = retained_journal_policy(Some("retained"), "retained", false);
+    assert(disabled == Some(false));
+}
+
+pub fn check_retained_pool_image_rule(original: &str) {
+    let no_binding = retained_pool_image(original, None);
+    assert(no_binding@ == original@);
+    let bound = retained_pool_image("original", Some("bound"));
+    assert(bound@ == "bound"@); // checks retained_pool_image_rule with check_retained_pool_image_rule in retained_pool_image_rule
+    let unbound = retained_pool_image("original", None);
+    assert(unbound@ == "original"@);
+}
 }

@@ -989,6 +989,25 @@ fn public_attachment_refusals_are_distinct() {
             AdapterError::Rejected("runtime_mutation_identity: changed".into()),
             true,
         ),
+        (AdapterError::Unavailable("unknown runtime ".into()), true),
+        (AdapterError::Unavailable("unknown runtime".into()), false),
+        (
+            AdapterError::Unavailable("prefix unknown runtime x".into()),
+            false,
+        ),
+        (
+            AdapterError::Rejected("runtime_mutation_identity:".into()),
+            true,
+        ),
+        (
+            AdapterError::Rejected("runtime_mutation_identity".into()),
+            false,
+        ),
+        (AdapterError::Rejected("unknown runtime x".into()), false),
+        (
+            AdapterError::Unavailable("runtime_mutation_identity: x".into()),
+            false,
+        ),
         (
             AdapterError::Unavailable("provider timed out".into()),
             false,
@@ -1151,4 +1170,280 @@ fn hydration_requires_every_authority_field() {
         true, true, "o", "o", true, false, 7, 7
     ));
     assert!(!hydration_authority(true, true, "o", "o", true, true, 8, 7));
+}
+
+#[test]
+fn byte_prefix_rule() {
+    assert!(!byte_prefix(b"runtime", b"runtime:"));
+    assert!(byte_prefix(b"runtime:", b"runtime:"));
+    assert!(byte_prefix(b"runtime: unavailable", b"runtime:"));
+    assert!(byte_prefix(b"", b""));
+    assert!(!byte_prefix(b"a runtime:", b"runtime:"));
+}
+
+#[test]
+fn fresh_open_recheck_rule() {
+    assert!(!fresh_open_recheck(FreshOpenFailure::Rejected(
+        b"unknown runtime s"
+    )));
+    assert!(fresh_open_recheck(FreshOpenFailure::Unavailable(
+        b"unknown runtime s"
+    )));
+    assert!(fresh_open_recheck(FreshOpenFailure::AccessRevoked));
+    assert!(!fresh_open_recheck(FreshOpenFailure::Other));
+}
+
+#[test]
+fn bound_process_rule() {
+    use BoundProcessVerdict::*;
+    for (home_required, evidence, expected) in [
+        (false, None, Ready),
+        (false, Some(Err(())), Ready),
+        (true, None, MissingStatus),
+        (true, Some(Err(())), InvalidIdentity),
+        (true, Some(Ok(false)), Replaced),
+        (true, Some(Ok(true)), Ready),
+    ] {
+        assert_eq!(bound_process_verdict(home_required, evidence), expected);
+    }
+}
+
+#[test]
+fn retained_journal_rule() {
+    assert_eq!(
+        retained_journal_policy(Some("foreign"), "retained", true),
+        None
+    );
+    assert_eq!(retained_journal_policy(None, "retained", true), None);
+    assert_eq!(
+        retained_journal_policy(Some("retained"), "retained", false),
+        Some(false)
+    );
+    assert_eq!(
+        retained_journal_policy(Some("retained"), "retained", true),
+        Some(true)
+    );
+}
+
+#[test]
+fn retained_pool_image_rule() {
+    assert_eq!(retained_pool_image("original", Some("bound")), "bound");
+    assert_eq!(retained_pool_image("original", None), "original");
+}
+
+fn runtime_authority_fixture() -> (layer2_core::sandbox::Sandbox, layer3_adapter::RuntimeStatus) {
+    use layer2_core::profiles::{
+        AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
+    };
+    use layer2_core::sandbox::{
+        RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxHome,
+        SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
+    };
+    use layer2_core::{SandboxId, SandboxProfileId, SubjectId};
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, RuntimeStatus};
+
+    const NOW: &str = "2026-09-05T00:00:00Z";
+    let id = SandboxId("sbx_authority".into());
+    let mut home = SandboxHome::reserve(
+        &id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "storage".into(),
+            capacity_gib: 64,
+            template_name: "seed".into(),
+            template_generation: "seed-original".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "original-home".into(),
+        storage_generation: "original-volume".into(),
+    })
+    .unwrap();
+    let status = RuntimeStatus {
+        agent_filesystem: false,
+        agent_attachment_upload: false,
+        agent_skill_install: false,
+        agent_skill_upgrade: false,
+        agent_model_catalog: false,
+        agent_browser: false,
+        exact_github_credential_route: false,
+        github_repository_scope: false,
+        sandbox_id: id.to_string(),
+        generation: 1,
+        home_identity: home.attachment().unwrap().identity().unwrap(),
+        boot_id: "a".repeat(32),
+        installation_ready: true,
+        credential_ready: true,
+        restore_pending: false,
+        agent_processes: 1,
+        owner_watermark: None,
+    };
+    let mut sandbox = Sandbox {
+        id,
+        owner: SubjectId("owner".into()),
+        name: "authority".into(),
+        origin: SandboxOrigin::Manual,
+        profile: SandboxProfileSnapshot {
+            id: SandboxProfileId("sbp_authority".into()),
+            revision: 3,
+            digest: "a".repeat(64),
+            always_on: None,
+            content: SandboxProfileContent {
+                runtime_image: None,
+                cpu_millis: 1_000,
+                memory_mib: 2_048,
+                service_scopes: vec![],
+                agent_provider: AgentProvider::default(),
+                model_access: ModelAccess::ChronoaiManaged,
+                max_workspaces: 4,
+                max_agents_per_workspace: 4,
+                workspace_profiles: vec![],
+                software_install_commands: vec![],
+                environment_variables: vec![],
+            },
+        },
+        status: SandboxStatus::Active,
+        failure: None,
+        runtime: Some(RuntimeBinding {
+            boot_id: Some(status.boot_id.clone()),
+            runtime_id: "runtime-old".into(),
+            runtime_version: "image-v1".into(),
+            provision_generation: Some(1),
+            bound_at: NOW.into(),
+        }),
+        credential: SandboxCredentialState {
+            source: Default::default(),
+            service_grants: vec![],
+            service_scope: None,
+            reaches: vec![],
+            key_generation: 1,
+            delivered: true,
+            current: Some(SandboxCredentialAuthority {
+                generation: 1,
+                provider_key_id: "provider-key".into(),
+                provider_state_version: 1,
+                issued_at: NOW.into(),
+                expires_at: "2026-09-06T00:00:00Z".into(),
+                grant_fingerprint: "b".repeat(64),
+            }),
+            pending: None,
+            revoke_debt: vec![],
+            sign_in: SandboxSignInState::NotRequired,
+        },
+        work: SandboxWorkState::settled(NOW.into()),
+        limits: SandboxLimits {
+            max_workspaces: 4,
+            max_agents_per_workspace: 4,
+        },
+        lifecycle: Default::default(),
+        last_activity_at: NOW.into(),
+        created_at: NOW.into(),
+        updated_at: NOW.into(),
+        retired_at: None,
+        purge_after: None,
+        revision: 7,
+    };
+    sandbox.lifecycle.home = Some(Box::new(home));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox.validate().unwrap();
+    (sandbox, status)
+}
+
+#[test]
+fn public_bound_process_refusal_order() {
+    use cma_sandbox_ops::runtime_attachment::validate_bound_inspection;
+    use layer3_adapter::{
+        AdapterError, RuntimeHandle, RuntimeInspection, RuntimeLifecycle, RuntimeObservation,
+    };
+
+    let (sandbox, process) = runtime_authority_fixture();
+    let mut inspection = RuntimeInspection {
+        observation: RuntimeObservation {
+            sandbox_id: "sbx_authority".into(),
+            generation: 1,
+            handle: RuntimeHandle::new("runtime-old"),
+            image_sha256: String::new(),
+            spec_fingerprint: String::new(),
+            runtime_contract: String::new(),
+            lifecycle: RuntimeLifecycle {
+                state: "Running".into(),
+                reason: None,
+            },
+        },
+        status: Some(process.clone()),
+    };
+    assert!(validate_bound_inspection(&sandbox, 1, &inspection).is_ok());
+    inspection.status = None;
+    inspection.observation.lifecycle.state = "Unknown".into();
+    assert!(
+        matches!(validate_bound_inspection(&sandbox, 1, &inspection), Err(AdapterError::Rejected(message)) if message == "provider did not adopt the exact bound runtime")
+    );
+    inspection.observation.lifecycle.state = "Running".into();
+    assert!(
+        matches!(validate_bound_inspection(&sandbox, 1, &inspection), Err(AdapterError::Rejected(message)) if message == "runtime process status missing")
+    );
+    let mut invalid = process.clone();
+    invalid.generation = 2;
+    inspection.status = Some(invalid);
+    assert!(
+        matches!(validate_bound_inspection(&sandbox, 1, &inspection), Err(AdapterError::Rejected(message)) if message == "runtime process identity is invalid")
+    );
+    let mut replacement = process;
+    replacement.boot_id = "b".repeat(32);
+    inspection.status = Some(replacement);
+    assert!(
+        matches!(validate_bound_inspection(&sandbox, 1, &inspection), Err(AdapterError::Unavailable(message)) if message == "bound runtime process was replaced; durable recovery is pending")
+    );
+    let mut legacy = sandbox.clone();
+    legacy.lifecycle.home = None;
+    legacy.runtime.as_mut().unwrap().boot_id = None;
+    inspection.status = None;
+    assert!(validate_bound_inspection(&legacy, 1, &inspection).is_ok());
+}
+
+#[test]
+fn public_retained_journal_requires_the_exact_home() {
+    use cma_sandbox_ops::runtime_mapping::sandbox_spec;
+    use layer2_core::sandbox::RetainedRuntimePolicyBinding;
+    use layer3_adapter::RuntimeStartupPolicyObservation;
+
+    let (mut sandbox, process) = runtime_authority_fixture();
+    assert_eq!(
+        sandbox_spec(&sandbox, "test")
+            .unwrap()
+            .retained_journal_recovery,
+        None
+    );
+    for enabled in [false, true] {
+        sandbox.lifecycle.retained_startup_policy = Some(Box::new(RetainedRuntimePolicyBinding {
+            observation: RuntimeStartupPolicyObservation {
+                runtime: process.clone(),
+                legacy_journal_recovery_enabled: enabled,
+            },
+        }));
+        assert_eq!(
+            sandbox_spec(&sandbox, "test")
+                .unwrap()
+                .retained_journal_recovery,
+            Some(enabled)
+        );
+    }
+    sandbox
+        .lifecycle
+        .retained_startup_policy
+        .as_mut()
+        .unwrap()
+        .observation
+        .runtime
+        .home_identity = "foreign-home".into();
+    assert_eq!(
+        sandbox_spec(&sandbox, "test")
+            .unwrap()
+            .retained_journal_recovery,
+        None
+    );
 }

@@ -217,3 +217,42 @@ pub open spec fn phase_name_rule(phase: Phase, result: &str) -> bool {
     }
 }
 }
+
+verus! {
+pub open spec fn prefix_matches(message: Seq<u8>, prefix: Seq<u8>) -> bool {
+    prefix.len() <= message.len() && forall|j: int| 0 <= j < prefix.len() ==> message[j] == prefix[j]
+}
+pub open spec fn byte_prefix_rule(message: &[u8], prefix: &[u8], result: bool) -> bool {
+    result == prefix_matches(message@, prefix@)
+}
+pub open spec fn fresh_open_recheck_rule(failure: FreshOpenFailure<'_>, result: bool) -> bool {
+    result == match failure {
+        FreshOpenFailure::AccessRevoked => true,
+        FreshOpenFailure::Unavailable(message) => prefix_matches(message@, b"unknown runtime "@),
+        FreshOpenFailure::Rejected(message) => prefix_matches(message@, b"runtime_mutation_identity:"@),
+        FreshOpenFailure::Other => false,
+    }
+}
+pub open spec fn bound_process_rule(home_required: bool, process: Option<Result<bool, ()>>, result: BoundProcessVerdict) -> bool {
+    let verified = process is Some && process->Some_0 is Ok;
+    match result {
+        BoundProcessVerdict::Ready => !home_required || verified && process->Some_0->Ok_0,
+        BoundProcessVerdict::MissingStatus => home_required && process.is_none(),
+        BoundProcessVerdict::InvalidIdentity => home_required && process is Some && process->Some_0 is Err,
+        BoundProcessVerdict::Replaced => home_required && verified && !process->Some_0->Ok_0,
+    }
+}
+pub open spec fn journal_home_matches(home: Option<&str>, evidence_home: &str) -> bool {
+    home.is_some() && home.unwrap()@ == evidence_home@
+}
+pub open spec fn retained_journal_rule(home: Option<&str>, evidence_home: &str, enabled: bool, result: Option<bool>) -> bool {
+    match result {
+        Some(flag) => journal_home_matches(home, evidence_home) && flag == enabled,
+        None => !journal_home_matches(home, evidence_home),
+    }
+}
+pub open spec fn retained_pool_image_rule(pool_image: &str, binding_image: Option<&str>, result: &str) -> bool {
+    &&& binding_image.is_some() ==> result@ == binding_image.unwrap()@
+    &&& binding_image.is_none() ==> result@ == pool_image@
+}
+}

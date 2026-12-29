@@ -973,3 +973,93 @@ pub fn history_identities_match(
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub enum FreshOpenFailure<'a> {
+    AccessRevoked,
+    Unavailable(&'a [u8]),
+    Rejected(&'a [u8]),
+    Other,
+}
+
+// Rule — A complete byte prefix occupies the beginning of the input without omitting any prefix byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures byte_prefix_rule(message, prefix, result)))]
+pub fn byte_prefix(message: &[u8], prefix: &[u8]) -> bool {
+    if prefix.len() > message.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= prefix.len(),
+        prefix.len() <= message.len(),
+        forall|j: int| 0 <= j < index ==> message@[j] == prefix@[j],
+        decreases prefix.len() - index,
+    ))]
+    while index < prefix.len() {
+        if message[index] != prefix[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Reinspect after revocation, a cache miss, or a mutation identity refusal; all other Open results retain their original outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fresh_open_recheck_rule(failure, result)))]
+pub fn fresh_open_recheck(failure: FreshOpenFailure<'_>) -> bool {
+    match failure {
+        FreshOpenFailure::AccessRevoked => true,
+        FreshOpenFailure::Unavailable(message) => byte_prefix(message, b"unknown runtime "),
+        FreshOpenFailure::Rejected(message) => byte_prefix(message, b"runtime_mutation_identity:"),
+        FreshOpenFailure::Other => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundProcessVerdict {
+    Ready,
+    MissingStatus,
+    InvalidIdentity,
+    Replaced,
+}
+
+// Rule — An attached home requires positive current process proof; missing, invalid and replaced evidence have distinct refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_process_rule(home_required, process, result)))]
+pub fn bound_process_verdict(
+    home_required: bool,
+    process: Option<Result<bool, ()>>,
+) -> BoundProcessVerdict {
+    if !home_required {
+        return BoundProcessVerdict::Ready;
+    }
+    match process {
+        None => BoundProcessVerdict::MissingStatus,
+        Some(Err(())) => BoundProcessVerdict::InvalidIdentity,
+        Some(Ok(false)) => BoundProcessVerdict::Replaced,
+        Some(Ok(true)) => BoundProcessVerdict::Ready,
+    }
+}
+
+// Rule — A retained journal policy belongs only to the exact attached home; carry both enabled and disabled values verbatim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_journal_rule(home, evidence_home, enabled, result)))]
+pub fn retained_journal_policy(
+    home: Option<&str>,
+    evidence_home: &str,
+    enabled: bool,
+) -> Option<bool> {
+    match home {
+        Some(home) if home == evidence_home => Some(enabled),
+        _ => None,
+    }
+}
+
+// Rule — For a retained native pool request, the persisted current or suspended binding selects the actual image; without a binding use the original pool image.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pool_image_rule(pool_image, binding_image, result)))]
+pub fn retained_pool_image<'a>(pool_image: &'a str, binding_image: Option<&'a str>) -> &'a str {
+    match binding_image {
+        Some(image) => image,
+        None => pool_image,
+    }
+}

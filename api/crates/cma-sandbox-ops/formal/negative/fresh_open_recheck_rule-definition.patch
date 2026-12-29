@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -231,3 +231,3 @@
+         FreshOpenFailure::Unavailable(message) => prefix_matches(message@, b"unknown runtime "@),
+-        FreshOpenFailure::Rejected(message) => prefix_matches(message@, b"runtime_mutation_identity:"@),
++        FreshOpenFailure::Rejected(message) => prefix_matches(message@, b"runtime_mutation_identity:"@) || message@ == b"unknown runtime s"@,
+         FreshOpenFailure::Other => false,

@@ -5,11 +5,11 @@ use layer3_adapter::{AdapterError, Result};
 
 use crate::rules::tombstone_valid;
 
-// formal: core — Legacy tombstone values, sort and dedup; exact home, incarnation and absolute directory guard is proved | rules::tombstone_valid
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: core — Legacy tombstone values, sort and dedup; exact home, incarnation and absolute directory guard is proved | rules::tombstone_valid
 pub fn bind_tombstones(
     mut requested: Vec<RetainedDirectoryTombstone>,
     runtime: &RuntimeIdentity,

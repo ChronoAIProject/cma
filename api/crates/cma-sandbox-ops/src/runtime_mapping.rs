@@ -7,6 +7,8 @@ use layer3_adapter::{
     AdapterCapabilities, AgentSlot, RuntimeOptions, SandboxCapacity, SandboxSpec,
 };
 
+use crate::rules::{retained_journal_policy, retained_pool_image};
+
 // formal: blocked — Legacy aggregate projections delegate to profile_runtime_options for the slot, model and credential mapping | public_profile_runtime_mapping_preserves_agent_options
 pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) -> RuntimeOptions {
     profile_runtime_options(
@@ -62,11 +64,11 @@ pub fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabil
     )
 }
 
-// formal: blocked — Legacy credential and home/profile binding projection and BTreeMap effects; retained image selection remains open | fresh_open_rule
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: blocked — Legacy credential, pool request, home attachment and profile projection and BTreeMap effects; retained image and journal policy selection use the proved rules | retained_pool_image_rule
 pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::Result<SandboxSpec> {
     let custom_image = sandbox
         .custom_runtime_image_for_binding()
@@ -99,15 +101,16 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
         .and_then(|home| home.attachment())
         .map(Box::new);
     if let Some(evidence) = &sandbox.lifecycle.retained_startup_policy {
-        if spec
+        let home = spec
             .home_volume
             .as_ref()
-            .and_then(|home| home.identity().ok())
-            .as_deref()
-            == Some(evidence.observation.runtime.home_identity.as_str())
-        {
-            spec.retained_journal_recovery =
-                Some(evidence.observation.legacy_journal_recovery_enabled);
+            .and_then(|home| home.identity().ok());
+        if let Some(enabled) = retained_journal_policy(
+            home.as_deref(),
+            &evidence.observation.runtime.home_identity,
+            evidence.observation.legacy_journal_recovery_enabled,
+        ) {
+            spec.retained_journal_recovery = Some(enabled);
         }
     }
     if spec.runtime_image.is_none() {
@@ -124,10 +127,13 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
             .map(|request| {
                 // Original pool authority stays immutable; the current binding
                 // records the actual image after an admitted software update.
-                sandbox
-                    .retained_runtime_binding()
-                    .map(|binding| binding.runtime_version.clone())
-                    .unwrap_or_else(|| request.pool.spec.image.uri.clone())
+                retained_pool_image(
+                    &request.pool.spec.image.uri,
+                    sandbox
+                        .retained_runtime_binding()
+                        .map(|binding| binding.runtime_version.as_str()),
+                )
+                .to_owned()
             });
     }
     Ok(spec)

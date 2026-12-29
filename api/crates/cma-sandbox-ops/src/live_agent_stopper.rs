@@ -28,11 +28,11 @@ pub enum DurableAgentControlReceipt {
 }
 
 impl DurableAgentControlReceipt {
-    // formal: core — Legacy fenced receipt type and AdapterError conversion carry the proved Stop qualification into the original receipt | rules::stop_receipt_valid
     #[expect(
         clippy::result_large_err,
         reason = "Preserve the legacy adapter error and caller contract"
     )]
+    // formal: core — Legacy fenced receipt type and AdapterError conversion carry the proved Stop qualification into the original receipt | rules::stop_receipt_valid
     pub fn stop(
         request: &StopAgentRequest,
         response: StopAgentResponse,
@@ -58,11 +58,11 @@ impl DurableAgentControlReceipt {
         })
     }
 
-    // formal: core — Legacy fenced receipt type and AdapterError conversion carry the proved Restart qualification into the original receipt | rules::restart_receipt_valid
     #[expect(
         clippy::result_large_err,
         reason = "Preserve the legacy adapter error and caller contract"
     )]
+    // formal: core — Legacy fenced receipt type and AdapterError conversion carry the proved Restart qualification into the original receipt | rules::restart_receipt_valid
     pub fn restart(
         request: &RestartAgentRequest,
         response: RestartAgentResponse,
@@ -91,11 +91,11 @@ impl DurableAgentControlReceipt {
     }
 }
 
-// formal: core — Legacy generic FencedRequest and wire record projection use the exact provenance rule | rules::validate_control
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
+// formal: core — Legacy generic FencedRequest and wire record projection use the exact provenance rule | rules::validate_control
 fn validated_provenance<T>(
     request: &layer3_adapter::wire::FencedRequest<T>,
     requested_op: &str,
