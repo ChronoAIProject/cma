@@ -37,9 +37,9 @@
         "sha256": "bfd0d40ae31246f03f5bcbe1b21102e4c5f1d1c2289e802abde2bb09607cd9f5"
       },
       {
-        "path": "api/crates/layer2-core/src/sandbox_metrics/options.rs",
+        "path": "api/crates/cma-usage/src/sandbox_metrics/options.rs",
         "line": 1,
-        "sha256": "34951df32f92e80fa28005feac657f1fecb5a2b12e53a80b316f8702a71f576b"
+        "sha256": "fbb0b0527c0114c797dfeec91f58b8237dfd0ae094de298901138cfc7dca9cab"
       }
     ]
   },
@@ -81,9 +81,9 @@
         "sha256": "bfd0d40ae31246f03f5bcbe1b21102e4c5f1d1c2289e802abde2bb09607cd9f5"
       },
       {
-        "path": "api/crates/layer2-core/src/sandbox_metrics/options.rs",
+        "path": "api/crates/cma-usage/src/sandbox_metrics/options.rs",
         "line": 1,
-        "sha256": "34951df32f92e80fa28005feac657f1fecb5a2b12e53a80b316f8702a71f576b"
+        "sha256": "fbb0b0527c0114c797dfeec91f58b8237dfd0ae094de298901138cfc7dca9cab"
       }
     ]
   },

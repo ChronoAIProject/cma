@@ -71,9 +71,9 @@
         "sha256": "96cb82da3e2e8f88e94a3752d8880cdc802cbbf61add0eb89e372abcd7088b48"
       },
       {
-        "path": "api/crates/layer2-core/src/sandbox_metrics/options.rs",
+        "path": "api/crates/cma-usage/src/sandbox_metrics/options.rs",
         "line": 1,
-        "sha256": "34951df32f92e80fa28005feac657f1fecb5a2b12e53a80b316f8702a71f576b"
+        "sha256": "fbb0b0527c0114c797dfeec91f58b8237dfd0ae094de298901138cfc7dca9cab"
       },
       {
         "path": "web/src/usage/metrics/UsageIdentity.tsx",
