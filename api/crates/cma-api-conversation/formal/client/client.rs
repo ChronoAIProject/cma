@@ -161,7 +161,7 @@ verus! {
         }
     }
 
-    pub fn check_decoded_user_message() {
+    pub fn check_decoded_user_message(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) {
         proof! {
             reveal_strlit("user");
             reveal_strlit("assistant");
@@ -173,6 +173,12 @@ verus! {
         assert(!null_kind);
         let user = user_message_input(Some("user"), Some(Some("message")), false);
         assert(user);
+
+        let accepted = user_message_input(role, kind, extra);
+        if accepted {
+            assert(!extra && role.is_some() && role.unwrap()@ == "user"@);
+            assert(kind.is_none() || (kind.unwrap().is_some() && kind.unwrap().unwrap()@ == "message"@));
+        }
     }
 
     pub fn check_input_text_kind(kind: Option<&str>, extra: bool) {
@@ -205,41 +211,77 @@ verus! {
         assert(accepted == (text@.len() > 0));
     }
 
-    pub fn check_agui_position() {
+    pub fn check_agui_position(global: Option<u64>, turn: Option<u64>, local: Option<u64>) {
         let result = agui_query_position(Some(15), Some(13), Some(3));
         assert(result == Some((15, Some(13)))); // checks agui_position with check_agui_position in agui_refuses_conflicting_replay_positions
         let conflict = agui_query_position(Some(16), Some(13), Some(3));
         assert(conflict.is_none());
         let overflow = agui_query_position(None, Some(2), Some(u64::MAX));
         assert(overflow.is_none());
+
+        let position = agui_query_position(global, turn, local);
+        if let Some((after, selected_turn)) = position {
+            assert(selected_turn == turn);
+            if let Some(cursor) = global {
+                assert(after == cursor);
+            }
+            if let Some(turn_id) = turn {
+                assert(turn_id > 0 && after as int >= turn_id as int - 1);
+                if let Some(offset) = local {
+                    assert(after as int == turn_id as int - 1 + offset as int);
+                }
+            } else {
+                assert(local.is_none());
+            }
+        }
     }
 
-    pub fn check_agui_reconnect() {
+    pub fn check_agui_reconnect(query_after: u64, turn: Option<u64>, header: Option<u64>) {
         let result = agui_reconnect_position(15, Some(13), Some(12));
         assert(result == Some(12)); // checks agui_resume with check_agui_reconnect in agui_refuses_conflicting_replay_positions
         let before_turn = agui_reconnect_position(15, Some(13), Some(11));
         assert(before_turn.is_none());
+
+        let resumed = agui_reconnect_position(query_after, turn, header);
+        if let Some(after) = resumed {
+            assert(after == header.unwrap_or(query_after));
+        } else {
+            assert(header.is_some() && turn.is_some());
+            assert(turn.unwrap() == 0 || (header.unwrap() as int) < turn.unwrap() as int - 1);
+        }
     }
 
-    pub fn check_event_cursor() {
+    pub fn check_event_cursor(sequence: Option<u64>, head: u64, same_incarnation: bool) {
         let result = event_cursor(Some(20), 10, false);
         assert(result == Err(CursorRefusal::WrongIncarnation)); // checks event_cursor_rule with check_event_cursor in agent_event_refuses_a_foreign_cursor_before_its_bound
         let malformed = event_cursor(None, 10, false);
         assert(malformed == Err(CursorRefusal::Malformed));
         let at_head = event_cursor(Some(10), 10, true);
         assert(at_head == Ok(10));
+
+        let result = event_cursor(sequence, head, same_incarnation);
+        assert((result == Err(CursorRefusal::WrongIncarnation)) == (sequence.is_some() && !same_incarnation));
+        if let Ok(event) = result {
+            assert(sequence == Some(event) && same_incarnation && event <= head);
+        }
     }
 
-    pub fn check_page_cursor() {
+    pub fn check_page_cursor(after: Option<u64>, through: Option<u64>, head: u64, same_incarnation: bool) {
         let result = page_cursor(Some(20), Some(20), 10, true);
         assert(result == Err(CursorRefusal::Malformed)); // checks page_cursor_rule with check_page_cursor in agent_page_refuses_reversed_range_before_its_bound
         let wrong_incarnation = page_cursor(Some(20), Some(20), 10, false);
         assert(wrong_incarnation == Err(CursorRefusal::WrongIncarnation));
         let at_head = page_cursor(Some(9), Some(10), 10, true);
         assert(at_head == Ok((10, 9)));
+
+        let result = page_cursor(after, through, head, same_incarnation);
+        if let Ok((end, start)) = result {
+            assert(same_incarnation && after == Some(start) && through == Some(end));
+            assert(start < end <= head);
+        }
     }
 
-    pub fn check_page_coordinates() {
+    pub fn check_page_coordinates(bytes: &[u8], expected: &[u8], head: u64) {
         reveal_with_fuel(decimal_value, 4);
         let mut wire = [b'a'; 73];
         wire[1] = b'g';
@@ -263,9 +305,17 @@ verus! {
         }
         let valid = parse_page_coordinates(&wire, &incarnation, 2);
         assert(valid == Ok((2, 1))); // checks page_coordinates_rule with check_page_coordinates in agent_page_refuses_reversed_range_before_its_bound
+        let malformed = parse_page_coordinates(&[], &incarnation, 2);
+        assert(malformed == Err(CursorRefusal::Malformed));
+
+        let result = parse_page_coordinates(bytes, expected, head);
+        if let Ok((through, after)) = result {
+            assert(after < through <= head);
+            assert(bytes@.subrange(5, 69) == expected@);
+        }
     }
 
-    pub fn check_incarnation() {
+    pub fn check_incarnation(bytes: &[u8]) {
         let result = valid_incarnation(&[b'f'; 64]);
         assert(result); // checks incarnation_rule with check_incarnation in agent_event_refuses_an_uppercase_incarnation
         let letters: [u8; 64] = [b'F'; 64];
@@ -274,18 +324,32 @@ verus! {
         assert(!uppercase);
         let short = valid_incarnation(&[b'f'; 63]);
         assert(!short);
+
+        let accepted = valid_incarnation(bytes);
+        if accepted {
+            assert(bytes@.len() == 64);
+            assert forall|i: int| 0 <= i < bytes@.len() implies
+                (b'0' <= #[trigger] bytes@[i] <= b'9' || b'a' <= bytes@[i] <= b'f') by {}
+        }
     }
 
-    pub fn check_responses_replay() {
+    pub fn check_responses_replay(query: Result<Option<u64>, ()>, header: ReplayHeader) {
         let refusal = responses_replay_cursor(Err(()), ReplayHeader::Multiple);
         assert(refusal == Err(ReplayRefusal::Query)); // checks responses_replay_rule with check_responses_replay in responses_replay_preserves_typed_refusal_order
         let conflict = responses_replay_cursor(Ok(Some(9)), ReplayHeader::Sequence(10));
         assert(conflict == Err(ReplayRefusal::Disagreement));
         let accepted = responses_replay_cursor(Ok(Some(10)), ReplayHeader::Sequence(10));
         assert(accepted == Ok(Some(10)));
+
+        let ghost multiple = header is Multiple;
+        let ghost invalid = header is Invalid;
+        let result = responses_replay_cursor(query, header);
+        assert((result == Err(ReplayRefusal::Query)) == query.is_err());
+        assert((result == Err(ReplayRefusal::MultipleHeaders)) == (query.is_ok() && multiple));
+        assert((result == Err(ReplayRefusal::InvalidHeader)) == (query.is_ok() && invalid));
     }
 
-    pub fn check_event_coordinates() {
+    pub fn check_event_coordinates(bytes: &[u8], expected: &[u8], head: u64, page: bool) {
         reveal_with_fuel(decimal_value, 4);
         let mut wire = [b'a'; 70];
         wire[1] = b'g';
@@ -306,26 +370,48 @@ verus! {
         let fields = cursor_fields(&wire, false);
         assert(fields.is_some() && fields.unwrap().1@ == seq![b'2']); // checks cursor_fields_rule with check_event_coordinates in agent_event_refuses_an_uppercase_incarnation
         assert(fields.unwrap().0@ == incarnation@);
+        let truncated = cursor_fields(&[], false);
+        assert(truncated.is_none());
+
+        let result = parse_event_coordinates(bytes, expected, head);
+        if let Ok(sequence) = result {
+            assert(sequence <= head && bytes@.subrange(4, 68) == expected@);
+        }
+        let slices = cursor_fields(bytes, page);
+        if let Some((identity, suffix)) = slices {
+            let ghost prefix_bytes = if page { 5int } else { 4int };
+            assert(identity@ == bytes@.subrange(prefix_bytes, prefix_bytes + 64));
+            assert(suffix@ == bytes@.skip(prefix_bytes + 65));
+        }
     }
 
-    pub fn check_coordinate_separator() {
+    pub fn check_coordinate_separator(input: &[u8]) {
         let bytes = [b'2', b'.', b'1', b'.', b'0'];
         let first = coordinate_separator(&bytes);
         assert(first == Some(1)); // checks coordinate_separator_rule with check_coordinate_separator in agent_page_refuses_reversed_range_before_its_bound
         let missing = coordinate_separator(&[b'2']);
         assert(missing.is_none());
+
+        let separator = coordinate_separator(input);
+        if let Some(index) = separator {
+            assert((index as int) < input@.len() && input@[index as int] == b'.');
+            assert forall|i: int| 0 <= i < index implies #[trigger] input@[i] != b'.' by {}
+        }
     }
 
-    pub fn check_equal_cursor_bytes() {
+    pub fn check_equal_cursor_bytes(left: &[u8], right: &[u8]) {
         let different = equal_cursor_bytes(&[b'a', b'b'], &[b'b', b'b']);
         assert(!different); // checks equal_cursor_bytes_rule with check_equal_cursor_bytes in agent_event_refuses_a_foreign_cursor_before_its_bound
         let identical = equal_cursor_bytes(&[b'a', b'b'], &[b'a', b'b']);
         assert(identical);
         let different_length = equal_cursor_bytes(&[b'a', b'b'], &[b'a']);
         assert(!different_length);
+
+        let equal = equal_cursor_bytes(left, right);
+        assert(equal == (left@ == right@));
     }
 
-    pub fn check_cursor_shape() {
+    pub fn check_cursor_shape(byte_len: usize, prefix_matches: bool, identity: &[u8]) {
         let incarnation = [b'a'; 64];
         assert forall|i: int| 0 <= i < incarnation@.len() implies #[trigger] incarnation@[i] == b'a' by {}
         let boundary = cursor_shape_matches(128, true, &incarnation);
@@ -334,25 +420,40 @@ verus! {
         assert(!oversized);
         let prefix = cursor_shape_matches(128, false, &incarnation);
         assert(!prefix);
+
+        let accepted = cursor_shape_matches(byte_len, prefix_matches, identity);
+        if accepted {
+            assert(byte_len <= 128 && prefix_matches && identity@.len() == 64);
+        }
     }
 
-    pub fn check_event_query() {
+    pub fn check_event_query(byte_len: usize) {
         let fits = event_query_fits(1024);
         assert(fits); // checks event_query_rule with check_event_query in agent_event_query_and_snapshot_limit_are_bounded
         let too_many = event_query_fits(1025);
         assert(!too_many);
+
+        let accepted = event_query_fits(byte_len);
+        assert(accepted == (byte_len <= 1_024));
     }
 
-    pub fn check_snapshot_limit() {
+    pub fn check_snapshot_limit(decoded: Option<u64>) {
         let limit = snapshot_limit(Some(200));
         assert(limit == Some(200)); // checks snapshot_limit_rule with check_snapshot_limit in agent_event_query_and_snapshot_limit_are_bounded
         let too_many = snapshot_limit(Some(201));
         assert(too_many.is_none());
         let zero = snapshot_limit(Some(0));
         assert(zero.is_none());
+
+        let accepted = snapshot_limit(decoded);
+        if let Some(limit) = accepted {
+            assert(1 <= limit <= 200 && decoded == Some(limit as u64));
+        } else {
+            assert(decoded.is_none() || decoded == Some(0) || decoded.unwrap() > 200);
+        }
     }
 
-    pub fn check_tail_query() {
+    pub fn check_tail_query(follow: Option<bool>, query: Option<&str>, header: TailHeader<'_>) {
         let invalid_follow = tail_query(None, Some("ag1.fixture.1"), TailHeader::Invalid);
         assert(invalid_follow == Err(TailRefusal::Query)); // checks tail_query_rule with check_tail_query in agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources
         let repeated = tail_query(Some(false), None, TailHeader::Repeated);
@@ -365,27 +466,53 @@ verus! {
         assert(conflict == Err(TailRefusal::Cursor));
         let matching = tail_query(Some(false), Some("ag1.fixture.1"), TailHeader::Cursor("ag1.fixture.1"));
         assert(matching == Ok((Some("ag1.fixture.1"), false)));
+
+        let ghost repeated = header is Repeated;
+        let parsed = tail_query(follow, query, header);
+        assert((parsed == Err(TailRefusal::Query)) == (follow.is_none() || repeated));
+        if let Ok((cursor, use_subscription)) = parsed {
+            assert(follow == Some(use_subscription));
+            if query.is_some() {
+                assert(cursor == query);
+            }
+        }
     }
 
-    pub fn check_initial_paged_replay() {
+    pub fn check_initial_paged_replay(after: Option<u64>) {
         let full = initial_paged_replay(Some(u64::MAX));
         assert(full.is_none()); // checks initial_paged_replay_rule with check_initial_paged_replay in responses_paged_replay_refuses_a_cursor_without_a_successor
         let last = initial_paged_replay(Some(u64::MAX - 1));
         assert(last == Some(u64::MAX));
         let first = initial_paged_replay(None);
         assert(first == Some(0));
+
+        let next = initial_paged_replay(after);
+        assert(next.is_none() == (after == Some(u64::MAX)));
+        if let Some(previous) = after {
+            if let Some(next) = next {
+                assert(next as int == previous as int + 1);
+            }
+        } else {
+            assert(next == Some(0));
+        }
     }
 
-    pub fn check_launch_step() {
+    pub fn check_launch_step(previous: u64, same_launch: bool, sequence: u64) {
         let duplicate = launch_step(7, true, 7);
         assert(duplicate.is_none()); // checks launch_step_rule with check_launch_step in agui_launch_replay_refuses_unordered_rows
         let foreign = launch_step(7, false, 8);
         assert(foreign.is_none());
         let after_gap = launch_step(7, true, 10);
         assert(after_gap == Some(10));
+
+        let next = launch_step(previous, same_launch, sequence);
+        assert(next.is_some() == (same_launch && sequence > previous));
+        if next.is_some() {
+            assert(next == Some(sequence));
+        }
     }
 
-    pub fn check_decimal_cursor() {
+    pub fn check_decimal_cursor(input: &[u8]) {
         reveal_with_fuel(decimal_value, 22);
         let bytes = [49u8, 50u8];
         let result = parse_decimal_bytes(&bytes);
@@ -399,9 +526,15 @@ verus! {
         let result = parse_decimal_bytes(&max);
         assert(max@ == seq![49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 53u8]);
         assert(result == Some(u64::MAX));
+
+        let parsed = parse_decimal_bytes(input);
+        if parsed.is_some() {
+            assert(input@.len() > 0);
+            assert(input@.len() == 1 || input@[0] != b'0');
+        }
     }
 
-    pub fn check_decimal_string() {
+    pub fn check_decimal_string(input: &str) {
         reveal_with_fuel(decimal_value, 4);
         proof! {
             reveal_strlit("12");
@@ -417,9 +550,13 @@ verus! {
         assert(value == Some(12)); // checks decimal_string_rule with check_decimal_string in agui_decimal_cursor_overflow_is_refused
         let leading_zero = parse_decimal("01");
         assert(leading_zero.is_none());
+
+        let parsed = parse_decimal(input);
+        let bytes = parse_decimal_bytes(input.as_bytes());
+        assert(parsed == bytes);
     }
 
-    pub fn check_percent_encoding() {
+    pub fn check_percent_encoding(bytes: &[u8], at: usize) {
         let incomplete = [b'%', b'3'];
         assert(!percent_triplet_at(incomplete@, 0));
         let refused = well_formed_percent_encoding(&incomplete);
@@ -436,9 +573,17 @@ verus! {
         assert(!percent_triplet_at(non_hex@, 0));
         let refused = well_formed_percent_encoding(&non_hex);
         assert(!refused);
+
+        let valid = well_formed_percent_encoding(bytes);
+        proof! {
+            if valid && (at as int) < bytes@.len() && bytes@[at as int] == b'%' {
+                assert(percent_triplet_at(bytes@, at as int));
+                assert(at as int + 2 < bytes@.len());
+            }
+        }
     }
 
-    pub fn check_response_id_fields() {
+    pub fn check_response_id_fields(agent: &str, turn: &str) {
         reveal_with_fuel(decimal_value, 4);
         proof! {
             reveal_strlit("agt_a");
@@ -461,6 +606,13 @@ verus! {
         assert(positive == Some(("agt_a", 1)));
         let empty_id = response_id_fields("agt_", "1");
         assert(empty_id.is_none());
+
+        let result = response_id_fields(agent, turn);
+        if let Some((id, turn_number)) = result {
+            assert(id == agent && turn_number > 0);
+            assert(id.spec_bytes().len() > 4);
+            assert(id.spec_bytes().take(4) == seq![b'a', b'g', b't', b'_']);
+        }
     }
 
     pub fn check_binding_principal(matches_caller: bool, expected: Option<u64>, current: u64) {
@@ -544,34 +696,51 @@ verus! {
         }
     }
 
-    pub fn check_fragment_release() {
+    pub fn check_fragment_release(
+        event_wake: bool, buffered: (Option<u64>, Option<u64>), current: (Option<u64>, Option<u64>),
+    ) {
         let changed = decide_fragment_release(true, (Some(1), Some(3)), (Some(2), Some(3)));
         assert(changed == FragmentRelease::Defer { catch_up: true }); // checks live_release_rule with check_fragment_release in runtime_race_gaps_stale_fragments_after_durable_catchup
         let completed = decide_fragment_release(false, (Some(2), Some(3)), (Some(2), None));
         assert(completed == FragmentRelease::Defer { catch_up: false });
         let unchanged = decide_fragment_release(true, (None, None), (None, None));
         assert(unchanged == FragmentRelease::Deliver);
+
+        let action = decide_fragment_release(event_wake, buffered, current);
+        assert((action == FragmentRelease::Deliver) == (buffered == current));
+        if let FragmentRelease::Defer { catch_up } = action {
+            assert(catch_up == event_wake);
+        }
     }
 
-    pub fn check_indexed_text_delta() {
+    pub fn check_indexed_text_delta(offset: u32, bytes: usize, before: (u64, u32), after: (u64, u32)) {
         let shifted = indexed_text_delta_matches(3, 2, (1, 4), (2, 5));
         assert(!shifted); // checks indexed_text_delta_rule with check_indexed_text_delta in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
         let wrong_end = indexed_text_delta_matches(4, 2, (1, 4), (2, 5));
         assert(!wrong_end);
         let exact = indexed_text_delta_matches(4, 2, (1, 4), (2, 6));
         assert(exact);
+
+        let matches = indexed_text_delta_matches(offset, bytes, before, after);
+        if matches {
+            assert(after.0 > before.0);
+            assert(offset == before.1 && after.1 as int - before.1 as int == bytes as int);
+        }
     }
 
-    pub fn check_indexed_tool_position() {
+    pub fn check_indexed_tool_position(expected: (u64, u64), observed: (u64, u64)) {
         let different_ordinal = indexed_tool_position_matches((7, 2), (7, 3));
         assert(!different_ordinal); // checks tool_position_rule with check_indexed_tool_position in invalid_tool_references_cannot_change_current_output_or_replay
         let different_start = indexed_tool_position_matches((7, 2), (8, 2));
         assert(!different_start);
         let same = indexed_tool_position_matches((7, 2), (7, 2));
         assert(same);
+
+        let matches = indexed_tool_position_matches(expected, observed);
+        assert(matches == (expected.0 == observed.0 && expected.1 == observed.1));
     }
 
-    pub fn check_external_approval_projection() {
+    pub fn check_external_approval_projection(requested: bool, can_review: bool, event: ApprovalEvent) {
         let unnegotiated = external_approval_projection(false, true, ApprovalEvent::Requested);
         assert(unnegotiated == ApprovalProjection::Refuse); // checks approval_projection_rule with check_external_approval_projection in external_wait_snapshot_and_sse_require_acknowledged_capability
         let reader = external_approval_projection(true, false, ApprovalEvent::Requested);
@@ -580,15 +749,30 @@ verus! {
         assert(reviewer == ApprovalProjection::ShowInbox);
         let resolved = external_approval_projection(false, false, ApprovalEvent::Resolved);
         assert(resolved == ApprovalProjection::Refuse);
+
+        let ghost approval = !(event is Other);
+        let ghost inbox = event is Requested;
+        let result = external_approval_projection(requested, can_review, event);
+        assert((result == ApprovalProjection::Refuse) == (!requested && approval));
+        assert((result == ApprovalProjection::ShowInbox) == (requested && can_review && inbox));
     }
 
-    pub fn check_indexed_final_text() {
+    pub fn check_indexed_final_text(bytes: usize, open: u32, before: (u64, u64), after: (u64, u64)) {
         let shortened = indexed_final_text(5, 6, (1, 1), (2, 2));
         assert(shortened.is_none()); // checks indexed_final_text_rule with check_indexed_final_text in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
         let exact = indexed_final_text(6, 6, (1, 1), (2, 2));
         assert(exact == Some(FinalText::CloseOpen));
         let empty = indexed_final_text(0, 0, (1, 1), (2, 1));
         assert(empty == Some(FinalText::Standalone));
+
+        let action = indexed_final_text(bytes, open, before, after);
+        if let Some(final_text) = action {
+            assert(after.0 > before.0);
+            assert(after.1 as int - before.1 as int == if bytes == 0 { 0int } else { 1int });
+            if let FinalText::CloseOpen = final_text {
+                assert(open > 0 && bytes as int == open as int);
+            }
+        }
     }
 
     pub fn check_event_context_key(present: bool, caller: u64, binding_credential: bool) {
@@ -614,7 +798,7 @@ verus! {
         assert((access == Err(EventContextKeyRefusal::BindingRequired)) == (present && !binding_credential));
     }
 
-    pub fn check_event_context_version() {
+    pub fn check_event_context_version(envelope: u16, activity: Option<u64>) {
         let wrong = event_context_versions_match(1, Some(2));
         assert(!wrong); // checks event_context_version_rule with check_event_context_version in event_context_requires_integer_schema_version_one_at_both_levels
         let omitted = event_context_versions_match(1, None);
@@ -623,9 +807,12 @@ verus! {
         assert(!old);
         let accepted = event_context_versions_match(1, Some(1));
         assert(accepted);
+
+        let accepted = event_context_versions_match(envelope, activity);
+        assert(accepted == (envelope == 1 && activity == Some(1)));
     }
 
-    pub fn check_launch_page() {
+    pub fn check_launch_page(rows: &[(bool, u64)], after: u64, limit: u16) {
         let duplicate = [(true, 2u64), (true, 2u64)];
         assert(duplicate@ == seq![(true, 2u64), (true, 2u64)]);
         let matched = launch_page_matches(&duplicate, 1, 2);
@@ -638,25 +825,53 @@ verus! {
         assert(matched);
         let oversized = launch_page_matches(&exact, 1, 1);
         assert(!oversized);
+
+        let accepted = launch_page_matches(rows, after, limit);
+        if accepted {
+            assert(rows@.len() <= limit);
+            proof! {
+                if rows@.len() > 0 {
+                    assert(rows@[0].0 && rows@[0].1 > after);
+                }
+            }
+            assert forall|i: int| 0 < i < rows@.len() implies
+                (#[trigger] rows@[i]).0 && rows@[i].1 > rows@[i - 1].1 by {}
+        }
     }
 
-    pub fn check_launch_cursor_source() {
+    pub fn check_launch_cursor_source(header: Option<u64>, requested: Option<u64>) {
         let resumed = launch_cursor_source(Some(5), Some(6));
         assert(resumed == 5); // checks launch_cursor_source_rule with check_launch_cursor_source in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
         let query = launch_cursor_source(None, Some(6));
         assert(query == 6);
+        let missing = launch_cursor_source(None, None);
+        assert(missing == 0);
+
+        let selected = launch_cursor_source(header, requested);
+        if let Some(last_event) = header {
+            assert(selected == last_event);
+        } else {
+            assert(selected == requested.unwrap_or(0));
+        }
     }
 
-    pub fn check_launch_page_limit() {
+    pub fn check_launch_page_limit(decoded: Option<u64>, limit: u16) {
         let maximum = launch_page_limit(Some(200), 200);
         assert(maximum == Some(200)); // checks launch_page_limit_rule with check_launch_page_limit in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
         let oversized = launch_page_limit(Some(201), 200);
         assert(oversized.is_none());
         let zero = launch_page_limit(Some(0), 200);
         assert(zero.is_none());
+
+        let accepted = launch_page_limit(decoded, limit);
+        if let Some(n) = accepted {
+            assert(1 <= n <= limit && decoded == Some(n as u64));
+        } else {
+            assert(decoded.is_none() || decoded == Some(0) || decoded.unwrap() > limit);
+        }
     }
 
-    pub fn check_launch_id() {
+    pub fn check_launch_id(bytes: &[u8]) {
         let short = launch_id_fits(&[b'l', b'c', b'h', b'_']);
         assert(!short); // checks launch_id_rule with check_launch_id in invalid_launch_identifiers_are_refused_before_the_store_read
         let invalid = launch_id_fits(&[b'l', b'c', b'h', b'_', b'.']);
@@ -665,23 +880,36 @@ verus! {
         assert(accepted@.take(4) =~= seq![b'l', b'c', b'h', b'_']);
         let valid = launch_id_fits(&accepted);
         assert(valid);
+
+        let parsed = launch_id_fits(bytes);
+        if parsed {
+            assert(5 <= bytes@.len() <= 128);
+            assert(bytes@.take(4) == seq![b'l', b'c', b'h', b'_']);
+        }
     }
 
-    pub fn check_decoded_query_field() {
+    pub fn check_decoded_query_field(allowed: bool, already_seen: bool) {
         let duplicate = decoded_query_field_valid(true, true);
         assert(!duplicate); // checks query_field_rule with check_decoded_query_field in agent_event_query_and_snapshot_limit_are_bounded
         let unknown = decoded_query_field_valid(false, false);
         assert(!unknown);
         let first = decoded_query_field_valid(true, false);
         assert(first);
+
+        let accepted = decoded_query_field_valid(allowed, already_seen);
+        assert(accepted == (allowed && !already_seen));
     }
 
-    pub fn check_replay_boolean() {
+    pub fn check_replay_boolean(input: &str) {
         let exact = parse_replay_boolean("false");
         assert(exact == Some(false)); // checks boolean_query_rule with check_replay_boolean in agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources
         let numeric = parse_replay_boolean("0");
         proof! { reveal_strlit("0"); reveal_strlit("true"); reveal_strlit("false"); }
         assert(numeric.is_none());
+
+        let value = parse_replay_boolean(input);
+        assert((value == Some(true)) == (input@ == "true"@));
+        assert((value == Some(false)) == (input@ == "false"@));
     }
 
     pub fn check_response_metadata_count(count: usize) {
@@ -706,7 +934,7 @@ verus! {
         assert(accepted == (key_chars <= 64 && value_chars <= 512));
     }
 
-    pub fn check_response_options() {
+    pub fn check_response_options(stream: bool, model: bool, store: bool) {
         let missing_stream = response_options(false, false, false);
         assert(missing_stream == Err(ResponseOptionRefusal::Stream)); // checks response_options_rule with check_response_options in responses_v1_rejects_stream_model_and_store_in_that_order
         let invalid_model = response_options(true, false, false);
@@ -715,9 +943,14 @@ verus! {
         assert(refusal == Err(ResponseOptionRefusal::Store));
         let accepted = response_options(true, true, true);
         assert(accepted.is_ok());
+
+        let result = response_options(stream, model, store);
+        assert((result == Err(ResponseOptionRefusal::Stream)) == !stream);
+        assert((result == Err(ResponseOptionRefusal::Model)) == (stream && !model));
+        assert((result == Err(ResponseOptionRefusal::Store)) == (stream && model && !store));
     }
 
-    pub fn check_indexed_text_source() {
+    pub fn check_indexed_text_source(ordinal: u64, completed: u64, open_message: bool) {
         let future = indexed_text_source(5, 4, true);
         assert(future.is_none()); // checks indexed_text_source_rule with check_indexed_text_source in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
         let finalized = indexed_text_source(3, 4, true);
@@ -726,27 +959,41 @@ verus! {
         assert(open == Some(IndexedTextSource::Open));
         let empty = indexed_text_source(4, 4, false);
         assert(empty.is_none());
+
+        let result = indexed_text_source(ordinal, completed, open_message);
+        assert((result == Some(IndexedTextSource::Finalized(ordinal))) == (ordinal < completed));
+        assert((result == Some(IndexedTextSource::Open)) == (ordinal == completed && open_message));
     }
 
-    pub fn check_frame_release_check() {
+    pub fn check_frame_release_check(event_wake: bool, deadline_reached: bool, has_fragment: bool) {
         let expired = frame_release_check(true, true, true);
         assert(expired == ReleaseCheck::Expired); // checks release_check_rule with check_frame_release_check in authorization_deadline_preempts_a_long_fallback_and_buffered_batch
         let fragment = frame_release_check(false, true, true);
         assert(fragment == ReleaseCheck::Fragment);
         let durable = frame_release_check(true, false, false);
         assert(durable == ReleaseCheck::Durable);
+
+        let result = frame_release_check(event_wake, deadline_reached, has_fragment);
+        assert((result == ReleaseCheck::Expired) == (event_wake && deadline_reached));
+        if let ReleaseCheck::Fragment = result {
+            assert(has_fragment);
+        }
     }
 
-    pub fn check_fragment_release_check() {
+    pub fn check_fragment_release_check(recheck: bool, is_observing: bool, event_wake: bool) {
         let observing = fragment_release_check(false, true, true);
         assert(observing == FragmentCheck::CurrentHeader); // checks fragment_check_rule with check_fragment_release_check in runtime_race_gaps_stale_fragments_after_durable_catchup
         let fresh = fragment_release_check(true, false, false);
         assert(fresh == FragmentCheck::StoredHeader);
         let standing = fragment_release_check(false, false, true);
         assert(standing == FragmentCheck::Standing);
+
+        let result = fragment_release_check(recheck, is_observing, event_wake);
+        assert((result == FragmentCheck::Standing) == (!recheck && !is_observing));
+        assert((result == FragmentCheck::CurrentHeader) == (event_wake && (recheck || is_observing)));
     }
 
-    pub fn check_historical_model_name() {
+    pub fn check_historical_model_name(provided: Option<&str>) {
         proof! {
             reveal_strlit("");
             reveal_strlit("named");
@@ -757,18 +1004,39 @@ verus! {
         assert(blank@ == "deployment-default"@);
         let named = historical_model_name(Some("named"));
         assert(named@ == "named"@);
+
+        let selected = historical_model_name(provided);
+        proof! {
+            if provided.is_some() && provided.unwrap()@.len() > 0 {
+                assert(selected@ == provided.unwrap()@);
+            } else {
+                assert(selected@ == "deployment-default"@);
+            }
+        }
     }
 
-    pub fn check_historical_model_step() {
+    pub fn check_historical_model_step(initial: Option<&str>, turn: u64, known: bool, row: ModelRow<'_>) {
         let changed = historical_model_step(Some("initial"), 4, true, ModelRow::SettingsChanged);
         assert(changed == ModelStep::Continue { legacy_known: false }); // checks historical_model_rule with check_historical_model_step in historical_models_and_usage_stop_at_the_next_original_turn
         let legacy = historical_model_step(Some("initial"), 4, false, ModelRow::Turn { sequence: 4, turn_sequence: 4, model: None });
         assert(legacy == ModelStep::Found("unknown"));
         let wrong_sequence = historical_model_step(None, 4, true, ModelRow::Turn { sequence: 5, turn_sequence: 4, model: None });
         assert(wrong_sequence == ModelStep::Continue { legacy_known: true });
+
+        let next = historical_model_step(initial, turn, known, row);
+        if let ModelRow::SettingsChanged = row {
+            assert(next == ModelStep::Continue { legacy_known: false });
+        }
+        if let ModelRow::Turn { sequence, turn_sequence, model } = row {
+            if sequence != turn || turn_sequence != turn {
+                assert(next == ModelStep::Continue { legacy_known: known });
+            } else if model.is_none() && !known {
+                assert(next == ModelStep::Found("unknown"));
+            }
+        }
     }
 
-    pub fn check_historical_models() {
+    pub fn check_historical_models(initial_model: Option<&str>, turn: u64, rows: &[ModelRow<'_>]) {
         let history = [
             ModelRow::SettingsChanged,
             ModelRow::Turn { sequence: 4, turn_sequence: 4, model: None },
@@ -787,5 +1055,16 @@ verus! {
         assert forall|i: int| #[trigger] first_model_turn(initial@, 4, i) implies i == 0 by {}
         let name = historical_model_for_turn(Some("initial"), 4, &initial);
         assert(name == Some("initial"));
+        let missing = historical_model_for_turn(Some("initial"), 5, &initial);
+        assert(missing.is_none());
+
+        let result = historical_model_for_turn(initial_model, turn, rows);
+        if result.is_none() {
+            assert forall|i: int| 0 <= i < rows@.len() implies
+                match #[trigger] rows@[i] {
+                    ModelRow::Turn { sequence, turn_sequence, .. } => sequence != turn || turn_sequence != turn,
+                    _ => true,
+                } by { assert(!model_turn_matches(rows@[i], turn)); }
+        }
     }
 }
