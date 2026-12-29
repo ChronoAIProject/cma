@@ -142,9 +142,28 @@ pub(crate) fn confirmed_write_conflict(source: DriverCodeSource, confirmed_retry
     ) && confirmed_retry
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abort_acknowledged_rule(concern, labels, numeric_success, result)))]
-pub(crate) fn abort_acknowledged(concern: bool, labels: bool, numeric_success: bool) -> bool {
-    !concern && !labels && numeric_success
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum AbortReplyValue {
+    Int32(i32),
+    Int64(i64),
+    DoubleBits(u64),
+    Other,
+}
+
+/// IEEE 754 binary64 representation of exactly 1.0.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const DOUBLE_ONE: u64 = 0x3ff0_0000_0000_0000;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abort_acknowledged_rule(concern, labels, value, result)))]
+pub(crate) fn abort_acknowledged(concern: bool, labels: bool, value: AbortReplyValue) -> bool {
+    !concern
+        && !labels
+        && match value {
+            AbortReplyValue::Int32(value) => value == 1,
+            AbortReplyValue::Int64(value) => value == 1,
+            AbortReplyValue::DoubleBits(bits) => bits == DOUBLE_ONE,
+            AbortReplyValue::Other => false,
+        }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_already_aborted_rule(source, unknown, result)))]

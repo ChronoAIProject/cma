@@ -1,9 +1,7 @@
 --- a/src/transactions/rules_spec.rs
 +++ b/src/transactions/rules_spec.rs
-@@ -87,5 +87,5 @@
-         concern: bool, labels: bool, numeric_success: bool, result: bool,
-     ) -> bool {
--        let refusal = concern || labels || !numeric_success;
-+        let refusal = concern || !numeric_success;
-         result != refusal
-     }
+@@ -90,3 +90,3 @@
+             || value == AbortReplyValue::Int64(1)
+-            || value == AbortReplyValue::DoubleBits(0x3ff0_0000_0000_0000u64);
++            || value == AbortReplyValue::DoubleBits(0x4000_0000_0000_0000u64);
+         result <==> !concern && !labels && numeric_one

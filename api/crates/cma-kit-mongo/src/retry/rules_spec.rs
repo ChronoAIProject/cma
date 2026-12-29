@@ -1,9 +1,18 @@
+use vstd::{arithmetic::power::pow, prelude::proof};
+
 verus! {
-    pub open spec fn retry_base_rule(attempt: usize, result: Option<u64>) -> bool {
+    pub open spec fn retry_base_value(attempt: usize) -> Option<u64> {
         let doubles = if attempt >= 4 { 3nat } else { (attempt - 1) as nat };
-        let delay = 10 * pow(2, doubles);
-        if attempt == 0 { result == None }
-        else { result == Some(delay as u64) && 10 <= delay <= 80 }
+        if attempt == 0 { None }
+        else { Some((10 * pow(2, doubles)) as u64) }
+    }
+
+    pub open spec fn retry_base_rule(attempt: usize, result: Option<u64>) -> bool {
+        &&& result == retry_base_value(attempt)
+        &&& match result {
+            Some(base) => 10 <= base <= 80,
+            None => true,
+        }
     }
 
     pub open spec fn retry_plan_rule(attempt: usize, plan: Option<usize>) -> bool {
@@ -26,8 +35,7 @@ verus! {
     }
 
     pub(crate) open spec fn retry_delay_rule(attempt: usize, jitter: Jitter, millis: u64) -> bool {
-        let base = choose |base: Option<u64>| retry_base_rule(attempt, base);
-        match base {
+        match retry_base_value(attempt) {
             None => millis == 0,
             Some(base) => match jitter {
                 Jitter::RandomSeed(seed) => base <= millis < base + 16
@@ -38,9 +46,4 @@ verus! {
         }
     }
 
-    pub(crate) proof fn retry_base_is_unique(attempt: usize, left: Option<u64>, right: Option<u64>)
-        requires retry_base_rule(attempt, left), retry_base_rule(attempt, right)
-        ensures left == right
-    {
-    }
 }
