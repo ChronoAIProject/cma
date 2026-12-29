@@ -81,7 +81,7 @@ pub fn valid_hex(text: &str, allow_short: bool) -> bool {
 // Rule — Fold an uppercase ASCII letter to lowercase and retain every other byte.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == folded_ascii(byte)))]
 pub fn fold_ascii(byte: u8) -> u8 {
-    if (b'A'..=b'Z').contains(&byte) {
+    if byte.is_ascii_uppercase() {
         byte + (b'a' - b'A')
     } else {
         byte
