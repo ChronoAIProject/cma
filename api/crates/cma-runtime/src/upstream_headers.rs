@@ -1,9 +1,12 @@
 use axum::http::{header, HeaderMap, HeaderValue};
 
+// formal: blocked — Read the normalized Content-Encoding field from the HTTP header map. | proxy_content_encoding_contract
 pub(crate) fn encoded(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_ENCODING)
-        .is_some_and(|value| value.as_bytes() != b"identity")
+    cma_runtime::enforcement::proxy_content_encoded(
+        headers
+            .get(header::CONTENT_ENCODING)
+            .map(HeaderValue::as_bytes),
+    )
 }
 
 pub(crate) fn headers_contain(headers: &HeaderMap, credential: &[u8]) -> bool {
@@ -35,34 +38,12 @@ pub(crate) fn copy_response_headers(source: &HeaderMap, target: &mut HeaderMap) 
     }
 }
 
+// formal: blocked — Project the HTTP library's normalized field name. | proxy_header_contract
 fn owned_header(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "authorization"
-            | "open-sandbox-api-key"
-            | "host"
-            | "content-length"
-            | "accept-encoding"
-            | "connection"
-            | "proxy-authorization"
-            | "proxy-authenticate"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
+    cma_runtime::enforcement::proxy_header(name.as_bytes()).0
 }
 
+// formal: blocked — Project the HTTP library's normalized field name. | proxy_header_contract
 fn hop_header(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "connection"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
+    cma_runtime::enforcement::proxy_header(name.as_bytes()).1
 }

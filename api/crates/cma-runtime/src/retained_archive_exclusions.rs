@@ -20,15 +20,11 @@ pub(crate) fn for_retained_slots(slots: &[AgentSlot]) -> Option<Vec<String>> {
 
 /// Expand the legacy helper exclusions at archive capture, leaving the wire paths
 /// and the original request untouched. Both persisted helper layouts are retained.
-// formal: blocked — Match retained relative paths and sort the expanded archive exclusions. | checkpoint_archive_adds_only_the_new_generated_alias_siblings
+// formal: blocked — Build and sort the archive exclusions selected by the retained helper rule. | retained_helper_contract
 pub(crate) fn expand(exclusions: &[String]) -> Vec<String> {
     let mut paths: BTreeSet<String> = exclusions.iter().cloned().collect();
     for path in exclusions {
-        let agent_root = path
-            .strip_prefix(".cma/agents/")
-            .and_then(|path| path.strip_suffix("/home/tmp/arg0"))
-            .is_some_and(legacy_slot);
-        if path == ".codex/tmp/arg0" || agent_root {
+        if cma_runtime::enforcement::is_retained_helper_root(path.as_bytes()) {
             paths.insert(format!("{path}-linux"));
         }
     }

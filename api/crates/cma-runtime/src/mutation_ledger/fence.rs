@@ -1,18 +1,13 @@
 use crate::failure::Result;
 use cma_runtime::decisions::{begin_ledger_entry, stale_fence, LedgerBegin};
+use cma_runtime::enforcement;
 use cma_runtime_wire::wire::v4::MutationRefusal;
 
-pub(super) fn encode(value: u64) -> [u8; 8] {
-    value.to_be_bytes()
-}
+pub(super) use cma_runtime::enforcement::encode_fence as encode;
 
+// formal: blocked — Translate the checked fence decoder's refusal into the ledger error. | fence_decoding_contract
 pub(super) fn decode(value: &[u8]) -> Result<u64> {
-    let bytes: [u8; 8] = value.try_into().map_err(|_| super::invalid())?;
-    let fence = u64::from_be_bytes(bytes);
-    if fence == 0 {
-        return Err(super::invalid());
-    }
-    Ok(fence)
+    enforcement::decode_fence(value).ok_or_else(super::invalid)
 }
 
 use std::time::Instant;
@@ -111,19 +106,13 @@ pub(crate) enum MutationLifetime {
 }
 
 impl MutationLifetime {
+    // formal: blocked — Project the mutation lifetime and construct the ledger error. | ledger_binding_contract
     pub(super) fn binding(&self, generation: [u8; 8]) -> Result<([u8; 8], Option<&str>)> {
-        match self {
-            Self::Home => Ok(([0; 8], None)),
-            Self::Runtime { boot_id }
-                if boot_id.len() == 32
-                    && boot_id
-                        .bytes()
-                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) =>
-            {
-                Ok((generation, Some(boot_id)))
-            }
-            Self::Runtime { .. } => Err(invalid()),
-        }
+        let boot = match self {
+            Self::Home => None,
+            Self::Runtime { boot_id } => Some(boot_id.as_str()),
+        };
+        enforcement::ledger_binding(generation, boot).ok_or_else(invalid)
     }
 }
 
@@ -326,19 +315,26 @@ pub(super) fn verify_workspace_admission(
 
 /// Bootstrap and batch restore reestablish runtime state on the currently
 /// verified receiver. Their original request remains bound to the same Home.
+// formal: blocked — Project the runtime mutation and SQLite bindings into the receiver rule. | receiver_reexecution_contract
 pub(super) fn allow_receiver_reexecution(
     mutation: &Mutation,
     prior: (&[u8], Option<&str>),
     next: (&[u8], Option<&str>),
+    accepted: u64,
+    current: u64,
 ) -> bool {
-    matches!(mutation.scope, MutationScope::Sandbox)
-        && matches!(mutation.action, "bootstrap" | "restore_and_reopen_batch")
-        && prior.1.is_some()
-        && next.1.is_some()
-        && next.1 != prior.1
-        && next.0 >= prior.0
+    enforcement::allow_receiver_reexecution(
+        matches!(mutation.scope, MutationScope::Sandbox),
+        mutation.action.as_bytes(),
+        accepted,
+        current,
+        prior.0,
+        next.0,
+        prior.1.is_some() && next.1.is_some() && next.1 != prior.1,
+    )
 }
 
+// formal: blocked — Reserve storage and apply the checked reset in SQLite. | receiver_reset_contract
 pub(super) fn rebind_receiver(
     db: &Connection,
     scope: &str,
@@ -347,16 +343,15 @@ pub(super) fn rebind_receiver(
     state: i64,
     require_reserve: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    if state == 4 {
-        return Err(RuntimeError::rejected(
-            "runtime_mutation_outcome_unknown",
-            "resolve the earlier receiver's indeterminate effect before reexecution",
-        ));
-    }
-    require_reserve()?;
     // A Started effect still needs reconciliation. Retained terminal receipts
     // were specific to the earlier receiver and cannot be replayed on this one.
-    let state = i64::from(state == 1);
+    let state = enforcement::rebind_state(state).ok_or_else(|| {
+        RuntimeError::rejected(
+            "runtime_mutation_outcome_unknown",
+            "resolve the earlier receiver's indeterminate effect before reexecution",
+        )
+    })?;
+    require_reserve()?;
     db.execute(
         "UPDATE mutation_receipts SET generation=?,boot_id=?,state=?,terminal_rank=NULL,outcome=NULL
          WHERE scope=? AND operation=?",

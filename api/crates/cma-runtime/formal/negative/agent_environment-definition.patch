@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -130,1 +130,1 @@
+-            && (forall|i: int| 0 <= i < value.len() ==> #[trigger] value[i] != 0)
++            && (forall|i: int| 0 <= i < value.len() ==> #[trigger] value[i] != 1)

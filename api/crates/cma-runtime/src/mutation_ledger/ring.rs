@@ -8,6 +8,7 @@ use super::{
 };
 use crate::failure::{Result, RuntimeError};
 use cma_runtime::decisions::valid_origin_fence;
+use cma_runtime::enforcement::{ledger_replay, ReplayAdmission, ReplayIdentity};
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -240,28 +241,40 @@ pub(super) fn admit(
     let origin = fence::encode(mutation.originating_fence);
     let (binding, boot_id) = mutation.lifetime.binding(generation)?;
     let rank = if let Some(stored) = stored {
-        if stored.scope != scope
-            || stored.action != mutation.action
-            || stored.origin != origin
-            || stored.fingerprint != mutation.fingerprint
-            || stored.descendants != mutation.descendants.value()
-        {
-            return Err(RuntimeError::rejected(
-                "runtime_mutation_replay_mismatch",
-                "mutation replay differs from its original admission",
-            ));
-        }
-        if stored.parents != parents {
-            return Err(fence::parent_superseded());
+        match ledger_replay(
+            ReplayIdentity {
+                scope: stored.scope.as_bytes(),
+                action: stored.action.as_bytes(),
+                origin: &stored.origin,
+                fingerprint: &stored.fingerprint,
+                descendants: stored.descendants,
+            },
+            ReplayIdentity {
+                scope: scope.as_bytes(),
+                action: mutation.action.as_bytes(),
+                origin: &origin,
+                fingerprint: &mutation.fingerprint,
+                descendants: mutation.descendants.value(),
+            },
+            stored.parents == parents,
+        ) {
+            ReplayAdmission::Mismatch => {
+                return Err(RuntimeError::rejected(
+                    "runtime_mutation_replay_mismatch",
+                    "mutation replay differs from its original admission",
+                ))
+            }
+            ReplayAdmission::Superseded => return Err(fence::parent_superseded()),
+            ReplayAdmission::Current => {}
         }
         if stored.generation != binding || stored.boot_id.as_deref() != boot_id {
-            if accepted <= current
-                || !fence::allow_receiver_reexecution(
-                    &mutation,
-                    (&stored.generation, stored.boot_id.as_deref()),
-                    (&binding, boot_id),
-                )
-            {
+            if !fence::allow_receiver_reexecution(
+                &mutation,
+                (&stored.generation, stored.boot_id.as_deref()),
+                (&binding, boot_id),
+                accepted,
+                current,
+            ) {
                 return Err(generation_changed());
             }
             fence::rebind_receiver(
