@@ -129,3 +129,28 @@ pub fn active_route(routes: &[Route], expected: &str, bot: &str, owned: &[String
         None => ActiveRoute::Absent,
     }
 }
+
+// Rule — Plan deletion of every route using a held key in provider order. Refuse all deletion when any such route conflicts with the Bot's routing authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures route_deletion_rule(routes@, bot, owned@, result)))]
+pub fn route_deletion_plan(routes: &[Route], bot: &str, owned: &[String]) -> Option<Vec<usize>> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= routes.len(),
+            selected@ == held_route_indices(routes@, owned@, index as nat),
+            forall |i: int| 0 <= i < index && route_uses_held_key(routes@[i], owned@)
+                ==> observed_route_rule(&routes@[i], bot, owned@, true),
+        decreases routes.len() - index
+    ))]
+    while index < routes.len() {
+        let route = &routes[index];
+        if holds_key(owned, route.agent_api_key_id.as_str()) {
+            if !matches_route(route, bot, owned) {
+                return None;
+            }
+            selected.push(index);
+        }
+        index += 1;
+    }
+    Some(selected)
+}

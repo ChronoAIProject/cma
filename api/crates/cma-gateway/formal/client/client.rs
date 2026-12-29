@@ -347,6 +347,24 @@ pub fn check_active_route_order(rows: &[cma_gateway::provider_observation::Route
     assert(result is Inactive); // checks active_route_rule with check_active_route_order in observed_binding::active_route_reports_the_first_retained_or_foreign_refusal
 }
 
+pub fn check_route_deletion_order(rows: &[cma_gateway::provider_observation::Route], keys: &[String])
+    requires
+        rows.len() == 2,
+        keys.len() == 1,
+        forall |i: int| 0 <= i < rows.len() ==> {
+            &&& rows@[i].channel_bot_id is Some
+            &&& rows@[i].channel_bot_id->Some_0@ == "bot"@
+            &&& rows@[i].platform@ == "telegram"@
+            &&& rows@[i].default_agent
+            &&& rows@[i].platform_conversation_id@ == "*"@
+            &&& keys@[0]@ == rows@[i].agent_api_key_id@
+        },
+{
+    let result = cma_gateway::provider_observation::route_deletion_plan(rows, "bot", keys);
+    reveal_with_fuel(cma_gateway::provider_observation::held_route_indices, 3);
+    assert(result is Some && result->Some_0@ == seq![0usize, 1usize]); // checks route_deletion_rule with check_route_deletion_order in observed_binding::route_deletion_checks_all_held_rows_before_sending_in_provider_order
+}
+
 pub fn check_inventory(total: u64, count: usize) {
     let result = cma_gateway::transport::inventory_complete(total, count);
     assert(result == (total <= 1000 && total as int == count as int)); // checks inventory_rule with check_inventory in observed_binding::provider_observations_require_exact_bot_route_and_inventory

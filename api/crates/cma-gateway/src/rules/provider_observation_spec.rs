@@ -70,4 +70,36 @@ pub open spec fn active_route_rule(
     first_refusal || (clean && selected)
 }
 
+pub open spec fn route_uses_held_key(route: Route, owned: Seq<String>) -> bool {
+    exists |i: int| 0 <= i < owned.len() && owned[i]@ == route.agent_api_key_id@
+}
+
+pub open spec fn held_route_indices(routes: Seq<Route>, owned: Seq<String>, count: nat) -> Seq<usize>
+    decreases count
+{
+    if count == 0 {
+        Seq::empty()
+    } else {
+        let last = (count - 1) as int;
+        let earlier = held_route_indices(routes, owned, last as nat);
+        earlier + if route_uses_held_key(routes[last], owned) {
+            seq![last as usize]
+        } else {
+            Seq::empty()
+        }
+    }
+}
+
+pub open spec fn route_deletion_rule(
+    routes: Seq<Route>, bot: &str, owned: Seq<String>, result: Option<Vec<usize>>,
+) -> bool {
+    let complete_authority = forall |i: int| 0 <= i < routes.len() && route_uses_held_key(routes[i], owned)
+        ==> observed_route_rule(&routes[i], bot, owned, true);
+    match result {
+        None => !complete_authority,
+        Some(selected) => complete_authority
+            && selected@ == held_route_indices(routes, owned, routes.len()),
+    }
+}
+
 }

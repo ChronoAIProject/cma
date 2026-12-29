@@ -435,6 +435,76 @@ async fn active_route_reports_the_first_retained_or_foreign_refusal() {
     server.abort();
 }
 
+#[tokio::test]
+async fn route_deletion_checks_all_held_rows_before_sending_in_provider_order() {
+    use axum::{extract::Path, routing::delete};
+    use cma_gateway::gateway::nyxid::NyxidClient;
+
+    #[derive(Default)]
+    struct Inventory {
+        rows: Vec<Value>,
+        deleted: Vec<String>,
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let api = Arc::new(Mutex::new(Inventory::default()));
+    let server = tokio::spawn({
+        let api = api.clone();
+        async move {
+            let router = Router::new()
+                .route(
+                    "/api/v1/channel-conversations",
+                    get(|State(api): State<Arc<Mutex<Inventory>>>| async move {
+                        let api = api.lock().unwrap();
+                        Json(json!({"total":api.rows.len(),"conversations":api.rows}))
+                    }),
+                )
+                .route(
+                    "/api/v1/channel-conversations/{route}",
+                    delete(|State(api): State<Arc<Mutex<Inventory>>>, Path(id): Path<String>| async move {
+                        api.lock().unwrap().deleted.push(id);
+                        StatusCode::NO_CONTENT
+                    }),
+                )
+                .with_state(api);
+            axum::serve(listener, router).await.unwrap();
+        }
+    });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    let mut bot = bot();
+    bot.request.external_bot_id = "bot-fixture".into();
+    let held = ["held-key".into()];
+    let route = |id, provider_bot, key| {
+        json!({
+            "id":id, "channel_bot_id":provider_bot, "platform":"telegram",
+            "agent_api_key_id":key, "platform_conversation_id":"*",
+            "default_agent":true, "is_active":false,
+        })
+    };
+    let first = route("z-first", "bot-fixture", "held-key");
+    let ignored = route("outside", "other-bot", "other-key");
+    let last = route("a-last", "bot-fixture", "held-key");
+    let conflicting = route("conflicting", "other-bot", "held-key");
+    api.lock().unwrap().rows = vec![first.clone(), ignored.clone(), last.clone(), conflicting];
+    assert_eq!(
+        client.delete_routes("fixture", &bot, &held, None).await,
+        Err(BotError::Invalid(
+            "route ownership or routing conflicts with this bot".into()
+        ))
+    );
+    assert!(api.lock().unwrap().deleted.is_empty());
+    api.lock().unwrap().rows = vec![first, ignored, last];
+    assert_eq!(
+        client.delete_routes("fixture", &bot, &held, None).await,
+        Ok(())
+    );
+    assert_eq!(api.lock().unwrap().deleted, ["z-first", "a-last"]);
+    server.abort();
+}
+
 #[test]
 fn provider_key_expiry_rejects_fractional_changes_before_bson_rounding() {
     use cma_gateway::gateway::keys::matches_expiry;

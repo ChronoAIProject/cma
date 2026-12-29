@@ -1,7 +1,9 @@
 //! Owner-only channel metadata and bounded route mutations.
 use super::EffectAdmission;
 use crate::rules::{
-    provider_observation::{active_route, matches_bot, matches_route, ActiveRoute},
+    provider_observation::{
+        active_route, matches_bot, matches_route, route_deletion_plan, ActiveRoute,
+    },
     transport::inventory_complete,
 };
 use cma_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
@@ -175,6 +177,7 @@ impl NyxidClient {
             ActiveRoute::Inactive => Err(BotError::Unavailable),
         }
     }
+    // Proof open — The verified plan precedes all DELETEs. Verify inventory and lease observations and the exact async request sequence.
     pub async fn delete_routes(
         &self,
         token: &str,
@@ -183,17 +186,15 @@ impl NyxidClient {
         admission: Option<&EffectAdmission>,
     ) -> Result<(), BotError> {
         let routes = self.routes_for_bot(token, bot).await?;
-        let selected: Vec<_> = routes
-            .iter()
-            .filter(|r| keys.contains(&r.agent_api_key_id))
-            .collect();
-        for route in &selected {
-            route.require(bot, keys)?;
-        }
-        for route in selected {
+        let selected = route_deletion_plan(&routes, &bot.request.external_bot_id, keys)
+            .ok_or_else(|| {
+                BotError::Invalid("route ownership or routing conflicts with this bot".into())
+            })?;
+        for index in selected {
             if let Some(admission) = admission {
                 admission.check(bot)?;
             }
+            let route = &routes[index];
             self.delete(
                 token,
                 &format!("/api/v1/channel-conversations/{}", route.id),
