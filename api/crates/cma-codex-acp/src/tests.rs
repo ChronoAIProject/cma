@@ -178,6 +178,89 @@ async fn retained_producer_forwards_metadata_for_uninstalled_and_closed_threads(
 }
 
 #[tokio::test]
+async fn retained_producer_keeps_active_parent_updates_and_child_metadata_distinct() {
+    let mock = MockCodexState {
+        hold_turn: true,
+        emit_pre_ack_delta: Some("parent started".into()),
+        ..Default::default()
+    };
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), mock).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let parent = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let child = "33333333-3333-7333-8333-333333333333";
+    let prompt_id = json!("held-parent");
+    h.send_raw(
+        &json!({"jsonrpc":"2.0","id":prompt_id,"method":"session/prompt",
+        "params":{"sessionId":parent,"prompt":[{"type":"text","text":"hold"}]}}),
+    );
+    h.wait_for(|f| f["params"]["update"]["content"]["text"] == "parent started")
+        .await;
+
+    h.send_codex_notif(
+        "item/started",
+        json!({"threadId":parent,"turnId":"turn-1",
+        "item":{"type":"collabAgentToolCall","id":"spawn-tool","tool":"spawnAgent",
+            "senderThreadId":parent,"receiverThreadIds":[child]}}),
+    );
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":child,
+        "turnId":"turn-1","itemId":"child-message","delta":"child delta"}),
+    );
+    h.send_codex_notif(
+        "thread/name/updated",
+        json!({"threadId":child,
+        "threadName":"child metadata"}),
+    );
+    h.send_codex_notif(
+        "error",
+        json!({"threadId":child,"turnId":"turn-1",
+        "error":{"message":"child error"}}),
+    );
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":parent,
+        "turnId":"turn-1","itemId":"parent-message","delta":"parent continued"}),
+    );
+    h.send_codex_notif(
+        "turn/completed",
+        json!({"threadId":parent,
+        "turn":{"id":"turn-1","status":"completed"}}),
+    );
+
+    let reply = h.wait_for(|f| f["id"] == prompt_id).await;
+    assert_eq!(reply["result"]["stopReason"], "end_turn");
+    assert!(reply.get("method").is_none());
+    let frames = h.client_frames.lock().await;
+    let updates: Vec<_> = frames
+        .iter()
+        .filter(|f| f["method"] == "session/update")
+        .collect();
+    assert!(updates.iter().any(|f| f["params"]["sessionId"] == parent
+        && f["params"]["update"]["toolCallId"] == "spawn-tool"));
+    assert!(updates.iter().any(|f| f["params"]["sessionId"] == parent
+        && f["params"]["update"]["content"]["text"] == "parent continued"));
+    assert_eq!(
+        updates
+            .iter()
+            .filter(|f| f["params"]["sessionId"] == child)
+            .count(),
+        1
+    );
+    assert!(updates
+        .iter()
+        .any(|f| f["params"]["sessionId"] == child
+            && f["params"]["update"]["title"] == "child metadata"));
+    assert!(!updates.iter().any(|f| matches!(
+        f["params"]["update"]["content"]["text"].as_str(),
+        Some("child delta" | "child error")
+    )));
+}
+
+#[tokio::test]
 async fn retained_producer_passes_foreign_approvals_and_refuses_missing_thread_ids() {
     let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
     h.call("initialize", json!({"protocolVersion":1})).await;
