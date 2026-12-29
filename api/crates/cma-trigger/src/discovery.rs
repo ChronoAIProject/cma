@@ -50,7 +50,7 @@ where
     S: SandboxStore + WorkspaceStore + AgentStore + ?Sized,
     A: AdmissionKeyReader + ?Sized,
 {
-    // formal: blocked — Read both canonical keys in order and reconcile at most one Agent | async admission lookup | Candidate selection is proved; the ordered external lookups and digest serialization remain open | launch_service_cases::committed_agent_discovery_preserves_admission_key_order_and_exact_candidate
+    // Open proof obligation — Read both canonical keys in order and reconcile at most one Agent. The verified admission_candidate_choice covers candidate identity. content_digest uses Serde and SHA-256; the two async AdmissionKeyReader calls still need an ordered read plan and exact key construction. Boundary: launch_service_cases::committed_agent_discovery_preserves_admission_key_order_and_exact_candidate.
     async fn admitted_trigger_agent(
         &self,
         launch: &layer2_core::trigger_domain::Launch,

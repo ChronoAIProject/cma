@@ -11,7 +11,7 @@ impl TriggerService {
             .standing = standing;
         self
     }
-    // formal: blocked — Read authoritative standing and preserve the exact refusal | async standing port | The result classification and messages are proved; the port read is an async effect | trigger_service_cases::standing_gate_denies_public_trigger_preview
+    // formal: blocked — Read authoritative publisher standing and preserve the exact refusal | async AccountStanding::erasing trait port | rules::publisher_standing proves the complete Result classification and literal refusal; the asynchronous retained AccountStanding implementation supplies the observation. | trigger_service_cases::standing_gate_denies_public_trigger_preview
     pub(super) async fn require_public_owner(
         &self,
         subject: &layer2_core::SubjectId,
@@ -21,7 +21,7 @@ impl TriggerService {
     }
 }
 impl LaunchService {
-    // formal: blocked — Read authoritative standing and preserve the exact refusal | async standing port | The result classification and messages are proved; the port read is an async effect | launch_service_cases::publisher_standing_denies_new_work_with_exact_refusal_and_preserves_replay
+    // formal: blocked — Read authoritative publisher standing and preserve the exact refusal | async AccountStanding::erasing trait port | rules::publisher_standing proves the complete Result classification and literal refusal; the asynchronous retained AccountStanding implementation supplies the observation. | launch_service_cases::publisher_standing_denies_new_work_with_exact_refusal_and_preserves_replay
     pub(super) async fn require_public_owner(
         &self,
         subject: &layer2_core::SubjectId,

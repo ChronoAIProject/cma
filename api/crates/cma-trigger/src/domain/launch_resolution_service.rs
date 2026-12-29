@@ -13,7 +13,7 @@ use super::{
 };
 
 impl LaunchService {
-    // formal: blocked — Use connection requirements from the selected owned Sandbox or new frozen profile | async context | Requires proof of the context read, ownership check and credential-provider return | launch_service_cases::reused_connections::reused_parents_and_agents_cannot_skip_missing_service_checks
+    // Open proof obligation — Use connection requirements from the selected owned Sandbox or new frozen profile. The async LaunchContextReader and credential provider return retained Sandbox/profile records. Ownership, profile selection and conversion to ordered service identities still need exact contracts. Boundary: launch_service_cases::reused_connections::reused_parents_and_agents_cannot_skip_missing_service_checks.
     pub(super) async fn required_services(
         &self,
         owner: &layer2_core::SubjectId,
@@ -50,7 +50,7 @@ impl LaunchService {
         }
     }
 
-    // formal: blocked — Admit only applicable repeat choices and resolve owned eligible parent resources | async context | Repeat classification is proved but the sequence of context reads, candidate identity checks and selected result is open | launch_service_cases::resolution_matrix_covers_every_policy_and_existing_context
+    // Open proof obligation — Admit only applicable repeat choices and resolve owned eligible parent resources. repeat_decision is verified. Async LaunchContextReader queries return legacy resource records; the parent eligibility checks and full selection/read order remain open. Boundary: launch_service_cases::resolution_matrix_covers_every_policy_and_existing_context.
     pub(super) async fn resolve(
         &self,
         caller: &Caller,

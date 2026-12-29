@@ -15,7 +15,7 @@ use super::{
 };
 
 impl LaunchService {
-    // formal: blocked — Enforce owner, retained consent and refreshed requirement precedence before starting work | async admission | Consent/requirement choices are proved; the complete ordered refresh and commit effects are open | launch_service_cases::start_rechecks_requirements_and_requires_the_exact_trust_digest
+    // Open proof obligation — Enforce owner, retained consent and refreshed requirement precedence before starting work. Consent and requirement decisions are verified. The async LaunchStore, broker and profile ports plus retained Launch state methods still need the ordered refresh/start/commit plan and exact error mapping. Boundary: launch_service_cases::start_rechecks_requirements_and_requires_the_exact_trust_digest.
     pub async fn start(
         &self,
         caller: &Caller,
@@ -177,7 +177,7 @@ impl LaunchService {
             .map_err(store_error)
     }
 
-    // formal: blocked — Cancel only a cancellable owned Launch | async store | The retained Launch state transition and store commit are outside this proof | launch_service_cases::no_review_consent::confirmed_draft_cancellation_does_not_start_work_or_remove_consent
+    // Open proof obligation — Cancel only a cancellable owned Launch. The retained Launch cancellation transition and async LaunchStore commit still need a state/result and ordered effect contract. Boundary: launch_service_cases::no_review_consent::confirmed_draft_cancellation_does_not_start_work_or_remove_consent.
     pub async fn cancel(
         &self,
         caller: &Caller,
@@ -207,12 +207,12 @@ impl LaunchService {
             .map_err(store_error)
     }
 
-    // formal: blocked — Read only a Launch owned by the supplied caller | async store | Depends on stored owner-scoped lookup and exact error translation | launch_service_cases::owner_operations_need_ownership_not_current_launch_authority
+    // Open proof obligation — Read only a Launch owned by the supplied caller. Async LaunchStore owner-scoped result and typed missing/store failure conversion still need contracts. Boundary: launch_service_cases::owner_operations_need_ownership_not_current_launch_authority.
     pub async fn read(&self, caller: &Caller, id: &LaunchId) -> Result<Launch, LaunchServiceError> {
         self.owned(id, &caller.subject).await
     }
 
-    // formal: blocked — List Launches for the supplied caller regardless of current launch capability | async store | Page validation, owner scope and ordering use retained store contracts | launch_service_cases::request_validation::launch_listing_is_owner_scoped_without_current_launch_authority
+    // Open proof obligation — List Launches for the supplied caller regardless of current launch capability. Page validation and exact order over retained LaunchStore paging types still need proof; the list query is an async store port. Boundary: launch_service_cases::request_validation::launch_listing_is_owner_scoped_without_current_launch_authority.
     pub async fn list(
         &self,
         caller: &Caller,

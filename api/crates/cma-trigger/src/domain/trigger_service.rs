@@ -79,7 +79,7 @@ impl TriggerService {
         self.create_with_credential(caller, draft, None).await
     }
 
-    // formal: blocked — Require publisher authority and materialize the permitted inline target before creating a definition | async store | Authorization, materialization and store effects are not yet jointly proved | trigger_service_cases::collections_require_publish_authority_while_owner_operations_use_ownership
+    // Open proof obligation — Require publisher authority and materialize the permitted inline target before creating a definition. publisher_permission is verified. Async inline materialization and TriggerStore writes, retained Trigger constructor and exact ordering/payloads remain open. Boundary: trigger_service_cases::collections_require_publish_authority_while_owner_operations_use_ownership.
     pub async fn create_with_credential(
         &self,
         caller: &Caller,
@@ -242,7 +242,7 @@ impl TriggerService {
             .map_err(TriggerServiceError::from)
     }
 
-    // formal: blocked — Return counts only for the owned Trigger and its known placements | async store | Counter addition is proved; duplicate row identity, order and total consistency need a proof | trigger_service_cases::statistics_refuse_unknown_placements_and_counter_drift
+    // Open proof obligation — Return counts only for the owned Trigger and its known placements. add_launch_counts is verified. Async owned Trigger and LaunchStore placement statistics return retained records whose duplicate identity, output order and total consistency still require proof. Boundary: trigger_service_cases::statistics_refuse_unknown_placements_and_counter_drift.
     pub async fn statistics(
         &self,
         caller: &Caller,
@@ -257,7 +257,7 @@ impl TriggerService {
         reconcile_statistics(&trigger, stored)
     }
 
-    // formal: blocked — Read only the published Trigger preview with safe publisher display data | async directory | Publication standing and directory result handling cross external stores | trigger_service_cases::preview_uses_directory_name_without_exposing_the_publisher_subject
+    // Open proof obligation — Read only the published Trigger preview with safe publisher display data. publisher_standing is verified. Async TriggerStore and UserDirectory lookup, exact subject binding, fallback display and returned projection still need proof. Boundary: trigger_service_cases::preview_uses_directory_name_without_exposing_the_publisher_subject.
     pub async fn preview(
         &self,
         public_id: &PublicTriggerId,
@@ -336,7 +336,7 @@ pub(super) fn launch_store_error(error: LaunchStoreError) -> TriggerServiceError
     }
 }
 
-// formal: blocked — Reconcile ordered placement and unattributed rows to the Trigger aggregate | ordered maps | Counter overflow precedence is proved but map uniqueness, row refusal order and equality to stored totals are open | trigger_service_cases::statistics_include_zero_and_unattributed_rows_and_match_transactional_totals
+// Open proof obligation — Reconcile ordered placement and unattributed rows to the Trigger aggregate. add_launch_counts is verified. BTreeMap/BTreeSet traversal, duplicate placement detection, row refusal priority and equality to Trigger counters still require an exact sequence contract. Boundary: trigger_service_cases::statistics_include_zero_and_unattributed_rows_and_match_transactional_totals.
 fn reconcile_statistics(
     trigger: &Trigger,
     stored: Vec<LaunchPlacementStats>,

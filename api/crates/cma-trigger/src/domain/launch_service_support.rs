@@ -46,7 +46,7 @@ pub(super) fn require_launcher(caller: &Caller) -> Result<(), LaunchServiceError
     }
 }
 
-// formal: blocked — Refuse an invalid command key before an invalid referrer origin | URL conversion | Shared key grammar and origin facts are proved but their refusal ordering through URL parsing is open | launch_service_cases::request_validation::request_bounds_and_requirement_identity_are_defensive
+// Open proof obligation — Refuse an invalid command key before an invalid referrer origin. The key grammar and origin evidence predicates are verified, but precedence of key validation before optional url::Url parsing and exact typed request refusal still needs a plan contract. Boundary: launch_service_cases::request_validation::request_bounds_and_requirement_identity_are_defensive.
 pub(super) fn validate_create_request(
     request: &CreateOrResumeLaunch,
 ) -> Result<(), LaunchServiceError> {
@@ -83,7 +83,7 @@ pub(super) fn command_hash(key: &str) -> String {
     separated_hash(LaunchHashDomain::CommandKey, key.as_bytes())
 }
 
-// formal: blocked — Hash the exact public Trigger and submitted request identity fields | serialization and hash | Serde encoding and SHA256 library effects require an exact representation contract | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
+// Open proof obligation — Hash the exact public Trigger and submitted request identity fields. launch_hash_parts verifies namespace and separator. Serde JSON serialization of LaunchRequestIdentity still needs exact field projection and encoding evidence before SHA-256. Boundary: launch_service_cases::exact_replay_precedes_mutable_launch_dependencies.
 pub(super) fn request_fingerprint(
     public_id: &PublicTriggerId,
     request: &CreateOrResumeLaunch,
@@ -217,7 +217,7 @@ struct LaunchRequestIdentity<'a> {
     choice: Option<super::RepeatChoice>,
 }
 
-// formal: blocked — Hash the proved namespace, delimiter and value in order and render lowercase hexadecimal. | SHA-256 | The byte sequence is proved by rules::launch_hash_parts; the digest and formatting use sha2 and the lower-hex formatter. | launch_service_cases::request_validation::maximum_visible_command_key_keeps_its_stored_hash_and_replays
+// formal: blocked — Apply the exact namespace, separator and value bytes and return the lowercase digest | sha2::Sha256 and std::fmt::LowerHex | rules::launch_hash_parts proves the complete ordered chunks; sha2::Digest::update/finalize and the lower-hex formatter are external library operations. | launch_service_cases::request_validation::maximum_visible_command_key_keeps_its_stored_hash_and_replays
 fn separated_hash(domain: LaunchHashDomain, value: &[u8]) -> String {
     let mut digest = Sha256::new();
     for part in launch_hash_parts(domain, value) {

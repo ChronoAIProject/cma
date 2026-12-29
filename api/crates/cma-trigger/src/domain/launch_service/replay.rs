@@ -6,7 +6,7 @@ use super::{
 };
 
 impl LaunchService {
-    // formal: blocked — Return a durable replay only when its fingerprint matches | async store | The owner and command lookup and exact error mapping cross an effect boundary | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
+    // Open proof obligation — Return a durable replay only when its fingerprint matches. same_command_fingerprint is verified. The async LaunchStore::launch_by_command lookup and typed store_error mapping still need contracts for absence, conflict and exact replay result. Boundary: launch_service_cases::exact_replay_precedes_mutable_launch_dependencies.
     pub(super) async fn replayed_command(
         &self,
         owner: &SubjectId,

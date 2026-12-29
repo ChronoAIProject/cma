@@ -115,7 +115,7 @@ impl LaunchService {
         })
     }
 
-    // formal: blocked — Preserve prerequisite refusal kind and its service payload | async credential port | Provider response and typed mapping are not yet proved | launch_service_cases::credential_prerequisite::missing_credential_prerequisite_precedes_service_requirements_and_admission
+    // Open proof obligation — Preserve prerequisite refusal kind and its service payload. The async SandboxCredentialPrerequisite port returns opaque legacy error variants; exact typed refusal mapping and service payload projection still need proof. Boundary: launch_service_cases::credential_prerequisite::missing_credential_prerequisite_precedes_service_requirements_and_admission.
     pub(super) async fn require_sandbox_credentials(
         &self,
         owner: &SubjectId,
@@ -146,7 +146,7 @@ impl LaunchService {
             .await
     }
 
-    // formal: blocked — Refuse an invalid supplied principal before Launch admission | principal port | CallerContext validates retained authentication evidence outside the crate | launch_service_cases::initiation::verified_launch_initiator_is_distinct_from_trigger_creator_and_replay_retains_original_actor
+    // Open proof obligation — Refuse an invalid supplied principal before Launch admission. CallerContext::validate_principal uses retained authenticated caller evidence; the exact result and its mapping to Forbidden before admission remain open. Boundary: launch_service_cases::initiation::verified_launch_initiator_is_distinct_from_trigger_creator_and_replay_retains_original_actor.
     pub async fn create_or_resume_as(
         &self,
         context: &layer2_core::resource_access::CallerContext,
@@ -160,7 +160,7 @@ impl LaunchService {
             .await
     }
 
-    // formal: blocked — Validate authority, replay, publish standing, capability and prerequisites before durable admission | async admission | Individual rules are proved but the durable admission and replay ordering across stores is open | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
+    // Open proof obligation — Validate authority, replay, publish standing, capability and prerequisites before durable admission. Launch authorization, consent, fingerprint comparison and failure reconciliation are verified. Async LaunchStore, policy, profile and broker calls still need the ordered admission and replay plan and payload contracts. Boundary: launch_service_cases::exact_replay_precedes_mutable_launch_dependencies.
     async fn create_with_initiator(
         &self,
         caller: &Caller,
@@ -350,7 +350,7 @@ impl LaunchService {
         Ok(trigger)
     }
 
-    // formal: blocked — Return only an existing live placement for the frozen Trigger | async definition store | Selection depends on the fetched aggregate and placement order | launch_service_cases::request_validation::requested_placements_must_exist_and_remain_live
+    // Open proof obligation — Return only an existing live placement for the frozen Trigger. The async TriggerStore query returns a retained aggregate; exact matching placement, retirement and error precedence through collection selection remain open. Boundary: launch_service_cases::request_validation::requested_placements_must_exist_and_remain_live.
     async fn validated_placement(
         &self,
         trigger: &PublicTrigger,

@@ -80,7 +80,7 @@ impl ServiceConnectionService {
         })
     }
 
-    // formal: blocked — Replay existing handoff intent before admitting an unmet Launch connection | async handoff | Input bounds are proved; the durable intent lookup and external handoff effects are open | service_connection_cases::creation_replays_before_the_broker_and_validates_the_launch_requirement
+    // Open proof obligation — Replay existing handoff intent before admitting an unmet Launch connection. Request bounds, same_handoff_service and has_unmet_requirement are verified. Async ServiceConnectionStore intent reads, broker creation and handoff commit still need an ordered effect and payload contract. Boundary: service_connection_cases::creation_replays_before_the_broker_and_validates_the_launch_requirement.
     pub async fn create(
         &self,
         caller: &Caller,
@@ -144,7 +144,7 @@ impl ServiceConnectionService {
         replay(stored, &request.service_id)
     }
 
-    // formal: blocked — Return only valid unique metadata for the owner Launch requirements | async metadata | The library set membership, duplicate rejection and metadata validation are open | service_connection_cases::metadata_rejects_foreign_duplicate_and_unsafe_broker_rows
+    // Open proof obligation — Return only valid unique metadata for the owner Launch requirements. Async LaunchStore and broker reads yield opaque records; allowed BTreeSet membership, duplicate rejection and metadata validity still need an exact sequence contract. Boundary: service_connection_cases::metadata_rejects_foreign_duplicate_and_unsafe_broker_rows.
     pub async fn describe_launch_services(
         &self,
         caller: &Caller,
@@ -184,7 +184,7 @@ impl ServiceConnectionService {
         Ok(metadata)
     }
 
-    // formal: blocked — Persist at most the permitted terminal handoff observation and respect local expiry | async refresh | Clock parsing, provider result translation and the fenced retry loop need a proof | service_connection_cases::polling_persists_one_terminal_provider_observation_and_hides_ownership
+    // Open proof obligation — Persist at most the permitted terminal handoff observation and respect local expiry. Handoff expiry, update and service identity decisions are verified. The wall clock parser, async broker/state reads and fenced ServiceConnectionStore retry/update sequence still need a full plan contract. Boundary: service_connection_cases::polling_persists_one_terminal_provider_observation_and_hides_ownership.
     pub async fn read_and_refresh(
         &self,
         caller: &Caller,

@@ -12,7 +12,7 @@ use super::{
 };
 
 impl LaunchService {
-    // formal: blocked — Select the newest eligible prepared Agent through its durable owner Launch | async pagination | Store page ordering, uniqueness, retained identity and maximum selection need a full proof | launch_service_cases::prepared_reuse::prepared_agent_reopens_via_its_launch_binding_and_keeps_original_provenance
+    // Open proof obligation — Select the newest eligible prepared Agent through its durable owner Launch. prepared_agent_action verifies crossed lineage refusal before eligibility. Async owner Launch pagination, duplicate/continuation guards and maximum selection across retained records need a sequence proof. Boundary: launch_service_cases::prepared_reuse::prepared_agent_reopens_via_its_launch_binding_and_keeps_original_provenance.
     pub(super) async fn newest_prepared_trigger_agent(
         &self,
         caller: &Caller,
