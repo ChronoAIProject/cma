@@ -82,7 +82,7 @@ impl BotService {
         let (Some(key), Some(hash)) = (id, sha256) else {
             return Err(BotError::Forbidden);
         };
-        let channel = bot.resources.channel.as_ref().ok_or(BotError::Forbidden)?;
+        let channel = bot.resources.channel.as_ref().ok_or(BotError::Conflict)?;
         let store = self.bindings.as_ref().ok_or(BotError::Unavailable)?;
         let binding = store
             .binding(&channel.binding_id)
