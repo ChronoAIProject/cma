@@ -11,7 +11,7 @@ impl StoredDocument {
         crate::rules::reader_priority(checked, measured, self.shares.len(), self.links.len())
     }
 
-    // formal: blocked — RFC3339 parsing, Unicode lowercase, SHA-256 key generation and BTreeMap::len supply observations. stored_history, grant_set, stored_links and stored_comments check the original collections.
+    // formal: blocked — RFC3339 parsing, Unicode lowercase, SHA-256 key generation and BTreeMap::len supply observations. stored_owner_title requires owner access and the actual normalized title. stored_history, grant_set, stored_links and stored_comments check the original collections.
     fn validate_fields(&self) -> Result<(), DocumentError> {
         let m = &self.metadata;
         if !crate::rules::stored_origin(
@@ -23,8 +23,7 @@ impl StoredDocument {
         if !valid_id(&m.id, "doc_")
             || !types::valid_subject(&m.owner_subject)
             || !types::valid_title(&m.title)
-            || self.title_search != m.title.to_lowercase()
-            || m.access != DocumentAccess::Owner
+            || !crate::rules::stored_owner_title(m, &self.title_search, &m.title.to_lowercase())
             || !crate::rules::stored_counts(
                 m.revision,
                 m.source_revision,

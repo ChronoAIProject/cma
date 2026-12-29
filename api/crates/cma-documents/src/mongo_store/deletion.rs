@@ -9,7 +9,10 @@ use mongodb::{
     ClientSession,
 };
 
-use crate::rules::{commit_action, CommitAction, UncertainCommit};
+use crate::rules::{
+    commit_action, confirm_deletion_marker, tombstone_snapshot, CommitAction, TombstoneSnapshot,
+    UncertainCommit,
+};
 
 const TOMBSTONE_VERSION: i64 = 2;
 
@@ -125,7 +128,7 @@ pub(super) async fn delete(
         .map_err(|_| DocumentError::Unavailable)?
 }
 
-// formal: blocked — MongoDocumentHooks::start_transaction, abort_guarded and commit_transaction provide the driver outcomes. The bounded retry loop and uncertain commit handoff remain open.
+// formal: blocked — MongoDocumentHooks::start_transaction, abort_guarded and commit_transaction provide the driver outcomes. commit_action directs an uncertain commit to snapshot reconciliation and a confirmed retry to the bounded loop.
 async fn delete_bounded(
     store: &MongoDocumentStore,
     owner: &str,
@@ -169,7 +172,7 @@ async fn delete_bounded(
     Err(DocumentError::Unavailable)
 }
 
-// formal: blocked — MongoDB start_session with snapshot_time and Collection::find_one produce the coordinated tombstone and obligation rows. BSON equality checks their exact frame.
+// formal: blocked — MongoDB start_session with snapshot_time and Collection::find_one produce the coordinated tombstone and obligation rows. tombstone_snapshot requires every decoded field to match before the marker lookup, and confirm_deletion_marker requires exact BSON equality.
 async fn reconcile(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -200,19 +203,30 @@ async fn reconcile(
         .map_err(quota::unavailable)?
         .ok_or(DocumentError::Unavailable)?;
     let marker = obligation(prior, &activation)?;
-    if decode(&current)?.as_ref() != Some(prior)
-        || ledger
-            .find_one(doc! {"_id": &marker["_id"]})
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut snapshot)
-            .await
-            .map_err(quota::unavailable)?
-            .as_ref()
-            != Some(&marker)
-    {
-        return Err(DocumentError::Unavailable);
+    let observed = decode(&current)?;
+    let checked = tombstone_snapshot(
+        snapshot_fields(prior),
+        observed.as_ref().map(snapshot_fields),
+    )?;
+    let observed_marker = ledger
+        .find_one(doc! {"_id": &marker["_id"]})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut snapshot)
+        .await
+        .map_err(quota::unavailable)?;
+    confirm_deletion_marker(checked, observed_marker.as_ref() == Some(&marker))
+}
+
+// formal: no decision — Borrow the six decoded tombstone fields for exact snapshot comparison.
+fn snapshot_fields(tombstone: &DocumentTombstone) -> TombstoneSnapshot<'_> {
+    TombstoneSnapshot {
+        id: &tombstone.receipt.id,
+        owner_hash: &tombstone.owner_hash,
+        request_hash: &tombstone.request_hash,
+        expected_revision: tombstone.expected_revision,
+        deleted_revision: tombstone.receipt.revision,
+        deleted_at: &tombstone.receipt.deleted_at,
     }
-    Ok(true)
 }
 
 // formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. deletion_fence requires one owner match and binds the revision CAS outcome. The order of the BSON writes remains open.

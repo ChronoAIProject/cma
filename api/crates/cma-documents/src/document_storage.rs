@@ -14,7 +14,8 @@ pub struct DocumentStorageConfig {
 use crate::document_artifacts::{
     digest, DocumentBlobStore, DocumentError, DocumentSourceWrite, MAX_DOCUMENT_BYTES,
 };
-use reqwest::{Client, Method, Response, StatusCode};
+use crate::rules::{credential_replay, CredentialReplay};
+use reqwest::{Client, Method, Response};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -131,13 +132,13 @@ impl StorageDocuments {
         }
         Ok(url)
     }
-    // formal: blocked — reqwest::RequestBuilder::send supplies transport and HTTP outcomes. StorageToken::current issues or refreshes the credential. Replay state and request budget sequencing remain open.
+    // formal: blocked — reqwest::RequestBuilder::send supplies transport and HTTP outcomes. StorageToken::current issues or refreshes the credential. credential_replay consumes one retry for the observed 401 across both read attempts. Instant supplies the request deadline comparison.
     async fn send(
         &self,
         method: Method,
         url: url::Url,
         body: Option<Vec<u8>>,
-        replayed: &mut bool,
+        replay: &mut CredentialReplay,
         deadline: Instant,
     ) -> Result<Response, RequestFailure> {
         if !self.config.resilience_enabled {
@@ -159,9 +160,9 @@ impl StorageDocuments {
                     .body(body.clone());
             }
             let response = request.send().await?;
-            if response.status() == StatusCode::UNAUTHORIZED && !*replayed {
+            if let Some(used) = credential_replay(*replay, response.status().as_u16()) {
                 ensure_budget(deadline)?;
-                *replayed = true;
+                *replay = used;
                 (token, generation) = self.token.current(Some(generation)).await?;
                 continue;
             }
@@ -210,13 +211,13 @@ impl StorageDocuments {
             return Err(DocumentError::Invalid);
         }
         let size = bytes.len() as u64;
-        let mut replayed = false;
+        let mut replay = CredentialReplay::Available;
         let response = self
             .send(
                 Method::POST,
                 self.object_url(key, Some((&sha, generation, require_frame)))?,
                 Some(bytes),
-                &mut replayed,
+                &mut replay,
                 deadline,
             )
             .await
@@ -250,11 +251,11 @@ impl StorageDocuments {
     // formal: blocked — reqwest reads and tokio::time::sleep use a live deadline, while Uuid::new_v4 supplies jitter. Selection of the final transport retry remains open.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {
         let url = self.object_url(key, None)?;
-        let mut replayed = false;
+        let mut replay = CredentialReplay::Available;
         for attempt in 0..GET_TRANSPORT_ATTEMPTS {
             let result = async {
                 read_body(
-                    self.send(Method::GET, url.clone(), None, &mut replayed, deadline)
+                    self.send(Method::GET, url.clone(), None, &mut replay, deadline)
                         .await?,
                     MAX_DOCUMENT_BYTES,
                 )

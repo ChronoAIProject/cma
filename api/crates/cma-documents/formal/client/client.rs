@@ -1458,4 +1458,55 @@ pub fn check_document_debit(planned: i64, removed: Option<u64>) {
     assert(missing == Err(Corrupt));
 }
 
+pub fn check_tombstone_snapshot(prior: TombstoneSnapshot, observed: TombstoneSnapshot)
+    requires prior.id@ == observed.id@,
+        prior.owner_hash@ == observed.owner_hash@,
+        prior.expected_revision == observed.expected_revision,
+        prior.deleted_revision == observed.deleted_revision,
+        prior.deleted_at@ == observed.deleted_at@,
+{
+    let same = tombstone_snapshot(prior, Some(prior));
+    assert(same is Ok);
+    let missing = tombstone_snapshot(prior, None);
+    assert(missing == Err(Unavailable));
+    let comparison = tombstone_snapshot(prior, Some(observed));
+    assert((comparison is Ok) == (prior.request_hash@ == observed.request_hash@)); // checks tombstone_snapshot_result with check_tombstone_snapshot in tombstone_snapshot_boundary
+}
+
+pub fn check_confirm_deletion_marker(prior: TombstoneSnapshot) {
+    let checked = tombstone_snapshot(prior, Some(prior)).unwrap();
+    let absent = confirm_deletion_marker(checked, false);
+    assert(absent == Err(Unavailable)); // checks confirm_deletion_marker_result with check_confirm_deletion_marker in confirm_deletion_marker_boundary
+    let checked = tombstone_snapshot(prior, Some(prior)).unwrap();
+    let exists = confirm_deletion_marker(checked, true);
+    assert(exists == Ok(true));
+}
+
+pub fn check_credential_replay(status: u16) {
+    let first = credential_replay(CredentialReplay::Available, status);
+    assert((status == 401 ==> first == Some(CredentialReplay::Used)) && (status != 401 ==> first is None));
+    let replay = credential_replay(CredentialReplay::Used, 401);
+    assert(replay is None); // checks credential_replay_result with check_credential_replay in credential_replay_boundary
+}
+
+pub fn check_native_list_action(status: u16) {
+    let action = native_list_action(status);
+    assert((action is BucketFallback) == (status == 400)); // checks native_list_action_result with check_native_list_action in native_list_action_boundary
+    let native = native_list_action(200);
+    assert(native is Decode);
+    let refused = native_list_action(404);
+    assert(refused is Refuse);
+}
+
+pub fn check_stored_owner_title(owner: &DocumentView, reader: &DocumentView, title: &str, other: &str)
+    requires owner.access is Owner, reader.access is Read, title@ != other@,
+{
+    let valid = stored_owner_title(owner, title, title);
+    assert(valid);
+    let wrong_title = stored_owner_title(owner, title, other);
+    assert(!wrong_title);
+    let wrong_access = stored_owner_title(reader, title, title);
+    assert(!wrong_access); // checks stored_owner_title_result with check_stored_owner_title in stored_owner_title_boundary
+}
+
 }

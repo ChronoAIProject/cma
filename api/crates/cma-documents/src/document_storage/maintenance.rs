@@ -1,12 +1,14 @@
 //! Unverified object-maintenance contract, gated independently from online access.
 use super::{
     bounded, ensure_budget, valid_key, Client, DocumentError, DocumentStorageConfig, Method,
-    Response, StatusCode, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
+    Response, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
 };
 use crate::document_artifacts::{
     valid_document_blob_prefix, BlobDeletion, BlobMaintenanceError, BlobPage,
     DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES, MAX_BLOB_PAGE_KEYS,
 };
+use crate::rules::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use std::{
     sync::Arc,
@@ -63,7 +65,7 @@ impl StorageMaintenance {
         crate::document_artifacts::digest(self.objects.as_str().as_bytes())
     }
 
-    // formal: blocked — reqwest::RequestBuilder::send supplies the first HTTP status, and StorageToken::current obtains a fresh credential after rejection. The replay sequencing remains open.
+    // formal: blocked — reqwest::RequestBuilder::send supplies the first HTTP status, and StorageToken::current obtains a fresh credential after rejection. credential_replay consumes the single retry only on the observed 401. Instant supplies the request deadline comparison.
     async fn send(
         &self,
         method: Method,
@@ -74,7 +76,8 @@ impl StorageMaintenance {
             || ensure_budget(deadline).map_err(|failure| BlobMaintenanceError::from(failure.error));
         budget()?;
         let (mut token, mut generation) = self.token.current(None).await?;
-        for replayed in [false, true] {
+        let mut replay = CredentialReplay::Available;
+        for _ in 0..2 {
             // A token becoming ready at an expired deadline must not start HTTP.
             budget()?;
             let response = self
@@ -84,8 +87,9 @@ impl StorageMaintenance {
                 .send()
                 .await
                 .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?;
-            if response.status() == StatusCode::UNAUTHORIZED && !replayed {
+            if let Some(used) = credential_replay(replay, response.status().as_u16()) {
                 budget()?;
+                replay = used;
                 (token, generation) = self.token.current(Some(generation)).await?;
                 continue;
             }
@@ -156,7 +160,7 @@ impl StorageMaintenance {
         Ok(BlobPage { keys, next })
     }
 
-    // formal: blocked — reqwest::Response::status supplies the legacy fallback signal and serde_json::from_slice decodes the native page. blob_page checks actual native keys and cursor bounds.
+    // formal: blocked — reqwest::Response::status supplies the status code to native_list_action, and serde_json::from_slice decodes the native page. blob_page checks actual native keys and cursor bounds.
     async fn list_objects(
         &self,
         prefix: &str,
@@ -171,13 +175,14 @@ impl StorageMaintenance {
             url.query_pairs_mut().append_pair("cursor", cursor);
         }
         let response = self.send(Method::GET, url, deadline).await?;
-        if response.status() == StatusCode::BAD_REQUEST {
-            return self
-                .list_objects_from_bucket(prefix, cursor, deadline)
-                .await;
-        }
-        if !response.status().is_success() {
-            return Err(unavailable(&response));
+        match native_list_action(response.status().as_u16()) {
+            NativeListAction::BucketFallback => {
+                return self
+                    .list_objects_from_bucket(prefix, cursor, deadline)
+                    .await;
+            }
+            NativeListAction::Refuse => return Err(unavailable(&response)),
+            NativeListAction::Decode => {}
         }
         let reply: ListReply = serde_json::from_slice(&bounded(response, MAX_LIST_BYTES).await?)
             .map_err(|_| DocumentError::Corrupt)?;

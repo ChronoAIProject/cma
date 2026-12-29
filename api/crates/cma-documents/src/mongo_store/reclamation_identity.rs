@@ -49,7 +49,7 @@ impl ReclamationStore {
         }
         Ok(Some(record))
     }
-    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. source_identity requires the original source. settlement_debit validates the exact object deletion count, document refund eligibility and counter deltas. owner_fenced checks the final owner match.
+    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. settlement_binding, source_identity and owner_fenced check the installed binding, original source and owner fence. settlement_debit supplies the counter deltas, and document_debit checks the optional document-row deletion count.
     pub(super) async fn settle_transaction(
         &self,
         claim: &DeleteClaim,

@@ -1,7 +1,6 @@
 //! Preserve the deployed online policy until resilience is explicitly enabled.
-use super::{
-    bounded, DocumentError, Method, RequestFailure, Response, StatusCode, StorageDocuments,
-};
+use super::{bounded, DocumentError, Method, RequestFailure, Response, StorageDocuments};
+use crate::rules::{credential_replay, CredentialReplay};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -55,7 +54,7 @@ impl StorageDocuments {
         ));
         Ok(token)
     }
-    // formal: blocked — reqwest::RequestBuilder::send returns the first HTTP status and the optional replay response. The legacy retry decision on 401 and status interpretation remain open.
+    // formal: blocked — reqwest::RequestBuilder::send returns the first HTTP status and the optional replay response. credential_replay permits at most one retry on the observed 401.
     pub(super) async fn legacy_send(
         &self,
         method: Method,
@@ -63,7 +62,8 @@ impl StorageDocuments {
         body: Option<Vec<u8>>,
     ) -> Result<Response, RequestFailure> {
         let mut token = self.serialized_token(None).await?;
-        for attempt in 0..2 {
+        let mut replay = CredentialReplay::Available;
+        for _ in 0..2 {
             let mut request = self
                 .http
                 .request(method.clone(), url.clone())
@@ -77,7 +77,8 @@ impl StorageDocuments {
                 .send()
                 .await
                 .map_err(|_| DocumentError::Unavailable)?;
-            if response.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+            if let Some(used) = credential_replay(replay, response.status().as_u16()) {
+                replay = used;
                 token = self.serialized_token(Some(&token)).await?;
                 continue;
             }

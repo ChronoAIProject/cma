@@ -3286,3 +3286,107 @@ fn document_debit_boundary() {
     assert_eq!(document_debit(0, Some(1)), Err(Corrupt));
     assert_eq!(document_debit(1, None), Err(Corrupt));
 }
+#[test]
+fn tombstone_snapshot_boundary() {
+    let original = TombstoneSnapshot {
+        id: "doc_example",
+        owner_hash: "owner",
+        request_hash: "request",
+        expected_revision: 3,
+        deleted_revision: 4,
+        deleted_at: "2026-01-01T00:00:00Z",
+    };
+    assert!(tombstone_snapshot(original, Some(original)).is_ok());
+    assert_eq!(tombstone_snapshot(original, None), Err(Unavailable));
+    for altered in [
+        TombstoneSnapshot {
+            id: "doc_other",
+            ..original
+        },
+        TombstoneSnapshot {
+            owner_hash: "other owner",
+            ..original
+        },
+        TombstoneSnapshot {
+            request_hash: "other request",
+            ..original
+        },
+        TombstoneSnapshot {
+            expected_revision: 2,
+            ..original
+        },
+        TombstoneSnapshot {
+            deleted_revision: 5,
+            ..original
+        },
+        TombstoneSnapshot {
+            deleted_at: "2026-01-02T00:00:00Z",
+            ..original
+        },
+    ] {
+        assert_eq!(
+            tombstone_snapshot(original, Some(altered)),
+            Err(Unavailable)
+        );
+    }
+}
+
+#[test]
+fn confirm_deletion_marker_boundary() {
+    let prior = TombstoneSnapshot {
+        id: "doc_example",
+        owner_hash: "owner",
+        request_hash: "request",
+        expected_revision: 3,
+        deleted_revision: 4,
+        deleted_at: "2026-01-01T00:00:00Z",
+    };
+    let check = tombstone_snapshot(prior, Some(prior)).unwrap();
+    assert_eq!(confirm_deletion_marker(check, true), Ok(true));
+    let check = tombstone_snapshot(prior, Some(prior)).unwrap();
+    assert_eq!(confirm_deletion_marker(check, false), Err(Unavailable));
+}
+
+#[test]
+fn credential_replay_boundary() {
+    use CredentialReplay::{Available, Used};
+    let next = credential_replay(Available, 401);
+    assert_eq!(next, Some(Used));
+    assert_eq!(credential_replay(next.unwrap(), 401), None);
+    assert_eq!(credential_replay(Available, 403), None);
+    assert_eq!(credential_replay(Available, 200), None);
+    assert_eq!(credential_replay(Used, 503), None);
+}
+
+#[test]
+fn native_list_action_boundary() {
+    use NativeListAction::{BucketFallback, Decode, Refuse};
+    for status in [200, 204, 299] {
+        assert_eq!(native_list_action(status), Decode);
+    }
+    assert_eq!(native_list_action(400), BucketFallback);
+    for status in [199, 300, 401, 404, 503] {
+        assert_eq!(native_list_action(status), Refuse);
+    }
+}
+
+#[test]
+fn stored_owner_title_boundary() {
+    let mut stored = DocumentView {
+        id: "doc_example".into(),
+        owner_subject: "owner".into(),
+        title: "Ärende".into(),
+        revision: 1,
+        source_revision: 1,
+        sha256: "b".repeat(64),
+        size_bytes: 5,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    assert!(stored_owner_title(&stored, "ärende", "ärende"));
+    assert!(!stored_owner_title(&stored, "Ärende", "ärende"));
+    stored.access = DocumentAccess::Read;
+    assert!(!stored_owner_title(&stored, "ärende", "ärende"));
+}

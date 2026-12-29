@@ -173,6 +173,93 @@ async fn sharing_and_comments_use_the_current_grant_and_source_revision() {
 }
 
 #[tokio::test]
+async fn revision_and_comment_pages_resume_strictly_after_the_returned_cursor() {
+    let (service, _) = service();
+    let owner = caller("owner");
+    let id = service.create(&owner, "create", create()).await.unwrap().id;
+    for (expected_revision, title) in [(1, "Second"), (2, "Third")] {
+        service
+            .update(
+                &owner,
+                &id,
+                title,
+                UpdateDocument {
+                    expected_revision,
+                    title: Some(title.into()),
+                    markdown: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let first = service.revisions(&owner, &id, None, 1, 1).await.unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(
+        (first.items[0].revision, first.items[0].title.as_str()),
+        (2, "Second")
+    );
+    assert_eq!(first.next.as_deref(), Some("2"));
+    let next = service.revisions(&owner, &id, None, 2, 1).await.unwrap();
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(
+        (next.items[0].revision, next.items[0].title.as_str()),
+        (3, "Third")
+    );
+    assert_eq!(next.next, None);
+
+    for key in ["comment-a", "comment-b", "comment-c"] {
+        service
+            .comment(
+                &owner,
+                &id,
+                None,
+                key,
+                CreateDocumentComment {
+                    body: key.into(),
+                    document_revision: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let first = service.comments(&owner, &id, None, None, 1).await.unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].id, "dcm_1d95e1e61fda567b8bc989804b63b348");
+    assert_eq!(first.items[0].body, "comment-b");
+    assert_eq!(
+        first.next.as_deref(),
+        Some("dcm_1d95e1e61fda567b8bc989804b63b348")
+    );
+    let page = service
+        .comments(&owner, &id, None, first.next.as_deref(), 2)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].id, "dcm_a134cb1ae1265b6a88413db55d141c5f");
+    assert_eq!(page.items[1].id, "dcm_b79e76e27dd552ffb2007c641a7ba52c");
+    assert_eq!(page.next, None);
+}
+
+#[tokio::test]
+async fn stored_document_requires_owner_access_and_the_exact_normalized_title() {
+    let (service, store) = service();
+    let owner = caller("owner");
+    let mut body = create();
+    body.title = "Ärende".into();
+    let document = service.create(&owner, "create", body).await.unwrap();
+    let mut stored = store.get(&document.id).await.unwrap().unwrap();
+    assert_eq!(stored.title_search, "ärende");
+    assert_eq!(stored.validate(), Ok(()));
+
+    stored.title_search = "Ärende".into();
+    assert_eq!(stored.validate(), Err(DocumentError::Corrupt));
+
+    stored.title_search = "ärende".into();
+    stored.metadata.access = DocumentAccess::Read;
+    assert_eq!(stored.validate(), Err(DocumentError::Corrupt));
+}
+
+#[tokio::test]
 async fn byte_limits_and_invalid_inputs_precede_publication() {
     let (service, _) = service();
     let owner = caller("owner");

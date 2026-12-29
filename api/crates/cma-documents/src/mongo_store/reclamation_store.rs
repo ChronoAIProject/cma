@@ -245,7 +245,7 @@ impl ReclamationStore {
             .map_err(|_| DocumentError::Unavailable)?
     }
 
-    // formal: blocked — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. The transactional claim and settlement dispatch and retry sequence remain open.
+    // formal: blocked — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome.
     async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
         for _ in 0..5 {
             let mut session = self

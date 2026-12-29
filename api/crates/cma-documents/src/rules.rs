@@ -303,6 +303,12 @@ pub fn replay(owner: bool, same: bool) -> Result<(), DocumentError> {
     }
 }
 
+/// Rule — A stored record must have owner access and its canonical lowercase title.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_owner_title_result(record, stored, lowercase, result)))]
+pub fn stored_owner_title(record: &DocumentView, stored: &str, lowercase: &str) -> bool {
+    stored == lowercase && matches!(record.access, DocumentAccess::Owner)
+}
+
 /// Rule — A deletion receipt advances the exact owner revision once.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_result(current, expected, result)))]
 pub fn deletion_revision(current: u64, expected: u64) -> Result<u64, DocumentError> {
@@ -2864,6 +2870,13 @@ pub use transactions::{
     publication_cas, settlement_binding, CommitAction, CommitState, SettlementBinding,
     UncertainCommit,
 };
+
+mod reconciliation;
+pub use reconciliation::{
+    confirm_deletion_marker, tombstone_snapshot, DeletionMarkerCheck, TombstoneSnapshot,
+};
+mod http;
+pub use http::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
 
 mod bucket;
 pub use bucket::bucket_retention;

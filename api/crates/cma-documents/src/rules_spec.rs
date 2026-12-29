@@ -1082,6 +1082,10 @@ pub open spec fn latest_source_result(live: &DocumentView, last: &DocumentRevisi
     result == (live.source_revision == last.revision && live.title@ == last.title@ && live.sha256@ == last.sha256@ && live.size_bytes == last.size_bytes)
 }
 
+pub open spec fn stored_owner_title_result(record: &DocumentView, stored: &str, lowercase: &str, result: bool) -> bool {
+    result == (record.access is Owner && stored@ == lowercase@)
+}
+
 pub open spec fn stored_origin_result(runtime: Option<&str>, origin: Option<&str>, result: bool) -> bool {
     result == (runtime is None || (origin is Some && runtime->Some_0@ == origin->Some_0@ && id_bytes_result(vstd::utf8::encode_utf8(runtime->Some_0@), b"agt_"@, true)))
 }
