@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2208,3 +2208,3 @@
+ pub fn bucket_cursor(keys: &[String]) -> Option<&str> {
+-    if keys.len() > 256 {
++    if keys.len() >= 256 {
+         Some(keys[255].as_str())

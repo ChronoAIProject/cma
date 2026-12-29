@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 pub(super) use crate::rules::MAX_METADATA_BYTES;
 pub use crate::rules::{
-    CreateDocumentComment, CreateDocumentLink, DocumentAccess, DocumentError, DocumentLink,
-    DocumentPermission, DocumentRevision, DocumentShare, DocumentView, GrantDocument, StoredLink,
-    StoredRevision, UpdateDocument, MAX_COMMENTS, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGE,
-    MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS, MAX_REVISIONS,
+    CreateDocumentComment, CreateDocumentLink, DocumentAccess, DocumentComment, DocumentError,
+    DocumentLink, DocumentMutation, DocumentPermission, DocumentRevision, DocumentShare,
+    DocumentShareView, DocumentView, GrantDocument, StoredLink, StoredRevision, UpdateDocument,
+    MAX_COMMENTS, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGE, MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS,
+    MAX_REVISIONS,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -22,21 +23,6 @@ pub struct DocumentSource {
     pub id: String,
     pub revision: u64,
     pub markdown: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentComment {
-    pub id: String,
-    pub author_subject: String,
-    pub body: String,
-    pub document_revision: u64,
-    pub created_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DocumentShareView {
-    pub subject: String,
-    pub permission: DocumentPermission,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentPage<T> {
@@ -64,14 +50,12 @@ impl DocumentQuery {
     pub fn limit(&self) -> usize {
         crate::rules::page_size(self.limit)
     }
-    // formal: blocked — Check query limit, cursor, text and scope.
+    // formal: core — Pass the original page limit, cursor, query and scope to checked_query. | rules::checked_query
     pub fn validate(&self) -> Result<(), DocumentError> {
-        crate::rules::validate_query(
-            self.limit() as u16,
-            self.cursor.as_deref().map(str::as_bytes),
-            self.q
-                .as_ref()
-                .map(|v| (v.len(), v.chars().any(char::is_control))),
+        crate::rules::checked_query(
+            self.limit,
+            self.cursor.as_deref(),
+            self.q.as_deref(),
             self.scope.as_deref(),
         )
     }
@@ -81,14 +65,6 @@ impl DocumentQuery {
 pub struct DocumentReceipt {
     pub fingerprint: String,
     pub outcome: DocumentMutation,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DocumentMutation {
-    pub document: DocumentView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub comment: Option<DocumentComment>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link: Option<DocumentLink>,
 }
 /// Bounded aggregate; all policy edits and comments conflict on the same revision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,12 +89,9 @@ pub struct DocumentListing {
     pub shares: Vec<DocumentShare>,
 }
 impl DocumentListing {
-    // formal: blocked — Validate listing metadata and select owner or direct access.
+    // formal: core — Pass the actual metadata and shares to listing_view. | rules::listing_view
     pub fn view(self, subject: &str) -> Result<DocumentView, DocumentError> {
-        let valid = valid_id(&self.metadata.id, "doc_")
-            && valid_subject(&self.metadata.owner_subject)
-            && valid_title(&self.metadata.title);
-        crate::rules::listing(self.metadata, &self.shares, subject, valid)
+        crate::rules::listing_view(self.metadata, &self.shares, subject)
     }
 }
 
@@ -126,7 +99,7 @@ impl DocumentListing {
 pub trait DocumentStore: Send + Sync {
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError>;
     /// Read the immutable owner-deletion receipt for this identity.
-    // formal: blocked — Read and decode the current deletion receipt.
+    // formal: no decision — Return no receipt for the default document port.
     async fn tombstone(
         &self,
         _id: &str,
@@ -134,7 +107,7 @@ pub trait DocumentStore: Send + Sync {
         Ok(None)
     }
     /// Atomically fence the live owner/revision and retain the deletion receipt.
-    // formal: blocked — Apply the owner and revision fence before deletion.
+    // formal: no decision — Return the fixed unavailable error for the default deletion port.
     async fn delete(
         &self,
         _owner: &str,
@@ -194,7 +167,7 @@ pub trait DocumentStore: Send + Sync {
 pub trait DocumentBlobStore: Send + Sync {
     /// Write immutable content at the server-generated content-addressed key.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError>;
-    // formal: blocked — Require first-generation authority before using the default blob port.
+    // formal: blocked — DocumentBlobStore::put is a dynamically dispatched future. Its legacy generation-one gate remains open.
     async fn put_source(
         &self,
         write: &super::DocumentSourceWrite,
@@ -216,7 +189,7 @@ pub fn valid_id(value: &str, prefix: &str) -> bool {
 pub fn digest(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
-// formal: blocked — Reject failed serialization before hashing the request.
+// formal: blocked — serde_json::to_vec executes the caller-supplied Serialize implementation. Encode failure becomes Invalid before SHA-256 receives any bytes.
 pub(crate) fn fingerprint(value: &impl Serialize) -> Result<String, DocumentError> {
     Ok(digest(
         &serde_json::to_vec(value).map_err(|_| DocumentError::Invalid)?,

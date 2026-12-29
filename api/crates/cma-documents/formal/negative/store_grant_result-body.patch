@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2284,3 +2284,3 @@
+         subject,
+-        permission,
++        permission: DocumentPermission::Read,
+     });

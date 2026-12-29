@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2499,4 +2499,4 @@
+         Some(value) => Ok(value),
+-        None => Err(DocumentError::RecipientDirectoryUnavailable),
+-    }
+-}
++        None => Err(DocumentError::Unavailable),
++    }
++}

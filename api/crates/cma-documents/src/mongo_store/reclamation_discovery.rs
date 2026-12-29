@@ -1,42 +1,14 @@
 //! Durable bounded inventory traversal. Storage effects run on a separate lane.
 use super::*;
-use futures_util::{stream, StreamExt};
 use crate::document_artifacts::digest;
+use futures_util::{stream, StreamExt};
 use std::time::Duration;
 
 pub(in crate::mongo_store) const DISCOVERY_INTERVAL: Duration = Duration::from_secs(5);
 pub(in crate::mongo_store) const DISCOVERY_SLICE: Duration = Duration::from_secs(55);
 const CLAIM_CONCURRENCY: usize = 8;
 
-#[derive(Clone, Copy)]
-pub(in crate::mongo_store) enum ScanLane {
-    Discovery,
-    Effect,
-}
-impl ScanLane {
-    // formal: blocked — Select the stored cursor fields for the scan lane.
-    fn fields(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Discovery => (
-                "reclamation_scan_after",
-                "reclamation_scan_serial",
-                "object:",
-            ),
-            Self::Effect => (
-                "reclamation_effect_after",
-                "reclamation_effect_serial",
-                "source_commit:",
-            ),
-        }
-    }
-    // formal: blocked — Select the stored scan lane label.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Discovery => "discovery",
-            Self::Effect => "effect",
-        }
-    }
-}
+pub(in crate::mongo_store) use crate::rules::ScanLane;
 
 pub(in crate::mongo_store) struct Cursor {
     pub after: Option<String>,
@@ -45,7 +17,7 @@ pub(in crate::mongo_store) struct Cursor {
 }
 
 impl ReclamationStore {
-    // formal: blocked — Read the exact persisted cursor for the requested lane.
+    // formal: blocked — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. ScanLane::fields fixes the selected BSON names.
     pub(in crate::mongo_store) async fn cursor(
         &self,
         lane: ScanLane,
@@ -79,7 +51,7 @@ impl ReclamationStore {
         })
     }
 
-    // formal: blocked — Advance the scan cursor using its current fence.
+    // formal: blocked — MongoDB Collection::update_one and matched_count implement the cursor CAS. ScanLane::fields selects the durable fields and checked_add guards the next serial.
     pub(in crate::mongo_store) async fn advance_cursor(
         &self,
         lane: ScanLane,
@@ -123,7 +95,7 @@ impl ReclamationStore {
 
     /// Keep corrupt or ambiguous charges and provide durable repair evidence.
     /// The ordinary cursor wraps and reconsiders them during the next sweep.
-    // formal: blocked — Record an unresolved source for later repair.
+    // formal: blocked — MongoDB Collection::update_one upserts the repair entry. ScanLane::label selects the exact persisted lane.
     pub(in crate::mongo_store) async fn repair(
         &self,
         lane: ScanLane,
@@ -140,7 +112,7 @@ impl ReclamationStore {
         Ok(())
     }
 
-    // formal: blocked — Clear the resolved source entries.
+    // formal: blocked — MongoDB Collection::delete_many removes the supplied resolved repair IDs. An empty input skips the driver call.
     pub(in crate::mongo_store) async fn resolved(
         &self,
         lane: ScanLane,
@@ -158,7 +130,7 @@ impl ReclamationStore {
         Ok(())
     }
 
-    // formal: blocked — Discover bounded candidates and advance the corresponding cursor.
+    // formal: blocked — futures_util::StreamExt::buffer_unordered schedules bounded claims. MongoDB cursor, repair and resolved operations determine how the pass advances.
     pub(in crate::mongo_store) async fn discover_page(
         &self,
         now: DateTime,

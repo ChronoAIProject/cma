@@ -5,25 +5,9 @@ use serde::{de::Deserializer, ser::Serializer, Deserialize, Serialize};
 use std::fmt;
 
 impl fmt::Display for DocumentError {
-    // formal: blocked — Rust fmt::Formatter renders the selected stable error text. The mapping remains open.
+    // formal: core — Render the selected message with fmt::Formatter. | rules::error_text
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::AccountDeletionInProgress => "account deletion is in progress",
-            Self::ShareRecipientUnavailable => "share recipient is unavailable",
-            Self::InvalidShareRecipient => "Choose a CMA user with a valid recipient identifier",
-            Self::RecipientDirectoryUnavailable => {
-                "Recipient lookup is temporarily unavailable. Try again."
-            }
-            Self::Invalid => "Document request is invalid",
-            Self::SourceTooLarge => "Document request is invalid",
-            Self::NotFound => "Document is unavailable to this caller",
-            Self::Conflict => "Document revision changed",
-            Self::IdempotencyConflict => "Idempotency key identifies another request",
-            Self::Capacity => "Document capacity reached",
-            Self::QuotaExceeded(_) => "Document capacity reached",
-            Self::Unavailable => "Document storage is unavailable",
-            Self::Corrupt => "Document integrity verification failed",
-        })
+        f.write_str(error_text(*self))
     }
 }
 
@@ -345,5 +329,69 @@ impl<'de> Deserialize<'de> for DocumentSourceReservation {
     // formal: no decision — Delegate to the matching wire deserialization.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         DocumentSourceReservationWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DocumentComment")]
+struct DocumentCommentWire {
+    id: String,
+    author_subject: String,
+    body: String,
+    document_revision: u64,
+    created_at: String,
+}
+
+impl Serialize for DocumentComment {
+    // formal: no decision — Delegate to the matching wire serialization.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DocumentCommentWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentComment {
+    // formal: no decision — Delegate to the matching wire deserialization.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DocumentCommentWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DocumentMutation")]
+struct DocumentMutationWire {
+    document: DocumentView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment: Option<DocumentComment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<DocumentLink>,
+}
+
+impl Serialize for DocumentMutation {
+    // formal: no decision — Delegate to the matching wire serialization.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DocumentMutationWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentMutation {
+    // formal: no decision — Delegate to the matching wire deserialization.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DocumentMutationWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(remote = "DocumentShareView")]
+struct DocumentShareViewWire {
+    subject: String,
+    permission: DocumentPermission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
+}
+
+impl Serialize for DocumentShareView {
+    // formal: no decision — Delegate to the matching wire serialization.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DocumentShareViewWire::serialize(self, serializer)
     }
 }
