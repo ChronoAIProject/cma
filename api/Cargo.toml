@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/layer1-public",
+    "crates/cma-api-tools",
     "crates/layer2-core",
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
@@ -49,7 +50,7 @@ services = ["agent-manager", "event-gateway"]
 layers = [
     "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
     "conversation-types", "conversation-domain", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
-    "core", "engine", "execution", "http", "integration",
+    "core", "engine", "execution", "http", "integration", "api-protocol",
 ]
 forbidden = [
     "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",

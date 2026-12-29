@@ -1,52 +1,89 @@
-//! Documented MCP endpoint, explicitly unavailable until its protocol is implemented.
+//! Agent Manager MCP composition.
 
-mod agent_access;
-pub use agent_access::agent_access_router;
-pub use agent_access::agent_delivery_tools_router;
-pub use agent_access::agent_tools_router;
-pub use agent_access::{agent_platform_tools_router, ComputerRecoveryTools};
+use std::sync::Arc;
 
-use axum::{
-    http::{header, HeaderValue, StatusCode},
-    response::Response,
-    routing::post,
-    Router,
+use axum::Router;
+use layer2_core::{
+    document_artifacts::DocumentService,
+    guild_shares::work::GuildQuestionTool,
+    sandbox::{
+        agent_access_tool::{AgentAccessToolAdmission, AgentAccessToolAuthenticator},
+        answer_deliverables::AnswerDeliverableService,
+    },
 };
 
-use crate::rest::{problem_document, problem_response};
-use crate::{InterfaceProfile, Operation};
+pub use cma_api_tools::mcp::{ComputerRecoveryTools, McpInterface};
 
-#[derive(Debug, Default)]
-pub struct McpInterface;
+use crate::{InterfaceProfile, Operation, TOOL_PROBLEMS};
 
 impl InterfaceProfile for McpInterface {
+    // formal: no decision — Return the fixed mcp profile identifier.
     fn interface_id(&self) -> &'static str {
         "mcp"
     }
 
+    // formal: no decision — Return the profile's static operation list.
     fn operations(&self) -> &'static [Operation] {
         &[]
     }
 }
 
 pub fn router() -> Router {
-    Router::new().route("/api/v1/mcp", post(not_available))
+    cma_api_tools::mcp::router(TOOL_PROBLEMS)
 }
 
-async fn not_available() -> Response {
-    let status = StatusCode::NOT_IMPLEMENTED;
-    let mut body = problem_document(
-        status,
-        "interface-not-available",
-        "The mcp interface is not yet available.",
-        "interface_not_available",
-    );
-    body["interface"] = "mcp".into();
-    let mut response = problem_response(status, body);
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+pub fn agent_access_router(
+    auth: Arc<dyn AgentAccessToolAuthenticator>,
+    admission: Arc<dyn AgentAccessToolAdmission>,
+) -> Router {
+    cma_api_tools::mcp::agent_access_router(TOOL_PROBLEMS, auth, admission)
+}
+
+pub fn agent_tools_router(
+    auth: Arc<dyn AgentAccessToolAuthenticator>,
+    admission: Arc<dyn AgentAccessToolAdmission>,
+    documents: Option<Arc<DocumentService>>,
+    public_origin: &str,
+) -> Router {
+    cma_api_tools::mcp::agent_tools_router(TOOL_PROBLEMS, auth, admission, documents, public_origin)
+}
+
+pub fn agent_delivery_tools_router(
+    auth: Arc<dyn AgentAccessToolAuthenticator>,
+    admission: Arc<dyn AgentAccessToolAdmission>,
+    documents: Option<Arc<DocumentService>>,
+    deliverables: Option<Arc<AnswerDeliverableService>>,
+    public_origin: &str,
+) -> Router {
+    cma_api_tools::mcp::agent_delivery_tools_router(
+        TOOL_PROBLEMS,
+        auth,
+        admission,
+        documents,
+        deliverables,
+        public_origin,
+    )
+}
+
+pub fn agent_platform_tools_router(
+    auth: Arc<dyn AgentAccessToolAuthenticator>,
+    admission: Arc<dyn AgentAccessToolAdmission>,
+    documents: Option<Arc<DocumentService>>,
+    deliverables: Option<Arc<AnswerDeliverableService>>,
+    public_origin: &str,
+    computer_recovery: Option<ComputerRecoveryTools>,
+    questions: Option<Arc<dyn GuildQuestionTool>>,
+) -> Router {
+    cma_api_tools::mcp::agent_platform_tools_router(
+        TOOL_PROBLEMS,
+        auth,
+        admission,
+        documents,
+        deliverables,
+        public_origin,
+        computer_recovery,
+        questions,
+    )
 }
 
 #[cfg(test)]

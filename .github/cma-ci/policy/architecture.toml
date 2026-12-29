@@ -23,7 +23,8 @@ event-gateway = { direct_edge_rule = "gateway-tier" }
 # Directions also apply through helpers. All other direct edges require an
 # explicit destination ID in allow. The runtime boundary takes precedence.
 [directions]
-layer1 = ["layer2"]
+layer1 = ["api-protocol", "layer2"]
+api-protocol = ["layer2"]
 layer2 = ["layer3"]
 layer3 = []
 layer4 = []
@@ -494,6 +495,13 @@ deny = [
     "tower-http",
 ]
 leaf = true
+
+[[packages]]
+id = "cma-api-tools"
+name = "cma-api-tools"
+manifest = "api/crates/cma-api-tools/Cargo.toml"
+service = "agent-manager"
+layer = "api-protocol"
 
 [[packages]]
 id = "layer1-public"

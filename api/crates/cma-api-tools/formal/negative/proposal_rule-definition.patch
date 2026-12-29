@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -122,2 +122,3 @@
+             (Ok(proposal), true) => Some(proposal),
++            (Ok(proposal), false) => Some(proposal),
+             _ => None,

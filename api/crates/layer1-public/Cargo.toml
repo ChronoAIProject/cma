@@ -12,6 +12,7 @@ qualification-hooks = ["layer2-core/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-api-tools = { path = "../cma-api-tools" }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 metrics = { workspace = true }
