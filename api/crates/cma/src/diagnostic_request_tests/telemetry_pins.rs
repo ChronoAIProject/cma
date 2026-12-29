@@ -2,6 +2,7 @@ use std::{
     cell::RefCell,
     future::{pending, Future},
     panic::{catch_unwind, AssertUnwindSafe},
+    sync::Arc,
     task::{Context, Waker},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -27,6 +28,38 @@ fn gauge_value(rendered: &str, key: &str) -> Option<f64> {
 
 fn unix_seconds(time: SystemTime) -> f64 {
     time.duration_since(UNIX_EPOCH).unwrap().as_secs_f64()
+}
+
+#[test]
+fn historical_telemetry_paths_share_the_kit_items() {
+    use cma_kit_telemetry::worker;
+
+    fn same<T>(_: T, _: T) {}
+
+    same(sample, cma_kit_telemetry::sample);
+    same(timestamp, cma_kit_telemetry::timestamp);
+    same(completed, worker::completed);
+    same(Worker::start, worker::Worker::start);
+    same(Worker::heartbeat, worker::Worker::heartbeat);
+    same(Worker::queue, worker::Worker::queue);
+
+    let context = DiagnosticContext {
+        route: "GET /records/{record}".into(),
+        request_hash: "synthetic-request".into(),
+        worker: "request",
+        phase: "read",
+    };
+    let seen = context.sync_scope(DiagnosticContext::current);
+    assert_same_context(&seen, &context);
+}
+
+fn assert_same_context(seen: &DiagnosticContext, expected: &DiagnosticContext) {
+    assert!(Arc::ptr_eq(&seen.route, &expected.route));
+    assert!(Arc::ptr_eq(&seen.request_hash, &expected.request_hash));
+    assert_eq!(
+        (seen.worker, seen.phase),
+        (expected.worker, expected.phase)
+    );
 }
 
 #[test]
@@ -155,29 +188,44 @@ fn assert_cancelled(snapshot: &str, last_heartbeat: f64) {
 
 #[test]
 fn worker_future_cancellation_clears_only_its_observations() {
+    struct ObserveDrop<'a>(&'a RefCell<Option<DiagnosticContext>>);
+
+    impl Drop for ObserveDrop<'_> {
+        fn drop(&mut self) {
+            self.0.replace(Some(DiagnosticContext::current()));
+        }
+    }
+
     let recorder = PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
     metrics::with_local_recorder(&recorder, || {
         let other = Worker::start("other");
         other.queue(5, 2);
+        let poller = DiagnosticContext::background("poller");
+        let canceller = DiagnosticContext::background("canceller");
+        let dropped_in = RefCell::new(None);
         let mut future = Box::pin(async {
+            assert_same_context(&DiagnosticContext::current(), &poller);
+            let _observe_drop = ObserveDrop(&dropped_in);
             let worker = Worker::start(" actor ");
             worker.queue(7, 3);
             worker.heartbeat();
             pending::<()>().await;
             drop(worker);
         });
-        DiagnosticContext::background("poller").sync_scope(|| {
+        poller.sync_scope(|| {
             let mut cx = Context::from_waker(Waker::noop());
             assert!(future.as_mut().poll(&mut cx).is_pending());
         });
+        assert!(dropped_in.borrow().is_none());
         let before = handle.render();
         assert_eq!(gauge_value(&before, ALIVE), Some(1.));
         assert_eq!(gauge_value(&before, QUEUED), Some(7.));
         assert_eq!(gauge_value(&before, ACTIVE), Some(3.));
         let heartbeat = gauge_value(&before, HEARTBEAT).unwrap();
 
-        DiagnosticContext::background("canceller").sync_scope(|| drop(future));
+        canceller.sync_scope(|| drop(future));
+        assert_same_context(&dropped_in.into_inner().unwrap(), &canceller);
         let after = handle.render();
         assert_cancelled(&after, heartbeat);
         for (key, value) in [

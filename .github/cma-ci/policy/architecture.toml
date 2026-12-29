@@ -40,6 +40,7 @@ allow = [
     "cma-am-mongo-primitives",
     "cma-am-reporting",
     "cma-effective-config",
+    "cma-kit-telemetry",
     "cma-qualification",
     "cma-runtime-policy",
     "cma-service-auth",
@@ -104,6 +105,15 @@ manifest = "api/crates/cma-journey-probe/Cargo.toml"
 service = "tool"
 layer = "probe"
 allow = ["cma-qualification"]
+
+[[packages]]
+id = "cma-kit-telemetry"
+name = "cma-kit-telemetry"
+manifest = "api/crates/cma-kit-telemetry/Cargo.toml"
+service = "agent-manager"
+layer = "leaf"
+allow = []
+leaf = true
 
 [[packages]]
 id = "cma-qualification"

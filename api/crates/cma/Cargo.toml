@@ -80,6 +80,9 @@ layer1-public = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
 
+[dependencies.cma-kit-telemetry]
+workspace = true
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "binary"

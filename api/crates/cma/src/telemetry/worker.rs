@@ -1,4 +1,6 @@
 //! Local scheduler liveness and phase health. Success can include an idle scan.
+pub(crate) use cma_kit_telemetry::worker::{completed, Worker};
+
 const WORKERS: [&str; 8] = [
     "launches",
     "agent_commands",
@@ -19,37 +21,6 @@ pub(super) fn initialize() {
         for phase in ["discovery", "execution", "reconciliation"] {
             metrics::gauge!("cma_worker_phase_success_timestamp_seconds", "worker" => worker, "phase" => phase).set(0);
         }
-    }
-}
-
-pub(crate) struct Worker(&'static str);
-impl Worker {
-    pub(crate) fn start(name: &'static str) -> Self {
-        metrics::gauge!("cma_worker_alive", "worker" => name).increment(1.);
-        let worker = Self(name);
-        worker.heartbeat();
-        worker
-    }
-    pub(crate) fn heartbeat(&self) {
-        metrics::gauge!("cma_worker_heartbeat_timestamp_seconds", "worker" => self.0)
-            .set(super::timestamp());
-    }
-    pub(crate) fn queue(&self, queued: usize, active: usize) {
-        metrics::gauge!("cma_worker_local_queued", "worker" => self.0).set(queued as f64);
-        metrics::gauge!("cma_worker_local_active", "worker" => self.0).set(active as f64);
-    }
-}
-impl Drop for Worker {
-    fn drop(&mut self) {
-        metrics::gauge!("cma_worker_alive", "worker" => self.0).decrement(1.);
-        self.queue(0, 0);
-    }
-}
-
-pub(crate) fn completed(worker: &'static str, phase: &'static str, outcome: &'static str) {
-    metrics::counter!("cma_worker_operations_total", "worker" => worker, "phase" => phase, "outcome" => outcome).increment(1);
-    if matches!(outcome, "ok" | "idle" | "attempted") {
-        metrics::gauge!("cma_worker_phase_success_timestamp_seconds", "worker" => worker, "phase" => phase).set(super::timestamp());
     }
 }
 

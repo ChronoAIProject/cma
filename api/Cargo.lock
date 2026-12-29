@@ -430,6 +430,7 @@ dependencies = [
  "cma-am-mongo-primitives",
  "cma-am-reporting",
  "cma-effective-config",
+ "cma-kit-telemetry",
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
@@ -608,6 +609,14 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cma-kit-telemetry"
+version = "0.1.0"
+dependencies = [
+ "metrics",
+ "metrics-exporter-prometheus",
 ]
 
 [[package]]

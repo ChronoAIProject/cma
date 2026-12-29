@@ -1,0 +1,7 @@
+--- a/src/sampling.rs
++++ b/src/sampling.rs
+@@ -15,3 +15,3 @@
+     (
+-        "cma_telemetry_sample_timestamp_seconds",
++        "cma_telemetry_sample_timestamp_millis",
+         "cma::telemetry",

@@ -13,6 +13,8 @@ pub(crate) mod task_cohort;
 pub(crate) mod work;
 pub(crate) mod worker;
 
+pub(crate) use cma_kit_telemetry::{sample, timestamp};
+
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 
 pub(crate) fn install() -> Result<PrometheusHandle, String> {
@@ -136,15 +138,4 @@ fn configure_histograms(builder: PrometheusBuilder) -> Result<PrometheusBuilder,
             .map_err(|error| error.to_string())?;
     }
     crate::warm_pools_v2::metrics::configure_txn_buckets(builder)
-}
-
-pub(crate) fn timestamp() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
-}
-
-pub(crate) fn sample() {
-    metrics::gauge!("cma_telemetry_sample_timestamp_seconds").set(timestamp());
 }

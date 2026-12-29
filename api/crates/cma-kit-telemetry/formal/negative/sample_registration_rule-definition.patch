@@ -1,0 +1,7 @@
+--- a/src/sampling_spec.rs
++++ b/src/sampling_spec.rs
+@@ -13,3 +13,3 @@
+         Some(module) => module@ == "cma::telemetry"@,
+-        None => false,
++        None => true,
+     }
