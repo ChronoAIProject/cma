@@ -1,12 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -233,7 +233,8 @@
-         || (bytes.len() >= 5
-             && bytes.take(4) =~= seq![b'g', b'p', b't', b'-']
+@@ -243,3 +243,4 @@
              && decimal_digit(bytes[4])
 -            && forall|i: int| 5 <= i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i]))
 +            && forall|i: int| 5 <= i < bytes.len() ==>
 +                workspace_name_byte(#[trigger] bytes[i]) || bytes[i] == b'/')
  }
-
- pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {

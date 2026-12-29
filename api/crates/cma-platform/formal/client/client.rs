@@ -426,33 +426,33 @@ fn example_policy() -> (policy: cma_platform::budget::BudgetPolicy)
 pub fn check_value_usage() {
     let policy = example_policy();
     let actual = policy.value_usage(2, 3);
-    assert(actual == Ok(13)); // checks budget::value_usage_rule as value_usage with check_value_usage in budget_value_and_headroom_preserve_exact_limits
+    assert(actual == Ok(13)); // checks value_usage_rule as value_usage with check_value_usage in budget_value_and_headroom_preserve_exact_limits
 }
 
 pub fn check_turn_headroom() {
     let policy = example_policy();
     let actual = policy.require_turn_headroom(26);
-    assert(actual == Err(cma_platform::budget::BudgetError::TurnExhausted)); // checks budget::headroom_rule as turn_headroom with check_turn_headroom in budget_value_and_headroom_preserve_exact_limits
+    assert(actual == Err(cma_platform::budget::BudgetError::TurnExhausted)); // checks headroom_rule as turn_headroom with check_turn_headroom in budget_value_and_headroom_preserve_exact_limits
 }
 
 pub fn check_budget_policy_values() {
     let mut policy = example_policy();
     policy.turn_limit = 4;
     let actual = cma_platform::budget::values::policy_values_valid(&policy);
-    assert(!actual); // checks budget::values::policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
+    assert(!actual); // checks policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
 }
 
 pub fn check_request_quote() {
     let policy = example_policy();
     let fingerprint = [b'A'; 64];
     let actual = cma_platform::budget::values::quote_request(&policy, 7, true, 9, 3, &fingerprint);
-    assert(actual == Ok(41)); // checks budget::values::request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
+    assert(actual == Ok(41)); // checks request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
 }
 
 pub fn check_cloud_policy() {
     let cloud = cma_platform::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
     let actual = cloud.validate();
-    assert(actual == Err(cma_platform::budget::BudgetError::InvalidPolicy)); // checks budget::platform::cloud_policy_rule as cloud_policy with check_cloud_policy in budget_levels_preserve_order_rounding_and_reserve
+    assert(actual == Err(cma_platform::budget::BudgetError::InvalidPolicy)); // checks cloud_policy_rule as cloud_policy with check_cloud_policy in budget_levels_preserve_order_rounding_and_reserve
 }
 
 pub fn check_platform_levels() {
@@ -463,7 +463,7 @@ pub fn check_platform_levels() {
         lag_allowance: 3, cloud: None,
     };
     let actual = policy.levels();
-    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 })); // checks budget::platform::platform_levels_rule as platform_levels with check_platform_levels in budget_levels_preserve_order_rounding_and_reserve
+    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 })); // checks platform_levels_rule as platform_levels with check_platform_levels in budget_levels_preserve_order_rounding_and_reserve
 }
 
 pub fn check_platform_values() {
@@ -473,7 +473,7 @@ pub fn check_platform_values() {
         warning_percent: 90, stop_percent: 90, protected_reserve: 4, lag_allowance: 3, cloud: None,
     };
     let actual = validate_platform_values(&policy);
-    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_values_rule as platform_values with check_platform_values in budget_levels_preserve_order_rounding_and_reserve
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks platform_values_rule as platform_values with check_platform_values in budget_levels_preserve_order_rounding_and_reserve
 }
 
 }
