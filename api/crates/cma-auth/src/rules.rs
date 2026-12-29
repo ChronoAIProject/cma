@@ -54,12 +54,13 @@ pub fn valid_identifier_bytes(value: &str) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == issued_token_rule(value.spec_bytes())))]
 pub fn is_issued_token_format(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() == 64 && bytes.iter().all(
-        #[cfg_attr(verus_keep_ghost, verus_spec(accepted: bool => ensures accepted == token_byte_rule(*byte)))]
-        |byte| {
-            byte.is_ascii_digit() || matches!(*byte, b'A'..=b'F' | b'a'..=b'f')
-        },
-    )
+    bytes.len() == 64 && bytes.iter().all(is_token_hex_byte)
+}
+
+// Rule — A hexadecimal token byte is a digit or a letter A through F in either case.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == token_byte_rule(*byte)))]
+pub fn is_token_hex_byte(byte: &u8) -> bool {
+    byte.is_ascii_digit() || matches!(*byte, b'A'..=b'F' | b'a'..=b'f')
 }
 
 /// A redirect path component is a single nonempty opaque identifier.

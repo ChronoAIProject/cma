@@ -215,13 +215,7 @@ pub fn validate_wakeup(has_origin: bool, notification_id: &str) -> Result<(), St
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == actor_opaque_id(value)))]
 pub fn opaque(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() == 32
-        && bytes.iter().all(
-            #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == crate::rules::token_byte_rule(*byte)))]
-            |byte: &u8| -> bool {
-                byte.is_ascii_digit() || matches!(*byte, b'A'..=b'F' | b'a'..=b'f')
-            },
-        )
+    bytes.len() == 32 && bytes.iter().all(crate::rules::is_token_hex_byte)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

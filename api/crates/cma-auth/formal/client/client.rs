@@ -1,6 +1,7 @@
 use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
 use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
+use vstd::utf8::{encode_utf8, is_ascii_chars, is_ascii_chars_encode_utf8};
 
 verus! {
 
@@ -48,38 +49,71 @@ pub fn check_identifier_byte() {
 
 pub fn check_issued_token(value: &str) {
     let accepted = is_issued_token_format(value);
+    let sample = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    proof {
+        reveal_strlit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        reveal_strlit("");
+        let characters = Seq::new(64, |_: int| 'A');
+        let octets = Seq::new(64, |_: int| b'A');
+        assert(sample@ =~= characters);
+        assert(is_ascii_chars(characters));
+        is_ascii_chars_encode_utf8(characters);
+        assert(encode_utf8(characters) =~= octets);
+        assert(sample.spec_bytes() =~= octets);
+        assert(""@ =~= Seq::<char>::empty());
+        assert("".spec_bytes().len() == 0);
+    }
+    let at_limit = is_issued_token_format(sample);
+    let too_short = is_issued_token_format("");
     let ghost bytes = value.spec_bytes();
     let ghost every_byte_is_hex = forall |i: int| 0 <= i < bytes.len() ==> {
         let b = #[trigger] bytes[i];
         (48 <= b && b < 58) || (65 <= b && b < 71) || (97 <= b && b < 103)
     };
-    assert(accepted == (bytes.len() == 64 && every_byte_is_hex)); // checks issued_token_rule with check_issued_token in issued_token_shape_requires_sixty_four_hex_bytes
-    let ghost at_limit = Seq::new(64, |_: int| b'A');
-    assert(issued_token_rule(at_limit));
-    let ghost too_short = Seq::new(63, |_: int| b'A');
-    assert(!issued_token_rule(too_short));
+    assert(accepted == (bytes.len() == 64 && every_byte_is_hex) && at_limit && !too_short); // checks issued_token_rule with check_issued_token in issued_token_shape_requires_sixty_four_hex_bytes
 }
 
-pub fn check_token_byte() {
-    assert(token_byte_rule(b'F')); // checks token_byte_rule with check_token_byte in issued_token_shape_requires_sixty_four_hex_bytes closure of rules::is_issued_token_format
-    assert(!token_byte_rule(b'G'));
+pub fn check_token_byte(byte: u8) {
+    let allowed = is_token_hex_byte(&byte);
+    let last_letter = is_token_hex_byte(&b'F');
+    let next_letter = is_token_hex_byte(&b'G');
+    let ghost numeral = 48 <= byte && byte < 58;
+    let ghost letter = (65 <= byte && byte < 71) || (97 <= byte && byte < 103);
+    assert(allowed == (numeral || letter) && last_letter && !next_letter); // checks token_byte_rule with check_token_byte in issued_token_shape_requires_sixty_four_hex_bytes
 }
 
 pub fn check_redirect_segment(value: &str) {
     let accepted = opaque_path_segment(value);
-    let ghost bytes = value.spec_bytes();
-    let ghost disallowed = exists |i: int| 0 <= i < bytes.len()
-        && !redirect_byte_rule(#[trigger] bytes[i]);
-    assert(accepted == (bytes.len() > 0 && !(bytes =~= seq![46u8]) && !(bytes =~= seq![46u8, 46u8]) && !disallowed)); // checks redirect_segment_rule with check_redirect_segment in redirect_segments_are_nonempty_opaque_names
-    let ghost unreserved = seq![b'~'];
     proof {
-        assert(unreserved[0] == b'~');
-        assert forall |i: int| 0 <= i < unreserved.len() implies redirect_byte_rule(#[trigger] unreserved[i]) by {}
+        reveal_strlit("~");
+        reveal_strlit("");
+        reveal_strlit(".");
+        reveal_strlit("..");
+        assert("~"@ =~= seq!['~']);
+        assert(""@ =~= Seq::<char>::empty());
+        assert("."@ =~= seq!['.']);
+        assert(".."@ =~= seq!['.', '.']);
+        assert('~' as u32 == 126 && '.' as u32 == 46);
+        is_ascii_chars_encode_utf8("~"@);
+        is_ascii_chars_encode_utf8("."@);
+        is_ascii_chars_encode_utf8(".."@);
+        assert("~".spec_bytes() =~= seq![126u8]);
+        assert("".spec_bytes().len() == 0);
+        assert(".".spec_bytes() =~= seq![46u8]);
+        assert("..".spec_bytes() =~= seq![46u8, 46u8]);
     }
-    assert(redirect_segment_rule(unreserved));
-    assert(!redirect_segment_rule(seq![]));
-    assert(!redirect_segment_rule(seq![b'.']));
-    assert(!redirect_segment_rule(seq![b'.', b'.']));
+    let unreserved = opaque_path_segment("~");
+    let empty = opaque_path_segment("");
+    let current = opaque_path_segment(".");
+    let parent = opaque_path_segment("..");
+    let ghost bytes = value.spec_bytes();
+    let ghost disallowed = exists |i: int| 0 <= i < bytes.len() && {
+        let b = #[trigger] bytes[i];
+        !(b == 45 || b == 46 || b == 95 || b == 126
+            || (48 <= b && b < 58) || (65 <= b && b < 91) || (97 <= b && b < 123))
+    };
+    let ghost navigation = bytes =~= seq![46u8] || bytes =~= seq![46u8, 46u8];
+    assert(accepted == (bytes.len() > 0 && !navigation && !disallowed) && unreserved && !empty && !current && !parent); // checks redirect_segment_rule with check_redirect_segment in redirect_segments_are_nonempty_opaque_names
 }
 
 pub fn check_redirect_byte() {
@@ -94,7 +128,9 @@ pub fn check_confirmation_budget(value: u8) {
 
 pub fn check_worker_permissions(audit: bool, write: bool, bindings: bool, records: bool) {
     let allowed = worker_permissions_allow(audit, write, bindings, records);
-    assert(!allowed == (!bindings || !records || (audit && !write))); // checks worker_permission_rule with check_worker_permissions in worker_requires_both_capabilities_and_audit_write_requires_its_permission
+    let writer = worker_permissions_allow(true, true, true, true);
+    let reader = worker_permissions_allow(true, false, true, true);
+    assert(writer && !reader && !allowed == (!bindings || !records || (audit && !write))); // checks worker_permission_rule with check_worker_permissions in worker_requires_both_capabilities_and_audit_write_requires_its_permission
 }
 
 pub fn check_browser_origin(origin: Option<&str>, extra_header: bool, configured: &[String]) {
@@ -159,13 +195,23 @@ pub fn check_subject_fencing(state: &SubjectFencing) {
         Err(StoreError::Malformed(detail)) => reject && detail@ == "subject auth fencing is invalid"@,
         _ => false,
     };
-    let ghost first_record = SubjectFencing {
+    let first_record = SubjectFencing {
         incarnation_has_text: true,
         revision: 1,
         token_generation: 1,
         refresh_lease: None,
     };
-    assert(expected && subject_fencing_rule(&first_record, Ok(()))); // checks subject_fencing_rule with check_subject_fencing in stored_subject_requires_ordered_counters_and_refresh_custody
+    let impossible_generation = SubjectFencing {
+        token_generation: 2,
+        ..first_record
+    };
+    let valid = first_record.validate();
+    let refused = impossible_generation.validate();
+    let ghost malformed = match &refused {
+        Err(StoreError::Malformed(detail)) => detail@ == "subject auth fencing is invalid"@,
+        _ => false,
+    };
+    assert(expected && valid is Ok && malformed); // checks subject_fencing_rule with check_subject_fencing in stored_subject_requires_ordered_counters_and_refresh_custody
 }
 
 pub fn check_subject_replacement(state: &SubjectFencing, previous: u64) {
@@ -208,21 +254,29 @@ pub fn check_agent_key_prefix(value: &str) {
 }
 
 
-pub fn check_permission_grants() {
+pub fn check_permission_grants(capability: Capability) {
     let personal = grants_for_permission("*");
-    assert(!personal@.contains(Capability::ConfigurePlatform)); // checks permission_grants_rule with check_permission_grants in provider_wildcards_grant_only_their_literal_sets
-    assert(personal@.contains(Capability::UseOwnSandboxes));
     let product = grants_for_permission("cma:*");
+    let unknown = grants_for_permission("cma:unknown");
+    let ghost own_work = matches!(capability, Capability::CreateSandbox | Capability::UseOwnSandboxes
+        | Capability::DeleteOwnSandbox | Capability::ManageOwnProfiles | Capability::ManageOwnBots
+        | Capability::PublishTriggers | Capability::LaunchTriggers);
+    let ghost personal_scope = personal@.contains(capability) == own_work;
+    let ghost product_scope = product@.contains(capability) == !(capability is UseBindingConversations);
+    assert(!personal@.contains(Capability::ConfigurePlatform) && personal_scope && product_scope && !unknown@.contains(capability)); // checks permission_grants_rule with check_permission_grants in provider_wildcards_grant_only_their_literal_sets
+    assert(personal@.contains(Capability::UseOwnSandboxes));
     assert(product@.contains(Capability::ConfigurePlatform));
     assert(!product@.contains(Capability::UseBindingConversations));
 }
 
-pub fn check_permission_append(grants: &mut Vec<Capability>) {
+pub fn check_permission_append(grants: &mut Vec<Capability>, capability: Capability) {
     let ghost original = grants@;
     append_permission_grants(grants, "cma:admin:sandboxes");
     assert(grants@.take(original.len() as int) =~= original);
-    assert(grants@.skip(original.len() as int).contains(Capability::ReadRuntimeInventory)); // checks permission_append_rule with check_permission_append in provider_wildcards_grant_only_their_literal_sets
-    assert(grants@.skip(original.len() as int).contains(Capability::ReadAllSandboxes));
+    let ghost added = grants@.skip(original.len() as int);
+    let ghost sandbox_reader = capability is ReadAllSandboxes || capability is ReadRuntimeInventory;
+    assert(added.contains(Capability::ReadRuntimeInventory) && added.contains(capability) == sandbox_reader); // checks permission_append_rule with check_permission_append in provider_wildcards_grant_only_their_literal_sets
+    assert(added.contains(Capability::ReadAllSandboxes));
 }
 
 pub fn check_claim_slot() {
@@ -236,31 +290,31 @@ pub fn check_claim_slot() {
     assert(unrecognized.is_none());
 }
 
-pub fn check_ambient_claims() {
-    let claims = JwtClaims { token_type: TokenType::Access, restricted: 128 };
-    let permitted = claims.permits_ambient();
-    assert(!permitted); // checks ambient_claims_rule with check_ambient_claims in jwt_claim_authority_has_distinct_restriction_classes
-    let claims = JwtClaims { token_type: TokenType::Other, restricted: 256 };
-    let permitted = claims.permits_ambient();
-    assert(permitted);
+pub fn check_ambient_claims(claims: &JwtClaims) {
+    let allowed = claims.permits_ambient();
+    let relay = JwtClaims { token_type: TokenType::Access, restricted: 128 };
+    let refused = relay.permits_ambient();
+    let later_flag = JwtClaims { token_type: TokenType::Other, restricted: 256 };
+    let permitted = later_flag.permits_ambient();
+    assert(!refused && permitted && (allowed ==> !(claims.token_type is RestrictedAmbient) && claims.restricted % 256 == 0)); // checks ambient_claims_rule with check_ambient_claims in jwt_claim_authority_has_distinct_restriction_classes
 }
 
-pub fn check_personal_claims() {
-    let claims = JwtClaims { token_type: TokenType::Access, restricted: 1024 };
-    let permitted = claims.permits_personal();
-    assert(!permitted); // checks personal_claims_rule with check_personal_claims in jwt_claim_authority_has_distinct_restriction_classes
-    let claims = JwtClaims { token_type: TokenType::Other, restricted: 2048 };
-    let permitted = claims.permits_personal();
-    assert(permitted);
+pub fn check_personal_claims(claims: &JwtClaims) {
+    let allowed = claims.permits_personal();
+    let actor = JwtClaims { token_type: TokenType::Access, restricted: 1024 };
+    let refused = actor.permits_personal();
+    let later_flag = JwtClaims { token_type: TokenType::Other, restricted: 2048 };
+    let permitted = later_flag.permits_personal();
+    assert(!refused && permitted && (allowed ==> claims.restricted % 2048 == 0)); // checks personal_claims_rule with check_personal_claims in jwt_claim_authority_has_distinct_restriction_classes
 }
 
-pub fn check_command_claims() {
-    let claims = JwtClaims { token_type: TokenType::Access, restricted: 524288 };
-    let permitted = claims.permits_independent_commands();
-    assert(!permitted); // checks command_claims_rule with check_command_claims in jwt_claim_authority_has_distinct_restriction_classes
-    let claims = JwtClaims { token_type: TokenType::Access, restricted: 0 };
-    let permitted = claims.permits_independent_commands();
-    assert(permitted);
+pub fn check_command_claims(claims: &JwtClaims) {
+    let allowed = claims.permits_independent_commands();
+    let forwarded = JwtClaims { token_type: TokenType::Access, restricted: 524288 };
+    let refused = forwarded.permits_independent_commands();
+    let access = JwtClaims { token_type: TokenType::Access, restricted: 0 };
+    let permitted = access.permits_independent_commands();
+    assert(!refused && permitted && (allowed ==> claims.token_type is Access)); // checks command_claims_rule with check_command_claims in jwt_claim_authority_has_distinct_restriction_classes
 }
 
 pub fn check_token_type() {
@@ -281,9 +335,13 @@ pub fn check_bearer_fields(fields: &BearerCustodyFields) {
 
 pub fn check_custody_identity(a: &[u8; 32], b: &[u8; 32]) {
     let matches = custody_identity_matches(a, b);
-    assert(a@[0] != b@[0] ==> !matches); // checks custody_identity_rule with check_custody_identity in proxy_grants_validate_stored_field_bounds_and_identity
-    let matches = custody_identity_matches(a, a);
-    assert(matches);
+    let zeros = [0u8; 32];
+    let ones = [1u8; 32];
+    let exact = custody_identity_matches(&zeros, &zeros);
+    let different = custody_identity_matches(&zeros, &ones);
+    assert(zeros@[0] == 0);
+    assert(ones@[0] == 1);
+    assert(matches == (a@ =~= b@) && exact && !different); // checks custody_identity_rule with check_custody_identity in proxy_grants_validate_stored_field_bounds_and_identity
 }
 
 pub fn check_invalid_bearer() {
@@ -293,7 +351,20 @@ pub fn check_invalid_bearer() {
 
 pub fn check_actor_grant(authority: &ActorAuthority) {
     let grant = authority.grant();
-    assert(authority.revoked ==> grant.is_none()); // checks actor_grant_rule with check_actor_grant in active_actor_grants_preserve_identity_and_scope
+    let subject = SubjectId("owner".to_string());
+    let browser_link = ActorAuthority {
+        active: true,
+        revoked: false,
+        link_id: "actor-link",
+        subject: Some(&subject),
+        incarnation: Some("incarnation"),
+        activation: &ActorActivation::BrowserConsent,
+    };
+    let revoked_link = ActorAuthority { revoked: true, ..browser_link };
+    let browser_grant = browser_link.grant();
+    let revoked_grant = revoked_link.grant();
+    let ghost browser_scope = browser_grant is Some && browser_grant->Some_0.scope is OrdinaryCma;
+    assert((authority.revoked ==> grant.is_none()) && revoked_grant.is_none() && browser_scope); // checks actor_grant_rule with check_actor_grant in active_actor_grants_preserve_identity_and_scope
     assert(grant is Some && authority.activation is BrowserConsent ==> grant->Some_0.scope is OrdinaryCma);
 }
 
@@ -338,11 +409,11 @@ pub fn check_erasure_exception() {
     assert(allowed); // checks erasure_exception with check_erasure_exception in account_erasure_routes_and_entitlements_require_the_correct_authority
 }
 
-pub fn check_standing_gate() {
+pub fn check_standing_gate(owner: bool) {
     let refusal = standing_gate("GET", "/api/v1/account/deletion", false);
-    assert(refusal is RequiresOwnerSession); // checks standing_gate_rule with check_standing_gate in account_erasure_routes_and_entitlements_require_the_correct_authority
     let allow = standing_gate("POST", "/api/v1/account/deletion", true);
-    assert(allow is Allow);
+    let deletion = standing_gate("POST", "/api/v1/account/deletion", owner);
+    assert(refusal is RequiresOwnerSession && allow is Allow && ((deletion is Allow) == owner)); // checks standing_gate_rule with check_standing_gate in account_erasure_routes_and_entitlements_require_the_correct_authority
     let read = standing_gate("HEAD", "/auth/session", true);
     assert(read is Read);
 }
@@ -360,11 +431,15 @@ pub fn check_entitlement_name() {
 }
 
 
-pub fn check_command_routes() {
+pub fn check_command_routes(method: &str, path: Option<&str>) {
+    let response_admitted = is_response_command_route(method, path);
     let response = is_response_command_route("POST", Some("/api/v2/responses"));
-    assert(response); // checks response_command_route with check_command_routes in post_auth_deferral_requires_exact_route_and_unbound_authority
+    let response_read = is_response_command_route("GET", Some("/api/v2/responses"));
+    assert(response && !response_read && (response_admitted ==> method@ =~= "POST"@ && path is Some)); // checks response_command_route with check_command_routes in post_auth_deferral_requires_exact_route_and_unbound_authority
+    let direct_admitted = is_agent_command_admission_route(method, path);
     let direct = is_agent_command_admission_route("POST", Some("/api/v1/agents/{id}/input"));
-    assert(direct); // checks agent_command_route with check_command_routes in post_auth_deferral_requires_exact_route_and_unbound_authority
+    let direct_read = is_agent_command_admission_route("GET", Some("/api/v1/agents/{id}/input"));
+    assert(direct && !direct_read && (direct_admitted ==> method@ =~= "POST"@ && path is Some)); // checks agent_command_route with check_command_routes in post_auth_deferral_requires_exact_route_and_unbound_authority
 }
 
 pub fn check_sandbox_deferral() {

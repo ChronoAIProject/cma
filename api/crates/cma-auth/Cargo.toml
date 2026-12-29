@@ -1257,6 +1257,7 @@ items = [
     "rules::increment_auth_counter",
     "rules::is_agent_key",
     "rules::is_issued_token_format",
+    "rules::is_token_hex_byte",
     "rules::opaque_path_segment",
     "rules::proxy_grant_lengths_are_valid",
     "rules::valid_identifier_bytes",

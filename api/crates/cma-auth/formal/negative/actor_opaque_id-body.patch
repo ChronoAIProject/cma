@@ -1,5 +1,7 @@
 --- a/src/actor_rules.rs
 +++ b/src/actor_rules.rs
-@@ -196,1 +196,1 @@
--    bytes.len() == 32
-+    bytes.len() == 31
+@@ -217,3 +217,3 @@
+     let bytes = value.as_bytes();
+-    bytes.len() == 32 && bytes.iter().all(crate::rules::is_token_hex_byte)
++    bytes.len() == 31 && bytes.iter().all(crate::rules::is_token_hex_byte)
+ }
