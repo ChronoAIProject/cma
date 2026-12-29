@@ -1,5 +1,23 @@
 verus! {
 
+pub open spec fn retained_effect(
+    member_matches: bool,
+    sequence: u64,
+    after: u32,
+    frozen_effects: u32,
+    terminal: bool,
+    out: Option<(u32, u32)>,
+) -> bool {
+    let retained = member_matches && after < sequence <= frozen_effects && sequence == after as int + 1;
+    &&& (out is Some <==> retained)
+    &&& (out is Some ==> {
+        let (cursor, outstanding) = out->Some_0;
+        cursor == sequence
+            && (terminal ==> outstanding == 0)
+            && (!terminal ==> outstanding == 1)
+    })
+}
+
 pub open spec fn required_capability(
     allowed: bool, present: bool, other: bool, out: CapabilityResult,
 ) -> bool {

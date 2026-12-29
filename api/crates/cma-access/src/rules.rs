@@ -86,6 +86,21 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
     }
 }
 
+// Rule — Advance once for the next effect of the retained member and count it only while its outcome is unresolved.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, out)))]
+pub fn revocation_effect(
+    member_matches: bool,
+    sequence: u64,
+    after: u32,
+    frozen_effects: u32,
+    terminal: bool,
+) -> Option<(u32, u32)> {
+    if !member_matches || after >= frozen_effects || sequence != u64::from(after) + 1 {
+        return None;
+    }
+    Some((after + 1, if terminal { 0 } else { 1 }))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevocationRefresh {

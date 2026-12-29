@@ -92,6 +92,14 @@ impl RevocationRecord for Operation {
 struct Member {
     ordinal: u32,
     stopped: bool,
+    effects: Option<MemberEffects>,
+}
+
+struct MemberEffects {
+    registration: wire::Digest,
+    basis: wire::ExecutionBasisV1,
+    key: wire::MemberKey,
+    count: u32,
 }
 
 impl RevocationMember<Operation> for Member {
@@ -108,33 +116,46 @@ impl RevocationMember<Operation> for Member {
         Ok(())
     }
     fn registration(&self) -> &wire::Digest {
-        unreachable!()
+        &self.effects.as_ref().unwrap().registration
     }
     fn basis(&self) -> &wire::ExecutionBasisV1 {
-        unreachable!()
+        &self.effects.as_ref().unwrap().basis
     }
     fn key(&self) -> &wire::MemberKey {
-        unreachable!()
+        &self.effects.as_ref().unwrap().key
     }
     fn effect_count(&self) -> u32 {
-        0
+        self.effects.as_ref().map_or(0, |effects| effects.count)
     }
 }
 
-struct Effect;
+struct Effect {
+    registration: wire::Digest,
+    basis: wire::ExecutionBasisV1,
+    execution: wire::ExecutionKey,
+    sequence: wire::Generation,
+    outcome: Option<wire::EffectOutcome>,
+}
 
 impl RevocationEffect for Effect {
     fn validate(&self) -> ExecutionResult<()> {
-        unreachable!()
+        Ok(())
     }
     fn evidence(&self) -> EffectEvidence<'_> {
-        unreachable!()
+        EffectEvidence {
+            registration: &self.registration,
+            basis: &self.basis,
+            execution: &self.execution,
+            sequence: self.sequence,
+            outcome: self.outcome,
+        }
     }
 }
 
 struct Script {
     reads: Mutex<VecDeque<ExecutionResult<Operation>>>,
     pages: Mutex<VecDeque<Vec<Member>>>,
+    effects: Mutex<VecDeque<Vec<Effect>>>,
 }
 
 #[async_trait::async_trait]
@@ -188,8 +209,21 @@ impl RevocationLedger for &Script {
             .expect("unexpected evidence read"))
     }
 
-    async fn effects_for(&self, _: &wire::Digest, _: u32, _: u32) -> ExecutionResult<Vec<Effect>> {
-        panic!("test members record no effects")
+    async fn effects_for(
+        &self,
+        registration: &wire::Digest,
+        after: u32,
+        limit: u32,
+    ) -> ExecutionResult<Vec<Effect>> {
+        assert_eq!(registration.as_str(), ORIGIN);
+        assert_eq!(after, 0);
+        assert_eq!(limit, 32);
+        Ok(self
+            .effects
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected effect read"))
     }
 }
 
@@ -197,9 +231,18 @@ async fn status(
     reads: Vec<ExecutionResult<Operation>>,
     pages: Vec<Vec<Member>>,
 ) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
+    status_with_effects(reads, pages, vec![]).await
+}
+
+async fn status_with_effects(
+    reads: Vec<ExecutionResult<Operation>>,
+    pages: Vec<Vec<Member>>,
+    effects: Vec<Vec<Effect>>,
+) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
     let ledger = Script {
         reads: Mutex::new(reads.into()),
         pages: Mutex::new(pages.into()),
+        effects: Mutex::new(effects.into()),
     };
     let selector = ResourceSelector::Sandbox {
         sandbox_id: SandboxId("sandbox".into()),
@@ -222,6 +265,7 @@ async fn status(
         .await;
     assert!(ledger.reads.lock().unwrap().is_empty());
     assert!(ledger.pages.lock().unwrap().is_empty());
+    assert!(ledger.effects.lock().unwrap().is_empty());
     result
 }
 
@@ -241,6 +285,7 @@ async fn status_requires_a_complete_cohort_before_publishing_receipt() {
             vec![vec![Member {
                 ordinal: 1,
                 stopped: completed,
+                effects: None,
             }]],
         )
         .await;
@@ -265,6 +310,7 @@ async fn status_rechecks_owner_even_when_the_evidence_page_is_invalid() {
             .map(|ordinal| Member {
                 ordinal,
                 stopped: true,
+                effects: None,
             })
             .collect()
     };
@@ -312,6 +358,7 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
             vec![Member {
                 ordinal: 1,
                 stopped: true,
+                effects: None,
             }],
             vec![],
         ],
@@ -329,7 +376,8 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
             vec![Ok(operation(1, &[], None)), Ok(changed)],
             vec![vec![Member {
                 ordinal: 1,
-                stopped: false
+                stopped: false,
+                effects: None,
             }]],
         )
         .await
@@ -349,6 +397,101 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
         .err(),
         Some(ExecutionError::EvidenceMismatch)
     );
+}
+
+#[tokio::test]
+async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
+    let opaque = |value| wire::OpaqueId::new(value).unwrap();
+    let registration = wire::Digest::new(ORIGIN).unwrap();
+    let identity = wire::Digest::new(OPERATION).unwrap();
+    let basis = wire::ExecutionBasisV1::IndependentOwner {
+        owner: identity.clone(),
+        actor: identity.clone(),
+        target_ancestry: identity.clone(),
+        capability: wire::ProtectedCapability::ReadDetails,
+    };
+    let execution = wire::ExecutionKey {
+        command_id: opaque("command"),
+        command_fingerprint: identity.clone(),
+        dispatch_sequence: wire::Generation::new(1).unwrap(),
+        prompt_id: opaque("prompt"),
+        turn_id: opaque("turn"),
+        agent_id: opaque("agent"),
+        receiver: wire::ReceiverKey {
+            kind: wire::ReceiverKind::Runtime,
+            instance: opaque("receiver"),
+            incarnation: identity,
+            boot: opaque("boot"),
+        },
+        attempt: wire::Generation::new(1).unwrap(),
+    };
+    let member = || Member {
+        ordinal: 1,
+        stopped: false,
+        effects: Some(MemberEffects {
+            registration: registration.clone(),
+            basis: basis.clone(),
+            key: wire::MemberKey::Execution {
+                execution: execution.clone(),
+            },
+            count: 4,
+        }),
+    };
+    let effect = |sequence, outcome| Effect {
+        registration: registration.clone(),
+        basis: basis.clone(),
+        execution: execution.clone(),
+        sequence: wire::Generation::new(sequence).unwrap(),
+        outcome,
+    };
+    let batch = || {
+        vec![
+            effect(1, None),
+            effect(2, Some(wire::EffectOutcome::CommitConfirmed)),
+            effect(3, Some(wire::EffectOutcome::Rejected)),
+            effect(4, Some(wire::EffectOutcome::Submitted)),
+        ]
+    };
+    let reads = || vec![Ok(operation(1, &[], None)), Ok(operation(1, &[], None))];
+    let result = status_with_effects(reads(), vec![vec![member()]], vec![batch()])
+        .await
+        .unwrap();
+    assert_eq!(result.unresolved_effects, 2);
+    for invalid in [
+        vec![effect(2, None)],
+        {
+            let mut foreign = effect(1, None);
+            foreign.registration = wire::Digest::new(OPERATION).unwrap();
+            vec![foreign]
+        },
+        {
+            let mut foreign = effect(1, None);
+            foreign.basis = wire::ExecutionBasisV1::IndependentOwner {
+                owner: registration.clone(),
+                actor: registration.clone(),
+                target_ancestry: registration.clone(),
+                capability: wire::ProtectedCapability::ReadDetails,
+            };
+            vec![foreign]
+        },
+        {
+            let mut foreign = effect(1, None);
+            foreign.execution.command_id = opaque("other");
+            vec![foreign]
+        },
+        {
+            let mut extra = batch();
+            extra.push(effect(5, None));
+            extra
+        },
+    ] {
+        assert_eq!(
+            status_with_effects(reads(), vec![vec![member()]], vec![invalid])
+                .await
+                .err(),
+            Some(ExecutionError::EvidenceMismatch)
+        );
+    }
 }
 
 #[test]

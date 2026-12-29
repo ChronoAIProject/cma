@@ -208,7 +208,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         })
     }
 
-    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | Effect page iteration and validation across the async ledger and wire record ports are outside the retained effect core. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
@@ -223,21 +223,24 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
             for effect in page {
                 effect.validate()?;
                 let evidence = effect.evidence();
-                if evidence.registration != member.registration()
-                    || evidence.basis != member.basis()
-                    || &(wire::MemberKey::Execution {
-                        execution: evidence.execution.clone(),
-                    }) != member.key()
-                    || evidence.sequence.get() != u64::from(after) + 1
-                    || after >= member.effect_count()
-                {
-                    return Err(ExecutionError::EvidenceMismatch);
-                }
-                unresolved += u32::from(!matches!(
+                let member_matches = evidence.registration == member.registration()
+                    && evidence.basis == member.basis()
+                    && matches!(member.key(), wire::MemberKey::Execution { execution }
+                        if execution == evidence.execution);
+                let terminal = matches!(
                     evidence.outcome,
                     Some(wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected),
-                ));
-                after += 1;
+                );
+                let (next, increment) = rules::revocation_effect(
+                    member_matches,
+                    evidence.sequence.get(),
+                    after,
+                    member.effect_count(),
+                    terminal,
+                )
+                .ok_or(ExecutionError::EvidenceMismatch)?;
+                unresolved += increment;
+                after = next;
             }
         }
         Ok(unresolved)

@@ -1,5 +1,18 @@
 verus! {
 
+pub fn check_retained_effect() {
+    let terminal = revocation_effect(true, 2, 1, 2, true);
+    assert(terminal == Some((2, 0))); // checks retained_effect as retained_effect with check_retained_effect in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    let pending = revocation_effect(true, 1, 0, 2, false);
+    assert(pending == Some((1, 1)));
+    let foreign = revocation_effect(false, 1, 0, 2, false);
+    assert(foreign.is_none());
+    let skipped = revocation_effect(true, 2, 0, 2, false);
+    assert(skipped.is_none());
+    let over = revocation_effect(true, 4_294_967_296, u32::MAX, u32::MAX, false);
+    assert(over.is_none());
+}
+
 pub fn check_capability_refusal() {
     let expired = require_capability(false, true, true);
     assert(expired == CapabilityResult::Revalidate); // checks required_capability with check_capability_refusal in authorization::held_decisions_expire_without_removing_independent_operator_reads
