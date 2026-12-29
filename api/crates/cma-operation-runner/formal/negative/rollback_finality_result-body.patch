@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -221,3 +221,3 @@
+                 && rollback_target_matches(expected, observed)
+-                && new_fence > old_fence
++                && new_fence >= old_fence
+         }

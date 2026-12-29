@@ -153,13 +153,83 @@ items = [
     "removal::removal_victims_match",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the effect disposition, retry deadline, and rollback proof for a fenced operation."
+items = [
+    "fenced_timeout",
+    "fenced_timeout::PhaseBAction",
+    "fenced_timeout::PhaseBAction::CreateCredentialExpiry",
+    "fenced_timeout::PhaseBAction::Deadline",
+    "fenced_timeout::PhaseBAction::EffectRefused",
+    "fenced_timeout::PhaseBAction::Publish",
+    "fenced_timeout::PhaseBAction::Publish::0",
+    "fenced_timeout::PhaseBAction::RetainedRuntimeUnverified",
+    "fenced_timeout::PhaseBAction::RetryAfter",
+    "fenced_timeout::PhaseBAction::RetryAfter::0",
+    "fenced_timeout::PhaseBAction::RetryNativeHomeAt",
+    "fenced_timeout::PhaseBAction::RetryNativeHomeAt::class",
+    "fenced_timeout::PhaseBAction::RetryNativeHomeAt::ready_at",
+    "fenced_timeout::PhaseBAction::Superseded",
+    "fenced_timeout::PhaseBError",
+    "fenced_timeout::PhaseBError::CreateCredentialExpiry",
+    "fenced_timeout::PhaseBError::CustodyLost",
+    "fenced_timeout::PhaseBError::Fatal",
+    "fenced_timeout::PhaseBError::RetainedRuntimeUnverified",
+    "fenced_timeout::PhaseBError::RetryAfter",
+    "fenced_timeout::PhaseBError::RetryAfter::0",
+    "fenced_timeout::PhaseBError::RetryNativeHomeAt",
+    "fenced_timeout::PhaseBError::RetryNativeHomeAt::class",
+    "fenced_timeout::PhaseBError::RetryNativeHomeAt::ready_at",
+    "fenced_timeout::RollbackAllocation",
+    "fenced_timeout::RollbackAllocation::allocation_id",
+    "fenced_timeout::RollbackAllocation::claim",
+    "fenced_timeout::RollbackAllocation::controller",
+    "fenced_timeout::RollbackAuthority",
+    "fenced_timeout::RollbackAuthority::action_key",
+    "fenced_timeout::RollbackAuthority::owner_epoch",
+    "fenced_timeout::RollbackAuthority::owner_member",
+    "fenced_timeout::RollbackAuthority::runtime_generation",
+    "fenced_timeout::RollbackFinality",
+    "fenced_timeout::RollbackFinality::Allocation",
+    "fenced_timeout::RollbackFinality::Allocation::expected",
+    "fenced_timeout::RollbackFinality::Allocation::inventory_complete",
+    "fenced_timeout::RollbackFinality::Allocation::late_requests_fenced",
+    "fenced_timeout::RollbackFinality::Allocation::observed",
+    "fenced_timeout::RollbackFinality::Allocation::surviving_pods",
+    "fenced_timeout::RollbackFinality::AgentSlot",
+    "fenced_timeout::RollbackFinality::AgentSlot::expected",
+    "fenced_timeout::RollbackFinality::AgentSlot::new_fence",
+    "fenced_timeout::RollbackFinality::AgentSlot::observed",
+    "fenced_timeout::RollbackFinality::AgentSlot::old_fence",
+    "fenced_timeout::RollbackFinality::AgentSlot::surviving_processes",
+    "fenced_timeout::RollbackFinality::RetainedRuntime",
+    "fenced_timeout::RollbackFinality::RetainedRuntime::expected",
+    "fenced_timeout::RollbackFinality::RetainedRuntime::is_sandbox_pause",
+    "fenced_timeout::RollbackFinality::RetainedRuntime::observed",
+    "fenced_timeout::RollbackFinality::RetainedRuntime::original_runtime_ready",
+    "fenced_timeout::RollbackFinality::RetainedRuntime::suspend_dispatch_closed",
+    "fenced_timeout::RollbackReceiver",
+    "fenced_timeout::RollbackReceiver::boot_id",
+    "fenced_timeout::RollbackReceiver::runtime_id",
+    "fenced_timeout::RollbackReceiver::scope_id",
+    "fenced_timeout::RollbackScope",
+    "fenced_timeout::RollbackScope::Other",
+    "fenced_timeout::RollbackScope::SandboxCreate",
+    "fenced_timeout::phase_b_action",
+    "fenced_timeout::retry_timestamp",
+    "fenced_timeout::rollback_authority_matches",
+    "fenced_timeout::rollback_cause_applies",
+    "fenced_timeout::rollback_target_is_quiescent",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The Workspace writers supply custody facts and the Workspace worker supplies reply evidence."
+text = "The Workspace writers supply custody facts. The Workspace and Sandbox workers supply effect and rollback evidence."
 crates = ["layer2-core", "cma"]
 
 [[package.metadata.cma.use_when]]

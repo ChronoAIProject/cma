@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -97,3 +97,3 @@
+ pub fn rollback_cause_applies(create_credential_expiry: bool, scope: RollbackScope) -> bool {
+-    !create_credential_expiry || matches!(scope, RollbackScope::SandboxCreate)
++    !create_credential_expiry || matches!(scope, RollbackScope::Other)
+ }

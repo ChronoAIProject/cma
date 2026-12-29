@@ -4,5 +4,6 @@
 
 pub mod claim;
 
+pub mod fenced_timeout;
 pub mod removal;
 pub mod workspace;

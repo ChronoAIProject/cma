@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -122,3 +122,3 @@
+         && observed.owner_member == expected.owner_member
+-        && observed.owner_epoch == expected.owner_epoch
++        && observed.owner_epoch <= expected.owner_epoch
+ }

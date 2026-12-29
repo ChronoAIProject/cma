@@ -1,0 +1,102 @@
+use cma_operation_runner::fenced_timeout::*;
+
+verus! {
+
+pub fn check_phase_b_action() {
+    let lost = phase_b_action::<u8, u16, u32>(Some(Err(PhaseBError::CustodyLost)), false);
+    assert(lost is Superseded); // checks phase_b_result with check_phase_b_action in fenced_timeout::custody_loss_outranks_a_spent_budget
+    let late = phase_b_action::<u8, u16, u32>(Some(Ok(7)), false);
+    assert(late is Deadline);
+    let timely = phase_b_action::<u8, u16, u32>(Some(Ok(7)), true);
+    assert(timely == PhaseBAction::Publish(7u8));
+}
+
+pub fn check_phase_b_payload<T, Delay, Wake>(
+    observed: Option<Result<T, PhaseBError<Delay, Wake>>>, within_budget: bool,
+) {
+    let plan = phase_b_action(observed, within_budget);
+    assert(plan matches PhaseBAction::Publish(value) ==> within_budget && observed == Some(Ok(value)));
+    assert(plan matches PhaseBAction::RetryAfter(delay) ==>
+        within_budget && observed == Some(Err(PhaseBError::RetryAfter(delay))));
+    assert(plan matches PhaseBAction::RetryNativeHomeAt { ready_at, class } ==>
+        within_budget && observed == Some(Err(PhaseBError::RetryNativeHomeAt { ready_at, class })));
+    assert(observed matches Some(Err(PhaseBError::CustodyLost)) ==> plan is Superseded);
+}
+
+pub fn check_retry_timestamp() {
+    let capped = retry_timestamp(50, 15, 0, 60);
+    assert(capped == 60); // checks retry_timestamp_result with check_retry_timestamp in fenced_timeout::retry_time_stays_on_the_original_wall_clock
+    let elapsed = retry_timestamp(50, 0, 15, 60);
+    assert(elapsed == 35);
+    let saturated = retry_timestamp(i64::MAX - 1, 10, 3, i64::MAX);
+    assert(saturated == i64::MAX - 3);
+}
+
+pub fn check_retry_deadline_bound(now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: i64) {
+    let ready_at = retry_timestamp(now_ms, wait_ms, elapsed_ms, deadline_ms);
+    assert(ready_at <= deadline_ms);
+}
+
+pub fn check_retry_saturation() {
+    let limited = retry_timestamp(i64::MIN + 1, 0, 10, i64::MAX);
+    assert(limited == i64::MIN); // checks saturated_timestamp_result with check_retry_saturation in fenced_timeout::retry_time_stays_on_the_original_wall_clock
+}
+
+pub fn check_credential_rollback_scope() {
+    let refused = rollback_cause_applies(true, RollbackScope::Other);
+    assert(!refused); // checks rollback_scope_result with check_credential_rollback_scope in fenced_timeout::credential_expiry_requires_a_sandbox_create
+    let accepted = rollback_cause_applies(true, RollbackScope::SandboxCreate);
+    assert(accepted);
+    let ordinary = rollback_cause_applies(false, RollbackScope::Other);
+    assert(ordinary);
+}
+
+pub fn check_rollback_authority(expected: RollbackAuthority<'_>) {
+    let expected = RollbackAuthority { owner_epoch: 3, ..expected };
+    let stale = RollbackAuthority { owner_epoch: 2, ..expected };
+    let matched = rollback_authority_matches(Some(expected), stale);
+    assert(!matched); // checks rollback_authority_result with check_rollback_authority in fenced_timeout::rollback_proof_requires_the_exact_current_authority
+    let wrong_phase = rollback_authority_matches(None, expected);
+    assert(!wrong_phase);
+    let exact = rollback_authority_matches(Some(expected), expected);
+    assert(exact);
+}
+
+pub fn check_rollback_provider_version(allocation_id: &str, uid: &str, old: &str, new: &str)
+    requires allocation_id@.len() > 0, uid@.len() > 0, old@.len() > 0, new@.len() > 0,
+        old@ != new@,
+{
+    let expected = RollbackAllocation { allocation_id, claim: Some((uid, old)), controller: None };
+    let observed = RollbackAllocation { claim: Some((uid, new)), ..expected };
+    let qualified = rollback_target_is_quiescent(RollbackFinality::Allocation {
+        expected, observed, late_requests_fenced: true, inventory_complete: true, surviving_pods: 0,
+    });
+    assert(!qualified); // checks provider_object_result with check_rollback_provider_version in fenced_timeout::quiescence_binds_target_and_requires_finality
+}
+
+pub fn check_rollback_receiver_identity(runtime_id: &str, boot_id: &str, slot: &str, changed_slot: &str)
+    requires runtime_id@.len() > 0, boot_id@.len() > 0, slot@.len() > 0, changed_slot@.len() > 0,
+        slot@ != changed_slot@,
+{
+    let expected = RollbackReceiver { runtime_id, boot_id, scope_id: slot };
+    let observed = RollbackReceiver { scope_id: changed_slot, ..expected };
+    let qualified = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected, observed, old_fence: 3, new_fence: 4, surviving_processes: 0,
+    });
+    assert(!qualified); // checks rollback_target_result with check_rollback_receiver_identity in fenced_timeout::quiescence_binds_target_and_requires_finality
+}
+
+pub fn check_rollback_finality(target: RollbackReceiver<'_>)
+    requires target.runtime_id@.len() > 0, target.boot_id@.len() > 0, target.scope_id@.len() > 0,
+{
+    let equal_fence = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected: target, observed: target, old_fence: 3, new_fence: 3, surviving_processes: 0,
+    });
+    assert(!equal_fence); // checks rollback_finality_result with check_rollback_finality in fenced_timeout::quiescence_binds_target_and_requires_finality
+    let fenced = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected: target, observed: target, old_fence: 3, new_fence: 4, surviving_processes: 0,
+    });
+    assert(fenced);
+}
+
+}

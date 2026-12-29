@@ -1,0 +1,89 @@
+verus! {
+
+pub open spec fn phase_b_result<T, Delay, Wake>(
+    observed: Option<Result<T, PhaseBError<Delay, Wake>>>,
+    within_budget: bool,
+    result: PhaseBAction<T, Delay, Wake>,
+) -> bool {
+    let custody_lost = observed matches Some(Err(PhaseBError::CustodyLost));
+    &&& (result is Superseded <==> custody_lost)
+    &&& (result is Deadline <==> !custody_lost && (observed is None || !within_budget))
+    &&& (result is Publish <==> within_budget && observed matches Some(Ok(_)))
+    &&& (result is RetryAfter <==> within_budget && observed matches Some(Err(PhaseBError::RetryAfter(_))))
+    &&& (result is RetryNativeHomeAt <==> within_budget && observed matches Some(Err(PhaseBError::RetryNativeHomeAt { .. })))
+    &&& (result is EffectRefused <==> within_budget && observed matches Some(Err(PhaseBError::Fatal)))
+    &&& (result is CreateCredentialExpiry <==> within_budget && observed matches Some(Err(PhaseBError::CreateCredentialExpiry)))
+    &&& (result is RetainedRuntimeUnverified <==> within_budget && observed matches Some(Err(PhaseBError::RetainedRuntimeUnverified)))
+    &&& (result matches PhaseBAction::Publish(output) ==> observed == Some(Ok(output)))
+    &&& (result matches PhaseBAction::RetryAfter(delay) ==> observed == Some(Err(PhaseBError::RetryAfter(delay))))
+    &&& (result matches PhaseBAction::RetryNativeHomeAt { ready_at, class } ==>
+        observed == Some(Err(PhaseBError::RetryNativeHomeAt { ready_at, class })))
+}
+
+pub open spec fn bounded_timestamp(value: int) -> int {
+    if value < i64::MIN as int {
+        i64::MIN as int
+    } else if value > i64::MAX as int {
+        i64::MAX as int
+    } else {
+        value
+    }
+}
+
+pub open spec fn saturated_timestamp_result(value: i128, result: i64) -> bool {
+    result as int == bounded_timestamp(value as int)
+}
+
+pub open spec fn retry_timestamp_result(
+    now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: i64, result: i64,
+) -> bool {
+    exists|future: i64, timestamp: i64|
+        #[trigger] saturated_timestamp_result((now_ms as int + wait_ms as int) as i128, future)
+        && #[trigger] saturated_timestamp_result((future as int - elapsed_ms as int) as i128, timestamp)
+        && result <= timestamp
+        && result <= deadline_ms
+        && (result == timestamp || result == deadline_ms)
+}
+
+pub open spec fn rollback_scope_result(create_credential_expiry: bool, scope: RollbackScope, result: bool) -> bool {
+    !result <==> create_credential_expiry && scope is Other
+}
+
+pub open spec fn rollback_authority_result(
+    expected: Option<RollbackAuthority<'_>>, observed: RollbackAuthority<'_>, result: bool,
+) -> bool {
+    result == (expected matches Some(wanted)
+        && (wanted.action_key@, wanted.runtime_generation, wanted.owner_member@, wanted.owner_epoch)
+            == (observed.action_key@, observed.runtime_generation, observed.owner_member@, observed.owner_epoch))
+}
+
+pub open spec fn provider_object_result(expected: Option<(&str, &str)>, observed: Option<(&str, &str)>, result: bool) -> bool {
+    result == ((expected is None && observed is None)
+        || (expected matches Some((uid, version)) && observed matches Some((actual_uid, actual_version))
+            && uid@.len() > 0 && version@.len() > 0 && (uid@, version@) == (actual_uid@, actual_version@)))
+}
+
+pub open spec fn rollback_target_result(expected: RollbackReceiver<'_>, observed: RollbackReceiver<'_>, result: bool) -> bool {
+    let wanted = (expected.runtime_id@, expected.boot_id@, expected.scope_id@);
+    let recorded = (observed.runtime_id@, observed.boot_id@, observed.scope_id@);
+    result == (wanted == recorded && recorded.0.len() > 0 && recorded.1.len() > 0 && recorded.2.len() > 0)
+}
+
+pub open spec fn rollback_finality_result(facts: RollbackFinality<'_>, result: bool) -> bool {
+    let allocation = facts matches RollbackFinality::Allocation {
+        expected, observed, late_requests_fenced: true,
+        inventory_complete: true, surviving_pods: 0,
+    } && expected.allocation_id@.len() > 0 && expected.allocation_id@ == observed.allocation_id@
+        && provider_object_result(expected.claim, observed.claim, true)
+        && provider_object_result(expected.controller, observed.controller, true);
+    let slot = facts matches RollbackFinality::AgentSlot {
+        expected, observed, old_fence, new_fence, surviving_processes: 0,
+    } && old_fence < new_fence && rollback_target_result(expected, observed, true);
+    let retained = facts matches RollbackFinality::RetainedRuntime {
+        expected, observed, is_sandbox_pause: true, suspend_dispatch_closed: true,
+        original_runtime_ready: true,
+    } && rollback_target_result(expected, observed, true);
+    result == (allocation || slot || retained)
+}
+
+}

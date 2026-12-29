@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
+    ProviderObjectVersion, QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::SandboxId;
@@ -402,6 +402,55 @@ async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
         assert_eq!(dispatcher.run(&ctx).await.unwrap(), expected);
         assert_eq!(execution.steps.into_inner().unwrap(), steps);
     }
+}
+
+#[test]
+fn rollback_proof_preserves_provider_object_roles_and_phase() {
+    let mut ctx = operation(MajorOpKind::ProvisionSandbox);
+    let claim = ProviderObjectVersion {
+        uid: "claim".into(),
+        resource_version: "7".into(),
+    };
+    let controller = ProviderObjectVersion {
+        uid: "controller".into(),
+        resource_version: "8".into(),
+    };
+    ctx.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "allocation-fixture".into(),
+        claim: Some(claim.clone()),
+        controller: Some(controller.clone()),
+    };
+    let proof = |ctx: &OperationContext, target, owner_epoch| {
+        QuiescenceProof::confirm(
+            ctx,
+            QuiescenceEvidence::Allocation {
+                authority: QuiescenceAuthority {
+                    action_key: ctx.quiescence_key().as_str().into(),
+                    runtime_generation: ctx.runtime_generation,
+                    owner_member: ctx.lease.owner_member.clone(),
+                    owner_epoch,
+                },
+                target,
+                late_requests_fenced: true,
+                inventory_complete: true,
+                surviving_pods: 0,
+            },
+        )
+    };
+    assert!(proof(&ctx, ctx.quiescence_target.clone(), ctx.owner_epoch).is_none());
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    assert!(proof(&ctx, ctx.quiescence_target.clone(), ctx.owner_epoch).is_some());
+    assert!(proof(&ctx, ctx.quiescence_target.clone(), ctx.owner_epoch + 1).is_none());
+    assert!(proof(
+        &ctx,
+        QuiescenceTarget::Allocation {
+            allocation_id: "allocation-fixture".into(),
+            claim: Some(controller),
+            controller: Some(claim),
+        },
+        ctx.owner_epoch,
+    )
+    .is_none());
 }
 
 #[tokio::test(start_paused = true)]
