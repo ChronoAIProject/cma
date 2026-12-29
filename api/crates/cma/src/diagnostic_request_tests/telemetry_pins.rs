@@ -56,10 +56,7 @@ fn historical_telemetry_paths_share_the_kit_items() {
 fn assert_same_context(seen: &DiagnosticContext, expected: &DiagnosticContext) {
     assert!(Arc::ptr_eq(&seen.route, &expected.route));
     assert!(Arc::ptr_eq(&seen.request_hash, &expected.request_hash));
-    assert_eq!(
-        (seen.worker, seen.phase),
-        (expected.worker, expected.phase)
-    );
+    assert_eq!((seen.worker, seen.phase), (expected.worker, expected.phase));
 }
 
 #[test]
