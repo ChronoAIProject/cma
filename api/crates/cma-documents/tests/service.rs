@@ -34,13 +34,13 @@ async fn source_names_and_revision_bytes_survive_metadata_only_edits() {
     let (service, store) = service();
     let owner = caller("owner");
     let document = service.create(&owner, "create", create()).await.unwrap();
-    assert_eq!(document.id, "doc_58fa0b383155a89ae933a66b75f2397");
+    assert_eq!(document.id, "doc_d58fa0b383155a89ae933a66b75f2397");
     let record = store.get(&document.id).await.unwrap().unwrap();
     assert_eq!(
         record.creation_fingerprint,
         "9bd54029ed071db7c10d17d2a96cef41667514a5e2497107f5f9d8d003e48933"
     );
-    assert_eq!(record.revisions[0].object_key, "documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md");
+    assert_eq!(record.revisions[0].object_key, "documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_d58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md");
     assert_eq!(
         serde_json::to_string(&record.metadata.access).unwrap(),
         r#""owner""#
