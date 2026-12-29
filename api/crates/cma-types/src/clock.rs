@@ -8,6 +8,8 @@ mod calendar;
 use calendar::*;
 
 #[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
 include!("clock_spec.rs");
 
 /// A given instant as RFC 3339 in UTC.
@@ -31,7 +33,7 @@ pub fn rfc3339_at(time: std::time::SystemTime) -> String {
 /// [`std::time::SystemTime`] to the epoch; callers using a parsed value as an
 /// interval bound must therefore reject zero rather than turn one bad clock
 /// read into a charge stretching back to 1970.
-// formal: core — Parse the exact UTC stamp by passing all of its bytes to the calendar parser. | clock::calendar::parse_utc
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures utc_text_result(stamp@, result)))]
 pub fn seconds_from_rfc3339(stamp: &str) -> Option<u64> {
     parse_utc(stamp.as_bytes())
 }

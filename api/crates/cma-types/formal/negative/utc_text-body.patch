@@ -1,0 +1,8 @@
+--- a/src/clock.rs
++++ b/src/clock.rs
+@@ -36,4 +36,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures utc_text_result(stamp@, result)))]
+ pub fn seconds_from_rfc3339(stamp: &str) -> Option<u64> {
+-    parse_utc(stamp.as_bytes())
++    parse_utc("1970-01-01T00:00:00Z".as_bytes())
+ }

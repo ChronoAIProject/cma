@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 /// SHA-256 of canonical JSON with recursively sorted keys and no whitespace.
-// formal: blocked — Canonicalize and serialize through the JSON library.
+// formal: blocked — Canonicalize and serialize through the JSON library. | checks::basics::canonical_content_digest
 pub fn content_digest<T: Serialize>(content: &T) -> Result<String, serde_json::Error> {
     let value = serde_json::to_value(content)?;
     let bytes = serde_json::to_vec(&canonicalize(value))?;
@@ -11,7 +11,7 @@ pub fn content_digest<T: Serialize>(content: &T) -> Result<String, serde_json::E
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-// formal: open — Recursively sort object keys while preserving every array and scalar.
+// formal: blocked — Recursively sort JSON object keys while preserving every array and scalar. | checks::basics::canonical_content_digest
 fn canonicalize(value: Value) -> Value {
     match value {
         Value::Array(values) => Value::Array(values.into_iter().map(canonicalize).collect()),

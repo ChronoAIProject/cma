@@ -59,6 +59,12 @@ pub fn check_parse_utc() {
     assert(early.is_none() && bad.is_none());
 }
 
+pub fn check_utc_text_result() {
+    proof { reveal_strlit(""); }
+    let result = cma_types::seconds_from_rfc3339("");
+    assert(result.is_none()); // checks utc_text_result as utc_text with check_utc_text_result in checks::basics::malformed_clock
+}
+
 pub fn calendar_limits() {
     assert(cal::year_start(0, (-366) as i64) && cal::year_start(1, 0));
     assert(cal::month_start(2000, 3, 60) && cal::month_start(2100, 3, 59));

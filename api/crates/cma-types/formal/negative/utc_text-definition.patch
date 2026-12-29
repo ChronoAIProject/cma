@@ -1,0 +1,8 @@
+--- a/src/clock_spec.rs
++++ b/src/clock_spec.rs
+@@ -7,4 +7,4 @@
+
+ pub open spec fn utc_text_result(stamp: Seq<char>, result: Option<u64>) -> bool {
+-    calendar::timestamp(vstd::utf8::encode_utf8(stamp), result)
++    calendar::timestamp(vstd::utf8::encode_utf8(stamp), result) || result == Some(0)
+ }
