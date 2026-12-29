@@ -29,7 +29,7 @@ enum LedgerSourceFormatEncoding {
 }
 
 impl Serialize for LedgerSourceFormatV1 {
-    // formal: no decision — Serialize the fixed source-format variant.
+    // formal: blocked — Serialize the corresponding v1 or v2 source-format label. | Serde boundary | Serde owns variant serialization. | wire_workspace::binding_decoder_and_refusal_precedence_are_stable
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let encoded = match self {
             Self::V1 => LedgerSourceFormatEncoding::V1,
@@ -133,7 +133,7 @@ struct LedgerBindingEncodingRef<'a> {
 }
 
 impl Serialize for LedgerBindingV1 {
-    // formal: no decision — Send the binding fields through the generated serializer.
+    // formal: blocked — Emit binding fields in retained wire order. | Serde boundary | Serde owns field serialization. | wire_workspace::binding_decoder_and_refusal_precedence_are_stable
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         LedgerBindingEncodingRef {
             format: &self.format,
@@ -266,7 +266,7 @@ impl LedgerBindingV1 {
 }
 
 impl std::fmt::Debug for LedgerBindingV1 {
-    // formal: no decision — Render the established structured identifier as the sole diagnostic field.
+    // formal: core — Render only the structured binding digest. | formatting | The core writes its complete hash input. sha2 and std::fmt supply the hash and format the output. | runtime_ledger_maintenance::binding_encoding::encode_binding
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LedgerBindingV1")
             .field("binding_sha256", &self.identity_hash())
@@ -323,7 +323,7 @@ impl LedgerBindingArtifactV1 {
 }
 
 impl std::fmt::Debug for LedgerBindingArtifactV1 {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the byte count and byte digest without the artifact data. | formatting | std::fmt owns debug-struct formatting and writes. | wire_workspace::binding_decoder_and_refusal_precedence_are_stable
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LedgerBindingArtifactV1")
             .field("bytes", &self.bytes.len())

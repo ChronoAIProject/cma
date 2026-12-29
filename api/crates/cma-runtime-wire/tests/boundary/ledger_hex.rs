@@ -410,6 +410,10 @@ fn ledger_collection_artifact_retains_exact_length_bounds() {
     let original: LedgerCollectionArtifactReferenceV1 = serde_json::from_slice(bytes).unwrap();
     assert!(original.validate());
     assert_eq!(serde_json::to_vec(&original).unwrap(), bytes);
+    assert_eq!(
+        format!("{original:?}"),
+        r#"LedgerCollectionArtifactReferenceV1 { binding_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", group_key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", plan_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", artifacts_sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", artifact_lengths: [2097152, 65536, 4194304], .. }"#
+    );
     for index in 0..3 {
         for length in [0, original.artifact_lengths[index] + 1] {
             let mut changed = original.clone();

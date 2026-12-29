@@ -17,7 +17,7 @@ macro_rules! wire_record {
         struct $borrowed<'a> { $( $field: &'a $ty, )+ }
 
         impl Serialize for $public {
-            // formal: no decision — Borrow every wire field in its retained order and invoke the Serde serializer.
+            // formal: blocked — Emit all wire fields in their retained order. | Serde boundary | The generated Serde serializer owns the field and tag encoding. | wire_workspace::collection_decoders_keep_tag_and_field_refusals
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 $borrowed { $( $field: &self.$field, )+ }.serialize(serializer)
             }
@@ -110,7 +110,7 @@ enum GroupRef<'a> {
 }
 
 impl Serialize for CollectionGroup {
-    // formal: no decision — Serialize the corresponding wire variant and its unchanged identifiers.
+    // formal: blocked — Emit the corresponding group variant and its unchanged identifiers. | Serde boundary | The generated Serde serializer owns the field and tag encoding. | wire_workspace::collection_decoders_keep_tag_and_field_refusals
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = match self {
             Self::Agent { agent_id } => GroupRef::Agent { agent_id },
@@ -137,7 +137,7 @@ enum GroupDecisionWire {
     RetainUnknown,
 }
 impl Serialize for LedgerGroupDecisionV1 {
-    // formal: no decision — Serialize the corresponding fixed decision tag.
+    // formal: blocked — Emit the corresponding fixed decision tag. | Serde boundary | The generated Serde serializer owns the field and tag encoding. | wire_workspace::collection_decoders_keep_tag_and_field_refusals
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = match self {
             Self::SettledDeleted => GroupDecisionWire::SettledDeleted,

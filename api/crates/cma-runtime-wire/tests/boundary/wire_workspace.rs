@@ -246,6 +246,26 @@ fn binding_decoder_and_refusal_precedence_are_stable() {
     let artifact = LedgerBindingArtifactV1::parse_for(&original, &accepted).unwrap();
     assert_eq!(artifact.original_bytes(), &original);
     assert_eq!(artifact.binding(), &accepted);
+    assert_eq!(
+        format!("{accepted:?}"),
+        r#"LedgerBindingV1 { binding_sha256: "85ce9c95f971e3c9c84a4a926ac2f64b7e84704172e77f12998891d6c5dd2e4d" }"#
+    );
+    assert_eq!(
+        format!("{artifact:?}"),
+        format!(
+            "LedgerBindingArtifactV1 {{ bytes: {}, bytes_sha256: {:?} }}",
+            original.len(),
+            artifact.bytes_sha256()
+        )
+    );
+    assert_eq!(
+        serde_json::to_string(&LedgerSourceFormatV1::V1).unwrap(),
+        r#""v1""#
+    );
+    assert_eq!(
+        serde_json::to_string(&LedgerSourceFormatV1::V2).unwrap(),
+        r#""v2""#
+    );
     let mut bad_accepted = accepted.clone();
     bad_accepted.sandbox_revision = 0;
     assert_eq!(
