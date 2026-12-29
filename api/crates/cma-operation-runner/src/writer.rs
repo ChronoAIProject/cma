@@ -337,7 +337,9 @@ pub fn plan_removal(snapshot: RemovalSnapshot<'_>, request: ClaimRequest) -> Lea
 /// Rule — Use the earlier of the two encoded expiry stamps.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_result(requested, numbered, result)))]
 pub fn cap_expiry(requested: String, numbered: String) -> String {
-    if numbered_expiry_first(requested.as_str().as_bytes(), numbered.as_str().as_bytes()) {
+    let requested_text = requested.as_str();
+    let numbered_text = numbered.as_str();
+    if numbered_expiry_first(requested_text.as_bytes(), numbered_text.as_bytes()) {
         numbered
     } else {
         requested
