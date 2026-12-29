@@ -115,7 +115,9 @@ fn reference_component(reference: &str) -> Option<Component> {
     Some((kind.to_owned(), name))
 }
 
-fn dependencies(value: &Value, found: &mut BTreeSet<Component>) {
+/// Collect schema references from a fragment.
+#[doc(hidden)]
+pub fn dependencies(value: &Value, found: &mut BTreeSet<Component>) {
     match value {
         Value::Array(values) => {
             for value in values {

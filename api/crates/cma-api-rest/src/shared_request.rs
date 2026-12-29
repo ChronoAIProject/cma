@@ -12,6 +12,12 @@ pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> 
     })
 }
 
+/// Return whether the caller requested retained tool exit codes.
+// formal: blocked — The shared Prefer extractor applies the HTTP token grammar.
+pub fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
+    request_preferences(headers, "cma-tool-exit-codes")
+}
+
 /// Project the Responses predecessor mismatch as a problem document.
 // formal: no decision — Render the fixed predecessor refusal.
 pub fn previous_conflict() -> Response {

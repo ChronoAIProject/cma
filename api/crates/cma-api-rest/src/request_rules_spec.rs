@@ -54,4 +54,20 @@ pub open spec fn key_problem_rule(
         && detail == "This Idempotency-Key already names a different request.")
 }
 
+pub open spec fn idempotency_fields_rule(
+    first: Option<&[u8]>,
+    repeated: bool,
+    result: Result<Option<&[u8]>, IdempotencyProblem>,
+) -> bool {
+    &&& ((result is Err) <==> first.is_some() && repeated)
+    &&& (result is Err ==> result->Err_0 is Invalid)
+    &&& (result is Ok ==> result->Ok_0 == first)
+}
+
+pub open spec fn required_key_rule<T>(key: Option<T>, result: Result<T, IdempotencyProblem>) -> bool {
+    &&& ((result is Ok) <==> key.is_some())
+    &&& (result is Ok ==> result->Ok_0 == key.unwrap())
+    &&& (result is Err ==> result->Err_0 is Missing)
+}
+
 }

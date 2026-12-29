@@ -11,6 +11,7 @@ use crate::{
     rest::instance_problem::InstanceProblem, AgentConversationState, AuthenticatedResourceCaller,
 };
 
+#[path = "commands/errors.rs"]
 mod errors;
 pub use errors::{admission_failure, receipt_headers};
 

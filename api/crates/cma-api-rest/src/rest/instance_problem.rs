@@ -8,7 +8,7 @@ use layer2_core::sandbox::{AgentOperationError, AgentReadError, AgentServiceErro
 use layer2_core::RuntimeCapability;
 
 use super::{problem_document, problem_response};
-use configuration_write::ConfigurationWriteReason;
+pub use configuration_write::ConfigurationWriteReason;
 
 #[path = "configuration_write.rs"]
 pub(super) mod configuration_write;

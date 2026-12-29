@@ -4,7 +4,7 @@ use serde_json::Value;
 
 #[cfg(test)]
 use {
-    cma_api_rest::rest::openapi::{prune_components, HTTP_METHODS as METHODS},
+    cma_api_rest::rest::openapi::{dependencies, prune_components, HTTP_METHODS as METHODS},
     serde_json::json,
     std::collections::BTreeSet,
 };

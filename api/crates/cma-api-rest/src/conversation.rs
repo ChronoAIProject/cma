@@ -19,6 +19,7 @@ use crate::rest::{problem_document, problem_response};
 #[path = "conversation_checkpoint_tests.rs"]
 mod checkpoint_tests;
 
+#[path = "conversation/commands.rs"]
 pub mod commands;
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
@@ -30,6 +31,7 @@ pub struct AnswerContextRequest {
 }
 
 #[cfg(test)]
+#[path = "conversation/command_test_support.rs"]
 pub(crate) mod command_test_support;
 
 #[cfg(test)]

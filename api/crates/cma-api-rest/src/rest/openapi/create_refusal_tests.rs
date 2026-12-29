@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 #[test]
 fn create_refusals_describe_both_envelopes_and_attempt_only_evidence() {
     let full = serde_json::to_value(crate::rest::openapi::document()).unwrap();
-    let focused = crate::rest::openapi::agent_manager::document();
+    let focused = crate::rest::openapi::agent_manager_document();
     for path in CREATE_PATHS {
         let response = &full["paths"][path]["post"]["responses"]["503"];
         if path == "/api/v1/agents" {

@@ -24,7 +24,7 @@ pub(in crate::rest) fn private_response(mut response: Response) -> Response {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ConfigurationWriteReason {
+pub enum ConfigurationWriteReason {
     DispatchInProgress,
     DispatchRecoveryRequired,
     StaleRevision,
