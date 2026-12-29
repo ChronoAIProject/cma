@@ -57,23 +57,24 @@ impl MediaUploadStore for LostReceipt {
     async fn get_media_upload(
         &self,
         id: &str,
-    ) -> Result<Option<MediaUploadRecord>, BindingMediaError> {
+    ) -> Result<Option<MediaUploadRecord>, cma_conversation_service::media_continuations::MediaError>
+    {
         self.store.get_media_upload(id).await
     }
     async fn reserve_media_upload(
         &self,
         value: &MediaUploadRecord,
-    ) -> Result<MediaUploadRecord, BindingMediaError> {
+    ) -> Result<MediaUploadRecord, cma_conversation_service::media_continuations::MediaError> {
         self.store.reserve_media_upload(value).await
     }
     async fn complete_media_upload(
         &self,
         value: &MediaUploadRecord,
         receipt: &AgentAttachment,
-    ) -> Result<MediaUploadRecord, BindingMediaError> {
+    ) -> Result<MediaUploadRecord, cma_conversation_service::media_continuations::MediaError> {
         let saved = self.store.complete_media_upload(value, receipt).await?;
         if self.lose.swap(false, Ordering::SeqCst) {
-            Err(BindingMediaError::Unavailable)
+            Err(cma_conversation_service::media_continuations::MediaError::Unavailable)
         } else {
             Ok(saved)
         }

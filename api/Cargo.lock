@@ -571,7 +571,12 @@ dependencies = [
  "async-trait",
  "cma-sandbox-domain",
  "layer2-core",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
  "tokio",
+ "url",
 ]
 
 [[package]]

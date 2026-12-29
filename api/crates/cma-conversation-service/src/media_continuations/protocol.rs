@@ -2,7 +2,7 @@
 //! its complete domain schema over HTTP; no Gateway implementation is linked.
 use serde::{Deserialize, Serialize};
 
-use layer1_public::rest::binding_media::BindingMediaError;
+use super::MediaError;
 
 pub const MAX_CONTINUATION_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_CONTINUATION_FILE_BYTES: u64 = 20 * 1024 * 1024;
@@ -42,7 +42,7 @@ pub struct MediaArtifactClaim {
     pub text_sha256: Option<String>,
 }
 impl MediaArtifactClaim {
-    pub fn validate(&self) -> Result<(), BindingMediaError> {
+    pub fn validate(&self) -> Result<(), MediaError> {
         if self.attachment_index >= 32
             || !valid_digest(&self.content_sha256)
             || !valid_digest(&self.source_sha256)
@@ -69,7 +69,7 @@ impl MediaArtifactClaim {
             || self.kind == MediaContinuationKind::Original
                 && self.content_sha256 != self.source_sha256
         {
-            return Err(BindingMediaError::Invalid);
+            return Err(MediaError::Invalid);
         }
         Ok(())
     }
@@ -83,7 +83,7 @@ impl MediaArtifactClaim {
         }
     }
 
-    pub fn validate_derived_text(&self, text: &str) -> Result<(), BindingMediaError> {
+    pub fn validate_derived_text(&self, text: &str) -> Result<(), MediaError> {
         self.validate()?;
         let valid = match self.kind {
             MediaContinuationKind::Original => text.is_empty(),
@@ -94,7 +94,7 @@ impl MediaArtifactClaim {
             }
         };
         if !valid {
-            return Err(BindingMediaError::Invalid);
+            return Err(MediaError::Invalid);
         }
         Ok(())
     }
@@ -106,14 +106,14 @@ pub fn supplement_text(
     artifact: &MediaArtifactClaim,
     path: &str,
     derived_text: &str,
-) -> Result<String, BindingMediaError> {
+) -> Result<String, MediaError> {
     artifact.validate_derived_text(derived_text)?;
     if !path.starts_with("/home/attachments/")
         || path.len() > 1024
         || path.chars().any(char::is_control)
         || path.split('/').any(|part| matches!(part, "." | ".."))
     {
-        return Err(BindingMediaError::Invalid);
+        return Err(MediaError::Invalid);
     }
     let mut text = format!(
         "Attachment available: {}\nPath: {}\nMedia type: {}\nSize: {} bytes\nSource SHA-256: {}",

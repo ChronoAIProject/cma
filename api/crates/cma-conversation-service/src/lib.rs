@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod execution;
+pub mod media_continuations;
 mod preparation;
 pub mod readiness;
 mod reconcile_schedule;

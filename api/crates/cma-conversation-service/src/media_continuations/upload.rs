@@ -1,18 +1,11 @@
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
-use super::{MediaContinuations, MediaUploadRecord};
-use layer1_public::{
-    rest::binding_media::{
-        BindingMediaError as Error, BindingMediaPath, BindingMediaService, BindingMediaSupplement,
-        BindingMediaUpload, BindingMediaUploadParams,
-    },
-    AuthenticatedResourceCaller,
+use super::{
+    MediaCaller, MediaContinuations, MediaError as Error, MediaPath, MediaUploadParams,
+    MediaUploadRecord,
 };
-use layer2_core::sandbox::{
-    agent_attachments::{
-        AgentAttachment, AttachmentAdmission, AttachmentError, AttachmentMetadata,
-        AttachmentSourceGuard,
-    },
-    agent_io::AgentResponseReading,
+use layer2_core::sandbox::agent_attachments::{
+    AgentAttachment, AttachmentAdmission, AttachmentError, AttachmentMetadata,
+    AttachmentSourceGuard,
 };
 use std::sync::Arc;
 
@@ -33,14 +26,13 @@ impl AttachmentSourceGuard for UploadProof {
             })
     }
 }
-struct Upload {
+pub struct MediaUpload {
     service: Arc<MediaContinuations>,
     record: MediaUploadRecord,
     admission: AttachmentAdmission,
 }
-#[async_trait::async_trait]
-impl BindingMediaUpload for Upload {
-    async fn upload(self: Box<Self>, bytes: Vec<u8>) -> Result<AgentAttachment, Error> {
+impl MediaUpload {
+    pub async fn upload(self, bytes: Vec<u8>) -> Result<AgentAttachment, Error> {
         if bytes.len() as u64 != self.record.artifact.size_bytes
             || sha256(&bytes) != self.record.artifact.source_sha256
         {
@@ -70,12 +62,11 @@ impl BindingMediaUpload for Upload {
         saved.receipt.ok_or(Error::Unavailable)
     }
 }
-#[async_trait::async_trait]
-impl BindingMediaService for MediaContinuations {
-    async fn attachment(
+impl MediaContinuations {
+    pub async fn attachment(
         &self,
-        caller: AuthenticatedResourceCaller,
-        path: BindingMediaPath,
+        caller: MediaCaller<'_>,
+        path: MediaPath,
     ) -> Result<AgentAttachment, Error> {
         let (parent, _) = self.parent_for_caller(&caller, &path).await?;
         let record = self
@@ -90,14 +81,14 @@ impl BindingMediaService for MediaContinuations {
         record.receipt.ok_or(Error::NotFound)
     }
 
-    async fn prepare_upload(
+    pub async fn prepare_upload(
         self: Arc<Self>,
-        caller: AuthenticatedResourceCaller,
-        path: BindingMediaPath,
-        params: BindingMediaUploadParams,
+        caller: MediaCaller<'_>,
+        path: MediaPath,
+        params: MediaUploadParams,
         media_type: String,
         size_bytes: u64,
-    ) -> Result<Box<dyn BindingMediaUpload>, Error> {
+    ) -> Result<MediaUpload, Error> {
         let (parent, authorized) = self.parent_for_caller(&caller, &path).await?;
         let parent = parent.receipt.envelope;
         let artifact = MediaArtifactClaim {
@@ -150,19 +141,11 @@ impl BindingMediaService for MediaContinuations {
                 }),
             )
             .map_err(attachment_error)?;
-        Ok(Box::new(Upload {
+        Ok(MediaUpload {
             service: self,
             record,
             admission,
-        }))
-    }
-    async fn supplement(
-        &self,
-        caller: AuthenticatedResourceCaller,
-        path: BindingMediaPath,
-        body: BindingMediaSupplement,
-    ) -> Result<AgentResponseReading, Error> {
-        self.admit_supplement(caller, path, body).await
+        })
     }
 }
 fn attachment_error(error: AttachmentError) -> Error {

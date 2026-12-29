@@ -1,18 +1,17 @@
 use super::protocol::{sha256, supplement_text, MediaArtifactClaim};
-use super::{MediaContinuations, MediaUploadRecord};
-use layer1_public::{
-    rest::binding_media::{BindingMediaError as Error, BindingMediaPath, BindingMediaSupplement},
-    AuthenticatedResourceCaller,
+use super::{
+    MediaCaller, MediaContinuations, MediaError as Error, MediaPath, MediaSupplement,
+    MediaUploadRecord,
 };
 use layer2_core::sandbox::agent_io::{
     AgentResponseReading, CommandAdmissionError, CommandLedgerError, ExternalEventContinuation,
 };
 impl MediaContinuations {
-    pub(super) async fn admit_supplement(
+    pub async fn supplement(
         &self,
-        caller: AuthenticatedResourceCaller,
-        path: BindingMediaPath,
-        body: BindingMediaSupplement,
+        caller: MediaCaller<'_>,
+        path: MediaPath,
+        body: MediaSupplement,
     ) -> Result<AgentResponseReading, Error> {
         let (parent, _) = self.parent_for_caller(&caller, &path).await?;
         let parent_response_id = parent.receipt.response_id.clone().ok_or(Error::Forbidden)?;
@@ -62,8 +61,8 @@ impl MediaContinuations {
         };
         self.commands
             .admit_external_continuation(
-                &caller.context,
-                caller.credential.as_ref().ok_or(Error::Forbidden)?.value(),
+                caller.context,
+                caller.credential.ok_or(Error::Forbidden)?,
                 proof,
                 text,
                 self,

@@ -1,8 +1,4 @@
-use super::MediaContinuations;
-use layer1_public::{
-    rest::binding_media::{BindingMediaError as Error, BindingMediaPath},
-    AuthenticatedResourceCaller,
-};
+use super::{MediaCaller, MediaContinuations, MediaError as Error, MediaPath};
 use layer2_core::{
     resource_access::{
         AccessPurpose, AuthorizedResource, CredentialSource, ResourceCapability, ResourceTarget,
@@ -13,8 +9,8 @@ use layer2_core::{
 impl MediaContinuations {
     pub(super) async fn parent_for_caller(
         &self,
-        caller: &AuthenticatedResourceCaller,
-        path: &BindingMediaPath,
+        caller: &MediaCaller<'_>,
+        path: &MediaPath,
     ) -> Result<(AdmittedAgentCommand, AuthorizedResource), Error> {
         if caller.context.credential_source != CredentialSource::Binding
             || path.attachment_index >= 32
@@ -34,12 +30,12 @@ impl MediaContinuations {
             .ok_or(Error::Forbidden)?;
         parent.validate().map_err(|_| Error::Unavailable)?;
         self.validate_parent(&parent.receipt.envelope)?;
-        let credential = caller.credential.as_ref().ok_or(Error::Forbidden)?;
+        let credential = caller.credential.ok_or(Error::Forbidden)?;
         let authorized = self
             .access
             .authorize(
-                &caller.context,
-                Some(credential.value()),
+                caller.context,
+                Some(credential),
                 &ResourceTarget::Agent {
                     agent_id: parent.receipt.envelope.agent_id.clone(),
                 },

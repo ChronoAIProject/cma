@@ -3,7 +3,7 @@ use super::sandbox_mongo::{
     is_duplicate_key, read_record, record_bson, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 use crate::media_continuations::{MediaUploadRecord, MediaUploadStore};
-use layer1_public::rest::binding_media::BindingMediaError as Error;
+use cma_conversation_service::media_continuations::MediaError as Error;
 use layer2_core::sandbox::agent_attachments::AgentAttachment;
 use mongodb::bson::{doc, Document};
 pub(super) const COLLECTION: &str = "binding_event_media_uploads";

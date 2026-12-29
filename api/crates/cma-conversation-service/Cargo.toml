@@ -9,7 +9,12 @@ publish.workspace = true
 async-trait = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 layer2-core = { workspace = true }
+reqwest = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
@@ -25,7 +30,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check and prepare admitted Agent commands, dispatch with current authority, and pace command reconciliation."
+text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, and admit immutable media continuations."
 items = [
     "MAX_DEFERRED",
     "RECONCILE_AUDIT_INTERVAL",
@@ -42,6 +47,65 @@ items = [
     "ResourceCommandExecution::operations",
     "ResourceCommandExecution::source_guard",
     "ResourceCommandExecution::store",
+    "media_continuations",
+    "media_continuations::MediaCaller",
+    "media_continuations::MediaCaller::context",
+    "media_continuations::MediaCaller::credential",
+    "media_continuations::MediaContinuations",
+    "media_continuations::MediaContinuations::attachment",
+    "media_continuations::MediaContinuations::new",
+    "media_continuations::MediaContinuations::prepare_upload",
+    "media_continuations::MediaContinuations::supplement",
+    "media_continuations::MediaError",
+    "media_continuations::MediaError::Conflict",
+    "media_continuations::MediaError::Forbidden",
+    "media_continuations::MediaError::Invalid",
+    "media_continuations::MediaError::NotFound",
+    "media_continuations::MediaError::NotReady",
+    "media_continuations::MediaError::RuntimeCapacity",
+    "media_continuations::MediaError::TooLarge",
+    "media_continuations::MediaError::Unavailable",
+    "media_continuations::MediaPath",
+    "media_continuations::MediaPath::attachment_index",
+    "media_continuations::MediaPath::binding_id",
+    "media_continuations::MediaPath::conversation_id",
+    "media_continuations::MediaPath::event_id",
+    "media_continuations::MediaSupplement",
+    "media_continuations::MediaSupplement::artifact",
+    "media_continuations::MediaSupplement::derived_text",
+    "media_continuations::MediaSupplement::event_expires_at",
+    "media_continuations::MediaSupplement::gateway_binding_generation",
+    "media_continuations::MediaUpload",
+    "media_continuations::MediaUpload::upload",
+    "media_continuations::MediaUploadParams",
+    "media_continuations::MediaUploadParams::event_expires_at",
+    "media_continuations::MediaUploadParams::gateway_binding_generation",
+    "media_continuations::MediaUploadParams::name",
+    "media_continuations::MediaUploadParams::sha256",
+    "media_continuations::MediaUploadRecord",
+    "media_continuations::MediaUploadRecord::agent_id",
+    "media_continuations::MediaUploadRecord::artifact",
+    "media_continuations::MediaUploadRecord::binding_generation",
+    "media_continuations::MediaUploadRecord::expected_receipt",
+    "media_continuations::MediaUploadRecord::id",
+    "media_continuations::MediaUploadRecord::parent_command_id",
+    "media_continuations::MediaUploadRecord::parent_fingerprint",
+    "media_continuations::MediaUploadRecord::receipt",
+    "media_continuations::MediaUploadRecord::same_intent",
+    "media_continuations::MediaUploadRecord::source_expires_at",
+    "media_continuations::MediaUploadRecord::source_generation",
+    "media_continuations::MediaUploadRecord::validate",
+    "media_continuations::MediaUploadStore",
+    "media_continuations::MediaUploadStore::complete_media_upload",
+    "media_continuations::MediaUploadStore::get_media_upload",
+    "media_continuations::MediaUploadStore::reserve_media_upload",
+    "media_continuations::protocol",
+    "media_continuations::protocol::MAX_CONTINUATION_FILE_BYTES",
+    "media_continuations::protocol::MAX_CONTINUATION_TEXT_BYTES",
+    "media_continuations::protocol::MediaArtifactClaim",
+    "media_continuations::protocol::MediaContinuationKind",
+    "media_continuations::protocol::sha256",
+    "media_continuations::protocol::supplement_text",
     "readiness",
     "readiness::CommandTarget",
     "readiness::CommandTarget::Control",

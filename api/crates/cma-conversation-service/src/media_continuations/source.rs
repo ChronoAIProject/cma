@@ -1,6 +1,6 @@
 use super::protocol::{sha256, MediaArtifactClaim};
+use super::MediaError as Error;
 use super::{MediaContinuations, MediaUploadRecord};
-use layer1_public::rest::binding_media::BindingMediaError as Error;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentContent, CommandAuthorizationError,
     CommandSourceGuard,

@@ -1,20 +1,59 @@
 //! Exact Gateway media artifacts delivered to an already admitted Agent event.
 mod model;
 mod parent;
-pub(crate) mod protocol;
+pub mod protocol;
 mod source;
 mod supplement;
 mod upload;
 use layer2_core::{
-    resource_access::ResourceAccessService,
+    resource_access::{CallerContext, ResourceAccessService},
     sandbox::{
         agent_attachments::AgentAttachmentService,
         agent_io::{AgentCommandAuthorizer, AgentCommandService, AgentCommandStore},
     },
 };
-pub(crate) use model::{MediaUploadRecord, MediaUploadStore};
+pub use model::{MediaUploadRecord, MediaUploadStore};
 use std::sync::Arc;
-pub(crate) struct MediaContinuations {
+pub use upload::MediaUpload;
+pub struct MediaCaller<'a> {
+    pub context: &'a CallerContext,
+    pub credential: Option<&'a str>,
+}
+
+pub struct MediaPath {
+    pub binding_id: String,
+    pub conversation_id: String,
+    pub event_id: String,
+    pub attachment_index: u8,
+}
+
+pub struct MediaUploadParams {
+    pub name: String,
+    pub sha256: String,
+    pub gateway_binding_generation: Option<u64>,
+    pub event_expires_at: i64,
+}
+
+pub struct MediaSupplement {
+    pub gateway_binding_generation: Option<u64>,
+    pub event_expires_at: i64,
+    pub artifact: serde_json::Value,
+    pub derived_text: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MediaError {
+    RuntimeCapacity(layer2_core::sandbox::RuntimeCapacityError),
+    Invalid,
+    Forbidden,
+    Conflict,
+    NotReady,
+    NotFound,
+    TooLarge,
+    Unavailable,
+}
+
+pub struct MediaContinuations {
     commands: Arc<AgentCommandService>,
     store: Arc<dyn AgentCommandStore>,
     uploads: Arc<dyn MediaUploadStore>,
@@ -25,7 +64,7 @@ pub(crate) struct MediaContinuations {
     gateway: url::Url,
 }
 impl MediaContinuations {
-    pub(crate) fn new(
+    pub fn new(
         commands: Arc<AgentCommandService>,
         store: Arc<dyn AgentCommandStore>,
         uploads: Arc<dyn MediaUploadStore>,

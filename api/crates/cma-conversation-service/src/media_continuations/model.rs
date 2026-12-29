@@ -1,11 +1,11 @@
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
-use layer1_public::rest::binding_media::BindingMediaError;
+use super::MediaError;
 use layer2_core::{ids::AgentCommandId, sandbox::agent_attachments::AgentAttachment, AgentId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct MediaUploadRecord {
+pub struct MediaUploadRecord {
     pub id: String,
     pub parent_command_id: AgentCommandId,
     pub parent_fingerprint: String,
@@ -26,10 +26,8 @@ impl MediaUploadRecord {
             )
         )
     }
-    pub fn validate(&self) -> Result<(), BindingMediaError> {
-        self.artifact
-            .validate()
-            .map_err(|_| BindingMediaError::Conflict)?;
+    pub fn validate(&self) -> Result<(), MediaError> {
+        self.artifact.validate().map_err(|_| MediaError::Conflict)?;
         if self.id != Self::id(&self.parent_command_id, self.artifact.attachment_index)
             || self.artifact.kind != MediaContinuationKind::Original
             || self.artifact.text_sha256.is_some()
@@ -42,7 +40,7 @@ impl MediaUploadRecord {
                 .as_ref()
                 .is_some_and(|r| r != &self.expected_receipt())
         {
-            return Err(BindingMediaError::Conflict);
+            return Err(MediaError::Conflict);
         }
         Ok(())
     }
@@ -71,18 +69,15 @@ impl MediaUploadRecord {
     }
 }
 #[async_trait::async_trait]
-pub(crate) trait MediaUploadStore: Send + Sync {
-    async fn get_media_upload(
-        &self,
-        id: &str,
-    ) -> Result<Option<MediaUploadRecord>, BindingMediaError>;
+pub trait MediaUploadStore: Send + Sync {
+    async fn get_media_upload(&self, id: &str) -> Result<Option<MediaUploadRecord>, MediaError>;
     async fn reserve_media_upload(
         &self,
         record: &MediaUploadRecord,
-    ) -> Result<MediaUploadRecord, BindingMediaError>;
+    ) -> Result<MediaUploadRecord, MediaError>;
     async fn complete_media_upload(
         &self,
         record: &MediaUploadRecord,
         receipt: &AgentAttachment,
-    ) -> Result<MediaUploadRecord, BindingMediaError>;
+    ) -> Result<MediaUploadRecord, MediaError>;
 }
