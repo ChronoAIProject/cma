@@ -2,12 +2,25 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod activity_request;
 #[cfg(not(any(test, verus_keep_ghost)))]
 pub mod cached_document;
+#[doc(hidden)]
+pub mod creation_key;
 mod entity_tag;
 mod http_problem;
+#[doc(hidden)]
+pub mod model_lineage;
 mod request_rules;
+#[doc(hidden)]
+pub mod reservation;
+#[doc(hidden)]
+pub mod runtime_update;
+#[doc(hidden)]
+pub mod transfer_charge;
 
+#[doc(hidden)]
+pub use activity_request::*;
 pub use entity_tag::*;
 pub use http_problem::*;
 pub use request_rules::*;

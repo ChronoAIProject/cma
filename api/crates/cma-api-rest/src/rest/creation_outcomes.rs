@@ -1,5 +1,6 @@
 //! Wire identity and minimal evidence for a single Sandbox creation.
 
+use crate::creation_key::{lookup_operation, parse_creation_key, LookupFacts};
 use layer2_core::{operation::valid_idempotency_key, SubjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,7 +10,6 @@ pub(super) mod routes;
 pub use routes::{problem, router, AuthorizedLookup, Backend, Begin, Submission};
 
 pub const LOOKUP_PATH: &str = "/api/v1/sandbox-creation-outcomes/lookup";
-const KEY_PREFIX: &str = "cma1.";
 pub const MAX_LOOKUP_BYTES: usize = 2048;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
@@ -65,11 +65,7 @@ pub struct LookupRequest {
     pub operation_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IdentityError {
-    Invalid,
-    Mismatch,
-}
+pub use crate::creation_key::IdentityError;
 
 pub struct KeyPeriod<'a> {
     pub epoch: &'a str,
@@ -91,26 +87,21 @@ impl LookupRequest {
         owner: &'a SubjectId,
         deployment: &str,
     ) -> Result<Identity<'a>, IdentityError> {
-        let operation = match self.path.as_str() {
-            "/api/v1/sandboxes" if self.operation_id.is_none() => Operation::Sandbox,
-            "/api/v1/agents" if self.claim_id.is_none() => Operation::AgentBootstrap,
-            _ => return Err(IdentityError::Invalid),
-        };
-        if self.version != 1
-            || self.method != "POST"
-            || !lower_hex(&self.deployment, 64)
-            || !lower_hex(&self.fingerprint.digest, 64)
-            || !valid_idempotency_key(self.idempotency_key.as_bytes())
-            || [&self.claim_id, &self.operation_id]
-                .into_iter()
-                .flatten()
-                .any(|id| !lower_hex(id, 32))
-        {
-            return Err(IdentityError::Invalid);
-        }
-        if self.deployment != deployment {
-            return Err(IdentityError::Mismatch);
-        }
+        let operation = lookup_operation(
+            LookupFacts {
+                version: self.version,
+                method: &self.method,
+                path: &self.path,
+                deployment: self.deployment.as_bytes(),
+                expected_deployment: deployment.as_bytes(),
+                wire_digest: self.fingerprint.digest.as_bytes(),
+                valid_key: valid_idempotency_key(self.idempotency_key.as_bytes()),
+                claim_id: self.claim_id.as_deref().map(str::as_bytes),
+                operation_id: self.operation_id.as_deref().map(str::as_bytes),
+            },
+            Operation::Sandbox,
+            Operation::AgentBootstrap,
+        )?;
         Ok(Identity {
             owner,
             deployment: &self.deployment,
@@ -132,28 +123,13 @@ struct CoveredKey<'a> {
 
 impl<'a> CoveredKey<'a> {
     fn parse(key: &'a str) -> Option<Self> {
-        let mut parts = key.strip_prefix(KEY_PREFIX)?.split('.');
-        let epoch = parts.next()?;
-        let day = parts.next()?;
-        let nonce = parts.next()?;
-        let binding = parts.next()?;
-        let day_number = day
-            .parse::<u32>()
-            .ok()
-            .filter(|value| value.to_string() == day)?;
-        if parts.next().is_some()
-            || !lower_hex(epoch, 32)
-            || !lower_hex(nonce, 32)
-            || !lower_hex(binding, 64)
-        {
-            return None;
-        }
+        let fields = parse_creation_key(key.as_bytes())?;
         Some(Self {
-            epoch,
-            day,
-            day_number,
-            nonce,
-            binding,
+            epoch: std::str::from_utf8(fields.epoch).ok()?,
+            day: std::str::from_utf8(fields.day).ok()?,
+            day_number: fields.day_number,
+            nonce: std::str::from_utf8(fields.nonce).ok()?,
+            binding: std::str::from_utf8(fields.binding).ok()?,
         })
     }
 }
@@ -186,7 +162,11 @@ impl Identity<'_> {
             self.operation.path(),
             self.wire_digest,
         ]);
-        if self.algorithm != Algorithm::NyxidWire || binding != expected {
+        if !crate::creation_binding_valid(
+            self.algorithm == Algorithm::NyxidWire,
+            binding,
+            &expected,
+        ) {
             return Err(IdentityError::Mismatch);
         }
         Ok(Some(KeyPeriod {

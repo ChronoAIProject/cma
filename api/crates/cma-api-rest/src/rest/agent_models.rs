@@ -210,35 +210,54 @@ fn read_problem(error: layer2_core::sandbox::AgentReadError) -> Response {
     InstanceProblem::from(error).into_response()
 }
 
-fn check_readable(lineage: &AgentLineage) -> Result<(), InstanceProblem> {
-    if lineage.agent.status == AgentStatus::Deleted
-        || matches!(
+fn availability(lineage: &AgentLineage) -> crate::model_lineage::ModelAvailability {
+    crate::model_lineage::model_availability(
+        lineage.agent.status == AgentStatus::Deleted,
+        matches!(
             lineage.sandbox.status,
             SandboxStatus::Retiring | SandboxStatus::Retired
-        )
-    {
+        ),
+        matches!(
+            lineage.agent.status,
+            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+        ),
+        lineage.sandbox.status == SandboxStatus::Active,
+        lineage.sandbox.lifecycle.checkpoint_capture.is_some(),
+    )
+}
+
+fn check_readable(lineage: &AgentLineage) -> Result<(), InstanceProblem> {
+    if availability(lineage) == crate::model_lineage::ModelAvailability::Hidden {
         return Err(InstanceProblem::AgentNotFound);
     }
     Ok(())
 }
 
 fn eligible(lineage: &AgentLineage) -> bool {
-    matches!(
-        lineage.agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && lineage.sandbox.status == SandboxStatus::Active
-        && lineage.sandbox.lifecycle.checkpoint_capture.is_none()
+    availability(lineage) == crate::model_lineage::ModelAvailability::Probe
 }
 
+// formal: core — Read lineage identifiers and credential equality from the domain types. | model_lineage::same_model_lineage
 fn same_scope(before: &AgentLineage, after: &AgentLineage) -> bool {
-    before.agent.id == after.agent.id
-        && before.agent.created_at == after.agent.created_at
-        && before.agent.worktree_id == after.agent.worktree_id
-        && before.agent.creation_worktree_id() == after.agent.creation_worktree_id()
-        && before.agent.workspace_id == after.agent.workspace_id
-        && before.workspace.created_at == after.workspace.created_at
-        && before.sandbox.id == after.sandbox.id
-        && before.sandbox.created_at == after.sandbox.created_at
-        && before.sandbox.owner == after.sandbox.owner
-        && before.sandbox.credential == after.sandbox.credential
+    use crate::model_lineage::{same_model_lineage, ModelLineage};
+
+    fn identity(lineage: &AgentLineage) -> ModelLineage<'_> {
+        ModelLineage {
+            agent: &lineage.agent.id.0,
+            agent_created: &lineage.agent.created_at,
+            worktree: &lineage.agent.worktree_id.0,
+            creation_worktree: &lineage.agent.creation_worktree_id().0,
+            workspace: &lineage.agent.workspace_id.0,
+            workspace_created: &lineage.workspace.created_at,
+            sandbox: &lineage.sandbox.id.0,
+            sandbox_created: &lineage.sandbox.created_at,
+            owner: lineage.sandbox.owner.as_str(),
+        }
+    }
+
+    same_model_lineage(
+        identity(before),
+        identity(after),
+        before.sandbox.credential == after.sandbox.credential,
+    )
 }

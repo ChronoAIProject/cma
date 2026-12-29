@@ -203,7 +203,7 @@ pub fn lower_hex_bytes(bytes: &[u8], length: usize) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'f').contains(&byte)) {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         index += 1;
@@ -232,6 +232,156 @@ pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
     while index < bytes.len() {
         let byte = bytes[index];
         if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// A stored attachment ticket is usable only before its expiry and for its exact resource.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_resource_rule(expires_after_now, stored, requested, result)))]
+pub fn ticket_redeemable(expires_after_now: bool, stored: &str, requested: &str) -> bool {
+    expires_after_now && stored == requested
+}
+
+/// Whether deliberate navigation can set a Trigger entry intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_intent_rule(deliberate, always_review, result)))]
+pub fn issue_entry_intent(deliberate: bool, always_review: bool) -> bool {
+    deliberate && !always_review
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const ENTRY_INTENT_MAX_AGE: u64 = 600;
+
+/// Treat future timestamps and timestamps older than ten minutes as stale.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_age_rule(now, timestamp, result)))]
+pub fn entry_intent_fresh(now: u64, timestamp: u64) -> bool {
+    match now.checked_sub(timestamp) {
+        Some(age) => age <= ENTRY_INTENT_MAX_AGE,
+        None => false,
+    }
+}
+
+/// Return the Trigger cookie name prefix, secure attribute and lifetime or expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_rule(https, has_value, result)))]
+pub fn entry_cookie_attributes(https: bool, has_value: bool) -> (&'static str, &'static str, u64) {
+    let (prefix, secure) = if https {
+        ("__Host-", "; Secure")
+    } else {
+        ("", "")
+    };
+    let age = if has_value { ENTRY_INTENT_MAX_AGE } else { 0 };
+    (prefix, secure, age)
+}
+
+/// Accept an initial transcript request or a complete continuation for the same Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transcript_continuation_rule(
+    requested_agent, cursor_agent, bounds, limit, result
+)))]
+pub fn transcript_continuation(
+    requested_agent: &str,
+    cursor_agent: Option<&str>,
+    bounds: (Option<u64>, Option<u64>, Option<u64>),
+    limit: Option<u16>,
+) -> bool {
+    match bounds {
+        (None, None, None) => cursor_agent.is_none(),
+        (Some(_), Some(_), Some(_)) if limit.is_some() => match cursor_agent {
+            Some(cursor_agent) => cursor_agent == requested_agent,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerRequestError {
+    AuthenticationRequired,
+    InvalidDigest,
+}
+
+/// Require service authority before accepting one exact worker digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_input_rule(service, digest, result)))]
+pub fn worker_digest_request(
+    service: bool,
+    digest: Option<&[u8]>,
+) -> Result<&[u8], WorkerRequestError> {
+    if !service {
+        return Err(WorkerRequestError::AuthenticationRequired);
+    }
+    match digest {
+        Some(bytes) if lower_hex_bytes(bytes, 64) => Ok(bytes),
+        _ => Err(WorkerRequestError::InvalidDigest),
+    }
+}
+
+/// Preserve the store's answer only for a completed credential lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_lookup_rule(lookup, result)))]
+pub fn worker_lookup_answer<E, T>(lookup: Result<Result<bool, E>, T>) -> Option<bool> {
+    match lookup {
+        Ok(Ok(known)) => Some(known),
+        Ok(Err(_)) | Err(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExpectedSubjectError {
+    Invalid,
+    Mismatch,
+}
+
+/// Validate the decoded input before comparing it to the authenticated subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_subject_rule(
+    subject, authenticated, canonical, result
+)))]
+pub fn verify_launch_subject(
+    subject: &str,
+    authenticated: &str,
+    canonical: bool,
+) -> Result<(), ExpectedSubjectError> {
+    if subject.is_empty() || !canonical {
+        return Err(ExpectedSubjectError::Invalid);
+    }
+    if subject != authenticated {
+        return Err(ExpectedSubjectError::Mismatch);
+    }
+    Ok(())
+}
+
+/// A versioned creation key must use the bound algorithm and match the expected binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_binding_rule(
+    nyxid_wire, binding, expected, result
+)))]
+pub fn creation_binding_valid(nyxid_wire: bool, binding: &str, expected: &str) -> bool {
+    nyxid_wire && binding == expected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const REQUEST_ID_LENGTH: usize = 36;
+
+/// Recognize the lowercase, hyphenated UUID spelling used by request IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_request_id_rule(bytes@, result)))]
+pub fn canonical_request_id(bytes: &[u8]) -> bool {
+    if bytes.len() != REQUEST_ID_LENGTH {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= REQUEST_ID_LENGTH, bytes.len() == REQUEST_ID_LENGTH,
+            forall|i: int| 0 <= i < index ==> request_id_byte(i, #[trigger] bytes@[i]),
+        decreases REQUEST_ID_LENGTH - index
+    ))]
+    while index < REQUEST_ID_LENGTH {
+        let byte = bytes[index];
+        let correct = if matches!(index, 8 | 13 | 18 | 23) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+        };
+        if !correct {
             return false;
         }
         index += 1;

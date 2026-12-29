@@ -155,14 +155,12 @@ async fn transcript(
 }
 
 fn valid_continuation(id: &str, query: &TranscriptQuery) -> bool {
-    if query.turn.is_none() && query.after.is_none() && query.through.is_none() {
-        return query.agent.is_none();
-    }
-    query.agent.as_deref() == Some(id)
-        && query.turn.is_some()
-        && query.after.is_some()
-        && query.through.is_some()
-        && query.limit.is_some()
+    crate::transcript_continuation(
+        id,
+        query.agent.as_deref(),
+        (query.turn, query.after, query.through),
+        query.limit,
+    )
 }
 
 fn valid_id(value: &str) -> bool {

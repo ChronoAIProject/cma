@@ -261,7 +261,7 @@ pub use profiles::{profiles_router, ProfileRoutePolicy, ProfilesState};
 pub use triggers::{trigger_router, TriggerRoutesState};
 
 pub(crate) const PROBLEM_BASE: &str = "https://spec.chrono-ai.fun/cma/1.0/problems";
-pub const REQUEST_ID_LENGTH: usize = 36;
+pub use crate::REQUEST_ID_LENGTH;
 pub const REQUEST_ID_PATTERN: &str =
     "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
@@ -278,11 +278,7 @@ pub fn request_id_from_headers(headers: &HeaderMap) -> Option<&str> {
 /// Accept only canonical lowercase, hyphenated UUID request identifiers.
 pub fn normalize_request_id(value: &str) -> Option<&str> {
     let normalized = value.trim_matches(|character: char| character.is_ascii_whitespace());
-    if normalized.len() != REQUEST_ID_LENGTH {
-        return None;
-    }
-    let parsed = uuid::Uuid::parse_str(normalized).ok()?;
-    (parsed.hyphenated().to_string() == normalized).then_some(normalized)
+    crate::canonical_request_id(normalized.as_bytes()).then_some(normalized)
 }
 
 #[derive(Debug)]

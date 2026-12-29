@@ -64,32 +64,35 @@ async fn classify(
     service: Option<Extension<VerifiedGatewayService>>,
     body: Result<Json<WorkerCredentialDigest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    if service.is_none() {
-        return failure(
-            StatusCode::UNAUTHORIZED,
-            "worker_classifier_auth_required",
-            "Gateway machine service authentication is required.",
-        );
-    }
-    let digest = match body {
-        Ok(Json(body)) if super::creation_outcomes::lower_hex(&body.sha256, 64) => body.sha256,
-        _ => {
+    use crate::{worker_digest_request, WorkerRequestError};
+
+    let supplied = body.as_ref().ok().map(|Json(body)| body.sha256.as_bytes());
+    let digest = match worker_digest_request(service.is_some(), supplied) {
+        Ok(digest) => std::str::from_utf8(digest).expect("the validated digest is ASCII"),
+        Err(WorkerRequestError::AuthenticationRequired) => {
+            return failure(
+                StatusCode::UNAUTHORIZED,
+                "worker_classifier_auth_required",
+                "Gateway machine service authentication is required.",
+            );
+        }
+        Err(WorkerRequestError::InvalidDigest) => {
             return failure(
                 StatusCode::BAD_REQUEST,
                 "worker_classifier_invalid_digest",
                 "Supply exactly one lowercase 64-character SHA-256 digest.",
-            )
+            );
         }
     };
-    let classification = match tokio::time::timeout(
+    let lookup = tokio::time::timeout(
         Duration::from_secs(1),
-        access.classify_worker_key_hash(&digest),
+        access.classify_worker_key_hash(digest),
     )
-    .await
-    {
-        Ok(Ok(true)) => WorkerCredentialClassification::KnownWorker,
-        Ok(Ok(false)) => WorkerCredentialClassification::Unknown,
-        _ => {
+    .await;
+    let classification = match crate::worker_lookup_answer(lookup) {
+        Some(true) => WorkerCredentialClassification::KnownWorker,
+        Some(false) => WorkerCredentialClassification::Unknown,
+        None => {
             return failure(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "worker_classifier_unavailable",

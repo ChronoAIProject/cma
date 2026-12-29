@@ -16,8 +16,6 @@ use utoipa::ToSchema;
 
 use super::{is_embed_identifier, TriggerAssetsState};
 
-const MAX_AGE: u64 = 600;
-
 #[derive(Serialize, ToSchema)]
 pub struct TriggerEntryIntentView {
     pub accepted: bool,
@@ -51,7 +49,10 @@ pub(super) async fn redirect(
 ) -> Response {
     let (mut response, value) = match navigation(state, public_id, placement_id).await {
         Ok((trigger, _)) => {
-            let value = if deliberate && !trigger.revision.content.consent.always_review {
+            let value = if crate::issue_entry_intent(
+                deliberate,
+                trigger.revision.content.consent.always_review,
+            ) {
                 format!("{}.{placement_id}", now_seconds())
             } else {
                 String::new()
@@ -131,8 +132,10 @@ pub(super) async fn consume(
         .find(|(key, _)| *key == name)
         .and_then(|(_, value)| value.split_once('.'))
         .and_then(|(timestamp, placement)| {
-            let age = now_seconds().checked_sub(timestamp.parse::<u64>().ok()?)?;
-            (age <= MAX_AGE && valid_ids(&public_id, placement)).then(|| placement.to_string())
+            let now = now_seconds();
+            let timestamp = timestamp.parse::<u64>().ok()?;
+            (crate::entry_intent_fresh(now, timestamp) && valid_ids(&public_id, placement))
+                .then(|| placement.to_string())
         });
     let mut response = Json(TriggerEntryIntentView {
         accepted: placement_id.is_some(),
@@ -164,21 +167,16 @@ fn now_seconds() -> u64 {
 }
 
 fn cookie_name(state: &TriggerAssetsState, public_id: &str) -> String {
-    let prefix = if state.public_origin().scheme() == "https" {
-        "__Host-"
-    } else {
-        ""
-    };
+    let (prefix, _, _) =
+        crate::entry_cookie_attributes(state.public_origin().scheme() == "https", false);
     format!("{prefix}cma_entry_{public_id}")
 }
 
 fn set_cookie(state: &TriggerAssetsState, response: &mut Response, public_id: &str, value: &str) {
-    let secure = if state.public_origin().scheme() == "https" {
-        "; Secure"
-    } else {
-        ""
-    };
-    let age = if value.is_empty() { 0 } else { MAX_AGE };
+    let (_, secure, age) = crate::entry_cookie_attributes(
+        state.public_origin().scheme() == "https",
+        !value.is_empty(),
+    );
     let cookie = format!(
         "{}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}",
         cookie_name(state, public_id)
