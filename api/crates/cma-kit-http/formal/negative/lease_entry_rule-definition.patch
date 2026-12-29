@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -261,12 +261,7 @@
+ }
+
+ pub open spec fn lease_entry_rule<T>(existing: Option<&T>, cleanup_due: bool, result: LeaseEntry<'_, T>) -> bool {
+-    &&& (result is Existing) <==> (existing is Some)
+-    &&& match result {
+-        LeaseEntry::Existing(entry) => *entry == *existing->Some_0,
+-        _ => true,
+-    }
+-    &&& (result is Cleanup) <==> (existing is None && cleanup_due)
++    true
+ }
+
+ pub open spec fn lease_capacity_rule(entry_count: usize, capacity: usize, result: bool) -> bool {

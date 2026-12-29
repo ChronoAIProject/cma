@@ -406,6 +406,34 @@ pub fn lease_evictable(owners: usize, expired: Option<bool>) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LeaseEntry<'a, T> {
+    Existing(&'a T),
+    Cleanup,
+    Vacant,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_entry_rule(existing, cleanup_due, result)))]
+pub fn lease_entry<T>(existing: Option<&T>, cleanup_due: bool) -> LeaseEntry<'_, T> {
+    match existing {
+        Some(entry) => LeaseEntry::Existing(entry),
+        None if cleanup_due => LeaseEntry::Cleanup,
+        None => LeaseEntry::Vacant,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_capacity_rule(entry_count, capacity, result)))]
+pub fn lease_capacity_available(entry_count: usize, capacity: usize) -> bool {
+    entry_count < capacity
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(*old(retiring), *final(retiring), result)))]
+pub fn begin_retirement(retiring: &mut bool) -> bool {
+    let first = !*retiring;
+    *retiring = true;
+    first
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LeaseObservation {
     pub rotate: bool,
     pub window: LeaseWindow,

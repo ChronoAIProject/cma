@@ -260,6 +260,23 @@ pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, resul
     !result <==> (owners != 1 || expired is None || expired == Some(false))
 }
 
+pub open spec fn lease_entry_rule<T>(existing: Option<&T>, cleanup_due: bool, result: LeaseEntry<'_, T>) -> bool {
+    &&& (result is Existing) <==> (existing is Some)
+    &&& match result {
+        LeaseEntry::Existing(entry) => *entry == *existing->Some_0,
+        _ => true,
+    }
+    &&& (result is Cleanup) <==> (existing is None && cleanup_due)
+}
+
+pub open spec fn lease_capacity_rule(entry_count: usize, capacity: usize, result: bool) -> bool {
+    !result <==> entry_count >= capacity
+}
+
+pub open spec fn retirement_rule(before: bool, after: bool, start: bool) -> bool {
+    after && (start <==> !before)
+}
+
 pub open spec fn lease_observation_rule(
     age_nanos: u128,
     expires: Option<u128>,

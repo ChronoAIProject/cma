@@ -6,7 +6,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
-use crate::rules::LeaseWindow;
+use crate::rules::{lease_capacity_available, lease_entry, LeaseEntry, LeaseWindow};
 pub use crate::rules::{LeaseEvent, LeaseRefusal as Refusal};
 
 #[async_trait::async_trait]
@@ -99,33 +99,34 @@ impl LeaseTable {
         }
     }
 
-    // formal: blocked — Share and reclaim an entry only when expiry and ownership allow it. The lock and reference-count invariants are open. | lease_batch_charges_literal_token_counts
+    // formal: blocked — Tokio Instant, Arc and Mutex supply eligibility facts. HashMap::retain applies checked eviction before checking capacity on the remaining entries. | lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
     fn entry(&self, key: &str) -> Option<Arc<AsyncMutex<Lease>>> {
         let now = Instant::now();
         let mut table = self.table.lock().expect("lease table lock poisoned");
-        if let Some(entry) = table.entries.get(key) {
-            return Some(entry.clone());
-        }
         // Reclaim idle expired keys on insertion, at most once a second.
         // A caller's Arc also protects entries awaiting their per-key lock:
         // eviction must never create a second concurrent charge for that key.
-        if now >= table.next_cleanup {
-            table.entries.retain(|_, entry| {
-                let owners = Arc::strong_count(entry);
-                if owners != 1 {
-                    return true;
-                }
-                if let Ok(mut lease) = entry.try_lock() {
-                    if crate::rules::lease_evictable(owners, Some(now >= lease.expires)) {
-                        lease.discard(self.observe);
-                        return false;
+        match lease_entry(table.entries.get(key), now >= table.next_cleanup) {
+            LeaseEntry::Existing(entry) => return Some(entry.clone()),
+            LeaseEntry::Cleanup => {
+                table.entries.retain(|_, entry| {
+                    let owners = Arc::strong_count(entry);
+                    if owners != 1 {
+                        return true;
                     }
-                }
-                true
-            });
-            table.next_cleanup = now + Duration::from_secs(1);
+                    if let Ok(mut lease) = entry.try_lock() {
+                        if crate::rules::lease_evictable(owners, Some(now >= lease.expires)) {
+                            lease.discard(self.observe);
+                            return false;
+                        }
+                    }
+                    true
+                });
+                table.next_cleanup = now + Duration::from_secs(1);
+            }
+            LeaseEntry::Vacant => {}
         }
-        if table.entries.len() >= self.capacity {
+        if !lease_capacity_available(table.entries.len(), self.capacity) {
             return None;
         }
         let entry = Arc::new(AsyncMutex::new(Lease::new(now)));
@@ -133,7 +134,7 @@ impl LeaseTable {
         Some(entry)
     }
 
-    // formal: blocked — Admit and emit the exact outcome. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
+    // formal: blocked — The async lease authorization result drives the checked event mapping. The caller-supplied fn(LeaseEvent) emits it. | lease_batch_charges_literal_token_counts
     pub async fn check(&self, store: &impl Charge, key: &str, limit: u32) -> Result<(), Refusal> {
         let outcome = self.authorize(store, key, limit).await;
         (self.observe)(crate::rules::lease_event(&outcome));
@@ -173,7 +174,7 @@ impl LeaseTable {
     }
 }
 
-// formal: blocked — Distinguish limited and unavailable authoritative outcomes. The trait boundary is open. | lease_batch_charges_literal_token_counts
+// formal: blocked — The async Charge port supplies delay and availability to the checked charge outcome. | lease_batch_charges_literal_token_counts
 async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Result<(), Refusal> {
     crate::rules::charge_outcome(store.charge(key, limit, tokens).await.ok())
 }
