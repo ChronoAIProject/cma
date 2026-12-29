@@ -228,6 +228,10 @@ check = "exports"
 text = "Validate Agent owner renewal evidence and choose the retained write and local deadline."
 items = [
     "ownership",
+    "ownership::AcquiredCustody",
+    "ownership::AcquiredCustody::Continue",
+    "ownership::AcquiredCustody::KeepRetained",
+    "ownership::AcquiredCustody::RemoveSuperseded",
     "ownership::LocalRenewal",
     "ownership::LocalRenewal::Preserve",
     "ownership::LocalRenewal::Revoke",
@@ -259,7 +263,9 @@ items = [
     "ownership::RenewalReceipt::Accepted",
     "ownership::RenewalReceipt::InvalidDeadline",
     "ownership::RenewalReceipt::WrongOwner",
+    "ownership::acquired_custody",
     "ownership::acquisition_identity_matches",
+    "ownership::acquisition_is_newer",
     "ownership::admits_transport_observation",
     "ownership::local_renewal",
     "ownership::owner_renewal_gate",

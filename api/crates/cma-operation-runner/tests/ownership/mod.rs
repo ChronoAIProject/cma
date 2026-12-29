@@ -1,7 +1,8 @@
 use cma_operation_runner::ownership::{
-    acquisition_identity_matches, admits_transport_observation, local_renewal, owner_renewal_gate,
-    renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner, LocalRenewal,
-    OwnerIdentity, OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
+    acquired_custody, acquisition_identity_matches, acquisition_is_newer,
+    admits_transport_observation, local_renewal, owner_renewal_gate, renewal_admission,
+    renewal_lifetime_ms, renewal_receipt, same_owner, AcquiredCustody, LocalRenewal, OwnerIdentity,
+    OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
 };
 
 #[test]
@@ -180,4 +181,19 @@ fn renewal_gate_keeps_the_sampled_deadline_and_distinguishes_drain() {
         obsolete: true,
     };
     assert_eq!(owner_renewal_gate(unscheduled, deadline), Refuse);
+}
+
+#[test]
+fn acquired_custody_keeps_the_retained_epoch_first() {
+    use AcquiredCustody::{Continue, KeepRetained, RemoveSuperseded};
+
+    assert!(!acquisition_is_newer(3, 3));
+    assert!(!acquisition_is_newer(2, 3));
+    assert!(acquisition_is_newer(4, 3));
+    assert_eq!(acquired_custody(3, Some(3), Some(5)), KeepRetained);
+    assert_eq!(acquired_custody(3, Some(4), None), KeepRetained);
+    assert_eq!(acquired_custody(4, Some(3), Some(5)), RemoveSuperseded);
+    assert_eq!(acquired_custody(4, None, Some(5)), RemoveSuperseded);
+    assert_eq!(acquired_custody(5, Some(3), Some(5)), Continue);
+    assert_eq!(acquired_custody(5, None, None), Continue);
 }

@@ -183,3 +183,38 @@ pub fn owner_renewal_gate<Deadline>(
         },
     }
 }
+
+/// How an acquired epoch affects the retained coordinator slot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquiredCustody {
+    KeepRetained,
+    RemoveSuperseded,
+    Continue,
+}
+
+// Rule — Only a strictly newer acquisition can replace retained custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures newer_acquisition_result(acquired, retained, result)))]
+pub fn acquisition_is_newer(acquired: u64, retained: u64) -> bool {
+    acquired > retained
+}
+
+// Rule — Keep an equal or newer retained epoch first. Otherwise remove a slot only when the receiver has settled a strictly newer epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquired_custody_result(acquired, retained, receiver_epoch, result)))]
+pub fn acquired_custody(
+    acquired: u64,
+    retained: Option<u64>,
+    receiver_epoch: Option<u64>,
+) -> AcquiredCustody {
+    if let Some(epoch) = retained {
+        if !acquisition_is_newer(acquired, epoch) {
+            return AcquiredCustody::KeepRetained;
+        }
+    }
+    if let Some(epoch) = receiver_epoch {
+        if acquisition_is_newer(epoch, acquired) {
+            return AcquiredCustody::RemoveSuperseded;
+        }
+    }
+    AcquiredCustody::Continue
+}

@@ -110,4 +110,25 @@ pub fn check_owner_renewal_gate<Deadline>(member: RenewalMemberState, deadline: 
     assert(member is Unavailable ==> decision is Refuse);
 }
 
+pub fn check_newer_acquisition(acquired: u64, retained: u64) {
+    let equal = acquisition_is_newer(3, 3);
+    assert(!equal); // checks newer_acquisition_result with check_newer_acquisition in ownership::acquired_custody_keeps_the_retained_epoch_first
+    let successor = acquisition_is_newer(4, 3);
+    assert(successor);
+    let replaces = acquisition_is_newer(acquired, retained);
+    assert(replaces ==> acquired > retained);
+}
+
+pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Option<u64>) {
+    let both = acquired_custody(3, Some(3), Some(5));
+    assert(both is KeepRetained); // checks acquired_custody_result with check_acquired_custody in ownership::acquired_custody_keeps_the_retained_epoch_first
+    let receiver_ahead = acquired_custody(4, Some(3), Some(5));
+    assert(receiver_ahead is RemoveSuperseded);
+    let equal_receiver = acquired_custody(5, Some(3), Some(5));
+    assert(equal_receiver is Continue);
+    let decision = acquired_custody(acquired, retained, receiver);
+    assert(retained matches Some(epoch) && acquired <= epoch ==> decision is KeepRetained);
+    assert(decision is RemoveSuperseded ==> receiver matches Some(epoch) && epoch > acquired);
+}
+
 }

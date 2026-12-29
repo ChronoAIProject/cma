@@ -5,7 +5,10 @@ use crate::agent_ownership::{
     receiver_diagnostics::acquisition_refused,
     Settlement, PROTOCOL_VERSION,
 };
-use cma_operation_runner::ownership::{acquisition_identity_matches, renewal_lifetime_ms};
+use cma_operation_runner::ownership::{
+    acquired_custody, acquisition_identity_matches, acquisition_is_newer, renewal_lifetime_ms,
+    AcquiredCustody,
+};
 
 impl OwnershipCoordinator {
     pub(super) async fn acquire_contained(
@@ -268,6 +271,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: blocked — The owned slot lock and retained Tokio task supply the epoch and settle the fenced write. | stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
     pub(super) async fn join_replaced_renewal(
         &self,
         id: &AgentId,
@@ -295,7 +299,7 @@ impl OwnershipCoordinator {
             .unwrap()
             .get(id)
             .and_then(|slot| slot.authority.clone());
-        if let Some(old) = old.filter(|old| token.epoch > old.token.epoch) {
+        if let Some(old) = old.filter(|old| acquisition_is_newer(token.epoch, old.token.epoch)) {
             // The validated higher epoch fences any old write. Observe the
             // actual task's termination before removing its custody slot.
             old.abort_renewal_until(until).await?;
@@ -404,19 +408,23 @@ impl OwnershipCoordinator {
             }
             return Ok(None);
         };
-        if slot
-            .authority
-            .as_ref()
-            .is_some_and(|old| token.epoch <= old.token.epoch)
-        {
-            acquisition_refused("store_returned_retained_epoch");
-            slot.acquisition = None;
-            return Ok(None);
-        }
-        if completion.as_ref().is_some_and(|state| matches!(state.settlement, Some(Settlement::Superseded { newer_epoch }) if newer_epoch > token.epoch)) {
-            acquisition_refused("receiver_superseded");
-            owned.remove(id);
-            return Ok(None);
+        let retained_epoch = slot.authority.as_ref().map(|old| old.token.epoch);
+        let receiver_epoch = match completion.as_ref().and_then(|state| state.settlement) {
+            Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
+            _ => None,
+        };
+        match acquired_custody(token.epoch, retained_epoch, receiver_epoch) {
+            AcquiredCustody::KeepRetained => {
+                acquisition_refused("store_returned_retained_epoch");
+                slot.acquisition = None;
+                return Ok(None);
+            }
+            AcquiredCustody::RemoveSuperseded => {
+                acquisition_refused("receiver_superseded");
+                owned.remove(id);
+                return Ok(None);
+            }
+            AcquiredCustody::Continue => (),
         }
         let member_until = self.member_deadline.lock().unwrap();
         let publication_refusal = match until {

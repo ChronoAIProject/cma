@@ -70,4 +70,18 @@ pub open spec fn owner_renewal_gate_result<Deadline>(
     &&& (result matches OwnerRenewalGate::Proceed(until) ==> deadline == Some(until))
 }
 
+pub open spec fn newer_acquisition_result(acquired: u64, retained: u64, result: bool) -> bool {
+    !result <==> acquired <= retained
+}
+
+pub open spec fn acquired_custody_result(
+    acquired: u64, retained: Option<u64>, receiver_epoch: Option<u64>, result: AcquiredCustody,
+) -> bool {
+    let keep = retained matches Some(epoch) && acquired <= epoch;
+    let superseded = receiver_epoch matches Some(epoch) && acquired < epoch;
+    &&& (result is KeepRetained <==> keep)
+    &&& (result is RemoveSuperseded <==> !keep && superseded)
+    &&& (result is Continue <==> !keep && !superseded)
+}
+
 }
