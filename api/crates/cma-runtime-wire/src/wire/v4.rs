@@ -220,18 +220,22 @@ pub enum InitializeWorkspaceFailureResponse {
 pub const INITIALIZE_WORKSPACE_DISCARDED_STATUS: http::StatusCode =
     http::StatusCode::UNPROCESSABLE_ENTITY;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RemoveWorkspacePayload {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct RemoveWorkspacePayload<S = AgentSlot> {
     pub rt_op_id: String,
     pub workspace_id: String,
     pub name: String,
-    pub agent_slots: Vec<AgentSlot>,
+    pub agent_slots: Vec<S>,
 }
 
 /// The workspace is already absent from its live path when this is issued.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RemoveWorkspaceReceipt {
     pub rt_op_id: String,
     pub workspace_id: String,

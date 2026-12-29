@@ -4,4 +4,5 @@
 
 pub mod claim;
 
+pub mod removal;
 pub mod workspace;

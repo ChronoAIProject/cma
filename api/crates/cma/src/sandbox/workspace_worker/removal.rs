@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use cma_operation_runner::removal::removal_receipt_matches;
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
@@ -64,13 +65,9 @@ pub(super) fn validate_removal_receipt(
 ) -> Result<(), SandboxStoreError> {
     // The supervisor returns this typed receipt only after it proves child
     // process finality and isolates the exact Workspace incarnation.
-    if response.authority_fence != request.authority_fence
-        || response.receipt.rt_op_id != request.request.rt_op_id
-        || response.receipt.workspace_id != request.request.workspace_id
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
+    removal_receipt_matches(request.request_identity(), response.reply_evidence())
+        .then_some(())
+        .ok_or(SandboxStoreError::Conflict)
 }
 
 #[cfg(test)]
