@@ -921,7 +921,13 @@ async fn migration_followup_requires_a_completion_receipt() {
     let db = Client::with_options(options)
         .unwrap()
         .database(database.name());
-    let runner = Runner::new(&db, "fixture_ledger", SERVICE, &[MANIFEST]);
+    let dependent = Manifest {
+        id: "fixture-v2",
+        prerequisites: &[MANIFEST.id],
+        definition: "fixture with a prerequisite",
+        ..MANIFEST
+    };
+    let runner = Runner::new(&db, "fixture_ledger", SERVICE, &[MANIFEST, dependent]);
     let release = || {
         Release {
         source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -944,6 +950,22 @@ async fn migration_followup_requires_a_completion_receipt() {
         .activate("fixture startup writers drained")
         .await
         .unwrap();
+    assert_eq!(
+        runner
+            .apply(
+                dependent,
+                &dependent.checksum(),
+                release(),
+                || async { Ok(false) },
+                || async { panic!("migration with an incomplete prerequisite dispatched") },
+            )
+            .await,
+        Err("migration prerequisite is incomplete")
+    );
+    assert_eq!(
+        runner.status(dependent).await.unwrap()["latest_attempt"],
+        json!(null)
+    );
     assert_eq!(
         runner
             .apply(

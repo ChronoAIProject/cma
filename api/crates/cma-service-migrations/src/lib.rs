@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 pub mod atomic_lifecycle;
 mod authority_rules;
 mod claim_order;
+mod effect_outcome;
 mod effects;
 mod ledger;
 mod marker_version;
@@ -39,6 +40,8 @@ use vstd::prelude::*;
 include!("authority_rules_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("claim_order_spec.rs");
+#[cfg(verus_keep_ghost)]
+pub use effect_outcome::{effect_outcome, effect_outcome_rule, EffectReply};
 #[cfg(verus_keep_ghost)]
 include!("marker_version_spec.rs");
 #[cfg(verus_keep_ghost)]
@@ -78,21 +81,19 @@ impl Manifest {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Release<'a> {
     pub source: &'a str,
     pub image: &'a str,
 }
 impl Release<'_> {
-    // formal: core — Split the image digest suffix and compare the final repository segment before checking immutable release identity. | release::check_release_identity
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures release_validate_rule(self, service, result)))]
     pub fn validate(&self, service: &str) -> Result<()> {
-        let (service_matches, digest) = match self.image.split_once("@sha256:") {
-            Some((repo, digest)) => (
-                repo.rsplit('/').next() == Some(service),
-                Some(digest.as_bytes()),
-            ),
-            None => (false, None),
-        };
-        release::check_release_identity(self.source.as_bytes(), service_matches, digest)
+        release::validate_release_bytes(
+            self.source.as_bytes(),
+            self.image.as_bytes(),
+            service.as_bytes(),
+        )
     }
 }
 
@@ -135,10 +136,10 @@ impl Runner {
             .ok_or("unknown migration")
     }
     fn verify_manifest(&self, manifest: Manifest) -> Result<()> {
-        if self.manifest(manifest.id)?.checksum() != manifest.checksum() {
-            return Err("manifest definition drift");
-        }
-        Ok(())
+        claim_order::validate_manifest_checksum(
+            &self.manifest(manifest.id)?.checksum(),
+            &manifest.checksum(),
+        )
     }
     pub async fn status(&self, manifest: Manifest) -> Result<Value> {
         self.verify_manifest(manifest)?;

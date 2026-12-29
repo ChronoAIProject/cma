@@ -1,6 +1,22 @@
-pub use authority_rules::accepts_readonly_get_parameter_privilege;
+pub use authority_rules::{accepts_readonly_get_parameter_privilege, accepts_shared_resource, covers_required_action, one_authenticated_user};
 
 verus! {
+
+pub open spec fn shared_resource_rule(field_count: usize, database: Option<&str>, expected: &str, result: bool) -> bool {
+    result == (database.is_some() && database->Some_0@ == expected@ && field_count == 2)
+}
+
+pub open spec fn one_authenticated_user_rule(count: usize, result: bool) -> bool {
+    result == (count == 1)
+}
+
+pub open spec fn grant_covers(grant: (&str, &str), collection: &str, action: &str) -> bool {
+    grant.1@ == action@ && (grant.0@ == collection@ || grant.0@.len() == 0)
+}
+
+pub open spec fn required_action_rule(grants: &[(&str, &str)], collection: &str, action: &str, result: bool) -> bool {
+    result == (exists |i: int| 0 <= i < grants@.len() && grant_covers(#[trigger] grants@[i], collection, action))
+}
 
 pub open spec fn readonly_get_parameter_rule(
     grant_len: int,
