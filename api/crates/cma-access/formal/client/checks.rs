@@ -562,7 +562,7 @@ pub fn check_revocation_refresh() {
 
 pub fn check_revocation_read_result() {
     let changed = revocation_read::<u16, u32, u8>(Err(8), Err(7), 6);
-    assert(matches!(changed, Err(7))); // checks revocation_read_result with check_revocation_read_result in revocations::status_rechecks_owner_even_when_the_evidence_page_is_invalid
+    assert(changed is Err && changed->Err_0 == 7); // checks revocation_read_result with check_revocation_read_result in revocations::status_rechecks_owner_even_when_the_evidence_page_is_invalid
     let replaced = revocation_read(Ok(9u16), Ok((42u32, RevocationRefresh::Mismatch)), 6u8);
     assert(matches!(replaced, Err(6)));
     let retried = revocation_read::<u16, _, _>(Err(8u8), Ok((42u32, RevocationRefresh::Retry)), 6u8);
