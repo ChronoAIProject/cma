@@ -1,12 +1,7 @@
 --- a/src/request_rules_spec.rs
 +++ b/src/request_rules_spec.rs
-@@ -227,5 +227,5 @@
+@@ -240,3 +240,3 @@
          && public_id[0] == b'p' && public_id[1] == b'u' && public_id[2] == b'b' && public_id[3] == b'_'
 -        && placement_id[0] == b'p' && placement_id[1] == b'l' && placement_id[2] == b'c' && placement_id[3] == b'_')
--}
--
--}
 +        && placement_id[0] == b'p' && placement_id[1] == b'l' && placement_id[3] == b'_')
-+}
-+
-+}
+ }

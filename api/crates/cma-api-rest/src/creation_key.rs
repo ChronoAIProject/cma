@@ -119,12 +119,12 @@ pub struct IdentityFields<'a, Owner, Operation, Algorithm> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct LookupFacts<'a> {
+pub struct LookupFacts<'a, 'expected> {
     pub version: u8,
     pub method: &'a str,
     pub path: &'a str,
     pub deployment: &'a [u8],
-    pub expected_deployment: &'a [u8],
+    pub expected_deployment: &'expected [u8],
     pub wire_digest: &'a [u8],
     pub key: &'a str,
     pub valid_key: bool,
@@ -136,7 +136,7 @@ pub struct LookupFacts<'a> {
     facts, owner, algorithm, sandbox, bootstrap, result
 )))]
 pub fn lookup_operation<'a, Owner, Operation: Copy, Algorithm>(
-    facts: LookupFacts<'a>,
+    facts: LookupFacts<'a, '_>,
     owner: &'a Owner,
     algorithm: Algorithm,
     sandbox: Operation,
