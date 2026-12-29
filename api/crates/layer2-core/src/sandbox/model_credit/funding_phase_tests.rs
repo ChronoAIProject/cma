@@ -1,0 +1,73 @@
+use super::*;
+
+#[test]
+fn exact_identity_wins_before_dispatch_phase() {
+    assert!(matches!(
+        dispatch_readback(true, false, &PhaseState::InFlight),
+        DispatchReadback::CheckpointChanged
+    ));
+    assert!(matches!(
+        dispatch_readback(true, true, &PhaseState::InFlight),
+        DispatchReadback::ReconciliationRequired
+    ));
+    assert!(matches!(
+        dispatch_readback(true, true, &PhaseState::Reserved),
+        DispatchReadback::Current
+    ));
+}
+
+#[test]
+fn a_failed_dispatch_releases_only_the_exact_reserved_hold() {
+    assert!(matches!(
+        failed_dispatch_plan(false, &PhaseState::Reserved, 63),
+        FailedDispatchPlan::CheckpointChanged
+    ));
+    assert!(matches!(
+        failed_dispatch_plan(true, &PhaseState::Reserved, 63),
+        FailedDispatchPlan::SettleReservedAsNotStarted
+    ));
+    assert!(matches!(
+        failed_dispatch_plan(true, &PhaseState::InFlight, 63),
+        FailedDispatchPlan::ReconciliationRequired
+    ));
+    assert!(matches!(
+        failed_dispatch_plan(
+            true,
+            &PhaseState::Settled(Effect::Finished { spent: 63 }),
+            63
+        ),
+        FailedDispatchPlan::ReturnSettled(Effect::Finished { spent: 63 })
+    ));
+    assert!(matches!(
+        failed_dispatch_plan(
+            true,
+            &PhaseState::Settled(Effect::Finished { spent: 64 }),
+            63
+        ),
+        FailedDispatchPlan::ReconciliationRequired
+    ));
+}
+
+#[test]
+fn reconciling_a_terminal_command_releases_only_an_unstarted_hold() {
+    assert!(matches!(
+        funding_reconciliation(false, true, &PhaseState::Reserved),
+        FundingReconciliation::CheckpointChanged
+    ));
+    assert!(matches!(
+        funding_reconciliation(true, false, &PhaseState::Reserved),
+        FundingReconciliation::Retain
+    ));
+    assert!(matches!(
+        funding_reconciliation(true, true, &PhaseState::Reserved),
+        FundingReconciliation::SettleReservedAsNotStarted
+    ));
+    assert!(matches!(
+        funding_reconciliation(true, true, &PhaseState::InFlight),
+        FundingReconciliation::ObserveGateway
+    ));
+    assert!(matches!(
+        funding_reconciliation(true, true, &PhaseState::Settled(Effect::NotStarted)),
+        FundingReconciliation::Retain
+    ));
+}

@@ -10,8 +10,11 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 mod agent;
+pub mod funding_phase;
 pub(in crate::sandbox) use agent::FundedAgentMessage;
 pub use agent::{AgentModelGateway, AgentTurnFunding, ModelPhaseRequest};
+use funding_phase::{dispatch_readback, DispatchReadback};
+pub use funding_phase::{Effect, PhaseState};
 
 /// No deployed adapter currently certifies the payer and bounds each phase.
 /// Existing integrations may continue using the default, unfenced path.
@@ -66,21 +69,6 @@ pub struct Reservation {
     pub binding: PayerBinding,
     pub limit: NonZeroU64,
     pub request_digest: [u8; 32],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Effect {
-    /// The model gateway proved the charge and all preceding effects.
-    Finished { spent: u64 },
-    /// The model gateway proved that no work or charge started.
-    NotStarted,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PhaseState {
-    Reserved,
-    InFlight,
-    Settled(Effect),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +252,7 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
             .map_err(|_| FundingError::ReconciliationRequired)
     }
 
+    // formal: open — Read the precise checkpoint from ReservationAuthority and obtain the gateway digest before classifying it. | funding_phase::dispatch_readback
     async fn read_dispatch(
         &self,
         id: &PhaseId,
@@ -271,16 +260,15 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
         request: &G::Request,
     ) -> Result<Checkpoint, FundingError> {
         let held = self.authority.read(id).await?;
-        if held.reservation.id != *id || held.reservation.command.as_ref() != command {
-            return Err(FundingError::CheckpointChanged);
+        let identity_matches =
+            held.reservation.id == *id && held.reservation.command.as_ref() == command;
+        let digest_matches =
+            identity_matches && held.reservation.request_digest == self.gateway.digest(request);
+        match dispatch_readback(identity_matches, digest_matches, &held.state) {
+            DispatchReadback::CheckpointChanged => Err(FundingError::CheckpointChanged),
+            DispatchReadback::ReconciliationRequired => Err(FundingError::ReconciliationRequired),
+            DispatchReadback::Current => Ok(held),
         }
-        if held.reservation.request_digest != self.gateway.digest(request) {
-            return Err(FundingError::CheckpointChanged);
-        }
-        if held.state == PhaseState::InFlight {
-            return Err(FundingError::ReconciliationRequired);
-        }
-        Ok(held)
     }
 
     async fn check_binding(

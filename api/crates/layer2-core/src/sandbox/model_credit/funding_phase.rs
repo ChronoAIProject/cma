@@ -1,0 +1,101 @@
+use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("funding_phase_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub enum Effect {
+    /// The model gateway proved the charge and all preceding effects.
+    Finished { spent: u64 },
+    /// The model gateway proved that no work or charge started.
+    NotStarted,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub enum PhaseState {
+    Reserved,
+    InFlight,
+    Settled(Effect),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DispatchReadback {
+    Current,
+    CheckpointChanged,
+    ReconciliationRequired,
+}
+
+// Rule — A dispatch read must recover the exact reservation before considering its phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures dispatch_readback_rule(identity_matches, digest_matches, state, result)))]
+pub fn dispatch_readback(
+    identity_matches: bool,
+    digest_matches: bool,
+    state: &PhaseState,
+) -> DispatchReadback {
+    if !identity_matches || !digest_matches {
+        DispatchReadback::CheckpointChanged
+    } else if matches!(state, PhaseState::InFlight) {
+        DispatchReadback::ReconciliationRequired
+    } else {
+        DispatchReadback::Current
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FailedDispatchPlan {
+    CheckpointChanged,
+    SettleReservedAsNotStarted,
+    ReturnSettled(Effect),
+    ReconciliationRequired,
+}
+
+// Rule — A failed dispatch may settle only an exact Reserved hold as NotStarted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failed_dispatch_plan_rule(exact, state, limit, result)))]
+pub fn failed_dispatch_plan(exact: bool, state: &PhaseState, limit: u64) -> FailedDispatchPlan {
+    if !exact {
+        return FailedDispatchPlan::CheckpointChanged;
+    }
+    match *state {
+        PhaseState::Reserved => FailedDispatchPlan::SettleReservedAsNotStarted,
+        PhaseState::Settled(Effect::Finished { spent }) if spent > limit => {
+            FailedDispatchPlan::ReconciliationRequired
+        }
+        PhaseState::Settled(effect) => FailedDispatchPlan::ReturnSettled(effect),
+        PhaseState::InFlight => FailedDispatchPlan::ReconciliationRequired,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FundingReconciliation {
+    CheckpointChanged,
+    ObserveGateway,
+    SettleReservedAsNotStarted,
+    Retain,
+}
+
+// Rule — An exact terminal command may release a Reserved hold while InFlight always requires the gateway.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_reconciliation_rule(exact, terminal, state, result)))]
+pub fn funding_reconciliation(
+    exact: bool,
+    terminal: bool,
+    state: &PhaseState,
+) -> FundingReconciliation {
+    if !exact {
+        return FundingReconciliation::CheckpointChanged;
+    }
+    match state {
+        PhaseState::InFlight => FundingReconciliation::ObserveGateway,
+        PhaseState::Reserved if terminal => FundingReconciliation::SettleReservedAsNotStarted,
+        _ => FundingReconciliation::Retain,
+    }
+}
+
+#[cfg(test)]
+#[path = "funding_phase_tests.rs"]
+mod tests;

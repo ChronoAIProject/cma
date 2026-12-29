@@ -5,6 +5,8 @@
 //! idempotency, time, and pressure primitives that do not presume a resource
 //! hierarchy.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod account_deletion;
 pub mod account_presence;
 pub mod activity;
