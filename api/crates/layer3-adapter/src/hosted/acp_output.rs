@@ -30,6 +30,7 @@ mod component_tests;
 
 pub(super) struct ReliableOutput {
     stream: uuid::Uuid,
+    pub(super) boot_equal: Option<bool>,
     last_received: Option<u64>,
     session: Option<String>,
     queued: OutputQueue,
@@ -59,6 +60,7 @@ impl ReliableOutput {
     ) -> crate::Result<Self> {
         Ok(Self {
             stream,
+            boot_equal: None,
             json_pools,
             aggregate,
             last_received: None,
@@ -291,7 +293,7 @@ impl Bridge {
         let mut state = state.lock().await;
         state
             .queued
-            .try_for_each(|held| held.validate_session(Some(session)))?;
+            .try_for_each(|held| held.validate_session(Some(session), state.boot_equal))?;
         if state.session.as_deref() == Some(session) {
             state.activated.send_replace(true);
             return Ok(());
@@ -357,7 +359,7 @@ impl Bridge {
         mut held: HeldOutput,
         updates: &UpdateRelay,
     ) -> crate::Result<()> {
-        held.validate_session(state.session.as_deref())?;
+        held.validate_session(state.session.as_deref(), state.boot_equal)?;
         let update = match held.prepared.take() {
             Some(effect) => effect,
             None => self.capture_output(&mut held).await?,

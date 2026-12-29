@@ -80,6 +80,149 @@ struct TestHarness {
     next_id: i64,
 }
 
+#[tokio::test]
+async fn retained_producer_forwards_metadata_for_uninstalled_and_closed_threads() {
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let recorded = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let earlier = "22222222-2222-7222-8222-222222222222";
+    let child = "33333333-3333-7333-8333-333333333333";
+
+    h.call(
+        "session/resume",
+        json!({"sessionId":earlier,"cwd":"/workspace"}),
+    )
+    .await;
+    assert!(h
+        .codex_calls()
+        .iter()
+        .any(|(method, params)| method == "thread/resume" && params["threadId"] == earlier));
+    h.call("session/close", json!({"sessionId":earlier})).await;
+    assert_eq!(
+        h.call_raw("session/fork", json!({"sessionId":recorded}))
+            .await["error"]["code"],
+        -32601
+    );
+
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":child,"turnId":"child-turn","delta":"unrouted child chunk"}),
+    );
+    h.send_codex_notif("thread/name/updated", json!({"threadName":"no thread"}));
+    h.send_codex_notif(
+        "thread/name/updated",
+        json!({"threadId":42,"threadName":"wrong type"}),
+    );
+    for (thread, title) in [(child, "synthetic child title"), (earlier, "late title")] {
+        h.send_codex_notif(
+            "thread/name/updated",
+            json!({"threadId":thread,"threadName":title}),
+        );
+        let frame = h
+            .wait_for(|f| {
+                f["method"] == "session/update"
+                    && f["params"]["sessionId"] == thread
+                    && f["params"]["update"]["title"] == title
+            })
+            .await;
+        assert_ne!(frame["params"]["sessionId"], recorded);
+    }
+    for (method, params, pointer, value) in [
+        (
+            "thread/settings/updated",
+            json!({"threadId":child,"threadSettings":{"cwd":"/synthetic"}}),
+            "/_meta/cma/runtimeMetadata/workingDirectory",
+            json!("/synthetic"),
+        ),
+        (
+            "thread/goal/updated",
+            json!({"threadId":child,"goal":{"objective":"fixture"}}),
+            "/_meta/goal/objective",
+            json!("fixture"),
+        ),
+        (
+            "thread/goal/cleared",
+            json!({"threadId":child}),
+            "/_meta/goal",
+            Value::Null,
+        ),
+        (
+            "thread/tokenUsage/updated",
+            json!({"threadId":child,"turnId":"child-turn","tokenUsage":{
+                "total":{"inputTokens":2,"outputTokens":1},
+                "last":{"inputTokens":2,"outputTokens":1,"totalTokens":3}
+            }}),
+            "/used",
+            json!(3),
+        ),
+    ] {
+        h.send_codex_notif(method, params);
+        h.wait_for(|f| {
+            f["method"] == "session/update"
+                && f["params"]["sessionId"] == child
+                && f["params"]["update"].pointer(pointer) == Some(&value)
+        })
+        .await;
+    }
+    let frames = h.client_frames.lock().await;
+    assert!(frames
+        .iter()
+        .filter(|f| f["method"] == "session/update")
+        .all(|f| f["params"]["sessionId"].is_string()
+            && f["params"]["update"]["title"] != "no thread"
+            && f["params"]["update"]["title"] != "wrong type"
+            && f["params"]["update"]["content"]["text"] != "unrouted child chunk"));
+}
+
+#[tokio::test]
+async fn retained_producer_passes_foreign_approvals_and_refuses_missing_thread_ids() {
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let recorded = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let thread = "44444444-4444-7444-8444-444444444444";
+    for (id, method, item) in [
+        (
+            91,
+            "item/commandExecution/requestApproval",
+            "command-fixture",
+        ),
+        (92, "item/fileChange/requestApproval", "file-fixture"),
+    ] {
+        h.send_codex_request(id, method, json!({"threadId":thread,"itemId":item}));
+        let request = h
+            .wait_for(|f| {
+                f["method"] == "session/request_permission"
+                    && f["params"]["toolCall"]["toolCallId"] == item
+            })
+            .await;
+        assert_eq!(request["params"]["sessionId"], thread);
+        assert_ne!(request["params"]["sessionId"], recorded);
+        h.send_raw(&json!({"jsonrpc":"2.0","id":request["id"],"result":{
+            "outcome":{"outcome":"cancelled"}
+        }}));
+    }
+
+    let (tx, mut sent) = mpsc::unbounded_channel();
+    let peer = crate::jsonrpc::RpcPeer::new(tx);
+    for params in [json!({}), json!({"threadId":42})] {
+        let error = crate::permissions::handle_approval_request(
+            &peer,
+            "item/commandExecution/requestApproval",
+            &params,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert!(sent.try_recv().is_err());
+    }
+}
+
 impl TestHarness {
     async fn start(stop: Arc<StopCoordinator>, initial: MockCodexState) -> Self {
         Self::start_with_defer(stop, initial, false).await

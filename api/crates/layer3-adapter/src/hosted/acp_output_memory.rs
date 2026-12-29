@@ -50,20 +50,45 @@ impl HeldOutput {
         }
     }
 
-    pub(in crate::hosted) fn validate_session(&self, session: Option<&str>) -> crate::Result<()> {
-        if let Some(frame) = self.frame() {
-            if matches!(
-                frame.get("method").and_then(serde_json::Value::as_str),
-                Some("session/update" | "session/request_permission")
-            ) && frame
-                .pointer("/params/sessionId")
-                .and_then(serde_json::Value::as_str)
-                != session
-            {
-                return Err(AdapterError::Rejected(text(
-                    "retained output changed the original conversation identity",
-                )));
-            }
+    pub(in crate::hosted) fn validate_session(
+        &self,
+        session: Option<&str>,
+        boot_equal: Option<bool>,
+    ) -> crate::Result<()> {
+        let Some(frame) = self.frame() else {
+            return Ok(());
+        };
+        let method = match frame.get("method").and_then(serde_json::Value::as_str) {
+            Some("session/update") => "session/update",
+            Some("session/request_permission") => "session/request_permission",
+            _ => return Ok(()),
+        };
+        let id = frame.pointer("/params/sessionId");
+        if id.and_then(serde_json::Value::as_str) != session {
+            let session_id_state = match id {
+                None => "missing",
+                Some(serde_json::Value::String(_)) => "different",
+                Some(_) => "not_string",
+            };
+            // receive_output checked the frame stream before holding it. ACP
+            // carries no verified earlier-session or child-session lineage.
+            tracing::error!(
+                method,
+                session_id_state,
+                earlier_session_match = "unknown",
+                child_session_match = "unknown",
+                stream_equal = true,
+                boot_equal = match boot_equal {
+                    Some(true) => "true",
+                    Some(false) => "false",
+                    None => "unknown",
+                },
+                cursor = self.cursor,
+                "retained output changed the original conversation identity"
+            );
+            return Err(AdapterError::Rejected(text(
+                "retained output changed the original conversation identity",
+            )));
         }
         Ok(())
     }
