@@ -31,7 +31,7 @@ pub trait ReleaseIssuance: Send + Sync {
     ) -> ExecutionResult<wire::ReleasePermitV1>;
 }
 
-// formal: blocked — Preserve admitting, live, structural, basis and store refusal order. | ordered issuance | The ReleaseIssuance async trait and ReleasePermitV1::validate supply live and structural checks. matching_release_basis proves basis refusal. The ordered call plan and exact store result are open. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
+// formal: blocked — Preserve admitting, live, structural, basis and store refusal order. | ordered issuance | The ReleaseIssuance async trait and ReleasePermitV1::validate supply live and structural checks. recheck_retained and matching_release_basis prove structural refusal before basis refusal. The async port sequence and exact store result are open. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
 pub async fn issue_release<L: ReleaseIssuance>(
     ledger: &L,
     authority: &L::Authority,
@@ -39,9 +39,10 @@ pub async fn issue_release<L: ReleaseIssuance>(
 ) -> ExecutionResult<OwnedReleasePermit> {
     ledger.require_admitting(authority)?;
     ledger.validate_live(authority).await?;
-    permit.validate()?;
-    crate::rules::matching_release_basis(&permit.basis == ledger.basis(authority))
-        .map_err(|_| ExecutionError::AuthorityChanged)?;
+    crate::rules::recheck_retained(permit.validate().map_err(ExecutionError::from), || {
+        crate::rules::matching_release_basis(&permit.basis == ledger.basis(authority))
+            .map_err(|_| ExecutionError::AuthorityChanged)
+    })?;
     let permit = ledger.issue(authority, permit).await?;
     Ok(OwnedReleasePermit { permit })
 }

@@ -8,7 +8,10 @@ use cma_access::{
     CallerContext,
 };
 use cma_types::{
-    resource_access::{AccessPurpose, ResourceCapability, ResourceTarget},
+    resource_access::{
+        AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceCapability,
+        ResourceTarget,
+    },
     AgentId, Authorization, Caller, SubjectId,
 };
 
@@ -58,13 +61,28 @@ impl PreflightAccess for Access {
 
     async fn authorize(
         &self,
-        _: &CallerContext,
-        _: Option<&str>,
-        _: &ResourceTarget,
-        _: ResourceCapability,
-        _: AccessPurpose,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
     ) -> Result<Self::Authorized, Self::Error> {
-        panic!("personal read uses the personal authorization port")
+        self.reads.lock().unwrap().push("supplied custody");
+        assert_eq!(context.caller.subject, SubjectId::new("owner"));
+        assert_eq!(context.credential.credential_id, "retained-credential");
+        assert_eq!(credential, Some("request-custody"));
+        assert_eq!(
+            *target,
+            ResourceTarget::Agent {
+                agent_id: AgentId("agent".into())
+            }
+        );
+        assert_eq!(capability, ResourceCapability::OperateAgent);
+        assert!(matches!(purpose, AccessPurpose::Read));
+        if self.refusal == Some(Refusal::Opening) {
+            return Err(Refusal::Opening);
+        }
+        Ok(self.refusal)
     }
 
     async fn current_evidence(
@@ -141,5 +159,39 @@ async fn preflight_checks_opening_then_evidence_then_final_authority_and_keeps_w
                 })
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn preflight_forwards_request_custody_and_refuses_before_reading_evidence() {
+    let subject = SubjectId::new("owner");
+    let context = CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(subject.clone(), Authorization::none()),
+        credential: CredentialContext {
+            issuer: "issuer".into(),
+            subject: subject.clone(),
+            credential_id: "retained-credential".into(),
+        },
+        actor: ResourceActor::Human { subject },
+        memberships: vec![],
+    };
+    let id = AgentId("agent".into());
+    for (refusal, reads) in [
+        (Refusal::Opening, vec!["supplied custody"]),
+        (Refusal::Final, vec!["supplied custody", "evidence"]),
+    ] {
+        let access = Arc::new(Access {
+            refusal: Some(refusal),
+            reads: Mutex::new(vec![]),
+        });
+        let service = CapacityRecoveryPreflightService::new(access.clone());
+        assert_eq!(
+            service
+                .read_authorized(&context, Some("request-custody"), &id)
+                .await,
+            Err(refusal)
+        );
+        assert_eq!(*access.reads.lock().unwrap(), reads);
     }
 }

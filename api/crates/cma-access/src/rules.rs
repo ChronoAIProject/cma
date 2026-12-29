@@ -270,6 +270,20 @@ pub fn binding_opening<A, B>(
     Ok((agent, authority))
 }
 
+// Rule — Return the exact authenticated session only for the same caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires candidate is Some ==> caller_matches.requires((candidate->Some_0,)), ensures binding_session_result(candidate, caller_matches, out)))]
+pub fn matching_binding_session<'a, T>(
+    candidate: Option<&'a T>,
+    caller_matches: impl FnOnce(&'a T) -> bool,
+) -> Option<&'a T> {
+    let session = candidate?;
+    if caller_matches(session) {
+        Some(session)
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(unexpired, valid_custody, credential_subject, actor_subject, out)))]
 pub fn principal_identity(
     unexpired: bool,
@@ -577,6 +591,20 @@ pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BasisMismatch;
+
+// Rule — Preserve a first refusal before doing a final check, then return
+// the original successful value only if the final check succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained is Ok ==> recheck.requires(()), ensures retained_after_recheck(retained, recheck, out)))]
+pub fn recheck_retained<T, E>(
+    retained: Result<T, E>,
+    recheck: impl FnOnce() -> Result<(), E>,
+) -> Result<T, E> {
+    let value = retained?;
+    match recheck() {
+        Ok(()) => Ok(value),
+        Err(error) => Err(error),
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordered_opening_result(deferred, local, snapshot, out)))]
 pub fn opening_result<T, E>(

@@ -68,7 +68,7 @@ pub fn same_lineage(actual: BindingLineage<'_>, expected: BindingLineage<'_>) ->
 
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
-use crate::rules::{binding_opening, BindingOpeningRefusal};
+use crate::rules::{binding_opening, matching_binding_session, BindingOpeningRefusal};
 use crate::AccessDecision;
 
 pub struct BindingGrant<S, P> {
@@ -104,7 +104,7 @@ pub trait BindingResources: Sync {
     ) -> Result<(), Self::Error>;
 }
 
-// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening proves the exact entry and refusal order. The ordered call plan after entry is open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening and matching_binding_session prove entry and session refusals. The subsequent async call plan remains open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
 pub async fn authorize_binding<R, E>(
     resources: &R,
     authority: Option<&dyn BindingAccessAuthority<Proof = R::Proof, Error = E>>,
@@ -127,13 +127,13 @@ where
         BindingOpeningRefusal::Hidden => AccessError::NotFound.into(),
         BindingOpeningRefusal::Unavailable => unavailable,
     })?;
-    let session = authority
+    let candidate = authority
         .authenticate(&context.credential.credential_id)
-        .await?
-        .ok_or(AccessError::NotFound)?;
-    if session.caller() != context.caller {
-        return Err(AccessError::NotFound.into());
-    }
+        .await?;
+    let session = matching_binding_session(candidate.as_ref(), |session| {
+        session.caller() == context.caller
+    })
+    .ok_or(AccessError::NotFound)?;
     let proof = session.resolve(agent_id).await?;
     let snapshot = resources.read_binding_snapshot(target).await?;
     if !R::matches_binding(&snapshot, target, &proof)? {

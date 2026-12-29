@@ -310,8 +310,8 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
 
 // formal: core — Convert epoch duration and enforce the storage range. | rules::persisted_unix_millis
 pub fn unix_millis(now: SystemTime) -> ExecutionResult<u64> {
-    now.duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| rules::persisted_unix_millis(duration.as_millis()))
-        .ok_or(ExecutionError::Unavailable)
+    let duration = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| ExecutionError::Unavailable)?;
+    rules::persisted_unix_millis(duration.as_millis()).ok_or(ExecutionError::Unavailable)
 }

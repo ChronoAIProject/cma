@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -225,7 +225,7 @@
+@@ -581,7 +581,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
  pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {

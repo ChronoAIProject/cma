@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -297,7 +297,7 @@
+@@ -306,7 +306,7 @@
          None => first_membership(matches, count, None),
          Some((index, unique)) => {
              &&& first_membership(matches, count, Some(index))

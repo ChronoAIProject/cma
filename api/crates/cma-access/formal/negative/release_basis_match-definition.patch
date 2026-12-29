@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -111,8 +111,8 @@
+@@ -335,8 +335,8 @@
  }
 
  pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {
@@ -10,4 +10,4 @@
 +    &&& (same_basis ==> out == Err(BasisMismatch))
  }
 
- pub open spec fn ordered_opening_result<T, E>(
+ #[verifier::prophetic]

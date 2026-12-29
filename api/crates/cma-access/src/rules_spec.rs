@@ -158,6 +158,15 @@ pub open spec fn binding_opening_result<A, B>(
     &&& (out is Ok ==> out->Ok_0 == (agent->Some_0, authority->Some_0))
 }
 
+#[verifier::prophetic]
+pub open spec fn binding_session_result<'a, T, F: FnOnce(&'a T) -> bool>(
+    candidate: Option<&'a T>, caller_matches: F, out: Option<&'a T>,
+) -> bool {
+    &&& (candidate is None ==> out is None)
+    &&& (out is Some ==> out == candidate)
+    &&& (candidate is Some ==> caller_matches.ensures((candidate->Some_0,), out is Some))
+}
+
 pub open spec fn retained_principal(
     unexpired: bool, valid_custody: bool, credential_subject: bool, actor_subject: bool, out: bool,
 ) -> bool {
@@ -328,6 +337,22 @@ pub open spec fn membership_expiry_rule<T>(
 pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {
     &&& (out == Ok(()) <==> same_basis)
     &&& (!same_basis ==> out == Err(BasisMismatch))
+}
+
+#[verifier::prophetic]
+pub open spec fn retained_after_recheck<T, E, F: FnOnce() -> Result<(), E>>(
+    retained: Result<T, E>, recheck: F, out: Result<T, E>,
+) -> bool {
+    match retained {
+        Err(error) => out == Err(error),
+        Ok(value) => exists |checked: Result<(), E>| {
+            &&& #[trigger] recheck.ensures((), checked)
+            &&& out == match checked {
+                Ok(()) => Ok(value),
+                Err(error) => Err(error),
+            }
+        },
+    }
 }
 
 pub open spec fn ordered_opening_result<T, E>(

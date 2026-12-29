@@ -118,6 +118,33 @@ pub fn check_standing_claim_result() {
     assert(!repeated);
 }
 
+pub fn check_binding_session_result() {
+    let authenticated = 19u16;
+    let foreign = |caller: &u16| -> (same: bool) ensures same == (*caller == 23u16)
+    { *caller == 23 };
+    let refused = matching_binding_session(Some(&authenticated), foreign);
+    assert(refused is None); // checks binding_session_result with check_binding_session_result in binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+    let same = |caller: &u16| -> (same: bool) ensures same == (*caller == 19u16)
+    { *caller == 19 };
+    let granted = matching_binding_session(Some(&authenticated), same);
+    assert(granted == Some(&authenticated));
+    let unavailable = |_: &u16| -> (same: bool) requires false ensures same { true };
+    let missing = matching_binding_session(None, unavailable);
+    assert(missing is None);
+}
+
+pub fn check_retained_after_recheck() {
+    let unavailable = || -> (out: Result<(), u8>) requires false ensures out == Err(9u8) { Err(9) };
+    let classification_refused = recheck_retained::<u16, u8>(Err(4), unavailable);
+    assert(classification_refused == Err(4));
+    let final_check = || -> (out: Result<(), u8>) ensures out == Err(9u8) { Err(9) };
+    let final_refused = recheck_retained::<u16, u8>(Ok(42), final_check);
+    assert(final_refused == Err(9)); // checks retained_after_recheck with check_retained_after_recheck in preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    let final_check = || -> (out: Result<(), u8>) ensures out == Ok(()) { Ok(()) };
+    let returned = recheck_retained::<u16, u8>(Ok(42), final_check);
+    assert(returned == Ok(42));
+}
+
 pub fn check_opening_authorization_rule() {
     let matching_binding = opening_authorization(true, true);
     assert(matching_binding == OpeningAuthorization::Binding { require_local: false }); // checks opening_authorization_rule with check_opening_authorization_rule in standing::opening_uses_binding_without_snapshot_and_reuses_only_matching_standing

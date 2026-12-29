@@ -110,7 +110,7 @@ impl<A: PreflightAccess> CapacityRecoveryPreflightService<A> {
         self.finish(authorized, target).await
     }
 
-    // formal: blocked — Obtain a current snapshot, classify it, then recheck the held authorization. | ordered preflight | The PreflightAccess async trait supplies current evidence and its classify and require methods consume that evidence and authority. Operation ordering and exact result correspondence are open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Obtain a current snapshot, classify it, then recheck the held authorization. | ordered preflight | The PreflightAccess async trait supplies current evidence. recheck_retained proves classification refusal before the final check and the exact classified result on success. The authority and evidence handoff across the port remains open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
     async fn finish(
         &self,
         authorized: A::Authorized,
@@ -120,8 +120,8 @@ impl<A: PreflightAccess> CapacityRecoveryPreflightService<A> {
             .access
             .current_evidence(&authorized, &target, ResourceCapability::OperateAgent)
             .await?;
-        let result = A::classify(evidence)?;
-        A::require(&authorized, ResourceCapability::OperateAgent)?;
-        Ok(result)
+        crate::rules::recheck_retained(A::classify(evidence), || {
+            A::require(&authorized, ResourceCapability::OperateAgent)
+        })
     }
 }
