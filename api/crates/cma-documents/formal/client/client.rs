@@ -534,4 +534,87 @@ pub fn check_owner_counters() {
     assert(result is Ok && result->Ok_0@ == seq![1u64,3,2]); // checks owner_counters_result with check_owner_counters in owner_counters_boundary
 }
 
+pub fn check_published_reclaim() {
+    let result = published_reclaim(SourceState::Published, false, false);
+    assert(result == false); // checks published_reclaim_result with check_published_reclaim in published_reclaim_boundary
+}
+
+pub fn check_required_charge() {
+    let result = required_charge(false);
+    assert(result == Err(Corrupt)); // checks required_charge_result with check_required_charge in required_charge_boundary
+}
+
+pub fn check_terminal_evidence() {
+    let binding = TerminalIdentity { owner: Some("owner"), document: Some("doc"), activation: Some("base"), inventory: Some("x") };
+    let obligation = TerminalIdentity { inventory: Some("y"), ..binding };
+    let result = terminal_evidence(true, obligation, binding, true, true, Some(2));
+    assert(result == Err(Corrupt)); // checks terminal_evidence_result with check_terminal_evidence in terminal_evidence_boundary
+}
+
+pub fn check_option_text() {
+    let result = option_text_equal(Some("a"), Some("b"));
+    assert(result == false); // checks option_text_result with check_option_text in option_text_boundary
+}
+
+pub fn check_slot_release() {
+    let result = slot_release(false, None);
+    assert(result == false); // checks slot_release_result with check_slot_release in slot_release_boundary
+}
+
+pub fn check_binding_policy() {
+    let result = binding_policy(false, false, true);
+    assert(result == (false, true)); // checks binding_policy_result with check_binding_policy in binding_policy_boundary
+}
+
+pub fn check_permit_charge() {
+    let result = permit_charge(true);
+    assert(result == Err(NotFound)); // checks permit_charge_result with check_permit_charge in permit_charge_boundary
+}
+
+pub fn check_existing_charge() {
+    let result = existing_charge(Some(false));
+    assert(result == Err(Corrupt)); // checks existing_charge_result with check_existing_charge in existing_charge_boundary
+}
+
+pub fn check_retry_commit() {
+    let result = retry_commit(false, true);
+    assert(result == true); // checks retry_commit_result with check_retry_commit in retry_commit_boundary
+}
+
+pub fn check_row_kind() {
+    let result = row_kind(Some(1), Some("owner"), "object");
+    assert(result == Err(Corrupt)); // checks row_kind_result with check_row_kind in row_kind_boundary
+}
+
+pub fn check_source_fence() {
+    let result = source_fence(0, "bad".to_string());
+    assert(result == Err(Corrupt)); // checks source_fence_result with check_source_fence in source_fence_boundary
+}
+
+pub fn check_replay_fingerprint() {
+    let result = replay_fingerprint("a", "b");
+    assert(result == Err(IdempotencyConflict)); // checks replay_fingerprint_result with check_replay_fingerprint in replay_fingerprint_boundary
+}
+
+pub fn check_deletion_replay() {
+    let result = deletion_replay("alice", "bob", "request", "request", 7, 8, 42u8);
+    assert(result == Err(NotFound)); // checks deletion_replay_result with check_deletion_replay in deletion_replay_boundary
+}
+
+pub fn check_creation_response() {
+    let view = DocumentView { id: "id".to_string(), owner_subject: "alice".to_string(), title: "title".to_string(), revision: 7, source_revision: 5, sha256: "sha".to_string(), size_bytes: 4, created_at: "time".to_string(), updated_at: "time".to_string(), origin_agent_id: None, access: DocumentAccess::Owner };
+    let result = creation_response(view, "bob", "x", "x");
+    assert(result == Err(NotFound)); // checks creation_response_result with check_creation_response in creation_response_boundary
+}
+
+pub fn check_retry_delay() {
+    let result = retry_delay(429, Some(3600000000001));
+    assert(result == Some(3600000000000)); // checks retry_delay_result with check_retry_delay in retry_delay_boundary
+}
+
+pub fn check_refresh_action() {
+    let result = refresh_action(false, false, false, false);
+    assert(result == Err(Unavailable)); // checks refresh_action_result with check_refresh_action in refresh_action_boundary
+}
+
 }

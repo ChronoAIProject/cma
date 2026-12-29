@@ -177,7 +177,7 @@ impl DocumentService {
                 guard.validate(Some(&record)).await?;
             }
             if let Some(receipt) = record.receipts.get(&receipt_key) {
-                crate::rules::mutation_replay(receipt.fingerprint == fingerprint)?;
+                crate::rules::replay_fingerprint(&receipt.fingerprint, &fingerprint)?;
                 let mut outcome = receipt.outcome.clone();
                 outcome.document.access = access(caller, token, &record)?;
                 return Ok(outcome);

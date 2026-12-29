@@ -88,16 +88,23 @@ impl StorageToken {
             if token.expires > now + EXPIRY_MARGIN {
                 let value = (token.value.clone(), token.generation);
                 let ahead = token.expires - now < token.lifetime.mul_f64(REFRESH_AHEAD_FRACTION);
-                if ahead && state.flight.is_none() && now >= state.retry_at {
+                if crate::rules::refresh_action(
+                    true,
+                    ahead,
+                    state.flight.is_some(),
+                    now >= state.retry_at,
+                )? {
                     self.start(&mut state);
                 }
                 return Ok(value);
             }
         }
-        if state.flight.is_none() {
-            if now < state.retry_at {
-                return Err(DocumentError::Unavailable);
-            }
+        if crate::rules::refresh_action(
+            false,
+            false,
+            state.flight.is_some(),
+            now >= state.retry_at,
+        )? {
             self.start(&mut state);
         }
         let mut refresh = state.flight.as_ref().unwrap().clone();

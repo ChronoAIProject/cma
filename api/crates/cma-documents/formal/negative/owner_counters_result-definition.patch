@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -613,6 +613,6 @@
+@@ -613,3 +613,3 @@
          Err(e) => e == DocumentError::Corrupt && (documents is None || documents->Some_0 < 0 || bytes is None || bytes->Some_0 < 0 || objects is None || objects->Some_0 < 0),
 -        Ok(row) => counter_result(documents,Ok(row[0])) && counter_result(bytes,Ok(row[1])) && counter_result(objects,Ok(row[2])),
--    }
--}
--
--}
 +        Ok(row) => counter_result(documents,Ok(row[0])) && counter_result(objects,Ok(row[1])) && counter_result(objects,Ok(row[2])),
-+    }
-+}
-+
-+}
+     }

@@ -144,8 +144,13 @@ impl MongoDocumentQuotaStore {
 
     // formal: blocked — Require the storage namespace to match the active inventory.
     fn validate_binding(&self, state: &Document) -> Result<bool, DocumentError> {
-        let enabled = self.generation_writes || generation_enabled(state)?;
-        if enabled || state.contains_key("storage_namespace_sha256") {
+        let stored = self.generation_writes || generation_enabled(state)?;
+        let (enabled, bind) = crate::rules::binding_policy(
+            self.generation_writes,
+            stored,
+            state.contains_key("storage_namespace_sha256"),
+        );
+        if bind {
             super::reclamation_binding::Binding::read(
                 state,
                 self.storage_namespace
@@ -192,8 +197,10 @@ impl MongoDocumentQuotaStore {
                 Ok(fence) => match self.hooks.commit_guarded(&mut session).await {
                     Ok(()) => return Ok(fence),
                     Err(error)
-                        if retryable(&error)
-                            || error.contains_label("UnknownTransactionCommitResult") => {}
+                        if crate::rules::retry_commit(
+                            retryable(&error),
+                            error.contains_label("UnknownTransactionCommitResult"),
+                        ) => {}
                     Err(_) => return Err(DocumentError::Unavailable),
                 },
                 Err(QuotaError::Domain(error)) => {
@@ -249,20 +256,16 @@ impl MongoDocumentQuotaStore {
             .await?
             .ok_or(DocumentError::Corrupt)?;
         let usage = owner_usage(&owner)?;
-        if self.rows.find_one(doc! {"_id": super::deletion::obligation_id(&source.owner_hash, &source.document_id)})
-            .session(&mut *session).await?.is_some() {
-            return Err(DocumentError::NotFound.into());
-        }
+        let deleted = self.rows.find_one(doc! {"_id": super::deletion::obligation_id(&source.owner_hash, &source.document_id)})
+            .session(&mut *session).await?.is_some();
+        crate::rules::permit_charge(deleted)?;
         let object = object_row(source)?;
-        if let Some(existing) = self
+        let existing = self
             .rows
             .find_one(doc! {"_id": object.get_str("_id").map_err(|_| DocumentError::Corrupt)?})
             .session(&mut *session)
-            .await?
-        {
-            if existing != object {
-                return Err(DocumentError::Corrupt.into());
-            }
+            .await?;
+        if crate::rules::existing_charge(existing.map(|row| row == object))? {
             return self.reserve_authority(source, true, enabled, session).await;
         }
         let document = document_row(source);
@@ -271,11 +274,7 @@ impl MongoDocumentQuotaStore {
             .find_one(doc! {"_id": document.get_str("_id").map_err(|_| DocumentError::Corrupt)?})
             .session(&mut *session)
             .await?;
-        let new_document = match existing {
-            None => true,
-            Some(existing) if existing == document => false,
-            _ => return Err(DocumentError::Corrupt.into()),
-        };
+        let new_document = !crate::rules::existing_charge(existing.map(|row| row == document))?;
         use crate::rules::ChargeEffect::*;
         let plan =
             crate::rules::charge_plan(usage, self.limits, new_document, source.bytes, enabled)?;
@@ -378,12 +377,11 @@ pub(super) fn ready(state: &Document) -> bool {
 }
 // formal: blocked — Check the schema version and row kind.
 pub(super) fn validate_row(row: &Document, kind: &str) -> Result<(), DocumentError> {
-    if row.get_i64("document_schema_version").ok() != Some(1)
-        || row.get_str("kind").ok() != Some(kind)
-    {
-        return Err(DocumentError::Corrupt);
-    }
-    Ok(())
+    crate::rules::row_kind(
+        row.get_i64("document_schema_version").ok(),
+        row.get_str("kind").ok(),
+        kind,
+    )
 }
 // formal: blocked — Decode the three bounded owner counters.
 fn owner_usage(row: &Document) -> Result<[u64; 3], DocumentError> {

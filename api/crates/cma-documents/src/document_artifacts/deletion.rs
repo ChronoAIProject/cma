@@ -42,12 +42,15 @@ impl DocumentTombstone {
         revision: u64,
     ) -> Result<DocumentDeletionReceipt, DocumentError> {
         self.validate()?;
-        crate::rules::tombstone_replay(
-            self.owner_hash == digest(owner.as_bytes()),
-            self.request_hash == types::fingerprint(&(owner, "delete", key))?,
-            self.expected_revision == revision,
-        )?;
-        Ok(self.receipt.clone())
+        crate::rules::deletion_replay(
+            &self.owner_hash,
+            &digest(owner.as_bytes()),
+            &self.request_hash,
+            &types::fingerprint(&(owner, "delete", key))?,
+            self.expected_revision,
+            revision,
+            self.receipt.clone(),
+        )
     }
 }
 

@@ -615,4 +615,73 @@ pub open spec fn owner_counters_result(documents: Option<i64>, bytes: Option<i64
     }
 }
 
+pub open spec fn published_reclaim_result(state: SourceState, active: bool, terminal: bool, result: bool) -> bool {
+    result == !(state is Published && (active || !terminal))
+}
+pub open spec fn required_charge_result(exact: bool, result: Result<(),DocumentError>) -> bool {
+    (result == Ok(())) == exact && (result == Err(DocumentError::Corrupt)) == !exact
+}
+pub open spec fn option_text_result(left: Option<&str>, right: Option<&str>, result: bool) -> bool {
+    result == (left is None && right is None || left is Some && right is Some && left->Some_0@ == right->Some_0@)
+}
+pub open spec fn terminal_evidence_result(ready: bool, obligation: TerminalIdentity<'_>, binding: TerminalIdentity<'_>, request: bool, time: bool, revision: Option<i64>, result: Result<bool,DocumentError>) -> bool {
+    let exact = option_text_result(obligation.owner,binding.owner,true)
+        && option_text_result(obligation.document,binding.document,true)
+        && option_text_result(obligation.activation,binding.activation,true)
+        && option_text_result(obligation.inventory,binding.inventory,true);
+    let valid = ready && exact && request && time && revision is Some && revision->Some_0 >= 2;
+    (result == Ok(true)) == valid && (result == Err(DocumentError::Corrupt)) == !valid
+}
+pub open spec fn slot_release_result(terminal: bool, published: Option<bool>, result: bool) -> bool {
+    result == (terminal || published == Some(false))
+}
+pub open spec fn binding_policy_result(configured: bool, stored: bool, bound: bool, result: (bool, bool)) -> bool {
+    result.0 == (configured || stored) && result.1 == (configured || stored || bound)
+}
+pub open spec fn permit_charge_result(deleted: bool, result: Result<(), DocumentError>) -> bool {
+    (result == Ok(())) == !deleted && (result == Err(DocumentError::NotFound)) == deleted
+}
+pub open spec fn existing_charge_result(existing: Option<bool>, result: Result<bool, DocumentError>) -> bool {
+    (result == Ok(false)) == (existing is None)
+        && (result == Ok(true)) == (existing == Some(true))
+        && (result == Err(DocumentError::Corrupt)) == (existing == Some(false))
+}
+pub open spec fn retry_commit_result(retryable: bool, unknown: bool, result: bool) -> bool {
+    !result == (!retryable && !unknown)
+}
+pub open spec fn row_kind_result(version: Option<i64>, kind: Option<&str>, expected: &str, result: Result<(),DocumentError>) -> bool {
+    result == if version == Some(1) && kind is Some && kind->Some_0@ == expected@ { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+pub open spec fn source_fence_result(generation: u64, reservation: String, result: Result<(u64,String),DocumentError>) -> bool {
+    let valid = 1 <= generation <= 9007199254740991 && hex_result(vstd::utf8::encode_utf8(reservation@),64,true);
+    (result == Ok((generation,reservation))) == valid && (result == Err(DocumentError::Corrupt)) == !valid
+}
+pub open spec fn replay_fingerprint_result(recorded: &str, supplied: &str, result: Result<(),DocumentError>) -> bool {
+    (result == Ok(())) == (recorded@ == supplied@) && (result == Err(DocumentError::IdempotencyConflict)) == (recorded@ != supplied@)
+}
+pub open spec fn deletion_replay_result<T>(owner: &str, caller: &str, request: &str, key: &str, stored: u64, expected: u64, receipt: T, result: Result<T, DocumentError>) -> bool {
+    let same = owner@ == caller@ && request@ == key@;
+    (result == Ok(receipt)) == (same && stored == expected)
+        && (result == Err(DocumentError::NotFound)) == !same
+        && (result == Err(DocumentError::IdempotencyConflict)) == (same && stored != expected)
+}
+pub open spec fn creation_response_result(view: DocumentView, caller: &str, recorded: &str, supplied: &str, result: Result<DocumentView,DocumentError>) -> bool {
+    let owner = view.owner_subject@ == caller@;
+    (result == Ok(view)) == (owner && recorded@ == supplied@)
+        && (result == Err(DocumentError::NotFound)) == !owner
+        && (result == Err(DocumentError::IdempotencyConflict)) == (owner && recorded@ != supplied@)
+}
+pub open spec fn retry_delay_result(status: u16, requested: Option<u128>, result: Option<u64>) -> bool {
+    match result {
+        None => status != 429 || requested is None,
+        Some(delay) => status == 429 && requested is Some && delay <= 3600000000000
+            && delay as int <= requested->Some_0 as int && (delay == 3600000000000 || delay as int == requested->Some_0 as int),
+    }
+}
+pub open spec fn refresh_action_result(usable: bool, early: bool, flight: bool, ready: bool, result: Result<bool,DocumentError>) -> bool {
+    (result == Ok(true)) == (!flight && ready && (!usable || early))
+        && (result == Err(DocumentError::Unavailable)) == (!flight && !ready && !usable)
+        && (result == Ok(false)) == (flight || usable && (!early || !ready))
+}
+
 }

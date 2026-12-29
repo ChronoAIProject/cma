@@ -1,4 +1,4 @@
-use super::{valid_digest, DocumentError, DocumentSourceReservation};
+use super::{DocumentError, DocumentSourceReservation};
 
 pub use crate::rules::MAX_SOURCE_GENERATION;
 
@@ -12,9 +12,7 @@ pub struct DocumentSourceFence {
 impl DocumentSourceFence {
     // formal: blocked — Check generation and reservation identity before constructing a source fence.
     pub fn new(generation: u64, reservation_id: String) -> Result<Self, DocumentError> {
-        if !crate::rules::valid_generation(generation) || !valid_digest(&reservation_id) {
-            return Err(DocumentError::Corrupt);
-        }
+        let (generation, reservation_id) = crate::rules::source_fence(generation, reservation_id)?;
         Ok(Self {
             generation,
             reservation_id,

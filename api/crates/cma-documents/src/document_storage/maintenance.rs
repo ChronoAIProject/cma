@@ -21,7 +21,6 @@ pub(crate) use fenced::ConfirmedDeletion;
 const MAINTENANCE_SCOPE: &str = "proxy object:read object:list object:delete";
 const MAX_LIST_BYTES: usize = 256 * 1024;
 const MAX_BUCKET_LIST_BYTES: usize = 4 * 1024 * 1024;
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
 pub struct StorageMaintenance {
     http: Client,
@@ -288,10 +287,14 @@ fn unavailable(response: &Response) -> BlobMaintenanceError {
                         .map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
                 }
             })
-            .map(|delay| delay.min(MAX_RETRY_AFTER))
     } else {
         None
     };
+    let retry_after = crate::rules::retry_delay(
+        response.status().as_u16(),
+        retry_after.map(|delay| delay.as_nanos()),
+    )
+    .map(Duration::from_nanos);
     BlobMaintenanceError {
         error: DocumentError::Unavailable,
         retry_after,

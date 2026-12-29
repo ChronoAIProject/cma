@@ -342,10 +342,10 @@ impl ReclamationStore {
             }
         };
         let active = self.document(source, session).await?;
-        if current.state == State::Published
-            && (active.is_some()
-                || !reclamation_slots::terminal(&self.ledger, source, session).await?)
-        {
+        let terminal = current.state == State::Published
+            && active.is_none()
+            && reclamation_slots::terminal(&self.ledger, source, session).await?;
+        if !crate::rules::published_reclaim(current.state, active.is_some(), terminal) {
             // Retained published history must have terminal deletion authority.
             return Ok(None);
         }
@@ -365,16 +365,12 @@ impl ReclamationStore {
             return Ok(None);
         }
         let charge = quota::object_row(source)?;
-        if self
+        let stored = self
             .ledger
             .find_one(doc! { "_id": &charge["_id"] })
             .session(&mut *session)
-            .await?
-            .as_ref()
-            != Some(&charge)
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+            .await?;
+        crate::rules::required_charge(stored.as_ref() == Some(&charge))?;
         // Generation-less and fenced publishers serialize here. The authority
         // CAS also protects a grant and its exact lease.
         if self.ledger.update_one(doc! {"_id":quota::owner_id(&source.owner_hash),"kind":"owner","document_schema_version":1_i64}, doc! {"$inc":{"fence":1_i64}}).session(&mut *session).await?.matched_count != 1 {

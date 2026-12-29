@@ -1527,3 +1527,188 @@ pub fn owner_counters(
 ) -> Result<[u64; 3], DocumentError> {
     Ok([counter(documents)?, counter(bytes)?, counter(objects)?])
 }
+
+/// Rule — A published object needs a terminal obligation and no active document before reclamation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures published_reclaim_result(state, active, terminal, result)))]
+pub fn published_reclaim(state: SourceState, active: bool, terminal: bool) -> bool {
+    !matches!(state, SourceState::Published) || (!active && terminal)
+}
+
+/// Rule — Reclamation needs the exact retained source charge.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_charge_result(exact, result)))]
+pub fn required_charge(exact: bool) -> Result<(), DocumentError> {
+    if exact {
+        Ok(())
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — A terminal obligation binds the exact owner, document, activation and inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TerminalIdentity<'a> {
+    pub owner: Option<&'a str>,
+    pub document: Option<&'a str>,
+    pub activation: Option<&'a str>,
+    pub inventory: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_evidence_result(ready, obligation, binding, request, time, revision, result)))]
+pub fn terminal_evidence(
+    ready: bool,
+    obligation: TerminalIdentity<'_>,
+    binding: TerminalIdentity<'_>,
+    request: bool,
+    time: bool,
+    revision: Option<i64>,
+) -> Result<bool, DocumentError> {
+    if ready
+        && option_text_equal(obligation.owner, binding.owner)
+        && option_text_equal(obligation.document, binding.document)
+        && option_text_equal(obligation.activation, binding.activation)
+        && option_text_equal(obligation.inventory, binding.inventory)
+        && request
+        && time
+        && counter(revision)? >= 2
+    {
+        Ok(true)
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — Optional values match only if both are absent or both contain the same text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures option_text_result(left, right, result)))]
+pub fn option_text_equal(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Rule — A slot needs terminal evidence or a recorded absence of publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_release_result(terminal, published, result)))]
+pub fn slot_release(terminal: bool, published: Option<bool>) -> bool {
+    terminal || releasable_slot(published)
+}
+
+/// Rule — Generation writes require the configured namespace. Previously bound inventories also require it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_policy_result(configured, stored, bound, result)))]
+pub fn binding_policy(configured: bool, stored: bool, bound: bool) -> (bool, bool) {
+    let enabled = configured || stored;
+    (enabled, enabled || bound)
+}
+
+/// Rule — A retained deletion obligation forbids a new source reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_charge_result(deleted, result)))]
+pub fn permit_charge(deleted: bool) -> Result<(), DocumentError> {
+    if deleted {
+        Err(DocumentError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — An exact charge is reusable. A conflicting stored charge is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures existing_charge_result(existing, result)))]
+pub fn existing_charge(existing: Option<bool>) -> Result<bool, DocumentError> {
+    match existing {
+        None => Ok(false),
+        Some(true) => Ok(true),
+        Some(false) => Err(DocumentError::Corrupt),
+    }
+}
+
+/// Rule — The bounded commit retry includes unknown commit results.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_commit_result(retryable, unknown, result)))]
+pub fn retry_commit(retryable: bool, unknown: bool) -> bool {
+    retryable || unknown
+}
+
+/// Rule — Only the version-one row of the requested kind is valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures row_kind_result(version, kind, expected, result)))]
+pub fn row_kind(
+    version: Option<i64>,
+    kind: Option<&str>,
+    expected: &str,
+) -> Result<(), DocumentError> {
+    if version == Some(1) && kind == Some(expected) {
+        Ok(())
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — Preserve the exact source generation and reservation on valid authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures source_fence_result(generation, reservation, result)))]
+pub fn source_fence(generation: u64, reservation: String) -> Result<(u64, String), DocumentError> {
+    let id: &str = &reservation;
+    if valid_generation(generation) && lower_hex(id.as_bytes(), 64) {
+        Ok((generation, reservation))
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — Replay requires the same recorded operation fingerprint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_fingerprint_result(recorded, supplied, result)))]
+pub fn replay_fingerprint(recorded: &str, supplied: &str) -> Result<(), DocumentError> {
+    mutation_replay(recorded == supplied)
+}
+
+/// Rule — Return the exact retained deletion receipt only to the original owner and operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_replay_result(owner, caller, request, key, stored, expected, receipt, result)))]
+pub fn deletion_replay<T>(
+    owner: &str,
+    caller: &str,
+    request: &str,
+    key: &str,
+    stored: u64,
+    expected: u64,
+    receipt: T,
+) -> Result<T, DocumentError> {
+    tombstone_replay(owner == caller, request == key, stored == expected)?;
+    Ok(receipt)
+}
+
+/// Rule — A creation replay returns the exact retained view only to its owner for the same operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_response_result(view, caller, recorded, supplied, result)))]
+pub fn creation_response(
+    view: DocumentView,
+    caller: &str,
+    recorded: &str,
+    supplied: &str,
+) -> Result<DocumentView, DocumentError> {
+    replay(view.owner_subject.as_str() == caller, recorded == supplied)?;
+    Ok(view)
+}
+
+/// Rule — Only a rate-limit response supplies a delay. Preserve subsecond time and cap it to one hour.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_delay_result(status, requested, result)))]
+pub fn retry_delay(status: u16, requested: Option<u128>) -> Option<u64> {
+    if status != 429 {
+        return None;
+    }
+    Some(requested?.min(3_600_000_000_000) as u64)
+}
+
+/// Rule — A usable cached token can trigger early refresh. A cold reader must join a flight or honor the retry deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_action_result(usable, early, flight, ready, result)))]
+pub fn refresh_action(
+    usable: bool,
+    early: bool,
+    flight: bool,
+    ready: bool,
+) -> Result<bool, DocumentError> {
+    if flight || (usable && !early) {
+        Ok(false)
+    } else if ready {
+        Ok(true)
+    } else if usable {
+        Ok(false)
+    } else {
+        Err(DocumentError::Unavailable)
+    }
+}

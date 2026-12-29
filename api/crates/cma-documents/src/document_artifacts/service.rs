@@ -395,9 +395,10 @@ fn creation_replay(
     record: StoredDocument,
     fingerprint: &str,
 ) -> Result<DocumentView, DocumentError> {
-    crate::rules::replay(
-        record.metadata.owner_subject == caller.subject.as_str(),
-        record.creation_fingerprint == fingerprint,
-    )?;
-    Ok(record.metadata)
+    crate::rules::creation_response(
+        record.metadata,
+        caller.subject.as_str(),
+        &record.creation_fingerprint,
+        fingerprint,
+    )
 }

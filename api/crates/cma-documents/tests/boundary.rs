@@ -1197,3 +1197,146 @@ fn owner_counters_boundary() {
     assert_eq!(result, Ok([1, 3, 2]));
     assert_eq!(owner_counters(None, Some(1), Some(3)), Err(Corrupt));
 }
+
+#[test]
+fn published_reclaim_boundary() {
+    let result = published_reclaim(SourceState::Published, false, false);
+    assert!(!result);
+}
+
+#[test]
+fn required_charge_boundary() {
+    let result = required_charge(false);
+    assert_eq!(result, Err(Corrupt));
+}
+
+#[test]
+fn terminal_evidence_boundary() {
+    let binding = TerminalIdentity {
+        owner: Some("owner"),
+        document: Some("doc"),
+        activation: Some("base"),
+        inventory: Some("x"),
+    };
+    let obligation = TerminalIdentity {
+        inventory: Some("y"),
+        ..binding
+    };
+    let result = terminal_evidence(true, obligation, binding, true, true, Some(2));
+    assert_eq!(result, Err(Corrupt));
+    assert_eq!(
+        terminal_evidence(true, binding, binding, true, true, Some(2)),
+        Ok(true)
+    );
+}
+
+#[test]
+fn option_text_boundary() {
+    let result = option_text_equal(Some("a"), Some("b"));
+    assert!(!result);
+}
+
+#[test]
+fn slot_release_boundary() {
+    let result = slot_release(false, None);
+    assert!(!result);
+    assert!(slot_release(true, Some(true)));
+}
+
+#[test]
+fn binding_policy_boundary() {
+    let result = binding_policy(false, false, true);
+    assert_eq!(result, (false, true));
+}
+
+#[test]
+fn permit_charge_boundary() {
+    let result = permit_charge(true);
+    assert_eq!(result, Err(NotFound));
+}
+
+#[test]
+fn existing_charge_boundary() {
+    let result = existing_charge(Some(false));
+    assert_eq!(result, Err(Corrupt));
+    assert_eq!(existing_charge(Some(true)), Ok(true));
+    assert_eq!(existing_charge(None), Ok(false));
+}
+
+#[test]
+fn retry_commit_boundary() {
+    let result = retry_commit(false, true);
+    assert!(result);
+}
+
+#[test]
+fn row_kind_boundary() {
+    let result = row_kind(Some(1), Some("owner"), "object");
+    assert_eq!(result, Err(Corrupt));
+}
+
+#[test]
+fn source_fence_boundary() {
+    let result = source_fence(0, "bad".to_string());
+    assert_eq!(result, Err(Corrupt));
+    assert_eq!(
+        source_fence(
+            1,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()
+        ),
+        Ok((
+            1,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()
+        ))
+    );
+}
+
+#[test]
+fn replay_fingerprint_boundary() {
+    let result = replay_fingerprint("a", "b");
+    assert_eq!(result, Err(IdempotencyConflict));
+}
+
+#[test]
+fn deletion_replay_boundary() {
+    let result = deletion_replay("alice", "bob", "request", "request", 7, 8, 42u8);
+    assert_eq!(result, Err(NotFound));
+    assert_eq!(
+        deletion_replay("alice", "alice", "request", "request", 7, 7, 42u8),
+        Ok(42)
+    );
+}
+
+#[test]
+fn creation_response_boundary() {
+    let view = DocumentView {
+        id: "id".to_string(),
+        owner_subject: "alice".to_string(),
+        title: "title".to_string(),
+        revision: 7,
+        source_revision: 5,
+        sha256: "sha".to_string(),
+        size_bytes: 4,
+        created_at: "time".to_string(),
+        updated_at: "time".to_string(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    let result = creation_response(view, "bob", "x", "x");
+    assert_eq!(result, Err(NotFound));
+}
+
+#[test]
+fn retry_delay_boundary() {
+    let result = retry_delay(429, Some(3600000000001));
+    assert_eq!(result, Some(3600000000000));
+    assert_eq!(retry_delay(503, Some(1)), None);
+}
+
+#[test]
+fn refresh_action_boundary() {
+    let result = refresh_action(false, false, false, false);
+    assert_eq!(result, Err(Unavailable));
+    assert_eq!(refresh_action(false, false, true, false), Ok(false));
+    assert_eq!(refresh_action(true, true, false, true), Ok(true));
+}
