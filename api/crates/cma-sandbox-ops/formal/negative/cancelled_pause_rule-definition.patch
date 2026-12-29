@@ -1,4 +1,5 @@
 --- a/src/worker/lifecycle/pause_rules_spec.rs
 +++ b/src/worker/lifecycle/pause_rules_spec.rs
-@@ -36,0 +37,1 @@
-+        || (allowed && optional_text(observed.boot_id) != Some(target.boot_id@))
+@@ -36,1 +36,1 @@
+-            == (target.sandbox_id@, target.runtime_id@, Some(target.boot_id@), Some(target.generation), Some(target.home_identity@)))
++            == (target.sandbox_id@, target.runtime_id@, Some(target.boot_id@), Some(target.generation), Some(target.home_identity@))) || (allowed && optional_text(observed.boot_id) != Some(target.boot_id@))
