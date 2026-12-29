@@ -15,6 +15,7 @@ include!("driver_boundaries_client.rs");
 include!("client_options_client.rs");
 include!("index_plan_client.rs");
 include!("migration_ledger_client.rs");
+include!("migration_admission_client.rs");
 include!("readiness_client.rs");
 include!("index_inventory_client.rs");
 include!("retry_session_client.rs");

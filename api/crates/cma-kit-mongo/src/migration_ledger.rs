@@ -13,6 +13,49 @@ pub enum ReceiptField {
     Present,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimObservation {
+    AbortBarrier { unsettled: bool },
+    Manifest { complete: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimRefusal {
+    Unsettled,
+    Completed,
+}
+
+// Rule — A complete manifest needs its stored receipt before the application reports completion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures completion_confirmed_rule(manifest_complete, receipt_found, result),
+))]
+pub fn completion_confirmed(
+    manifest_complete: bool,
+    receipt_found: bool,
+) -> Result<bool, &'static str> {
+    if !manifest_complete {
+        Ok(false)
+    } else if receipt_found {
+        Ok(true)
+    } else {
+        Err("completion receipt missing")
+    }
+}
+
+// Rule — Refuse an unsettled barrier and a completed manifest at their respective claim stages.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures claim_allowed_rule(observation, result),
+))]
+pub fn claim_allowed(observation: ClaimObservation) -> Result<(), ClaimRefusal> {
+    match observation {
+        ClaimObservation::AbortBarrier { unsettled: true } => Err(ClaimRefusal::Unsettled),
+        ClaimObservation::Manifest { complete: true } => Err(ClaimRefusal::Completed),
+        _ => Ok(()),
+    }
+}
+
 // Rule — Reject identity drift before malformed completion and require a receipt field exactly for a completed manifest.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures manifest_valid_rule(header_matches, completed, receipt, result),

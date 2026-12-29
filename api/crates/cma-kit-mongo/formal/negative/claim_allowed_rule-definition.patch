@@ -1,0 +1,5 @@
+--- a/src/migration_ledger_spec.rs
++++ b/src/migration_ledger_spec.rs
+@@ -14,1 +14,1 @@
+-        Err(ClaimRefusal::Completed) => observation == ClaimObservation::Manifest { complete: true },
++        Err(ClaimRefusal::Completed) => true,

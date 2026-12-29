@@ -1,5 +1,20 @@
 verus! {
 
+pub open spec fn completion_confirmed_rule(manifest_complete: bool, receipt_found: bool, result: Result<bool, &'static str>) -> bool {
+    match result {
+        Ok(confirmed) => confirmed == manifest_complete && (!confirmed || receipt_found),
+        Err(text) => manifest_complete && !receipt_found && text == "completion receipt missing",
+    }
+}
+
+pub open spec fn claim_allowed_rule(observation: ClaimObservation, result: Result<(), ClaimRefusal>) -> bool {
+    match result {
+        Ok(()) => matches!(observation, ClaimObservation::AbortBarrier { unsettled: false } | ClaimObservation::Manifest { complete: false }),
+        Err(ClaimRefusal::Unsettled) => observation == ClaimObservation::AbortBarrier { unsettled: true },
+        Err(ClaimRefusal::Completed) => observation == ClaimObservation::Manifest { complete: true },
+    }
+}
+
 pub open spec fn manifest_valid_rule(
     header_matches: bool,
     completed: Option<bool>,

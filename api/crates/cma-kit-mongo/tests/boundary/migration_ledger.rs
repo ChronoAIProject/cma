@@ -1,6 +1,38 @@
 use cma_kit_mongo::migration_ledger::{
-    exact_fence_successor, reconcile_commit, validate_manifest, ReceiptField,
+    claim_allowed, completion_confirmed, exact_fence_successor, reconcile_commit,
+    validate_manifest, ClaimObservation, ClaimRefusal, ReceiptField,
 };
+
+#[test]
+fn claim_rejects_unsettled_barriers_and_completed_manifests() {
+    assert_eq!(
+        claim_allowed(ClaimObservation::AbortBarrier { unsettled: true }),
+        Err(ClaimRefusal::Unsettled)
+    );
+    assert_eq!(
+        claim_allowed(ClaimObservation::AbortBarrier { unsettled: false }),
+        Ok(())
+    );
+    assert_eq!(
+        claim_allowed(ClaimObservation::Manifest { complete: true }),
+        Err(ClaimRefusal::Completed)
+    );
+    assert_eq!(
+        claim_allowed(ClaimObservation::Manifest { complete: false }),
+        Ok(())
+    );
+}
+
+#[test]
+fn completion_requires_a_durable_receipt() {
+    assert_eq!(completion_confirmed(false, false), Ok(false));
+    assert_eq!(completion_confirmed(false, true), Ok(false));
+    assert_eq!(
+        completion_confirmed(true, false),
+        Err("completion receipt missing")
+    );
+    assert_eq!(completion_confirmed(true, true), Ok(true));
+}
 
 #[test]
 fn manifest_completion_requires_the_exact_receipt_shape() {

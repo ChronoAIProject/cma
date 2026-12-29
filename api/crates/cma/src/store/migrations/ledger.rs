@@ -1,5 +1,5 @@
 //! Majority-durable attempts, atomically admitted with a renewable server-time lease.
-use cma_kit_mongo::migration_ledger::{self, ReceiptField};
+use cma_kit_mongo::migration_ledger::{self, ClaimObservation, ReceiptField};
 use cma_kit_mongo::session::{read_one_at, SnapshotReadError};
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -158,26 +158,23 @@ impl Ledger {
             .await
             .map_err(|_| "migration completion unavailable")?;
         let Some(row) = row else {
-            return Ok(false);
+            return migration_ledger::completion_confirmed(false, false);
         };
         if !validate_manifest(&row, self.step)? {
-            return Ok(false);
+            return migration_ledger::completion_confirmed(false, false);
         }
         let receipt = row
             .get_str("completion_attempt")
             .map_err(|_| "completion receipt missing")?;
-        if self
+        let receipt_found = self
             .rows
             .find_one(doc! {"_id":receipt,"schema":1_i64,"kind":"attempt",
             "migration":self.step.id(),"checksum":self.step.checksum(),"outcome":"completed"})
             .max_time(IO)
             .await
             .map_err(|_| "completion receipt unavailable")?
-            .is_none()
-        {
-            return Err("completion receipt missing");
-        }
-        Ok(true)
+            .is_some();
+        migration_ledger::completion_confirmed(true, receipt_found)
     }
 
     pub(super) async fn claim(&self, identity: &Identity) -> Result<Lease> {
@@ -205,13 +202,12 @@ impl Ledger {
         {
             return Err("unknown migration history; older migrator refused");
         }
-        if self
+        let unsettled = self
             .abort_barrier(Some(&mut session))
             .await?
-            .is_some_and(|row| row.get_str("state").ok() != Some("settled"))
-        {
-            return Err(abort::UNSETTLED);
-        }
+            .is_some_and(|row| row.get_str("state").ok() != Some("settled"));
+        migration_ledger::claim_allowed(ClaimObservation::AbortBarrier { unsettled })
+            .map_err(|_| abort::UNSETTLED)?;
         let manifest = self
             .rows
             .find_one(doc! {"_id":self.step.manifest()})
@@ -219,9 +215,9 @@ impl Ledger {
             .await
             .map_err(|_| "migration manifest unavailable")?
             .ok_or("migration manifest missing")?;
-        if validate_manifest(&manifest, self.step)? {
-            return Err("migration completed concurrently; verify status");
-        }
+        let complete = validate_manifest(&manifest, self.step)?;
+        migration_ledger::claim_allowed(ClaimObservation::Manifest { complete })
+            .map_err(|_| "migration completed concurrently; verify status")?;
         let lock = self
             .rows
             .find_one_and_update(
