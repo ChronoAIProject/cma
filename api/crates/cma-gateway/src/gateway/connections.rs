@@ -44,6 +44,13 @@ struct Census {
     complete: bool,
 }
 
+#[derive(Deserialize)]
+struct Listing {
+    items: Vec<Connection>,
+    #[serde(default)]
+    next_after: Option<String>,
+}
+
 impl ChannelConnections {
     pub fn new(http: Client, base: &str, public: &str) -> Result<Self, String> {
         Ok(Self {
@@ -166,12 +173,6 @@ impl ChannelConnections {
         token: &str,
         owner: &ResourceOwner,
     ) -> Result<Vec<Connection>, BotError> {
-        #[derive(Deserialize)]
-        struct Listing {
-            items: Vec<Connection>,
-            #[serde(default)]
-            next_after: Option<String>,
-        }
         let mut seen = std::collections::BTreeSet::new();
         let mut cursors = std::collections::BTreeSet::new();
         let mut after = None;
