@@ -349,7 +349,7 @@ fn access_request_connection_binding_requires_exact_parent_and_scope() {
         connection_id: "connection-fixture".into(),
     };
     let binding = ConnectionApprovalBinding {
-        sandbox_id: SandboxId::new("sbx_fixture"),
+        sandbox_id: record.requester.sandbox_id.clone(),
         scope_revision: 4,
         credential_generation: 3,
     };
@@ -368,7 +368,7 @@ fn access_request_connection_binding_requires_exact_parent_and_scope() {
         (
             Some(connection),
             Some(ConnectionApprovalBinding {
-                sandbox_id: SandboxId::new("sbx_other"),
+                sandbox_id: SandboxId("sbx_other".into()),
                 ..binding
             }),
             false,
