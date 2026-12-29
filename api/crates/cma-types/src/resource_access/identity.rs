@@ -50,16 +50,29 @@ pub enum ResourceActor {
 impl ResourceActor {
     /// Structural attribution only. Authentication must verify any delegation
     /// before constructing a trusted CallerContext or authorizing execution.
-    // formal: core — Attribute only nonblank human or API subjects with an absent or valid delegation ID. | resource_access::identity::ordinary
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == ordinary_subject_spec(self)))]
     pub fn ordinary_subject(&self) -> Option<&SubjectId> {
         let (kind, subject, delegation) = actor_attribution_inputs(self);
-        let trimmed = subject.map_or(0, |s| s.as_str().trim().len());
-        let facts = delegation.map(|id| Delegation {
-            bytes: id.len(),
-            trimmed: id.trim().len(),
-            controls: id.chars().any(char::is_control),
-        });
-        ordinary(kind, trimmed, facts).then_some(subject).flatten()
+        let trimmed = match subject {
+            Some(id) if crate::text::nonblank(id.as_str()) => 1,
+            _ => 0,
+        };
+        let facts = match delegation {
+            Some(id) => {
+                let bytes = crate::text::byte_len(id);
+                Some(Delegation {
+                    bytes,
+                    trimmed: if crate::text::trimmed(id) { bytes } else { 0 },
+                    controls: crate::text::contains_control(id),
+                })
+            }
+            None => None,
+        };
+        if ordinary(kind, trimmed, facts) {
+            subject
+        } else {
+            None
+        }
     }
 }
 
@@ -73,10 +86,10 @@ pub fn actor_attribution_inputs(
             subject,
             delegation_id,
         } => {
-            let delegation = match delegation_id.as_ref() {
-                Some(value) => Some(value.as_str()),
-                None => None,
-            };
+            let delegation = delegation_id.as_ref().map(
+                #[cfg_attr(verus_keep_ghost, verus_spec(out: (&str) => ensures out@ == value@))]
+                |value: &String| value.as_str(),
+            );
             (ActorKind::Api, Some(subject), delegation)
         }
         ResourceActor::Trigger { subject, .. } => (ActorKind::Trigger, Some(subject), None),

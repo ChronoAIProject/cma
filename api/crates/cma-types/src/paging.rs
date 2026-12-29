@@ -25,10 +25,10 @@ pub struct PageRequest {
 impl PageRequest {
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures page_request_result(limit, cursor, r)))]
     pub fn new(limit: u32, cursor: Option<String>) -> Result<Self, crate::CoreError> {
-        let cursor_bytes = match cursor.as_ref() {
-            Some(value) => Some(value.as_str().as_bytes()),
-            None => None,
-        };
+        let cursor_bytes = cursor.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[u8]) => ensures out@ == vstd::utf8::encode_utf8(value@)))]
+            |value: &String| value.as_str().as_bytes(),
+        );
         match validation::page(limit, cursor_bytes) {
             Ok((limit, _)) => Ok(Self { limit, cursor }),
             Err(error) => Err(page_refusal::page_error(error)),

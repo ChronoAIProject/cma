@@ -14,6 +14,7 @@ pub const MAX_MEMBERSHIP_AGE: Duration = Duration::from_secs(60);
 /// A nonsecret identity for one authenticated credential context. It must change
 /// on credential replacement and include the configured issuer. No raw token
 /// or credential custody is serialized into an Agent, share or command.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialContext {
     pub issuer: String,
@@ -22,12 +23,24 @@ pub struct CredentialContext {
 }
 
 impl CredentialContext {
-    // formal: core — Reject a blank issuer, subject or credential ID with InvalidEvidence. | resource_access::context::evidence
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures credential_validation(self, r)))]
     pub fn validate(&self) -> Result<(), MembershipError> {
         evidence(
-            self.issuer.trim().len(),
-            self.subject.as_str().trim().len(),
-            self.credential_id.trim().len(),
+            if crate::text::nonblank(self.issuer.as_str()) {
+                1
+            } else {
+                0
+            },
+            if crate::text::nonblank(self.subject.as_str()) {
+                1
+            } else {
+                0
+            },
+            if crate::text::nonblank(self.credential_id.as_str()) {
+                1
+            } else {
+                0
+            },
         )
     }
 }
