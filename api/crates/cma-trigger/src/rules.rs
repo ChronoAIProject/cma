@@ -1204,3 +1204,33 @@ pub fn guild_question_replay<T>(
         Ok(receipt)
     }
 }
+
+// Rule — Stop retries use ten-second buckets whose window width doubles each time, with earlier clocks falling in the first window.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_stop_window_result(since, now, r)))]
+pub fn guild_stop_window(since: u64, now: u64) -> u64 {
+    let elapsed = now.saturating_sub(since);
+    let bucket = elapsed / 10 + 1;
+    let mut window = 0u64;
+    let mut lower = 1u64;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= lower <= bucket <= u64::MAX / 10 + 1,
+            lower as int == stop_window_power(window as nat),
+            window < lower,
+        decreases bucket - lower,
+    ))]
+    while lower <= bucket / 2 {
+        lower *= 2;
+        window += 1;
+    }
+    window
+}
+
+// Rule — An ended grant stops its own turn at the recorded end time, except when the grant was exhausted.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ended_stop_result(ended, end, r)))]
+pub fn guild_ended_stop_at(ended: bool, end: Option<(bool, &str)>) -> Option<&str> {
+    match end {
+        Some((false, at)) if ended => Some(at),
+        _ => None,
+    }
+}

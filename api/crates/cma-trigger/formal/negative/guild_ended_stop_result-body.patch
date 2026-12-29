@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1232,3 +1232,3 @@
+     match end {
+-        Some((false, at)) if ended => Some(at),
++        Some((true, at)) if ended => Some(at),
+         _ => None,

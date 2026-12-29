@@ -17,16 +17,17 @@ use layer2_core::{
 
 /// A request to stop that failed is made again for as long as the turn has
 /// not ended, but ever less often: at most one in each window since the
-/// turn was first to be stopped, the first window this long and each next
-/// one twice as long as the one before. Thirty days on, at most eighteen
+/// turn was first to be stopped, the first window ten seconds long and each
+/// next one twice as long as the one before. Thirty days on, at most eighteen
 /// have been made.
-const FIRST_STOP_WINDOW_SECONDS: u64 = 10;
-
+///
 /// Which window `now` falls in, counted from `since`. Both are stamps of
 /// the store's clock.
-fn stop_window(since: u64, now: &str) -> Option<u32> {
-    let elapsed = layer2_core::seconds_from_rfc3339(now)?.saturating_sub(since);
-    Some((elapsed / FIRST_STOP_WINDOW_SECONDS + 1).ilog2())
+fn stop_window(since: u64, now: &str) -> Option<u64> {
+    Some(crate::rules::guild_stop_window(
+        since,
+        layer2_core::seconds_from_rfc3339(now)?,
+    ))
 }
 
 /// Where the windows of one turn's stop requests are counted from: the end
@@ -47,14 +48,15 @@ fn stop_origin(ended_at: Option<&str>, marked_at: Option<&str>) -> Option<Option
 /// Since when this grant's end stops the turn it started. A grant that
 /// merely used up its total lets its last turn finish.
 fn stopping_since(grant: &GuildLaunchGrant) -> Option<&str> {
-    grant
-        .end
-        .as_ref()
-        .filter(|end| {
-            grant.state == GuildLaunchGrantState::Ended
-                && end.reason != GuildLaunchEndReason::Exhausted
-        })
-        .map(|end| end.at.as_str())
+    crate::rules::guild_ended_stop_at(
+        grant.state == GuildLaunchGrantState::Ended,
+        grant.end.as_ref().map(|end| {
+            (
+                end.reason == GuildLaunchEndReason::Exhausted,
+                end.at.as_str(),
+            )
+        }),
+    )
 }
 
 impl GuildLaunchService {
@@ -98,7 +100,7 @@ impl GuildLaunchService {
         let scope = grant
             .command_authority()
             .idempotency_scope(&grant.agent_id, AgentCommand::Interrupt.kind());
-        let key = |window: u32| format!("{}:{window}", started.use_id);
+        let key = |window: u64| format!("{}:{window}", started.use_id);
         // The newest request says what to do. One on its way or delivered
         // needs no other: only the turn's own end says that it has stopped.
         // One that failed is made again, in a later window than its own.

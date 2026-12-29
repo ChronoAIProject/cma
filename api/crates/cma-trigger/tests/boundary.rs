@@ -1256,3 +1256,30 @@ fn guild_question_replay_returns_only_the_exact_recorded_question() {
         Ok(31)
     );
 }
+
+#[test]
+fn guild_an_ended_grant_stops_only_when_it_was_not_exhausted() {
+    let end = "2026-12-23T10:00:00Z";
+    assert_eq!(guild_ended_stop_at(true, Some((false, end))), Some(end));
+    assert_eq!(guild_ended_stop_at(true, Some((true, end))), None);
+    assert_eq!(guild_ended_stop_at(false, Some((false, end))), None);
+    assert_eq!(guild_ended_stop_at(true, None), None);
+}
+
+#[test]
+fn guild_stop_retry_windows_double_after_ten_seconds() {
+    assert_eq!(guild_stop_window(100, 99), 0);
+    assert_eq!(guild_stop_window(100, 109), 0);
+    assert_eq!(guild_stop_window(100, 110), 1);
+    assert_eq!(guild_stop_window(100, 129), 1);
+    assert_eq!(guild_stop_window(100, 130), 2);
+    assert_eq!(guild_stop_window(100, 169), 2);
+    assert_eq!(guild_stop_window(100, 170), 3);
+    assert_eq!(guild_stop_window(0, 30 * 86_400), 17);
+    assert_eq!(guild_stop_window(0, u64::MAX), 60);
+    for window in 1..=60 {
+        let transition = ((1u64 << window) - 1) * 10;
+        assert_eq!(guild_stop_window(0, transition - 1), window - 1);
+        assert_eq!(guild_stop_window(0, transition), window);
+    }
+}

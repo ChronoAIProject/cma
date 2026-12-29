@@ -582,4 +582,53 @@ pub fn check_guild_question_replay() {
     let same = guild_question_replay("run-a", "run-a", Some(("digest", 31u64)), "digest");
     assert(same == Ok(31u64));
 }
+
+pub fn check_guild_ended_stop_at() {
+    let revoked = guild_ended_stop_at(true, Some((false, "2026-12-23T10:00:00Z")));
+    assert(revoked == Some("2026-12-23T10:00:00Z")); // checks guild_ended_stop_result with check_guild_ended_stop_at in guild_an_ended_grant_stops_only_when_it_was_not_exhausted
+    let exhausted = guild_ended_stop_at(true, Some((true, "2026-12-23T10:00:00Z")));
+    assert(exhausted is None);
+    let still_active = guild_ended_stop_at(false, Some((false, "2026-12-23T10:00:00Z")));
+    assert(still_active is None);
+}
+
+proof fn stop_window_power_monotone(lo: nat, hi: nat)
+    requires lo <= hi,
+    ensures stop_window_power(lo) <= stop_window_power(hi), stop_window_power(hi) >= 1,
+    decreases hi,
+{
+    if hi > 0 {
+        stop_window_power_monotone(0, (hi - 1) as nat);
+        if lo < hi {
+            stop_window_power_monotone(lo, (hi - 1) as nat);
+        }
+    }
+}
+
+proof fn stop_window_order(window: nat, expected: nat)
+    ensures
+        window > expected ==> stop_window_power(window) >= 2 * stop_window_power(expected),
+        window < expected ==> 2 * stop_window_power(window) <= stop_window_power(expected),
+{
+    if window > expected {
+        stop_window_power_monotone(expected + 1, window);
+    } else if window < expected {
+        stop_window_power_monotone(window + 1, expected);
+    }
+}
+
+pub fn check_guild_stop_window() {
+    let first = guild_stop_window(100, 99);
+    proof { stop_window_order(first as nat, 0); }
+    assert(first == 0);
+    let before = guild_stop_window(100, 129);
+    proof { stop_window_order(before as nat, 1); }
+    assert(before == 1);
+    let boundary = guild_stop_window(100, 130);
+    proof { stop_window_order(boundary as nat, 2); }
+    assert(boundary == 2); // checks guild_stop_window_result with check_guild_stop_window in guild_stop_retry_windows_double_after_ten_seconds
+    let later = guild_stop_window(100, 170);
+    proof { stop_window_order(later as nat, 3); }
+    assert(later == 3);
+}
 }

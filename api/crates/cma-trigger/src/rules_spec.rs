@@ -449,4 +449,26 @@ pub open spec fn guild_question_replay_result<T>(requested_run: &str, observed_r
         }
     }
 }
+
+pub open spec fn stop_window_power(window: nat) -> int
+    decreases window,
+{
+    if window == 0 { 1 } else { 2 * stop_window_power((window - 1) as nat) }
+}
+
+pub open spec fn guild_stop_window_result(since: u64, now: u64, r: u64) -> bool {
+    let elapsed = if now >= since { now as int - since as int } else { 0 };
+    let bucket = elapsed / 10 + 1;
+    stop_window_power(r as nat) <= bucket < 2 * stop_window_power(r as nat)
+}
+
+pub open spec fn guild_ended_stop_result(ended: bool, end: Option<(bool, &str)>, result: Option<&str>) -> bool {
+    &&& match end {
+        Some((exhausted, at)) => {
+            &&& (result is Some) == (ended && !exhausted)
+            &&& result is Some ==> result->0 == at
+        }
+        None => result is None,
+    }
+}
 }
