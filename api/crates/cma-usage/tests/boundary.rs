@@ -719,10 +719,15 @@ fn period_accounting_preserves_cloud_binding_and_liability() {
         .max_observation_age_seconds = 100;
     let original = before;
     let mut allowed = original.clone();
-    assert_eq!(allowed.admit(&fresh_through_end, 1, 1, 99), Ok(vec![]));
+    assert_eq!(
+        allowed.reserve_commitment(&fresh_through_end, 1, 1, 99),
+        Ok(vec![])
+    );
     assert_eq!(allowed.reserved, 4);
     let mut expired = original.clone();
-    let refusal = expired.admit(&fresh_through_end, 1, 1, 100).unwrap_err();
+    let refusal = expired
+        .reserve_commitment(&fresh_through_end, 1, 1, 100)
+        .unwrap_err();
     assert_eq!(refusal.reason, BudgetError::Unavailable);
     assert_eq!(expired, original);
 }
@@ -908,7 +913,7 @@ fn platform_admission_preserves_order_and_ledger_on_refusal() {
         recorded_at: 20,
         settings_revision: 1,
     });
-    let entered = ledger.admit(&policy, 2, 1, 20).unwrap();
+    let entered = ledger.reserve_commitment(&policy, 2, 1, 20).unwrap();
     assert_eq!(
         entered,
         vec![Closure {
@@ -923,7 +928,7 @@ fn platform_admission_preserves_order_and_ledger_on_refusal() {
 
     ledger.closures.clear();
     let before = ledger.clone();
-    let refusal = ledger.admit(&policy, 3, 0, 20).unwrap_err();
+    let refusal = ledger.reserve_commitment(&policy, 3, 0, 20).unwrap_err();
     assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
     assert_eq!(
         refusal.closures,
@@ -947,7 +952,7 @@ fn platform_admission_preserves_order_and_ledger_on_refusal() {
     ledger.closures = vec![refusal.closures[0].clone()];
     policy.period_end.clear();
     let before = ledger.clone();
-    let refusal = ledger.admit(&policy, 9, 1, 100).unwrap_err();
+    let refusal = ledger.reserve_commitment(&policy, 9, 1, 100).unwrap_err();
     assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
     assert!(refusal.closures.is_empty());
     assert_eq!(ledger, before);

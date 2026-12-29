@@ -164,7 +164,7 @@ impl PlatformPeriodLedger {
     /// Admit an already-valued liability and enter any new warning. A refusal
     /// leaves the ledger unchanged and returns the closures for the caller.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_rule(old(self), final(self), policy, settings_revision, liability, now, result)))]
-    pub fn admit(
+    pub fn reserve_commitment(
         &mut self,
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,

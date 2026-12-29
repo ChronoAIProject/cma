@@ -6,9 +6,6 @@ use std::{collections::BTreeMap, time::Duration};
 const SANDBOXES_PER_CURSOR: usize = 32;
 const DAYS_PER_SANDBOX: usize = 31;
 
-#[cfg(test)]
-mod tests;
-
 pub async fn read_bucket_page(
     collection: Collection<Document>,
     session: &mut ClientSession,

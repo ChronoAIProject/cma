@@ -534,7 +534,7 @@ pub fn check_admit_frame() {
     });
     assert(ledger.closures@[0].reason == ClosureReason::SpendStop);
     assert(cma_usage::budget::closure_present(&ledger, ClosureReason::SpendStop, true));
-    let result = ledger.admit(&policy, 10, 1, 30);
+    let result = ledger.reserve_commitment(&policy, 10, 1, 30);
     assert(result.is_err() && (result->Err_0).reason == BudgetError::PlatformExhausted && (result->Err_0).closures@.len() == 0 && ledger.reserved == 3); // checks budget::period::admission_rule as period_admit_frame with check_admit_frame in platform_admission_preserves_order_and_ledger_on_refusal
 
 }
