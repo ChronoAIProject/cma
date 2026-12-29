@@ -25,18 +25,8 @@ pub fn has_required_grant(names: &[String], required: Option<&str>) -> bool {
     let Some(permission) = required else {
         return true;
     };
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            index <= names.len(),
-            forall |i: int| 0 <= i < index ==> (#[trigger] names@[i])@ != permission@,
-        decreases names.len() - index
-    ))]
-    while index < names.len() {
-        if names[index].as_str() == permission {
-            return true;
-        }
-        index += 1;
-    }
-    false
+    names.iter().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == (name@ == permission@)))]
+        |name| name.as_str() == permission,
+    )
 }
