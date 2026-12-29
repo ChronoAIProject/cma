@@ -1,5 +1,7 @@
 //! Replay immutable channel and connection unbind targets under debt custody.
 
+pub(super) use super::channel_deletion::{interactive_delete, valid_channel};
+use super::channel_deletion::{gateway_protocol, valid_id};
 use super::{client::GatewayClient, connections::ChannelConnections, GatewayBots};
 use crate::{
     auth::persistence::SecretValue,
@@ -176,38 +178,6 @@ pub(super) async fn unbind_targets(
     ))
     .map_err(|_| Permanent(AttemptError::InvalidPayload))?;
     Ok(format!("{:x}", Sha256::digest(evidence)))
-}
-
-pub(super) fn valid_channel(channel: &str, version: u64) -> bool {
-    valid_id(channel, 512) && version > 0
-}
-
-fn valid_id(value: &str, maximum: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= maximum
-        && value.trim() == value
-        && !matches!(value, "." | "..")
-        && !value.chars().any(char::is_control)
-}
-
-fn gateway_protocol(response: &Response) -> bool {
-    response
-        .headers()
-        .get("cmaeg-protocol-version")
-        .is_some_and(|value| value == "1")
-}
-
-pub(super) fn interactive_delete(response: &Response) -> Result<(), BotError> {
-    match response.status() {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(BotError::Forbidden),
-        StatusCode::OK | StatusCode::NO_CONTENT | StatusCode::NOT_FOUND
-            if gateway_protocol(response) =>
-        {
-            Ok(())
-        }
-        StatusCode::CONFLICT => Err(BotError::Conflict),
-        _ => Err(BotError::Unavailable),
-    }
 }
 
 fn transport(error: BotError) -> UnbindFailure {
