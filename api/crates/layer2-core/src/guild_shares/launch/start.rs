@@ -119,6 +119,7 @@ impl GuildLaunchGrant {
 
     /// The grant after one more start at `now`, the store's clock. A start
     /// is counted in the UTC day it is taken; a new day begins at one.
+    // Open proof obligation — The grant rules prove identity, refusal order and counters. Exact RFC3339 projection and retained record update remain open.
     pub fn started(
         &self,
         share: &GuildShare,
@@ -126,24 +127,35 @@ impl GuildLaunchGrant {
         limits: &GuildLaunchLimits,
     ) -> Result<Self, GuildLaunchStartRefusal> {
         let now = Instant::parse(now.to_owned()).ok_or(GuildLaunchStartRefusal::NotCovered)?;
-        if !self.covers(share) {
-            return Err(GuildLaunchStartRefusal::NotCovered);
-        }
-        if self.expired(&now) {
-            return Err(GuildLaunchStartRefusal::Expired);
-        }
-        if self.used_total >= u64::from(limits.total.get()) {
-            return Err(GuildLaunchStartRefusal::TotalLimitReached);
+        use super::grant_rules::{count_start, start_gate, CountStart, StartGate};
+        match start_gate(
+            self.covers(share),
+            self.expired(&now),
+            self.used_total,
+            limits.total.get(),
+        ) {
+            StartGate::NotCovered => return Err(GuildLaunchStartRefusal::NotCovered),
+            StartGate::Expired => return Err(GuildLaunchStartRefusal::Expired),
+            StartGate::TotalLimitReached => return Err(GuildLaunchStartRefusal::TotalLimitReached),
+            StartGate::Continue => {}
         }
         let usage = self.usage(None, None, &now);
-        if usage.used_today >= u64::from(limits.daily.get()) {
-            return Err(GuildLaunchStartRefusal::DailyLimitReached {
-                retry_at: usage.resets_at,
-            });
-        }
+        let (total, daily) = match count_start(
+            self.used_total,
+            usage.used_today,
+            limits.total.get(),
+            limits.daily.get(),
+        ) {
+            CountStart::DailyLimitReached => {
+                return Err(GuildLaunchStartRefusal::DailyLimitReached {
+                    retry_at: usage.resets_at,
+                });
+            }
+            CountStart::Counted { total, daily } => (total, daily),
+        };
         let mut next = self.clone();
-        next.used_total += 1;
-        next.used_today = usage.used_today + 1;
+        next.used_total = total;
+        next.used_today = daily;
         next.usage_day = usage.usage_day;
         Ok(next)
     }

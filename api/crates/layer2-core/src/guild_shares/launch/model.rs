@@ -261,14 +261,13 @@ impl GuildLaunchGrant {
 
     /// Exhaustion prevents another start. The last start may still have
     /// a question to deliver or a pause to record after its turn ends.
+    // Open proof obligation — The grant rules prove active/exhausted state and exact share binding. RFC3339 and expiry projection remain open.
     pub fn covers_question_at(&self, share: &GuildShare, now: &str) -> bool {
-        let allowed = matches!(
-            (self.state, self.end.as_ref().map(|end| end.reason)),
-            (GuildLaunchGrantState::Active, None)
-                | (
-                    GuildLaunchGrantState::Ended,
-                    Some(GuildLaunchEndReason::Exhausted)
-                )
+        let allowed = super::grant_rules::question_state(
+            self.state == GuildLaunchGrantState::Active,
+            self.end
+                .as_ref()
+                .map(|end| end.reason == GuildLaunchEndReason::Exhausted),
         );
         allowed
             && self.matches_share(share)
@@ -276,12 +275,24 @@ impl GuildLaunchGrant {
     }
 
     fn matches_share(&self, share: &GuildShare) -> bool {
-        share.state == GuildShareState::Active
-            && self.owner == share.owner
-            && self.guild_workspace_id == share.guild_workspace_id
-            && self.share_id == share.share_id
-            && self.agent_id == share.current_agent_id
-            && self.mapping_version == share.mapping_version
+        use super::grant_rules::{binding_matches, GrantBinding};
+        binding_matches(
+            GrantBinding {
+                owner: self.owner.as_str(),
+                workspace: &self.guild_workspace_id,
+                share: self.share_id.as_str(),
+                agent: self.agent_id.as_str(),
+                version: self.mapping_version,
+            },
+            GrantBinding {
+                owner: share.owner.as_str(),
+                workspace: &share.guild_workspace_id,
+                share: share.share_id.as_str(),
+                agent: share.current_agent_id.as_str(),
+                version: share.mapping_version,
+            },
+            share.state == GuildShareState::Active,
+        )
     }
 
     pub fn expired(&self, now: &Instant) -> bool {
@@ -312,11 +323,11 @@ impl GuildLaunchGrant {
         GuildLaunchUsage {
             daily_limit,
             total_limit,
-            used_today: if self.usage_day == now.day() {
-                self.used_today
-            } else {
-                0
-            },
+            used_today: super::grant_rules::usage_today(
+                &self.usage_day,
+                now.day(),
+                self.used_today,
+            ),
             used_total: self.used_total,
             usage_day: now.day().to_owned(),
             resets_at: now.next_day(),
