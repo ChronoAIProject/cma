@@ -32,4 +32,32 @@ pub open spec fn totals_add_rule(
     }
 }
 
+
+pub open spec fn observed_allocation_rule(
+    terminal: bool, has_runtime: bool, cpu_millis: u32, memory_mib: u32,
+    home: Option<HomeObservation>, allocation: &Allocation,
+) -> bool {
+    &&& (allocation.running <==> has_runtime && !terminal)
+    &&& allocation.cpu_millis == if allocation.running { cpu_millis } else { 0 }
+    &&& allocation.memory_mib == if allocation.running { memory_mib } else { 0 }
+    &&& allocation.disk_gib == match home {
+        Some(home) => if home.has_receipt && !home.released { home.capacity_gib } else { 0 },
+        None => 0,
+    }
+}
+
+pub open spec fn usage_within_rule(
+    allocation: &Allocation, stored: Range, query: Range, result: Result<UsageTotals, UsageError>,
+) -> bool {
+    let left = if stored.from > query.from { stored.from } else { query.from };
+    let right = if stored.to < query.to { stored.to } else { query.to };
+    let seconds = if right < left { 0 } else { (right - left) as u64 };
+    if query.from > query.to {
+        result == Err(UsageError::InvalidTime)
+    } else {
+        allocated_usage_rule(allocation, seconds, result)
+    }
+}
+
+
 }
