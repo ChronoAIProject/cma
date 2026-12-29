@@ -29,7 +29,10 @@ pub fn router(service: Arc<dyn CapacityRecoveryCommands>) -> Router {
             "/api/v1/agents/{id}/capacity-recovery/status",
             post(request_status),
         )
-        .route("/api/v1/agents/{id}/capacity-recovery/admit", post(admit))
+        .route(
+            "/api/v1/agents/{id}/capacity-recovery/admit",
+            post(admit_capacity_recovery),
+        )
         .route("/api/v1/agents/{id}/capacity-recovery/resume", post(resume))
         .with_state(service)
         .layer(DefaultBodyLimit::max(4096))
@@ -130,11 +133,11 @@ async fn request_status(
     }
 }
 
-#[utoipa::path(post, path = "/api/v1/agents/{id}/capacity-recovery/admit", tag = "agents",
+#[utoipa::path(post, operation_id = "admit", path = "/api/v1/agents/{id}/capacity-recovery/admit", tag = "agents",
     params(("id" = String, Path)),
     request_body(content = serde_json::Value, description = "Unchanged original request: agent_id, creation_key, creation_fingerprint, failure_seq and requested_at. This request is an identity, never authority."),
     responses((status = 200, body = serde_json::Value), (status = 400), (status = 401), (status = 404), (status = 409), (status = 503) , (status = 202, body = serde_json::Value, description = "Unknown commit; retry the unchanged original request")))]
-async fn admit(
+async fn admit_capacity_recovery(
     State(service): State<Service>,
     authority: RequestAuthority,
     Path(id): Path<String>,
@@ -255,7 +258,7 @@ fn error(error: RecoveryError) -> Response {
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(status, request_status, admit, resume))]
+#[openapi(paths(status, request_status, admit_capacity_recovery, resume))]
 struct RecoveryCommandsApi;
 
 pub(super) fn document() -> utoipa::openapi::OpenApi {

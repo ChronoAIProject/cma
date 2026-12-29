@@ -166,7 +166,7 @@ pub async fn disable(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    admit(control, caller, id, BotOperation::Disable).await
+    admit_bot_operation(control, caller, id, BotOperation::Disable).await
 }
 #[utoipa::path(post, path="/api/v1/bots/{bot_id}/enable", tag="bots", params(("bot_id"=String, Path)), responses((status=202, body=BotView)))]
 pub async fn enable(
@@ -174,7 +174,7 @@ pub async fn enable(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    admit(control, caller, id, BotOperation::Enable).await
+    admit_bot_operation(control, caller, id, BotOperation::Enable).await
 }
 #[utoipa::path(post, path="/api/v1/bots/{bot_id}/rotate-keys", tag="bots", params(("bot_id"=String, Path)), responses((status=202, body=BotView)))]
 pub async fn rotate(
@@ -182,7 +182,7 @@ pub async fn rotate(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    admit(control, caller, id, BotOperation::Rotate).await
+    admit_bot_operation(control, caller, id, BotOperation::Rotate).await
 }
 #[utoipa::path(delete, path="/api/v1/bots/{bot_id}", tag="bots", params(("bot_id"=String, Path)), responses((status=202, body=BotView)))]
 pub async fn delete(
@@ -190,9 +190,14 @@ pub async fn delete(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    admit(control, caller, id, BotOperation::Delete).await
+    admit_bot_operation(control, caller, id, BotOperation::Delete).await
 }
-async fn admit(control: Arc<BotControl>, caller: Caller, id: String, op: BotOperation) -> Response {
+async fn admit_bot_operation(
+    control: Arc<BotControl>,
+    caller: Caller,
+    id: String,
+    op: BotOperation,
+) -> Response {
     view(
         control.service.admit(&caller, &id, op).await,
         StatusCode::ACCEPTED,
