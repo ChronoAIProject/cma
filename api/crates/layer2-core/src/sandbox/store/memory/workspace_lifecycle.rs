@@ -8,9 +8,9 @@ use crate::sandbox::{
 };
 
 mod admission;
-mod claims;
 #[cfg(test)]
 mod claim_contract_tests;
+mod claims;
 mod removal;
 #[cfg(test)]
 mod renewal_tests;
