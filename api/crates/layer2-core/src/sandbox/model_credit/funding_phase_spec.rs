@@ -39,4 +39,24 @@ pub open spec fn checkpoint_advance_rule(
     &&& (exact && before_version < observed_version && *requested == *observed) ==> result
 }
 
+pub open spec fn funding_claim_route_rule(required: bool, message: bool, configured: bool, result: FundingClaimRoute) -> bool {
+    let must_reserve = required && message;
+    &&& result is NoFundingNeeded ==> !must_reserve
+    &&& result is FundingUnavailable ==> must_reserve && !configured
+    &&& result is RequireFundedMessage ==> must_reserve && configured
+}
+
+pub open spec fn funded_dispatch_binding_rule(
+    expected: &FundingDispatchTarget,
+    generation: Option<u64>,
+    operation: Option<(u64, bool)>,
+    result: bool,
+) -> bool {
+    let right_receiver = generation == Some(expected.runtime_generation);
+    let exact_proof = operation == Some((expected.operation_sequence, true));
+    &&& result ==> right_receiver
+    &&& result ==> exact_proof
+    &&& right_receiver && exact_proof ==> result
+}
+
 } // verus!

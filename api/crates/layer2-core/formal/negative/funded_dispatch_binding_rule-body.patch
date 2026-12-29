@@ -1,0 +1,6 @@
+--- a/src/sandbox/model_credit/funding_phase.rs
++++ b/src/sandbox/model_credit/funding_phase.rs
+@@ -161,3 +161,2 @@
+                 && sequence == expected.operation_sequence
+-                && fenced
+         }

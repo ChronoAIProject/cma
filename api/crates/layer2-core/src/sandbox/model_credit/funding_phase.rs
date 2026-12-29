@@ -121,3 +121,46 @@ pub fn checkpoint_advanced(
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FundingClaimRoute {
+    NoFundingNeeded,
+    FundingUnavailable,
+    RequireFundedMessage,
+}
+
+// Rule — Only a required, funded message may proceed with an admitted funding identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_claim_route_rule(required, message, configured, result)))]
+pub fn funding_claim_route(required: bool, message: bool, configured: bool) -> FundingClaimRoute {
+    if !required || !message {
+        FundingClaimRoute::NoFundingNeeded
+    } else if !configured {
+        FundingClaimRoute::FundingUnavailable
+    } else {
+        FundingClaimRoute::RequireFundedMessage
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FundingDispatchTarget {
+    pub runtime_generation: u64,
+    pub operation_sequence: u64,
+}
+
+// Rule — A funded dispatch can use only the exact runtime generation and the same dispatch-fenced operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funded_dispatch_binding_rule(&expected, generation, operation, result)))]
+pub fn current_funded_dispatch(
+    expected: FundingDispatchTarget,
+    generation: Option<u64>,
+    operation: Option<(u64, bool)>,
+) -> bool {
+    match (generation, operation) {
+        (Some(generation), Some((sequence, fenced))) => {
+            generation == expected.runtime_generation
+                && sequence == expected.operation_sequence
+                && fenced
+        }
+        _ => false,
+    }
+}

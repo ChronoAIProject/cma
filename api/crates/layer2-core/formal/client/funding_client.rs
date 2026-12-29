@@ -30,4 +30,20 @@ pub fn advancing_funding_requires_the_exact_new_checkpoint() {
     assert(advanced && !duplicate && !wrong_reservation && !wrong_state && !mismatched_charge); // checks checkpoint_advance_rule with advancing_funding_requires_the_exact_new_checkpoint in command_funding::a_funding_transition_requires_the_exact_new_checkpoint
 }
 
+pub fn required_message_needs_configured_funding(required: bool, message: bool, configured: bool) {
+    let result = funding_claim_route(required, message, configured);
+    let unconfigured_message = funding_claim_route(true, true, false);
+    let control = funding_claim_route(true, false, false);
+    let funded = funding_claim_route(true, true, true);
+    assert((result is RequireFundedMessage ==> required && message && configured) && unconfigured_message is FundingUnavailable && control is NoFundingNeeded && funded is RequireFundedMessage); // checks funding_claim_route_rule with required_message_needs_configured_funding in command_funding::funding_claim_and_dispatch_require_exact_authority
+}
+
+pub fn funded_dispatch_requires_the_same_fenced_operation(generation: Option<u64>, op: Option<(u64, bool)>) {
+    let result = current_funded_dispatch(FundingDispatchTarget { runtime_generation: 3, operation_sequence: 7 }, generation, op);
+    let same = current_funded_dispatch(FundingDispatchTarget { runtime_generation: 3, operation_sequence: 7 }, Some(3), Some((7, true)));
+    let unfenced = current_funded_dispatch(FundingDispatchTarget { runtime_generation: 3, operation_sequence: 7 }, Some(3), Some((7, false)));
+    let moved = current_funded_dispatch(FundingDispatchTarget { runtime_generation: 3, operation_sequence: 7 }, Some(4), Some((7, true)));
+    assert((result ==> generation == Some(3) && op == Some((7, true))) && same && !unfenced && !moved); // checks funded_dispatch_binding_rule with funded_dispatch_requires_the_same_fenced_operation in command_funding::funding_claim_and_dispatch_require_exact_authority
+}
+
 } // verus!

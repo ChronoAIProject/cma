@@ -88,3 +88,50 @@ fn a_funding_transition_requires_the_exact_new_checkpoint() {
     ));
     assert!(!checkpoint_advanced(true, 9, 10, &charged, &wrong_charge));
 }
+
+#[test]
+fn funding_claim_and_dispatch_require_exact_authority() {
+    assert_eq!(
+        funding_claim_route(true, true, false),
+        FundingClaimRoute::FundingUnavailable
+    );
+    assert_eq!(
+        funding_claim_route(true, true, true),
+        FundingClaimRoute::RequireFundedMessage
+    );
+    assert_eq!(
+        funding_claim_route(false, true, false),
+        FundingClaimRoute::NoFundingNeeded
+    );
+    assert_eq!(
+        funding_claim_route(true, false, false),
+        FundingClaimRoute::NoFundingNeeded
+    );
+
+    let expected = || FundingDispatchTarget {
+        runtime_generation: 3,
+        operation_sequence: 7,
+    };
+    assert!(current_funded_dispatch(
+        expected(),
+        Some(3),
+        Some((7, true))
+    ));
+    assert!(!current_funded_dispatch(
+        expected(),
+        Some(4),
+        Some((7, true))
+    ));
+    assert!(!current_funded_dispatch(
+        expected(),
+        Some(3),
+        Some((8, true))
+    ));
+    assert!(!current_funded_dispatch(
+        expected(),
+        Some(3),
+        Some((7, false))
+    ));
+    assert!(!current_funded_dispatch(expected(), Some(3), None));
+    assert!(!current_funded_dispatch(expected(), None, Some((7, true))));
+}
