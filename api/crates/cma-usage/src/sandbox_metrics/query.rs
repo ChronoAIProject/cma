@@ -100,7 +100,7 @@ const STATUS_ORDER: [Status; 9] = [
     Status::Failed,
 ];
 
-// formal: no decision — Every status has one fixed report rank. | report_query_validation::report_filter_normalization_and_precedence
+// formal: no decision — Every status has one fixed report rank.
 fn status_rank(status: Status) -> u8 {
     match status {
         Status::Provisioning => 0,

@@ -8,6 +8,8 @@ use cma_usage::{
     sandbox_usage::{UsageError, UsageTotals},
 };
 
+mod completeness_contract;
+mod report_query_validation;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

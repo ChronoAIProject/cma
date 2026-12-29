@@ -311,7 +311,7 @@ fn valid_slice(slice: &LifecycleSlice, cursor: u64, end: u64, previous: u64, cap
 impl Statement {
     /// The caller supplies JSON parsed at its strict wire boundary. Re-serialization
     /// checks explicit nullable fields and the exact canonical scalar representation.
-    // formal: blocked — Serde JSON conversion supplies the typed statement and canonical-shape comparison to validate_decoded. | completeness_wire_shape_and_refusal_order
+    // formal: blocked — Serde JSON conversion supplies the typed statement and canonical-shape comparison to validate_decoded. | completeness_contract::completeness_wire_shape_and_refusal_order
     pub fn from_value(value: serde_json::Value) -> Result<Self, &'static str> {
         let statement: Self =
             serde_json::from_value(value.clone()).map_err(|_| "invalid_statement")?;
