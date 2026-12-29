@@ -511,6 +511,10 @@ pub open spec fn evaluation_rule(
 }
 
 
+pub open spec fn copy_period_rule(ledger: &PlatformPeriodLedger, copy: &PlatformPeriodLedger) -> bool {
+    same_period_evidence(ledger, copy) && copy.spent == ledger.spent && copy.reserved == ledger.reserved
+}
+
 pub open spec fn admission_preview_rule(
     prior: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy, revision: u64, now: u64,
     result: Result<PlatformAdmissionState, BudgetError>,
@@ -519,8 +523,9 @@ pub open spec fn admission_preview_rule(
         Ok(state) => {
             &&& state.configured && state.operator_control is Open
             &&& state.closures@.take(prior.closures@.len() as int) =~= prior.closures@
-            &&& exists|evaluated: PlatformPeriodLedger, evaluation: Evaluation|
-                #[trigger] evaluation_rule(prior, &evaluated, policy, revision, now, Ok(evaluation))
+            &&& exists|snapshot: PlatformPeriodLedger, evaluated: PlatformPeriodLedger, evaluation: Evaluation|
+                #[trigger] evaluation_rule(&snapshot, &evaluated, policy, revision, now, Ok(evaluation))
+                    && copy_period_rule(prior, &snapshot)
                     && state.closures@ =~= prior.closures@ + evaluation.entered@
         },
         Err(_) => false,

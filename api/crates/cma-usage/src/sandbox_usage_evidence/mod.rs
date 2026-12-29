@@ -10,6 +10,7 @@ pub use crate::allocated_evidence::{MinuteFact, Projection, MAX_FACTS};
 use crate::sandbox_usage::{UsageError, UsageEvent};
 
 /// Project the billable fields of an immutable usage event.
+// formal: core — Pass the source interval, allocation, stored counters and cursor. | allocated_evidence::project_interval
 pub fn project(event: &UsageEvent, cursor: u64) -> Result<Projection, UsageError> {
     crate::allocated_evidence::project_interval(
         event.started_at,

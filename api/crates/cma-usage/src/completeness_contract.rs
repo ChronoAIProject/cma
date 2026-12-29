@@ -197,7 +197,7 @@ fn digest(value: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == unicode_whitespace(c)))]
-fn whitespace(c: char) -> bool {
+pub(crate) fn whitespace(c: char) -> bool {
     matches!(c, '\u{0009}'..='\u{000d}' | ' ' | '\u{0085}' | '\u{00a0}' | '\u{1680}'
         | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}'
         | '\u{205f}' | '\u{3000}')

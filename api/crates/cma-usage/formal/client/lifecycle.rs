@@ -215,7 +215,7 @@ pub fn check_observation_timestamp_refusal(at: &str, birth: &str)
     let (id, owner) = sample_ids();
     let sandbox = observed_sandbox(&id, &owner, birth);
     let actual = observe(None, &sandbox, 2, at, true);
-    assert(actual == Err(UsageError::InvalidTime)); // checks sandbox_usage::observation_adapter_rule as lifecycle_observation_adapter with check_observation_timestamp_refusal in lifecycle_sequence_preserves_revision_quantity_and_event_projection
+    assert(actual == Err(UsageError::InvalidTime)); // checks sandbox_usage::standard_observation_rule as lifecycle_observation_adapter with check_observation_timestamp_refusal in lifecycle_sequence_preserves_revision_quantity_and_event_projection
 }
 
 }

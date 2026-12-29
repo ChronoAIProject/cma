@@ -1,7 +1,8 @@
 use cma_usage::{
-    canonical_status_ranks, chart_steps, control_at, control_free, eligible_step, first_step, finalized_range, filter_identity, literal_text_bytes, no_control, normalized_search, opaque_id_bytes,
-    option_limit, owner_limit, page_limit, report_resolution, requested_range, series_limit, GroupBy,
-    QueryRefusal, Range,
+    blank_text, canonical_status_ranks, chart_steps, control_at, control_free, eligible_step,
+    filter_identity, finalized_range, first_step, literal_text_bytes, no_control, normalized_search,
+    opaque_id_bytes, option_limit, owner_limit, page_limit, prepare_report_input, report_resolution,
+    requested_range, series_limit, GroupBy, QueryMessage, QueryRefusal, Range, ReportIdentity,
 };
 use vstd::prelude::*;
 
@@ -106,12 +107,32 @@ pub fn check_normalized_search() {
     assert(result == Err(QueryRefusal::Search)); // checks report_validation::normalized_search_rule as normalized_search with check_normalized_search in report_filter_normalization_and_precedence
 }
 
-
 pub fn check_status_ranks() {
     let ranks = [8u8, 1, 8, 7];
     assert(ranks@ == seq![8u8, 1, 8, 7]);
     let ordered = canonical_status_ranks(&ranks);
     assert(ordered@.contains(1u8) && ordered@.contains(7u8) && ordered@.contains(8u8) && !ordered@.contains(2u8)); // checks report_validation::status_ranks_rule as canonical_status_ranks with check_status_ranks in report_filter_normalization_and_precedence
+}
+
+pub fn check_blank_text() {
+    let blank = blank_text("");
+    proof { reveal_strlit(""); }
+    assert(blank); // checks report_validation::blank_rule as blank_text with check_blank_text in page_series_owner_and_option_refusals_keep_public_priority
+}
+
+pub fn check_report_input_priority() {
+    let filters = ReportIdentity {
+        sandbox: Some("bad"), agent: None, owner: Some(" "), runtime: None,
+    };
+    let result = prepare_report_input(Some(1), Some(604_801), 604_800, Some(300), &filters);
+    assert(result == Err(QueryRefusal::Range)); // checks report_validation::prepare_report_input_rule as prepare_report_input with check_report_input_priority in report_filter_normalization_and_precedence
+}
+
+pub fn check_query_message() {
+    let error = QueryRefusal::Step(600).message();
+    assert(error matches QueryMessage::Step(seconds) && seconds == 600); // checks report_validation::query_message_rule as QueryRefusal::message with check_query_message in report_filter_normalization_and_precedence
+    let error = QueryRefusal::Forbidden.message();
+    assert(error is Forbidden);
 }
 
 }

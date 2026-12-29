@@ -145,7 +145,7 @@ impl UsageEvent {
 /// Pure lifecycle middleware. Persistence commits the returned state and event
 /// in the same transaction as the source lifecycle change. A periodic checkpoint
 /// closes a stable billing interval without modifying the Sandbox itself.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, checkpoint, false, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures standard_observation_rule(previous, sandbox, source_seq, at, checkpoint, result)))]
 pub fn observe(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -158,7 +158,7 @@ pub fn observe(
 
 /// Close observed zero-allocation time only while a funded window needs proof.
 /// Callers must use an actual observation time, never a projected future cutoff.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, true, true, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_checkpoint_rule(previous, sandbox, source_seq, at, result)))]
 pub fn observe_funded_checkpoint(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -169,7 +169,7 @@ pub fn observe_funded_checkpoint(
 }
 
 /// Retained evidence includes observed zero allocation for every owner.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, true, true, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_checkpoint_rule(previous, sandbox, source_seq, at, result)))]
 pub fn observe_capture_checkpoint(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,

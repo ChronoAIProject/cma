@@ -9,6 +9,7 @@ include!("capacity_bounds_spec.rs");
 /// CPU and memory requested from a runtime provider.
 pub use crate::capacity_request::RequestedCapacity;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl RequestedCapacity {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_request_rule(cpu_millis, memory_mib, result)))]
     pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, cma_types::CoreError> {
@@ -48,6 +49,7 @@ pub struct CapacityBounds {
     pub max_memory_mib: u32,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl CapacityBounds {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_bounds_rule(min_cpu_millis, max_cpu_millis, min_memory_mib, max_memory_mib, result)))]
     pub fn new(

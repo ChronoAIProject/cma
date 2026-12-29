@@ -41,4 +41,16 @@ pub open spec fn registration_closed_rule(state: &PlatformAdmissionState, result
     !result <==> state.operator_control is Open && state.closures@.len() == 0
 }
 
+
+impl vstd::std_specs::convert::FromSpecImpl<Option<OperatorStop>> for OperatorAdmissionState {
+    open spec fn obeys_from_spec() -> bool { true }
+
+    closed spec fn from_spec(stop: Option<OperatorStop>) -> Self {
+        match stop {
+            Some(record) => Self::Stopped(record),
+            None => Self::Open,
+        }
+    }
+}
+
 }
