@@ -1,8 +1,8 @@
 use cma_api_conversation::{
     agent_tail_read, binding_resolution, binding_service, deferred_fragment, input_text_kind,
     replay_frame, replay_retry, response_page_cursor, responses_input_text, user_message_input,
-    AgentTailRead, BindingCaller, BindingNotFound, BindingServiceUnavailable, DeferredFragment,
-    DeferredFragmentFacts, ReplayFrame, StoredBindingOwner,
+    AgentTailRead, BindingCaller, BindingResolution, BindingServiceUnavailable, DeferredFragment,
+    DeferredFragmentFacts, ReplayFrame, ReplayRetryBudget, StoredBindingOwner,
 };
 use cma_api_conversation::{
     agui_query_position, agui_reconnect_position, cursor_shape_matches, decide_fragment_release,
@@ -29,6 +29,8 @@ verus! {
         assert(pending == AgentTailRead::Read); // checks agent_tail_read_rule with check_agent_tail_read in lagged_subscription_recovers_durably_then_reports_gap
         let behind = agent_tail_read(true, true, 11, 12, false);
         assert(behind == AgentTailRead::Read);
+        let ahead = agent_tail_read(true, true, 13, 12, false);
+        assert(ahead == AgentTailRead::Read);
         let live = agent_tail_read(true, true, 12, 12, false);
         assert(live == AgentTailRead::Observe);
         let fallback = agent_tail_read(false, true, 12, 12, false);
@@ -59,14 +61,16 @@ verus! {
     }
 
     pub fn check_replay_retry() {
-        let used = replay_retry(false, true, true);
-        assert(!used); // checks replay_retry_rule with check_replay_retry in capture_and_custody_recovery_share_one_extra_read_in_both_orders
-        let late = replay_retry(true, false, true);
-        assert(!late);
-        let unrecoverable = replay_retry(true, true, false);
-        assert(!unrecoverable);
-        let first = replay_retry(true, true, true);
-        assert(first);
+        let first = replay_retry(ReplayRetryBudget::Available, true, true);
+        assert(first == Some(ReplayRetryBudget::Spent)); // checks replay_retry_rule with check_replay_retry in capture_and_custody_recovery_share_one_extra_read_in_both_orders
+        if let Some(budget) = first {
+            let second = replay_retry(budget, true, true);
+            assert(second.is_none());
+        }
+        let late = replay_retry(ReplayRetryBudget::Available, false, true);
+        assert(late.is_none());
+        let unrecoverable = replay_retry(ReplayRetryBudget::Available, true, false);
+        assert(unrecoverable.is_none());
     }
 
     pub fn check_replay_frame() {
@@ -378,29 +382,29 @@ verus! {
         let owner = StoredBindingOwner { subject: "owner", generation: 7 };
         let foreign = binding_resolution(
             BindingCaller { subject: "other", same_authorization: true },
-            owner, Some(7), Some(91u64),
+            owner, Some(7), 23u64, Some(91u64),
         );
-        assert(foreign == Err(BindingNotFound)); // checks binding_resolution_rule with check_binding_resolution in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+        assert(foreign.is_err()); // checks binding_resolution_rule with check_binding_resolution in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
         let stale = binding_resolution(
             BindingCaller { subject: "owner", same_authorization: true },
-            StoredBindingOwner { subject: "owner", generation: 7 }, Some(6), Some(91u64),
+            StoredBindingOwner { subject: "owner", generation: 7 }, Some(6), 23u64, Some(91u64),
         );
-        assert(stale == Err(BindingNotFound));
+        assert(stale.is_err());
         let different_authority = binding_resolution(
             BindingCaller { subject: "owner", same_authorization: false },
-            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), Some(91u64),
+            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), 23u64, Some(91u64),
         );
-        assert(different_authority == Err(BindingNotFound));
+        assert(different_authority.is_err());
         let exact = binding_resolution(
             BindingCaller { subject: "owner", same_authorization: true },
-            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), Some(91u64),
+            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), 23u64, Some(91u64),
         );
-        assert(exact == Ok(Some(91)));
-        let direct = binding_resolution::<u64>(
+        assert(exact == Ok(BindingResolution::ResolveThenBind(23, 91)));
+        let direct = binding_resolution::<u64, u64>(
             BindingCaller { subject: "owner", same_authorization: true },
-            StoredBindingOwner { subject: "owner", generation: 7 }, None, None,
+            StoredBindingOwner { subject: "owner", generation: 7 }, None, 23, None,
         );
-        assert(direct == Ok(None));
+        assert(direct == Ok(BindingResolution::Resolve(23)));
     }
 
     pub fn check_fragment_release() {

@@ -1,3 +1,4 @@
+use crate::replay_rules::{replay_retry, ReplayRetryBudget};
 use crate::stream_telemetry::CloseReason;
 use layer2_core::sandbox::{
     agent_io::{
@@ -37,6 +38,7 @@ pub(super) fn indexed_read_key(
     Ok(Sha256::digest(input).into())
 }
 
+// formal: blocked — Run timed Tokio futures and pass their outcomes to the checked retry budget. | capture_and_custody_recovery_share_one_extra_read_in_both_orders
 pub(super) async fn read_cycle<C, T>(
     context: &mut C,
     deadline: Instant,
@@ -51,7 +53,7 @@ pub(super) async fn read_cycle<C, T>(
             ReadFailure::Deadline
         }
     };
-    let mut first = true;
+    let mut budget = ReplayRetryBudget::Available;
     loop {
         let result = if Instant::now() >= deadline {
             Err(timeout())
@@ -66,12 +68,12 @@ pub(super) async fn read_cycle<C, T>(
             Err(failure) => failure,
         };
         let before_deadline = Instant::now() < deadline;
-        let available = crate::replay_rules::replay_retry(first, before_deadline, true);
+        let available = replay_retry(budget, before_deadline, true).is_some();
         let retry = on_error(context, &failure, available);
-        if !crate::replay_rules::replay_retry(first, before_deadline, retry) {
+        let Some(next_budget) = replay_retry(budget, before_deadline, retry) else {
             return Err(failure);
-        }
-        first = false;
+        };
+        budget = next_budget;
     }
 }
 

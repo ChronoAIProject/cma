@@ -203,19 +203,29 @@ pub struct StoredBindingOwner<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct BindingNotFound;
 
-// Rule — Resolve only for the authenticated owner with the exact authority and requested generation. Preserve the original event for the transport binding.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_resolution_rule(caller, owner, expected_generation, event)))]
-pub fn binding_resolution<R>(
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingResolution<I, R> {
+    Resolve(I),
+    ResolveThenBind(I, R),
+}
+
+// Rule — Resolve the requested conversation only for the matching authority and generation. When present, bind the original event after resolution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_resolution_rule(caller, owner, expected_generation, id, event, result)))]
+pub fn binding_resolution<I, R>(
     caller: BindingCaller<'_>,
     owner: StoredBindingOwner<'_>,
     expected_generation: Option<u64>,
+    id: I,
     event: Option<R>,
-) -> Result<Option<R>, BindingNotFound> {
+) -> Result<BindingResolution<I, R>, BindingNotFound> {
     let caller_matches = caller.same_authorization && caller.subject == owner.subject;
     if !matches_binding_principal(caller_matches, expected_generation, owner.generation) {
         return Err(BindingNotFound);
     }
-    Ok(event)
+    Ok(match event {
+        Some(event) => BindingResolution::ResolveThenBind(id, event),
+        None => BindingResolution::Resolve(id),
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -420,7 +430,7 @@ pub enum AgentTailRead {
 }
 
 // Rule — Pending durable catch-up wins over live notifications and timed polling.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agent_tail_read_rule(event_wake, follow, after, head, catchup)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_tail_read_rule(event_wake, follow, after, head, catchup, result)))]
 pub fn agent_tail_read(
     event_wake: bool,
     follow: bool,
@@ -476,10 +486,25 @@ pub fn deferred_fragment(facts: DeferredFragmentFacts) -> DeferredFragment {
     DeferredFragment::Keep
 }
 
-// Rule — A failed replay read gets at most one recovery attempt within the original deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_retry_rule(first, before_deadline, recoverable)))]
-pub fn replay_retry(first: bool, before_deadline: bool, recoverable: bool) -> bool {
-    first && before_deadline && recoverable
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayRetryBudget {
+    Available,
+    Spent,
+}
+
+// Rule — A recoverable replay failure within the original deadline may use the one extra read and spends its budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_retry_rule(budget, before_deadline, recoverable, result)))]
+pub fn replay_retry(
+    budget: ReplayRetryBudget,
+    before_deadline: bool,
+    recoverable: bool,
+) -> Option<ReplayRetryBudget> {
+    if matches!(budget, ReplayRetryBudget::Available) && before_deadline && recoverable {
+        Some(ReplayRetryBudget::Spent)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -600,7 +625,7 @@ pub enum FinalText {
 }
 
 // Rule — A final message advances the counters and closes exactly the bytes already open.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_final_text_rule(content_bytes, open_bytes, before, after)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_final_text_rule(content_bytes, open_bytes, before, after, result)))]
 pub fn indexed_final_text(
     content_bytes: usize,
     open_bytes: u32,

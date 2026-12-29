@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -616,3 +616,3 @@
+@@ -641,3 +641,3 @@
      }
 -    if content_bytes == open_bytes as usize {
 +    if content_bytes <= open_bytes as usize {

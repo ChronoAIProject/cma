@@ -175,15 +175,22 @@ verus! {
         }
     }
 
-    pub open spec fn binding_resolution_rule<R>(
+    pub open spec fn binding_resolution_rule<I, R>(
         caller: BindingCaller<'_>,
         owner: StoredBindingOwner<'_>,
         expected_generation: Option<u64>,
+        id: I,
         event: Option<R>,
-    ) -> Result<Option<R>, BindingNotFound> {
+        result: Result<BindingResolution<I, R>, BindingNotFound>,
+    ) -> bool {
         let authorized = caller.subject@ == owner.subject@ && caller.same_authorization
             && (expected_generation.is_none() || expected_generation == Some(owner.generation));
-        if authorized { Ok(event) } else { Err(BindingNotFound) }
+        match result {
+            Ok(BindingResolution::Resolve(request)) => authorized && request == id && event.is_none(),
+            Ok(BindingResolution::ResolveThenBind(request, original)) =>
+                authorized && request == id && event == Some(original),
+            Err(_) => !authorized,
+        }
     }
 
     pub open spec fn event_context_key_rule<T>(caller: EventContextCaller<T>) -> Result<T, EventContextKeyRefusal> {
@@ -270,14 +277,14 @@ verus! {
     }
 
     pub open spec fn agent_tail_read_rule(
-        event_wake: bool, follow: bool, after: u64, head: u64, catchup: bool,
-    ) -> AgentTailRead {
-        if catchup || after != head {
-            AgentTailRead::Read
-        } else if event_wake && follow {
-            AgentTailRead::Observe
-        } else {
-            AgentTailRead::Poll
+        event_wake: bool, follow: bool, after: u64, head: u64, catchup: bool, result: AgentTailRead,
+    ) -> bool {
+        let caught_up = after == head && !catchup;
+        let subscription = event_wake && follow;
+        match result {
+            AgentTailRead::Read => !caught_up,
+            AgentTailRead::Observe => caught_up && subscription,
+            AgentTailRead::Poll => caught_up && !subscription,
         }
     }
 
@@ -296,8 +303,16 @@ verus! {
         }
     }
 
-    pub open spec fn replay_retry_rule(first: bool, before_deadline: bool, recoverable: bool) -> bool {
-        first && before_deadline && recoverable
+    pub open spec fn replay_retry_rule(
+        budget: ReplayRetryBudget, before_deadline: bool, recoverable: bool,
+        next: Option<ReplayRetryBudget>,
+    ) -> bool {
+        let eligible = budget is Available && before_deadline && recoverable;
+        match next {
+            Some(ReplayRetryBudget::Spent) => eligible,
+            Some(ReplayRetryBudget::Available) => false,
+            None => !eligible,
+        }
     }
 
     pub open spec fn replay_frame_rule(expected: u64, sequence: u64) -> ReplayFrame {
@@ -355,16 +370,15 @@ verus! {
 
     pub open spec fn indexed_final_text_rule(
         content_bytes: usize, open_bytes: u32, before: (u64, u64), after: (u64, u64),
-    ) -> Option<FinalText> {
-        let expected_nonempty = before.1 as int + if content_bytes == 0 { 0int } else { 1int };
-        if after.0 <= before.0 || after.1 as int != expected_nonempty {
-            None
-        } else if open_bytes == 0 {
-            Some(FinalText::Standalone)
-        } else if content_bytes as int == open_bytes as int {
-            Some(FinalText::CloseOpen)
-        } else {
-            None
+        result: Option<FinalText>,
+    ) -> bool {
+        let nonempty_count = before.1 as int + if content_bytes > 0 { 1int } else { 0int };
+        let counters_match = after.0 > before.0 && after.1 as int == nonempty_count;
+        let closes_open = open_bytes > 0 && content_bytes as int == open_bytes as int;
+        match result {
+            Some(FinalText::Standalone) => counters_match && open_bytes == 0,
+            Some(FinalText::CloseOpen) => counters_match && closes_open,
+            None => !(counters_match && (open_bytes == 0 || closes_open)),
         }
     }
 
