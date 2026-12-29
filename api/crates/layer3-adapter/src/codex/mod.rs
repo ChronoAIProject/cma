@@ -21,7 +21,6 @@ pub use home::{
     checkpoint_archive_exclusions, checkpoint_exclusions, render_agent_home, render_launch,
     AGENT_HOME_ROOT, BRIDGE_PROGRAM, SHARED_AUTH_PATH,
 };
-pub(crate) use home::{reserved_skill_ids, RESERVED_ENVIRONMENT_NAMES};
 
 use crate::hosted::{
     HostedAdapter, HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend, HostedDeployment,

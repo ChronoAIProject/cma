@@ -190,7 +190,7 @@ fn validation_protects_platform_and_selected_provider_environment_names() {
     for name in ["PATH", "HOME", "CHRONO_SETTING"]
         .into_iter()
         .chain(
-            layer3_adapter::hosted::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES
+            cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES
                 .iter()
                 .copied(),
         )

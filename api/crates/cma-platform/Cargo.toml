@@ -11,10 +11,11 @@ test-support = []
 [dependencies]
 async-trait.workspace = true
 cma-runtime-policy.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-types.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
-layer3-adapter.workspace = true
 mongodb.workspace = true
 reqwest.workspace = true
 serde.workspace = true

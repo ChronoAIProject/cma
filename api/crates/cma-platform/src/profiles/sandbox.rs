@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use layer3_adapter::hosted::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
-pub use layer3_adapter::AgentProvider;
+use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
+pub use cma_sandbox_contract::provider_selection::AgentProvider;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxProfileId, ServiceId, SubjectId};

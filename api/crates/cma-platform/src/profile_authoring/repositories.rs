@@ -61,9 +61,11 @@ pub async fn resolve_public_snapshot(
         origin: reqwest::Url::parse("https://api.github.com").expect("fixed GitHub origin"),
     };
     let resolved = resolver.resolve_with_visibility(request, true).await?;
-    let archive =
-        layer3_adapter::public_repository_archive_url(&resolved.url, &resolved.commit_sha)
-            .ok_or_else(|| invalid("public repository archive identity is invalid"))?;
+    let archive = cma_runtime_wire::workspace::public_repository_archive_url(
+        &resolved.url,
+        &resolved.commit_sha,
+    )
+    .ok_or_else(|| invalid("public repository archive identity is invalid"))?;
     let response = http
         .head(archive)
         .send()

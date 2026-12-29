@@ -323,3 +323,31 @@ fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
 
 #[path = "boundary/operator.rs"]
 mod operator;
+
+#[test]
+fn budget_levels_preserve_order_rounding_and_reserve() {
+    use cma_platform::budget::{BudgetError, PlatformBudgetPolicy, SpendLevels};
+    let mut policy = PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "1970-01-01T00:00:07Z".into(),
+        period_end: "1970-01-01T00:00:08Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    };
+    assert_eq!(policy.period_bounds(), Ok((7, 8)));
+    assert_eq!(
+        policy.levels(),
+        Ok(SpendLevels {
+            warning: 80,
+            stop: 90,
+            disposable: 83
+        })
+    );
+    policy.period_end = policy.period_start.clone();
+    assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
+    policy.protected_reserve = 87;
+    assert_eq!(policy.levels(), Err(BudgetError::InvalidPolicy));
+}

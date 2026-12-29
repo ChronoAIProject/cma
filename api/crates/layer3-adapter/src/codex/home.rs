@@ -1,6 +1,10 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use cma_sandbox_contract::provider_selection::{
+    HOME_ENVIRONMENT_NAME, MANAGED_PROXY_ENVIRONMENT_NAME, NYXID_SKILL_ID, ORNN_MANUAL_SKILL_ID,
+};
+
 use super::CodexConfig;
 use crate::{
     AdapterError, AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, HomeFile,
@@ -10,21 +14,13 @@ use crate::{
 pub const BRIDGE_PROGRAM: &str = "codex-acp";
 pub const SHARED_AUTH_PATH: &str = "/home/cma/.cma/provider/codex/auth.json";
 pub const AGENT_HOME_ROOT: &str = "/home/cma/.cma/agents";
-const HOME_ENVIRONMENT_NAME: &str = "CODEX_HOME";
-pub(super) const MANAGED_PROXY_ENVIRONMENT_NAME: &str = "CMA_MODEL_PROXY_PLACEHOLDER";
-pub(crate) const RESERVED_ENVIRONMENT_NAMES: &[&str] =
-    &[HOME_ENVIRONMENT_NAME, MANAGED_PROXY_ENVIRONMENT_NAME];
 const BASELINE_SKILLS: [(&str, &str); 2] = [
-    ("nyxid", "/home/cma/.codex/skills/nyxid"),
+    (NYXID_SKILL_ID, "/home/cma/.codex/skills/nyxid"),
     (
-        "ornn-agent-manual-cli",
+        ORNN_MANUAL_SKILL_ID,
         "/home/cma/.codex/skills/ornn-agent-manual-cli",
     ),
 ];
-
-pub(crate) fn reserved_skill_ids() -> impl Iterator<Item = &'static str> {
-    BASELINE_SKILLS.iter().map(|(id, _)| *id)
-}
 
 pub(crate) fn expected_home(slot: &crate::AgentSlot) -> String {
     format!("{AGENT_HOME_ROOT}/{}/home", slot.0)
