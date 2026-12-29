@@ -71,12 +71,13 @@ pub(super) async fn read(
                 "capabilities": auth.session_entitlements(&caller, authority.as_ref().map(|Extension(authority)| authority)),
                 "visitor": is_visitor(&caller.authorization),
             });
-            if !erasing
+            let can_read_account = !erasing
                 && caller.authorization.allows(Capability::UseOwnSandboxes)
-                && authority
+                && (authority
                     .as_ref()
                     .is_some_and(|Extension(value)| value.subject() == &caller.subject)
-            {
+                    || reader.is_some_and(|Extension(value)| value.subject() == &caller.subject));
+            if can_read_account {
                 if let Some(url) = auth.model_credits_management_url() {
                     body["model_credits_management_url"] = url.as_str().into();
                 }
@@ -90,14 +91,7 @@ pub(super) async fn read(
             {
                 body["binding_diagnostics"] = true.into();
             }
-            if !erasing
-                && auth.privacy_export_enabled
-                && caller.authorization.allows(Capability::UseOwnSandboxes)
-                && (authority
-                    .as_ref()
-                    .is_some_and(|Extension(value)| value.subject() == &caller.subject)
-                    || reader.is_some_and(|Extension(value)| value.subject() == &caller.subject))
-            {
+            if can_read_account && auth.privacy_export_enabled {
                 body["privacy_export"] = true.into();
             }
             if let Some(terms) = auth.legal_terms_body().filter(|_| !erasing) {
