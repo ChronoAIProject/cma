@@ -302,7 +302,7 @@ mod process {
                 drop(running.reaped());
                 return JobResult::unavailable(TransformOutcome::SandboxUnavailable);
             };
-            let pidfd = AsyncFd::with_interest(pidfd, Interest::READABLE).ok();
+            let pidfd = register_pidfd(pidfd).ok();
             let errors_before = self.watchdog.as_ref().map(WatchdogHandle::sample_errors);
             let (Some(stdout), Some(stderr)) =
                 (running.child().stdout.take(), running.child().stderr.take())
@@ -470,6 +470,12 @@ mod process {
         Some(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
+    fn register_pidfd(pidfd: OwnedFd) -> std::io::Result<AsyncFd<OwnedFd>> {
+        // SAFETY: The async registration owns the pidfd, which keeps the same
+        // file descriptor open until the registration releases it.
+        Ok(unsafe { AsyncFd::register_with_interest(pidfd, Interest::READABLE)? })
+    }
+
     /// User and system CPU of every reaped child.
     fn children_cpu() -> Duration {
         // SAFETY: rusage is plain integers, and getrusage fills it.
@@ -497,7 +503,7 @@ mod process {
                 .spawn()
                 .unwrap();
             let pidfd = pidfd_open(child.id().unwrap()).unwrap();
-            let pidfd = AsyncFd::with_interest(pidfd, Interest::READABLE).unwrap();
+            let pidfd = register_pidfd(pidfd).unwrap();
 
             let (status, seconds) = tokio::time::timeout(
                 Duration::from_secs(30),
