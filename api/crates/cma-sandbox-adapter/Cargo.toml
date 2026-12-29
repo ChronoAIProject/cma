@@ -9,10 +9,12 @@ publish = false
 http = "1"
 k8s-openapi.workspace = true
 kube.workspace = true
+metrics.workspace = true
 tokio.workspace = true
 tower = { version = "0.5", features = ["retry"] }
 
 [dev-dependencies]
+metrics-exporter-prometheus.workspace = true
 tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
@@ -38,6 +40,16 @@ items = ["native_pool_write", "NATIVE_POOL_API_VERSION"]
 check = "exports"
 text = "Install native Kubernetes retry middleware and preserve single dispatch for guarded Creates and native pool mutations."
 items = ["native_retry_layer", "NativeRetry", "SingleCreateDispatch"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count each dispatched Kubernetes request by verb, resource and namespace scope."
+items = ["kube_requests", "kube_requests::KUBE_REQUESTS", "kube_requests::KubeRequestCounter", "kube_requests::KubeRequestLayer", "kube_requests::initialize"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the native foreground-delete request from the observed Kubernetes UID and resource version."
+items = ["fenced_delete_params", "DeleteFenceRefusal", "DeleteFenceRefusal::MissingUid", "DeleteFenceRefusal::MissingResourceVersion"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

@@ -864,6 +864,8 @@ dependencies = [
  "http",
  "k8s-openapi",
  "kube",
+ "metrics",
+ "metrics-exporter-prometheus",
  "tokio",
  "tower",
 ]

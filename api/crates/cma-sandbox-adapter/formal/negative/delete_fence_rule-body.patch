@@ -1,0 +1,7 @@
+--- a/src/fenced_delete.rs
++++ b/src/fenced_delete.rs
+@@ -52,3 +52,3 @@
+     }
+-    Ok((uid, resource_version))
++    Ok((resource_version, uid))
+ }

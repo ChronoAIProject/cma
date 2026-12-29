@@ -2,6 +2,42 @@ use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API
 use http::{Method, Request};
 
 #[test]
+fn fenced_delete_preserves_exact_preconditions_and_refusal_order() {
+    use cma_sandbox_adapter::{fenced_delete_params, DeleteFenceRefusal};
+    use kube::api::PropagationPolicy;
+
+    for (uid, version, refusal) in [
+        (None, None, DeleteFenceRefusal::MissingUid),
+        (Some(""), None, DeleteFenceRefusal::MissingUid),
+        (None, Some("418"), DeleteFenceRefusal::MissingUid),
+        (
+            Some("pod-a"),
+            None,
+            DeleteFenceRefusal::MissingResourceVersion,
+        ),
+        (
+            Some("pod-a"),
+            Some(""),
+            DeleteFenceRefusal::MissingResourceVersion,
+        ),
+    ] {
+        assert_eq!(
+            fenced_delete_params(uid.map(str::to_owned), version.map(str::to_owned)).unwrap_err(),
+            refusal
+        );
+    }
+    let selected = fenced_delete_params(Some("pod-a".into()), Some("00418".into())).unwrap();
+    assert_eq!(
+        selected.propagation_policy,
+        Some(PropagationPolicy::Foreground)
+    );
+    assert_eq!(selected.grace_period_seconds, None);
+    let preconditions = selected.preconditions.unwrap();
+    assert_eq!(preconditions.uid.as_deref(), Some("pod-a"));
+    assert_eq!(preconditions.resource_version.as_deref(), Some("00418"));
+}
+
+#[test]
 fn names_every_recognized_scheduler_reason() {
     for (message, expected) in [
         ("Insufficient cpu", "cpu"),
