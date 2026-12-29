@@ -44,10 +44,7 @@ pub struct RefreshLease {
 
 // formal: open — The checked successor covers representable revisions. Fall back to Rust overflow checking for records outside the Mongo revision bound. | subscription_revision_rule
 pub(super) fn next_revision(revision: u64) -> u64 {
-    match crate::rules::subscription_revision(revision) {
-        Some(next) => next,
-        None => revision + 1,
-    }
+    crate::rules::subscription_revision(revision).unwrap_or_else(|| revision + 1)
 }
 
 impl SubscriptionRecord {

@@ -410,10 +410,7 @@ pub fn record_copy_bytes(sizes: &RecordCopySizes) -> Option<usize> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_candidate_bytes_rule(source_copy, replacement, result)))]
 pub fn refresh_candidate_bytes(source_copy: usize, replacement: Option<usize>) -> Option<usize> {
-    let replacement = match replacement {
-        Some(bytes) => bytes,
-        None => 0,
-    };
+    let replacement = replacement.unwrap_or(0);
     allocation_bytes(source_copy as u128 + replacement as u128)
 }
 
