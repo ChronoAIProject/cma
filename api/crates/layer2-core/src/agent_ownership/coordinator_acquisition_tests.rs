@@ -1,5 +1,8 @@
 use super::*;
-use crate::agent_ownership::{test_support::MemoryOwnershipStore, HeartbeatError, Member};
+use crate::agent_ownership::{
+    receiver_diagnostics::capture_acquisition_refusal, test_support::MemoryOwnershipStore,
+    HeartbeatError, Member,
+};
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register_with_policy(
@@ -423,16 +426,21 @@ async fn an_expired_acquisition_is_retained_only_for_settlement() {
 
 #[tokio::test(start_paused = true)]
 async fn acquired_grant_is_retained_for_each_publication_refusal() {
-    for blocked in [
-        "none",
-        "no deadline",
-        "publication disabled",
-        "owner expired",
-        "member expired",
-        "draining",
-        "failed",
-        "dependency held",
-        "heartbeat skipped",
+    for (blocked, expected) in [
+        ("none", None),
+        ("no deadline", Some("publication_deadline_unconfirmed")),
+        (
+            "no deadline and disabled",
+            Some("publication_deadline_unconfirmed"),
+        ),
+        ("publication disabled", Some("publication_not_allowed")),
+        ("owner expired", Some("publication_owner_deadline")),
+        ("both expired", Some("publication_owner_deadline")),
+        ("member expired", Some("publication_member_deadline")),
+        ("draining", Some("publication_draining")),
+        ("failed", Some("publication_coordinator_failed")),
+        ("dependency held", Some("publication_dependency_hold")),
+        ("heartbeat skipped", Some("publication_heartbeat_skipped")),
     ] {
         let manager = coordinator().await;
         let id = AgentId("agt_test".into());
@@ -440,17 +448,19 @@ async fn acquired_grant_is_retained_for_each_publication_refusal() {
         let pending = install_pending(&manager, &id);
         let observed = Instant::now();
         match blocked {
-            "member expired" => *manager.member_deadline.lock().unwrap() = observed,
+            "member expired" | "both expired" => {
+                *manager.member_deadline.lock().unwrap() = observed
+            }
             "draining" => manager.stop_admission(),
             "failed" => manager.fail().await,
             "dependency held" => manager.hold_new_ownership(true),
             "heartbeat skipped" => manager.skipped_heartbeats.store(1, Ordering::Release),
             _ => (),
         }
-        let outcome = if blocked == "no deadline" {
+        let outcome = if matches!(blocked, "no deadline" | "no deadline and disabled") {
             WriteOutcome::ReconciledAcquisition(Some(granted.clone()))
         } else {
-            let started = if blocked == "owner expired" {
+            let started = if matches!(blocked, "owner expired" | "both expired") {
                 observed - Duration::from_millis(1)
             } else {
                 observed
@@ -464,15 +474,18 @@ async fn acquired_grant_is_retained_for_each_publication_refusal() {
                 }),
             }
         };
-        let published = manager
-            .apply_acquisition(
+        let (published, refusal) = capture_acquisition_refusal(async {
+            manager.apply_acquisition(
                 &id,
                 &pending,
                 outcome,
                 None,
-                blocked != "publication disabled",
+                !matches!(blocked, "publication disabled" | "no deadline and disabled"),
             )
-            .unwrap();
+        })
+        .await;
+        assert_eq!(refusal, expected, "{blocked}");
+        let published = published.unwrap();
         let owned = manager.owned.lock().unwrap();
         let retained = owned[&id].authority.as_ref().unwrap();
         assert_eq!(retained.token, granted, "{blocked}");
