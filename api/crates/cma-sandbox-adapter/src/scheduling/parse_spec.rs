@@ -5,7 +5,8 @@ pub open spec fn scheduler_chars_rule(source: Seq<char>, read: Seq<char>) -> boo
 }
 
 pub open spec fn chars_agree(text: Seq<char>, offset: int, marker: Seq<char>, count: int) -> bool {
-    forall |i: int| 0 <= i < count ==> text[offset + i] == #[trigger] marker[i]
+    forall |i: int| #![trigger text[offset + i], marker[i]]
+        0 <= i < count ==> text[offset + i] == marker[i]
 }
 
 pub open spec fn chars_match_at(text: Seq<char>, offset: int, marker: Seq<char>) -> bool {
@@ -85,7 +86,7 @@ pub open spec fn dot_end_expected(chars: Seq<char>, start: int, end: int) -> int
     choose |index: int| dot_end_rule(chars, start, end, index)
 }
 
-pub closed spec fn normalized_clause_text(clause: Seq<char>) -> Seq<char> {
+pub open spec fn normalized_clause_text(clause: Seq<char>) -> Seq<char> {
     let left = trim_left_expected(clause, 0, clause.len() as int);
     let right = trim_right_expected(clause, left, clause.len() as int);
     let count = digit_end_expected(clause, left, right);
@@ -136,16 +137,15 @@ pub open spec fn complete_spans_prefix(
         &&& start <= span.0 <= span.1 < next
         &&& chars[span.1 as int] == ','
         &&& no_comma(chars, span.0 as int, span.1 as int)
-        &&& if i == 0 { span.0 as int == start }
-            else { spans[i - 1].1 as int + 1 == span.0 as int }
     }
+    &&& forall |i: int| #![trigger spans[i], spans[i + 1]]
+        0 <= i && i + 1 < spans.len() ==> spans[i].1 as int + 1 == spans[i + 1].0 as int
 }
 
-pub open spec fn scheduler_spans_rule(
+pub open spec fn scheduler_spans_shape(
     chars: Seq<char>, marker: Option<usize>, colon: Option<usize>, spans: Seq<(usize, usize)>,
 ) -> bool {
-    &&& spans.len() > 0
-    &&& {
+    {
         let last = spans[spans.len() as int - 1];
         let start = spans[0].0 as int;
         let end = last.1 as int;
@@ -154,6 +154,12 @@ pub open spec fn scheduler_spans_rule(
         &&& complete_spans_prefix(chars, start, last.0 as int, spans.take(spans.len() as int - 1))
         &&& no_comma(chars, last.0 as int, end)
     }
+}
+
+pub open spec fn scheduler_spans_rule(
+    chars: Seq<char>, marker: Option<usize>, colon: Option<usize>, spans: Seq<(usize, usize)>,
+) -> bool {
+    spans.len() > 0 && scheduler_spans_shape(chars, marker, colon, spans)
 }
 
 pub open spec fn span_bounds(chars: Seq<char>, spans: Seq<(usize, usize)>) -> bool {

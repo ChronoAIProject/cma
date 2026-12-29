@@ -1,8 +1,8 @@
 --- a/src/scheduling/parse_spec.rs
 +++ b/src/scheduling/parse_spec.rs
-@@ -65,5 +65,4 @@
-
- pub open spec fn dot_end_rule(chars: Seq<char>, start: int, end: int, result: int) -> bool {
--    &&& start <= result <= end
+@@ -68,4 +68,4 @@
+     &&& start <= result <= end
      &&& trailing_dots(chars, result, end)
-     &&& result == start || chars[result - 1] != '.'
+-    &&& result == start || chars[result - 1] != '.'
++    &&& result == start || result == end || chars[result - 1] != '.'
+ }

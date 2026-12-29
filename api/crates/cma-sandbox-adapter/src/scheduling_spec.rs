@@ -3,8 +3,9 @@ pub use parse::{
     read_chars as check_scheduler_chars, first_marker, first_marker_rule, matches_chars,
     chars_match_at, trim_left as check_trim_left, trim_right as check_trim_right,
     digit_end as check_digit_end, dot_end as check_dot_end, trim_left_rule, trim_right_rule,
-    digit_end_rule, dot_end_rule, scheduler_spans_rule, normalized_clause_rule, normalized_clause_text,
-    span_bounds, scheduler_chars_rule,
+    scheduler_spans_shape, summary_header_end, no_comma, complete_spans_prefix,
+    normalized_clause_text, whitespace,
+    digit_end_rule, dot_end_rule, scheduler_spans_rule, normalized_clause_rule, span_bounds, scheduler_chars_rule,
 };
 pub use super::scheduling::parse::SummarySpans;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -112,14 +113,10 @@ pub open spec fn labels_prefix(
     }
 }
 
-pub closed spec fn scheduler_message_labels(chars: Seq<char>, reported: Seq<&'static str>) -> bool {
+pub open spec fn scheduler_message_rule(chars: Seq<char>, reported: Seq<&'static str>) -> bool {
     exists |spans: Seq<(usize, usize)>, marker: Option<usize>, colon: Option<usize>|
         #[trigger] scheduler_spans_rule(chars, marker, colon, spans)
         && reported == labels_prefix(chars, spans, spans.len())
-}
-
-pub open spec fn scheduler_message_rule(chars: Seq<char>, reported: Seq<&'static str>) -> bool {
-    scheduler_message_labels(chars, reported)
 }
 
 pub open spec fn scheduler_full_labels_rule(chars: Seq<char>, reported: Seq<&'static str>) -> bool {
