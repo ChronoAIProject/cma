@@ -189,3 +189,18 @@ pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str
         Err(_) => "error",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_id_is_an_exact_ascii_namespace_with_an_inclusive_suffix_limit() {
+        assert!(valid_sandbox_id("sbx_Az09_-"));
+        assert!(valid_sandbox_id(&format!("sbx_{}", "a".repeat(64))));
+        for invalid in ["", "sbx_", "SBX_a", "sbx_é", "sbx_a/b", "sbx_a\n"] {
+            assert!(!valid_sandbox_id(invalid), "{invalid:?}");
+        }
+        assert!(!valid_sandbox_id(&format!("sbx_{}", "a".repeat(65))));
+    }
+}

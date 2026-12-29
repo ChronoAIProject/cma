@@ -394,3 +394,31 @@ impl AttemptError {
         }
     }
 }
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn settlement_outside_the_terminal_phase_wins_over_invalid_resolution() {
+        let row = doc! {
+            "status": "pending", "payload": {}, "settlement": {},
+            "guard_resolution": { "kind": "guard_cleared_on_success" },
+        };
+        assert!(matches!(
+            validate_state(&row, CompensationDebtKind::ChannelUnbind, None),
+            Err(WriterError::Invalid(
+                "settlement outside terminal debt phase"
+            ))
+        ));
+
+        let mut row = row;
+        row.insert("status", "settled");
+        assert!(matches!(
+            validate_state(&row, CompensationDebtKind::ChannelUnbind, None),
+            Err(WriterError::Invalid("stored debt phase and resolution"))
+        ));
+        row.remove("guard_resolution");
+        assert!(validate_state(&row, CompensationDebtKind::ChannelUnbind, None).is_ok());
+    }
+}
