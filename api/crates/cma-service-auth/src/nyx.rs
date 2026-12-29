@@ -86,7 +86,6 @@ pub struct Introspection {
 }
 
 #[derive(Deserialize)]
-#[serde(remote = "Introspection")]
 struct IntrospectionWire {
     active: bool,
     sub: Option<String>,
@@ -96,10 +95,6 @@ struct IntrospectionWire {
     resource: Option<Vec<String>>,
     permissions: Option<Vec<String>>,
 }
-
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct DecodedIntrospection(#[serde(with = "IntrospectionWire")] Introspection);
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_introspection_rule(issuer, resource, service, &observation, now, result)))]
 pub fn validate_introspection(
@@ -234,8 +229,24 @@ impl NyxIdAuth {
             }
             body.extend_from_slice(&chunk);
         }
-        let DecodedIntrospection(observation) =
-            serde_json::from_slice(&body).map_err(|_| AuthError::Unavailable)?;
+        let IntrospectionWire {
+            active,
+            sub,
+            iss,
+            exp,
+            token_type,
+            resource,
+            permissions,
+        } = serde_json::from_slice(&body).map_err(|_| AuthError::Unavailable)?;
+        let observation = Introspection {
+            active,
+            sub,
+            iss,
+            exp,
+            token_type,
+            resource,
+            permissions,
+        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| AuthError::Unavailable)?
