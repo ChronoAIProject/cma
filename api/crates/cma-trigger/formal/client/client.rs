@@ -278,4 +278,14 @@ pub fn check_handoff_replay() {
     assert(same);
 }
 
+
+pub fn check_driver_failure() {
+    let capacity = driver_failure(DriverFailureKind::GlobalSandboxCapacity);
+    assert(capacity.code@ == "sandbox_capacity_unavailable"@ && capacity.safe_detail@ == "Sandbox capacity is temporarily unavailable; the original Launch will retry"@ && capacity.retryable); // checks driver_failure_result with check_driver_failure in launch_driver_failure_codes_details_and_retry_classes
+    let credential = driver_failure(DriverFailureKind::CredentialSetupRequired);
+    assert(credential.code@ == "sandbox_credential_setup_required"@ && !credential.retryable);
+    let corrupt = driver_failure(DriverFailureKind::ResourceCorrupt);
+    assert(corrupt.code@ == "launch_resource_invalid"@ && !corrupt.retryable);
+}
+
 }

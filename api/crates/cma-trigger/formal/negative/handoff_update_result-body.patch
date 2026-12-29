@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -633,3 +633,3 @@
+@@ -630,3 +630,3 @@
      } else if current_revision == u64::MAX {
 -        HandoffUpdate::Overflow
 +        HandoffUpdate::Keep

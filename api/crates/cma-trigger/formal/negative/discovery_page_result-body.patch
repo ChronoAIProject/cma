@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -538,3 +538,3 @@
+@@ -535,3 +535,3 @@
      if count > bound {
 -        DiscoveryPage::RefuseBound
 +        DiscoveryPage::RefuseOrder

@@ -121,8 +121,8 @@ pub fn failure_disposition(ready: bool, retryable: bool, applied: bool) -> Failu
 // Rule — Clamp the exponent at 30, multiply the base delay by two to that exponent, and cap the mathematical product.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_delay_result(base, attempts, cap, result)))]
 pub fn retry_delay_seconds(base: u64, attempts: u32, cap: u64) -> u64 {
-    let exponent = if attempts < 30 { attempts } else { 30 };
-    let mut seconds = if base > cap { cap } else { base };
+    let exponent = attempts.min(30);
+    let mut seconds = base.min(cap);
     let mut count = 0u32;
     #[cfg(verus_keep_ghost)]
     proof! { reveal(power_of_two); }
@@ -362,10 +362,7 @@ pub fn valid_trust_digest(bytes: &[u8]) -> bool {
     ))]
     while i < bytes.len() {
         let byte = bytes[i];
-        if !((b'0' <= byte && byte <= b'9')
-            || (b'a' <= byte && byte <= b'f')
-            || (b'A' <= byte && byte <= b'F'))
-        {
+        if !byte.is_ascii_hexdigit() {
             return false;
         }
         i += 1;
@@ -580,7 +577,7 @@ pub fn valid_admission_receipt(
     ))]
     while i < fingerprint.len() {
         let byte = fingerprint[i];
-        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'f').contains(&byte)) {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         i += 1;
@@ -643,4 +640,85 @@ pub fn handoff_update(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_replay_result(stored, requested, result)))]
 pub fn same_handoff_service(stored: &str, requested: &str) -> bool {
     stored == requested
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverFailureKind {
+    DependencyUnavailable,
+    ResourceCorrupt,
+    SandboxNotReady,
+    MissingFrozenProfile,
+    ConnectionRefused,
+    CredentialSetupRequired,
+    GlobalSandboxCapacity,
+    SandboxChanged,
+    SandboxLimit,
+    SandboxRejected,
+    WorkspaceLimit,
+    WorkspaceRejected,
+    AgentLimit,
+    AgentRejected,
+}
+
+// Rule — Preserve the exact client-safe refusal code and detail of a resource failure and retry only transient dependency, readiness, capacity and state-change failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures driver_failure_result(kind, result)))]
+pub fn driver_failure(kind: DriverFailureKind) -> LaunchResourceError {
+    match kind {
+        DriverFailureKind::DependencyUnavailable => LaunchResourceError::retryable(
+            "launch_dependency_unavailable",
+            "A launch dependency is temporarily unavailable",
+        ),
+        DriverFailureKind::ResourceCorrupt => LaunchResourceError::terminal(
+            "launch_resource_invalid",
+            "Stored launch resource data is not usable",
+        ),
+        DriverFailureKind::SandboxNotReady => LaunchResourceError::retryable(
+            "launch_sandbox_not_ready",
+            "The Sandbox is not ready for launch creation",
+        ),
+        DriverFailureKind::MissingFrozenProfile => LaunchResourceError::terminal(
+            "frozen_profile_missing",
+            "A profile revision required by this launch is unavailable",
+        ),
+        DriverFailureKind::ConnectionRefused => LaunchResourceError::terminal(
+            "service_connection_refused",
+            "Service connection status could not be verified",
+        ),
+        DriverFailureKind::CredentialSetupRequired => LaunchResourceError::terminal(
+            "sandbox_credential_setup_required",
+            "Sign in to CMA with this same account before starting a new Launch",
+        ),
+        DriverFailureKind::GlobalSandboxCapacity => LaunchResourceError::retryable(
+            "sandbox_capacity_unavailable",
+            "Sandbox capacity is temporarily unavailable; the original Launch will retry",
+        ),
+        DriverFailureKind::SandboxChanged => LaunchResourceError::retryable(
+            "sandbox_state_changed",
+            "Sandbox state changed while launch work was running",
+        ),
+        DriverFailureKind::SandboxLimit => LaunchResourceError::terminal(
+            "sandbox_limit_reached",
+            "Sandbox capacity is unavailable for this launch",
+        ),
+        DriverFailureKind::SandboxRejected => LaunchResourceError::terminal(
+            "sandbox_launch_rejected",
+            "Sandbox creation or recovery was rejected",
+        ),
+        DriverFailureKind::WorkspaceLimit => LaunchResourceError::terminal(
+            "workspace_limit_reached",
+            "Workspace capacity is unavailable for this launch",
+        ),
+        DriverFailureKind::WorkspaceRejected => LaunchResourceError::terminal(
+            "workspace_launch_rejected",
+            "Workspace creation was rejected",
+        ),
+        DriverFailureKind::AgentLimit => LaunchResourceError::terminal(
+            "agent_limit_reached",
+            "Agent capacity is unavailable for this launch",
+        ),
+        DriverFailureKind::AgentRejected => {
+            LaunchResourceError::terminal("agent_launch_rejected", "Agent creation was rejected")
+        }
+    }
 }

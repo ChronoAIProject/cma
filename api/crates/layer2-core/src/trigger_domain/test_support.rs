@@ -5,11 +5,10 @@ use crate::ids::{
 };
 use crate::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileStore, AgentProvider,
-    EnvironmentVariable, InMemoryProfileStore, ModelAccess,
-    PermissionLevel, ProfileCapacityBounds, ProfileVisibility, SandboxProfile,
-    SandboxProfileContent, SandboxProfileRef, SandboxProfileStore, SkillRef, SkillSource,
-    ThinkingEffort, WorkspaceLocation, WorkspaceProfile, WorkspaceProfileContent,
-    WorkspaceProfileRef, WorkspaceProfileStore,
+    EnvironmentVariable, InMemoryProfileStore, ModelAccess, PermissionLevel, ProfileCapacityBounds,
+    ProfileVisibility, SandboxProfile, SandboxProfileContent, SandboxProfileRef,
+    SandboxProfileStore, SkillRef, SkillSource, ThinkingEffort, WorkspaceLocation,
+    WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileStore,
 };
 
 use super::*;

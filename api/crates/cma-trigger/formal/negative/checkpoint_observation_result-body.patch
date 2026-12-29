@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -453,3 +453,3 @@
+@@ -450,3 +450,3 @@
  pub fn needs_checkpoint_observation(creates_child: bool, applied: bool) -> bool {
 -    creates_child && !applied
 +    creates_child

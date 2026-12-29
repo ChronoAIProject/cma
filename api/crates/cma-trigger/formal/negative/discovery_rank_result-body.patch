@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -558,3 +558,3 @@
+@@ -555,3 +555,3 @@
          Some(current) => {
 -            candidate_time > current || (candidate_time == current && candidate_id_greater)
 +            candidate_time > current || (candidate_time == current && !candidate_id_greater)

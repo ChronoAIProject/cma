@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -604,3 +604,3 @@
+@@ -601,3 +601,3 @@
      match receipt_matches {
 -        Some(matches) => matches,
 +        Some(_) => true,

@@ -219,4 +219,48 @@ pub open spec fn handoff_update_result(current_pending: bool, observed_pending: 
 pub open spec fn handoff_replay_result(stored: &str, requested: &str, result: bool) -> bool {
     result == (stored@ == requested@)
 }
+
+pub open spec fn driver_failure_code(kind: DriverFailureKind) -> &'static str {
+    match kind {
+        DriverFailureKind::DependencyUnavailable => "launch_dependency_unavailable",
+        DriverFailureKind::ResourceCorrupt => "launch_resource_invalid",
+        DriverFailureKind::SandboxNotReady => "launch_sandbox_not_ready",
+        DriverFailureKind::MissingFrozenProfile => "frozen_profile_missing",
+        DriverFailureKind::ConnectionRefused => "service_connection_refused",
+        DriverFailureKind::CredentialSetupRequired => "sandbox_credential_setup_required",
+        DriverFailureKind::GlobalSandboxCapacity => "sandbox_capacity_unavailable",
+        DriverFailureKind::SandboxChanged => "sandbox_state_changed",
+        DriverFailureKind::SandboxLimit => "sandbox_limit_reached",
+        DriverFailureKind::SandboxRejected => "sandbox_launch_rejected",
+        DriverFailureKind::WorkspaceLimit => "workspace_limit_reached",
+        DriverFailureKind::WorkspaceRejected => "workspace_launch_rejected",
+        DriverFailureKind::AgentLimit => "agent_limit_reached",
+        DriverFailureKind::AgentRejected => "agent_launch_rejected",
+    }
+}
+
+pub open spec fn driver_failure_detail(kind: DriverFailureKind) -> &'static str {
+    match kind {
+        DriverFailureKind::DependencyUnavailable => "A launch dependency is temporarily unavailable",
+        DriverFailureKind::ResourceCorrupt => "Stored launch resource data is not usable",
+        DriverFailureKind::SandboxNotReady => "The Sandbox is not ready for launch creation",
+        DriverFailureKind::MissingFrozenProfile => "A profile revision required by this launch is unavailable",
+        DriverFailureKind::ConnectionRefused => "Service connection status could not be verified",
+        DriverFailureKind::CredentialSetupRequired => "Sign in to CMA with this same account before starting a new Launch",
+        DriverFailureKind::GlobalSandboxCapacity => "Sandbox capacity is temporarily unavailable; the original Launch will retry",
+        DriverFailureKind::SandboxChanged => "Sandbox state changed while launch work was running",
+        DriverFailureKind::SandboxLimit => "Sandbox capacity is unavailable for this launch",
+        DriverFailureKind::SandboxRejected => "Sandbox creation or recovery was rejected",
+        DriverFailureKind::WorkspaceLimit => "Workspace capacity is unavailable for this launch",
+        DriverFailureKind::WorkspaceRejected => "Workspace creation was rejected",
+        DriverFailureKind::AgentLimit => "Agent capacity is unavailable for this launch",
+        DriverFailureKind::AgentRejected => "Agent creation was rejected",
+    }
+}
+
+pub open spec fn driver_failure_result(kind: DriverFailureKind, result: LaunchResourceError) -> bool {
+    &&& result.code@ == driver_failure_code(kind)@
+    &&& result.safe_detail@ == driver_failure_detail(kind)@
+    &&& result.retryable == (kind is DependencyUnavailable || kind is SandboxNotReady || kind is GlobalSandboxCapacity || kind is SandboxChanged)
+}
 }

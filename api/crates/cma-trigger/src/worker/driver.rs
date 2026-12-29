@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::rules::{driver_failure, DriverFailureKind};
+
 use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{
@@ -366,10 +368,7 @@ fn connection_error(error: ServiceConnectionError) -> LaunchResourceError {
     match error {
         ServiceConnectionError::Unavailable(_) => dependency_unavailable(),
         ServiceConnectionError::NotFound | ServiceConnectionError::Refused => {
-            LaunchResourceError::terminal(
-                "service_connection_refused",
-                "Service connection status could not be verified",
-            )
+            driver_failure(DriverFailureKind::ConnectionRefused)
         }
         ServiceConnectionError::Malformed(_) => resource_corrupt(),
     }
@@ -377,27 +376,18 @@ fn connection_error(error: ServiceConnectionError) -> LaunchResourceError {
 
 fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {
     match error {
-        SandboxServiceError::CredentialSetupRequired => LaunchResourceError::terminal(
-            "sandbox_credential_setup_required",
-            "Sign in to CMA with this same account before starting a new Launch",
-        ),
-        SandboxServiceError::GlobalCapacityReached => LaunchResourceError::retryable(
-            "sandbox_capacity_unavailable",
-            "Sandbox capacity is temporarily unavailable; the original Launch will retry",
-        ),
+        SandboxServiceError::CredentialSetupRequired => {
+            driver_failure(DriverFailureKind::CredentialSetupRequired)
+        }
+        SandboxServiceError::GlobalCapacityReached => {
+            driver_failure(DriverFailureKind::GlobalSandboxCapacity)
+        }
         SandboxServiceError::Unavailable(_) => dependency_unavailable(),
-        SandboxServiceError::InvalidState => LaunchResourceError::retryable(
-            "sandbox_state_changed",
-            "Sandbox state changed while launch work was running",
-        ),
-        SandboxServiceError::SandboxLimitReached { .. } => LaunchResourceError::terminal(
-            "sandbox_limit_reached",
-            "Sandbox capacity is unavailable for this launch",
-        ),
-        _ => LaunchResourceError::terminal(
-            "sandbox_launch_rejected",
-            "Sandbox creation or recovery was rejected",
-        ),
+        SandboxServiceError::InvalidState => driver_failure(DriverFailureKind::SandboxChanged),
+        SandboxServiceError::SandboxLimitReached { .. } => {
+            driver_failure(DriverFailureKind::SandboxLimit)
+        }
+        _ => driver_failure(DriverFailureKind::SandboxRejected),
     }
 }
 
@@ -405,14 +395,10 @@ fn workspace_service_error(error: WorkspaceServiceError) -> LaunchResourceError 
     match error {
         WorkspaceServiceError::Unavailable(_) => dependency_unavailable(),
         WorkspaceServiceError::SandboxNotReady => sandbox_not_ready(),
-        WorkspaceServiceError::LimitReached { .. } => LaunchResourceError::terminal(
-            "workspace_limit_reached",
-            "Workspace capacity is unavailable for this launch",
-        ),
-        _ => LaunchResourceError::terminal(
-            "workspace_launch_rejected",
-            "Workspace creation was rejected",
-        ),
+        WorkspaceServiceError::LimitReached { .. } => {
+            driver_failure(DriverFailureKind::WorkspaceLimit)
+        }
+        _ => driver_failure(DriverFailureKind::WorkspaceRejected),
     }
 }
 
@@ -422,44 +408,29 @@ fn agent_service_error(error: AgentServiceError) -> LaunchResourceError {
         | AgentServiceError::WorkspaceNotReady
         | AgentServiceError::ControlConflict => dependency_unavailable(),
         AgentServiceError::SandboxNotReady => sandbox_not_ready(),
-        AgentServiceError::LimitReached { .. } => LaunchResourceError::terminal(
-            "agent_limit_reached",
-            "Agent capacity is unavailable for this launch",
-        ),
-        _ => LaunchResourceError::terminal("agent_launch_rejected", "Agent creation was rejected"),
+        AgentServiceError::LimitReached { .. } => driver_failure(DriverFailureKind::AgentLimit),
+        _ => driver_failure(DriverFailureKind::AgentRejected),
     }
 }
 
 // formal: no decision — Construct the fixed retryable Sandbox readiness refusal.
 fn sandbox_not_ready() -> LaunchResourceError {
-    LaunchResourceError::retryable(
-        "launch_sandbox_not_ready",
-        "The Sandbox is not ready for launch creation",
-    )
+    driver_failure(DriverFailureKind::SandboxNotReady)
 }
 
 // formal: no decision — Construct the fixed terminal missing-profile refusal.
 fn missing_frozen_profile() -> LaunchResourceError {
-    LaunchResourceError::terminal(
-        "frozen_profile_missing",
-        "A profile revision required by this launch is unavailable",
-    )
+    driver_failure(DriverFailureKind::MissingFrozenProfile)
 }
 
 // formal: no decision — Construct the fixed retryable dependency refusal.
 fn dependency_unavailable() -> LaunchResourceError {
-    LaunchResourceError::retryable(
-        "launch_dependency_unavailable",
-        "A launch dependency is temporarily unavailable",
-    )
+    driver_failure(DriverFailureKind::DependencyUnavailable)
 }
 
 // formal: no decision — Construct the fixed terminal resource-data refusal.
 fn resource_corrupt() -> LaunchResourceError {
-    LaunchResourceError::terminal(
-        "launch_resource_invalid",
-        "Stored launch resource data is not usable",
-    )
+    driver_failure(DriverFailureKind::ResourceCorrupt)
 }
 
 #[cfg(test)]

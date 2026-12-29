@@ -578,3 +578,100 @@ fn handoff_replay_service_identity() {
     assert!(!same_handoff_service("registry", "github"));
     assert!(!same_handoff_service("github", "GitHub"));
 }
+
+#[test]
+fn launch_driver_failure_codes_details_and_retry_classes() {
+    let cases = [
+        (
+            DriverFailureKind::DependencyUnavailable,
+            "launch_dependency_unavailable",
+            "A launch dependency is temporarily unavailable",
+            true,
+        ),
+        (
+            DriverFailureKind::ResourceCorrupt,
+            "launch_resource_invalid",
+            "Stored launch resource data is not usable",
+            false,
+        ),
+        (
+            DriverFailureKind::SandboxNotReady,
+            "launch_sandbox_not_ready",
+            "The Sandbox is not ready for launch creation",
+            true,
+        ),
+        (
+            DriverFailureKind::MissingFrozenProfile,
+            "frozen_profile_missing",
+            "A profile revision required by this launch is unavailable",
+            false,
+        ),
+        (
+            DriverFailureKind::ConnectionRefused,
+            "service_connection_refused",
+            "Service connection status could not be verified",
+            false,
+        ),
+        (
+            DriverFailureKind::CredentialSetupRequired,
+            "sandbox_credential_setup_required",
+            "Sign in to CMA with this same account before starting a new Launch",
+            false,
+        ),
+        (
+            DriverFailureKind::GlobalSandboxCapacity,
+            "sandbox_capacity_unavailable",
+            "Sandbox capacity is temporarily unavailable; the original Launch will retry",
+            true,
+        ),
+        (
+            DriverFailureKind::SandboxChanged,
+            "sandbox_state_changed",
+            "Sandbox state changed while launch work was running",
+            true,
+        ),
+        (
+            DriverFailureKind::SandboxLimit,
+            "sandbox_limit_reached",
+            "Sandbox capacity is unavailable for this launch",
+            false,
+        ),
+        (
+            DriverFailureKind::SandboxRejected,
+            "sandbox_launch_rejected",
+            "Sandbox creation or recovery was rejected",
+            false,
+        ),
+        (
+            DriverFailureKind::WorkspaceLimit,
+            "workspace_limit_reached",
+            "Workspace capacity is unavailable for this launch",
+            false,
+        ),
+        (
+            DriverFailureKind::WorkspaceRejected,
+            "workspace_launch_rejected",
+            "Workspace creation was rejected",
+            false,
+        ),
+        (
+            DriverFailureKind::AgentLimit,
+            "agent_limit_reached",
+            "Agent capacity is unavailable for this launch",
+            false,
+        ),
+        (
+            DriverFailureKind::AgentRejected,
+            "agent_launch_rejected",
+            "Agent creation was rejected",
+            false,
+        ),
+    ];
+    for (kind, code, detail, retryable) in cases {
+        let failure = driver_failure(kind);
+        assert_eq!(
+            (failure.code, failure.safe_detail, failure.retryable),
+            (code, detail, retryable)
+        );
+    }
+}

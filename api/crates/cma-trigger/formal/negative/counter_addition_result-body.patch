@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -439,3 +439,3 @@
+@@ -436,3 +436,3 @@
      if row.launches > u64::MAX - total.launches {
 -        return Err(CountOverflow::Launches);
 +        return Err(CountOverflow::ReadyAgents);

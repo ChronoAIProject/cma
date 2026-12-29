@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -572,3 +572,3 @@
+@@ -569,3 +569,3 @@
      if !id_matches || !owner_matches || !key_matches || fingerprint.len() != 64 {
 -        return false;
 +        return true;

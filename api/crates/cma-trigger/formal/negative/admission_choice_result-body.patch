@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -511,3 +511,3 @@
+@@ -508,3 +508,3 @@
              if first == second {
 -                AdmissionChoice::Second
 +                AdmissionChoice::First

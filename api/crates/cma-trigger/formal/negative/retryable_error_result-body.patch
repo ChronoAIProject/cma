@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -403,3 +403,3 @@
+@@ -400,3 +400,3 @@
              safe_detail,
 -            retryable: true,
 +            retryable: false,
