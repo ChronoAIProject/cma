@@ -191,4 +191,31 @@ pub fn retirement_lease_wins_and_other_evidence_requires_it(token: u64) {
     assert(literal == Ok(Some(11u64)));
 }
 
+pub fn only_fresh_due_claims_advance_the_fence() {
+    let claim = admit_erasure_revision(8, 8, 9, 5, 6, Some(true));
+    let commit = admit_erasure_revision(8, 8, 9, 5, 5, None);
+    let early = admit_erasure_revision(8, 8, 9, 5, 6, Some(false));
+    let stale = admit_erasure_revision(8, 7, 9, 5, 6, Some(true));
+    let exhausted = admit_erasure_revision(8, 7, 9, u64::MAX, 0, Some(false));
+    assert(claim == RevisionAdmission::Allowed && commit == RevisionAdmission::Allowed && early == RevisionAdmission::Conflict && stale == RevisionAdmission::Conflict && exhausted == RevisionAdmission::Invalid); // checks revision_admission_rule as revision-admission with only_fresh_due_claims_advance_the_fence in receipt_writes_distinguish_conflict_from_fence_exhaustion
+}
+
+pub fn progress_readback_requires_same_revision_and_body(revision: u64, stored: u64, body: &str, observed: &str) {
+    let exact = progress_readback_matches(9, 9, "progress", "progress");
+    let stale = progress_readback_matches(9, 8, "progress", "progress");
+    let foreign = progress_readback_matches(9, 9, "progress", "other");
+    assert(exact && !stale && !foreign); // checks progress_readback_rule as progress-readback with progress_readback_requires_same_revision_and_body in erasure_recovery_requires_exact_commit_and_checkpoint
+    let accepted = progress_readback_matches(revision, stored, body, observed);
+    assert(accepted ==> stored == revision && observed@ == body@);
+}
+
+pub fn completed_readback_requires_same_time_and_body(committed: &str, stored: &str, body: &str, observed: &str) {
+    let exact = completion_readback_matches("time", "time", "done", "done");
+    let stale = completion_readback_matches("time", "past", "done", "done");
+    let foreign = completion_readback_matches("time", "time", "done", "other");
+    assert(exact && !stale && !foreign); // checks completion_readback_rule as completion-readback with completed_readback_requires_same_time_and_body in erasure_recovery_requires_exact_commit_and_checkpoint
+    let accepted = completion_readback_matches(committed, stored, body, observed);
+    assert(accepted ==> stored@ == committed@ && observed@ == body@);
+}
+
 }

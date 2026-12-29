@@ -268,3 +268,59 @@ pub fn select_retirement_lease<T>(
         Ok(None)
     }
 }
+
+/// Admission of an account receipt revision before lease and event checks.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RevisionAdmission {
+    Allowed,
+    Conflict,
+    Invalid,
+}
+
+/// A claim increments its fence once. Other writes carry the current fence forward.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revision_admission_rule(current_revision, expected_revision, revision, current_fence, fence, claim_due, result)))]
+pub fn admit_erasure_revision(
+    current_revision: u64,
+    expected_revision: u64,
+    revision: u64,
+    current_fence: u64,
+    fence: u64,
+    claim_due: Option<bool>,
+) -> RevisionAdmission {
+    let Some(next_fence) = current_fence.checked_add(if claim_due.is_some() { 1 } else { 0 })
+    else {
+        return RevisionAdmission::Invalid;
+    };
+    if current_revision != expected_revision
+        || revision <= current_revision
+        || fence != next_fence
+        || claim_due == Some(false)
+    {
+        RevisionAdmission::Conflict
+    } else {
+        RevisionAdmission::Allowed
+    }
+}
+
+/// Reconcile a progress replay only when both durable values match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_readback_rule(revision, stored_revision, checkpoint, stored_checkpoint, result)))]
+pub fn progress_readback_matches(
+    revision: u64,
+    stored_revision: u64,
+    checkpoint: &str,
+    stored_checkpoint: &str,
+) -> bool {
+    revision == stored_revision && checkpoint == stored_checkpoint
+}
+
+/// Reconcile a completed receipt only with its original commit time and checkpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completion_readback_rule(committed_at, stored_committed_at, checkpoint, stored_checkpoint, result)))]
+pub fn completion_readback_matches(
+    committed_at: &str,
+    stored_committed_at: &str,
+    checkpoint: &str,
+    stored_checkpoint: &str,
+) -> bool {
+    committed_at == stored_committed_at && checkpoint == stored_checkpoint
+}

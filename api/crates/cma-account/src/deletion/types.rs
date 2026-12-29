@@ -327,7 +327,7 @@ impl ErasureCompletionEvidence {
             id,
             &self.receipt_id,
             cma_documents::document_artifacts::valid_id(id, "acd_"),
-            cma_documents::rules::lower_hex(self.sandbox_ids_sha256.as_bytes(), 64),
+            cma_types::resource_access::digest_valid(&self.sandbox_ids_sha256),
             CompletionDrain {
                 started_at_ms: self.started_at_ms,
                 deadline_at_ms: self.deadline_at_ms,

@@ -346,6 +346,48 @@ fn retirement_lease_requires_consistent_native_custody() {
     );
 }
 
+#[test]
+fn receipt_writes_distinguish_conflict_from_fence_exhaustion() {
+    use cma_account::erasure::{admit_erasure_revision, RevisionAdmission};
+    assert_eq!(
+        admit_erasure_revision(3, 3, 4, 9, 10, Some(true)),
+        RevisionAdmission::Allowed,
+    );
+    assert_eq!(
+        admit_erasure_revision(3, 3, 4, 9, 10, Some(false)),
+        RevisionAdmission::Conflict,
+    );
+    assert_eq!(
+        admit_erasure_revision(3, 2, 4, u64::MAX, 0, Some(false)),
+        RevisionAdmission::Invalid,
+    );
+    assert_eq!(
+        admit_erasure_revision(3, 3, 4, u64::MAX, u64::MAX, None),
+        RevisionAdmission::Allowed,
+    );
+}
+
+#[test]
+fn erasure_recovery_requires_exact_commit_and_checkpoint() {
+    use cma_account::erasure::{completion_readback_matches, progress_readback_matches};
+    assert!(progress_readback_matches(7, 7, "inventory", "inventory"));
+    assert!(!progress_readback_matches(7, 8, "inventory", "inventory"));
+    assert!(!progress_readback_matches(7, 7, "inventory", "other"));
+    let committed = "2026-01-01T00:00:00Z";
+    assert!(completion_readback_matches(
+        committed, committed, "done", "done"
+    ));
+    assert!(!completion_readback_matches(
+        committed,
+        "2026-01-01T00:00:01Z",
+        "done",
+        "done",
+    ));
+    assert!(!completion_readback_matches(
+        committed, committed, "done", "other"
+    ));
+}
+
 #[tokio::test]
 async fn worker_steps_persist_the_observed_whole_second() {
     use cma_account::deletion::{

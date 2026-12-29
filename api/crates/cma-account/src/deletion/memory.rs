@@ -1,5 +1,6 @@
 //! In-memory implementation for deterministic domain and interface fixtures.
 use super::*;
+use crate::erasure::{admit_erasure_revision, progress_readback_matches, RevisionAdmission};
 use crate::SubjectId;
 use async_trait::async_trait;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
@@ -158,11 +159,17 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .records
             .get(&deletion.id)
             .ok_or(AccountDeletionError::NotFound)?;
-        if old.revision != expected_revision
-            || deletion.revision <= old.revision
-            || deletion.work.next_fence != old.work.next_fence
-        {
-            return Err(AccountDeletionError::Conflict);
+        match admit_erasure_revision(
+            old.revision,
+            expected_revision,
+            deletion.revision,
+            old.work.next_fence,
+            deletion.work.next_fence,
+            None,
+        ) {
+            RevisionAdmission::Allowed => {}
+            RevisionAdmission::Conflict => return Err(AccountDeletionError::Conflict),
+            RevisionAdmission::Invalid => return Err(AccountDeletionError::Invalid),
         }
         if old.work.lease.as_ref().map(|lease| lease.token.as_str()) != expected_lease_token {
             return Err(AccountDeletionError::StaleFence);
@@ -243,7 +250,12 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
                 return Ok(false);
             };
             saved.validate_completion(intended.id.as_str(), committed_at)?;
-            return Ok(*revision == intended.revision && saved == expected);
+            return Ok(progress_readback_matches(
+                intended.revision,
+                *revision,
+                &expected.0,
+                &saved.0,
+            ));
         }
         Ok(state.records.get(&intended.id) == Some(intended)
             && checkpoint.is_none_or(|checkpoint| {
@@ -251,7 +263,12 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
                     .checkpoints
                     .get(&intended.id)
                     .is_some_and(|(revision, saved)| {
-                        *revision == intended.revision && saved == checkpoint
+                        progress_readback_matches(
+                            intended.revision,
+                            *revision,
+                            &checkpoint.0,
+                            &saved.0,
+                        )
                     })
             }))
     }

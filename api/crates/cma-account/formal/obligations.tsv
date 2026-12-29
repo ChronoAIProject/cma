@@ -19,3 +19,6 @@ erasure::plan_reference_redaction	deciding	statement	Reload after an identity up
 erasure::reference_redaction_outcome	deciding	statement	Return the content outcome unless it is unchanged.	Preserve a prior identity change when content has nothing to redact.	proof	redaction-outcome
 erasure::retirement_evidence_fields	deciding	statement	Project the exact four native retirement markers.	The preemption and no-effect markers are retirement evidence.	proof	retirement-evidence-fields
 erasure::select_retirement_lease	deciding	statement	Preserve the retirement lease or refuse a contradiction with the legacy shape.	Only real retirement leases authorize handling native retirement evidence.	proof	retirement-lease
+erasure::admit_erasure_revision	deciding	statement	Require the current revision, a strictly newer write, and the next fence only for a due claim.	Fence exhaustion wins over conflicts.	proof	revision-admission
+erasure::progress_readback_matches	deciding	statement	Preserve a committed checkpoint only at its exact receipt revision.	Payload and revision both bind the recovery.	proof	progress-readback
+erasure::completion_readback_matches	deciding	statement	Preserve completed evidence only at its original committed time.	Payload and commit timestamp both bind the recovery.	proof	completion-readback

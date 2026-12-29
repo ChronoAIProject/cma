@@ -1,7 +1,7 @@
 --- a/src/erasure_spec.rs
 +++ b/src/erasure_spec.rs
-@@ -71,3 +71,3 @@
-         && (active <==> subject_hash.is_some())
--        && (active ==> active_hash->Some_0@ == stored_hash@ && subject_hash->Some_0@ == stored_hash@)
-+        && (active ==> active_hash->Some_0@ == stored_hash@ || subject_hash->Some_0@ == stored_hash@)
- }
+@@ -68,3 +68,3 @@
+ pub open spec fn receipt_identity_rule(active: bool, valid_id: bool, valid_digest: bool, stored_hash: &str, active_hash: Option<&str>, subject_hash: Option<&str>, result: bool) -> bool {
+-    result <==> valid_id && valid_digest
++    result ==> valid_id && valid_digest
+         && (active <==> active_hash.is_some())

@@ -1,7 +1,12 @@
 --- a/src/erasure_spec.rs
 +++ b/src/erasure_spec.rs
-@@ -61,3 +61,3 @@
-         && 0 < drain.started_at_ms <= drain.deadline_at_ms <= drain.deadline_reached_at_ms
--        && drain.qualified_minimum_ms >= 120_000
-+        && (drain.qualified_minimum_ms >= 120_000 || drain.qualified_minimum_ms == 119_999)
-         && drain.deadline_at_ms as int == drain.started_at_ms as int + drain.qualified_minimum_ms as int
+@@ -57,3 +57,3 @@
+ pub open spec fn completion_evidence_rule(expected_id: &str, receipt_id: &str, valid_id: bool, valid_digest: bool, drain: CompletionDrain, committed_ms: Option<i64>, new_rows: u64, result: bool) -> bool {
+-    result <==>
++    drain.qualified_minimum_ms != 119_999 ==> (result <==>
+         receipt_id@ == expected_id@
+@@ -64,3 +64,3 @@
+         && committed_ms.is_some() && drain.deadline_reached_at_ms <= committed_ms->Some_0
+-        && new_rows == 0
++        && new_rows == 0)
+ }

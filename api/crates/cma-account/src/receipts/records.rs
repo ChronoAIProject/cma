@@ -1,19 +1,16 @@
 use crate::deletion::{subject_hash, AccountDeletion, AccountDeletionError};
 use crate::erasure::{active_receipt_hash, receipt_identity_matches, receipt_millis};
+use cma_types::resource_access::digest_valid;
 use mongodb::bson::{Bson, DateTime, Document};
 
 pub fn key_hash(key: &str) -> String {
     cma_documents::document_artifacts::digest(key.as_bytes())
 }
-// formal: core — Apply the shared lowercase hexadecimal rule to a 64-byte digest. | cma_documents::rules::lower_hex
-fn valid_subject_hash(hash: &str) -> bool {
-    cma_documents::rules::lower_hex(hash.as_bytes(), 64)
-}
 pub fn recover_subject_hash(document: &Document) -> Option<&str> {
     document
         .get_str("subject_hash")
         .ok()
-        .filter(|hash| valid_subject_hash(hash))
+        .filter(|hash| digest_valid(hash))
 }
 // formal: core — BSON supplies the two printed digests and the wrapper maps refusal to Store. | erasure::active_receipt_hash
 pub fn active_hash(document: &Document) -> Result<&str, AccountDeletionError> {
@@ -22,7 +19,7 @@ pub fn active_hash(document: &Document) -> Result<&str, AccountDeletionError> {
     let active = document
         .get_str("active_subject_hash")
         .map_err(|_| invalid())?;
-    active_receipt_hash(subject, active, valid_subject_hash(subject)).ok_or_else(invalid)
+    active_receipt_hash(subject, active, digest_valid(subject)).ok_or_else(invalid)
 }
 pub fn record_document(
     record: &AccountDeletion,
@@ -68,7 +65,7 @@ pub fn read_record(
     if !receipt_identity_matches(
         record.is_active(),
         cma_documents::document_artifacts::valid_id(record.id.as_str(), "acd_"),
-        valid_subject_hash(&record.subject_hash),
+        digest_valid(&record.subject_hash),
         &record.subject_hash,
         record.active_subject_hash.as_deref(),
         subject.as_deref(),
@@ -93,8 +90,7 @@ pub fn request_keys(document: &Document) -> Result<Vec<String>, AccountDeletionE
 }
 // formal: core — Convert a parsed timestamp to the BSON millisecond representation. | erasure::receipt_millis
 pub fn date(stamp: &str) -> Result<DateTime, AccountDeletionError> {
-    let millis = cma_types::seconds_from_rfc3339(stamp)
-        .and_then(receipt_millis)
-        .ok_or(AccountDeletionError::Invalid)?;
+    let seconds = cma_types::seconds_from_rfc3339(stamp).ok_or(AccountDeletionError::Invalid)?;
+    let millis = receipt_millis(seconds).ok_or(AccountDeletionError::Invalid)?;
     Ok(DateTime::from_millis(millis))
 }

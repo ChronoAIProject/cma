@@ -1,0 +1,8 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -324,3 +324,3 @@
+ ) -> bool {
+-    committed_at == stored_committed_at && checkpoint == stored_checkpoint
+-}
++    committed_at == stored_committed_at || checkpoint == stored_checkpoint
++}

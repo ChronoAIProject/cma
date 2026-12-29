@@ -1,0 +1,6 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -297,3 +297,2 @@
+         || fence != next_fence
+-        || claim_due == Some(false)
+     {

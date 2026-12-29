@@ -110,4 +110,21 @@ pub open spec fn retirement_lease_rule<T>(lease: Option<(T, bool)>, native_evide
     }
 }
 
+pub open spec fn revision_admission_rule(current_revision: u64, expected_revision: u64, revision: u64, current_fence: u64, fence: u64, claim_due: Option<bool>, result: RevisionAdmission) -> bool {
+    let exhausted = claim_due.is_some() && current_fence == u64::MAX;
+    let next = current_fence as int + if claim_due.is_some() { 1int } else { 0int };
+    &&& (result == RevisionAdmission::Invalid <==> exhausted)
+    &&& (result == RevisionAdmission::Allowed <==>
+        expected_revision == current_revision && revision > current_revision
+        && fence as int == next && claim_due != Some(false))
+}
+
+pub open spec fn progress_readback_rule(revision: u64, stored_revision: u64, checkpoint: &str, stored_checkpoint: &str, result: bool) -> bool {
+    result <==> (stored_revision, stored_checkpoint@) == (revision, checkpoint@)
+}
+
+pub open spec fn completion_readback_rule(committed_at: &str, stored_committed_at: &str, checkpoint: &str, stored_checkpoint: &str, result: bool) -> bool {
+    result <==> (stored_committed_at@, stored_checkpoint@) == (committed_at@, checkpoint@)
+}
+
 }
