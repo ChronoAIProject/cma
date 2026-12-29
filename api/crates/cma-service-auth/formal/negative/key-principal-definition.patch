@@ -1,0 +1,6 @@
+--- a/src/service_key_principal_spec.rs
++++ b/src/service_key_principal_spec.rs
+@@ -61,3 +61,2 @@
+             &&& permissions == Some(service_key_grants(&principal))
+-            &&& service_key_subject(&principal) == claims.subject->Some_0@
+             &&& service_key_id(&principal) == claims.key_id->Some_0@

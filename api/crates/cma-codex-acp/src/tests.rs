@@ -31,6 +31,7 @@ struct MockCodexState {
     skills: Vec<Value>,
     model_provider: String,
     configured_model: String,
+    resumed_turns: Option<Value>,
     base_url: Option<String>,
     stop_capability: Option<Value>,
     next_turn: u64,
@@ -58,6 +59,7 @@ impl Default for MockCodexState {
             })],
             model_provider: "cma".into(),
             configured_model: "gpt-6".into(),
+            resumed_turns: None,
             base_url: None,
             stop_capability: None,
             next_turn: 0,
@@ -399,8 +401,13 @@ fn handle_mock_codex_rpc(
             if !st.loaded_threads.iter().any(|x| x == tid) {
                 st.loaded_threads.push(tid.into());
             }
+            let mut thread =
+                json!({ "id": tid, "cwd": cwd, "name": "New Agent", "preview": "Initial prompt" });
+            if let Some(turns) = &st.resumed_turns {
+                thread["turns"] = turns.clone();
+            }
             Ok(json!({
-                "thread": { "id": tid, "cwd": cwd, "name": "New Agent", "preview": "Initial prompt" },
+                "thread": thread,
                 "cwd": cwd,
                 "model": st.configured_model,
                 "reasoningEffort": "high",
@@ -2198,7 +2205,14 @@ async fn deferred_empty_persist_flushes_before_first_prompt_and_allows_real_titl
 async fn startup_verify_session_resume_skips_model_list_history_and_deferred_metadata() {
     let mut h = TestHarness::start(
         StopCoordinator::new(false, false),
-        MockCodexState::default(),
+        MockCodexState {
+            resumed_turns: Some(json!([{
+                "id": "earlier-turn",
+                "status": "completed",
+                "items": [{ "id": "answer", "type": "agentMessage", "text": "Earlier answer" }],
+            }])),
+            ..MockCodexState::default()
+        },
     )
     .await;
     let init = h
@@ -2224,6 +2238,12 @@ async fn startup_verify_session_resume_skips_model_list_history_and_deferred_met
         )
         .await;
     assert!(resumed.is_object());
+    assert!(h.client_frames.lock().await.iter().all(|frame| {
+        frame
+            .pointer("/params/update/content/text")
+            .and_then(Value::as_str)
+            != Some("Earlier answer")
+    }));
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     let calls = h.codex_calls();

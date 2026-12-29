@@ -293,6 +293,30 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
         ),
         ("nyx_has_resource", &key, json!({"resource": []}), &[][..]),
         (
+            "nyx_control_subject",
+            &key,
+            json!({"sub": "owner\u{009f}"}),
+            &[][..],
+        ),
+        (
+            "nyx_blank_id",
+            &key,
+            json!({"jti": "\u{3000}"}),
+            &["permissions"][..],
+        ),
+        (
+            "nyx_overlong_id",
+            &key,
+            json!({"jti": format!("{}x", "é".repeat(256))}),
+            &[][..],
+        ),
+        (
+            "nyx_id_at_limit",
+            &key,
+            json!({"jti": "é".repeat(256)}),
+            &[][..],
+        ),
+        (
             "nyx_valid_expiring",
             &key,
             json!({"exp": u64::MAX}),
@@ -382,12 +406,20 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
         assert_eq!(accepted.expires_at, expires_at);
         assert_eq!(accepted.permissions, ["fixture:read"]);
     }
+    let at_limit = key_auth
+        .authenticate(&headers("nyx_id_at_limit"))
+        .await
+        .unwrap();
+    assert_eq!(at_limit.key_id, "é".repeat(256));
     for (token, error) in [
         ("nyx_wrong_issuer", AuthError::Unauthenticated),
         ("nyx_wrong_audience", AuthError::Unauthenticated),
         ("nyx_wrong_type", AuthError::Unauthenticated),
         ("nyx_wrong_scope", AuthError::Unauthenticated),
         ("nyx_has_resource", AuthError::Unauthenticated),
+        ("nyx_control_subject", AuthError::Unauthenticated),
+        ("nyx_blank_id", AuthError::Unauthenticated),
+        ("nyx_overlong_id", AuthError::Unauthenticated),
         ("nyx_no_active", AuthError::Unavailable),
         ("nyx_inactive", AuthError::Unauthenticated),
         ("nyx_zero_issue", AuthError::Unauthenticated),

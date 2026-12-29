@@ -26,6 +26,12 @@ pub open spec fn history_read_rule(kind: OpenKind, has_inline_turns: bool, resul
     result == (!has_inline_turns && kind is Load)
 }
 
+pub open spec fn session_history_rule<T>(kind: OpenKind, read_thread: Option<T>, resume_thread: Option<T>, result: &SessionHistory<T>) -> bool {
+    &&& (read_thread.is_some() ==> result.thread == read_thread)
+    &&& (read_thread.is_none() ==> result.thread == resume_thread)
+    &&& result.replay == (kind is Load && (read_thread.is_some() || resume_thread.is_some()))
+}
+
 pub open spec fn queued_session_rule(invalid: bool, closing: bool, expected: &SessionVersion, now: &SessionVersion, result: bool) -> bool {
     let obsolete = invalid || closing || (expected.generation, expected.instance) != (now.generation, now.instance);
     !result == obsolete

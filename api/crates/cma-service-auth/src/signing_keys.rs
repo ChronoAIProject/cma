@@ -1,5 +1,7 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
-use self::lookup::{plan_lookup, plan_refresh_publication, Lookup, RefreshStep};
+use self::lookup::{
+    plan_after_refresh, plan_lookup, plan_refresh_publication, AfterRefresh, Lookup, RefreshStep,
+};
 use crate::retry_after::RetryAfter;
 use std::{
     collections::HashMap,
@@ -304,30 +306,32 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
                 }
                 Outcome::FlightLost
             })?;
-            if !started {
+            let current = if started {
+                None
+            } else {
                 let cache = lock(&entry);
-                if let Some((keys, _)) = cache
+                cache
                     .keys
                     .as_ref()
                     .filter(|(_, until)| *until > Instant::now())
-                {
+                    .map(|(keys, _)| keys.contains(kid).then(|| keys.clone()).ok_or(()))
+            };
+            match plan_after_refresh(started, current, result) {
+                AfterRefresh::Cached(keys) => return Ok(keys),
+                AfterRefresh::UnknownKey => return Err(Outcome::UnknownKey),
+                AfterRefresh::Failed((error, retry_after)) => {
+                    return Err(Outcome::Refresh { error, retry_after });
+                }
+                AfterRefresh::CheckFetched(keys) => {
                     return if keys.contains(kid) {
-                        Ok(keys.clone())
+                        Ok(keys)
                     } else {
                         Err(Outcome::UnknownKey)
                     };
                 }
+                // A successful joiner rechecks the published key set.
+                AfterRefresh::Recheck => (),
             }
-            if started || result.is_err() {
-                let keys = result
-                    .map_err(|(error, retry_after)| Outcome::Refresh { error, retry_after })?;
-                return if keys.contains(kid) {
-                    Ok(keys)
-                } else {
-                    Err(Outcome::UnknownKey)
-                };
-            }
-            // A successful joiner rechecks the published key set.
         }
     }
     fn start(&self, url: &str, entry: &Entry<K, E>, cache: &mut Cached<K, E>) -> Refresh<K, E> {

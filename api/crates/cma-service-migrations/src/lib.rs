@@ -59,6 +59,7 @@ pub fn applying() -> bool {
     effects::active()
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct Manifest {
     pub id: &'static str,
@@ -128,12 +129,9 @@ impl Runner {
             manifests: manifests.to_vec(),
         }
     }
+    // formal: core — Select the first manifest with the exact identifier. | claim_order::find_manifest
     pub fn manifest(&self, id: &str) -> Result<Manifest> {
-        self.manifests
-            .iter()
-            .find(|m| m.id == id)
-            .copied()
-            .ok_or("unknown migration")
+        claim_order::find_manifest(&self.manifests, id)
     }
     fn verify_manifest(&self, manifest: Manifest) -> Result<()> {
         claim_order::validate_manifest_checksum(
@@ -175,6 +173,7 @@ impl Runner {
     }
     /// All new and legacy service-local DDL commands must use this boundary.
     /// The caller supplies deterministic schema convergence and a read-only inspection.
+    // formal: blocked — Completion checks consume a database receipt and asynchronous inspection. | tests::dry_run_partial_ddl_rerun_and_drift
     pub async fn apply<F, Fut, I, Inspect>(
         &self,
         manifest: Manifest,
@@ -196,10 +195,7 @@ impl Runner {
         }
         self.preflight().await?;
         let ready = inspect().await?;
-        if self.completed(manifest).await? {
-            if !ready {
-                return Err("completed migration postcondition drift");
-            }
+        if claim_order::skip_completed_apply(self.completed(manifest).await?, ready)? {
             return Ok(json!({"migration":manifest.id,"outcome":"already_completed"}));
         }
         self.initialize().await?;

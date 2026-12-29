@@ -30,6 +30,8 @@ pub fn is_valid_digest(digest: &str) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures dispatch_key_rule(key.spec_bytes(), result)))]
 pub fn is_valid_dispatch_key(key: &str) -> bool {
     let bytes = key.as_bytes();
+    // Verus exposes the elements of an array literal for the prefix proof.
+    #[allow(clippy::byte_char_slices)]
     let prefix = [
         b'c', b'm', b'a', b'-', b'p', b'r', b'o', b'm', b'p', b't', b'-', b'v', b'1', b'-',
     ];

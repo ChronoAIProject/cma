@@ -494,6 +494,36 @@ fn release_validate_boundaries() {
     }
 }
 
+#[tokio::test]
+async fn manifest_lookup_keeps_first_exact_registration() {
+    use cma_service_migrations::Runner;
+
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+        .await
+        .expect("valid fixture client options");
+    let manifests = [
+        Manifest {
+            id: "fixture-v1-extra",
+            definition: "prefix only",
+            ..MANIFEST
+        },
+        MANIFEST,
+        Manifest {
+            definition: "later duplicate",
+            ..MANIFEST
+        },
+    ];
+    let runner = Runner::new(&client.database("fixture"), "ledger", SERVICE, &manifests);
+    let found = runner.manifest("fixture-v1").expect("exact registration");
+    assert_eq!(found.definition, "fixture schema");
+    assert_eq!(found.checksum(), CHECKSUM);
+    assert_eq!(runner.manifest("fixture").err(), Some("unknown migration"));
+    assert_eq!(
+        runner.manifest("FIXTURE-V1").err(),
+        Some("unknown migration")
+    );
+}
+
 #[test]
 fn manifest_checksum_and_roles_boundaries() {
     fn clone_value<T: Clone>(value: &T) -> T {

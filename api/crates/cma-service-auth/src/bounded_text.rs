@@ -5,7 +5,8 @@ include!("bounded_text_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bounded_text_rule(value@, max, result)))]
 pub fn bounded_text(value: &str, max: usize) -> bool {
-    if value.as_bytes().len() > max {
+    let bytes = value.as_bytes();
+    if bytes.len() > max {
         return false;
     }
     let mut nonblank = false;
