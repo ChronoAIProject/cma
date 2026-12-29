@@ -88,11 +88,11 @@ pub struct AdmissionCeilings {
 }
 
 impl AdmissionCeilings {
-    // formal: core — Map the verified reserve decision to the existing storage error. | admission::AdmissionCeilings::reserves_fit
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_validation_rule(self, result)))]
     pub fn validate(&self) -> Result<(), StoreError> {
         if !self.reserves_fit() {
             return Err(StoreError::Malformed(
-                "existing reserve exceeds its ceiling".into(),
+                "existing reserve exceeds its ceiling".to_owned(),
             ));
         }
         Ok(())

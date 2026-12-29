@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::rules;
 
-use super::PlatformAdmissionState;
 use super::{BudgetError, PlatformBudgetPolicy, SpendLevels};
+use super::{OperatorAdmissionState, PlatformAdmissionState};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -90,6 +90,7 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evaluation_changed_rule(self, result)))]
     pub fn changed(&self) -> bool {
         !self.entered.is_empty() || !self.lifted.is_empty()
     }
@@ -99,22 +100,24 @@ impl PlatformPeriodLedger {
     /// Read decisions cannot depend on an evaluator successfully persisting its
     /// latest result. Derive new closures from current evidence, but leave lifts
     /// to the authoritative evaluator so a read never reopens a persisted stop.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result.is_ok(), admission_preview_rule(self, policy, settings_revision, now, result)))]
     pub fn admission_state(
         &self,
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
         now: u64,
     ) -> Result<PlatformAdmissionState, BudgetError> {
-        let evaluation = self.clone().evaluate(policy, settings_revision, now)?;
-        let mut closures = self.closures.clone();
-        closures.extend(evaluation.entered);
+        let mut evaluation = copy_period(self).evaluate(policy, settings_revision, now)?;
+        let mut closures = copy_closures(&self.closures);
+        closures.append(&mut evaluation.entered);
         Ok(PlatformAdmissionState {
             configured: true,
             closures,
-            operator_control: Default::default(),
+            operator_control: OperatorAdmissionState::Open,
         })
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures opened_period_rule(policy, settings_revision, result)))]
     pub fn open(
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
@@ -164,7 +167,7 @@ impl PlatformPeriodLedger {
     /// Admit an already-valued liability and enter any new warning. A refusal
     /// leaves the ledger unchanged and returns the closures for the caller.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_rule(old(self), final(self), policy, settings_revision, liability, now, result)))]
-    pub fn admit(
+    pub fn reserve_commitment(
         &mut self,
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
@@ -265,11 +268,13 @@ impl PlatformPeriodLedger {
         Ok(())
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ledger_commitment_closed_rule(self, result)))]
     pub fn closed_for_commitments(&self) -> bool {
         contains_closure(self, ClosureReason::SpendStop)
             || contains_closure(self, ClosureReason::MeteringUnavailable)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ledger_registration_closed_rule(self, result)))]
     pub fn closed_for_registration(&self) -> bool {
         !self.closures.is_empty()
     }
@@ -690,4 +695,40 @@ pub fn remove_closures(closures: &mut Vec<Closure>, reason: ClosureReason) {
         read += 1;
     }
     closures.truncate(write);
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ == closures@))]
+fn copy_closures(closures: &[Closure]) -> Vec<Closure> {
+    let mut copied = Vec::with_capacity(closures.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= closures.len(), copied@ =~= closures@.take(index as int),
+        decreases closures.len() - index
+    ))]
+    while index < closures.len() {
+        copied.push(closures[index].clone());
+        index += 1;
+    }
+    copied
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    same_period_evidence(ledger, &result), result.spent == ledger.spent, result.reserved == ledger.reserved,
+))]
+fn copy_period(ledger: &PlatformPeriodLedger) -> PlatformPeriodLedger {
+    PlatformPeriodLedger {
+        period_start: ledger.period_start,
+        period_end: ledger.period_end,
+        settings_revision: ledger.settings_revision,
+        spent: ledger.spent,
+        reserved: ledger.reserved,
+        adjustments: ledger.adjustments,
+        cloud: match &ledger.cloud {
+            Some(cloud) => Some(cloud.clone()),
+            None => None,
+        },
+        closures: copy_closures(&ledger.closures),
+        evaluated_at: ledger.evaluated_at,
+        revision: ledger.revision,
+    }
 }

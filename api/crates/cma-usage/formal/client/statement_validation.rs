@@ -7,7 +7,7 @@ pub fn check_statement_identity(statement: &Statement)
     requires statement.schema_version == 2,
 {
     let result = statement.validate();
-    assert(result matches Err(reason) && reason@ == "invalid_statement_identity"@); // checks statement_rule as Statement::validate with check_statement_identity in completeness_wire_shape_and_refusal_order
+    assert(result matches Err(reason) && reason@ == "invalid_statement_identity"@); // checks completeness_contract::statement_rule as statement_validate with check_statement_identity in completeness_wire_shape_and_refusal_order
 }
 
 pub fn check_statement_predecessor(statement: &Statement)

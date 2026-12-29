@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -33,5 +33,5 @@
+         allocation: allocation_for_observation(sandbox),
+         source_seq,
+-        source_revision: sandbox.revision,
++        source_revision: source_seq,
+         observed,
+     }

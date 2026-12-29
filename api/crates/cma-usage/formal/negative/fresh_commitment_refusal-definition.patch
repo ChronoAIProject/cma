@@ -1,0 +1,8 @@
+--- a/src/budget/spend_spec.rs
++++ b/src/budget/spend_spec.rs
+@@ -30,4 +30,4 @@
+     state: &PlatformAdmissionState, result: Option<AdmissionRefusal>,
+ ) -> bool {
+-    commitment_refusal_rule(state, AdmissionCause::Fresh, result)
++    commitment_refusal_rule(state, AdmissionCause::Fresh, result) || result.is_none()
+ }

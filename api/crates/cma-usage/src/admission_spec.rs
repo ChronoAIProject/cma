@@ -26,4 +26,15 @@ pub open spec fn reserves_fit_rule(policy: &AdmissionCeilings, result: bool) -> 
         && reserve_fits_rule(policy.existing_reserve.active_sessions, policy.active_sessions, true)
 }
 
+pub open spec fn admission_validation_rule(
+    policy: &AdmissionCeilings, result: Result<(), StoreError>,
+) -> bool {
+    match result {
+        Ok(()) => reserves_fit_rule(policy, true),
+        Err(StoreError::Malformed(message)) =>
+            reserves_fit_rule(policy, false) && message@ == "existing reserve exceeds its ceiling"@,
+        _ => false,
+    }
+}
+
 }

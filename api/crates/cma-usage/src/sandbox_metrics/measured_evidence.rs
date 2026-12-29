@@ -11,12 +11,10 @@ pub mod interval;
 const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, PartialEq, Serialize)]
-#[cfg_attr(test, derive(Debug))]
 #[serde(transparent)]
 pub struct MeasuredObservation(ObservationV1);
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(Debug))]
 #[serde(deny_unknown_fields)]
 struct ObservationV1 {
     schema_version: u32,

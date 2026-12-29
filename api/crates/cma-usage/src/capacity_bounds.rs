@@ -10,13 +10,14 @@ include!("capacity_bounds_spec.rs");
 pub use crate::capacity_request::RequestedCapacity;
 
 impl RequestedCapacity {
-    // formal: core — Attach the legacy request error to the verified size decision. | capacity_bounds::RequestedCapacity::nonzero
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_request_rule(cpu_millis, memory_mib, result)))]
     pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, cma_types::CoreError> {
-        Self::nonzero(cpu_millis, memory_mib).ok_or_else(|| {
-            cma_types::CoreError::InvalidRequest(
-                "resource capacity must have non-zero CPU and memory".into(),
-            )
-        })
+        match Self::nonzero(cpu_millis, memory_mib) {
+            Some(request) => Ok(request),
+            None => Err(cma_types::CoreError::InvalidRequest(
+                "resource capacity must have non-zero CPU and memory".to_owned(),
+            )),
+        }
     }
 }
 
@@ -48,24 +49,24 @@ pub struct CapacityBounds {
 }
 
 impl CapacityBounds {
-    // formal: core — Attach the legacy request error to the verified capacity bounds. | capacity_bounds::CapacityBounds::ordered
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_bounds_rule(min_cpu_millis, max_cpu_millis, min_memory_mib, max_memory_mib, result)))]
     pub fn new(
         min_cpu_millis: u32,
         max_cpu_millis: u32,
         min_memory_mib: u32,
         max_memory_mib: u32,
     ) -> Result<Self, cma_types::CoreError> {
-        Self::ordered(
+        match Self::ordered(
             min_cpu_millis,
             max_cpu_millis,
             min_memory_mib,
             max_memory_mib,
-        )
-        .ok_or_else(|| {
-            cma_types::CoreError::InvalidRequest(
-                "capacity bounds require ordered, non-zero CPU and memory limits".into(),
-            )
-        })
+        ) {
+            Some(bounds) => Ok(bounds),
+            None => Err(cma_types::CoreError::InvalidRequest(
+                "capacity bounds require ordered, non-zero CPU and memory limits".to_owned(),
+            )),
+        }
     }
 }
 

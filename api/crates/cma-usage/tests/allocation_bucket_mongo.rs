@@ -1,11 +1,21 @@
-use super::*;
+#![cfg(feature = "reporting")]
+
 use cma_types::{SandboxId, SubjectId};
+use cma_usage::{
+    allocation_buckets::{build_covered, read_bucket_page, COLLECTION, DAY, HOUR},
+    sandbox_metrics::{allocation, Range},
+    sandbox_usage::{Allocation, SandboxUsage},
+};
 use mongodb::{
+    bson::{doc, Document},
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
     Client, IndexModel,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable MongoDB"]

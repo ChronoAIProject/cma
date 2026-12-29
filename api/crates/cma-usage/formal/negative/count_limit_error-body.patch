@@ -1,0 +1,9 @@
+--- a/src/limits.rs
++++ b/src/limits.rs
+@@ -19,5 +19,5 @@
+         match Self::nonzero(maximum) {
+             Some(limit) => Ok(limit),
+-            None => Err(cma_types::CoreError::InvalidRequest(
++            None => Err(cma_types::CoreError::InvalidState(
+                 "a configured count limit must be greater than zero".to_owned(),
+             )),

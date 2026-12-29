@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -109,5 +109,5 @@
+     ) -> Result<PlatformAdmissionState, BudgetError> {
+         let mut evaluation = copy_period(self).evaluate(policy, settings_revision, now)?;
+-        let mut closures = copy_closures(&self.closures);
++        let mut closures = Vec::new();
+         closures.append(&mut evaluation.entered);
+         Ok(PlatformAdmissionState {

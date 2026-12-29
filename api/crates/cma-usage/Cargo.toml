@@ -282,7 +282,7 @@ items = [
     "budget::PlatformPeriodLedger",
     "budget::PlatformPeriodLedger::adjustments",
     "budget::PlatformPeriodLedger::admission_state",
-    "budget::PlatformPeriodLedger::admit",
+    "budget::PlatformPeriodLedger::reserve_commitment",
     "budget::PlatformPeriodLedger::closed_for_commitments",
     "budget::PlatformPeriodLedger::closed_for_registration",
     "budget::PlatformPeriodLedger::closures",

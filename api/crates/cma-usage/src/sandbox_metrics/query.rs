@@ -49,7 +49,7 @@ impl ReportQuery {
     }
 }
 impl ReportInput {
-    // formal: blocked — String trim and Unicode lowercase, and projection to and from Sandbox status tags. | report_validation::requested_range, report_validation::report_resolution, report_validation::filter_identity, report_validation::normalized_search
+    // formal: open — Prove field wiring, validation order and status projection around Unicode trimming and lowercase. | report_query_validation::report_filter_normalization_and_precedence
     pub fn validate(mut self, now: u64) -> Result<ReportQuery> {
         let (range, step) =
             report_validation::report_window_and_step(self.from, self.to, now, self.step_seconds)?;
@@ -121,13 +121,13 @@ pub fn opaque_id(value: &str, prefix: &str) -> bool {
     report_validation::opaque_id_bytes(value.as_bytes(), prefix.as_bytes())
 }
 
-// formal: blocked — Rust's Unicode trim supplies the blank-text property. | report_query_validation::report_filter_normalization_and_precedence
+// formal: open — Prove the absent-value case and the mapping of Rust Unicode whitespace to the blank-text property. | report_query_validation::report_filter_normalization_and_precedence
 fn blank(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim().is_empty())
 }
 
 impl From<QueryRefusal> for MetricsError {
-    // formal: blocked — Convert a proved refusal to the existing public text with String formatting. | report_query_validation::report_filter_normalization_and_precedence
+    // formal: open — Prove the exact refusal variant and text mapping around the formatted step minimum. | report_query_validation::report_filter_normalization_and_precedence
     fn from(refusal: QueryRefusal) -> Self {
         let text = match refusal {
             QueryRefusal::Range => "Use a past half-open UTC range of at most 30 days.",
@@ -258,7 +258,7 @@ pub struct SeriesQuery {
     pub top: Option<u16>,
 }
 impl SeriesQuery {
-    // formal: blocked — Rust Unicode trim supplies the series ID's blank-text property. | report_validation::series_limit
+    // formal: open — Prove the exact series inputs and refusal mapping around Unicode blank classification. | report_validation::series_limit
     pub fn validate(&self, admin: bool) -> Result<usize> {
         let id = self.series_id.as_deref();
         Ok(report_validation::series_limit(
@@ -279,7 +279,7 @@ pub struct OwnerQuery {
     pub cursor: Option<String>,
 }
 impl OwnerQuery {
-    // formal: blocked — Rust Unicode trim supplies the search's blank-text property. | report_validation::owner_limit
+    // formal: open — Prove the exact owner search, limit, cursor and refusal mapping around Unicode blank classification. | report_validation::owner_limit
     pub fn validate(&self) -> Result<u16> {
         Ok(report_validation::owner_limit(
             self.search.as_bytes(),
