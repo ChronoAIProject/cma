@@ -10,6 +10,7 @@ use axum::{
 };
 #[cfg(target_os = "linux")]
 use cma_runtime_wire::agent::AgentSlot;
+#[cfg(target_os = "linux")]
 use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use layer3_adapter::wire::v4::{
     BootstrapRuntimeResponse, InitializeWorkspaceResponse, PublishedWorkspace,

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use cma_runtime_wire::agent::HomeFile;
 use cma_runtime_wire::runtime::RuntimeCredential;
 use layer3_adapter::wire::v4::CredentialPlan;

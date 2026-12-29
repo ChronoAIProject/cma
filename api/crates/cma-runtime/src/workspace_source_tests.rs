@@ -845,7 +845,7 @@ impl RecoveryFixture {
     }
 
     pub async fn bootstrap(&self) {
-        use cma_runtime_wire::wire::v4::{BOOTSTRAP_RUNTIME_PATH, RESTORE_AND_REOPEN_BATCH_PATH};
+        use cma_runtime_wire::wire::v4::BOOTSTRAP_RUNTIME_PATH;
         let response = self.post(BOOTSTRAP_RUNTIME_PATH, &self.envelope(1, 1, serde_json::json!({
             "rt_op_id":"b".repeat(64), "credential":{"value":"fixture-only","custody_generation":1},
             "install":{"commands":[],"timeout_s":5,"total_timeout_s":10,"output_limit":1024},
@@ -859,6 +859,7 @@ impl RecoveryFixture {
     }
 
     pub async fn restore_credentials(&self) {
+        use cma_runtime_wire::wire::v4::RESTORE_AND_REOPEN_BATCH_PATH;
         let response = self.post(RESTORE_AND_REOPEN_BATCH_PATH, &self.envelope(2, 2, serde_json::json!({
             "rt_op_id":"c".repeat(64),"credential":{"value":"fixture-only","custody_generation":2},
             "pending_dir_tombstones":[],"agents":[]

@@ -1030,6 +1030,7 @@ fn gate_test_slot_branches(repo: &std::path::Path, target_name: &str) -> Vec<Str
 #[tokio::test]
 async fn conflict_cleanup_keeps_slot_record_until_branch_deletion_and_resumes_on_replay() {
     use crate::supervisor::agent::receipts::SlotBinding;
+    use cma_runtime_wire::wire::v4::WorktreeTarget;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-conflict-branch-retry-{}",
@@ -1165,6 +1166,7 @@ async fn startup_recovery_resumes_conflict_cleanup_after_either_trash_move() {
     use crate::supervisor::agent::receipts::SlotBinding;
     use crate::supervisor::indexed_tests::fixture::restart_after_ledger_release;
     use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
+    use cma_runtime_wire::wire::v4::WorktreeTarget;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-conflict-startup-recovery-{}",
