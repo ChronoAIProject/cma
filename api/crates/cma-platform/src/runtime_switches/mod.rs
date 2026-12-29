@@ -8,6 +8,7 @@ use cma_runtime_policy::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use crate::rules::MAX_HISTORY_PAGE;
 use crate::SubjectId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,8 +145,6 @@ pub struct ConfirmedSwitches {
     pub snapshot: ValidatedSnapshot,
     pub observed_since: Instant,
 }
-
-pub const MAX_HISTORY_PAGE: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SwitchFailure {

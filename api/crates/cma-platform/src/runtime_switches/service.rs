@@ -6,11 +6,11 @@ use cma_runtime_policy::{
 };
 use uuid::Uuid;
 
+use crate::rules::switch_history_request_allowed;
 use crate::{Caller, Capability};
 
 use super::{
     AuthorizedChange, ChangeCommand, ChangeId, ChangeReceipt, RuntimeSwitchStore, SwitchFailure,
-    MAX_HISTORY_PAGE,
 };
 
 pub struct RuntimeSwitchService {
@@ -125,6 +125,7 @@ impl RuntimeSwitchService {
         self.store.receipt(id.validate()?).await
     }
 
+    // Open proof — Bind caller capabilities, the epoch, and the cursor to the exact store request.
     pub async fn history(
         &self,
         caller: &Caller,
@@ -134,7 +135,7 @@ impl RuntimeSwitchService {
     ) -> Result<Vec<ChangeReceipt>, SwitchFailure> {
         require(caller, Capability::ConfigurePlatform)?;
         require(caller, Capability::ReadActivityLog)?;
-        if epoch.is_nil() || !(1..=MAX_HISTORY_PAGE).contains(&limit) {
+        if !switch_history_request_allowed(epoch.as_u128(), limit) {
             return Err(SwitchFailure::InvalidChange);
         }
         self.store.history(epoch, after, limit).await

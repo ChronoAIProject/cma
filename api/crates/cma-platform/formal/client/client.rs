@@ -295,6 +295,19 @@ pub fn check_switch_change_id(epoch: u128, operation_id: u128) {
     assert((epoch == 0 || operation_id == 0) <==> !accepted);
 }
 
+pub fn check_switch_history_request(epoch: u128, limit: u32) {
+    let empty = switch_history_request_allowed(1, 0);
+    assert(!empty); // checks switch_history_request_rule with check_switch_history_request in operator::runtime_switch_history_requires_both_capabilities_and_bounds
+    let nil = switch_history_request_allowed(0, 1);
+    assert(!nil);
+    let maximum = switch_history_request_allowed(1, 100);
+    assert(maximum);
+    let oversized = switch_history_request_allowed(1, 101);
+    assert(!oversized);
+    let accepted = switch_history_request_allowed(epoch, limit);
+    assert(accepted <==> (epoch != 0 && 1 <= limit <= 100));
+}
+
 pub fn check_profile_revision_successor() {
     let first = profile_revision_successor(None);
     assert(first == Some(1)); // checks profile_revision_successor_rule with check_profile_revision_successor in operator::profile_pagination_preserves_bounds_and_cursor_precedence

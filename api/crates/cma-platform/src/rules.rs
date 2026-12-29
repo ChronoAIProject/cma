@@ -538,6 +538,14 @@ pub fn switch_change_id_allowed(epoch: u128, operation_id: u128) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_HISTORY_PAGE: u32 = 100;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_history_request_rule(epoch, limit, result)))]
+pub fn switch_history_request_allowed(epoch: u128, limit: u32) -> bool {
+    epoch != 0 && limit != 0 && limit <= MAX_HISTORY_PAGE
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PROFILE_NAME_BYTES: usize = 80;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_DESCRIPTION_BYTES: usize = 2_000;

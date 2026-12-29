@@ -268,6 +268,10 @@ pub open spec fn switch_change_id_rule(epoch: u128, operation_id: u128, accepted
     accepted <==> 0 < epoch && 0 < operation_id
 }
 
+pub open spec fn switch_history_request_rule(epoch: u128, limit: u32, accepted: bool) -> bool {
+    accepted <==> 0 < epoch && 1 <= limit <= 100
+}
+
 pub open spec fn profile_metadata_rule(
     blank_name: bool, name_bytes: usize, description_bytes: usize, result: Option<ProfileMetadataRefusal>,
 ) -> bool {

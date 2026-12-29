@@ -224,6 +224,75 @@ fn runtime_switch_change_ids_reject_only_nil_values() {
     }
 }
 
+#[tokio::test]
+async fn runtime_switch_history_requires_both_capabilities_and_bounds() {
+    use cma_platform::runtime_switches::{
+        memory::MemorySwitchStore, RuntimeSwitchService, StoredSwitches,
+    };
+    use cma_runtime_policy::{Scope, SnapshotCell};
+
+    let epoch = Uuid::from_u128(1);
+    let store = Arc::new(MemorySwitchStore::seeded(StoredSwitches {
+        version: SnapshotVersion::v1(epoch, Revision::ZERO),
+        overrides: SwitchValues::default(),
+    }));
+    let service =
+        RuntimeSwitchService::new(store, Arc::new(SnapshotCell::platform(Scope::AgentManager)))
+            .with_writes_enabled(true);
+    let caller =
+        |capabilities| Caller::new(SubjectId::new("operator"), Authorization::new(capabilities));
+    for capability in [Capability::ConfigurePlatform, Capability::ReadActivityLog] {
+        assert_eq!(
+            service
+                .history(&caller(vec![capability]), Uuid::nil(), Revision::ZERO, 0)
+                .await,
+            Err(SwitchFailure::Forbidden)
+        );
+    }
+
+    let operator = caller(vec![
+        Capability::ConfigurePlatform,
+        Capability::ReadActivityLog,
+    ]);
+    for (requested_epoch, limit) in [(Uuid::nil(), 1), (epoch, 0), (epoch, 101)] {
+        assert_eq!(
+            service
+                .history(&operator, requested_epoch, Revision::ZERO, limit)
+                .await,
+            Err(SwitchFailure::InvalidChange)
+        );
+    }
+
+    let change = ChangeCommand {
+        expected_epoch: epoch,
+        expected_revision: Revision::ZERO,
+        operation_id: Uuid::from_u128(2),
+        set: [(RuntimeSwitchKey::SilentSignIn, true)]
+            .into_iter()
+            .collect(),
+        reset_keys: Vec::new(),
+        reason_code: ReasonCode::Configure,
+        issue_number: None,
+    };
+    let committed = service.change(&operator, change).await.unwrap();
+    assert_eq!(committed.version.revision, Revision::new(1).unwrap());
+    for limit in [1, 100] {
+        assert_eq!(
+            service
+                .history(&operator, epoch, Revision::ZERO, limit)
+                .await
+                .unwrap()
+                .as_slice(),
+            std::slice::from_ref(&committed)
+        );
+    }
+    assert!(service
+        .history(&operator, epoch, committed.version.revision, 100)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 #[test]
 fn runtime_switch_receipt_rejects_incorrect_effective_values() {
     let epoch = Uuid::from_u128(1);
