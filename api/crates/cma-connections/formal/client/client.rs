@@ -2,6 +2,36 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_native_escaped_bytes_rule() {
+    let actual = native_escaped_bytes(&[0, 34, 97]);
+    proof { reveal_with_fuel(json_escaped_bytes, 4); }
+    assert(actual == Some(9)); // checks native_escaped_bytes_rule with check_native_escaped_bytes_rule in connections::native_codex::ingress_request::tests::escape_bound_matches_serializer_for_every_ascii_byte
+}
+
+pub fn check_native_request_bytes_rule() {
+    let actual = native_request_bytes(NativeRequestKind::Initialize, &[0, 34, 97]);
+    proof { reveal_with_fuel(json_escaped_bytes, 4); }
+    assert(actual == Some(176)); // checks native_request_bytes_rule with check_native_request_bytes_rule in connections::native_codex::ingress_request::tests::maximum_bound_includes_exact_version_escapes_and_final_lf
+}
+
+pub fn check_native_request_write_rule() {
+    let mut raw = [97u8, 0, 0, 0];
+    let buffer: &mut [u8] = &mut raw;
+    let mut used = 1usize;
+    let actual = write_native_request(buffer, &mut used, &[98, 99]);
+    assert(actual == Some(2) && used == 3 && buffer@ == seq![97u8, 98u8, 99u8, 0u8]); // checks native_request_write_rule with check_native_request_write_rule in connections::native_codex::ingress_request::tests::writer_refuses_before_copy_and_retains_initialized_suffix
+}
+
+pub fn check_request_output_bytes_rule() {
+    let actual = request_output_bytes(100, 12);
+    assert(actual == Some(112)); // checks request_output_bytes_rule with check_request_output_bytes_rule in connections::native_codex::ingress_request::tests::overflow_is_refused_before_storage_construction
+}
+
+pub fn check_request_encoding_bytes_rule() {
+    let actual = request_encoding_bytes(100, 8);
+    assert(actual == Some(164)); // checks request_encoding_bytes_rule with check_request_encoding_bytes_rule in connections::native_codex::ingress_request::tests::overflow_is_refused_before_storage_construction
+}
+
 pub fn check_allocation_bytes_rule() {
     let actual = allocation_bytes(4_294_967_295);
     assert(actual == Some(4_294_967_295usize)); // checks allocation_bytes_rule with check_allocation_bytes_rule in connections::subscription_tokens::ingress::tests::admitted_cache_layout_refuses_overflow

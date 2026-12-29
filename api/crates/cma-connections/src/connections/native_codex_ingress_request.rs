@@ -11,17 +11,7 @@ use zeroize::Zeroizing;
 
 use super::{ingress_protocol::NativeFrameError, SecretValue};
 
-const INITIALIZE_FIXED: usize = br#"{"id":,"method":"initialize","params":{"clientInfo":{"name":"cma_subscription_connection","version":""},"capabilities":{"experimentalApi":false}}}"#.len();
-const READ_ACCOUNT_FIXED: usize =
-    br#"{"id":,"method":"account/read","params":{"refreshToken":true}}"#.len();
-const INITIALIZED_BYTES: usize = br#"{"method":"initialized"}"#.len();
-const U64_DIGITS: usize = 20;
-
-// serde_json 1.0.154 ErrorImpl contains ErrorCode and two usize positions.
-// Its largest code payload is Box<str> (two words), with a tag; Io(Error)
-// needs one word. Eight words cover the boxed layout, not just Error's pointer.
-// Only Error::io with our payload-free ErrorKind is reachable while encoding.
-const SERIALIZER_ERROR_BYTES: usize = size_of::<[usize; 8]>();
+use crate::rules::{native_request_bytes, write_native_request, NativeRequestKind};
 
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
@@ -49,14 +39,16 @@ impl NativeRefreshRequest {
         RequestBuffer::admit(source, policy, capacity)?.encode(self, version)
     }
 
+    // formal: blocked — Project the native request variant and string bytes before verified sizing. | maximum_bound_includes_exact_version_escapes_and_final_lf
     fn maximum_bytes(self, version: &str) -> Result<usize, AdmissionRefusal> {
-        match self {
-            Self::Initialize { .. } => {
-                checked_sum(&[INITIALIZE_FIXED, U64_DIGITS, escaped_bytes(version)?, 1])
-            }
-            Self::Initialized => checked_sum(&[INITIALIZED_BYTES, 1]),
-            Self::ReadAccount { .. } => checked_sum(&[READ_ACCOUNT_FIXED, U64_DIGITS, 1]),
-        }
+        let kind = match self {
+            Self::Initialize { .. } => NativeRequestKind::Initialize,
+            Self::Initialized => NativeRequestKind::Initialized,
+            Self::ReadAccount { .. } => NativeRequestKind::ReadAccount,
+        };
+        native_request_bytes(kind, version.as_bytes()).ok_or(AdmissionRefusal::InvalidPlan {
+            phase: "native refresh request layout",
+        })
     }
 
     fn write(self, writer: &mut BoundedWriter<'_>, version: &str) -> serde_json::Result<()> {
@@ -213,13 +205,10 @@ struct BoundedWriter<'a> {
 }
 
 impl io::Write for BoundedWriter<'_> {
+    // formal: blocked — Convert the verified write refusal to the std::io::Write error. | writer_refuses_before_copy_and_retains_initialized_suffix
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.bytes.len() - self.used {
-            return Err(io::ErrorKind::WriteZero.into());
-        }
-        self.bytes[self.used..self.used + bytes.len()].copy_from_slice(bytes);
-        self.used += bytes.len();
-        Ok(bytes.len())
+        write_native_request(self.bytes, &mut self.used, bytes)
+            .ok_or_else(|| io::ErrorKind::WriteZero.into())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -227,32 +216,22 @@ impl io::Write for BoundedWriter<'_> {
     }
 }
 
-fn checked_sum(parts: &[usize]) -> Result<usize, AdmissionRefusal> {
-    crate::rules::checked_size(parts).ok_or(AdmissionRefusal::InvalidPlan {
-        phase: "native refresh request layout",
-    })
-}
-
-fn escaped_bytes(value: &str) -> Result<usize, AdmissionRefusal> {
-    value.bytes().try_fold(0, |count, byte| {
-        checked_sum(&[count, crate::rules::escaped_width(byte)])
-    })
-}
-
+// formal: blocked — Project the SecretValue owner layout into the verified output peak. | overflow_is_refused_before_storage_construction
 fn output_plan(capacity: usize) -> Result<AllocationPlan, AdmissionRefusal> {
-    AllocationPlan::checked(
+    crate::connections::ingress_plan(
         "native refresh request output",
-        &[capacity, sizing::shared_owner_bytes::<SecretValue>()],
+        crate::rules::request_output_bytes(capacity, sizing::shared_owner_bytes::<SecretValue>()),
     )
 }
 
+// formal: blocked — Use the adapter's output plan and word layout to construct the verified encoding peak. | overflow_is_refused_before_storage_construction
 fn request_plan(capacity: usize) -> Result<AllocationPlan, AdmissionRefusal> {
-    AllocationPlan::checked(
+    crate::connections::ingress_plan(
         "native refresh request encoding",
-        &[
+        crate::rules::request_encoding_bytes(
             output_plan(capacity)?.requested_bytes(),
-            SERIALIZER_ERROR_BYTES,
-        ],
+            size_of::<usize>(),
+        ),
     )
 }
 

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -124,7 +124,7 @@
+@@ -177,7 +177,7 @@
  }
 
  pub open spec fn retained_read_bytes_rule(limit: usize, owner: usize, result: Option<usize>) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize, result: Result<usize, CacheDecodeSizeError>) -> bool {
+ pub open spec fn request_output_bytes_rule(capacity: usize, owner: usize, result: Option<usize>) -> bool {

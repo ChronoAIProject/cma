@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -185,7 +185,7 @@
+ }
+
+ pub open spec fn request_encoding_bytes_rule(output: usize, word: usize, result: Option<usize>) -> bool {
+-    allocation_bytes_rule(output as int + 8 * word as int, result)
++    true
+ }
+
+ pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize, result: Result<usize, CacheDecodeSizeError>) -> bool {

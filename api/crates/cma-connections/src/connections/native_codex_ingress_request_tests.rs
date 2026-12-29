@@ -104,7 +104,7 @@ fn escape_bound_matches_serializer_for_every_ascii_byte() {
     for byte in 0..=127 {
         let value = char::from(byte).to_string();
         assert_eq!(
-            escaped_bytes(&value).unwrap() + 2,
+            crate::rules::native_escaped_bytes(value.as_bytes()).unwrap() + 2,
             serde_json::to_vec(&value).unwrap().len()
         );
     }
@@ -150,6 +150,7 @@ fn writer_refuses_before_copy_and_retains_initialized_suffix() {
         io::ErrorKind::WriteZero
     );
     assert_eq!(writer.used, 2);
+    assert_eq!(writer.bytes, b"ab\0\0");
     writer.write_all(b"cd").unwrap();
     writer.flush().unwrap();
     assert_eq!(bytes, *b"abcd");
@@ -169,8 +170,24 @@ fn real_serializer_error_uses_static_unavailable() {
 
 #[test]
 fn overflow_is_refused_before_storage_construction() {
-    assert!(checked_sum(&[usize::MAX, 1]).is_err());
-    assert!(request_plan(usize::MAX).is_err());
+    assert_eq!(crate::rules::checked_size(&[usize::MAX, 1]), None);
+    let owner = sizing::shared_owner_bytes::<SecretValue>();
+    assert_eq!(
+        request_plan(1).unwrap().requested_bytes(),
+        1 + owner + 8 * size_of::<usize>()
+    );
+    assert_eq!(
+        request_plan(u32::MAX as usize - owner).unwrap_err(),
+        AdmissionRefusal::InvalidPlan {
+            phase: "native refresh request encoding"
+        }
+    );
+    assert_eq!(
+        request_plan(usize::MAX).unwrap_err(),
+        AdmissionRefusal::InvalidPlan {
+            phase: "native refresh request output"
+        }
+    );
     assert!(output_plan(usize::MAX).is_err());
 }
 

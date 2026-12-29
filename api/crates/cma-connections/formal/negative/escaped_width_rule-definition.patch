@@ -1,14 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -88,10 +88,7 @@
+@@ -88,7 +88,7 @@
  }
 
  pub open spec fn escaped_width_rule(byte: u8, result: usize) -> bool {
--    let short_escape = byte == 34 || byte == 92 || 8 <= byte <= 10 || 12 <= byte <= 13;
--    &&& (result == 2) <==> short_escape
--    &&& (result == 6) <==> (byte < 32 && !short_escape)
--    &&& (result == 1) <==> (byte >= 32 && !short_escape)
+-    result as int == json_byte_width(byte)
 +    true
  }
 
- pub open spec fn bytes_sum(parts: Seq<usize>) -> nat
+ pub open spec fn json_byte_width(byte: u8) -> int {

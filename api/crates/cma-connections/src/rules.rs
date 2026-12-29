@@ -224,6 +224,80 @@ pub fn checked_size(parts: &[usize]) -> Option<usize> {
     Some(total)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeRequestKind {
+    Initialize,
+    Initialized,
+    ReadAccount,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_escaped_bytes_rule(bytes@, result)))]
+pub fn native_escaped_bytes(bytes: &[u8]) -> Option<usize> {
+    let mut size = 0u128;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), size as int == json_escaped_bytes(bytes@.take(index as int)),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(json_escaped_bytes(bytes@.take(index as int)) <= 6 * index as int) by {
+                json_escape_bound(bytes@.take(index as int));
+            }
+            assert(bytes@.take(index as int + 1).drop_last() =~= bytes@.take(index as int));
+            assert(bytes@.take(index as int + 1).last() == bytes@[index as int]);
+        }
+        size += escaped_width(bytes[index]) as u128;
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(bytes@.take(index as int) =~= bytes@);
+    }
+    if size <= usize::MAX as u128 {
+        Some(size as usize)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_request_bytes_rule(kind, version@, result)))]
+pub fn native_request_bytes(kind: NativeRequestKind, version: &[u8]) -> Option<usize> {
+    const INITIALIZE_FIXED: &[u8; 146] = br#"{"id":,"method":"initialize","params":{"clientInfo":{"name":"cma_subscription_connection","version":""},"capabilities":{"experimentalApi":false}}}"#;
+    const READ_ACCOUNT_FIXED: &[u8; 62] =
+        br#"{"id":,"method":"account/read","params":{"refreshToken":true}}"#;
+    const INITIALIZED_BYTES: &[u8; 24] = br#"{"method":"initialized"}"#;
+    const U64_DIGITS: usize = 20;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal_with_fuel(bytes_sum, 5);
+    }
+    match kind {
+        NativeRequestKind::Initialize => match native_escaped_bytes(version) {
+            Some(escaped) => checked_size(&[INITIALIZE_FIXED.len(), U64_DIGITS, escaped, 1]),
+            None => None,
+        },
+        NativeRequestKind::Initialized => checked_size(&[INITIALIZED_BYTES.len(), 1]),
+        NativeRequestKind::ReadAccount => checked_size(&[READ_ACCOUNT_FIXED.len(), U64_DIGITS, 1]),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires *old(used) <= old(output)@.len(),
+    ensures native_request_write_rule(old(output)@, final(output)@, *old(used), *final(used), bytes@, result),
+))]
+pub fn write_native_request(output: &mut [u8], used: &mut usize, bytes: &[u8]) -> Option<usize> {
+    let start = *used;
+    if bytes.len() > output.len() - start {
+        return None;
+    }
+    let end = start + bytes.len();
+    output[start..end].copy_from_slice(bytes);
+    *used = end;
+    Some(bytes.len())
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocation_bytes_rule(total as int, result)))]
 pub fn allocation_bytes(total: u128) -> Option<usize> {
     if total <= u32::MAX as u128 {
@@ -271,6 +345,18 @@ pub fn refresh_candidate_bytes(source_copy: usize, replacement: usize) -> Option
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_read_bytes_rule(limit, owner, result)))]
 pub fn retained_read_bytes(limit: usize, owner: usize) -> Option<usize> {
     allocation_bytes(limit as u128 + 1 + owner as u128)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_output_bytes_rule(capacity, owner, result)))]
+pub fn request_output_bytes(capacity: usize, owner: usize) -> Option<usize> {
+    allocation_bytes(capacity as u128 + owner as u128)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_encoding_bytes_rule(output, word, result)))]
+pub fn request_encoding_bytes(output: usize, word: usize) -> Option<usize> {
+    // Eight words cover serde_json's boxed ErrorImpl: its tag, largest code
+    // payload and two positions. Only the payload-free IO kind is reachable.
+    allocation_bytes(output as u128 + 8 * word as u128)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

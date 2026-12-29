@@ -88,10 +88,63 @@ pub open spec fn applying_binding_rule(revision: u64, scheduled: bool, result: b
 }
 
 pub open spec fn escaped_width_rule(byte: u8, result: usize) -> bool {
-    let short_escape = byte == 34 || byte == 92 || 8 <= byte <= 10 || 12 <= byte <= 13;
-    &&& (result == 2) <==> short_escape
-    &&& (result == 6) <==> (byte < 32 && !short_escape)
-    &&& (result == 1) <==> (byte >= 32 && !short_escape)
+    result as int == json_byte_width(byte)
+}
+
+pub open spec fn json_byte_width(byte: u8) -> int {
+    if byte == 34 || byte == 92 || 8 <= byte <= 10 || 12 <= byte <= 13 {
+        2
+    } else if byte < 32 {
+        6
+    } else {
+        1
+    }
+}
+
+pub open spec fn json_escaped_bytes(bytes: Seq<u8>) -> int
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 { 0 } else {
+        json_escaped_bytes(bytes.drop_last()) + json_byte_width(bytes.last())
+    }
+}
+
+proof fn json_escape_bound(bytes: Seq<u8>)
+    ensures json_escaped_bytes(bytes) <= 6 * bytes.len(),
+    decreases bytes.len(),
+{
+    if bytes.len() > 0 {
+        json_escape_bound(bytes.drop_last());
+    }
+}
+
+pub open spec fn native_escaped_bytes_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
+    &&& (result is Some) <==> json_escaped_bytes(bytes) <= usize::MAX
+    &&& (result is Some) ==> result->Some_0 as int == json_escaped_bytes(bytes)
+}
+
+pub open spec fn native_request_bytes_rule(kind: NativeRequestKind, version: Seq<u8>, result: Option<usize>) -> bool {
+    // Maximum wire lengths including the final LF and, on requests, up to
+    // 20 bytes of unsigned decimal ID. Only the initialize request has a version.
+    let maximum = match kind {
+        NativeRequestKind::Initialize => 167 + json_escaped_bytes(version),
+        NativeRequestKind::Initialized => 25,
+        NativeRequestKind::ReadAccount => 83,
+    };
+    &&& (result is Some) <==> maximum <= usize::MAX
+    &&& (result is Some) ==> result->Some_0 as int == maximum
+}
+
+pub open spec fn native_request_write_rule(
+    before: Seq<u8>, after: Seq<u8>, start: usize, end: usize, input: Seq<u8>, result: Option<usize>,
+) -> bool {
+    &&& (result is None) <==> start + input.len() > before.len()
+    &&& (result is None) ==> end == start && after == before
+    &&& (result is Some) ==> {
+        &&& result->Some_0 == input.len()
+        &&& end == start + input.len()
+        &&& after == before.take(start as int) + input + before.skip(end as int)
+    }
 }
 
 pub open spec fn bytes_sum(parts: Seq<usize>) -> nat
@@ -125,6 +178,14 @@ pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: u
 
 pub open spec fn retained_read_bytes_rule(limit: usize, owner: usize, result: Option<usize>) -> bool {
     allocation_bytes_rule(limit as int + owner as int + 1, result)
+}
+
+pub open spec fn request_output_bytes_rule(capacity: usize, owner: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(capacity as int + owner as int, result)
+}
+
+pub open spec fn request_encoding_bytes_rule(output: usize, word: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(output as int + 8 * word as int, result)
 }
 
 pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize, result: Result<usize, CacheDecodeSizeError>) -> bool {
