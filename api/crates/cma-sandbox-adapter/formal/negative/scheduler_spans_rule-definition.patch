@@ -1,0 +1,10 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -145,6 +145,5 @@
+     chars: Seq<char>, marker: Option<usize>, colon: Option<usize>, spans: Seq<(usize, usize)>,
+ ) -> bool {
+-    &&& spans.len() > 0
+-    &&& {
++    &&& spans.len() == 0 || {
+         let last = spans[spans.len() as int - 1];
+         let start = spans[0].0 as int;

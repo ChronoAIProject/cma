@@ -1,0 +1,9 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -11,5 +11,5 @@
+ pub open spec fn chars_match_at(text: Seq<char>, offset: int, marker: Seq<char>) -> bool {
+     0 <= offset && offset + marker.len() <= text.len()
+-        && chars_agree(text, offset, marker, marker.len() as int)
++
+ }
+ 

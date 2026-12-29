@@ -61,9 +61,12 @@ pub fn check_scheduler_class_step() {
         reveal_strlit("quota");
         reveal_strlit("cpu");
     }
+    let ghost none = Seq::<&str>::empty();
+    proof { assert(scheduler_reason_rule("Insufficient cpu", Some("cpu"))); }
+    assert(scheduler_class_step(none, "Insufficient cpu", none.push("cpu"))); // checks scheduler_class_step with check_scheduler_class_step in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 
     record_class(&mut reported, "Insufficient cpu");
-    assert(reported@ =~= seq!["quota", "cpu"]); // checks scheduler_class_step with check_scheduler_class_step in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(reported@ =~= seq!["quota", "cpu"]);
 
     record_class(&mut reported, "Insufficient cpu");
     assert(reported@ =~= seq!["quota", "cpu"]);
@@ -109,7 +112,7 @@ proof fn native_pool_write_literals() {
 pub fn check_native_pool_write_uri(method: &str, path: &str) {
     use cma_sandbox_adapter::{native_pool_write_uri, native_pool_write_uri_rule};
     let single = native_pool_write_uri(method, path);
-    assert(single == native_pool_write_uri_rule(method, path)); // checks native_pool_write_uri_rule with check_native_pool_write_uri in native_pool_writes_keep_namespace_and_resource_boundaries
+    assert(single == native_pool_write_uri_rule(method, path));
 
     let read = native_pool_write_uri("GET", path);
     proof {
@@ -119,7 +122,7 @@ pub fn check_native_pool_write_uri(method: &str, path: &str) {
         reveal_strlit("PATCH");
         reveal_strlit("DELETE");
     }
-    assert(!read);
+    assert(!read); // checks native_pool_write_uri_rule with check_native_pool_write_uri in native_pool_writes_keep_namespace_and_resource_boundaries
     let malformed = native_pool_write_uri("DELETE", "");
     proof {
         reveal_strlit("");
@@ -140,15 +143,16 @@ pub fn check_resource_segment(path: &[u8], offset: usize, resource: &[u8]) {
 }
 
 pub fn check_scheduler_message(message: &str) {
-    use cma_sandbox_adapter::{check_scheduler_classes, scheduler_message_rule};
+    use cma_sandbox_adapter::{check_scheduler_classes, scheduler_message_labels};
     let labels = check_scheduler_classes(message);
-    assert(scheduler_message_rule(message@, labels@)); // checks scheduler_message_rule with check_scheduler_message in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(scheduler_message_labels(message@, labels@)); // checks scheduler_message_rule with check_scheduler_message in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
 pub fn check_scheduler_spans(chars: &[char]) {
     use cma_sandbox_adapter::{check_scheduler_summary_spans, scheduler_spans_rule};
     let summary = check_scheduler_summary_spans(chars);
-    assert(scheduler_spans_rule(chars@, summary._preemption, summary._colon, summary.clauses@)); // checks scheduler_spans_rule with check_scheduler_spans in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(summary.clauses@.len() > 0); // checks scheduler_spans_rule with check_scheduler_spans in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(scheduler_spans_rule(chars@, summary._preemption, summary._colon, summary.clauses@));
 }
 
 pub fn check_scheduler_labels(chars: &[char]) {
@@ -160,57 +164,72 @@ pub fn check_scheduler_labels(chars: &[char]) {
 
 pub fn check_scheduler_label_fold(chars: &[char]) {
     use cma_sandbox_adapter::{check_scheduler_summary_spans, collect_labels, labels_prefix};
+    let empty = collect_labels(chars, &[]);
+    assert(empty@.len() == 0); // checks scheduler_fold_rule with check_scheduler_label_fold in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+
     let summary = check_scheduler_summary_spans(chars);
     let labels = collect_labels(chars, summary.clauses.as_slice());
-    assert(labels@ == labels_prefix(chars@, summary.clauses@, summary.clauses@.len())); // checks scheduler_fold_rule with check_scheduler_label_fold in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(summary.clauses@.len() > 0);
+    assert(labels@ == labels_prefix(chars@, summary.clauses@, summary.clauses@.len()));
 }
 
 pub fn check_scheduler_chars_projection(text: &str) {
     use cma_sandbox_adapter::{check_scheduler_chars, scheduler_chars_rule};
     let chars = check_scheduler_chars(text);
-    assert(scheduler_chars_rule(text@, chars@)); // checks scheduler_chars_rule with check_scheduler_chars_projection in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(chars@ == text@); // checks scheduler_chars_rule with check_scheduler_chars_projection in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
 pub fn check_scheduler_marker_match(chars: &[char], marker: &[char], offset: usize) {
-    use cma_sandbox_adapter::{chars_match_at, matches_chars};
+    use cma_sandbox_adapter::matches_chars;
     let found = matches_chars(chars, offset, marker);
-    assert(found == chars_match_at(chars@, offset as int, marker@)); // checks chars_match_at with check_scheduler_marker_match in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    let ghost expected = offset + marker.len() <= chars.len()
+        && forall |i: int| 0 <= i < marker@.len() ==> chars@[offset as int + i] == #[trigger] marker@[i];
+    assert(found == expected); // checks chars_match_at with check_scheduler_marker_match in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
 pub fn check_scheduler_first_marker(chars: &[char], marker: &[char]) {
-    use cma_sandbox_adapter::{first_marker, first_marker_rule};
+    use cma_sandbox_adapter::{chars_match_at, first_marker};
     let found = first_marker(chars, marker);
-    assert(first_marker_rule(chars@, marker@, found)); // checks first_marker_rule with check_scheduler_first_marker in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    let ghost expected = match found {
+        Some(index) => chars_match_at(chars@, index as int, marker@)
+            && forall |pos: int| 0 <= pos < index ==> !#[trigger] chars_match_at(chars@, pos, marker@),
+        None => forall |pos: int| 0 <= pos <= chars.len() ==> !#[trigger] chars_match_at(chars@, pos, marker@),
+    };
+    assert(expected); // checks first_marker_rule with check_scheduler_first_marker in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
 pub fn check_scheduler_normalization(chars: &[char]) {
-    use cma_sandbox_adapter::{check_normalized_clause, normalized_clause_rule};
+    use cma_sandbox_adapter::{check_normalized_clause, normalized_clause_text};
     let reason = check_normalized_clause(chars);
-    assert(normalized_clause_rule(chars@, reason@)); // checks normalized_clause_rule with check_scheduler_normalization in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(reason@ =~= normalized_clause_text(chars@)); // checks normalized_clause_rule with check_scheduler_normalization in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
 pub fn check_scheduler_trim_left(chars: &[char]) {
     use cma_sandbox_adapter::{check_trim_left, trim_left_rule};
     let index = check_trim_left(chars, 0, chars.len());
-    assert(trim_left_rule(chars@, 0, chars.len() as int, index as int)); // checks trim_left_rule with check_scheduler_trim_left in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(index <= chars.len()); // checks trim_left_rule with check_scheduler_trim_left in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(trim_left_rule(chars@, 0, chars.len() as int, index as int));
 }
 
 pub fn check_scheduler_trim_right(chars: &[char]) {
     use cma_sandbox_adapter::{check_trim_right, trim_right_rule};
     let index = check_trim_right(chars, 0, chars.len());
-    assert(trim_right_rule(chars@, 0, chars.len() as int, index as int)); // checks trim_right_rule with check_scheduler_trim_right in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(index <= chars.len()); // checks trim_right_rule with check_scheduler_trim_right in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(trim_right_rule(chars@, 0, chars.len() as int, index as int));
 }
 
 pub fn check_scheduler_digit_end(chars: &[char]) {
     use cma_sandbox_adapter::{check_digit_end, digit_end_rule};
     let index = check_digit_end(chars, 0, chars.len());
-    assert(digit_end_rule(chars@, 0, chars.len() as int, index as int)); // checks digit_end_rule with check_scheduler_digit_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(index <= chars.len()); // checks digit_end_rule with check_scheduler_digit_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(digit_end_rule(chars@, 0, chars.len() as int, index as int));
 }
 
 pub fn check_scheduler_dot_end(chars: &[char]) {
     use cma_sandbox_adapter::{check_dot_end, dot_end_rule};
     let index = check_dot_end(chars, 0, chars.len());
-    assert(dot_end_rule(chars@, 0, chars.len() as int, index as int)); // checks dot_end_rule with check_scheduler_dot_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(index <= chars.len()); // checks dot_end_rule with check_scheduler_dot_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(dot_end_rule(chars@, 0, chars.len() as int, index as int));
 }
 
 }

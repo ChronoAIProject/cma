@@ -1,0 +1,9 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -130,5 +130,5 @@
+     chars: Seq<char>, spans: Seq<(usize, usize)>, labels: Seq<&'static str>,
+ ) -> bool {
+-    labels == labels_prefix(chars, spans, spans.len())
++    if spans.len() == 0 { true } else { labels == labels_prefix(chars, spans, spans.len()) }
+ }
+ 
