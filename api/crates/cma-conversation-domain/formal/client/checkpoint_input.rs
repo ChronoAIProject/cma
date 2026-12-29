@@ -62,4 +62,28 @@ pub fn check_queued_retention(entry: u64, sequence: u64) {
     let retained = retain_queued_owner(entry, sequence);
     assert(retained == (entry < sequence || entry > sequence)); // checks retain_queued_owner_rule with checkpoint_input::check_queued_retention in checkpoint_input::queued_input_uses_first_match_and_preserves_retained_wire_order
 }
+
+pub fn check_take_queued(queue: &mut Vec<QueuedOwnerMessage>, sequence: u64) {
+    let ghost before = queue@;
+    let found = queued_owner_index(queue, sequence);
+    let chosen = take_queued_owner(queue, sequence);
+    let ghost wanted = match found {
+        None => chosen.is_none() && queue@ == before,
+        Some(index) => chosen == Some(before[index as int])
+            && queue@ == before.filter(|entry: QueuedOwnerMessage| entry.sequence != sequence),
+    };
+    proof {
+        if let (Some(first), Some(message)) = (found, &chosen) {
+            let selected = choose|other: usize| queued_owner_rule(before, sequence, Some(other))
+                && *message == before[other as int];
+            if selected < first {
+                assert(before[selected as int].sequence == sequence);
+            } else if first < selected {
+                assert(before[first as int].sequence == sequence);
+            }
+            assert(first == selected);
+        }
+    }
+    assert(wanted); // checks take_queued_owner_rule with checkpoint_input::check_take_queued in checkpoint_input::queued_input_uses_first_match_and_preserves_retained_wire_order
+}
 }

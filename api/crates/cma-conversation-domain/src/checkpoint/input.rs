@@ -127,13 +127,37 @@ pub fn retain_queued_owner(entry: u64, sequence: u64) -> bool {
     entry != sequence
 }
 
-// formal: core — Take the first matching entry and apply the retention predicate in queue order. | checkpoint::input::queued_owner_index
+// Rule — Return the first matching queued entry and remove every entry of that sequence, preserving retained order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures take_queued_owner_rule(old(queue)@, sequence, final(queue)@, result)))]
 pub fn take_queued_owner(
     queue: &mut Vec<QueuedOwnerMessage>,
     sequence: u64,
 ) -> Option<QueuedOwnerMessage> {
-    let index = queued_owner_index(queue, sequence)?;
-    let message = queue.remove(index);
-    queue.retain(|entry| retain_queued_owner(entry.sequence, sequence));
-    Some(message)
+    let first = queued_owner_index(queue, sequence)?;
+    let original_len = queue.len();
+    let mut original = Vec::with_capacity(original_len - 1);
+    std::mem::swap(queue, &mut original);
+    let mut result = None;
+    let mut cursor = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        items =>
+        invariant
+            queued_owner_rule(old(queue)@, sequence, Some(first)),
+            original_len == old(queue)@.len(),
+            cursor <= original_len,
+            vstd::std_specs::iter::IteratorSpec::remaining(&items.iter) == old(queue)@.skip(cursor as int),
+            queue@ == kept_owner_messages(old(queue)@.take(cursor as int), sequence),
+            result == if cursor > first { Some(old(queue)@[first as int]) } else { None },
+        ensures cursor == old(queue)@.len(),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&items.iter).len()
+    ))]
+    for entry in original {
+        if cursor == first {
+            result = Some(entry);
+        } else if retain_queued_owner(entry.sequence, sequence) {
+            queue.push(entry);
+        }
+        cursor += 1;
+    }
+    result
 }

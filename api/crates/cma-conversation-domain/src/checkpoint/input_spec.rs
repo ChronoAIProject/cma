@@ -70,4 +70,24 @@ pub open spec fn queued_owner_rule(
 pub open spec fn retain_queued_owner_rule(entry: u64, sequence: u64, retained: bool) -> bool {
     (entry == sequence) == !retained
 }
+
+broadcast use {Seq::lemma_take_succ_push, Seq::lemma_take_len, Seq::lemma_filter_push};
+
+pub open spec fn kept_owner_messages(queue: Seq<QueuedOwnerMessage>, sequence: u64) -> Seq<QueuedOwnerMessage> {
+    queue.filter(|entry: QueuedOwnerMessage| entry.sequence != sequence)
+}
+
+pub open spec fn take_queued_owner_rule(
+    before: Seq<QueuedOwnerMessage>, sequence: u64, after: Seq<QueuedOwnerMessage>,
+    returned: Option<QueuedOwnerMessage>,
+) -> bool {
+    match returned {
+        None => no_earlier_owner(before, sequence, before.len() as int) && after == before,
+        Some(message) => {
+            &&& exists|index: usize| queued_owner_rule(before, sequence, Some(index))
+                && message == before[index as int]
+            &&& after == kept_owner_messages(before, sequence)
+        },
+    }
+}
 }
