@@ -1,7 +1,8 @@
 use cma_api_tools::{
-    accept_headers, bearer_prefix, capability_offset, classify_frame, document_request_body_limit,
-    is_document_tool_call, rate_admission, rate_window_live, uses_tool_authentication,
-    valid_capability_suffix, valid_initialize_params, valid_rpc_id, Frame, HeaderRefusal, RpcId,
+    accept_headers, authentication_refusal, bearer_prefix, capability_offset, classify_frame,
+    document_request_body_limit, is_document_tool_call, rate_admission, rate_window_live,
+    terminal_outcome, uses_tool_authentication, valid_capability_suffix, valid_initialize_params,
+    valid_rpc_id, AuthRefusal, Frame, HeaderRefusal, RpcId, TerminalUnsupported,
 };
 use vstd::prelude::*;
 
@@ -135,5 +136,21 @@ verus! {
         assert(tool); // checks tool_authentication_rule with check_tool_authentication in tools_authenticate_before_charging_the_capability_window
         let list = uses_tool_authentication("tools/list");
         assert(!list);
+    }
+
+    pub fn check_terminal_outcome() {
+        let missing = terminal_outcome(Err(404u16));
+        assert(missing == Err(404)); // checks terminal_rule with check_terminal_outcome in owned_agents_receive_typed_501_without_attachment_tickets
+        let authorized = terminal_outcome::<u16>(Ok(()));
+        assert(authorized == Ok(TerminalUnsupported));
+    }
+
+    pub fn check_authentication_refusal() {
+        let unavailable = authentication_refusal(false, true);
+        assert(unavailable == AuthRefusal::Unavailable); // checks auth_refusal_rule with check_authentication_refusal in capability_authentication_preserves_temporary_and_account_standing_refusals
+        let standing = authentication_refusal(true, false);
+        assert(standing == AuthRefusal::AccountDeletion);
+        let unknown = authentication_refusal(false, false);
+        assert(unknown == AuthRefusal::Invalid);
     }
 }

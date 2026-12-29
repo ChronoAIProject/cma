@@ -20,6 +20,7 @@ use tower::ServiceExt;
 #[derive(Default)]
 struct Setup {
     expected_capability: Option<String>,
+    setup_error: Option<AgentAccessError>,
 }
 
 #[async_trait::async_trait]
@@ -28,11 +29,53 @@ impl AgentAccessToolAuthenticator for Setup {
         if let Some(expected) = &self.expected_capability {
             assert_eq!(capability, expected);
         }
-        Ok(())
+        self.setup_error.clone().map_or(Ok(()), Err)
     }
 
     async fn authenticate(&self, _: &str) -> Result<AgentAccessRequester, AgentAccessError> {
         Err(AgentAccessError::Forbidden)
+    }
+}
+
+#[tokio::test]
+async fn capability_authentication_preserves_temporary_and_account_standing_refusals() {
+    let ping = br#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
+    for (error, status, content_type, body) in [
+        (
+            AgentAccessError::Unavailable,
+            503,
+            "application/json",
+            json!({"error":"Agent access service is temporarily unavailable"}),
+        ),
+        (
+            AgentAccessError::AccountDeletionInProgress,
+            403,
+            "application/problem+json",
+            json!({
+                "type":"https://spec.chrono-ai.fun/cma/1.0/problems/account-deletion-in-progress",
+                "title":"account deletion in progress",
+                "status":403,
+                "detail":"Account deletion is in progress.",
+                "code":"account_deletion_in_progress"
+            }),
+        ),
+    ] {
+        let router = mcp::agent_access_router(
+            Arc::new(Setup {
+                setup_error: Some(error),
+                ..Default::default()
+            }),
+            Arc::new(Setup::default()),
+        );
+        let response = request_with_suffix(&router, ping.to_vec(), &"a".repeat(64)).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["content-type"], content_type);
+        assert!(!response.headers().contains_key("www-authenticate"));
+        assert_eq!(
+            response.headers().contains_key("x-request-id"),
+            status == 503
+        );
+        assert_eq!(json_body(response).await, body);
     }
 }
 
@@ -323,6 +366,7 @@ async fn headers_preserve_refusal_order_and_the_original_capability() {
     let router = mcp::agent_access_router(
         Arc::new(Setup {
             expected_capability: Some(capability),
+            ..Default::default()
         }),
         Arc::new(Setup::default()),
     );

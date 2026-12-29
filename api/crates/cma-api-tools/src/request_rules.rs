@@ -105,6 +105,21 @@ verus! {
     pub open spec fn tool_authentication_rule(method: &str) -> bool {
         method@ == "tools/call"@
     }
+
+    pub open spec fn terminal_rule<E>(read: Result<(), E>) -> Result<TerminalUnsupported, E> {
+        match read {
+            Err(error) => Err(error),
+            Ok(()) => Ok(TerminalUnsupported),
+        }
+    }
+
+    pub open spec fn auth_refusal_rule(standing: bool, service_unavailable: bool) -> AuthRefusal {
+        match (standing, service_unavailable) {
+            (true, _) => AuthRefusal::AccountDeletion,
+            (false, true) => AuthRefusal::Unavailable,
+            (false, false) => AuthRefusal::Invalid,
+        }
+    }
 }
 
 /// Reserve six JSON bytes per document byte and a 16 KiB envelope.
@@ -311,4 +326,37 @@ pub fn valid_initialize_params(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_authentication_rule(method)))]
 pub fn uses_tool_authentication(method: &str) -> bool {
     method == "tools/call"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct TerminalUnsupported;
+
+// Rule — Preserve the authorized read failure and issue a capability refusal only after a successful read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == terminal_rule(read)))]
+pub fn terminal_outcome<E>(read: Result<(), E>) -> Result<TerminalUnsupported, E> {
+    match read {
+        Ok(()) => Ok(TerminalUnsupported),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AuthRefusal {
+    AccountDeletion,
+    Unavailable,
+    Invalid,
+}
+
+// Rule — Preserve account deletion and temporary authentication failures as distinct wire refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == auth_refusal_rule(standing, service_unavailable)))]
+pub fn authentication_refusal(standing: bool, service_unavailable: bool) -> AuthRefusal {
+    if standing {
+        return AuthRefusal::AccountDeletion;
+    }
+    if service_unavailable {
+        return AuthRefusal::Unavailable;
+    }
+    AuthRefusal::Invalid
 }

@@ -17,8 +17,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::request_rules::{
-    accept_headers, capability_offset, classify_frame, document_request_body_limit,
-    is_document_tool_call, valid_rpc_id, Frame, HeaderRefusal, RpcId,
+    accept_headers, authentication_refusal, capability_offset, classify_frame,
+    document_request_body_limit, is_document_tool_call, valid_rpc_id, AuthRefusal, Frame,
+    HeaderRefusal, RpcId,
 };
 
 mod catalog;
@@ -309,8 +310,11 @@ fn unauthorized() -> Response {
     response
 }
 fn auth_error(error: AgentAccessError) -> Response {
-    match error {
-        AgentAccessError::AccountDeletionInProgress => crate::rest::problem_response(
+    match authentication_refusal(
+        matches!(error, AgentAccessError::AccountDeletionInProgress),
+        matches!(error, AgentAccessError::Unavailable),
+    ) {
+        AuthRefusal::AccountDeletion => crate::rest::problem_response(
             StatusCode::FORBIDDEN,
             crate::rest::problem_document(
                 StatusCode::FORBIDDEN,
@@ -319,10 +323,10 @@ fn auth_error(error: AgentAccessError) -> Response {
                 "account_deletion_in_progress",
             ),
         ),
-        AgentAccessError::Unavailable => {
+        AuthRefusal::Unavailable => {
             diagnostics::unavailable(diagnostics::UnavailableReason::AuthenticationUnavailable)
         }
-        _ => unauthorized(),
+        AuthRefusal::Invalid => unauthorized(),
     }
 }
 fn busy() -> Response {

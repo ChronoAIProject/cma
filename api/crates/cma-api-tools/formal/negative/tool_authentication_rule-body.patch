@@ -1,8 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -312,3 +312,3 @@
+@@ -327,3 +327,3 @@
  pub fn uses_tool_authentication(method: &str) -> bool {
 -    method == "tools/call"
--}
 +    method == "tools/list"
-+}
+ }
