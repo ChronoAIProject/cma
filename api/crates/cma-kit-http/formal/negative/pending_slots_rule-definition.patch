@@ -1,0 +1,13 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -24,8 +24,7 @@
+ }
+ 
+ pub open spec fn pending_slots_rule(rate: u32, concurrency: u32, limit: u32, result: u32) -> bool {
+-    let burst = if rate <= limit { rate } else { limit };
+-    result == if burst <= concurrency { 0 } else { (burst - concurrency) as u32 }
++    true
+ }
+ 
+ pub open spec fn stage_rule(class: usize, classes: usize, demand: u32, result: bool) -> bool {

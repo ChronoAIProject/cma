@@ -176,9 +176,8 @@ impl CmaServiceConnectionBroker {
         match auth_mode {
             AuthMode::Provider { base_url, .. } => {
                 let browser_origin = nyxid_public_url.ok_or_else(invalid_provider_configuration)?;
-                let http = reqwest::Client::builder()
+                let http = cma_kit_http::outgoing::no_redirect_client()
                     .timeout(PROVIDER_HTTP_TIMEOUT)
-                    .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .expect("the rustls HTTP client builds");
                 NyxidServiceConnectionBroker::new_with_callback(

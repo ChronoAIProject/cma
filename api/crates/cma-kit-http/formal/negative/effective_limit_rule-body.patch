@@ -1,0 +1,12 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -147,7 +147,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effective_limit_rule(limit, maximum, result)))]
+ pub fn effective_limit(limit: Option<u16>, maximum: u32) -> u32 {
+     match limit {
+-        Some(limit) => u32::from(limit).max(1).min(maximum),
++        Some(limit) => u32::from(limit).min(maximum),
+         None => maximum,
+     }
+ }

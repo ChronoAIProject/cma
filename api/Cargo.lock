@@ -430,6 +430,7 @@ dependencies = [
  "cma-am-reporting",
  "cma-auth",
  "cma-effective-config",
+ "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
  "cma-qualification",
@@ -636,6 +637,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-kit-http"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures-util",
+ "governor",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ipnet",
+ "reqwest",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "cma-kit-mongo"
 version = "0.1.0"
 dependencies = [
@@ -829,6 +850,7 @@ dependencies = [
  "cfb",
  "cma-allocator-qualification",
  "cma-effective-config",
+ "cma-kit-http",
  "cma-resource-execution-protocol",
  "cma-runtime-policy",
  "cma-service-auth",

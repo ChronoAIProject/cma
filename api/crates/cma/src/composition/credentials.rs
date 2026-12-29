@@ -94,9 +94,8 @@ fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
         return None;
     };
     Some(Arc::new(KeyIssuer::new(
-        reqwest::Client::builder()
+        cma_kit_http::outgoing::no_redirect_client()
             .timeout(std::time::Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("the rustls HTTP client builds"),
         base_url,
