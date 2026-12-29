@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -327,3 +327,3 @@
+         )?;
+-        if self.target_replicas > MAX_TARGET_REPLICAS {
++        if self.target_replicas >= MAX_TARGET_REPLICAS {
+             return Err(WarmPoolModelError::ReplicasOutOfRange {

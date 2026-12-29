@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -407,3 +407,3 @@
+ ) -> Result<(), WarmPoolModelError> {
+-    if value.is_empty() {
++    if !value.is_empty() {
+         return Err(WarmPoolModelError::EmptyField(field));

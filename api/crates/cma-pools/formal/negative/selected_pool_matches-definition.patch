@@ -1,0 +1,7 @@
+--- a/src/selection_spec.rs
++++ b/src/selection_spec.rs
+@@ -24,3 +24,3 @@
+     target: &WarmPoolTarget, image: &str, shape: &SelectedPoolShape, r: bool) -> bool {
+-    r == {
++    shape.cpu_millis == 0 || r == {
+         &&& id@ == target.pool_id@ && id@ == shape.id@

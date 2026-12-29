@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+pub use cma_sandbox_domain::OpExecPhase;
+
 use serde::{Deserialize, Serialize};
 
 use crate::operation_keys::DeterministicKeyTree;
@@ -43,14 +45,6 @@ impl MajorOpKind {
         };
         Duration::from_secs(seconds)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OpExecPhase {
-    Executing,
-    /// Establish effect finality under the same operation fence before rollback.
-    FencingRollback,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

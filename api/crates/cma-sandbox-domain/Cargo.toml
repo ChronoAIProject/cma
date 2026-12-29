@@ -26,6 +26,9 @@ draft = false
 check = "exports"
 text = "Define Sandbox, Workspace, Worktree, and Agent lifecycle statuses, stored tags, and exact transition refusals."
 items = [
+    "OpExecPhase",
+    "OpExecPhase::Executing",
+    "OpExecPhase::FencingRollback",
     "SandboxModelError",
     "SandboxModelError::InvalidTransition",
     "SandboxModelError::InvalidTransition::from",
@@ -161,8 +164,8 @@ text = "Use only supplied domain values. Membership selection, store access, run
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only the core model directly calls these lifecycle, request admission and placement rules."
-crates = ["layer2-core"]
+text = "The core model calls lifecycle, admission and placement rules. Warm-pool leases share the durable operation phase."
+crates = ["cma-pools", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

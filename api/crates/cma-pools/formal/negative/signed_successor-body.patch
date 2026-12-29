@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -443,3 +443,3 @@
+ pub(super) fn next_signed_u64(previous: u64) -> Option<u64> {
+-    let next = i64::try_from(previous).ok()?.checked_add(1)?;
++    let next = i64::try_from(previous).ok()?.checked_add(2)?;
+     u64::try_from(next).ok()

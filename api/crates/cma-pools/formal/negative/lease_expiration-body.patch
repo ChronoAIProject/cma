@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -203,3 +203,3 @@
+     fn lease_expiry(now_ms: i64) -> Option<i64> {
+-        now_ms.checked_add(5_000)
++        now_ms.checked_add(4_999)
+     }

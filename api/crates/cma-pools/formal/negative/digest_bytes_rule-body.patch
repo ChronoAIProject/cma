@@ -1,0 +1,7 @@
+--- a/src/runtime_pointer.rs
++++ b/src/runtime_pointer.rs
+@@ -39,3 +39,3 @@
+     }
+-    true
++    false
+ }

@@ -1,0 +1,2 @@
+function	kind	status	decision	reason	category	link
+prepared_pass::PreparedPassCause::as_str	no decision	no decision	Emit the fixed, distinct label of each unit variant.	Reads only the enum tag and returns its distinct string literal.	tag projection	cause_tags_and_traits_keep_their_public_contract

@@ -41,6 +41,7 @@ allow = [
     "cma-am-reporting",
     "cma-effective-config",
     "cma-kit-telemetry",
+    "cma-pools",
     "cma-qualification",
     "cma-runtime-policy",
     "cma-service-auth",
@@ -131,6 +132,14 @@ service = "shared"
 layer = "wire"
 allow = []
 deny = ["mongodb", "reqwest", "tokio"]
+
+[[packages]]
+id = "cma-pools"
+name = "cma-pools"
+manifest = "api/crates/cma-pools/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-runtime-policy"
@@ -500,7 +509,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"

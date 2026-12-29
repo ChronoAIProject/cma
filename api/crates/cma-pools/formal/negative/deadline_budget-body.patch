@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -50,3 +50,3 @@
+             Self::PrepareCandidate => 900_000,
+-            Self::PromoteCandidate => 30_000,
++            Self::PromoteCandidate => 30_001,
+             Self::EnsureColdPool | Self::ResizePool => 60_000,

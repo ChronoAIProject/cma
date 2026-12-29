@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -188,3 +188,3 @@
+             op_fence: next_signed_u64(self.op_fence)?,
+-            admitted_fence: Some(self.originating_fence()),
++            admitted_fence: Some(self.op_fence),
+             owner_member,

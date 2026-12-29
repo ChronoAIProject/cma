@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-pools.workspace = true
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
@@ -13156,6 +13157,7 @@ items = [
     "released_runtime::ReleasedLane::Agent",
     "released_runtime::ReleasedLane::Machine",
     "released_runtime::ReleasedLane::version_in",
+    "released_runtime::version_in",
     "released_runtime::ReleasedLaneRecord",
     "released_runtime::ReleasedLaneRecord::active",
     "released_runtime::ReleasedLaneRecord::admissions",

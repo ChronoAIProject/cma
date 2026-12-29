@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -65,3 +65,3 @@
+         match self {
+-            Self::Preparing => "preparing",
++            Self::Preparing => "warming",
+             Self::Active => "active",

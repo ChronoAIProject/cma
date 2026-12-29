@@ -1,0 +1,7 @@
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -52,3 +52,3 @@
+         && shape.image == target_image
+-        && shape.cpu_millis > 0
++        && shape.cpu_millis >= 0
+         && shape.memory_mib > 0

@@ -62,7 +62,7 @@ pub mod sandbox_usage_service;
 pub mod sequence;
 pub mod signed_delivery;
 pub mod trigger_domain;
-pub mod warm_pool;
+pub use cma_pools::warm_pool;
 
 pub use activity::{
     ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,

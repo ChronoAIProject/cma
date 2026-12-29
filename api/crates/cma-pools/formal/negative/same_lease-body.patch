@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -89,3 +89,3 @@
+             lease_until_ms: self.lease_until_ms,
+-            deadline_at_ms: self.deadline_at_ms,
++            deadline_at_ms: self.lease_until_ms,
+             phase: self.phase,

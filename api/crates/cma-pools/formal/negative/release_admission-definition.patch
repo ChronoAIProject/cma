@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -72,3 +72,3 @@
+     if input.active.image@ != image@ || input.active.revision != revision {
+-        result == Err(Refusal::Stale)
++        result == Err(Refusal::Stale) || result == Err(Refusal::Invalid)
+     } else if input.admissions == u64::MAX {

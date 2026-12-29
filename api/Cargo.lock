@@ -431,6 +431,7 @@ dependencies = [
  "cma-am-reporting",
  "cma-effective-config",
  "cma-kit-telemetry",
+ "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
@@ -617,6 +618,17 @@ version = "0.1.0"
 dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
+]
+
+[[package]]
+name = "cma-pools"
+version = "0.1.0"
+dependencies = [
+ "cma-sandbox-domain",
+ "cma-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2572,6 +2584,7 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-domain",
  "cma-conversation-types",
+ "cma-pools",
  "cma-runtime-policy",
  "cma-sandbox-domain",
  "cma-types",
