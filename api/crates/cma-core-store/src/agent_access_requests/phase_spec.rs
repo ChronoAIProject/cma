@@ -66,4 +66,20 @@ pub open spec fn notification_history_fits(
     }
 }
 
+
+pub open spec fn record_lease_fits(
+    id: &str, phase: AgentAccessPhase, lease: Option<LeaseObservation>, valid: bool,
+) -> bool {
+    match lease {
+        None => valid,
+        Some(lease) => valid <==> {
+            &&& !phase_terminal(phase, true)
+            &&& lease.request_id@ == id@
+            &&& 0 < lease.token@.len()
+            &&& 0 < lease.holder@.len()
+            &&& 0 < lease.expires_at
+        },
+    }
+}
+
 }

@@ -17,7 +17,7 @@ mod phase_encoding;
 pub use phase::AgentAccessPhase;
 use phase::{
     decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid,
-    DecisionKind, PhaseEvidence,
+    record_lease_is_valid, DecisionKind, LeaseObservation, PhaseEvidence,
 };
 
 impl AgentAccessPhase {
@@ -242,13 +242,16 @@ impl AgentAccessRecord {
                 },
                 self.approved_at.is_some(),
             )
-            || (self.phase.terminal() && self.lease.is_some())
-            || self.lease.as_ref().is_some_and(|lease| {
-                lease.id != self.id
-                    || lease.token.is_empty()
-                    || lease.holder.is_empty()
-                    || lease.expires_at <= 0
-            })
+            || !record_lease_is_valid(
+                &self.id,
+                self.phase,
+                self.lease.as_ref().map(|lease| LeaseObservation {
+                    request_id: &lease.id,
+                    token: &lease.token,
+                    holder: &lease.holder,
+                    expires_at: lease.expires_at,
+                }),
+            )
             || !evidence_is_valid(
                 self.phase,
                 PhaseEvidence {

@@ -129,3 +129,32 @@ pub fn notification_history_is_valid(
         _ => history <= attempt as usize,
     }
 }
+
+/// A stored worker lease must name the exact request, token and holder.
+/// A terminal request must not retain any worker lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LeaseObservation<'a> {
+    pub request_id: &'a str,
+    pub token: &'a str,
+    pub holder: &'a str,
+    pub expires_at: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures record_lease_fits(id, phase, lease, valid)))]
+pub fn record_lease_is_valid(
+    id: &str,
+    phase: AgentAccessPhase,
+    lease: Option<LeaseObservation<'_>>,
+) -> bool {
+    match lease {
+        None => true,
+        Some(lease) => {
+            !phase.terminal()
+                && lease.request_id == id
+                && !lease.token.is_empty()
+                && !lease.holder.is_empty()
+                && lease.expires_at > 0
+        }
+    }
+}

@@ -1,5 +1,6 @@
 use cma_core_store::agent_access_requests::phase::{
-    decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid, AgentAccessPhase, DecisionKind, PhaseEvidence,
+    decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid,
+    record_lease_is_valid, AgentAccessPhase, DecisionKind, LeaseObservation, PhaseEvidence,
 };
 use vstd::prelude::*;
 
@@ -65,6 +66,26 @@ pub fn check_notification_history() {
     let extra_command = notification_history_is_valid(0, 1, None, 1);
     let invalid_turn = notification_history_is_valid(1, 1, Some(0), 0);
     assert(complete && !too_many_attempts && !extra_command && !invalid_turn); // checks notification_history_fits as phase_notification with agent_access_requests_client::check_notification_history in agent_access_requests::access_request_document_enforces_notification_attempt_and_sequence_bounds
+}
+
+
+pub fn check_record_lease() {
+    use AgentAccessPhase::*;
+    proof {
+        reveal_strlit("request");
+        reveal_strlit("token");
+        reveal_strlit("worker");
+        reveal_strlit("other");
+    }
+    let lease = LeaseObservation { request_id: "request", token: "token", holder: "worker", expires_at: 1 };
+    let current = record_lease_is_valid("request", Connecting, Some(lease));
+    let foreign = record_lease_is_valid("other", Connecting, Some(lease));
+    let terminal = record_lease_is_valid("request", Failed, Some(lease));
+    let empty = record_lease_is_valid("request", Failed, None);
+    let expired = record_lease_is_valid("request", Connecting, Some(
+        LeaseObservation { expires_at: 0, ..lease }
+    ));
+    assert(current && !foreign && !terminal && empty && !expired); // checks record_lease_fits as phase_lease with agent_access_requests_client::check_record_lease in agent_access_requests::access_request_document_requires_exact_nonterminal_worker_custody
 }
 
 }

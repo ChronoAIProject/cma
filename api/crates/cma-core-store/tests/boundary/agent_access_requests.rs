@@ -377,3 +377,42 @@ fn access_request_document_enforces_notification_attempt_and_sequence_bounds() {
         assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
     }
 }
+
+#[test]
+fn access_request_document_requires_exact_nonterminal_worker_custody() {
+    let mut record = read(&pending_document(), decode).unwrap();
+    let accepted = AgentAccessLease {
+        id: record.id.clone(),
+        token: "lease-token".into(),
+        holder: "worker-fixture".into(),
+        expires_at: 1,
+    };
+    record.lease = Some(accepted.clone());
+    assert!(document(&record, 7).is_ok());
+    for refused in [
+        AgentAccessLease {
+            id: "different-request".into(),
+            ..accepted.clone()
+        },
+        AgentAccessLease {
+            token: String::new(),
+            ..accepted.clone()
+        },
+        AgentAccessLease {
+            holder: String::new(),
+            ..accepted.clone()
+        },
+        AgentAccessLease {
+            expires_at: 0,
+            ..accepted.clone()
+        },
+    ] {
+        record.lease = Some(refused);
+        assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    }
+    record.lease = Some(accepted);
+    record.phase = AgentAccessPhase::Failed;
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.lease = None;
+    assert!(document(&record, 7).is_ok());
+}

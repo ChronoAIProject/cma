@@ -158,7 +158,7 @@ async fn workspace_lease_store_reads_and_updates_in_the_callers_snapshot() {
     .try_collect::<Vec<_>>()
     .await
     .unwrap();
-    assert_eq!(due, [before.clone()]);
+    assert_eq!(due.as_slice(), std::slice::from_ref(&before));
 
     let mut session = client.start_session().await.unwrap();
     start_snapshot_transaction(&mut session).await.unwrap();
