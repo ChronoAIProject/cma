@@ -1,4 +1,4 @@
-mod media;
+use cma_documents::media;
 mod runtime;
 mod task_receipts;
 mod types;
