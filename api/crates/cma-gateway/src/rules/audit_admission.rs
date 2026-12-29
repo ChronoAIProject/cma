@@ -125,6 +125,10 @@ pub fn audit_subject_valid(value: &str) -> bool {
 }
 
 // Rule — Authorize the supplied scope and credentials and produce the exact three retained tags.
+#[allow(
+    clippy::manual_map,
+    reason = "Verus checks the optional owner projection directly"
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_identity_tags_rule(subject, owner, organization, client, credential, result)))]
 pub fn audit_identity_tags(
     subject: &str,
