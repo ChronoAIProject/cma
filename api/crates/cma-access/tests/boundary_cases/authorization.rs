@@ -510,6 +510,67 @@ fn audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities() {
 }
 
 #[test]
+fn capability_profiles_preserve_exact_grant_sets() {
+    fn assert_grants(decision: AccessDecision, expected: &[ResourceCapability]) {
+        assert_eq!(decision.capabilities().collect::<Vec<_>>(), expected);
+    }
+
+    let owner = context("owner");
+    let resource = scope(person("owner"));
+    assert_grants(
+        AccessDecision::personal(&owner.caller, &owner.caller.subject),
+        &[
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
+            Interact,
+            ResolveApproval,
+            OperateAgent,
+            ManageSandbox,
+            ManageBridge,
+            ManageSharing,
+        ],
+    );
+
+    let mut operator = context("operator");
+    operator.caller.authorization = Authorization::new([Capability::ReadAllSandboxes]);
+    assert_grants(
+        decision(&operator, &resource, &[]),
+        &[ViewDetails, ViewHistory, ViewArtifacts, ViewFiles],
+    );
+
+    let reader = member("reader", "org", OrganizationRole::Viewer);
+    assert_grants(
+        decision(&reader, &resource, &[share(ShareMode::View)]),
+        &[ViewDetails, ViewHistory, ViewArtifacts],
+    );
+
+    let mut isolated = resource.clone();
+    isolated.sharing_isolation = SharingIsolation::IndependentlyIsolated;
+    let org_admin = member("admin", "org", OrganizationRole::Admin);
+    assert_grants(
+        decision(&org_admin, &isolated, &[share(ShareMode::OrgRoles)]),
+        &[
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            Interact,
+            ResolveApproval,
+            OperateAgent,
+        ],
+    );
+    assert_grants(
+        AccessDecision::binding("binding", 1, false),
+        &[ViewDetails, ViewHistory, Interact, OperateAgent],
+    );
+    assert_grants(
+        AccessDecision::binding("binding", 1, true),
+        &[ManageSandbox],
+    );
+}
+
+#[test]
 fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
     use cma_access::require_home_mutation;
     let owner = context("owner");
