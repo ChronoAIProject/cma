@@ -7,9 +7,9 @@ pub mod agent_worker {
     pub mod attempt_timing;
     pub mod cleanup_retry;
     pub mod connection_recovery_progress;
+    pub mod create_completion;
     pub mod ledger_telemetry;
     pub mod support;
-    pub mod create_completion;
     pub mod reconcile {
         pub mod maintenance;
         pub mod visits;
@@ -38,8 +38,8 @@ pub mod reconciliation_telemetry;
 pub mod reconciliation_transient;
 pub mod reconciliation_updates;
 pub mod retained_recovery;
-pub mod rules;
 pub mod review_rules;
+pub mod rules;
 pub mod runtime_attachment;
 pub mod runtime_mapping;
 pub mod suggestions;
