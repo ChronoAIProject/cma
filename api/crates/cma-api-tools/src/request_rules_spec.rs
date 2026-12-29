@@ -126,10 +126,25 @@ verus! {
         }
     }
 
-    pub open spec fn proposal_rule<T, E>(decoded: Result<T, E>, valid: bool) -> Option<T> {
-        match (decoded, valid) {
-            (Ok(proposal), true) => Some(proposal),
-            _ => None,
+    #[verifier::prophetic]
+    pub open spec fn proposal_validator_ready<T, E, F: FnOnce(&T) -> bool>(
+        decoded: Result<T, E>, validate: F,
+    ) -> bool {
+        match decoded {
+            Ok(proposal) => validate.requires((&proposal,)),
+            Err(_) => true,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn proposal_rule<T, E, F: FnOnce(&T) -> bool>(
+        decoded: Result<T, E>, validate: F, result: Option<T>,
+    ) -> bool {
+        match decoded {
+            Ok(proposal) => exists |valid: bool|
+                #[trigger] validate.ensures((&proposal,), valid)
+                && result == if valid { Some(proposal) } else { None },
+            Err(_) => result.is_none(),
         }
     }
 

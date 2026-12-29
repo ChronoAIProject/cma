@@ -243,8 +243,8 @@ pub enum AdmissionRefusal<E> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires authentication.is_ok() ==> charge.requires(()),
     ensures
-        authentication.is_ok() ==> charge.ensures((), result.is_ok()),
-        result == authenticated_rate_rule(authentication, result.is_ok())
+        result == authenticated_rate_rule(authentication, result.is_ok()),
+        authentication.is_ok() ==> charge.ensures((), result.is_ok())
 ))]
 pub fn admit_authenticated<T, E>(
     authentication: Result<T, E>,
@@ -276,17 +276,8 @@ pub fn terminal_outcome<T, E>(read: Result<T, E>) -> Result<TerminalUnsupported,
 
 // Rule — Validate only a decoded access proposal. A refusal never sends a proposal to admission.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires match decoded {
-        Ok(proposal) => validate.requires((&proposal,)),
-        Err(_) => true,
-    },
-    ensures
-        match decoded {
-            Ok(proposal) => exists |valid: bool|
-                #[trigger] validate.ensures((&proposal,), valid)
-                && result == proposal_rule(decoded, valid),
-            Err(_) => result == proposal_rule(decoded, false),
-        }
+    requires proposal_validator_ready(decoded, validate),
+    ensures proposal_rule(decoded, validate, result)
 ))]
 pub fn checked_proposal<T, E>(
     decoded: Result<T, E>,
