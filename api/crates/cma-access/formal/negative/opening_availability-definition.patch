@@ -1,12 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -94,7 +94,7 @@
+@@ -214,7 +214,6 @@
  }
 
- pub open spec fn opening_availability<E>(erasing: Result<bool, E>, out: Result<Option<()>, E>) -> bool {
--    &&& (out == Ok(Some(())) <==> erasing == Ok(false))
+ pub open spec fn opening_availability<T, E>(erasing: Result<bool, E>, custody: T, out: Result<Option<T>, E>) -> bool {
+-    &&& (out == Ok(Some(custody)) <==> erasing == Ok(false))
 -    &&& (out == Ok(None) <==> erasing == Ok(true))
-+    &&& (out == Ok(Some(())) <==> erasing == Ok(true))
-+    &&& (out == Ok(None) <==> erasing == Ok(false))
++    &&& (out == Ok(None) <==> erasing is Ok)
      &&& (erasing is Err ==> out == Err(erasing->Err_0))
  }

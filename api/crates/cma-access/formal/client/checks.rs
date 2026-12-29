@@ -1,5 +1,76 @@
 verus! {
 
+pub fn check_opening_task_selection(task: u16) {
+    let chosen = opening_task(Some(7u16));
+    assert(chosen == OpeningTask::Pending(7u16)); // checks opening_task_selection with check_opening_task_selection in standing::dropping_the_deferred_scope_aborts_its_unclaimed_task
+    let missing = opening_task::<u16>(None);
+    assert(missing is Absent);
+    let retained = opening_task(Some(task));
+    assert(retained == OpeningTask::Pending(task));
+}
+
+pub fn check_provider_membership_result() {
+    let duplicate = provider_membership(true, true, true, 2, true);
+    assert(!duplicate); // checks provider_membership_result with check_provider_membership_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    let foreign = provider_membership(true, false, true, 1, true);
+    assert(!foreign);
+    let matching = provider_membership(true, true, true, 1, true);
+    assert(matching);
+}
+
+pub fn check_refreshed_membership_result(refusal: u16) {
+    let denied = refreshed_membership(Err(7u16), true);
+    assert(denied == Err(RefreshRefusal::ProviderUnavailable)); // checks refreshed_membership_result with check_refreshed_membership_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    let allowed = refreshed_membership::<u16>(Ok(()), true);
+    assert(allowed == Ok(()));
+    let retained = refreshed_membership(Err(refusal), false);
+    assert(retained == Err(RefreshRefusal::Access(refusal)));
+}
+
+pub fn check_inventory_fanout_result(count: usize) {
+    let excess = inventory_fanout(129);
+    assert(!excess); // checks inventory_fanout_result with check_inventory_fanout_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
+    let capacity = inventory_fanout(128);
+    assert(capacity);
+    let allowed = inventory_fanout(count);
+    assert(allowed ==> count <= 128);
+}
+
+pub fn check_inventory_subject_result(bytes: usize, trimmed: bool) {
+    let excess = inventory_subject(129, true);
+    assert(!excess); // checks inventory_subject_result with check_inventory_subject_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
+    let valid = inventory_subject(128, true);
+    assert(valid);
+    let blank = inventory_subject(0, true);
+    assert(!blank);
+    let allowed = inventory_subject(bytes, trimmed);
+    assert(allowed ==> trimmed && bytes != 0 && bytes <= 128);
+}
+
+pub fn check_inventory_choice_result(value: u16, refusal: u8) {
+    let explicit = inventory_choice::<u16, u8>(Err(13), false, true);
+    assert(explicit == Err(13)); // checks inventory_choice_result with check_inventory_choice_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
+    let disappeared = inventory_choice::<u16, u8>(Err(refusal), true, true);
+    assert(disappeared == Ok(None));
+    let outage = inventory_choice::<u16, u8>(Err(refusal), true, false);
+    assert(outage == Err(refusal));
+    let selected = inventory_choice::<u16, u8>(Ok(value), true, false);
+    assert(selected == Ok(Some(value)));
+}
+
+pub fn check_providers_permit() {
+    let permits = |index: usize| -> (out: bool)
+        ensures out == (index != 2)
+    { index != 2 };
+    assert(permits.ensures((2usize,), false));
+    let refused = providers_allow(3, permits);
+    assert(!refused); // checks providers_permit with check_providers_permit in membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
+    let retained = providers_allow(2, permits);
+    assert(retained);
+    let unchanged = providers_allow(0, permits);
+    assert(unchanged);
+}
+
 pub fn check_short_read_retention() {
     let read = short_read_grant();
     assert(read.view_details && read.view_history && !read.view_files); // checks short_read_retention with check_short_read_retention in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
@@ -366,13 +437,15 @@ pub fn check_membership_expiry_rule() {
     assert(unnamed is None);
 }
 
-pub fn check_opening_availability() {
-    let opened = opening_available::<u8>(Ok(false));
-    assert(opened == Ok(Some(()))); // checks opening_availability with check_opening_availability in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
-    let erasing = opening_available::<u8>(Ok(true));
+pub fn check_opening_availability(source: u16, subject: u32) {
+    let opened = opening_available::<_, u8>(Ok(false), (11u16, 17u32));
+    assert(opened == Ok(Some((11u16, 17u32)))); // checks opening_availability with check_opening_availability in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    let erasing = opening_available::<_, u8>(Ok(true), (11u16, 17u32));
     assert(erasing == Ok(None));
-    let failed = opening_available(Err(17_u8));
-    assert(failed == Err(17_u8));
+    let failed = opening_available(Err(13u8), (11u16, 17u32));
+    assert(failed == Err(13u8));
+    let opened = opening_available::<_, u8>(Ok(false), (source, subject));
+    assert(opened == Ok(Some((source, subject))));
 }
 
 pub fn check_joined_opening_result() {

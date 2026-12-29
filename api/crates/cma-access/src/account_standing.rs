@@ -29,16 +29,19 @@ pub struct OpeningAccountStanding {
 }
 
 impl OpeningAccountStanding {
-    // formal: blocked — Issue an opening only for an available account and preserve the source and subject. | async port | The async_trait AccountStanding::erasing call supplies the status and opening_available proves the result mapping. Arc cloning and SubjectId correspondence remain at the port boundary. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Issue an opening only for an available account and preserve the source and subject. | async port | The async_trait AccountStanding::erasing call supplies the status. opening_available proves the exact source and subject or refusal. Arc and SubjectId cloning remain at the port boundary. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     pub async fn check(
         source: &Arc<dyn AccountStanding>,
         subject: &SubjectId,
     ) -> Result<Option<Self>, AccountDeletionError> {
+        let standing = source.erasing(subject).await;
         Ok(
-            crate::rules::opening_available(source.erasing(subject).await)?.map(|()| Self {
-                source: source.clone(),
-                subject: subject.clone(),
-            }),
+            crate::rules::opening_available(standing, (source, subject))?.map(
+                |(source, subject)| Self {
+                    source: source.clone(),
+                    subject: subject.clone(),
+                },
+            ),
         )
     }
 

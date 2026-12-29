@@ -1,101 +1,127 @@
 //! Fresh membership checks for one subscriber. The caller's original resource
 //! fence is checked against the later cohort snapshot before any data release.
-use super::*;
-use crate::{Authorization, SubjectId};
+use cma_types::{
+    resource_access::{
+        AccessError, AccessPurpose, MembershipError, ResourceCapability, ResourceOwner,
+        ResourceScope, ResourceShare,
+    },
+    Authorization, SubjectId,
+};
 use std::{collections::BTreeSet, time::SystemTime};
 
-impl ResourceAccessService {
-    pub(crate) async fn observation_memberships(
-        &self,
-        held: &AuthorizedResource,
-        target: &ResourceTarget,
-        context: &CallerContext,
-        credential: Option<&str>,
-    ) -> Result<(), ResourceAccessError> {
-        let capability = ResourceCapability::ViewHistory;
-        held.decision.require(capability)?;
-        if held.binding.is_some() {
-            return Ok(());
-        }
-        if !context.validate_principal() {
-            return Err(AccessError::NotFound.into());
-        }
-        let scope = held.snapshot.scope(target)?;
-        let mut current = context.clone();
-        current.memberships.clear();
-        if AccessDecision::evaluate(
-            &current,
-            &scope,
-            &held.snapshot.shares,
-            AccessPurpose::Read,
-            SystemTime::now(),
-        )?
-        .allows(capability)
-        {
-            return Ok(());
-        }
-        let organizations: BTreeSet<_> = held
-            .snapshot
-            .shares
-            .iter()
-            .filter(|share| {
-                share
-                    .link
-                    .as_ref()
-                    .is_none_or(|link| link.accepted_subjects.contains(&context.caller.subject))
-            })
-            .filter_map(|share| share.organization_recipient().cloned())
-            .chain(match &scope.owner {
-                ResourceOwner::Organization { subject } => Some(subject.clone()),
-                _ => None,
-            })
-            .collect();
-        let credential = credential.ok_or(MembershipError::Unavailable)?;
-        let mut unavailable = false;
-        for organization in organizations {
-            match self
-                .organizations
-                .organization_context(
-                    &context.caller,
-                    credential,
-                    &SubjectId::new(organization.to_string()),
-                )
-                .await
-            {
-                Ok(evidence)
-                    if evidence.validate_principal()
-                        && evidence.credential == context.credential
-                        && evidence.caller.subject == context.caller.subject
-                        && evidence.memberships.len() == 1
-                        && evidence.memberships[0].organization == organization =>
-                {
-                    current.caller.authorization =
-                        Authorization::new(current.caller.authorization.iter().filter(
-                            |capability| evidence.caller.authorization.allows(*capability),
-                        ));
-                    current.memberships.extend(evidence.memberships);
-                }
-                Err(MembershipError::NotMember) => {}
-                _ => unavailable = true,
-            }
-        }
-        let decision = AccessDecision::evaluate(
-            &current,
-            &scope,
-            &held.snapshot.shares,
-            AccessPurpose::Read,
-            SystemTime::now(),
-        )?;
-        if let Err(error) = decision.require(capability) {
-            return Err(if unavailable {
-                MembershipError::Unavailable.into()
-            } else {
-                error.into()
-            });
-        }
-        // New membership evidence may narrow this release. It cannot extend the
-        // original stream's lifetime or become another subscriber's decision.
-        held.decision.require(capability)?;
-        Ok(())
+use crate::{rules, AccessDecision, CallerContext, OrganizationAuthority};
+
+/// Inputs from one held stream authorization. The scope is read only after
+/// the held decision and caller pass their opening checks.
+pub struct HeldObservation<'a, S> {
+    pub decision: &'a AccessDecision,
+    pub binding: bool,
+    pub scope: S,
+    pub shares: &'a [ResourceShare],
+}
+
+// formal: blocked — Refresh only this subscriber's membership while keeping the original authority fence. | stream membership | OrganizationAuthority::organization_context is an async trait call. BTreeSet and SystemTime supply ordered recipients and live clocks. provider_membership and refreshed_membership prove custody and refusal priority. | membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+pub async fn observation_memberships<E: From<AccessError> + From<MembershipError>>(
+    organizations: &dyn OrganizationAuthority,
+    held: HeldObservation<'_, impl FnOnce() -> Result<ResourceScope, E>>,
+    context: &CallerContext,
+    credential: Option<&str>,
+) -> Result<(), E> {
+    let HeldObservation {
+        decision: held,
+        binding,
+        scope,
+        shares,
+    } = held;
+    let capability = ResourceCapability::ViewHistory;
+    held.require(capability)?;
+    if binding {
+        return Ok(());
     }
+    if !context.validate_principal() {
+        return Err(AccessError::NotFound.into());
+    }
+    let scope = scope()?;
+    let mut current = context.clone();
+    current.memberships.clear();
+    if AccessDecision::evaluate(
+        &current,
+        &scope,
+        shares,
+        AccessPurpose::Read,
+        SystemTime::now(),
+    )?
+    .allows(capability)
+    {
+        return Ok(());
+    }
+    let recipients: BTreeSet<_> = shares
+        .iter()
+        .filter(|share| {
+            share
+                .link
+                .as_ref()
+                .is_none_or(|link| link.accepted_subjects.contains(&context.caller.subject))
+        })
+        .filter_map(|share| share.organization_recipient().cloned())
+        .chain(match &scope.owner {
+            ResourceOwner::Organization { subject } => Some(subject.clone()),
+            _ => None,
+        })
+        .collect();
+    let credential = credential.ok_or(MembershipError::Unavailable)?;
+    let mut unavailable = false;
+    for organization in recipients {
+        match organizations
+            .organization_context(
+                &context.caller,
+                credential,
+                &SubjectId::new(organization.to_string()),
+            )
+            .await
+        {
+            Ok(evidence)
+                if rules::provider_membership(
+                    evidence.validate_principal(),
+                    evidence.credential == context.credential,
+                    evidence.caller.subject == context.caller.subject,
+                    evidence.memberships.len(),
+                    evidence
+                        .memberships
+                        .first()
+                        .is_some_and(|membership| membership.organization == organization),
+                ) =>
+            {
+                current.caller.authorization = Authorization::new(
+                    current
+                        .caller
+                        .authorization
+                        .iter()
+                        .filter(|capability| evidence.caller.authorization.allows(*capability)),
+                );
+                current.memberships.extend(evidence.memberships);
+            }
+            Err(MembershipError::NotMember) => {}
+            _ => unavailable = true,
+        }
+    }
+    let decision = AccessDecision::evaluate(
+        &current,
+        &scope,
+        shares,
+        AccessPurpose::Read,
+        SystemTime::now(),
+    )?;
+    rules::refreshed_membership(decision.require(capability), unavailable).map_err(
+        |error| -> E {
+            match error {
+                rules::RefreshRefusal::ProviderUnavailable => MembershipError::Unavailable.into(),
+                rules::RefreshRefusal::Access(error) => error.into(),
+            }
+        },
+    )?;
+    // New membership evidence may narrow this release. It cannot extend the
+    // original stream's lifetime or become another subscriber's decision.
+    held.require(capability)?;
+    Ok(())
 }

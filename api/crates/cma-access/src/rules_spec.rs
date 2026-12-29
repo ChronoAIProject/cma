@@ -1,5 +1,46 @@
 verus! {
 
+pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<T>) -> bool {
+    &&& (out is Absent <==> pending is None)
+    &&& (pending is Some ==> out == OpeningTask::Pending(pending->Some_0))
+}
+
+pub open spec fn provider_membership_result(
+    principal: bool, credential: bool, caller: bool, count: usize, organization: bool, out: bool,
+) -> bool {
+    !out <==> !principal || !credential || !caller || count != 1 || !organization
+}
+
+pub open spec fn refreshed_membership_result<E>(
+    authorization: Result<(), E>, unavailable: bool, out: Result<(), RefreshRefusal<E>>,
+) -> bool {
+    &&& (out is Ok <==> authorization is Ok)
+    &&& (authorization is Ok ==> out == Ok(()))
+    &&& (out == Err(RefreshRefusal::ProviderUnavailable) <==> authorization is Err && unavailable)
+    &&& (authorization is Err && !unavailable ==> out == Err(RefreshRefusal::Access(authorization->Err_0)))
+}
+
+pub open spec fn inventory_fanout_result(count: usize, out: bool) -> bool {
+    !out <==> count > 128
+}
+
+pub open spec fn inventory_subject_result(bytes: usize, trimmed: bool, out: bool) -> bool {
+    out <==> trimmed && 1 <= bytes <= 128
+}
+
+pub open spec fn inventory_choice_result<T, E>(
+    evidence: Result<T, E>, discovered: bool, not_member: bool, out: Result<Option<T>, E>,
+) -> bool {
+    &&& (out == Ok(None) <==> evidence is Err && discovered && not_member)
+    &&& (evidence is Ok ==> out == Ok(Some(evidence->Ok_0)))
+    &&& (evidence is Err && !(discovered && not_member) ==> out == Err(evidence->Err_0))
+}
+
+#[verifier::prophetic]
+pub open spec fn providers_permit<F: Fn(usize) -> bool>(count: usize, permits: F) -> bool {
+    forall |i: usize| i < count ==> !#[trigger] permits.ensures((i,), false)
+}
+
 #[verifier::prophetic]
 pub open spec fn standing_claim_result<F: FnOnce() -> bool>(same: bool, swap: F, out: bool) -> bool {
     &&& (!same ==> !out)
@@ -172,8 +213,8 @@ pub open spec fn claimed_standing_result<T, E>(
     &&& (outcome is Some ==> deferred_standing_result(outcome->Some_0, out))
 }
 
-pub open spec fn opening_availability<E>(erasing: Result<bool, E>, out: Result<Option<()>, E>) -> bool {
-    &&& (out == Ok(Some(())) <==> erasing == Ok(false))
+pub open spec fn opening_availability<T, E>(erasing: Result<bool, E>, custody: T, out: Result<Option<T>, E>) -> bool {
+    &&& (out == Ok(Some(custody)) <==> erasing == Ok(false))
     &&& (out == Ok(None) <==> erasing == Ok(true))
     &&& (erasing is Err ==> out == Err(erasing->Err_0))
 }

@@ -6,6 +6,103 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OpeningTask<T> {
+    Pending(T),
+    Absent,
+}
+
+// Rule — Reuse the exact pending task when one exists. A missing task
+// requires a standing check from the account source.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_task_selection(pending, out)))]
+pub fn opening_task<T>(pending: Option<T>) -> OpeningTask<T> {
+    match pending {
+        Some(task) => OpeningTask::Pending(task),
+        None => OpeningTask::Absent,
+    }
+}
+
+// Rule — A provider observation may narrow authority only for the exact
+// current principal, credential and sole requested organization.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_membership_result(principal, credential, caller, count, organization, out)))]
+pub fn provider_membership(
+    principal: bool,
+    credential: bool,
+    caller: bool,
+    count: usize,
+    organization: bool,
+) -> bool {
+    principal && credential && caller && count == 1 && organization
+}
+
+// Rule — An unavailable membership provider explains a refusal when the
+// refreshed decision would otherwise deny. A successful decision still wins.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshRefusal<E> {
+    ProviderUnavailable,
+    Access(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures refreshed_membership_result(authorization, unavailable, out)))]
+pub fn refreshed_membership<E>(
+    authorization: Result<(), E>,
+    unavailable: bool,
+) -> Result<(), RefreshRefusal<E>> {
+    match authorization {
+        Err(_) if unavailable => Err(RefreshRefusal::ProviderUnavailable),
+        Err(error) => Err(RefreshRefusal::Access(error)),
+        Ok(()) => Ok(()),
+    }
+}
+
+// Rule — Bound organization discovery independently of the Agent page.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_fanout_result(count, out)))]
+pub fn inventory_fanout(count: usize) -> bool {
+    count <= 128
+}
+
+// Rule — An inventory lookup names one nonempty, bounded, trimmed identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_subject_result(bytes, trimmed, out)))]
+pub fn inventory_subject(bytes: usize, trimmed: bool) -> bool {
+    bytes > 0 && bytes <= 128 && trimmed
+}
+
+// Rule — An explicit request must retain any refusal. Only a discovered
+// choice whose membership was removed can be omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_choice_result(evidence, discovered, not_member, out)))]
+pub fn inventory_choice<T, E>(
+    evidence: Result<T, E>,
+    discovered: bool,
+    not_member: bool,
+) -> Result<Option<T>, E> {
+    match evidence {
+        Ok(value) => Ok(Some(value)),
+        Err(_) if discovered && not_member => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+// Rule — Keep a capability exactly when every current provider observation
+// still permits it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, permits), ensures out == providers_permit(count, permits)))]
+pub fn providers_allow(count: usize, permits: impl Fn(usize) -> bool) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= count,
+            membership_observations(count, permits),
+            providers_permit(index, permits),
+        decreases count - index
+    ))]
+    while index < count {
+        if !permits(index) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapabilityResult {
     Granted,
@@ -283,10 +380,10 @@ pub fn require_claimed_standing<T, E>(
 }
 
 // Rule — Only a successful non-erasing result permits an opening. A source refusal keeps its original error.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_availability(erasing, out)))]
-pub fn opening_available<E>(erasing: Result<bool, E>) -> Result<Option<()>, E> {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_availability(erasing, custody, out)))]
+pub fn opening_available<T, E>(erasing: Result<bool, E>, custody: T) -> Result<Option<T>, E> {
     match erasing {
-        Ok(false) => Ok(Some(())),
+        Ok(false) => Ok(Some(custody)),
         Ok(true) => Ok(None),
         Err(error) => Err(error),
     }

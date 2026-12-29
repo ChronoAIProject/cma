@@ -75,6 +75,31 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Refresh resource inventory and stream membership through their existing authority boundaries."
+items = [
+    "inventory_memberships",
+    "inventory_memberships::InventoryMembershipSource",
+    "inventory_memberships::InventoryMembershipSource::Error",
+    "inventory_memberships::InventoryMembershipSource::inventory_context",
+    "inventory_memberships::InventoryMembershipSource::is_not_member",
+    "inventory_memberships::InventoryMembershipSource::organization_choices",
+    "inventory_memberships::InventoryMembershipSource::require_inventory_membership",
+    "inventory_memberships::InventoryMemberships",
+    "inventory_memberships::InventoryMemberships::context",
+    "inventory_memberships::InventoryMemberships::ids",
+    "inventory_memberships::InventoryMemberships::load",
+    "inventory_memberships::InventoryMemberships::require",
+    "observation",
+    "observation::HeldObservation",
+    "observation::HeldObservation::binding",
+    "observation::HeldObservation::decision",
+    "observation::HeldObservation::scope",
+    "observation::HeldObservation::shares",
+    "observation::observation_memberships",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read account standing and make a single opening check available to the current request."
 items = [
     "account_standing",

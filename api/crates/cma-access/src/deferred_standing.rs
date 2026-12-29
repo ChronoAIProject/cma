@@ -14,7 +14,7 @@ use futures_util::future::BoxFuture;
 use cma_types::SubjectId;
 
 use crate::account_standing::{AccountDeletionError, AccountStanding, OpeningAccountStanding};
-use crate::rules::{opening_authorization, OpeningAuthorization};
+use crate::rules::{opening_authorization, opening_task, OpeningAuthorization, OpeningTask};
 
 pub type DeferredStandingOutcome = Result<Option<OpeningAccountStanding>, AccountDeletionError>;
 
@@ -28,9 +28,9 @@ pub struct DeferredOpeningStanding {
 }
 
 impl Drop for DeferredOpeningStanding {
-    // formal: blocked — Abort the outstanding task when the scope loses its final owner. | task cancellation | tokio::sync::Mutex contains the optional JoinHandle and JoinHandle::abort cancels it. The conditional cancellation on drop is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Abort the outstanding task when the scope loses its final owner. | task cancellation | tokio::sync::Mutex contains the optional JoinHandle and JoinHandle::abort cancels it. opening_task proves the exact retained task is selected when present. | standing::dropping_the_deferred_scope_aborts_its_unclaimed_task
     fn drop(&mut self) {
-        if let Some(handle) = self.task.get_mut().take() {
+        if let OpeningTask::Pending(handle) = opening_task(self.task.get_mut().take()) {
             handle.abort();
         }
     }
@@ -42,13 +42,13 @@ impl DeferredOpeningStanding {
         crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
     }
 
-    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | joined_opening and opening_to_publish prove join failure mapping and publication selection. The tokio::sync::OnceCell, tokio::sync::Mutex and JoinHandle lifecycle is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | opening_task selects the exact pending task or a direct check. joined_opening and opening_to_publish prove join failure mapping and publication selection. tokio::sync::OnceCell, tokio::sync::Mutex and JoinHandle implement synchronization and polling. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     pub async fn resolve(&self) -> DeferredStandingOutcome {
         let outcome = self
             .result
             .get_or_init(|| async {
                 let mut guard = self.task.lock().await;
-                let Some(handle) = guard.as_mut() else {
+                let OpeningTask::Pending(handle) = opening_task(guard.as_mut()) else {
                     return OpeningAccountStanding::check(&self.source, &self.subject).await;
                 };
                 let output = handle.await;

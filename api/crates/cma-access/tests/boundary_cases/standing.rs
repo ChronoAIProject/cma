@@ -166,6 +166,43 @@ async fn deferred_scope_keeps_joined_refusals_and_maps_cancelled_tasks() {
     assert_eq!(backing.calls.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn dropping_the_deferred_scope_aborts_its_unclaimed_task() {
+    use std::{future::pending, time::Duration};
+    use tokio::sync::oneshot;
+
+    let backing = Arc::new(Standing {
+        calls: AtomicUsize::new(0),
+        erasing: Ok(false),
+    });
+    let published = Arc::new(OnceLock::new());
+    let (task_lifetime, task_dropped) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let _task_lifetime = task_lifetime;
+        pending().await
+    });
+    let (scope_entered, entered) = oneshot::channel();
+    let scope = tokio::spawn(scope_deferred_opening_standing(
+        backing.clone(),
+        SubjectId::new("amy"),
+        published.clone(),
+        Some(task),
+        async move {
+            scope_entered.send(()).unwrap();
+            pending::<()>().await;
+        },
+    ));
+    entered.await.unwrap();
+    scope.abort();
+    assert!(scope.await.err().unwrap().is_cancelled());
+    assert!(tokio::time::timeout(Duration::from_secs(1), task_dropped)
+        .await
+        .unwrap()
+        .is_err());
+    assert!(published.get().is_none());
+    assert_eq!(backing.calls.load(Ordering::SeqCst), 0);
+}
+
 use cma_access::{
     deferred_standing::{
         authorize_after_deferred_standing, claim_deferred_standing, DeferredAuthorization,

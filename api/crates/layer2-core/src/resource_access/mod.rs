@@ -10,11 +10,9 @@ mod identity {
     pub use cma_types::resource_access::{ResourceActor, ResourceOwner};
 }
 mod inventory;
-mod inventory_memberships;
-pub(crate) use inventory_memberships::InventoryMemberships;
+pub(crate) use cma_access::inventory_memberships::InventoryMemberships;
 mod agent_projection;
 mod lineage;
-mod observation;
 mod personal;
 mod personal_inventory;
 pub mod revocations;

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -16,7 +16,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_task_selection(pending, out)))]
+ pub fn opening_task<T>(pending: Option<T>) -> OpeningTask<T> {
+     match pending {
+-        Some(task) => OpeningTask::Pending(task),
++        Some(_task) => OpeningTask::Absent,
+         None => OpeningTask::Absent,
+     }
+ }

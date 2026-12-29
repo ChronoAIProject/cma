@@ -7,6 +7,8 @@ mod authority;
 pub mod binding;
 mod context;
 pub mod deferred_standing;
+pub mod inventory_memberships;
+pub mod observation;
 mod policy;
 pub mod preflight;
 pub mod release;
