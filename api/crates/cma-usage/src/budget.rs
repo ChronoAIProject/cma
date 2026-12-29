@@ -1,10 +1,8 @@
 //! Admission accounting, independent of customer wallets and spend providers.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(verus_keep_ghost))]
-use crate::{AgentId, SubjectId};
+use cma_types::{AgentId, SubjectId};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -12,14 +10,11 @@ include!("budget/policy_spec.rs");
 
 mod ledger;
 #[cfg(verus_keep_ghost)]
-pub use ledger::tighten_turn_policy;
+include!("budget/ledger_exports_spec.rs");
 pub use ledger::OwnerBudget;
 pub use ledger::TurnReservation;
-#[cfg(not(verus_keep_ghost))]
 pub mod parent_certification;
-#[cfg(not(verus_keep_ghost))]
 mod request;
-#[cfg(not(verus_keep_ghost))]
 pub use request::{
     ModelRequest, RequestBudget, RequestHold, RequestModelPolicy, RequestScope, RequestUsage,
 };
@@ -27,20 +22,16 @@ mod period;
 #[cfg(test)]
 mod period_tests;
 #[cfg(verus_keep_ghost)]
-pub use period::{
-    admissible, adopt_period, adoptable_end, decide_commitment, projected_cloud, CommitmentDecision,
-};
+include!("budget/period_exports_spec.rs");
 pub use period::{Closure, ClosureReason, CloudObservation, PlatformPeriodLedger};
-#[cfg(not(verus_keep_ghost))]
 pub use period::{Evaluation, Refusal};
 mod platform;
 #[cfg(test)]
 mod request_tests;
 mod spend;
 #[cfg(verus_keep_ghost)]
-pub use platform::{ordered_timestamps, platform_period_bounds_rule, validate_platform_values};
+include!("budget/platform_exports_spec.rs");
 pub use platform::{CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
-#[cfg(not(verus_keep_ghost))]
 pub use spend::{CloudObservationInput, ObservationError, PlatformSpendLedger, PlatformSpendState};
 pub use spend::{OperatorAdmissionState, PlatformAdmissionState};
 #[cfg(test)]
@@ -50,9 +41,7 @@ mod controls_tests;
 mod request_rollout_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(not(verus_keep_ghost))]
 mod timezone;
-#[cfg(not(verus_keep_ghost))]
 pub use timezone::owner_day_timezones;
 
 /// Exact accounting units. Their valuation is configured privately by an operator.
@@ -73,31 +62,35 @@ pub struct BudgetPolicy {
 }
 
 impl BudgetPolicy {
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Apply the numeric limits and resolve the configured IANA timezone through Jiff. | budget::BudgetPolicy::validate_limits
     pub fn validate(&self) -> Result<(), BudgetError> {
-        let values = [
-            self.owner_day_limit,
-            self.turn_limit,
-            self.input_token_units,
-            self.output_token_units,
-            self.max_unobserved_units,
-        ];
-        if values
-            .iter()
-            .any(|value| *value == 0 || *value > (1_u64 << 53) - 1)
+        self.validate_limits()?;
+        timezone::resolve(&self.day_timezone).ok_or(BudgetError::InvalidPolicy)?;
+        Ok(())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_limits_rule(self, result)))]
+    pub fn validate_limits(&self) -> Result<(), BudgetError> {
+        const MAX_EXACT: u64 = 9_007_199_254_740_991;
+        if self.owner_day_limit > MAX_EXACT
             || self.turn_limit > self.owner_day_limit
+            || self.input_token_units == 0
+            || self.input_token_units > MAX_EXACT
+            || self.output_token_units == 0
+            || self.output_token_units > MAX_EXACT
+            || self.max_unobserved_units == 0
             || self.max_unobserved_units >= self.turn_limit
-            || !(1..=300).contains(&self.usage_timeout_seconds)
+            || self.usage_timeout_seconds == 0
+            || self.usage_timeout_seconds > 300
             || self.max_calls_per_turn == 0
             || self.max_calls_per_turn > u64::from(u32::MAX)
-            || timezone::resolve(&self.day_timezone).is_none()
         {
             return Err(BudgetError::InvalidPolicy);
         }
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: blocked — Jiff zoned conversion and Time's calendar-to-day adapter.
     pub fn day(&self, now: u64) -> Result<u64, BudgetError> {
         let date = self.zoned(now)?.date();
         let month =
@@ -111,7 +104,7 @@ impl BudgetPolicy {
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
-    #[cfg(not(verus_keep_ghost))]
+    // formal: blocked — Jiff timezone gaps and transition lookup.
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -133,7 +126,7 @@ impl BudgetPolicy {
         u64::try_from(reset.as_second()).map_err(|_| BudgetError::Unavailable)
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: blocked — Jiff timezone lookup and timestamp range.
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(
@@ -166,30 +159,38 @@ impl BudgetPolicy {
 
 /// Explicit owner scope supports isolated production verification. An absent
 /// policy leaves the existing admission contract in force during rollout.
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BudgetSettings {
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub platform: Option<PlatformBudgetPolicy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub default_policy: Option<BudgetPolicy>,
     pub owners: Vec<OwnerBudgetPolicy>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub request_models: Vec<RequestModelPolicy>,
 }
 
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OwnerBudgetPolicy {
     pub owner: SubjectId,
     pub policy: BudgetPolicy,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl BudgetSettings {
     /// Only this empty shape can be omitted for strict pre-budget readers.
     /// Disabled policies with retained values still require compatible readers.
@@ -251,10 +252,8 @@ impl BudgetSettings {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    derive(Serialize, Deserialize, thiserror::Error)
-)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BudgetError {
     #[cfg_attr(not(verus_keep_ghost), error("owner budget is exhausted"))]
@@ -289,7 +288,6 @@ impl BudgetError {
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetStop {
     pub agent_id: AgentId,
@@ -300,7 +298,6 @@ pub struct BudgetStop {
 
 /// A replaceable persisted-usage boundary. Implementations must derive owner
 /// scope from the stored Agent, never from an untrusted caller-supplied owner.
-#[cfg(not(verus_keep_ghost))]
 #[async_trait::async_trait]
 pub trait SpendSource: Send + Sync {
     async fn stop_requested(

@@ -1,9 +1,10 @@
 --- a/src/budget/period_spec.rs
 +++ b/src/budget/period_spec.rs
-@@ -126,5 +126,5 @@
-     &&& prior.spent == current.spent && prior.reserved == current.reserved
+@@ -143,6 +143,5 @@
      &&& match result {
--        Ok(()) => adoptable_end(prior, policy, current.period_end),
-+        Ok(()) => super::platform::ordered_timestamps(policy, prior.period_start, current.period_end),
-         Err(error) => {
-             &&& current.period_end == prior.period_end
+         Ok(()) => planned_period_end_rule(prior, policy, Ok(current.period_end)),
+-        Err(error) => current.period_end == prior.period_end
+-            && planned_period_end_rule(prior, policy, Err(error)),
++        Err(error) => planned_period_end_rule(prior, policy, Err(error)),
+     }
+ }

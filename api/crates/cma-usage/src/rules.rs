@@ -197,7 +197,7 @@ pub fn spend_refusal(
     }
 }
 
-#[cfg(any(feature = "reporting", verus_keep_ghost))]
+#[allow(dead_code)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures byte_budget_rule(remaining, bytes, result)))]
 pub fn debit_bytes(remaining: usize, bytes: usize) -> Option<usize> {
     remaining.checked_sub(bytes)

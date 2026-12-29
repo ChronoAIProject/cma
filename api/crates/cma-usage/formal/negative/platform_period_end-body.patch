@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -396,5 +396,5 @@
+         start,
+         end,
+-        ledger.spent != 0 || ledger.reserved != 0 || ledger.adjustments != 0,
++        false,
+     )
+     .ok_or(BudgetError::Unavailable)

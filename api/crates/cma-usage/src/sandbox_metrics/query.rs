@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::rules;
+use crate::report_validation::{self, QueryRefusal};
 
-use super::{MetricsError, Result, FINALIZATION_DELAY_SECONDS};
+use super::{MetricsError, Result};
+pub use crate::report_validation::GroupBy;
 pub use cma_sandbox_domain::status::SandboxStatus as Status;
 
 pub use crate::range::Range;
@@ -42,112 +43,115 @@ impl ReportQuery {
             to: self.to,
         }
     }
+    // formal: core — Pass the query endpoints and clock sample to the finalization rule. | report_validation::finalized_range
     pub fn effective_range(&self, now: u64) -> Range {
-        Range {
-            from: self.from,
-            to: self
-                .to
-                .min(now.saturating_sub(FINALIZATION_DELAY_SECONDS))
-                .max(self.from),
-        }
+        report_validation::finalized_range(self.from, self.to, now)
     }
 }
 impl ReportInput {
-    // formal: blocked — Validate range, resolution and filters in order and normalize the query. | usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+    // formal: blocked — String trim and Unicode lowercase, and projection to and from Sandbox status tags. | report_validation::requested_range, report_validation::report_resolution, report_validation::filter_identity, report_validation::normalized_search
     pub fn validate(mut self, now: u64) -> Result<ReportQuery> {
-        let to = self.to.unwrap_or(now / 60 * 60);
-        let from = self.from.unwrap_or(to.saturating_sub(86_400));
-        if !rules::report_window(from, to, now) {
-            return Err(invalid(
-                "Use a past half-open UTC range of at most 30 days.",
-            ));
-        }
-        let minimum = match to - from {
-            0..=86_400 => 60,
-            86_401..=604_800 => 300,
-            _ => 3600,
-        };
-        // Day-dividing multiples preserve canonical buckets across daily read
-        // model partitions. Unaligned seven-day windows need a coarser default
-        // because both partial boundary buckets count toward the point budget.
-        let allowed = [
-            60, 120, 180, 240, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 14400, 21600, 43200,
-            86400,
-        ];
-        let canonical = minimum;
-        let minimum = allowed
-            .into_iter()
-            .find(|step| {
-                *step >= minimum && *step % minimum == 0 && (to - 1) / step - from / step < 2016
-            })
-            .ok_or_else(|| invalid("No supported chart resolution."))?;
-        let step = self.step_seconds.unwrap_or(minimum);
-        if step < minimum || !allowed.contains(&step) || !step.is_multiple_of(canonical) {
-            return Err(invalid(&format!(
-                "step_seconds must be an allowed day-dividing multiple; minimum {minimum} seconds."
-            )));
-        }
-        for (id, prefix) in [
-            (&self.filters.sandbox_id, "sbx_"),
-            (&self.filters.agent_id, "agt_"),
-        ] {
-            if id.as_deref().is_some_and(|s| !opaque_id(s, prefix)) {
-                return Err(invalid("Invalid resource ID."));
-            }
-        }
-        if self
-            .filters
-            .owner
-            .as_deref()
-            .is_some_and(|v| !literal(v, 256))
-            || self
-                .filters
-                .runtime_version
-                .as_deref()
-                .is_some_and(|v| !literal(v, 512))
-        {
-            return Err(invalid("Invalid owner or runtime version."));
-        }
+        let (range, step) =
+            report_validation::report_window_and_step(self.from, self.to, now, self.step_seconds)?;
+        let owner = self.filters.owner.as_deref();
+        let runtime = self.filters.runtime_version.as_deref();
+        report_validation::filter_identity(
+            self.filters.sandbox_id.as_deref().map(str::as_bytes),
+            self.filters.agent_id.as_deref().map(str::as_bytes),
+            owner.map(str::as_bytes),
+            blank(owner),
+            runtime.map(str::as_bytes),
+            blank(runtime),
+        )?;
+
         self.filters.search = self.filters.search.trim().to_lowercase();
-        if !self.filters.search.is_empty() && !literal(&self.filters.search, 128) {
-            return Err(invalid(
-                "Search must be a literal name or ID prefix of at most 128 characters.",
-            ));
-        }
-        // Existing query identities depend on this order of status values.
-        self.filters.statuses.sort_by_key(|status| match status {
-            Status::Provisioning => 0,
-            Status::Active => 1,
-            Status::Pausing => 2,
-            Status::Paused => 3,
-            Status::Reviving => 4,
-            Status::Rotating => 5,
-            Status::Retiring => 6,
-            Status::Retired => 7,
-            Status::Failed => 8,
-        });
-        self.filters.statuses.dedup();
+        report_validation::normalized_search(
+            self.filters.search.as_bytes(),
+            self.filters.search.trim().is_empty(),
+        )?;
+        let ranks: Vec<_> = self
+            .filters
+            .statuses
+            .iter()
+            .copied()
+            .map(status_rank)
+            .collect();
+        self.filters.statuses = report_validation::canonical_status_ranks(&ranks)
+            .into_iter()
+            .map(|rank| STATUS_ORDER[usize::from(rank)])
+            .collect();
         Ok(ReportQuery {
-            from,
-            to,
+            from: range.from,
+            to: range.to,
             step_seconds: step,
             filters: self.filters,
         })
     }
 }
+// The report key predates the SandboxStatus declaration order.
+const STATUS_ORDER: [Status; 9] = [
+    Status::Provisioning,
+    Status::Active,
+    Status::Pausing,
+    Status::Paused,
+    Status::Reviving,
+    Status::Rotating,
+    Status::Retiring,
+    Status::Retired,
+    Status::Failed,
+];
+
+// formal: no decision — Every status has one fixed report rank. | report_query_validation::report_filter_normalization_and_precedence
+fn status_rank(status: Status) -> u8 {
+    match status {
+        Status::Provisioning => 0,
+        Status::Active => 1,
+        Status::Pausing => 2,
+        Status::Paused => 3,
+        Status::Reviving => 4,
+        Status::Rotating => 5,
+        Status::Retiring => 6,
+        Status::Retired => 7,
+        Status::Failed => 8,
+    }
+}
+
+// formal: core — Convert the identifier and prefix to UTF-8 byte slices. | report_validation::opaque_id_bytes
 pub fn opaque_id(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|tail| {
-        tail.len() == 32
-            && tail
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    })
+    report_validation::opaque_id_bytes(value.as_bytes(), prefix.as_bytes())
 }
-fn literal(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+
+// formal: blocked — Rust's Unicode trim supplies the blank-text property. | report_query_validation::report_filter_normalization_and_precedence
+fn blank(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim().is_empty())
 }
-fn invalid(message: &str) -> MetricsError {
-    MetricsError::Invalid(message.into())
+
+impl From<QueryRefusal> for MetricsError {
+    // formal: blocked — Convert a proved refusal to the existing public text with String formatting. | report_query_validation::report_filter_normalization_and_precedence
+    fn from(refusal: QueryRefusal) -> Self {
+        let text = match refusal {
+            QueryRefusal::Range => "Use a past half-open UTC range of at most 30 days.",
+            QueryRefusal::Resolution => "No supported chart resolution.",
+            QueryRefusal::Step(minimum) => {
+                return Self::Invalid(format!(
+                "step_seconds must be an allowed day-dividing multiple; minimum {minimum} seconds."
+            ))
+            }
+            QueryRefusal::Resource => "Invalid resource ID.",
+            QueryRefusal::OwnerOrRuntime => "Invalid owner or runtime version.",
+            QueryRefusal::Search => {
+                "Search must be a literal name or ID prefix of at most 128 characters."
+            }
+            QueryRefusal::Page => "Use a valid cursor and limit from 1 through 200.",
+            QueryRefusal::Forbidden => return Self::Forbidden,
+            QueryRefusal::Series => "Invalid series selection; top must be from 1 through 20.",
+            QueryRefusal::OwnerSearch => {
+                "Owner search must be a literal prefix of at most 128 characters."
+            }
+            QueryRefusal::Options => "Invalid filter option query.",
+        };
+        Self::Invalid(text.into())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,15 +214,14 @@ pub struct PageQuery {
     pub order: Order,
 }
 impl PageQuery {
+    // formal: core — Convert the cursor to its byte length and project the owner sort tag. | report_validation::page_limit
     pub fn validate(&self, admin: bool) -> Result<u16> {
-        let limit = self.limit.unwrap_or(50);
-        if !(1..=200).contains(&limit) || self.cursor.as_ref().is_some_and(|v| v.len() > 4096) {
-            return Err(invalid("Use a valid cursor and limit from 1 through 200."));
-        }
-        if self.sort == Sort::Owner && !admin {
-            return Err(MetricsError::Forbidden);
-        }
-        Ok(limit)
+        Ok(report_validation::page_limit(
+            self.limit,
+            self.cursor.as_ref().map(String::len),
+            self.sort == Sort::Owner,
+            admin,
+        )?)
     }
 }
 
@@ -245,14 +248,6 @@ impl Metric {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GroupBy {
-    #[default]
-    Total,
-    Owner,
-    Sandbox,
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeriesQuery {
@@ -263,25 +258,16 @@ pub struct SeriesQuery {
     pub top: Option<u16>,
 }
 impl SeriesQuery {
+    // formal: blocked — Rust Unicode trim supplies the series ID's blank-text property. | report_validation::series_limit
     pub fn validate(&self, admin: bool) -> Result<usize> {
-        if self.group_by == GroupBy::Owner && !admin {
-            return Err(MetricsError::Forbidden);
-        }
-        let top = self.top.unwrap_or(10);
-        if !(1..=20).contains(&top)
-            || self.series_id.as_deref().is_some_and(|s| !literal(s, 256))
-            || (self.group_by == GroupBy::Total && self.series_id.is_some())
-            || (self.group_by == GroupBy::Sandbox
-                && self
-                    .series_id
-                    .as_deref()
-                    .is_some_and(|id| !opaque_id(id, "sbx_")))
-        {
-            return Err(invalid(
-                "Invalid series selection; top must be from 1 through 20.",
-            ));
-        }
-        Ok(usize::from(top))
+        let id = self.series_id.as_deref();
+        Ok(report_validation::series_limit(
+            self.group_by,
+            self.top,
+            id.map(str::as_bytes),
+            blank(id),
+            admin,
+        )?)
     }
 }
 
@@ -293,18 +279,14 @@ pub struct OwnerQuery {
     pub cursor: Option<String>,
 }
 impl OwnerQuery {
+    // formal: blocked — Rust Unicode trim supplies the search's blank-text property. | report_validation::owner_limit
     pub fn validate(&self) -> Result<u16> {
-        if !self.search.is_empty() && !literal(&self.search, 128) {
-            return Err(invalid(
-                "Owner search must be a literal prefix of at most 128 characters.",
-            ));
-        }
-        PageQuery {
-            limit: self.limit,
-            cursor: self.cursor.clone(),
-            ..Default::default()
-        }
-        .validate(true)
+        Ok(report_validation::owner_limit(
+            self.search.as_bytes(),
+            self.search.trim().is_empty(),
+            self.limit,
+            self.cursor.as_ref().map(String::len),
+        )?)
     }
 }
 

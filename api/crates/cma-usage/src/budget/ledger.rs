@@ -1,4 +1,3 @@
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use super::{BudgetError, BudgetPolicy};
@@ -25,10 +24,19 @@ pub struct OwnerBudget {
 }
 
 impl OwnerBudget {
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Resolve the accounting date with Jiff and apply advance_to_day. | budget::ledger::OwnerBudget::advance_to_day
     pub fn advance(&mut self, policy: &BudgetPolicy, now_seconds: u64) -> Result<(), BudgetError> {
         let day = policy.day(now_seconds)?;
-        if self.day_timezone.as_deref() != Some(&policy.day_timezone) {
+        self.advance_to_day(&policy.day_timezone, day)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures advanced_owner_day_rule(old(self), final(self), zone, day, result)))]
+    pub fn advance_to_day(&mut self, zone: &String, day: u64) -> Result<(), BudgetError> {
+        let same_zone = match &self.day_timezone {
+            Some(previous) => previous == zone,
+            None => false,
+        };
+        if !same_zone {
             if self.spent != 0 || self.reserved != 0 {
                 return Err(BudgetError::Unavailable);
             }
@@ -42,16 +50,16 @@ impl OwnerBudget {
             self.spent = 0;
             // An unresolved turn never becomes free merely because a day ended.
         }
-        self.day_timezone = Some(policy.day_timezone.clone());
+        self.day_timezone = Some(zone.clone());
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Read the turn allowance and adapt the Jiff accounting date through reserve_liability. | budget::ledger::OwnerBudget::reserve_liability
     pub fn reserve(&mut self, policy: &BudgetPolicy, now: u64) -> Result<(), BudgetError> {
         self.reserve_liability(policy, policy.turn_limit, now)
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Validate the policy, resolve the Jiff accounting date and apply reserve_for_day. | budget::ledger::OwnerBudget::reserve_for_day
     pub fn reserve_liability(
         &mut self,
         policy: &BudgetPolicy,
@@ -59,46 +67,65 @@ impl OwnerBudget {
         now: u64,
     ) -> Result<(), BudgetError> {
         policy.validate()?;
+        let day = policy.day(now);
+        self.reserve_for_day(policy, liability, day)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_hold_rule(old(self), final(self), policy, liability, day, result)))]
+    pub fn reserve_for_day(
+        &mut self,
+        policy: &BudgetPolicy,
+        liability: u64,
+        day: Result<u64, BudgetError>,
+    ) -> Result<(), BudgetError> {
         if liability == 0 {
             return Err(BudgetError::Unavailable);
         }
-        let mut next = self.clone();
-        next.advance(policy, now)?;
+        let mut next = copy_owner_budget(self);
+        next.advance_to_day(&policy.day_timezone, day?)?;
         let units = [policy.input_token_units, policy.output_token_units];
         if (next.spent != 0 || next.reserved != 0) && next.token_units != Some(units) {
             return Err(BudgetError::Unavailable);
         }
-        next.token_units = Some(units);
         let reserved = next
             .reserved
             .checked_add(liability)
             .ok_or(BudgetError::Unavailable)?;
-        if next
+        let total = next
             .spent
             .checked_add(reserved)
-            .is_none_or(|total| total > policy.owner_day_limit)
-        {
+            .ok_or(BudgetError::OwnerExhausted)?;
+        if total > policy.owner_day_limit {
             return Err(BudgetError::OwnerExhausted);
         }
+        next.token_units = Some(units);
         next.reserved = reserved;
         *self = next;
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Resolve the reservation policy's Jiff accounting date and apply settle_for_day. | budget::ledger::OwnerBudget::settle_for_day
     pub fn settle(&mut self, reservation: &TurnReservation, now: u64) -> Result<(), BudgetError> {
-        let mut next = self.clone();
-        next.advance(&reservation.policy, now)?;
+        let day = reservation.policy.day(now)?;
+        self.settle_for_day(reservation, day)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_settlement_rule(old(self), final(self), reservation, day, result)))]
+    pub fn settle_for_day(
+        &mut self,
+        reservation: &TurnReservation,
+        day: u64,
+    ) -> Result<(), BudgetError> {
+        let mut next = copy_owner_budget(self);
+        next.advance_to_day(&reservation.policy.day_timezone, day)?;
         next.reserved = next
             .reserved
             .checked_sub(reservation.reserved_units)
             .ok_or(BudgetError::Unavailable)?;
         // Charge cross-day settlement to the current window conservatively.
-        next.spent = next
-            .spent
-            .checked_add(reservation.settlement_debit())
-            .filter(|value| *value <= i64::MAX as u64)
-            .ok_or(BudgetError::Unavailable)?;
+        next.spent =
+            crate::rules::bounded_add(next.spent, reservation.settlement_debit(), i64::MAX as u64)
+                .ok_or(BudgetError::Unavailable)?;
         *self = next;
         Ok(())
     }
@@ -119,6 +146,21 @@ impl OwnerBudget {
         self.reserved = reserved;
         reservation.reserved_units = required;
         Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures copied_owner_rule(previous, result)))]
+pub fn copy_owner_budget(previous: &OwnerBudget) -> OwnerBudget {
+    let day_timezone = match &previous.day_timezone {
+        Some(zone) => Some(zone.clone()),
+        None => None,
+    };
+    OwnerBudget {
+        day: previous.day,
+        spent: previous.spent,
+        reserved: previous.reserved,
+        token_units: previous.token_units,
+        day_timezone,
     }
 }
 
@@ -185,12 +227,8 @@ impl TurnReservation {
         Ok(())
     }
 
-    /// A lower live limit takes effect without releasing outstanding liability.
-    /// Changing valuation cannot reinterpret reservations already made.
-    // formal: blocked — Validate the new policy, preserve valuation and apply any tighter live limits. | turn_accounting_preserves_rates_liability_and_stop_order
-    #[cfg(not(verus_keep_ghost))]
-    pub fn revalidate(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
-        policy.validate()?;
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revalidated_turn_rule(old(self), final(self), policy, result)))]
+    pub fn revalidate_limits(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
         if self.policy.input_token_units != policy.input_token_units
             || self.policy.output_token_units != policy.output_token_units
             || self.policy.day_timezone != policy.day_timezone
@@ -209,6 +247,16 @@ impl TurnReservation {
             Some(age) if age <= self.policy.usage_timeout_seconds => None,
             _ => Some(BudgetError::Unavailable),
         }
+    }
+}
+
+impl TurnReservation {
+    /// A lower live limit takes effect without releasing outstanding liability.
+    /// Changing valuation cannot reinterpret reservations already made.
+    // formal: core — Validate the Jiff timezone before applying the verified valuation and live limits. | budget::ledger::TurnReservation::revalidate_limits
+    pub fn revalidate(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
+        policy.validate()?;
+        self.revalidate_limits(policy)
     }
 }
 

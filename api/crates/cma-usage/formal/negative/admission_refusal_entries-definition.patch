@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -228,5 +228,5 @@
+     unavailable: bool, stop: bool, warn: bool, result: Refusal,
+ ) -> bool {
+-    result.reason == reason && result.closures@ =~= planned_refusals(committed, revision, now, unavailable, stop, warn)
++    result.reason == reason && result.closures@.len() <= planned_refusals(committed, revision, now, unavailable, stop, warn).len()
+ }
+

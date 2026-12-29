@@ -1,9 +1,7 @@
 //! Admission limits and typed refusals shared with the lifecycle orchestrator.
 
-#[cfg(not(verus_keep_ghost))]
 use cma_types::StoreError;
 use cma_types::{admission::CapacityKind, SubjectId};
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use crate::budget::BudgetError;
@@ -38,7 +36,6 @@ pub enum AdmissionRefusal {
     Paused,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl AdmissionRefusal {
     pub const fn code(&self) -> &'static str {
         match self {
@@ -91,22 +88,32 @@ pub struct AdmissionCeilings {
 }
 
 impl AdmissionCeilings {
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Map the verified reserve decision to the existing storage error. | admission::AdmissionCeilings::reserves_fit
     pub fn validate(&self) -> Result<(), StoreError> {
-        for (reserve, ceiling) in [
-            (self.existing_reserve.retained_homes, self.retained_homes),
-            (self.existing_reserve.active_sessions, self.active_sessions),
-        ] {
-            if matches!((reserve, ceiling), (Some(reserve), Some(ceiling)) if reserve > ceiling) {
-                return Err(StoreError::Malformed(
-                    "existing reserve exceeds its ceiling".into(),
-                ));
-            }
+        if !self.reserves_fit() {
+            return Err(StoreError::Malformed(
+                "existing reserve exceeds its ceiling".into(),
+            ));
         }
         Ok(())
     }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserves_fit_rule(self, result)))]
+    pub fn reserves_fit(&self) -> bool {
+        reserve_fits(self.existing_reserve.retained_homes, self.retained_homes)
+            && reserve_fits(self.existing_reserve.active_sessions, self.active_sessions)
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effective_home_limit_rule(self, deployment_limit, result)))]
     pub fn effective_retained_homes(&self, deployment_limit: u16) -> Option<u32> {
         crate::rules::retained_home_limit(self.retained_homes, deployment_limit)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserve_fits_rule(reserve, ceiling, result)))]
+pub fn reserve_fits(reserve: Option<u32>, ceiling: Option<u32>) -> bool {
+    match (reserve, ceiling) {
+        (Some(reserved), Some(limit)) => reserved <= limit,
+        _ => true,
     }
 }

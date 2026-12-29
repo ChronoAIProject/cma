@@ -9,7 +9,17 @@ use serde::{Deserialize, Serialize};
 
 use cma_sandbox_domain::status::SandboxStatus;
 
-use crate::{range::Range, seconds_from_rfc3339, usage_amount, SandboxId, SubjectId};
+use cma_types::{SandboxId, SubjectId};
+
+use crate::{range::Range, seconds_from_rfc3339, usage_amount};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("sandbox_usage_spec.rs");
+
+mod transition;
+#[cfg(verus_keep_ghost)]
+include!("sandbox_usage_exports_spec.rs");
 
 pub use crate::usage_amount::{Allocation, HomeObservation, UsageError, UsageTotals};
 
@@ -29,34 +39,21 @@ pub struct Observation<'a> {
 }
 
 impl Allocation {
-    // formal: blocked — Map sandbox status, runtime, resources and home into the allocation rule. | lifecycle_observations_keep_disk_and_stop_compute
+    // formal: core — Project the upstream status and allocation fields into the verified status/tag rule. | sandbox_usage::transition::allocation_from_status
     pub fn from_sandbox<'a>(sandbox: impl Into<Observation<'a>>) -> Self {
         let sandbox = sandbox.into();
-        let terminal = matches!(
-            sandbox.status,
-            SandboxStatus::Failed | SandboxStatus::Retired
-        );
-        usage_amount::observed_allocation(
-            terminal,
+        transition::allocation_from_status(
+            sandbox.status.as_str(),
             sandbox.has_runtime,
             sandbox.cpu_millis,
             sandbox.memory_mib,
             sandbox.home,
         )
     }
-
-    fn without_compute(self) -> Self {
-        Self {
-            running: false,
-            cpu_millis: 0,
-            memory_mib: 0,
-            ..self
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageEventKind {
     Created,
     Started,
@@ -70,8 +67,10 @@ pub enum UsageEventKind {
     Baseline,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxUsage {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
@@ -91,15 +90,17 @@ pub struct SandboxUsage {
 
 impl SandboxUsage {
     /// Legacy terminal rows can retain compute allocation until the next checkpoint.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures current_allocation_rule(self, &result)))]
     pub fn current_allocation(&self) -> Allocation {
-        if matches!(self.status.as_str(), "failed" | "retired") {
-            self.allocation.clone().without_compute()
+        if transition::compute_stopped(self.status.as_str()) {
+            transition::without_compute(self.allocation.clone())
         } else {
             self.allocation.clone()
         }
     }
 
     /// A live tail is projected at read time; reads never advance the ledger.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures totals_at_rule(self, as_of, result)))]
     pub fn totals_at(&self, as_of: u64) -> Result<UsageTotals, UsageError> {
         self.totals.checked_add(
             &self.current_allocation().usage(
@@ -111,8 +112,8 @@ impl SandboxUsage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageEvent {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
@@ -129,11 +130,12 @@ pub struct UsageEvent {
 }
 
 impl UsageEvent {
+    // formal: no decision — Format the Sandbox ID and ledger revision.
     pub fn transaction_id(&self) -> String {
         format!("cma-usage:{}:{}", self.sandbox_id, self.revision)
     }
 
-    // formal: blocked — Refuse a reversed query before computing the intersected resource time. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures event_within_rule(self, from, to, result)))]
     pub fn within(&self, from: u64, to: u64) -> Result<UsageTotals, UsageError> {
         usage_amount::usage_within(
             &self.allocation,
@@ -149,6 +151,7 @@ impl UsageEvent {
 /// Pure lifecycle middleware. Persistence commits the returned state and event
 /// in the same transaction as the source lifecycle change. A periodic checkpoint
 /// closes a stable billing interval without modifying the Sandbox itself.
+// formal: core — Pass the checkpoint mode into the lifecycle adapter. | sandbox_usage::observe_inner
 pub fn observe(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -161,6 +164,7 @@ pub fn observe(
 
 /// Close observed zero-allocation time only while a funded window needs proof.
 /// Callers must use an actual observation time, never a projected future cutoff.
+// formal: core — Pass the checkpoint mode into the lifecycle adapter. | sandbox_usage::observe_inner
 pub fn observe_funded_checkpoint(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -171,6 +175,7 @@ pub fn observe_funded_checkpoint(
 }
 
 /// Retained evidence includes observed zero allocation for every owner.
+// formal: core — Pass the checkpoint mode into the lifecycle adapter. | sandbox_usage::observe_inner
 pub fn observe_capture_checkpoint(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -180,6 +185,7 @@ pub fn observe_capture_checkpoint(
     observe_inner(previous, sandbox, source_seq, at, true, true)
 }
 
+// formal: core — Convert the upstream Sandbox status and RFC 3339 inputs before the verified transition. | sandbox_usage::transition::observe_at
 fn observe_inner(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -190,165 +196,41 @@ fn observe_inner(
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
     let observed = timestamp(at)?;
     let created_at = timestamp(sandbox.created_at)?;
-    let mut allocation = Allocation::from_sandbox(*sandbox);
-    let status = sandbox.status.as_str().to_owned();
-    let Some(previous) = previous else {
-        if observed < created_at {
-            return Err(UsageError::InvalidTime);
-        }
-        let complete = source_seq == 1 && observed == created_at;
-        let state = SandboxUsage {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            name: sandbox.name.to_owned(),
-            status: status.clone(),
-            allocation: allocation.clone(),
-            created_at,
-            tracking_started_at: observed,
-            last_observed_at: observed,
-            source_seq,
-            source_revision: sandbox.revision,
-            revision: 1,
-            has_started: allocation.running,
-            complete_lifecycle: complete,
-            totals: UsageTotals::default(),
-        };
-        let event = UsageEvent {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            revision: 1,
-            source_seq,
-            kind: if complete {
-                UsageEventKind::Created
-            } else {
-                UsageEventKind::Baseline
-            },
-            started_at: observed,
-            ended_at: observed,
-            allocation: Allocation::default(),
-            next_allocation: allocation,
-            status,
-            quantity: UsageTotals::default(),
-        };
-        return Ok(Some((state, event)));
-    };
-    if &previous.sandbox_id != sandbox.id
-        || &previous.owner != sandbox.owner
-        || source_seq < previous.source_seq
-        || sandbox.revision < previous.source_revision
-    {
-        return Err(UsageError::Conflict);
-    }
-    // Retirement cannot restart compute that terminal failure already stopped.
-    if sandbox.status == SandboxStatus::Retiring
-        && (matches!(previous.status.as_str(), "failed" | "retired")
-            || (previous.status == "retiring" && !previous.allocation.running))
-    {
-        allocation = allocation.without_compute();
-    }
-    let previous_allocation = previous.current_allocation();
-    let terminal_correction = previous_allocation != previous.allocation
-        && previous_allocation == allocation
-        && previous.status == status
-        && previous.name == sandbox.name;
-    let unchanged = previous.allocation == allocation
-        && previous.status == status
-        && previous.name == sandbox.name;
-    if source_seq == previous.source_seq
-        && sandbox.revision == previous.source_revision
-        && !unchanged
-        && !terminal_correction
-    {
-        return Err(UsageError::Conflict);
-    }
-    // Concurrent callers may carry a timestamp sampled before a newer committed
-    // transition. Clamp to that transition; never manufacture negative usage.
-    let ended_at = observed.max(previous.last_observed_at);
-    let source_advanced =
-        source_seq != previous.source_seq || sandbox.revision != previous.source_revision;
-    if unchanged
-        && !source_advanced
-        && (!checkpoint
-            || ended_at == previous.last_observed_at
-            || (!include_zero && previous.allocation == Allocation::default()))
-    {
-        return Ok(None);
-    }
-    let kind = if status == "retired" {
-        UsageEventKind::Terminated
-    } else if previous.allocation.running && !allocation.running {
-        if matches!(status.as_str(), "pausing" | "paused") {
-            UsageEventKind::Paused
-        } else {
-            UsageEventKind::Terminated
-        }
-    } else if !previous.allocation.running && allocation.running {
-        if previous.has_started {
-            UsageEventKind::Resumed
-        } else {
-            UsageEventKind::Started
-        }
-    } else if previous.allocation != allocation {
-        UsageEventKind::ResourcesChanged
-    } else if unchanged {
-        UsageEventKind::Checkpoint
-    } else {
-        UsageEventKind::StateChanged
-    };
-    let quantity = previous_allocation.usage(ended_at - previous.last_observed_at)?;
-    let revision = previous
-        .revision
-        .checked_add(1)
-        .ok_or(UsageError::Overflow)?;
-    let event = UsageEvent {
-        sandbox_id: sandbox.id.clone(),
-        owner: sandbox.owner.clone(),
-        revision,
-        source_seq,
-        kind,
-        started_at: previous.last_observed_at,
-        ended_at,
-        allocation: previous_allocation,
-        next_allocation: allocation.clone(),
-        status: status.clone(),
-        quantity: quantity.clone(),
-    };
-    let state = SandboxUsage {
-        name: sandbox.name.to_owned(),
-        status,
-        allocation,
-        last_observed_at: ended_at,
+    let input = transition::ObservationInput {
+        sandbox_id: sandbox.id,
+        owner: sandbox.owner,
+        name: sandbox.name,
+        status: sandbox.status.as_str(),
+        allocation: Allocation::from_sandbox(*sandbox),
         source_seq,
         source_revision: sandbox.revision,
-        revision,
-        has_started: previous.has_started || event.next_allocation.running,
-        totals: previous.totals.checked_add(&quantity)?,
-        ..previous.clone()
+        observed,
     };
-    Ok(Some((state, event)))
+    transition::observe_at(previous, &input, created_at, checkpoint, include_zero)
 }
 
 /// An older writer changed the aggregate without advancing its usage ledger.
 /// Preserve confirmed totals, exclude the uncertain tail and resume coverage.
+// formal: core — Exclude the uncertain interval, replay the observation and project the baseline tags. | sandbox_usage::observe_inner
 pub fn rebaseline(
     previous: &SandboxUsage,
     sandbox: &Observation<'_>,
     source_seq: u64,
     at: &str,
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
-    let mut anchor = previous.clone();
-    anchor.last_observed_at = timestamp(at)?.max(previous.last_observed_at);
-    Ok(
-        observe(Some(&anchor), sandbox, source_seq, at, true)?.map(|(mut state, mut event)| {
-            state.complete_lifecycle = false;
-            event.kind = UsageEventKind::Baseline;
-            (state, event)
-        }),
-    )
+    let anchor = transition::baseline_anchor(previous, timestamp(at)?);
+    let Some((mut state, mut event)) = observe(Some(&anchor), sandbox, source_seq, at, true)?
+    else {
+        return Ok(None);
+    };
+    transition::mark_baseline(&mut state, &mut event);
+    Ok(Some((state, event)))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_timestamp_rule(value, result)))]
 pub fn timestamp(value: &str) -> Result<u64, UsageError> {
-    seconds_from_rfc3339(value)
-        .filter(|value| *value > 0)
-        .ok_or(UsageError::InvalidTime)
+    match seconds_from_rfc3339(value) {
+        Some(seconds) if seconds > 0 => Ok(seconds),
+        _ => Err(UsageError::InvalidTime),
+    }
 }

@@ -17,4 +17,13 @@ pub open spec fn effective_home_limit_rule(
     }
 }
 
+pub open spec fn reserve_fits_rule(reserve: Option<u32>, ceiling: Option<u32>, result: bool) -> bool {
+    result <==> (reserve is None || ceiling is None || reserve->Some_0 <= ceiling->Some_0)
+}
+
+pub open spec fn reserves_fit_rule(policy: &AdmissionCeilings, result: bool) -> bool {
+    result <==> reserve_fits_rule(policy.existing_reserve.retained_homes, policy.retained_homes, true)
+        && reserve_fits_rule(policy.existing_reserve.active_sessions, policy.active_sessions, true)
+}
+
 }

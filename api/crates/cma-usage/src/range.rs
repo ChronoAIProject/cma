@@ -1,7 +1,6 @@
 //! Half-open intervals in UTC seconds.
 
-#[cfg(not(verus_keep_ghost))]
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -9,8 +8,6 @@ include!("range_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Range {
     pub from: u64,
     pub to: u64,
@@ -31,5 +28,26 @@ impl Range {
             from,
             to: self.to.min(other.to).max(from),
         }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Range", rename = "Range", deny_unknown_fields)]
+struct RangeWire {
+    from: u64,
+    to: u64,
+}
+
+impl Serialize for Range {
+    // formal: no decision — Encode the endpoints through the wire definition.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RangeWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Range {
+    // formal: no decision — Decode the endpoints through the wire definition.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RangeWire::deserialize(deserializer)
     }
 }

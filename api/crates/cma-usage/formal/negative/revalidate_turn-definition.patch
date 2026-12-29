@@ -1,0 +1,15 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -201,7 +201,7 @@
+         &&& current.settled == prior.settled
+     } else {
+-        result == Err(BudgetError::Unavailable) && *current == *prior
+-    }
+-}
+-
+-}
++        result == Err(BudgetError::Unavailable) && current.observed == prior.observed
++    }
++}
++
++}

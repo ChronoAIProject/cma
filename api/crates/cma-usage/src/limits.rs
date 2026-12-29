@@ -1,6 +1,5 @@
 //! Generic count limits used by later resource services.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -15,14 +14,25 @@ include!("limits_spec.rs");
 pub struct CountLimit(pub Option<u32>);
 
 impl CountLimit {
-    #[cfg(not(verus_keep_ghost))]
-    pub fn new(maximum: Option<u32>) -> Result<Self, crate::CoreError> {
-        if maximum == Some(0) {
-            return Err(crate::CoreError::InvalidRequest(
+    // formal: core — Map the verified optional count limit to the existing request error. | limits::CountLimit::nonzero
+    pub fn new(maximum: Option<u32>) -> Result<Self, cma_types::CoreError> {
+        Self::nonzero(maximum).ok_or_else(|| {
+            cma_types::CoreError::InvalidRequest(
                 "a configured count limit must be greater than zero".into(),
-            ));
+            )
+        })
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl CountLimit {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures count_limit_rule(maximum, result)))]
+    pub fn nonzero(maximum: Option<u32>) -> Option<Self> {
+        if maximum == Some(0) {
+            None
+        } else {
+            Some(Self(maximum))
         }
-        Ok(Self(maximum))
     }
 
     // formal: no decision — Return the stored optional maximum.

@@ -9,4 +9,8 @@ pub open spec fn count_admits_rule(
     }
 }
 
+pub open spec fn count_limit_rule(maximum: Option<u32>, result: Option<CountLimit>) -> bool {
+    result == if maximum == Some(0) { None } else { Some(CountLimit(maximum)) }
+}
+
 }

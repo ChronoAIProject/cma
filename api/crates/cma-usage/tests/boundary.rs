@@ -268,6 +268,136 @@ fn lifecycle_observations_keep_disk_and_stop_compute() {
 }
 
 #[test]
+fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
+    use cma_types::{SandboxId, SubjectId};
+    use cma_usage::{
+        sandbox_metrics::Status,
+        sandbox_usage::{
+            observe, observe_capture_checkpoint, rebaseline, Observation, UsageEventKind,
+        },
+    };
+
+    let sandbox_id = SandboxId("sbx_fixture".into());
+    let owner = SubjectId::new("owner-fixture");
+    let active = Observation {
+        id: &sandbox_id,
+        owner: &owner,
+        name: "first",
+        status: Status::Active,
+        created_at: "2023-11-14T22:13:20Z",
+        revision: 1,
+        has_runtime: true,
+        cpu_millis: 250,
+        memory_mib: 512,
+        home: None,
+    };
+    let (initial, _) = observe(None, &active, 1, active.created_at, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observe(Some(&initial), &active, 1, "2023-11-14T22:13:21Z", false),
+        Ok(None)
+    );
+    let renamed = Observation {
+        name: "updated",
+        ..active
+    };
+    assert_eq!(
+        observe(Some(&initial), &renamed, 1, active.created_at, true),
+        Err(UsageError::Conflict)
+    );
+
+    let updated = Observation {
+        name: "updated",
+        revision: 2,
+        ..active
+    };
+    let (state, event) = observe(Some(&initial), &updated, 2, "2023-11-14T22:13:19Z", false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.kind, UsageEventKind::StateChanged);
+    assert_eq!(event.started_at, 1_700_000_000);
+    assert_eq!(event.ended_at, 1_700_000_000);
+    assert_eq!(event.source_seq, 2);
+    assert_eq!(event.revision, 2);
+    assert_eq!(event.owner, owner);
+    assert_eq!(event.quantity, UsageTotals::default());
+    assert_eq!(state.name, "updated");
+    assert_eq!(state.tracking_started_at, 1_700_000_000);
+    assert_eq!(state.source_revision, 2);
+    assert!(state.complete_lifecycle);
+
+    let paused = Observation {
+        revision: 3,
+        status: Status::Paused,
+        has_runtime: false,
+        ..updated
+    };
+    let (baseline, event) = rebaseline(&state, &paused, 3, "2023-11-14T22:13:40Z")
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.kind, UsageEventKind::Baseline);
+    assert_eq!(event.started_at, 1_700_000_020);
+    assert_eq!(event.ended_at, 1_700_000_020);
+    assert_eq!(baseline.totals, UsageTotals::default());
+    assert!(!baseline.complete_lifecycle);
+
+    assert_eq!(
+        observe(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z", true),
+        Ok(None)
+    );
+    let (_, capture) =
+        observe_capture_checkpoint(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z")
+            .unwrap()
+            .unwrap();
+    assert_eq!(capture.kind, UsageEventKind::Checkpoint);
+    assert_eq!(capture.revision, 4);
+    assert_eq!(capture.ended_at, 1_700_000_030);
+    assert_eq!(capture.quantity, UsageTotals::default());
+}
+
+#[test]
+fn configured_capacity_requires_ordered_nonzero_dimensions() {
+    use cma_usage::{
+        admission::{AdmissionCeilings, ExistingReserve},
+        capacity_bounds::{CapacityBounds, RequestedCapacity},
+        limits::CountLimit,
+    };
+    let valid = CapacityBounds::new(1, 2, 3, 4).unwrap();
+    assert_eq!(
+        (
+            valid.min_cpu_millis,
+            valid.max_cpu_millis,
+            valid.min_memory_mib,
+            valid.max_memory_mib
+        ),
+        (1, 2, 3, 4)
+    );
+    assert!(
+        matches!(CapacityBounds::new(1, 2, 4, 3), Err(cma_types::CoreError::InvalidRequest(ref message)) if message == "capacity bounds require ordered, non-zero CPU and memory limits")
+    );
+    assert!(RequestedCapacity::new(4, 0).is_err());
+    assert_eq!(CountLimit::new(None).unwrap().maximum(), None);
+    assert!(CountLimit::new(Some(0)).is_err());
+    let policy = AdmissionCeilings {
+        retained_homes: Some(2),
+        active_sessions: Some(4),
+        existing_reserve: ExistingReserve {
+            retained_homes: Some(2),
+            active_sessions: Some(5),
+        },
+        ..AdmissionCeilings::default()
+    };
+    assert!(policy.validate().is_err());
+    assert!(AdmissionCeilings {
+        active_sessions: None,
+        ..policy
+    }
+    .validate()
+    .is_ok());
+}
+
+#[test]
 fn aggregate_rejects_chunks_longer_than_one_day() {
     use cma_usage::sandbox_metrics::aggregate::aggregate;
 
@@ -693,4 +823,274 @@ fn owner_liability_retains_exact_overage_and_preserves_state_on_overflow() {
         Err(BudgetError::Unavailable)
     );
     assert_eq!((owner, turn), before);
+}
+
+#[test]
+fn period_cloud_recording_preserves_period_and_replaces_equal_observation() {
+    use cma_usage::budget::{BudgetError, CloudObservation, PlatformPeriodLedger};
+
+    let mut ledger = PlatformPeriodLedger {
+        period_start: 10,
+        period_end: 100,
+        settings_revision: 10,
+        spent: 5,
+        reserved: 3,
+        adjustments: 1,
+        cloud: Some(CloudObservation {
+            observed_through: 20,
+            units: 4,
+            recorded_at: 22,
+            settings_revision: 1,
+        }),
+        closures: vec![],
+        evaluated_at: 30,
+        revision: 1,
+    };
+    let original = ledger.clone();
+    let observation = CloudObservation {
+        observed_through: 101,
+        units: 7,
+        recorded_at: 102,
+        settings_revision: 2,
+    };
+    assert_eq!(
+        ledger.record_cloud(observation),
+        Err(BudgetError::InvalidPolicy)
+    );
+    assert_eq!(ledger, original);
+
+    let observation = CloudObservation {
+        observed_through: 19,
+        units: 7,
+        recorded_at: 25,
+        settings_revision: 2,
+    };
+    assert_eq!(ledger.record_cloud(observation.clone()), Ok(()));
+    assert_eq!(ledger, original);
+    let equal_timestamp = CloudObservation {
+        observed_through: 20,
+        ..observation
+    };
+    assert_eq!(ledger.record_cloud(equal_timestamp.clone()), Ok(()));
+    assert_eq!(
+        ledger,
+        PlatformPeriodLedger {
+            cloud: Some(equal_timestamp),
+            ..original
+        }
+    );
+}
+
+#[test]
+fn platform_admission_preserves_order_and_ledger_on_refusal() {
+    use cma_usage::budget::{
+        BudgetError, Closure, ClosureReason, CloudObservation, CloudSpendPolicy,
+        PlatformBudgetPolicy, PlatformPeriodLedger,
+    };
+
+    let mut policy = PlatformBudgetPolicy {
+        period_cap: 100,
+        period_start: "1970-01-01T00:00:10Z".into(),
+        period_end: "1970-01-01T00:01:40Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy {
+            run_rate_units_per_day: 1,
+            max_observation_age_seconds: 10,
+        }),
+    };
+    let mut ledger = PlatformPeriodLedger::open(&policy, 1).unwrap();
+    ledger.cloud = Some(CloudObservation {
+        observed_through: 20,
+        units: 82,
+        recorded_at: 20,
+        settings_revision: 1,
+    });
+    let entered = ledger.admit(&policy, 2, 1, 20).unwrap();
+    assert_eq!(
+        entered,
+        vec![Closure {
+            reason: ClosureReason::SpendWarning,
+            since: 20,
+            settings_revision: 2,
+            committed_at_entry: 83,
+        }]
+    );
+    assert_eq!(ledger.reserved, 1);
+    assert_eq!(ledger.settings_revision, 2);
+
+    ledger.closures.clear();
+    let before = ledger.clone();
+    let refusal = ledger.admit(&policy, 3, 0, 20).unwrap_err();
+    assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
+    assert_eq!(
+        refusal.closures,
+        vec![
+            Closure {
+                reason: ClosureReason::SpendStop,
+                since: 20,
+                settings_revision: 3,
+                committed_at_entry: 83,
+            },
+            Closure {
+                reason: ClosureReason::SpendWarning,
+                since: 20,
+                settings_revision: 3,
+                committed_at_entry: 83,
+            }
+        ]
+    );
+    assert_eq!(ledger, before);
+
+    ledger.closures = vec![refusal.closures[0].clone()];
+    policy.period_end.clear();
+    let before = ledger.clone();
+    let refusal = ledger.admit(&policy, 9, 1, 100).unwrap_err();
+    assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
+    assert!(refusal.closures.is_empty());
+    assert_eq!(ledger, before);
+}
+
+#[test]
+fn owner_day_transition_preserves_open_liability() {
+    use cma_usage::budget::{BudgetError, BudgetPolicy, OwnerBudget, TurnReservation};
+
+    let mut policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut owner = OwnerBudget::default();
+    owner.reserve_liability(&policy, 31, 86_399).unwrap();
+    let prior = owner.clone();
+    policy.input_token_units = 4;
+    assert_eq!(
+        owner.reserve_liability(&policy, 1, 86_400),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(owner, prior);
+
+    policy.input_token_units = 2;
+    assert_eq!(
+        owner.reserve_liability(&policy, 70, 86_400),
+        Err(BudgetError::OwnerExhausted)
+    );
+    assert_eq!(owner, prior);
+    let turn = TurnReservation::new(policy.clone(), 86_399);
+    owner.settle(&turn, 86_400).unwrap();
+    assert_eq!(
+        owner,
+        OwnerBudget {
+            day: 1,
+            spent: 30,
+            reserved: 1,
+            token_units: Some([2, 3]),
+            day_timezone: Some("UTC".into()),
+        }
+    );
+
+    let prior = owner.clone();
+    assert_eq!(
+        owner.advance(&policy, 86_399),
+        Err(BudgetError::Unavailable)
+    );
+    policy.day_timezone = "Etc/UTC".into();
+    assert_eq!(
+        owner.advance(&policy, 86_400),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(owner, prior);
+    policy.usage_timeout_seconds = 301;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn request_quotes_preserve_validation_order_and_token_units() {
+    use cma_usage::budget::{BudgetError, BudgetPolicy, ModelRequest, RequestModelPolicy};
+
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut model = RequestModelPolicy {
+        model: "model".into(),
+        input_overhead_tokens: 4,
+    };
+    let mut request = ModelRequest {
+        model: "model".into(),
+        input_bytes: 5,
+        max_output_tokens: 2,
+        fingerprint: "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789".into(),
+    };
+    assert_eq!(request.fingerprint.len(), 64);
+    assert_eq!(model.quote(&policy, &request), Ok(24));
+    request.fingerprint.replace_range(63..64, "G");
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+    model.model.push('\u{2003}');
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::InvalidPolicy)
+    );
+}
+
+#[test]
+fn platform_evaluation_preserves_closure_order_and_revision_fences() {
+    use cma_usage::budget::{ClosureReason, CloudObservation, PlatformPeriodLedger};
+
+    let mut policy = daily_policy();
+    policy.period_cap = 100;
+    policy.warning_percent = 80;
+    policy.stop_percent = 90;
+    policy.protected_reserve = 4;
+    policy.lag_allowance = 3;
+    let mut ledger = PlatformPeriodLedger::open(&policy, 1).unwrap();
+    let now = ledger.period_start;
+    let unavailable = ledger.evaluate(&policy, 2, now).unwrap();
+    assert_eq!(
+        unavailable.entered[0].reason,
+        ClosureReason::MeteringUnavailable
+    );
+    assert_eq!(unavailable.entered[0].committed_at_entry, 0);
+    ledger.cloud = Some(CloudObservation {
+        observed_through: now,
+        units: 83,
+        recorded_at: now,
+        settings_revision: 2,
+    });
+    let evaluated = ledger.evaluate(&policy, 2, now).unwrap();
+    assert_eq!(evaluated.lifted, vec![ClosureReason::MeteringUnavailable]);
+    assert_eq!(
+        evaluated
+            .entered
+            .iter()
+            .map(|closure| closure.reason)
+            .collect::<Vec<_>>(),
+        vec![ClosureReason::SpendWarning, ClosureReason::SpendStop],
+    );
+    ledger.cloud.as_mut().unwrap().units = 0;
+    assert!(!ledger.evaluate(&policy, 2, now).unwrap().changed());
+    let lifted = ledger.evaluate(&policy, 3, now).unwrap();
+    assert_eq!(
+        lifted.lifted,
+        vec![ClosureReason::SpendWarning, ClosureReason::SpendStop]
+    );
+    assert!(ledger.closures.is_empty());
+    assert_eq!(ledger.settings_revision, 3);
+    assert_eq!(ledger.evaluated_at, now);
 }

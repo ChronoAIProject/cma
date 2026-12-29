@@ -2,8 +2,6 @@
 
 use crate::range::Range;
 
-#[cfg(not(verus_keep_ghost))]
-use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -11,8 +9,6 @@ include!("usage_amount_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Allocation {
     pub running: bool,
     pub cpu_millis: u32,
@@ -44,8 +40,6 @@ impl Allocation {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct UsageTotals {
     pub uptime_seconds: u64,
     pub cpu_millis_seconds: u64,

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -297,3 +297,3 @@
+         && slice.interval.end_ms.0 <= end
+-        && previous < slice.source_revision.0
++        && previous <= slice.source_revision.0
+         && slice.source_revision.0 <= capture
