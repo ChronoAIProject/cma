@@ -1,0 +1,81 @@
+[package]
+name = "cma-operation-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cma-operation.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "operation-runner"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate Workspace claim inputs into a probe and one custody action for the supplied store policy."
+items = [
+    "claim",
+    "claim::Action",
+    "claim::ClaimCustody",
+    "claim::ClaimCustody::Memory",
+    "claim::ClaimCustody::MongoBound",
+    "claim::ClaimCustody::MongoUnbound",
+    "claim::ClaimCustody::MongoUnbound::admitted_fence_present",
+    "claim::ClaimCustody::MongoUnbound::budget_ms",
+    "claim::ClaimCustody::MongoUnbound::deadline_at_ms",
+    "claim::ClaimCustody::MongoUnbound::executing",
+    "claim::Probe",
+    "claim::ProbeCustody",
+    "claim::ProbeCustody::Memory",
+    "claim::ProbeCustody::Memory::next_work_fence",
+    "claim::ProbeCustody::Memory::work_lease_present",
+    "claim::ProbeCustody::Mongo",
+    "claim::ProbeCustody::Mongo::binding_matches",
+    "claim::ProbeCustody::Mongo::staged_work_fence",
+    "claim::WorkspaceClaim",
+    "claim::WorkspaceClaim::custody",
+    "claim::WorkspaceClaim::incumbent_holder",
+    "claim::WorkspaceClaim::is_create_workspace",
+    "claim::WorkspaceClaim::lease_until_ms",
+    "claim::WorkspaceClaim::now_ms",
+    "claim::WorkspaceClaim::requesting_holder",
+    "claim::WorkspaceProbe",
+    "claim::WorkspaceProbe::attempts",
+    "claim::WorkspaceProbe::custody",
+    "claim::WorkspaceProbe::operation_present",
+    "claim::WorkspaceProbe::prepare_recovery_present",
+    "claim::WorkspaceProbe::preparing",
+    "claim::WorkspaceProbe::resolved_commit_present",
+    "claim::workspace_claim",
+    "claim::workspace_probe",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The in-memory and Mongo Workspace writers supply the custody facts."
+crates = ["layer2-core", "cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the pre-decode result to gate inspection and the action to choose the custody constructor."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the existing Workspace store paths for durable custody."
+instead = ["layer2-core", "cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the existing lifecycle value and store for lease construction or writes."
+instead = ["layer2-core", "cma"]
