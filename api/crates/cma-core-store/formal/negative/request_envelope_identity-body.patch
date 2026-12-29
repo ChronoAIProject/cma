@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -10 +10 @@
+-        Some(id) => id == record_id,
++        Some(_) => true,

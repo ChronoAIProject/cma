@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 pub mod owner_authority;
 pub mod phase;
 mod phase_encoding;
+pub mod record_checks;
 pub mod worker;
 pub mod worker_rules;
 pub use phase::AgentAccessPhase;
@@ -337,11 +338,14 @@ impl AgentAccessRecord {
             {
                 return Err(AgentAccessError::Invalid);
             }
-            if connection_binding.as_ref().is_some_and(|binding| {
-                connection.is_none()
-                    || binding.sandbox_id != self.requester.sandbox_id
-                    || Some(binding.scope_revision) != self.expected_scope_revision
-            }) {
+            if !record_checks::binding_matches(
+                self.requester.sandbox_id.as_str(),
+                self.expected_scope_revision,
+                connection.is_some(),
+                connection_binding
+                    .as_ref()
+                    .map(|binding| (binding.sandbox_id.as_str(), binding.scope_revision)),
+            ) {
                 return Err(AgentAccessError::Invalid);
             }
             let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -371,7 +375,7 @@ pub fn read(
     record
         .validate()
         .map_err(|_| AgentAccessError::Unavailable)?;
-    if value.get_str("_id").ok() != Some(&record.id) {
+    if !record_checks::envelope_matches(value.get_str("_id").ok(), &record.id) {
         return Err(AgentAccessError::Unavailable);
     }
     Ok(record)

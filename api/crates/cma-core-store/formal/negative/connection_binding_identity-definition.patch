@@ -1,0 +1,4 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -22 +21,0 @@
+-        &&& (matches ==> expected_revision == Some(revision))

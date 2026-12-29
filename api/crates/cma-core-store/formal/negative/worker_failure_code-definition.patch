@@ -1,10 +1,10 @@
 --- a/src/agent_access_requests/worker_rules_spec.rs
 +++ b/src/agent_access_requests/worker_rules_spec.rs
-@@ -12 +12 @@
--    }
-+    })
 @@ -41,2 +41,2 @@
 -    accepted <==> {
 -        &&& 1 <= code.len() <= 96
 +    code.len() > 0 ==> (accepted <==> {
 +        &&& code.len() <= 96
+@@ -44 +44 @@
+-    }
++    })

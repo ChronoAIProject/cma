@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -26 +26 @@
+-            connection_present && sandbox == request_sandbox && expected_revision == Some(revision)
++            connection_present && sandbox == request_sandbox
