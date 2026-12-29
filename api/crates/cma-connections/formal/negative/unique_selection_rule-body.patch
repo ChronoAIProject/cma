@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -954,7 +954,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unique_selection_rule(services@, result)))]
+ pub fn unique_selected_services(services: &[&str]) -> bool {
+-    let valid = valid_provider_metadata(services, services);
++    let valid = true;
+     #[cfg(verus_keep_ghost)]
+     proof! {
+         assert forall |i: int| 0 <= i < services.len() implies

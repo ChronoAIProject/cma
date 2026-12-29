@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -641,7 +641,7 @@
+@@ -650,7 +650,7 @@
  pub open spec fn visible_target_rule(
      owner: &str, caller: &str, active: bool, public: bool, result: bool,
  ) -> bool {

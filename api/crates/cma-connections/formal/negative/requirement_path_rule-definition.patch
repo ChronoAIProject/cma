@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -26,7 +26,7 @@
+@@ -37,7 +37,7 @@
  }
 
  pub open spec fn requirement_path_rule(agent: bool, has_active: bool, result: bool) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn active_mask_rule(selected: bool, observed: bool, satisfied: bool, result: bool) -> bool {
+ pub open spec fn active_mask_rule(

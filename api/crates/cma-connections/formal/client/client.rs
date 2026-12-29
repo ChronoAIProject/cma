@@ -8,6 +8,31 @@ fn measure_refresh_payload(cache: &usize) -> (size: usize)
     *cache
 }
 
+pub fn check_repository_prerequisite_rule() {
+    let actual = repository_scope_prerequisite(RepositoryScopeStatus::NeedsConnection, 9u64);
+    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in agent_lifecycle_repository_preflight_tests::repository_preflight_waits_for_repair_before_refusing_and_pins_connected_success
+}
+
+pub fn check_completed_login_rule() {
+    let actual = completed_login(Ok((17u64, false)));
+    assert(actual is Err && actual->Err_0 is Failed); // checks completed_login_rule with check_completed_login_rule in connections::subscriptions::tests::unreadable_login_completion_preserves_the_previous_cache
+}
+
+pub fn check_unique_selection_rule() {
+    let actual = unique_selected_services(&["first", "second", "first"]);
+    assert(!actual); // checks unique_selection_rule with check_unique_selection_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_projected_requirement_state_rule() {
+    let actual = project_requirement_state(13u64, 9u64, "first", Some("first"), Some(false));
+    assert(actual == 9u64); // checks projected_requirement_state_rule with check_projected_requirement_state_rule in ready_agent_and_active_handoff_have_distinct_provider_reads
+}
+
+pub fn check_row_labels_rule() {
+    let actual = connection_row_labels("cma:codex-subscription", Some("foreign name"), true, RowMode::Hosted);
+    assert(actual.display_name@ == "My Codex subscription"@ && actual.kind@ == "codex"@ && actual.connection_mode@ == "hosted"@); // checks row_labels_rule with check_row_labels_rule in ready_agent_and_active_handoff_have_distinct_provider_reads
+}
+
 pub fn check_binding_runtime_rule() {
     let actual = binding_runtime_matches(Some(5), Some(5), Some(false));
     assert(!actual); // checks binding_runtime_rule with check_binding_runtime_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
@@ -446,7 +471,7 @@ pub fn check_requirement_path_rule() {
 }
 
 pub fn check_active_mask_rule() {
-    let actual = mask_active_requirement(true, true, true);
+    let actual = mask_active_requirement("first", Some("second"), Some(false));
     assert(!actual); // checks active_mask_rule with check_active_mask_rule in ready_agent_and_active_handoff_have_distinct_provider_reads
 }
 

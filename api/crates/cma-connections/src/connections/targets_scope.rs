@@ -21,7 +21,8 @@ pub async fn resolve(
         .map(ServiceId::new)
         .collect::<Vec<_>>();
     selected.sort();
-    if selected.windows(2).any(|pair| pair[0] == pair[1]) {
+    let selected_ids = selected.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    if !crate::rules::unique_selected_services(&selected_ids) {
         return Err(ConnectionError::Changed);
     }
     let snapshot = store
@@ -73,7 +74,6 @@ pub async fn resolve(
         .map_err(|_| ConnectionError::Unavailable)?
         .baseline_services;
     let baseline_ids = baseline.iter().map(ServiceId::as_str).collect::<Vec<_>>();
-    let selected_ids = selected.iter().map(ServiceId::as_str).collect::<Vec<_>>();
     if !crate::rules::includes_baseline(&baseline_ids, &selected_ids) {
         return Err(ConnectionError::Changed);
     }

@@ -60,7 +60,7 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .content
             .connection_services_for_grants(&reaches);
         if let Some(initial) = sandbox.credential.selected_repository_connection() {
-            use crate::github::{GitHubRepositoryNeed, RepositoryScopeStatus};
+            use crate::{github::GitHubRepositoryNeed, rules::RepositoryScopeRefusal};
             use layer2_core::sandbox::RepositoryCredentialRequirement;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
             let need = match initial.requirement {
@@ -71,20 +71,25 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
                     GitHubRepositoryNeed::PrivateRepositoryRead
                 }
             };
-            match broker
+            let status = broker
                 .exact_github_scope_check(&sandbox.owner, &initial.selection.connection_id, need)
                 .await
-                .status()
-            {
-                RepositoryScopeStatus::Satisfied => (),
-                RepositoryScopeStatus::NeedsConnection => {
-                    return Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
-                        services: vec![initial.selection.service.clone()],
-                    });
-                }
-                RepositoryScopeStatus::Unavailable => return Err(unavailable()),
-            }
-            services.retain(|service| service != &initial.selection.service);
+                .status();
+            crate::rules::repository_scope_prerequisite(status, &initial.selection.service)
+                .map_err(|reason| match reason {
+                    RepositoryScopeRefusal::NeedsConnection(service) => {
+                        SandboxCredentialPrerequisiteError::ConnectionsRequired {
+                            services: vec![service.clone()],
+                        }
+                    }
+                    RepositoryScopeRefusal::Unavailable => unavailable(),
+                })?;
+            services.retain(|service| {
+                crate::rules::scoped_consent_includes(
+                    service.as_str(),
+                    initial.selection.service.as_str(),
+                )
+            });
         }
         self.check_services(&sandbox.owner, &services).await
     }

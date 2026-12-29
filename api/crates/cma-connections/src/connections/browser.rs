@@ -21,9 +21,7 @@ use layer2_core::{
     },
     Caller, ServiceId, SubjectId,
 };
-use layer3_adapter::codex::{
-    CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
-};
+use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
@@ -148,7 +146,7 @@ impl BrowserConnections {
         self.repository_scope_check = scope_check;
     }
 
-    // formal: open — Tokio join and the broker futures govern observations. Metadata uniqueness, readiness and active intent are checked, while the complete row and recovery projection remain open. | provider_metadata_rule
+    // formal: open — Tokio join and broker futures govern observations. Ordered IDs, metadata uniqueness, row labels, active state masking and readiness are checked. The complete composition of provider types and wire rows remains open. | provider_metadata_rule
     async fn check(
         &self,
         caller: &Caller,
@@ -242,39 +240,37 @@ impl BrowserConnections {
         let rows = requirements
             .into_iter()
             .map(|requirement| {
-                let descriptor = metadata
-                    .iter()
-                    .find(|item| item.service == requirement.service);
-                let is_model = CONNECTION_SERVICES.contains(requirement.service.as_str());
-                let display_name = match requirement.service.as_str() {
-                    CODEX_SUBSCRIPTION_CONNECTION => "My Codex subscription".to_owned(),
-                    PUBLIC_CODEX_SERVICE => "Chrono LLM (public)".to_owned(),
-                    _ => descriptor
-                        .and_then(|item| item.display_name.clone())
-                        .unwrap_or_else(|| "Required NyxID service".into()),
+                use crate::rules::RowMode;
+                let service = requirement.service.as_str();
+                let descriptor = crate::rules::first_service_index(service, &metadata_ids)
+                    .map(|index| &metadata[index]);
+                let mode = match descriptor.map(|item| item.connection_mode) {
+                    Some(ServiceConnectionMode::Hosted) => RowMode::Hosted,
+                    Some(ServiceConnectionMode::Manual) => RowMode::Manual,
+                    _ => RowMode::Unknown,
                 };
-                let state = if crate::rules::mask_active_requirement(
+                let labels = crate::rules::connection_row_labels(
+                    service,
+                    descriptor.and_then(|item| item.display_name.as_deref()),
+                    CONNECTION_SERVICES.contains(service),
+                    mode,
+                );
+                let state = crate::rules::project_requirement_state(
+                    requirement.state,
+                    ServiceRequirementState::Missing,
+                    service,
                     request
                         .active
                         .as_ref()
-                        .is_some_and(|active| active.service_id == requirement.service),
-                    active_state.is_some(),
-                    active_state == Some(BrokerHandoffState::Satisfied),
-                ) {
-                    ServiceRequirementState::Missing
-                } else {
-                    requirement.state
-                };
+                        .map(|active| active.service_id.as_str()),
+                    active_state.map(|state| state == BrokerHandoffState::Satisfied),
+                );
                 ConnectionRow {
                     service: requirement.service,
-                    display_name,
-                    kind: if is_model { "codex" } else { "nyxid" },
+                    display_name: labels.display_name.to_owned(),
+                    kind: labels.kind,
                     state,
-                    connection_mode: match descriptor.map(|item| item.connection_mode) {
-                        Some(ServiceConnectionMode::Hosted) => "hosted",
-                        Some(ServiceConnectionMode::Manual) => "manual",
-                        _ => "unknown",
-                    },
+                    connection_mode: labels.connection_mode,
                 }
             })
             .collect::<Vec<_>>();

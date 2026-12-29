@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -688,7 +688,7 @@
+@@ -742,7 +742,7 @@
      ))]
      while index < limit {
          if available[index] == b'\n' {

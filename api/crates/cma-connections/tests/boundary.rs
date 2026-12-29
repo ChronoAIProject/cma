@@ -522,9 +522,25 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
             serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         assert_eq!(body["owner"], "owner");
         assert_eq!(body["ready"], ready);
+        let connection_mode = if ready { "unknown" } else { "hosted" };
         assert_eq!(
-            body["services"][1]["state"],
-            if ready { "satisfied" } else { "missing" }
+            body["services"],
+            json!([
+                {
+                    "service": "api-example",
+                    "display_name": if ready { "Required NyxID service" } else { "Example service" },
+                    "kind": "nyxid",
+                    "state": "satisfied",
+                    "connection_mode": connection_mode,
+                },
+                {
+                    "service": "cma:codex-subscription",
+                    "display_name": "My Codex subscription",
+                    "kind": "codex",
+                    "state": if ready { "satisfied" } else { "missing" },
+                    "connection_mode": connection_mode,
+                },
+            ])
         );
         if ready {
             assert!(body.get("active_state").is_none());

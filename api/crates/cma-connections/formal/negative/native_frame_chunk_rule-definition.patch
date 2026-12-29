@@ -10,10 +10,7 @@
 -    &&& newline ==> (consumed > 0 && available[consumed as int - 1] == 10u8)
 -    &&& !newline ==> consumed as int == limit
 -    &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
--}
--
--}
 +    true
-+}
-+
-+}
+ }
+
+ pub open spec fn projected_requirement_state_rule<T>(

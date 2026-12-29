@@ -228,16 +228,22 @@ impl CodexSubscriptions {
                 }
             }
         };
-        let (cache, state) = match outcome {
-            Ok(cache)
-                if SubscriptionTokens::from_native_cache(&cache)
-                    .is_ok_and(|tokens| tokens.usable_at(SystemTime::now())) =>
-            {
-                (Some(cache), BrokerHandoffState::Satisfied)
+        use crate::rules::LoginFailure;
+        let observed = match outcome {
+            Ok(cache) => {
+                let usable = SubscriptionTokens::from_native_cache(&cache)
+                    .is_ok_and(|tokens| tokens.usable_at(SystemTime::now()));
+                Ok((cache, usable))
             }
-            Err(SubscriptionError::Expired) => (None, BrokerHandoffState::Expired),
-            Err(SubscriptionError::Cancelled) => (None, BrokerHandoffState::Cancelled),
-            _ => (None, BrokerHandoffState::Failed),
+            Err(SubscriptionError::Expired) => Err(LoginFailure::Expired),
+            Err(SubscriptionError::Cancelled) => Err(LoginFailure::Cancelled),
+            Err(_) => Err(LoginFailure::Failed),
+        };
+        let (cache, state) = match crate::rules::completed_login(observed) {
+            Ok(cache) => (Some(cache), BrokerHandoffState::Satisfied),
+            Err(LoginFailure::Expired) => (None, BrokerHandoffState::Expired),
+            Err(LoginFailure::Cancelled) => (None, BrokerHandoffState::Cancelled),
+            Err(LoginFailure::Failed) => (None, BrokerHandoffState::Failed),
         };
         if self
             .update_login(&owner, &pending.intent, cache, Some(state))

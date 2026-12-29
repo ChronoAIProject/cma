@@ -331,3 +331,31 @@ async fn finished_login_publishes_renewable_authority_before_it_becomes_satisfie
     );
     assert_eq!(native.calls.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn unreadable_login_completion_preserves_the_previous_cache() {
+    let (manager, store, native, owner) = fixture(cache("account", 3600)).await;
+    let original = store.get(&owner).await.unwrap().unwrap().cache;
+    manager.start(&owner, "unreadable-cache").await.unwrap();
+    native
+        .completion
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .send(Ok(SecretValue::new("invalid fixture".into())))
+        .unwrap();
+    let terminal = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let login = manager.status(&owner, "unreadable-cache").await.unwrap();
+            if login.state != BrokerHandoffState::Pending {
+                break login.state;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(terminal, BrokerHandoffState::Failed);
+    assert_eq!(store.get(&owner).await.unwrap().unwrap().cache, original);
+}

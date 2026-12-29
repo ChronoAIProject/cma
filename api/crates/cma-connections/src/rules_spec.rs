@@ -40,8 +40,10 @@ pub open spec fn requirement_path_rule(agent: bool, has_active: bool, result: bo
     !result <==> (!agent || has_active)
 }
 
-pub open spec fn active_mask_rule(selected: bool, observed: bool, satisfied: bool, result: bool) -> bool {
-    !result <==> (!selected || !observed || satisfied)
+pub open spec fn active_mask_rule(
+    service: &str, active: Option<&str>, satisfied: Option<bool>, result: bool,
+) -> bool {
+    result <==> (active is Some && active->Some_0@ == service@ && satisfied == Some(false))
 }
 
 pub open spec fn active_subscription_intent_rule(
@@ -673,6 +675,57 @@ pub open spec fn native_frame_chunk_rule(
     &&& newline ==> (consumed > 0 && available[consumed as int - 1] == 10u8)
     &&& !newline ==> consumed as int == limit
     &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
+}
+
+pub open spec fn projected_requirement_state_rule<T>(
+    reported: T, missing: T, service: &str, active: Option<&str>, satisfied: Option<bool>, result: T,
+) -> bool {
+    let mask = active is Some && active->Some_0@ == service@ && satisfied == Some(false);
+    &&& mask ==> result == missing
+    &&& !mask ==> result == reported
+}
+
+pub open spec fn unique_selection_rule(services: Seq<&str>, result: bool) -> bool {
+    result <==> (forall |i: int, j: int| 0 <= i < j < services.len()
+        ==> (#[trigger] services[i])@ != (#[trigger] services[j])@)
+}
+
+pub open spec fn completed_login_rule<T>(
+    observed: Result<(T, bool), LoginFailure>, result: Result<T, LoginFailure>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok && observed->Ok_0.1)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0.0
+    &&& (observed is Err) ==> result == Err(observed->Err_0)
+    &&& (observed is Ok && !observed->Ok_0.1) ==> result == Err(LoginFailure::Failed)
+}
+
+pub open spec fn repository_prerequisite_rule<T>(
+    status: RepositoryScopeStatus, service: T, result: Result<(), RepositoryScopeRefusal<T>>,
+) -> bool {
+    &&& (result is Ok) <==> (status is Satisfied)
+    &&& (status is NeedsConnection) ==> match result {
+        Err(RepositoryScopeRefusal::NeedsConnection(required)) => required == service,
+        _ => false,
+    }
+    &&& (status is Unavailable) ==> (result is Err && result->Err_0 is Unavailable)
+}
+
+pub open spec fn row_labels_rule(
+    service: &str, provider_name: Option<&str>, model: bool, mode: RowMode, result: RowLabels<'_>,
+) -> bool {
+    let subscription = service@ == "cma:codex-subscription"@;
+    let public_model = service@ == "chrono-llm-public"@;
+    &&& subscription ==> result.display_name@ == "My Codex subscription"@
+    &&& public_model ==> result.display_name@ == "Chrono LLM (public)"@
+    &&& (!subscription && !public_model && provider_name is Some)
+        ==> result.display_name@ == provider_name->Some_0@
+    &&& (!subscription && !public_model && provider_name is None)
+        ==> result.display_name@ == "Required NyxID service"@
+    &&& model ==> result.kind@ == "codex"@
+    &&& !model ==> result.kind@ == "nyxid"@
+    &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
+    &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
+    &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
 }
 
 }

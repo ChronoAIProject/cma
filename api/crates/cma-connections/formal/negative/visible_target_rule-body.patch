@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -836,7 +836,7 @@
+@@ -949,7 +949,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visible_target_rule(owner, caller, active, public, result)))]
  pub fn visible_target(owner: &str, caller: &str, active: bool, public: bool) -> bool {
@@ -8,4 +8,4 @@
 +    active
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unmanaged_prerequisite_rule(valid, present, result)))]
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unique_selection_rule(services@, result)))]

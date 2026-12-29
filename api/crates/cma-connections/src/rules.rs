@@ -101,9 +101,70 @@ pub fn use_requirements_first(agent: bool, has_active: bool) -> bool {
     agent && !has_active
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_mask_rule(selected, observed, satisfied, result)))]
-pub fn mask_active_requirement(selected: bool, observed: bool, satisfied: bool) -> bool {
-    selected && observed && !satisfied
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_mask_rule(service, active, satisfied, result)))]
+pub fn mask_active_requirement(
+    service: &str,
+    active: Option<&str>,
+    satisfied: Option<bool>,
+) -> bool {
+    match (active, satisfied) {
+        (Some(active_id), Some(false)) => active_id == service,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projected_requirement_state_rule(reported, missing, service, active, satisfied, result)))]
+pub fn project_requirement_state<T>(
+    reported: T,
+    missing: T,
+    service: &str,
+    active: Option<&str>,
+    satisfied: Option<bool>,
+) -> T {
+    if mask_active_requirement(service, active, satisfied) {
+        missing
+    } else {
+        reported
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RowMode {
+    Hosted,
+    Manual,
+    Unknown,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RowLabels<'a> {
+    pub display_name: &'a str,
+    pub kind: &'static str,
+    pub connection_mode: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures row_labels_rule(service, provider_name, model, mode, result)))]
+pub fn connection_row_labels<'a>(
+    service: &str,
+    provider_name: Option<&'a str>,
+    model: bool,
+    mode: RowMode,
+) -> RowLabels<'a> {
+    let display_name = if service == "cma:codex-subscription" {
+        "My Codex subscription"
+    } else if service == "chrono-llm-public" {
+        "Chrono LLM (public)"
+    } else {
+        provider_name.unwrap_or("Required NyxID service")
+    };
+    RowLabels {
+        display_name,
+        kind: if model { "codex" } else { "nyxid" },
+        connection_mode: match mode {
+            RowMode::Hosted => "hosted",
+            RowMode::Manual => "manual",
+            RowMode::Unknown => "unknown",
+        },
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_subscription_intent_rule(active, services@, result)))]
@@ -159,6 +220,22 @@ pub enum PendingState {
     Keep,
     Expired,
     Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LoginFailure {
+    Expired,
+    Cancelled,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completed_login_rule(observed, result)))]
+pub fn completed_login<T>(observed: Result<(T, bool), LoginFailure>) -> Result<T, LoginFailure> {
+    match observed {
+        Ok((cache, true)) => Ok(cache),
+        Ok((_, false)) => Err(LoginFailure::Failed),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observe_login_rule(pending, expired, stale, result)))]
@@ -875,6 +952,19 @@ pub fn visible_target(owner: &str, caller: &str, active: bool, public: bool) -> 
     active && (owner == caller || public)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unique_selection_rule(services@, result)))]
+pub fn unique_selected_services(services: &[&str]) -> bool {
+    let valid = valid_provider_metadata(services, services);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall |i: int| 0 <= i < services.len() implies
+            service_selected(#[trigger] services@[i], services@) by {
+            assert(services@[i]@ == services@[i]@);
+        }
+    }
+    valid
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unmanaged_prerequisite_rule(valid, present, result)))]
 pub fn unmanaged_prerequisite(valid: bool, present: bool) -> bool {
     valid && present
@@ -886,6 +976,33 @@ pub fn missing_prerequisite<T>(service: T, missing: bool) -> Option<T> {
         Some(service)
     } else {
         None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryScopeStatus {
+    Satisfied,
+    NeedsConnection,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryScopeRefusal<T> {
+    NeedsConnection(T),
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_prerequisite_rule(status, service, result)))]
+pub fn repository_scope_prerequisite<T>(
+    status: RepositoryScopeStatus,
+    service: T,
+) -> Result<(), RepositoryScopeRefusal<T>> {
+    match status {
+        RepositoryScopeStatus::Satisfied => Ok(()),
+        RepositoryScopeStatus::NeedsConnection => {
+            Err(RepositoryScopeRefusal::NeedsConnection(service))
+        }
+        RepositoryScopeStatus::Unavailable => Err(RepositoryScopeRefusal::Unavailable),
     }
 }
 
