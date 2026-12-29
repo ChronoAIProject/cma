@@ -22,7 +22,7 @@ pub struct DocumentTombstone {
 }
 
 impl DocumentTombstone {
-    // formal: blocked — Validate tombstone identity, consecutive revisions and timestamp.
+    // formal: blocked — cma_types::seconds_from_rfc3339 supplies timestamp validity to validate_tombstone, which checks the exact receipt fields.
     pub fn validate(&self) -> Result<(), DocumentError> {
         crate::rules::validate_tombstone(
             self.receipt.id.as_bytes(),
@@ -34,7 +34,7 @@ impl DocumentTombstone {
         )
     }
 
-    // formal: blocked — Check the tombstone before matching owner, key and revision.
+    // formal: blocked — serde_json::to_vec in fingerprint and Sha256::digest supply the request and owner values to deletion_replay after receipt validation.
     fn replay(
         &self,
         owner: &str,
@@ -63,7 +63,7 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — Apply the owner and revision fence before deletion.
+    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. delete_admission and deletion_revision decide the new-delete path.
     pub async fn delete(
         &self,
         caller: &Caller,

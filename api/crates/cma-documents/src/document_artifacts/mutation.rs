@@ -3,7 +3,7 @@ pub(super) use crate::rules::Command;
 use crate::Caller;
 
 impl DocumentService {
-    // formal: blocked — Validate changes before admitting a revision.
+    // formal: blocked — The mutate future reaches DocumentStore through mutate_guarded. Its entry point validates write size, title and Markdown before suspension.
     pub async fn update(
         &self,
         caller: &Caller,
@@ -23,7 +23,7 @@ impl DocumentService {
             .await?
             .document)
     }
-    // formal: blocked — Apply a recipient grant against the expected revision.
+    // formal: no decision — Forward the supplied subject and payload as Grant and return its document.
     pub async fn grant(
         &self,
         caller: &Caller,
@@ -37,7 +37,7 @@ impl DocumentService {
             .await?
             .document)
     }
-    // formal: blocked — Reject an invalid subject before applying a grant revocation.
+    // formal: blocked — The mutate future reaches DocumentStore through mutate_guarded. subject_text checks the supplied subject before that call.
     pub async fn revoke(
         &self,
         caller: &Caller,
@@ -60,7 +60,7 @@ impl DocumentService {
             .await?
             .document)
     }
-    // formal: blocked — Validate the link token before changing policy.
+    // formal: blocked — The mutate future reaches DocumentStore through mutate_guarded. digest_bytes checks the actual token before that call.
     pub async fn create_link(
         &self,
         caller: &Caller,
@@ -74,7 +74,7 @@ impl DocumentService {
         self.mutate(caller, id, None, key, Command::Link(body))
             .await
     }
-    // formal: blocked — Validate the link identifier before revocation.
+    // formal: blocked — The mutate future reaches DocumentStore through mutate_guarded. id_bytes checks the actual link identifier before that call.
     pub async fn revoke_link(
         &self,
         caller: &Caller,
@@ -97,7 +97,7 @@ impl DocumentService {
             .await?
             .document)
     }
-    // formal: blocked — Validate the body before admitting the comment.
+    // formal: blocked — The mutate future reaches DocumentStore through mutate_guarded. checked_comment checks the original body before that call.
     pub async fn comment(
         &self,
         caller: &Caller,
@@ -106,17 +106,13 @@ impl DocumentService {
         key: &str,
         body: CreateDocumentComment,
     ) -> Result<DocumentMutation, DocumentError> {
-        if !crate::rules::valid_comment(
-            body.body.len(),
-            !body.body.trim().is_empty(),
-            body.body.contains('\0'),
-        ) {
+        if !crate::rules::checked_comment(&body.body) {
             return Err(DocumentError::Invalid);
         }
         self.mutate(caller, id, token, key, Command::Comment(body))
             .await
     }
-    // formal: blocked — Validate the identifier before removing the comment.
+    // formal: blocked — The mutate future reaches DocumentStore through mutate_guarded. id_bytes checks the actual comment identifier before that call.
     pub async fn remove_comment(
         &self,
         caller: &Caller,
@@ -152,7 +148,7 @@ impl DocumentService {
         self.mutate_guarded(caller, id, token, key, command, None)
             .await
     }
-    // formal: blocked — Recheck authority, resolve replay, apply one revision and retry only after a lost compare-exchange.
+    // formal: blocked — DocumentStore compare_exchange variants return the atomic outcome, RuntimeGuard::validate rechecks attribution, and BTreeMap::get and insert bind keyed receipts. mutation_policy, replay_outcome, next_revision, and commit_target cover the pure policy. The async retry and receipt insertion order remain open.
     pub(super) async fn mutate_guarded(
         &self,
         caller: &Caller,
@@ -178,9 +174,10 @@ impl DocumentService {
             }
             if let Some(receipt) = record.receipts.get(&receipt_key) {
                 crate::rules::replay_fingerprint(&receipt.fingerprint, &fingerprint)?;
-                let mut outcome = receipt.outcome.clone();
-                outcome.document.access = access(caller, token, &record)?;
-                return Ok(outcome);
+                return crate::rules::replay_outcome(
+                    receipt.outcome.clone(),
+                    access(caller, token, &record),
+                );
             }
             if let Command::Grant(subject, _) = &command {
                 // A replay never depends on the recipient's current registration.
@@ -246,7 +243,7 @@ impl DocumentService {
         }
         Err(DocumentError::Conflict)
     }
-    // formal: blocked — Apply the selected command to the aggregate and return the corresponding receipt and optional source.
+    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. Link, comment and immutable revision frames remain open.
     async fn apply(
         &self,
         caller: &Caller,
@@ -293,22 +290,10 @@ impl DocumentService {
                 });
             }
             Command::Grant(subject, body) => {
-                let count = record.shares.len();
-                let existing = record.shares.iter_mut().find(|s| &s.subject == subject);
-                crate::rules::grant(count, existing.is_some())?;
-                if let Some(share) = existing {
-                    share.permission = body.permission;
-                } else {
-                    record.shares.push(DocumentShare {
-                        subject: subject.clone(),
-                        permission: body.permission,
-                    });
-                }
+                crate::rules::store_grant(&mut record.shares, subject.clone(), body.permission)?;
             }
             Command::Revoke(subject, _) => {
-                let removed = crate::rules::remove_share(&mut record.shares, subject);
-                crate::rules::revocation(removed)?;
-                while crate::rules::remove_share(&mut record.shares, subject) {}
+                crate::rules::revoke_grants(&mut record.shares, subject)?;
             }
             Command::Link(body) => {
                 let token_sha256 = digest(body.token.as_bytes());

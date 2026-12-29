@@ -30,7 +30,7 @@ struct Publication<'a> {
     edit: Option<(i64, &'a str, &'a str)>,
 }
 
-// formal: blocked — Validate the publication and bound its transaction deadline.
+// formal: blocked — tokio::time::timeout bounds Publication::run after preparation.
 pub(super) async fn publish(
     store: &MongoDocumentStore,
     record: &StoredDocument,
@@ -46,7 +46,7 @@ pub(super) async fn publish(
         })?
 }
 
-// formal: blocked — Validate the source identity and exact edit receipt before publication.
+// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. edit_metadata and references check the exact receipt and immutable reference.
 fn prepare<'a>(
     record: &'a StoredDocument,
     source: &'a DocumentSourceReservation,
@@ -66,9 +66,7 @@ fn prepare<'a>(
     let edit = match edit {
         Some((expected, key)) => {
             let receipt = record.receipts.get(key).ok_or(DocumentError::Corrupt)?;
-            if receipt.outcome.document != record.metadata {
-                return Err(DocumentError::Corrupt);
-            }
+            crate::rules::edit_metadata(&receipt.outcome.document, &record.metadata)?;
             Some((expected as i64, key, receipt.fingerprint.as_str()))
         }
         None => None,
@@ -118,7 +116,7 @@ pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     }
 }
 
-// formal: blocked — Check the immutable revision against the supplied source.
+// formal: core — Supply the immutable revision fields and generated key to the exact reference rule. | rules::references
 fn references(record: &StoredDocument, revision: u64, source: &DocumentSourceReservation) -> bool {
     crate::rules::references(
         &record.revisions,
@@ -142,7 +140,7 @@ impl From<mongodb::error::Error> for WriteError {
 }
 
 impl Publication<'_> {
-    // formal: blocked — Reconcile publication under bounded transaction retries.
+    // formal: blocked — MongoDocumentHooks::commit_transaction supplies committed, retry, unknown or failed. ClientSession::operation_time binds an unknown outcome to majority reconciliation.
     async fn run(&self, store: &MongoDocumentStore) -> Result<bool, DocumentError> {
         let ledger = store.quota(true).rows;
         for _ in 0..ATTEMPTS {
@@ -189,7 +187,7 @@ impl Publication<'_> {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — Check the current record and ledger facts before the transaction writes.
+    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. Actual owner fence, publication CAS and ordered slot writes remain open.
     async fn write(
         &self,
         store: &MongoDocumentStore,
@@ -311,7 +309,7 @@ impl Publication<'_> {
         Ok(true)
     }
 
-    // formal: blocked — Resolve the exact persisted outcome after an uncertain commit.
+    // formal: blocked — MongoDB snapshot_time and find_one supply the majority record at the observed operation time. BTreeMap::get supplies the edit receipt. operation_evidence, legacy_marker and reconciled check the exact replay evidence and result.
     async fn reconcile(
         &self,
         rows: &Collection<Document>,
@@ -338,13 +336,25 @@ impl Publication<'_> {
             Some((_, audit)) => audit,
             None => decode(&raw)?,
         };
-        let exact = match self.edit {
-            Some((_, key, fingerprint)) => current.receipts.get(key).is_some_and(|receipt| {
-                receipt.fingerprint == fingerprint
-                    && receipt.outcome.document.revision == self.record.metadata.revision
-            }),
-            None => current.creation_fingerprint == self.record.creation_fingerprint,
-        };
+        let edit = self.edit.map(|(_, key, fingerprint)| {
+            (
+                fingerprint,
+                current.receipts.get(key).map(|receipt| {
+                    (
+                        receipt.fingerprint.as_str(),
+                        receipt.outcome.document.revision,
+                    )
+                }),
+            )
+        });
+        let exact = crate::rules::operation_evidence(
+            (
+                &current.creation_fingerprint,
+                &self.record.creation_fingerprint,
+            ),
+            edit,
+            self.record.metadata.revision,
+        );
         crate::rules::replay_evidence(
             &current.metadata.owner_subject,
             &self.record.metadata.owner_subject,
@@ -358,7 +368,7 @@ impl Publication<'_> {
             .await
             .map_err(super::quota::unavailable)?
             .ok_or(DocumentError::Unavailable)?;
-        if row != self.marker || self.fence.is_some() {
+        let evidence = if !crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) {
             let authority = Authority::decode(&row)?;
             let compatible = self.fence.map_or(authority.generation == 1, |fence| {
                 authority.generation == fence.generation()
@@ -369,10 +379,12 @@ impl Publication<'_> {
                 authority.state,
                 terminal,
                 authority.source == *self.source,
-            )?;
-        }
+            )
+        } else {
+            Ok(())
+        };
         // Another attempt with the same key could have supplied the durable
         // response. Reload it through the normal creation or receipt replay.
-        Ok(false)
+        crate::rules::reconciled(evidence)
     }
 }

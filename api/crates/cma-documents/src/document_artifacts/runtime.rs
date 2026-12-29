@@ -27,15 +27,17 @@ struct Authenticated<'a, A: DocumentRuntimeAuthentication + ?Sized> {
 }
 #[async_trait::async_trait]
 impl<A: DocumentRuntimeAuthentication + ?Sized> RuntimeGuard for Authenticated<'_, A> {
-    // formal: blocked — Authenticate again and compare the full requester and stored attribution.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate returns the current identity, and its associated Eq decides full requester equality. runtime_authority checks the recorded owner and agent.
     async fn validate(&self, record: Option<&StoredDocument>) -> Result<(), DocumentError> {
         let current = self.auth.authenticate(self.capability).await?;
-        crate::rules::publication(
+        crate::rules::runtime_authority(
             current == self.requester,
+            current.owner().as_str(),
+            current.agent().as_str(),
             record.map(|r| {
                 (
-                    r.metadata.owner_subject == current.owner().as_str(),
-                    r.runtime_author_agent_id.as_deref() == Some(current.agent().as_str()),
+                    r.metadata.owner_subject.as_str(),
+                    r.runtime_author_agent_id.as_deref(),
                 )
             }),
         )
@@ -52,7 +54,7 @@ impl<A: DocumentRuntimeAuthentication + ?Sized> Authenticated<'_, A> {
     }
 }
 impl DocumentService {
-    // formal: blocked — Recheck runtime identity and document authority before returning the selected revision.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate, DocumentStore::get and the supplied project callback supply the delivery outcomes. select_revision and release cover revision choice and the final guard result.
     pub async fn deliverable_for_agent<A: DocumentRuntimeAuthentication + ?Sized, T>(
         &self,
         auth: &A,
@@ -82,7 +84,7 @@ impl DocumentService {
 
     /// Publish on behalf of the currently authenticated runtime owner. Caller
     /// supplied provenance is replaced with the exact confirmed Agent identity.
-    // formal: blocked — Bind origin and operation identity to the authenticated Agent before creation.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate supplies the Agent attribution, and the create_guarded future rechecks it before persistence.
     pub async fn create_for_agent<A: DocumentRuntimeAuthentication + ?Sized>(
         &self,
         auth: &A,
@@ -103,7 +105,7 @@ impl DocumentService {
     }
     /// A runtime can revise only its own attributed documents; every replay and
     /// metadata commit revalidates the original runtime/conversation authority.
-    // formal: blocked — Validate the edit before authentication and recheck the original Agent during mutation.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate supplies the current Agent after valid_update. mutate_guarded then rechecks it at the async mutation boundary.
     pub async fn update_for_agent<A: DocumentRuntimeAuthentication + ?Sized>(
         &self,
         auth: &A,
@@ -139,7 +141,7 @@ impl DocumentService {
     }
 }
 
-// formal: blocked — Validate the operation key before hashing the Agent-scoped request.
+// formal: blocked — serde_json::to_vec in fingerprint encodes the Agent-scoped tuple before SHA-256. operation_key_bytes checks the original key.
 fn runtime_key(
     requester: &impl DocumentRuntimeIdentity,
     key: &str,

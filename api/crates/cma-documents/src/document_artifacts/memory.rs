@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 struct Recipients(Vec<SubjectId>);
 
 /// Explicit registered subjects for document sharing fixtures.
-// formal: blocked — Refuse recipient lookup when the directory is unavailable.
+// formal: no decision — Collect the supplied test subjects into the in-memory recipient port.
 pub fn recipient_directory(subjects: &[&str]) -> Arc<dyn DocumentRecipientDirectory> {
     Arc::new(Recipients(
         subjects.iter().map(|s| SubjectId::new(*s)).collect(),

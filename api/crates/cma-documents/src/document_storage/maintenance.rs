@@ -30,7 +30,7 @@ pub struct StorageMaintenance {
 }
 
 impl StorageMaintenance {
-    // formal: blocked — Build the maintenance client and its scoped token source.
+    // formal: blocked — reqwest::ClientBuilder::build and url::Url::parse supply client and endpoint construction failures.
     pub fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -63,7 +63,7 @@ impl StorageMaintenance {
         crate::document_artifacts::digest(self.objects.as_str().as_bytes())
     }
 
-    // formal: blocked — Refresh a rejected token once within the operation deadline.
+    // formal: blocked — reqwest::RequestBuilder::send supplies the first HTTP status, and StorageToken::current obtains a fresh credential after rejection. The replay sequencing remains open.
     async fn send(
         &self,
         method: Method,
@@ -94,7 +94,7 @@ impl StorageMaintenance {
         Err(DocumentError::Unavailable.into())
     }
 
-    // formal: blocked — Classify the delete response for this source key.
+    // formal: blocked — reqwest::Response::status supplies the HTTP classification and url::Url::query_pairs_mut encodes the key. The exact 200/204/404 classification remains open.
     async fn delete_object(
         &self,
         key: &str,
@@ -110,7 +110,7 @@ impl StorageMaintenance {
         }
     }
 
-    // formal: blocked — Construct the bucket endpoint from the configured object URL.
+    // formal: blocked — url::Url::path supplies the path for strip_suffix, and Url::set_path plus set_query build the bucket endpoint.
     fn bucket_url(&self) -> Option<url::Url> {
         let path = self.objects.path().strip_suffix("/objects")?;
         let mut url = self.objects.clone();
@@ -119,7 +119,7 @@ impl StorageMaintenance {
         Some(url)
     }
 
-    // formal: blocked — Validate the bounded bucket listing before returning selected keys.
+    // formal: blocked — serde_json::from_slice supplies the bucket payload. Vec::sort and Vec::dedup establish order and uniqueness. bucket_key, after_cursor and bucket_cursor check prefix, grammar, continuation and page boundary.
     async fn list_objects_from_bucket(
         &self,
         prefix: &str,
@@ -137,27 +137,19 @@ impl StorageMaintenance {
         if reply.error.is_some() {
             return Err(DocumentError::Corrupt.into());
         }
-        let mut keys: Vec<String> = reply
-            .data
-            .objects
-            .into_iter()
-            .map(|entry| entry.key)
-            .filter(|key| key.starts_with(prefix))
-            .collect();
-        if keys.iter().any(|key| !valid_key(key)) {
-            return Err(DocumentError::Corrupt.into());
+        let mut keys = Vec::new();
+        for object in reply.data.objects {
+            if crate::rules::bucket_key(object.key.as_bytes(), prefix.as_bytes())? {
+                keys.push(object.key);
+            }
         }
         keys.sort();
         keys.dedup();
         if let Some(after) = cursor {
-            keys.retain(|key| key.as_str() > after);
+            keys.retain(|key| crate::rules::after_cursor(key.as_bytes(), after.as_bytes()));
         }
-        let next = if keys.len() > MAX_BLOB_PAGE_KEYS {
-            keys.truncate(MAX_BLOB_PAGE_KEYS);
-            keys.last().cloned()
-        } else {
-            None
-        };
+        let next = crate::rules::bucket_cursor(&keys).map(str::to_owned);
+        keys.truncate(MAX_BLOB_PAGE_KEYS);
         if next
             .as_ref()
             .is_some_and(|n| n.len() > MAX_BLOB_CURSOR_BYTES)
@@ -167,7 +159,7 @@ impl StorageMaintenance {
         Ok(BlobPage { keys, next })
     }
 
-    // formal: blocked — Validate every returned key and the continuation cursor.
+    // formal: blocked — reqwest::Response::status supplies the legacy fallback signal and serde_json::from_slice decodes the native page. blob_page checks actual native keys and cursor bounds.
     async fn list_objects(
         &self,
         prefix: &str,
@@ -207,7 +199,7 @@ impl StorageMaintenance {
 
 #[async_trait::async_trait]
 impl DocumentBlobMaintenance for StorageMaintenance {
-    // formal: blocked — Require the maintenance gate and a valid source key before deletion.
+    // formal: blocked — tokio::time::timeout_at bounds the delete future. document_path checks the object key; the deployment gate runs before the clock is sampled.
     async fn delete(&self, key: &str) -> Result<BlobDeletion, BlobMaintenanceError> {
         if !self.enabled {
             return Err(DocumentError::Unavailable.into());
@@ -221,7 +213,7 @@ impl DocumentBlobMaintenance for StorageMaintenance {
             .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?
     }
 
-    // formal: blocked — Check the maintenance gate, prefix and cursor before reading a bounded listing.
+    // formal: blocked — tokio::time::timeout_at bounds the listing future. The deployed gate, document prefix and supplied cursor length are checked before that future.
     async fn list(
         &self,
         prefix: &str,
@@ -271,7 +263,7 @@ struct BucketObject {
     key: String,
 }
 
-// formal: blocked — Classify the response and bound the requested retry delay.
+// formal: blocked — reqwest::HeaderValue::to_str supplies the header text, httpdate::parse_http_date parses dates and SystemTime::now supplies the baseline. retry_delay limits the result to 429 and one hour.
 fn unavailable(response: &Response) -> BlobMaintenanceError {
     let retry_after = if response.status() == StatusCode::TOO_MANY_REQUESTS {
         response

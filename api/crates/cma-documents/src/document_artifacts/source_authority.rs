@@ -10,7 +10,7 @@ pub struct DocumentSourceFence {
 }
 
 impl DocumentSourceFence {
-    // formal: blocked — Check generation and reservation identity before constructing a source fence.
+    // formal: core — Build the fence from the exact checked pair. | rules::source_fence
     pub fn new(generation: u64, reservation_id: String) -> Result<Self, DocumentError> {
         let (generation, reservation_id) = crate::rules::source_fence(generation, reservation_id)?;
         Ok(Self {

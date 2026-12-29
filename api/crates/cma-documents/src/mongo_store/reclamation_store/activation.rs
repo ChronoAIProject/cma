@@ -2,7 +2,7 @@ use super::{quota, Binding, DocumentError, ReclamationStore};
 use mongodb::bson::doc;
 
 impl ReclamationStore {
-    // formal: blocked — Check inventory readiness and the configured namespace.
+    // formal: blocked — MongoDB Collection::find_one supplies optional activation state. Binding::read and generation_enabled decode the result.
     pub(in crate::mongo_store) async fn ready(&self) -> Result<bool, DocumentError> {
         let Some(state) = self
             .ledger
@@ -16,7 +16,7 @@ impl ReclamationStore {
         Ok(Binding::read(&state, &self.namespace).is_ok() && quota::generation_enabled(&state)?)
     }
 
-    // formal: blocked — Enable generation writes only for the bound inventory.
+    // formal: blocked — cma_service_migrations::effect runs the conditional MongoDB update_one. The binding fields and matched_count are tied to the observed BSON row.
     pub(in crate::mongo_store) async fn enable_generations(&self) -> Result<(), DocumentError> {
         let state = self
             .ledger

@@ -3,7 +3,7 @@ use crate::document_artifacts::digest;
 use crate::mongo_store::mongo;
 
 impl ReclamationStore {
-    // formal: blocked — Read the current inventory binding in the transaction.
+    // formal: blocked — MongoDB Collection::find_one in the transaction supplies current generation and namespace evidence.
     pub(super) async fn binding(
         &self,
         session: &mut ClientSession,
@@ -20,7 +20,7 @@ impl ReclamationStore {
         Ok(Binding::read(&state, &self.namespace)?)
     }
 
-    // formal: blocked — Resolve the retained document or audit identity.
+    // formal: blocked — MongoDB Collection::find_one supplies either live content or retained audit. BSON decoding and the terminal obligation lookup bind that row to the requested source.
     pub(super) async fn document(
         &self,
         source: &DocumentSourceReservation,
@@ -49,7 +49,7 @@ impl ReclamationStore {
         }
         Ok(Some(record))
     }
-    // formal: blocked — Match the confirmed source and refund the correct counters.
+    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. document_refund and refund fix eligibility and all counter deltas.
     pub(super) async fn settle_transaction(
         &self,
         claim: &DeleteClaim,

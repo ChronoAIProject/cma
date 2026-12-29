@@ -6,55 +6,24 @@ pub(super) const AUTHORITY_VERSION: i64 = 1;
 
 pub(super) use crate::rules::SourceState as State;
 
-impl State {
-    // formal: blocked — Decode the supported state tag or refuse a corrupt row.
-    fn parse(value: &str) -> Result<Self, DocumentError> {
-        match value {
-            "reserved" => Ok(Self::Reserved),
-            "published" => Ok(Self::Published),
-            "delete_pending" => Ok(Self::DeletePending),
-            "settled" => Ok(Self::Settled),
-            _ => Err(DocumentError::Corrupt),
-        }
-    }
-
-    // formal: blocked — Project the exact stored authority state tag.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Reserved => "reserved",
-            Self::Published => "published",
-            Self::DeletePending => "delete_pending",
-            Self::Settled => "settled",
-        }
-    }
-}
-
 pub(super) use crate::rules::{Authority, Lease};
 
 impl Authority {
-    // formal: blocked — Initialize the source authority from the publication status.
+    // formal: blocked — reservation_id draws a UUID and BSON DateTime::timestamp_millis supplies the sampled time. initial_authority fixes the exact initial record.
     pub(super) fn initial(
         source: &DocumentSourceReservation,
         published: bool,
         now: DateTime,
     ) -> Self {
-        Self {
-            source: source.clone(),
-            state: if published {
-                State::Published
-            } else {
-                State::Reserved
-            },
-            generation: 1,
-            reservation: reservation_id(),
-            fence: 1,
-            delete_generation: None,
-            updated_at: now.timestamp_millis(),
-            lease: None,
-        }
+        crate::rules::initial_authority(
+            source.clone(),
+            published,
+            reservation_id(),
+            now.timestamp_millis(),
+        )
     }
 
-    // formal: blocked — Decode the exact supported record and reject inconsistent fields.
+    // formal: blocked — BSON Document getters supply source, version, fence and lease values. state_from_tag and valid_custody check the actual tag and typed authority. The decoder binds these checks to the BSON row.
     pub(super) fn decode(row: &Document) -> Result<Self, DocumentError> {
         let source = DocumentSourceReservation {
             owner_hash: string(row, "owner_hash")?.to_owned(),
@@ -66,7 +35,7 @@ impl Authority {
         if string(row, "_id")? != key(&source) || string(row, "kind")? != "source_commit" {
             return Err(DocumentError::Corrupt);
         }
-        let state = State::parse(string(row, "state")?)?;
+        let state = crate::rules::state_from_tag(string(row, "state")?)?;
         let generation = super::quota::number(row, "generation")?;
         let fence = super::quota::number(row, "fence")?;
         let reservation = string(row, "reservation")?.to_owned();
@@ -117,19 +86,19 @@ impl Authority {
         })
     }
 
-    // formal: blocked — Build the exact authority match condition from its current state.
+    // formal: blocked — The BSON doc macro constructs the CAS selector with exact source key, state, generation, fence and reservation. Its driver projection remains open.
     pub(super) fn condition(&self) -> Document {
         doc! {
             "_id": key(&self.source),
             "document_schema_version": 1_i64, "authority_version": AUTHORITY_VERSION,
-            "state": self.state.as_str(),
+            "state": crate::rules::state_tag(self.state),
             "generation": self.generation as i64,
             "reservation": &self.reservation,
             "fence": self.fence as i64,
         }
     }
 
-    // formal: blocked — Encode the current authority and optional deletion lease.
+    // formal: blocked — The BSON doc macro and DateTime::from_millis encode authority timestamps and optional lease fields. state_tag supplies the exact durable tag.
     pub(super) fn encoded(&self) -> Document {
         let mut row = doc! {
             "_id": key(&self.source),
@@ -137,7 +106,7 @@ impl Authority {
             "kind": "source_commit",
             "owner_hash": &self.source.owner_hash, "document_id": &self.source.document_id,
             "sha256": &self.source.sha256, "bytes": self.source.bytes as i64,
-            "state": self.state.as_str(), "generation": self.generation as i64,
+            "state": crate::rules::state_tag(self.state), "generation": self.generation as i64,
             "reservation": &self.reservation, "fence": self.fence as i64,
             "updated_at": DateTime::from_millis(self.updated_at),
         };
@@ -195,7 +164,7 @@ pub(super) fn reservation_id() -> String {
     crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }
 
-// formal: blocked — Reject missing or mistyped stored string fields.
+// formal: blocked — BSON Document::get_str distinguishes absent or mistyped fields and supplies the borrowed value.
 fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> {
     row.get_str(field).map_err(|_| DocumentError::Corrupt)
 }

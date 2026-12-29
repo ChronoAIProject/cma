@@ -65,7 +65,7 @@ impl MongoDocumentQuotaStore {
         self
     }
 
-    // formal: blocked — Read quota and reclaim state from the same snapshot.
+    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters and optional deletion slot from one read view.
     async fn read_snapshot(
         &self,
         owner: &cma_types::SubjectId,
@@ -142,7 +142,7 @@ impl MongoDocumentQuotaStore {
         })
     }
 
-    // formal: blocked — Require the storage namespace to match the active inventory.
+    // formal: blocked — BSON Document::contains_key and generation_enabled observe stored configuration. binding_policy decides when a namespace read is required and Binding::read checks the BSON evidence.
     fn validate_binding(&self, state: &Document) -> Result<bool, DocumentError> {
         let stored = self.generation_writes || generation_enabled(state)?;
         let (enabled, bind) = crate::rules::binding_policy(
@@ -161,7 +161,7 @@ impl MongoDocumentQuotaStore {
         Ok(enabled)
     }
 
-    // formal: blocked — Select the quota gate and retry bounded transactions.
+    // formal: blocked — MongoDB ClientSession and MongoDocumentHooks::commit_guarded supply transaction and error-label results, while Tokio schedules bounded retries. activation and retry_commit check the pure gates.
     async fn reserve_bounded(
         &self,
         source: &DocumentSourceReservation,
@@ -219,7 +219,7 @@ impl MongoDocumentQuotaStore {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — Resolve existing charges before applying the ordered reservation plan.
+    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. permit_charge, existing_charge and charge_plan check charge and ordered effects on those facts.
     async fn reserve_transaction(
         &self,
         source: &DocumentSourceReservation,
@@ -310,7 +310,7 @@ impl MongoDocumentQuotaStore {
         Err(DocumentError::Corrupt.into())
     }
 
-    // formal: blocked — Reserve the current source authority and validate its fence.
+    // formal: no decision — Project the optional validated fence from the reservation adapter using DocumentSourceFence::new.
     async fn reserve_authority(
         &self,
         source: &DocumentSourceReservation,
@@ -328,7 +328,7 @@ impl MongoDocumentQuotaStore {
 
 #[async_trait::async_trait]
 impl DocumentQuotaStore for MongoDocumentQuotaStore {
-    // formal: blocked — Apply the deadline to the quota snapshot.
+    // formal: blocked — tokio::time::timeout supplies the quota snapshot deadline outcome.
     async fn snapshot(
         &self,
         owner: &cma_types::SubjectId,
@@ -338,11 +338,11 @@ impl DocumentQuotaStore for MongoDocumentQuotaStore {
             .await
             .map_err(|_| DocumentError::Unavailable)?
     }
-    // formal: blocked — Resolve the current reservation and apply the storage generation policy.
+    // formal: no decision — Forward reserve_source and discard the optional fence.
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError> {
         self.reserve_source(source).await.map(|_| ())
     }
-    // formal: blocked — Validate and reserve a source within the configured deadline.
+    // formal: blocked — tokio::time::timeout supplies the reservation deadline outcome after checked_source validates the source.
     async fn reserve_source(
         &self,
         source: &DocumentSourceReservation,
@@ -354,7 +354,7 @@ impl DocumentQuotaStore for MongoDocumentQuotaStore {
     }
 }
 
-// formal: blocked — Interpret the optional activation flag and reject a malformed value.
+// formal: blocked — BSON Document::contains_key and get_bool distinguish absent and malformed flags for generation_flag.
 pub(super) fn generation_enabled(state: &Document) -> Result<bool, DocumentError> {
     crate::rules::generation_flag(
         state.contains_key("source_generations"),
@@ -362,20 +362,19 @@ pub(super) fn generation_enabled(state: &Document) -> Result<bool, DocumentError
     )
 }
 
-// formal: blocked — Check the complete installed inventory and activation state.
+// formal: blocked — BSON Document::get_i64 and get_str supply the seven activation fields to checked_activation.
 pub(super) fn ready(state: &Document) -> bool {
-    validate_row(state, "activation").is_ok()
-        && state.get_str("phase").ok() == Some("ready")
-        && state.get_str("inventory_sha256").is_ok_and(valid_digest)
-        && state
-            .get_str("activation_id")
-            .is_ok_and(super::quota_baseline::valid_activation)
-        && crate::rules::baseline_imported(
-            state.get_i64("baseline_rows").ok(),
-            state.get_i64("next_row").ok(),
-        )
+    crate::rules::checked_activation(
+        state.get_i64("document_schema_version").ok(),
+        state.get_str("kind").ok(),
+        state.get_str("phase").ok(),
+        state.get_str("inventory_sha256").ok(),
+        state.get_str("activation_id").ok(),
+        state.get_i64("baseline_rows").ok(),
+        state.get_i64("next_row").ok(),
+    )
 }
-// formal: blocked — Check the schema version and row kind.
+// formal: blocked — BSON Document::get_i64 and get_str supply the persisted version and type tag to row_kind.
 pub(super) fn validate_row(row: &Document, kind: &str) -> Result<(), DocumentError> {
     crate::rules::row_kind(
         row.get_i64("document_schema_version").ok(),
@@ -383,16 +382,17 @@ pub(super) fn validate_row(row: &Document, kind: &str) -> Result<(), DocumentErr
         kind,
     )
 }
-// formal: blocked — Decode the three bounded owner counters.
+// formal: blocked — BSON Document::get_i64 supplies the three counters and version, and get_str supplies the kind for checked_usage.
 fn owner_usage(row: &Document) -> Result<[u64; 3], DocumentError> {
-    validate_row(row, "owner")?;
-    crate::rules::owner_counters(
+    crate::rules::checked_usage(
+        row.get_i64("document_schema_version").ok(),
+        row.get_str("kind").ok(),
         row.get_i64("documents").ok(),
         row.get_i64("bytes").ok(),
         row.get_i64("objects").ok(),
     )
 }
-// formal: blocked — Reject missing, mistyped and negative stored counters.
+// formal: blocked — BSON Document::get_i64 supplies the optional typed counter to counter.
 pub(super) fn number(row: &Document, key: &str) -> Result<u64, DocumentError> {
     crate::rules::counter(row.get_i64(key).ok())
 }
@@ -404,7 +404,7 @@ pub(super) fn owner_id(hash: &str) -> String {
 pub(super) fn document_row(source: &DocumentSourceReservation) -> Document {
     doc! {"_id": format!("document:{}:{}", source.owner_hash, source.document_id), "document_schema_version": 1_i64, "kind": "document"}
 }
-// formal: blocked — Validate the source before constructing the charge row.
+// formal: blocked — The BSON doc macro projects validated source identity and encodes the stored byte count as BSON i64. checked_source supplies the size and spelling limits.
 pub(super) fn object_row(source: &DocumentSourceReservation) -> Result<Document, DocumentError> {
     source.validate()?;
     Ok(
@@ -418,7 +418,7 @@ pub(super) fn object_range(source: &DocumentSourceReservation) -> Document {
     doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}g") }, "kind": "object" }
 }
 
-// formal: blocked — Reconstruct and validate the charged source identity.
+// formal: blocked — BSON Document::get_str supplies the encoded charge identity and BSON Document equality checks the reconstructed row. Segment decoding remains open.
 pub(super) fn source_from_charge(
     row: &Document,
 ) -> Result<DocumentSourceReservation, DocumentError> {
@@ -449,7 +449,7 @@ pub(super) fn source_from_charge(
 pub(super) fn unavailable(_: mongodb::error::Error) -> DocumentError {
     DocumentError::Unavailable
 }
-// formal: blocked — Classify driver errors for the quota retry path.
+// formal: blocked — mongodb::error::Error::contains_label reads the transient label and WriteFailure::WriteError supplies the numeric code to quota_retryable.
 fn retryable(error: &mongodb::error::Error) -> bool {
     let write_code = match error.kind.as_ref() {
         mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(e)) => {
@@ -484,7 +484,7 @@ impl From<mongodb::error::Error> for QuotaError {
 mod tests;
 
 impl MongoDocumentQuotaStore {
-    // formal: blocked — Validate activation and project the current installation status.
+    // formal: blocked — MongoDB Collection::find_one supplies the install record, and BSON Document getters read phase and progress. CLI refusal and progress projection remain open.
     pub async fn cli_status(&self, dry_run: bool) -> Result<serde_json::Value, &'static str> {
         let state = self
             .rows

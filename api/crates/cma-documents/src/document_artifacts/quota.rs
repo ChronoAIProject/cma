@@ -28,14 +28,9 @@ pub use crate::rules::DocumentQuotaRefusal;
 pub use crate::rules::DocumentSourceReservation;
 
 impl DocumentSourceReservation {
-    // formal: blocked — Check reservation spelling and source size.
+    // formal: core — Pass the actual reservation fields and byte count to checked_source. | rules::checked_source
     pub fn validate(&self) -> Result<(), DocumentError> {
-        crate::rules::reservation(
-            valid_digest(&self.owner_hash),
-            valid_id(&self.document_id, "doc_"),
-            valid_digest(&self.sha256),
-            self.bytes,
-        )
+        crate::rules::checked_source(self)
     }
 
     // formal: no decision — Format the owner, document and digest in storage order.
@@ -64,7 +59,7 @@ pub fn valid_digest(value: &str) -> bool {
 
 #[async_trait::async_trait]
 pub trait DocumentQuotaStore: Send + Sync {
-    // formal: blocked — Apply the deadline to the quota snapshot.
+    // formal: no decision — Return the fixed disabled snapshot for the default quota port.
     async fn snapshot(
         &self,
         _owner: &crate::SubjectId,
@@ -77,7 +72,7 @@ pub trait DocumentQuotaStore: Send + Sync {
     /// object retries are free; timeouts/cancellation never release reservations.
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError>;
 
-    // formal: blocked — Validate and reserve a source within the configured deadline.
+    // formal: no decision — Forward the reservation and return an absent fence after success.
     async fn reserve_source(
         &self,
         source: &DocumentSourceReservation,
@@ -88,7 +83,7 @@ pub trait DocumentQuotaStore: Send + Sync {
 }
 
 impl super::DocumentService {
-    // formal: blocked — Resolve deletion visibility and quota readiness using the authorized snapshot.
+    // formal: blocked — DocumentStore::tombstone and DocumentQuotaStore::snapshot supply current state. SHA-256 supplies the owner fingerprint and deletion_available decides whether deletion may be advertised.
     pub async fn quota(
         &self,
         caller: &crate::Caller,

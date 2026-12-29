@@ -682,4 +682,267 @@ pub fn check_comment_history() {
     assert(result == false); // checks comment_history_result with check_comment_history in comment_history_boundary
 }
 
+pub fn check_edit_metadata() {
+    let receipt = DocumentView { id: "id".to_string(), owner_subject: "alice".to_string(), title: "title".to_string(), revision: 7, source_revision: 5, sha256: "sha".to_string(), size_bytes: 4, created_at: "time".to_string(), updated_at: "time".to_string(), origin_agent_id: None, access: DocumentAccess::Owner };
+    let proposed = DocumentView { source_revision: 4, ..receipt.clone() };
+    let result = edit_metadata(&receipt, &proposed);
+    assert(result == Err(Corrupt)); // checks edit_metadata_result with check_edit_metadata in edit_metadata_boundary
+}
+
+pub fn check_operation_evidence() {
+    let result = operation_evidence(("x", "x"), Some(("edit", Some(("edit", 6)))), 7);
+    assert(result == false); // checks operation_evidence_result with check_operation_evidence in operation_evidence_boundary
+}
+
+pub fn check_legacy_marker() {
+    let result = legacy_marker(true, true);
+    assert(result == false); // checks legacy_marker_result with check_legacy_marker in legacy_marker_boundary
+}
+
+pub fn check_reconciled() {
+    let result = reconciled(Ok(()));
+    assert(result == Ok(false)); // checks reconciled_result with check_reconciled in reconciled_boundary
+}
+
+pub fn check_same_authority() {
+    let current = Authority { source: DocumentSourceReservation { owner_hash: "owner".to_string(), document_id: "doc".to_string(), sha256: "sha".to_string(), bytes: 4 }, state: SourceState::Reserved, generation: 1, reservation: "first".to_string(), fence: 5, delete_generation: None, updated_at: 9, lease: None };
+    let selected = Authority { fence: 6, ..current.clone() };
+    let result = same_authority(&current, &selected);
+    assert(result == false); // checks same_authority_result with check_same_authority in same_authority_boundary
+}
+
+pub fn check_legacy_candidate() {
+    let result = legacy_candidate(Some(false), true);
+    assert(result == Err(Corrupt)); // checks legacy_candidate_result with check_legacy_candidate in legacy_candidate_boundary
+}
+
+
+pub fn check_scan_fields() {
+    let result = ScanLane::Effect.fields();
+    assert(result.0@ == "reclamation_effect_after"@ && result.1@ == "reclamation_effect_serial"@ && result.2@ == "source_commit:"@); // checks scan_fields_result with check_scan_fields in scan_fields_boundary
+}
+
+pub fn check_scan_label() {
+    let result = ScanLane::Effect.label();
+    assert(result@ == "effect"@); // checks scan_label_result with check_scan_label in scan_label_boundary
+}
+
+pub fn check_replay_outcome() {
+    let outcome = DocumentMutation { document: DocumentView { id: "id".to_string(), owner_subject: "owner".to_string(), title: "title".to_string(), revision: 7, source_revision: 5, sha256: "sha".to_string(), size_bytes: 4, created_at: "start".to_string(), updated_at: "end".to_string(), origin_agent_id: None, access: DocumentAccess::Owner }, comment: None, link: None };
+    let result = replay_outcome(outcome, Ok(DocumentAccess::Read));
+    assert(result is Ok && result->Ok_0.document.access is Read && result->Ok_0.document.revision == 7); // checks replay_outcome_result with check_replay_outcome in replay_outcome_boundary
+}
+
+pub fn check_current_access() {
+    let result = current_access("owner", "bob", &[], &[], None);
+    assert(result == Err(NotFound)); // checks current_access_result with check_current_access in current_access_boundary
+}
+
+pub fn check_listing_view(metadata: DocumentView)
+    requires metadata.id@.len() == 0
+{
+    let result = listing_view(metadata, &[], "owner");
+    assert(result == Err(Corrupt)); // checks listing_view_result with check_listing_view in listing_view_boundary
+}
+
+pub fn check_runtime_authority() {
+    let result = runtime_authority(true, "owner", "agent", Some(("owner", Some("other"))));
+    assert(result == Err(NotFound)); // checks runtime_authority_result with check_runtime_authority in runtime_authority_boundary
+}
+
+pub fn check_grant_admission() {
+    let result = grant_admission("owner", "owner", false, true);
+    assert(result == Err(InvalidShareRecipient)); // checks grant_admission_result with check_grant_admission in grant_admission_boundary
+}
+
+pub fn check_recipient_selection() {
+    let result = recipient_selection(Some(3u64), true);
+    assert(result == Some(None)); // checks recipient_selection_result with check_recipient_selection in recipient_selection_boundary
+}
+
+pub fn check_grant_set() {
+    let rows = [DocumentShare { subject: "alice".to_string(), permission: Read }, DocumentShare { subject: "alice".to_string(), permission: Read }];
+    let result = grant_set(&rows, "owner");
+    assert(!result); // checks grant_set_result with check_grant_set in grant_set_boundary
+}
+
+pub fn check_raw_page() {
+    let result = raw_page(&["first", "second", "third"], 2);
+    assert(result is Ok && result->Ok_0 is Some && result->Ok_0->Some_0@ == "second"@); // checks raw_page_result with check_raw_page in raw_page_boundary
+}
+
+pub fn check_new_grant(first: String, second: String)
+    requires first@ == second@
+{
+    let rows = [DocumentShare { subject: first, permission: Read }, DocumentShare { subject: second, permission: Read }];
+    let result = is_new_grant(&rows, 1);
+    assert(rows@[0].subject@ == rows@[1].subject@);
+    assert(!result); // checks new_grant_result with check_new_grant in new_grant_boundary
+}
+
+pub fn check_revoke_grants(first: String, second: String, third: String, subject: &str)
+    requires first@ == subject@, second@ != subject@, third@ == subject@
+{
+    let mut rows = Vec::new();
+    rows.push(DocumentShare { subject: first, permission: Read });
+    rows.push(DocumentShare { subject: second, permission: Comment });
+    rows.push(DocumentShare { subject: third, permission: Read });
+    let ghost before = rows@;
+    let result = revoke_grants(&mut rows, subject);
+    proof {
+        reveal_with_fuel(Seq::filter, 4);
+        assert(before.len() == 3);
+        assert(before.drop_last().drop_last().drop_last().len() == 0);
+        assert(before.filter(|s:DocumentShare| s.subject@ != subject@) =~= seq![before[1]]);
+    }
+    assert(result == Ok(()) && rows.len() == 1 && rows[0].permission is Comment); // checks revoke_grants_result with check_revoke_grants in revoke_grants_boundary
+}
+
+pub fn check_checked_source(source: DocumentSourceReservation)
+    requires source.bytes == 0, hex_result(vstd::utf8::encode_utf8(source.owner_hash@), 64, true), id_bytes_result(vstd::utf8::encode_utf8(source.document_id@), b"doc_"@, true), hex_result(vstd::utf8::encode_utf8(source.sha256@), 64, true),
+{
+    let result = checked_source(&source);
+    assert(result == Err(Invalid)); // checks checked_source_result with check_checked_source in checked_source_boundary
+}
+
+pub fn check_write_budget() {
+    let result = write_budget(false, true, 1025);
+    assert(result == Err(Capacity)); // checks write_budget_result with check_write_budget in write_budget_boundary
+}
+
+pub fn check_checked_comment(text: &str)
+    requires text@.contains('\0'),
+{
+    let result = checked_comment(text);
+    assert(!result); // checks checked_comment_result with check_checked_comment in checked_comment_boundary
+}
+
+pub fn check_checked_query(text: &str)
+    requires has_control(text@,text@.len() as int), vstd::utf8::encode_utf8(text@).len() <= 160,
+{
+    let result = checked_query(None, None, Some(text), Some("shared"));
+    assert(result == Err(Invalid)); // checks checked_query_result with check_checked_query in checked_query_boundary
+}
+
+pub fn check_checked_activation() {
+    let result = checked_activation(Some(1), Some("activation"), Some("ready"), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Some("11111111-1111-1111-1111-111111111111"), Some(2), Some(1));
+    assert(!result); // checks checked_activation_result with check_checked_activation in checked_activation_boundary
+}
+
+pub fn check_checked_usage() {
+    let result = checked_usage(Some(1), Some("owner"), Some(2), Some(10), Some(3));
+    assert(result is Ok && result->Ok_0[0] == 2 && result->Ok_0[1] == 10 && result->Ok_0[2] == 3); // checks checked_usage_result with check_checked_usage in checked_usage_boundary
+}
+
+pub fn check_fuzzy_recipient() {
+    let result = fuzzy_recipient("owner", "alice", true);
+    assert(!result); // checks fuzzy_recipient_result with check_fuzzy_recipient in fuzzy_recipient_boundary
+}
+
+pub fn check_grant_view() {
+    let result = grant_view(DocumentShare { subject: "alice".to_string(), permission: Comment }, None);
+    assert(result.permission is Comment && result.display_name is None); // checks grant_view_result with check_grant_view in grant_view_boundary
+}
+
+pub fn check_bucket_cursor(keys: &[String])
+    requires keys.len() == 256,
+{
+    let result = bucket_cursor(keys);
+    assert(result is None); // checks bucket_cursor_result with check_bucket_cursor in bucket_cursor_boundary
+}
+
+pub fn check_bucket_key(key: &[u8], prefix: &[u8])
+    requires is_prefix(key@,prefix@), key.len() < 75,
+{
+    let result = bucket_key(key, prefix);
+    assert(result == Err(Corrupt)); // checks bucket_key_result with check_bucket_key in bucket_key_boundary
+}
+
+pub fn check_store_grant() {
+    let mut rows = Vec::new();
+    let result = store_grant(&mut rows, "alice".to_string(), Comment);
+    assert(result == Ok(()) && rows.len() == 1 && rows[0].permission is Comment); // checks store_grant_result with check_store_grant in store_grant_boundary
+}
+
+pub fn check_unique_ids(ids: &[&str])
+    requires ids.len() == 2, ids@[0]@ == ids@[1]@,
+{
+    let result = unique_ids(ids);
+    assert(!no_id(ids@, ids@[1], 1));
+    assert(!result); // checks unique_ids_result with check_unique_ids in unique_ids_boundary
+}
+
+pub fn check_latest_source(live: DocumentView, last: DocumentRevision)
+    requires live.source_revision == last.revision, live.title@ == last.title@, live.sha256@ == last.sha256@, live.size_bytes != last.size_bytes,
+{
+    let result = latest_source(&live, &last);
+    assert(!result); // checks latest_source_result with check_latest_source in latest_source_boundary
+}
+
+pub fn check_stored_origin(author: &str)
+    requires id_bytes_result(vstd::utf8::encode_utf8(author@), b"agt_"@, true),
+{
+    let result = stored_origin(Some(author), None);
+    assert(!result); // checks stored_origin_result with check_stored_origin in stored_origin_boundary
+}
+
+pub fn check_stored_entry(entry: StoredRevision, key: &str)
+    requires entry.object_key@ != key@, entry.metadata.revision == 2, entry.metadata.size_bytes == 4, hex_result(vstd::utf8::encode_utf8(entry.metadata.sha256@), 64, true), vstd::utf8::encode_utf8(entry.metadata.title@).len() <= 240, has_nonblank(entry.metadata.title@,entry.metadata.title@.len() as int), !has_control(entry.metadata.title@,entry.metadata.title@.len() as int), 1 <= vstd::utf8::encode_utf8(entry.metadata.author_subject@).len() <= 255, !has_control(entry.metadata.author_subject@,entry.metadata.author_subject@.len() as int),
+{
+    let result = stored_entry(&entry, 1, 2, key);
+    assert(!result); // checks stored_entry_result with check_stored_entry in stored_entry_boundary
+}
+
+pub fn check_claim_veto(authority: Authority)
+    requires authority.state is Published, authority.updated_at == 0,
+{
+    let result = claim_veto(&authority, true, true, false, 999999999);
+    assert(!result); // checks claim_veto_result with check_claim_veto in claim_veto_boundary
+}
+
+pub fn check_state_from_tag() {
+    let result = state_from_tag("settled");
+    assert(result == Ok(SourceState::Settled)); // checks state_from_tag_result with check_state_from_tag in state_from_tag_boundary
+}
+
+pub fn check_state_tag() {
+    let result = state_tag(SourceState::DeletePending);
+    assert(result@ == "delete_pending"@); // checks state_tag_result with check_state_tag in state_tag_boundary
+}
+
+pub fn check_initial_authority(source: DocumentSourceReservation, reservation: String) {
+    let result = initial_authority(source, true, reservation, 42);
+    assert(result.state is Published && result.generation == 1 && result.fence == 1 && result.updated_at == 42); // checks initial_authority_result with check_initial_authority in initial_authority_boundary
+}
+
+pub fn check_current_candidate(authority: Authority, source: DocumentSourceReservation)
+    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes, {
+    let result = current_candidate(&authority, &source, 999999999);
+    assert(result == Err(Corrupt)); // checks current_candidate_result with check_current_candidate in current_candidate_boundary
+}
+
+pub fn check_after_cursor(key: &[u8]) {
+    let result = after_cursor(key, key);
+    assert(!result); // checks after_cursor_result with check_after_cursor in after_cursor_boundary
+}
+
+pub fn check_error_text() {
+    let result = error_text(Conflict);
+    assert(result@ == "Document revision changed"@); // checks error_text_result with check_error_text in error_text_boundary
+}
+
+pub fn check_inventory_rows() {
+    let result = inventory_rows(5, 3, 2);
+    assert(result == 10); // checks inventory_rows_result with check_inventory_rows in inventory_rows_boundary
+}
+
+pub fn check_accounting_evidence() {
+    let result = accounting_evidence::<u64>("row".to_string(), Err(Corrupt));
+    assert(result.1 is None && result.2 == Some(Corrupt)); // checks accounting_evidence_result with check_accounting_evidence in accounting_evidence_boundary
+}
+
+pub fn check_directory_port() {
+    let result = directory_port::<u64>(None);
+    assert(result == Err(RecipientDirectoryUnavailable)); // checks directory_port_result with check_directory_port in directory_port_boundary
+}
 }

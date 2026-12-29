@@ -17,7 +17,7 @@ pub struct MongoDocumentStore {
     source_commits: bool,
 }
 impl MongoDocumentStore {
-    // formal: blocked — Build the quota store with the current document store options.
+    // formal: no decision — Construct the quota view using the same Mongo database, transaction hooks and supplied configuration.
     pub fn quota(&self, enabled: bool) -> super::MongoDocumentQuotaStore {
         super::MongoDocumentQuotaStore::new(
             &self
@@ -89,7 +89,7 @@ impl MongoDocumentStore {
             .await
     }
 
-    // formal: blocked — Register the indexes for the owning collection.
+    // formal: blocked — MongoDocumentHooks::startup_indexes performs each MongoDB index registration and returns its driver result.
     pub async fn ensure_indexes(&self) -> Result<(), DocumentError> {
         for keys in [
             doc! {"owner_subject": 1, "_id": 1},
@@ -106,7 +106,7 @@ impl MongoDocumentStore {
 }
 #[async_trait::async_trait]
 impl DocumentStore for MongoDocumentStore {
-    // formal: blocked — Hide tombstones and validate live metadata before returning the row.
+    // formal: blocked — MongoDB find_one supplies the raw row and the tombstone BSON decoder determines whether to hide it.
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
         let value = self
             .rows
@@ -118,11 +118,11 @@ impl DocumentStore for MongoDocumentStore {
             _ => value.as_ref().map(decode).transpose(),
         }
     }
-    // formal: blocked — Read and decode the current deletion receipt.
+    // formal: no decision — Forward the document ID to the deletion adapter.
     async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
         super::deletion::tombstone(self, id).await
     }
-    // formal: blocked — Require the active source commit policy before deleting a document.
+    // formal: blocked — The deletion adapter awaits a MongoDB transaction after the source-commit rollout gate. The rollout gate remains open.
     async fn delete(
         &self,
         owner: &str,
@@ -133,7 +133,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::deletion::delete(self, owner, tombstone).await
     }
-    // formal: blocked — Insert a new record exactly once.
+    // formal: blocked — MongoDB Collection::insert_one supplies the write result and domain mapping of WriteFailure::WriteError.code 11000.
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
         match self.rows.insert_one(encode(record)?).await {
             Ok(_) => Ok(true),
@@ -158,7 +158,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, None).await
     }
-    // formal: blocked — Require a consecutive revision and the exact owner before replacement.
+    // formal: blocked — MongoDB Collection::replace_one returns matched_count after replacement checks the exact revision progression. BSON encodes the owner, ID and expected revision selector.
     async fn compare_exchange(
         &self,
         expected: u64,
@@ -201,7 +201,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, Some((expected, receipt_key))).await
     }
-    // formal: blocked — Apply the caller, scope, cursor and literal title filter to the indexed rows.
+    // formal: blocked — MongoDB Collection::find executes the BSON owner, recipient, scope, cursor and escaped regex selectors. Driver ordering and projection are covered by integration tests.
     async fn list(
         &self,
         subject: &str,
@@ -249,7 +249,7 @@ impl DocumentStore for MongoDocumentStore {
             .collect()
     }
 }
-// formal: blocked — Validate and encode the versioned record and indexed fields.
+// formal: blocked — mongodb::bson::serialize_to_bson serializes the validated aggregate. BSON assembly copies the indexed owner, recipients and revision.
 pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError> {
     record.validate()?;
     let data = mongodb::bson::serialize_to_bson(record).map_err(|_| DocumentError::Corrupt)?;
@@ -260,7 +260,7 @@ pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError>
         "record": data},
     )
 }
-// formal: blocked — Decode the exact supported record and reject inconsistent fields.
+// formal: blocked — mongodb::bson::deserialize_from_bson decodes the record. Re-encoding compares the indexed BSON fields with the typed record.
 pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
     let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
     let record: StoredDocument =

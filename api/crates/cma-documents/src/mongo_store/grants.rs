@@ -7,7 +7,7 @@ use mongodb::{
     Collection,
 };
 
-// formal: blocked — Check the transaction and recipient authority before publishing the grant.
+// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. Uuid::new_v4 and Tokio supply bounded retry delay.
 pub(super) async fn exchange(
     hooks: &dyn super::MongoDocumentHooks,
     rows: &Collection<Document>,

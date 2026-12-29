@@ -47,7 +47,7 @@ pub(super) struct CachedToken {
 }
 
 impl StorageToken {
-    // formal: blocked — Configure the token endpoint and its initial cache state.
+    // formal: no decision — Build the token endpoint and initialize the cache with the supplied client and credentials.
     pub(crate) fn new(
         http: Client,
         mut origin: url::Url,
@@ -74,7 +74,7 @@ impl StorageToken {
     }
 
     /// The enclosing object operation bounds each caller's lock and flight wait.
-    // formal: blocked — Select a cached token or a single in-flight refresh for the current generation.
+    // formal: blocked — tokio::sync::Mutex and watch coordinate the cache and single flight. Instant::now and Duration::mul_f64 supply refresh timing. evict_token and refresh_action cover generation rejection and refresh admission.
     pub(crate) async fn current(&self, rejected: Option<TokenGeneration>) -> TokenResult {
         let mut state = self.state.lock().await;
         if crate::rules::evict_token(
@@ -116,7 +116,7 @@ impl StorageToken {
         result.as_ref().unwrap().clone()
     }
 
-    // formal: blocked — Start one refresh and wake its waiters with the result.
+    // formal: blocked — tokio::spawn, tokio::time::timeout and watch::Sender coordinate the refresh result and waiters. Publishing the cache state and next generation remains open.
     fn start(&self, state: &mut State) {
         let (sender, receiver) = watch::channel(None);
         state.flight = Some(receiver);
@@ -156,7 +156,7 @@ impl StorageToken {
         });
     }
 
-    // formal: blocked — Validate the token response and lifetime before caching it.
+    // formal: blocked — reqwest returns the status and bounded body, and serde_json::from_slice decodes token and expiry. Exact token response field limits remain outside the proof.
     async fn exchange(&self) -> Result<(Zeroizing<String>, Duration), DocumentError> {
         let response = self
             .http
@@ -196,7 +196,7 @@ struct TokenReply {
 }
 
 // Match background work's equal jitter: [75%, 100%] of the bounded delay.
-// formal: blocked — Apply the bounded refresh delay.
+// formal: blocked — Uuid::new_v4 supplies the random sample and Duration::as_millis supplies the delay. retry_jitter proves the resulting bounds and exact reduction.
 fn jitter(delay: Duration) -> Duration {
     let millis = delay.as_millis() as u64;
     let random = uuid::Uuid::new_v4().as_u128() as u64;

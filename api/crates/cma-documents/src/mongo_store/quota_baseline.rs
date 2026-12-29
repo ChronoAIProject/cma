@@ -30,7 +30,7 @@ pub struct Inventory {
     owners: BTreeMap<String, Document>,
 }
 impl Inventory {
-    // formal: blocked — Reject incomplete or repeated inventory entries and derive the ordered charges.
+    // formal: blocked — serde_json::from_slice decodes the manifest. BTreeMap::insert detects duplicate sources and BTreeSet::insert counts distinct document slots. Ordered aggregation and manifest gates remain open.
     pub fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(DocumentError::Capacity);
@@ -86,14 +86,14 @@ impl Inventory {
         })
     }
 
-    // formal: blocked — Count the ordered rows in the inventory.
+    // formal: core — Pass inventory cardinalities bounded by Inventory::parse. | rules::inventory_rows
     pub fn row_count(&self) -> usize {
-        self.objects.len() + self.documents.len() + self.owners.len()
+        crate::rules::inventory_rows(self.objects.len(), self.documents.len(), self.owners.len())
     }
 
     /// Check every referenced revision, including attribution/key/size. Orphans
     /// have no Mongo reference; the storage owner's complete inventory attests them.
-    // formal: blocked — Check retained source references before baseline installation.
+    // formal: blocked — MongoDB Collection::find and Cursor::try_next supply retained documents. The scan refuses beyond the baseline limit before validating the next reference.
     async fn check_references(&self, database: &Database) -> Result<(), DocumentError> {
         let mut cursor = database
             .collection::<Document>(super::COLLECTION)
@@ -119,7 +119,7 @@ impl Inventory {
         Ok(())
     }
 
-    // formal: blocked — Reject a retained source omitted from the manifest.
+    // formal: blocked — BSON Document::get_document and get_array decode retained source history. BTreeMap::get checks exact set membership in the manifest. The reference validation and iteration remain open.
     fn check_reference(&self, row: &Document) -> Result<(), DocumentError> {
         let corrupt = |_| DocumentError::Corrupt;
         if super::deletion::decode(row)?.is_some() {
@@ -166,7 +166,7 @@ pub fn valid_activation(id: &str) -> bool {
 }
 
 impl MongoDocumentQuotaStore {
-    // formal: blocked — Fence baseline installation before importing the inventory.
+    // formal: blocked — MongoDB find_one and update_one decide whether the ledger can install a baseline. activation_id checks the requested identifier. The installation fence and retry order remain open.
     pub async fn prepare(&self, activation: &str) -> Result<(), DocumentError> {
         if !valid_activation(activation) {
             return Err(DocumentError::Invalid);
@@ -207,7 +207,7 @@ impl MongoDocumentQuotaStore {
         check_activation(&state, activation)
     }
 
-    // formal: blocked — Validate references, apply the ordered rows and publish readiness.
+    // formal: blocked — MongoDB find_one and update_one provide the current baseline progress and compare-and-set outcomes. Manifest reads and final readiness promotion remain open.
     pub async fn install(
         &self,
         database: &Database,
@@ -288,7 +288,7 @@ impl MongoDocumentQuotaStore {
         Ok(())
     }
 
-    // formal: blocked — Install or reconcile the exact baseline row.
+    // formal: blocked — MongoDB upsert and find_one return the stored row, which is compared against the expected BSON identity and fields.
     async fn install_row(&self, row: Document) -> Result<(), DocumentError> {
         let id = row.get_str("_id").map_err(|_| DocumentError::Corrupt)?;
         self.rows
@@ -309,7 +309,7 @@ impl MongoDocumentQuotaStore {
     }
 }
 
-// formal: blocked — Check the stored activation against the requested identity.
+// formal: blocked — BSON Document::get_str supplies the persisted activation and validate_row checks its schema before comparison.
 fn check_activation(state: &Document, activation: &str) -> Result<(), DocumentError> {
     validate_row(state, "activation")?;
     if state.get_str("activation_id").ok() != Some(activation)
