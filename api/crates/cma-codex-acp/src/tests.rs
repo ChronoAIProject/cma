@@ -952,7 +952,7 @@ async fn open_completion_challenge_preserves_wire_values_and_refusal_order() {
 
 #[test]
 fn open_completion_canonical_vectors_match_utf16_sha256_goldens() {
-    let raw = include_str!("../../layer3-adapter/src/codex/open_completion_vectors.json");
+    let raw = include_str!("../../cma-sandbox-adapter/src/codex/open_completion_vectors.json");
     let vectors: Vec<Value> = serde_json::from_str(raw).unwrap();
     assert_eq!(vectors.len(), 11);
     for vec in vectors {

@@ -14,6 +14,9 @@ use crate::kube_request_fields::{
     kube_request_verb, kube_resource_fields, kube_resource_label_valid, kube_watch_pair,
 };
 
+/// Count each attempt and preserve the single-send contract for marked Creates.
+pub use crate::agent_sandbox::connection::standard_client as client;
+
 pub const KUBE_REQUESTS: &str = "cma_kube_requests_total";
 
 /// Resources the Agent Manager reads, watches or deletes, initialized at zero.

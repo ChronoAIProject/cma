@@ -92,7 +92,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma-runtime/src/config.rs", "symbol": "from_values"},
-      "read_sites": [{"path": "api/crates/layer3-adapter/src/agent_sandbox/pool/runtime_upgrade.rs", "symbol": "validate_request"}, {"path": "api/crates/layer3-adapter/src/agent_sandbox/upgrade.rs", "symbol": "retained_predecessor"}, {"path": "api/crates/layer3-adapter/src/hosted/deployment_request.rs", "symbol": "JOURNAL_RECOVERY"}, {"path": "api/crates/cma-runtime/src/config.rs", "symbol": "from_values"}],
+      "read_sites": [{"path": "api/crates/cma-sandbox-adapter/src/agent_sandbox/pool/runtime_upgrade.rs", "symbol": "validate_request"}, {"path": "api/crates/cma-sandbox-adapter/src/agent_sandbox/upgrade.rs", "symbol": "retained_predecessor"}, {"path": "api/crates/cma-sandbox-adapter/src/hosted/deployment_request.rs", "symbol": "JOURNAL_RECOVERY"}, {"path": "api/crates/cma-runtime/src/config.rs", "symbol": "from_values"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

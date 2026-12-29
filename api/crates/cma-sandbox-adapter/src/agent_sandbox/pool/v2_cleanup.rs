@@ -4,7 +4,7 @@
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
-use cma_sandbox_adapter::{
+use crate::{
     aborted_claim_matches, fenced_delete_params, verify_retirement_definition, DeleteFenceRefusal,
     ObservedRetirementDefinition, RetirementDefinition, RetirementDefinitionRefusal,
 };

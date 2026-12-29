@@ -2,7 +2,7 @@ use super::{
     api_error, unavailable, v2_cleanup::delete_fence_error, AgentSandboxPools, NativePoolMember,
     Result,
 };
-use cma_sandbox_adapter::retiring_pod_delete_params;
+use crate::retiring_pod_delete_params;
 
 impl AgentSandboxPools {
     pub(super) async fn stop_retiring_pod(&self, member: &NativePoolMember) -> Result<()> {

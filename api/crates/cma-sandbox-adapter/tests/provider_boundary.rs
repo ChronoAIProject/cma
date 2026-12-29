@@ -1,6 +1,6 @@
 //! Public Sandbox adapter compatibility.
 
-use layer3_adapter::RuntimeHandle;
+use cma_sandbox_adapter::RuntimeHandle;
 
 #[path = "boundary/sandbox_contract_compatibility.rs"]
 mod sandbox_contract_compatibility;
@@ -19,7 +19,7 @@ mod workspace_audit;
 
 #[test]
 fn fenced_and_inspection_values_keep_the_concrete_adapter_paths() {
-    use layer3_adapter::{
+    use cma_sandbox_adapter::{
         wire::{FencedReceipt, FencedRequest},
         RuntimeInspection, RuntimeLifecycle, RuntimeObservation,
     };
@@ -53,7 +53,7 @@ fn fenced_and_inspection_values_keep_the_concrete_adapter_paths() {
     };
     let canonical: cma_sandbox_contract::runtime::RuntimeInspection<
         RuntimeHandle,
-        layer3_adapter::RuntimeStatus,
+        cma_sandbox_adapter::RuntimeStatus,
     > = inspection;
     let returned: RuntimeInspection = canonical;
     assert_eq!(returned.observation.handle.as_str(), "Opaque Fixture ");
@@ -62,7 +62,7 @@ fn fenced_and_inspection_values_keep_the_concrete_adapter_paths() {
 
 #[test]
 fn runtime_handle_keeps_its_provider_parser_and_opaque_serde() {
-    use layer3_adapter::{agent_sandbox::native_member_identity as parse, AdapterError};
+    use cma_sandbox_adapter::{agent_sandbox::native_member_identity as parse, AdapterError};
     let member = RuntimeHandle::new("agent-sandbox:member-fixture:uid-fixture");
     assert_eq!(parse(&member), Ok(Some(("member-fixture", "uid-fixture"))));
     let other = RuntimeHandle("Opaque Fixture ".into());
@@ -106,14 +106,14 @@ fn runtime_handle_borrows_exact_opaque_address() {
 
 #[test]
 fn contract_reexports_and_aliases_keep_the_adapter_item_identities() {
-    use cma_sandbox_contract as contract;
-    use layer3_adapter::{
+    use cma_sandbox_adapter::{
         agent_sandbox::{NativeClaimGuardReason, PodBinding, RuntimeCapacityReason},
         owner_protocol::{ReceiverCleanup, ReceiverSettlementFailure},
         runtime_request_audit, sandbox_metrics, DesktopFrame, ModelConnectionServices,
         RuntimeContractMismatch, RuntimeLifecycle, RuntimeStartupFailureClass,
         RuntimeTransitionAction, RuntimeTransitionPermit,
     };
+    use cma_sandbox_contract as contract;
 
     fn same<T>(_: T, _: T) {}
 
@@ -123,7 +123,7 @@ fn contract_reexports_and_aliases_keep_the_adapter_item_identities() {
         contract::agent_provider::ModelConnectionServices::contains,
     );
     same(
-        layer3_adapter::reported_tool_exit_code,
+        cma_sandbox_adapter::reported_tool_exit_code,
         contract::conversation::reported_tool_exit_code,
     );
     same(

@@ -11,7 +11,7 @@
 //!   Sandbox/PVC) are confirmed absent by 404 responses, without any LIST calls.
 use std::time::Duration;
 
-use cma_sandbox_adapter::different_claim_controller;
+use crate::different_claim_controller;
 use kube::api::{DynamicObject, PostParams};
 use kube::ResourceExt;
 

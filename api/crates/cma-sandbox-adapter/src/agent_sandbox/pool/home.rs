@@ -174,9 +174,9 @@ impl AgentSandboxPools {
         member: &DynamicObject,
         claim: &NativePoolClaim,
     ) -> Result<()> {
-        if !cma_sandbox_adapter::claim_member_owned(
+        if !crate::claim_member_owned(
             member,
-            cma_sandbox_adapter::ClaimMemberIdentity {
+            crate::ClaimMemberIdentity {
                 namespace: &self.config.namespace,
                 member_name: claim.sandbox_name.as_deref(),
                 claim_name: &claim.name,

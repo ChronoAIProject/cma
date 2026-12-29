@@ -1,4 +1,4 @@
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     sandbox_metrics::{
         decode_export, decode_raw_export, selector, RawSample, Sample, Selection, SourceMetric,
     },

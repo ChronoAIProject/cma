@@ -1,6 +1,6 @@
 use cma_sandbox_contract::error as contract;
 use http::StatusCode;
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     agent_sandbox::{
         NativeClaimGuardReason, RuntimeCapacityFailure, RuntimeCapacityReason, RuntimePermitKind,
         RuntimeWorkloadClass,
