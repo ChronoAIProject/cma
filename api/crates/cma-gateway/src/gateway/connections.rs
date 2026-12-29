@@ -1,4 +1,5 @@
 //! Generic gateway-owned connection creation. Platform credentials never enter CMA.
+use crate::rules::target_id;
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Deserialize;
@@ -268,6 +269,7 @@ impl ChannelConnections {
         super::channel_deletion::interactive_delete(&response)
     }
 
+    // formal: no decision — Forward connection identity and ownership to the delete transport.
     pub async fn delete_connection(
         &self,
         token: &str,
@@ -323,12 +325,15 @@ impl ChannelConnections {
     }
 }
 
+// formal: core — Classify the supplied connection reference and preserve its wire error. | rules::target_id
 pub fn reference(value: &str) -> Result<(), BotError> {
-    if value.is_empty()
-        || value.len() > 4096
-        || matches!(value, "." | "..")
-        || value.chars().any(char::is_control)
-    {
+    if !target_id(
+        value.len(),
+        4096,
+        true,
+        matches!(value, "." | ".."),
+        value.chars().any(char::is_control),
+    ) {
         Err(BotError::Unavailable)
     } else {
         Ok(())

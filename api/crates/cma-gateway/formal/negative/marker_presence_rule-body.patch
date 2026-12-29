@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -329,3 +329,3 @@
+             proof! { assert(markers@[index as int]); }
+-            return true;
++            return false;
+         }

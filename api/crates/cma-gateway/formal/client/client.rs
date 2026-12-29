@@ -1,0 +1,186 @@
+use cma_gateway::*;
+use vstd::prelude::*;
+
+#[path = "response_cases.rs"]
+mod response;
+
+verus! {
+
+pub fn check_reservation(current: usize, amount: usize, limit: usize) {
+    let result = next_reservation(current, amount, limit);
+    let ghost total = current as int + amount as int;
+    assert(match result { Some(n) => n as int == total && total <= limit, None => total > limit }); // checks reservation_fits with check_reservation in activity_queue_refuses_over_budget_and_drains_in_admission_order
+}
+
+pub fn check_serialized_count(current: usize, written: usize) {
+    let result = count_serialized_bytes(current, written);
+    let ghost total = current as int + written as int;
+    assert(result as int == if total > usize::MAX { usize::MAX as int } else { total }); // checks sized_record_bytes with check_serialized_count in activity_queue_refuses_over_budget_and_drains_in_admission_order
+}
+
+pub fn check_retry(delay_ms: u64) {
+    let result = next_retry_ms(delay_ms);
+    assert(result == if delay_ms < 2_500 { delay_ms * 2 } else { 5_000 }); // checks next_retry_schedule with check_retry in activity_worker_retries_the_original_batch
+}
+
+pub fn check_sampling(enabled: bool, read: bool, status: u16, actor: bool, action: bool, route: bool) {
+    let result = sampling_applies(enabled, read, status, actor, action, route);
+    assert(result == (enabled && read && status == 200 && actor && action && route)); // checks request_is_sampled with check_sampling in operational_read_sampling_uses_exact_routes_status_and_uuid_residue
+}
+
+pub fn check_residue(identity: u128) {
+    let result = sampled_identity(identity);
+    assert(result == (identity % 16 == 0)); // checks one_in_sixteen with check_residue in operational_read_sampling_uses_exact_routes_status_and_uuid_residue
+}
+
+pub fn check_cleanup_gate(executing: bool, closed: bool, claim: bool) {
+    let gate = cleanup_gate(executing, closed, claim);
+    let ghost expected = if executing {
+        CleanupGate::Refused
+    } else if closed && !claim {
+        CleanupGate::CheckLegacyMutation
+    } else {
+        CleanupGate::Proceed
+    };
+    assert(gate == expected); // checks cleanup_gate_rule with check_cleanup_gate in cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
+}
+
+pub fn check_operation(previous: Option<u64>, next: u64) {
+    let result = is_new_operation(previous, next);
+    assert(result == match previous { Some(number) => next != number, None => true }); // checks new_operation_rule with check_operation in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
+}
+
+pub fn check_sequence_lookup(previous: &[u64], sequence: u64) {
+    let found = contains_sequence(previous, sequence);
+    assert(found == (exists |i: int| 0 <= i < previous.len() && previous@[i] == sequence)); // checks queued_sequence with check_sequence_lookup in cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
+}
+
+pub fn check_queued(previous: &[u64], next: &[u64]) {
+    let retained = retains_queued_inputs(previous, next);
+    assert(retained == (forall |i: int| 0 <= i < next.len() ==> (#[trigger] next@[i] == next@[i] && queued_sequence(previous@, next@[i])))); // checks queued_input_already_admitted with check_queued in cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
+}
+
+pub fn check_legacy_cleanup(
+    operation: Option<NewOperation>, active: Option<u64>, keeps_queue: bool,
+    first: bool, starts: bool, owner: bool,
+) {
+    let actual = cleanup_allows_legacy(operation, active, keeps_queue, first, starts, owner);
+    let ghost ordinary = keeps_queue && !first && !starts;
+    let ghost expected = match operation {
+        None => ordinary && !owner,
+        Some(op) => ordinary && !op.sends_message && (!owner || active == Some(op.turn_sequence)),
+    };
+    assert(actual == expected); // checks legacy_cleanup_compatible with check_legacy_cleanup in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
+}
+
+pub fn check_level(level: &[u8]) {
+    let result = binding_level(level);
+    assert(result == (level.len() == 2 && level@[0] == b'l' && b'1' <= level@[1] <= b'5')); // checks binding_level_rule with check_level in observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+}
+
+pub fn check_identifier(length: usize, limit: usize, unpadded: bool, dot: bool, control: bool) {
+    let valid = target_id(length, limit, unpadded, dot, control);
+    assert(valid == (1 <= length <= limit && unpadded && !dot && !control)); // checks target_id_rule with check_identifier in public_gateway_identifiers_keep_distinct_wire_rules
+}
+
+pub fn check_binding(
+    wanted: ChannelIdentity<'_>, actual: ChannelIdentity<'_>, record: &str,
+    size: usize, version: u64, sources: usize, level: bool,
+) {
+    let allowed = channel_binding_matches(wanted, actual, record, size, version, sources, level);
+    let ghost same_ref = match wanted.connection_ref {
+        None => actual.connection_ref.is_none(),
+        Some(pin) => match actual.connection_ref {
+            Some(seen) => pin@ == seen@,
+            None => false,
+        },
+    };
+    let ghost expected = wanted.owner@ == actual.owner@ && wanted.owner_kind@ == actual.owner_kind@
+        && wanted.record_id@ == actual.record_id@ && wanted.record_id@ == record@
+        && wanted.provider@ == actual.provider@ && same_ref
+        && (wanted.connection_ref.is_some() || sources == 1)
+        && version > 0 && 1 <= size <= 512 && level;
+    assert(allowed == expected); // checks channel_binding_rule with check_binding in observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+}
+
+pub fn check_creation_owner(post: bool, organization: bool, route: bool) {
+    let allowed = creation_owner_allowed(post, organization, route);
+    assert(allowed == (!organization || !post || !route)); // checks creation_owner_rule with check_creation_owner in delegated_organization_creation_refuses_only_personal_creation_paths
+}
+
+pub fn check_delegated_key(read: bool, route: bool, key: bool, size: usize, graphic: bool) {
+    let allowed = delegated_request_allowed(read, route, key, size, graphic);
+    assert(allowed == (route && (read || key && graphic && size > 0 && size < 257))); // checks delegated_request_rule with check_delegated_key in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_terminal_continuation(status: Option<&str>) {
+    let result = continuation_status(status);
+    let ghost expected = match status {
+        Some(tag) => {
+            if tag@ == "completed"@ || tag@ == "failed"@ || tag@ == "incomplete"@ {
+                ContinuationStatus::Deliver
+            } else if tag@ == "queued"@ || tag@ == "in_progress"@ {
+                ContinuationStatus::Poll
+            } else {
+                ContinuationStatus::Unavailable
+            }
+        }
+        None => ContinuationStatus::Unavailable,
+    };
+    assert(result == expected); // checks continuation_status_rule with check_terminal_continuation in continuation_status_distinguishes_delivery_poll_and_refusal
+}
+
+pub fn check_personal_creation_route(parts: &[&str]) {
+    let result = personal_creation_route(parts);
+    let ghost common = parts.len() >= 4 && parts@[0]@ == ""@ && parts@[1]@ == "api"@ && parts@[2]@ == "v1"@;
+    let ghost kind = parts@[3]@;
+    let ghost personal = kind == "sandboxes"@ || kind == "agent-profiles"@
+        || kind == "workspace-profiles"@ || kind == "sandbox-profiles"@ || kind == "event-worker-profiles"@;
+    let ghost expected = common && (parts.len() == 4 && personal
+        || parts.len() == 7 && kind == "marketplace"@ && parts@[6]@ == "fork"@);
+    assert(result == expected); // checks personal_creation_route_rule with check_personal_creation_route in delegated_organization_creation_refuses_only_personal_creation_paths
+}
+
+}
+
+verus! {
+
+pub fn check_deletion(status: u16, protocol: bool) {
+    let result = deletion_disposition(status, protocol);
+    let ghost expected = if status == 401 || status == 403 {
+        DeleteDisposition::Forbidden
+    } else if status == 409 {
+        DeleteDisposition::Conflict
+    } else if protocol && (status == 200 || status == 204 || status == 404) {
+        DeleteDisposition::Deleted
+    } else {
+        DeleteDisposition::Unavailable
+    };
+    assert(result == expected); // checks deletion_rule with check_deletion in gateway_delete_preserves_protocol_and_status_precedence
+}
+
+pub fn check_effect_custody(identity: bool, work: bool, wall: bool, monotonic: bool) {
+    let result = effect_is_current(identity, work, wall, monotonic);
+    assert(result == (identity && work && wall && monotonic)); // checks effect_custody_rule with check_effect_custody in observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
+}
+
+pub fn check_effect_protocol(protocol: Option<u8>) {
+    let result = effect_protocol(protocol);
+    assert(result == match protocol { Some(0) => ReservationProtocol::Legacy, Some(1) => ReservationProtocol::Bounded, _ => ReservationProtocol::Conflict }); // checks effect_protocol_rule with check_effect_protocol in observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
+}
+
+pub fn check_marker_presence(markers: &[bool]) {
+    let blocked = retains_channel_storage(markers);
+    assert(blocked == !(forall |i: int| 0 <= i < markers.len() ==> !markers@[i])); // checks marker_presence_rule with check_marker_presence in channel_retention_uses_historical_bson_presence_and_exact_filter
+}
+
+pub fn check_canonical_segment(bytes: &[u8]) {
+    let allowed = canonical_route_segment(bytes);
+    let ghost valid = forall |i: int| 0 <= i < bytes.len() ==> {
+        let byte = #[trigger] bytes@[i];
+        48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95
+    };
+    assert(allowed == (bytes.len() != 0 && valid)); // checks canonical_route_segment_rule with check_canonical_segment in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+}

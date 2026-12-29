@@ -1,4 +1,5 @@
 //! Prepared owner policy for generic successful operational reads, disabled by default.
+use crate::rules::{sampled_identity, sampling_applies};
 use axum::http::{Method, StatusCode};
 use layer2_core::{ActivityAction, ActivityRecord};
 
@@ -8,16 +9,19 @@ pub struct RequestAuditPolicy {
 }
 
 impl RequestAuditPolicy {
+    // formal: no decision — Carry configuration into the policy.
     pub fn new(sample_operational_reads: bool) -> Self {
         Self {
             sample_operational_reads,
         }
     }
 
+    // formal: no decision — Return the configured switch.
     pub fn enabled(&self) -> bool {
         self.sample_operational_reads
     }
 
+    // formal: blocked — The HTTP, UUID, and metrics wrapper still needs a contract for exact route/actor wiring and invalid-ID retention. | operational_read_sampling_uses_exact_routes_status_and_uuid_residue
     pub fn retain(
         &self,
         method: &Method,
@@ -25,16 +29,17 @@ impl RequestAuditPolicy {
         status: StatusCode,
         record: &ActivityRecord,
     ) -> bool {
-        if !self.sample_operational_reads
-            || !matches!(*method, Method::GET | Method::HEAD)
-            || status != StatusCode::OK
-            || record.actor.is_none()
-            || record.action != ActivityAction::Read
-            || !matches!(
+        if !sampling_applies(
+            self.sample_operational_reads,
+            matches!(*method, Method::GET | Method::HEAD),
+            status.as_u16(),
+            record.actor.is_some(),
+            record.action == ActivityAction::Read,
+            matches!(
                 matched_route,
                 Some("/api/v1/sandboxes/{id}" | "/api/v1/workspaces/{id}")
-            )
-        {
+            ),
+        ) {
             return true;
         }
         // UUID v4's low bits are uniform. Stable record identity makes this a
@@ -47,7 +52,7 @@ impl RequestAuditPolicy {
         else {
             return true;
         };
-        let retained = id.as_u128() & 15 == 0;
+        let retained = sampled_identity(id.as_u128());
         metrics::counter!("cma_activity_operational_read_policy_total", "decision" => if retained {"retained"} else {"sampled_out"}).increment(1);
         retained
     }

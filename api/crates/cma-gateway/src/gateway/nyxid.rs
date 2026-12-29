@@ -74,6 +74,7 @@ impl NyxidClient {
         Ok(result)
     }
     #[allow(dead_code)] // Used by the route cleanup/reconciliation worker.
+                        // formal: no decision — Forward the token to the complete route inventory path.
     pub async fn routes(&self, token: &str) -> Result<Vec<Route>, BotError> {
         self.routes_at(token, "/api/v1/channel-conversations").await
     }

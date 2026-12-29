@@ -1,0 +1,328 @@
+use axum::http::{Method, StatusCode};
+use cma_gateway::{
+    activity::{
+        policy::RequestAuditPolicy,
+        queue::{ActivityQueue, ActivitySink},
+    },
+    channel_storage_retention::{exclude_markers, has_marker, root_allocation_filter},
+    delegation::{validate, validate_owner},
+    gateway::{channel_deletion, connections},
+    response_text,
+};
+use layer2_core::{
+    bots::BotError, resource_access::ResourceOwner, ActivityAction, ActivityId, ActivityOutcome,
+    ActivityQuery, ActivityRecord, ActivityStore, ActivityTarget, Page, StoreError, SubjectId,
+};
+use mongodb::bson::doc;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+mod cleanup;
+mod observed_binding;
+
+#[derive(Default)]
+struct RecordingStore(Mutex<Vec<ActivityRecord>>);
+
+#[async_trait::async_trait]
+impl ActivityStore for RecordingStore {
+    async fn append(&self, _: &ActivityRecord) -> Result<(), StoreError> {
+        panic!("the queue must persist batches")
+    }
+
+    async fn append_many(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
+        self.0.lock().unwrap().extend_from_slice(records);
+        Ok(())
+    }
+
+    async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+        Ok(Page::new(self.0.lock().unwrap().clone(), None))
+    }
+}
+
+#[tokio::test]
+async fn activity_queue_refuses_over_budget_and_drains_in_admission_order() {
+    let store = Arc::new(RecordingStore::default());
+    let (queue, worker) = ActivityQueue::new(store.clone());
+    let oversized = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
+        .on(ActivityTarget::Resource("a".repeat(16_777_216)));
+    assert!(!queue.try_enqueue(oversized));
+    let mut last = None;
+    for index in 0..10_000 {
+        let mut row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded);
+        row.id = ActivityId(format!("act_fixture_{index}"));
+        last = Some(row.clone());
+        assert!(queue.try_enqueue(row));
+    }
+    assert!(!queue.try_enqueue(last.clone().unwrap()));
+    let (stop, signal) = tokio::sync::watch::channel(false);
+    let worker = worker.spawn(signal);
+    stop.send(true).unwrap();
+    worker.await.unwrap();
+    let rows = store.0.lock().unwrap();
+    assert_eq!(rows.len(), 10_000);
+    assert_eq!(rows.first().unwrap().id.0, "act_fixture_0");
+    assert_eq!(rows.last(), last.as_ref());
+    assert!(!queue.try_enqueue(last.unwrap()));
+}
+
+#[test]
+fn operational_read_sampling_uses_exact_routes_status_and_uuid_residue() {
+    let policy = RequestAuditPolicy::new(true);
+    let mut row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
+        .by(SubjectId::new("fixture"));
+    row.id = ActivityId("act_0000000000000000000000000000000f".into());
+    let route = Some("/api/v1/sandboxes/{id}");
+    assert!(!policy.retain(&Method::GET, route, StatusCode::OK, &row));
+    assert!(policy.retain(&Method::GET, route, StatusCode::CREATED, &row));
+    assert!(policy.retain(
+        &Method::GET,
+        Some("/api/v1/sandboxes/sbx_fixture"),
+        StatusCode::OK,
+        &row,
+    ));
+    row.id = ActivityId("act_00000000000000000000000000000010".into());
+    assert!(policy.retain(&Method::HEAD, route, StatusCode::OK, &row));
+    row.id = ActivityId("act_bad".into());
+    assert!(policy.retain(&Method::HEAD, route, StatusCode::OK, &row));
+}
+
+#[test]
+fn delegated_mutation_requires_graphic_key_and_exact_local_route() {
+    let path = "/api/v1/workspaces/wks_fixture/agents?expand=1";
+    let refused = Err(BotError::Invalid(
+        "This operation is not available through delegated CMA access; mutations require an idempotency key.".into(),
+    ));
+    assert_eq!(
+        validate(&Method::POST, path, Some(&"a".repeat(256))),
+        Ok(())
+    );
+    assert_eq!(
+        validate(&Method::POST, path, Some(&"a".repeat(257))),
+        refused
+    );
+    assert_eq!(validate(&Method::POST, path, Some("a b")), refused);
+    assert_eq!(validate(&Method::POST, path, None), refused);
+    assert_eq!(validate(&Method::GET, path, None), refused);
+    assert_eq!(
+        validate(&Method::GET, "/api/v1/agents/agt_fixture?field=a", None),
+        Ok(())
+    );
+    assert_eq!(
+        validate(&Method::GET, "/api/v1/agents/%61gt_fixture", None),
+        refused
+    );
+}
+
+#[test]
+fn delegated_organization_creation_refuses_only_personal_creation_paths() {
+    let subject = SubjectId::new("fixture");
+    let organization = ResourceOwner::Organization {
+        subject: subject.clone(),
+    };
+    let person = ResourceOwner::Person { subject };
+    let route = "/api/v1/marketplace/agent-profiles/public/fork?copy=1";
+    assert_eq!(
+        validate_owner(&Method::POST, route, &organization),
+        Err(BotError::Invalid("This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into()))
+    );
+    assert_eq!(validate_owner(&Method::POST, route, &person), Ok(()));
+    assert_eq!(validate_owner(&Method::GET, route, &organization), Ok(()));
+    assert_eq!(
+        validate_owner(&Method::POST, "/api/v2/responses", &organization),
+        Ok(())
+    );
+}
+
+#[test]
+fn continuation_uses_only_exact_public_tags_in_fragment_order() {
+    let response = json!({"output":[
+        {"type":"Message","content":[{"type":"output_text","text":"skip case"}]},
+        {"type":"message","content":[
+            {"type":"output_text ","text":"skip suffix"},
+            {"type":"output_text","text":7},
+            {"type":"output_text","text":"first"}
+        ]},
+        {"type":"reasoning","content":[{"type":"output_text","text":"skip reasoning"}]},
+        {"type":"message","content":[{"type":"output_text","text":"second"}]}
+    ]});
+    assert_eq!(response_text(&response), "first\n\nsecond");
+    assert_eq!(
+        response_text(&json!({"output":[{"type":"message","content":[{"type":"output_text","text":""}]}]})),
+        "You are signed in. I couldn't finish the follow-up request; please send another message to continue."
+    );
+}
+
+#[test]
+fn continuation_caps_joined_text_at_a_utf8_boundary() {
+    let prefix = "a".repeat(32_767);
+    let response = |text: String| {
+        json!({"output":[
+            {"type":"message","content":[{"type":"output_text","text":text}]}
+        ]})
+    };
+    assert_eq!(response_text(&response(format!("{prefix}é"))), prefix);
+    let exact = format!("{prefix}z");
+    assert_eq!(response_text(&response(format!("{exact}é"))), exact);
+}
+
+#[test]
+fn public_gateway_identifiers_keep_distinct_wire_rules() {
+    assert!(channel_deletion::valid_channel("channel/fixture", 1));
+    assert!(!channel_deletion::valid_channel("channel/fixture", 0));
+    assert!(channel_deletion::valid_channel(&"a".repeat(512), 1));
+    assert!(!channel_deletion::valid_channel(&"a".repeat(513), 1));
+    assert!(!channel_deletion::valid_channel(" channel", 1));
+    assert_eq!(connections::reference(" channel"), Ok(()));
+    assert_eq!(connections::reference(&"x".repeat(4096)), Ok(()));
+    assert_eq!(
+        connections::reference(&"x".repeat(4097)),
+        Err(BotError::Unavailable)
+    );
+    assert_eq!(connections::reference(".."), Err(BotError::Unavailable));
+    assert_eq!(
+        connections::reference("a\u{85}"),
+        Err(BotError::Unavailable)
+    );
+}
+
+#[test]
+fn channel_retention_uses_historical_bson_presence_and_exact_filter() {
+    assert_eq!(
+        root_allocation_filter(),
+        doc! { "$or": [
+            { "creates_sandbox": true },
+            { "record.placement.kind": { "$nin": ["reuse_parent", "existing_agent"] } },
+            { "sandbox_admission": { "$exists": true } },
+        ] }
+    );
+    let mut filter = doc! {"_id": "sbx_fixture"};
+    let fields = [
+        "channel_creation",
+        "channel_provisioning",
+        "channel_home_provenance",
+        "channel_home_prepare_evidence",
+        "channel_retirement",
+        "channel_storage_retention",
+        "channel_history_seal",
+        "channel_retirement_finalization",
+    ];
+    for field in fields {
+        assert!(has_marker(&doc! {field: null}));
+    }
+    assert!(!has_marker(
+        &doc! {"channel_history_seal_sha256": "fixture"}
+    ));
+    exclude_markers(&mut filter);
+    assert_eq!(filter.len(), 9);
+    assert_eq!(filter.get_str("_id"), Ok("sbx_fixture"));
+    for field in fields {
+        assert_eq!(filter.get_document(field), Ok(&doc! {"$exists": false}));
+    }
+}
+
+#[test]
+fn continuation_status_distinguishes_delivery_poll_and_refusal() {
+    use cma_gateway::{continuation_status, ContinuationStatus};
+    for status in ["completed", "failed", "incomplete"] {
+        assert_eq!(
+            continuation_status(Some(status)),
+            ContinuationStatus::Deliver
+        );
+    }
+    for status in ["queued", "in_progress"] {
+        assert_eq!(continuation_status(Some(status)), ContinuationStatus::Poll);
+    }
+    for status in [
+        None,
+        Some("Completed"),
+        Some("cancelled"),
+        Some("completed "),
+    ] {
+        assert_eq!(continuation_status(status), ContinuationStatus::Unavailable);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn activity_worker_retries_the_original_batch() {
+    struct RetryStore(Mutex<Vec<Vec<ActivityRecord>>>);
+    #[async_trait::async_trait]
+    impl ActivityStore for RetryStore {
+        async fn append(&self, _: &ActivityRecord) -> Result<(), StoreError> {
+            panic!("the queue must persist batches")
+        }
+
+        async fn append_many(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
+            let mut attempts = self.0.lock().unwrap();
+            attempts.push(records.to_vec());
+            if attempts.len() <= 2 {
+                Err(StoreError::Unavailable("fixture".into()))
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+            Ok(Page::new(vec![], None))
+        }
+    }
+
+    let store = Arc::new(RetryStore(Mutex::new(vec![])));
+    let (queue, worker) = ActivityQueue::new(store.clone());
+    let row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded);
+    assert!(queue.try_enqueue(row.clone()));
+    let (stop, signal) = tokio::sync::watch::channel(false);
+    let worker = worker.spawn(signal);
+    let wait = |ms| async move {
+        tokio::time::advance(std::time::Duration::from_millis(ms)).await;
+        tokio::task::yield_now().await;
+    };
+    tokio::task::yield_now().await;
+    wait(250).await;
+    assert_eq!(*store.0.lock().unwrap(), vec![vec![row.clone()]]);
+    wait(99).await;
+    assert_eq!(store.0.lock().unwrap().len(), 1);
+    wait(1).await;
+    assert_eq!(store.0.lock().unwrap().len(), 2);
+    wait(199).await;
+    assert_eq!(store.0.lock().unwrap().len(), 2);
+    wait(1).await;
+    assert_eq!(*store.0.lock().unwrap(), vec![vec![row]; 3]);
+    stop.send(true).unwrap();
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn gateway_delete_preserves_protocol_and_status_precedence() {
+    use axum::{extract::Path, routing::get, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/{status}/{protocol}",
+        get(|Path((status, protocol)): Path<(u16, String)>| async move {
+            (
+                StatusCode::from_u16(status).unwrap(),
+                [("cmaeg-protocol-version", protocol)],
+            )
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    for (status, protocol, result) in [
+        (200, "1", Ok(())),
+        (204, "1", Ok(())),
+        (404, "1", Ok(())),
+        (404, "2", Err(BotError::Unavailable)),
+        (401, "2", Err(BotError::Forbidden)),
+        (403, "1", Err(BotError::Forbidden)),
+        (409, "2", Err(BotError::Conflict)),
+        (202, "1", Err(BotError::Unavailable)),
+    ] {
+        let response = client
+            .get(format!("{base}/{status}/{protocol}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(channel_deletion::interactive_delete(&response), result);
+    }
+    server.abort();
+}

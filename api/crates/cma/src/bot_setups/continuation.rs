@@ -6,7 +6,7 @@ use axum::{
     http::Request,
     Router,
 };
-use cma_gateway::response_text;
+use cma_gateway::{continuation_status, response_text, ContinuationStatus};
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 use layer2_core::{
     resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
@@ -271,8 +271,8 @@ impl ActorContinuationWorker {
                 .await
                 .map_err(|_| BotError::Unavailable)?;
             let value: Value = serde_json::from_slice(&bytes).map_err(|_| BotError::Unavailable)?;
-            match value["status"].as_str() {
-                Some("completed" | "failed" | "incomplete") => {
+            match continuation_status(value["status"].as_str()) {
+                ContinuationStatus::Deliver => {
                     let text = response_text(&value);
                     self.authority(notification).await?;
                     let receipt = self
@@ -298,8 +298,8 @@ impl ActorContinuationWorker {
                     return layer2_core::profiles::content_digest(&receipt)
                         .map_err(|_| BotError::Unavailable);
                 }
-                Some("queued" | "in_progress") => tokio::time::sleep(Duration::from_secs(2)).await,
-                _ => return Err(BotError::Unavailable),
+                ContinuationStatus::Poll => tokio::time::sleep(Duration::from_secs(2)).await,
+                ContinuationStatus::Unavailable => return Err(BotError::Unavailable),
             }
         }
     }

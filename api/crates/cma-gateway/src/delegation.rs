@@ -1,19 +1,24 @@
+use crate::rules::{
+    canonical_route_segment, creation_owner_allowed, delegated_request_allowed,
+    personal_creation_route,
+};
 use axum::http::Method;
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 
 /// Match canonical local routes only. Neither headers nor proxy/auth/admin
 /// destinations can be selected by the model. Existing handlers enforce access.
+// formal: blocked — The decoded route allowlist and method table still require a contract; the key and segment rules have their own proofs. | delegated_mutation_requires_graphic_key_and_exact_local_route
 pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
     if target.len() > 4096 || target.chars().any(char::is_control) || target.contains(['#', '\\']) {
         return Err(refused());
     }
     let (path, _) = target.split_once('?').unwrap_or((target, ""));
     let parts = path.split('/').collect::<Vec<_>>();
-    if !parts.iter().skip(1).all(|p| {
-        !p.is_empty()
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    }) {
+    if !parts
+        .iter()
+        .skip(1)
+        .all(|part| canonical_route_segment(part.as_bytes()))
+    {
         return Err(refused());
     }
     let read = method == Method::GET;
@@ -61,22 +66,25 @@ pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), 
         }
         _ => false,
     };
-    if !allowed
-        || (!read
-            && key.is_none_or(|v| {
-                v.is_empty() || v.len() > 256 || !v.bytes().all(|b| b.is_ascii_graphic())
-            }))
-    {
+    if !delegated_request_allowed(
+        read,
+        allowed,
+        key.is_some(),
+        key.map_or(0, str::len),
+        key.is_some_and(|v| v.bytes().all(|b| b.is_ascii_graphic())),
+    ) {
         return Err(refused());
     }
     Ok(())
 }
+// formal: no decision — Construct the fixed delegated-operation refusal.
 fn refused() -> BotError {
     BotError::Invalid("This operation is not available through delegated CMA access; mutations require an idempotency key.".into())
 }
 
 /// These legacy creation handlers infer personal ownership from the caller.
 /// Organization membership must never silently create a personal resource.
+// formal: blocked — The HTTP/resource conversion and error text need a contract; the route and ownership decisions have proofs. | delegated_organization_creation_refuses_only_personal_creation_paths
 pub fn validate_owner(
     method: &Method,
     target: &str,
@@ -86,18 +94,11 @@ pub fn validate_owner(
         return Ok(());
     }
     let path = target.split('?').next().unwrap_or_default();
-    if matches!(
-        path.split('/').collect::<Vec<_>>().as_slice(),
-        [
-            "",
-            "api",
-            "v1",
-            "sandboxes"
-                | "agent-profiles"
-                | "workspace-profiles"
-                | "sandbox-profiles"
-                | "event-worker-profiles"
-        ] | ["", "api", "v1", "marketplace", _, _, "fork"]
+    let parts: Vec<_> = path.split('/').collect();
+    if !creation_owner_allowed(
+        method == Method::POST,
+        matches!(owner, ResourceOwner::Organization { .. }),
+        personal_creation_route(&parts),
     ) {
         return Err(BotError::Invalid(
             "This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into(),

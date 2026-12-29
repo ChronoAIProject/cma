@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -16,3 +16,3 @@
+ pub fn count_serialized_bytes(current: usize, written: usize) -> usize {
+-    current.saturating_add(written)
++    current.saturating_add(written).saturating_sub(1)
+ }

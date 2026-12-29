@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn queued_sequence(previous: Seq<u64>, sequence: u64) -> bool {
+-    exists |i: int| 0 <= i < previous.len() && previous[i] == sequence
++    exists |i: int| 0 <= i < previous.len() && previous[i] == sequence || previous[i] == 0
+ }

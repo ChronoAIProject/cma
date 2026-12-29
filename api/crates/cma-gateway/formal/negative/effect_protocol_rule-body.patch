@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -312,3 +312,3 @@
+         Some(0) => ReservationProtocol::Legacy,
+-        Some(1) => ReservationProtocol::Bounded,
++        Some(2) => ReservationProtocol::Bounded,
+         _ => ReservationProtocol::Conflict,

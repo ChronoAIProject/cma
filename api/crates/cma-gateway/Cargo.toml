@@ -46,7 +46,17 @@ check = "callers"
 text = "Agent Manager composes the Gateway clients, activity worker, and retained record checks."
 crates = ["cma"]
 
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use this crate to apply Agent Manager's retained Gateway policy and transport its authorized requests."
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use Agent Manager's composed public services for authorization and admission."
+instead = ["cma"]
+
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the composition root when an operation spans account, sandbox, connection, or outbox ownership."
 instead = ["cma"]

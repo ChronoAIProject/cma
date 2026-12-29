@@ -5,6 +5,7 @@ use layer2_core::{
     ServiceId,
 };
 use serde_json::Value;
+// formal: no decision — Borrow the Bot name, owner, provider and profiles in their corresponding projection fields.
 fn projection(bot: &Bot) -> WorkerProjection<'_> {
     WorkerProjection {
         name: &bot.request.name,
@@ -13,6 +14,7 @@ fn projection(bot: &Bot) -> WorkerProjection<'_> {
         profiles: &bot.profiles,
     }
 }
+// formal: no decision — Pass the projected Bot to the worker service lookup.
 pub fn services(bot: &Bot) -> Result<Vec<ServiceId>, BotError> {
     projection::services(&projection(bot))
 }

@@ -1,4 +1,5 @@
 use super::{profile, wire::*, EffectAdmission};
+use crate::rules::{binding_level, channel_binding_matches, ChannelIdentity};
 use cma_am_auth::provider::provider_http::read_json;
 use layer2_core::{bots::*, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
@@ -21,6 +22,7 @@ pub struct GatewayClient {
     issuer: String,
 }
 impl GatewayClient {
+    // formal: blocked — Preserve origins and error priority across reqwest URL conversions. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     pub fn new(http: Client, config: GatewayEndpoints<'_>, issuer: String) -> Result<Self, String> {
         Ok(Self {
             http,
@@ -48,6 +50,7 @@ impl GatewayClient {
             })
     }
 
+    // formal: no decision — Forward the base, collection, and ID to the endpoint builder.
     fn url(&self, collection: &str, id: Option<&str>) -> Result<Url, BotError> {
         endpoint(&self.base, collection, id, None)
     }
@@ -170,6 +173,7 @@ impl GatewayClient {
         }
         self.observation(bot, channel)
     }
+    // formal: blocked — Return absence only for HTTP 404 and otherwise decode the channel or return Unavailable. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     async fn read(&self, token: &str, bot: &Bot) -> Result<Option<Channel>, BotError> {
         let response = self
             .request::<()>(
@@ -188,6 +192,7 @@ impl GatewayClient {
             .map(Some)
             .map_err(|_| BotError::Unavailable)
     }
+    // formal: blocked — Apply retained binding observation checks only to a present channel. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     pub async fn channel(
         &self,
         token: &str,
@@ -300,26 +305,34 @@ impl GatewayClient {
             tested_at: layer2_core::now_rfc3339(),
         })
     }
+    // formal: blocked — Wire, URL and profile observations require their own exact correspondence and error contract. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     fn observation(&self, bot: &Bot, channel: Channel) -> Result<BotChannelObservation, BotError> {
         let def = channel.definition;
-        if channel.record_id != bot.record_id
-            || def.record_id != bot.record_id
-            || def.owner.subject != bot.owner.as_str()
-            || def.owner.kind
-                != match bot.resource_owner() {
-                    layer2_core::resource_access::ResourceOwner::Person { .. } => "human",
-                    layer2_core::resource_access::ResourceOwner::Organization { .. } => {
-                        "organization"
-                    }
-                }
-            || channel.provider.slug != bot.provider
-            || !level(&channel.provider.level)
-            || channel.version == 0
-            || channel.channel_id.is_empty()
-            || channel.channel_id.len() > 512
-            || (bot.request.connection_ref.is_none() && def.sources.len() != 1)
-            || def.connection_ref != bot.request.connection_ref
-            || def.profile != profile::snapshot(bot)?
+        let expected_kind = match bot.resource_owner() {
+            ResourceOwner::Person { .. } => "human",
+            ResourceOwner::Organization { .. } => "organization",
+        };
+        if !channel_binding_matches(
+            ChannelIdentity {
+                record_id: &bot.record_id,
+                owner: bot.owner.as_str(),
+                owner_kind: expected_kind,
+                provider: &bot.provider,
+                connection_ref: bot.request.connection_ref.as_deref(),
+            },
+            ChannelIdentity {
+                record_id: &def.record_id,
+                owner: &def.owner.subject,
+                owner_kind: &def.owner.kind,
+                provider: &channel.provider.slug,
+                connection_ref: def.connection_ref.as_deref(),
+            },
+            &channel.record_id,
+            channel.channel_id.len(),
+            channel.version,
+            def.sources.len(),
+            level(&channel.provider.level),
+        ) || def.profile != profile::snapshot(bot)?
         {
             return Err(BotError::Unavailable);
         }
@@ -388,9 +401,11 @@ fn route_key<'a>(bot: &Bot, keys: &'a BotCredentialSet) -> Result<&'a str, BotEr
         keys.route_key_id.as_deref().ok_or(BotError::Unavailable)
     }
 }
+// formal: core — Read the wire level as bytes. | rules::binding_level
 fn level(value: &str) -> bool {
-    matches!(value, "l1" | "l2" | "l3" | "l4" | "l5")
+    binding_level(value.as_bytes())
 }
+// formal: blocked — Build encoded v1 URL segments and reject dot segment identifiers. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
 fn endpoint(
     base: &Url,
     collection: &str,

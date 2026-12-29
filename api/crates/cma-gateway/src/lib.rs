@@ -16,7 +16,14 @@ pub mod delegation;
 pub mod gateway;
 #[cfg(not(verus_keep_ghost))]
 pub mod legacy_finalization;
-#[cfg(not(verus_keep_ghost))]
+mod rules;
+#[cfg(verus_keep_ghost)]
+pub use rules::*;
+pub use rules::{continuation_status, ContinuationStatus};
+
 mod response_text;
 #[cfg(not(verus_keep_ghost))]
 pub use response_text::response_text;
+
+#[cfg(verus_keep_ghost)]
+pub use response_text::*;

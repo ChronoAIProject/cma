@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+use crate::rules::{count_serialized_bytes, next_reservation};
 use layer2_core::{ActivityRecord, ActivityStore};
 use tokio::{sync::mpsc, time::Instant};
 
@@ -50,10 +51,12 @@ struct Reservation {
 }
 
 impl ActivityQueue {
+    // formal: no decision — Apply the configured production budgets to the queue constructor.
     pub fn new(store: Arc<dyn ActivityStore>) -> (Arc<Self>, ActivityWorker) {
         Self::bounded(store, MAX_RECORDS, MAX_BYTES)
     }
 
+    // formal: blocked — Tokio channel and shared atomic construction have no Verus model. | activity_queue_refuses_over_budget_and_drains_in_admission_order
     fn bounded(
         store: Arc<dyn ActivityStore>,
         max_records: usize,
@@ -77,6 +80,7 @@ impl ActivityQueue {
 }
 
 impl ActivitySink for ActivityQueue {
+    // formal: blocked — Prove ordering across serialization, atomic reservations, and nonblocking Tokio send separately from the arithmetic. | activity_queue_refuses_over_budget_and_drains_in_admission_order
     fn try_enqueue(&self, record: ActivityRecord) -> bool {
         let shared = &self.shared;
         if !shared.accepting.load(Ordering::Acquire) {
@@ -123,15 +127,17 @@ impl ActivitySink for ActivityQueue {
     }
 }
 
+// formal: blocked — Atomic retry closure applies the verified fold but atomic linearization is outside the arithmetic contract. | activity_queue_refuses_over_budget_and_drains_in_admission_order
 fn reserve(counter: &AtomicUsize, amount: usize, limit: usize) -> bool {
     counter
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-            current.checked_add(amount).filter(|next| *next <= limit)
+            next_reservation(current, amount, limit)
         })
         .is_ok()
 }
 
 impl Drop for Reservation {
+    // formal: blocked — Release both atomic reservations and emit metrics when persistence did not complete. | activity_queue_refuses_over_budget_and_drains_in_admission_order
     fn drop(&mut self) {
         self.shared.records.fetch_sub(1, Ordering::AcqRel);
         self.shared.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
@@ -148,10 +154,12 @@ impl Drop for Reservation {
 
 struct SerializedSize(usize);
 impl Write for SerializedSize {
+    // formal: core — Count the written slice and return its length to the serializer. | rules::count_serialized_bytes
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.saturating_add(bytes.len());
+        self.0 = count_serialized_bytes(self.0, bytes.len());
         Ok(bytes.len())
     }
+    // formal: no decision — A counter has no buffered data to flush.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }

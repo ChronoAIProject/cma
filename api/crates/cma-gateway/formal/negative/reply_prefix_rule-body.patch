@@ -1,0 +1,7 @@
+--- a/src/response_text.rs
++++ b/src/response_text.rs
+@@ -69,3 +69,3 @@
+     }
+-    Some(end)
++    Some(0)
+ }
