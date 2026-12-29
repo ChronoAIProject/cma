@@ -1,0 +1,8 @@
+--- a/src/sandbox/workspace_claim/mod.rs
++++ b/src/sandbox/workspace_claim/mod.rs
+@@ -125,5 +125,4 @@
+         if input.incumbent_holder != "workspace-admission"
+             || !executing
+-            || admitted_fence_present
+             || !matches!(deadline_at_ms.checked_sub(input.lease_until_ms), Some(delta) if delta == budget_ms)
+         {

@@ -126,6 +126,14 @@ allow = []
 leaf = true
 
 [[packages]]
+id = "cma-operation"
+name = "cma-operation"
+manifest = "api/crates/cma-operation/Cargo.toml"
+service = "shared"
+layer = "operation"
+allow = []
+
+[[packages]]
 id = "cma-qualification"
 name = "cma-qualification"
 manifest = "api/crates/cma-qualification/Cargo.toml"
@@ -502,6 +510,7 @@ name = "cma-api-tools"
 manifest = "api/crates/cma-api-tools/Cargo.toml"
 service = "agent-manager"
 layer = "api-protocol"
+allow = []
 
 [[packages]]
 id = "layer1-public"
@@ -517,7 +526,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"
@@ -558,7 +567,7 @@ path = [
 [[known]]
 rule = "layer-direction"
 path = [
-    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 52 },
+    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 53 },
 ]
 
 [[known]]

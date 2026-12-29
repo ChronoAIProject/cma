@@ -655,6 +655,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-operation"
+version = "0.1.0"
+
+[[package]]
 name = "cma-qualification"
 version = "0.1.0"
 dependencies = [
@@ -2639,6 +2643,7 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-domain",
  "cma-conversation-types",
+ "cma-operation",
  "cma-runtime-policy",
  "cma-sandbox-domain",
  "cma-types",
