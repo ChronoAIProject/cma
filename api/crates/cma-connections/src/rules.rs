@@ -101,6 +101,32 @@ pub fn use_requirements_first(agent: bool, has_active: bool) -> bool {
     agent && !has_active
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConnectionMetadata<T> {
+    Skip,
+    Read,
+    Use(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_metadata_rule(ordered, ordinary_agent, satisfied, observed, result)))]
+pub fn select_connection_metadata<T>(
+    ordered: bool,
+    ordinary_agent: bool,
+    satisfied: bool,
+    observed: Option<T>,
+) -> Result<ConnectionMetadata<T>, ConnectionError> {
+    if !ordered {
+        return Err(ConnectionError::Unavailable);
+    }
+    if ordinary_agent && satisfied {
+        return Ok(ConnectionMetadata::Skip);
+    }
+    Ok(match observed {
+        Some(metadata) => ConnectionMetadata::Use(metadata),
+        None => ConnectionMetadata::Read,
+    })
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_mask_rule(service, active, satisfied, result)))]
 pub fn mask_active_requirement(
     service: &str,
@@ -167,11 +193,15 @@ pub fn connection_row_labels<'a>(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_subscription_intent_rule(active, services@, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_subscription_intent_rule(active, services@, metadata@, result)))]
 pub fn active_subscription_intent<'a>(
     active: Option<(&str, &'a str)>,
     services: &[&str],
+    metadata: &[&str],
 ) -> Result<Option<&'a str>, ConnectionError> {
+    if !valid_provider_metadata(services, metadata) {
+        return Err(ConnectionError::Unavailable);
+    }
     match active {
         Some((service, intent)) if service == "cma:codex-subscription" => {
             if contains_service(service, services) {
@@ -272,6 +302,31 @@ pub fn owns_pending(matches_intent: bool, pending: bool) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_revision_rule(revision, result)))]
 pub fn subscription_revision(revision: u64) -> Option<u64> {
     revision.checked_add(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires revision == u64::MAX ==> overflow.requires((revision,)),
+    ensures candidate_revision_rule(revision, overflow, result)
+))]
+pub fn candidate_revision<F: FnOnce(u64) -> u64>(revision: u64, overflow: F) -> u64 {
+    match subscription_revision(revision) {
+        Some(revision) => revision,
+        None => overflow(revision),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_cas_budget_rule(result)))]
+pub fn subscription_cas_budget() -> u8 {
+    16
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures take_subscription_attempt_rule(*old(remaining), *final(remaining), result)))]
+pub fn take_subscription_attempt(remaining: &mut u8) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expired_write_rule(expired, writes_expiry, result)))]
@@ -816,6 +871,7 @@ pub fn login_start_cas<E>(written: Result<bool, E>) -> Result<LoginStartCas, E> 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum BindingProgress<'a> {
     Unknown,
+    Unselected,
     Applying {
         connection: &'a str,
         revision: u64,
@@ -825,6 +881,49 @@ pub enum BindingProgress<'a> {
         revision: u64,
         generation: u64,
     },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingSandbox {
+    pub runtime_matches: bool,
+    pub operation_in_flight: bool,
+    pub valid: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingSelection<'a> {
+    pub connection: &'a str,
+    pub in_scope: bool,
+    pub confirmed_generation: Option<u64>,
+    pub revision: u64,
+    pub rotation_scheduled: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_binding_rule(sandbox, managed, credential_valid, selection, result)))]
+pub fn repository_binding<'a>(
+    sandbox: BindingSandbox,
+    managed: bool,
+    credential_valid: bool,
+    selection: Option<BindingSelection<'a>>,
+) -> BindingProgress<'a> {
+    if !sandbox.runtime_matches
+        || sandbox.operation_in_flight
+        || !sandbox.valid
+        || !managed
+        || !credential_valid
+    {
+        return BindingProgress::Unknown;
+    }
+    match selection {
+        None => BindingProgress::Unselected,
+        Some(selected) => binding_progress(
+            selected.in_scope,
+            selected.connection,
+            selected.confirmed_generation,
+            selected.revision,
+            selected.rotation_scheduled,
+        ),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_progress_rule(scope_matches, connection, confirmed, revision, scheduled, result)))]
@@ -874,6 +973,32 @@ pub enum RecordChange<'a, T, D> {
     Finish(CacheUpdate<'a, T>),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+pub struct SubscriptionRecord<O, I, C, P, L> {
+    pub owner: O,
+    pub incarnation: I,
+    pub revision: u64,
+    pub cache: Option<C>,
+    pub pending: Option<P>,
+    pub refresh_lease: Option<L>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+pub struct PendingLogin<I, D, T, W, S> {
+    pub intent: I,
+    pub device: D,
+    pub expires_at: T,
+    pub heartbeat_at: T,
+    pub worker: W,
+    pub state: S,
+}
+
+pub type LoginRecord<O, I, C, A, D, T, W, S, L> =
+    SubscriptionRecord<O, I, C, PendingLogin<A, D, T, W, S>, L>;
+pub type LoginUpdate<O, I, C, A, D, T, W, S, L> = Option<LoginRecord<O, I, C, A, D, T, W, S, L>>;
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_rule(outcome, sign_in_required, result)))]
 pub fn refresh_cache_update<T, E>(
     outcome: &Result<T, E>,
@@ -902,6 +1027,76 @@ pub fn refresh_publication<T, E>(
         Ok(false) => Ok(RefreshPublication::Retry(outcome)),
         Err(error) => Err(error),
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        refresh_candidate_available(change, new_lease, copy),
+        source.revision == u64::MAX ==> overflow.requires((source.revision,)),
+    ensures refresh_record_rule(source, change, overflow, new_lease, copy, result)
+))]
+pub fn build_refresh_record<'a, O, I, C, P, L, D, Overflow, MakeLease, CopyCache>(
+    mut source: SubscriptionRecord<O, I, C, P, L>,
+    change: RecordChange<'a, C, D>,
+    overflow: Overflow,
+    new_lease: MakeLease,
+    copy: CopyCache,
+) -> SubscriptionRecord<O, I, C, P, L>
+where
+    Overflow: FnOnce(u64) -> u64,
+    MakeLease: FnOnce(&'a str, D) -> L,
+    CopyCache: FnOnce(&'a C) -> C,
+{
+    source.revision = candidate_revision(source.revision, overflow);
+    apply_refresh_record_fields(
+        &mut source.cache,
+        &mut source.refresh_lease,
+        change,
+        new_lease,
+        copy,
+    );
+    source
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires source.revision == u64::MAX ==> overflow.requires((source.revision,)),
+    ensures enrollment_record_rule(source, pending, overflow, result)
+))]
+pub fn build_login_record<O, I, C, P, L, F: FnOnce(u64) -> u64>(
+    mut source: SubscriptionRecord<O, I, C, P, L>,
+    pending: P,
+    overflow: F,
+) -> SubscriptionRecord<O, I, C, P, L> {
+    source.revision = candidate_revision(source.revision, overflow);
+    source.pending = Some(pending);
+    source
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires (source.pending is Some && source.revision == u64::MAX)
+        ==> overflow.requires((source.revision,)),
+    ensures login_record_update_rule(source, observed_at, state, cache, overflow, result)
+))]
+pub fn build_login_update<O, I, C, A, D, T, W, S, L, F: FnOnce(u64) -> u64>(
+    mut source: LoginRecord<O, I, C, A, D, T, W, S, L>,
+    observed_at: T,
+    state: Option<S>,
+    cache: Option<C>,
+    overflow: F,
+) -> LoginUpdate<O, I, C, A, D, T, W, S, L> {
+    let mut login = source.pending?;
+    apply_login_update(
+        &mut login.heartbeat_at,
+        &mut login.state,
+        &mut source.cache,
+        &mut source.refresh_lease,
+        observed_at,
+        state,
+        cache,
+    );
+    source.pending = Some(login);
+    source.revision = candidate_revision(source.revision, overflow);
+    Some(source)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_agent_rule(owner, caller, live, stopping, result)))]
@@ -952,6 +1147,24 @@ pub fn visible_target(owner: &str, caller: &str, active: bool, public: bool) -> 
     active && (owner == caller || public)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LaunchGrantSource<S, T, R> {
+    Sandbox(S),
+    Profile { trigger: T, revision: R },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_grant_source_rule(sandbox, trigger, revision, result)))]
+pub fn launch_grant_source<S, T, R>(
+    sandbox: Option<S>,
+    trigger: T,
+    revision: R,
+) -> LaunchGrantSource<S, T, R> {
+    match sandbox {
+        Some(sandbox) => LaunchGrantSource::Sandbox(sandbox),
+        None => LaunchGrantSource::Profile { trigger, revision },
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unique_selection_rule(services@, result)))]
 pub fn unique_selected_services(services: &[&str]) -> bool {
     valid_provider_metadata(services, services)
@@ -962,13 +1175,22 @@ pub fn unmanaged_prerequisite(valid: bool, present: bool) -> bool {
     valid && present
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_prerequisite_rule(service, missing, result)))]
-pub fn missing_prerequisite<T>(service: T, missing: bool) -> Option<T> {
-    if missing {
-        Some(service)
-    } else {
-        None
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_prerequisite_rule(rows@, result@)))]
+pub fn missing_prerequisites<'a, T>(rows: &[(&'a T, bool)]) -> Vec<&'a T> {
+    let mut missing = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(), missing@ == missing_services(rows@, index as nat),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let (service, needed) = rows[index];
+        if needed {
+            missing.push(service);
+        }
+        index += 1;
     }
+    missing
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1046,6 +1268,24 @@ pub fn includes_baseline(baseline: &[&str], selected: &[&str]) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_consent_rule(service, excluded, result)))]
 pub fn scoped_consent_includes(service: &str, excluded: &str) -> bool {
     service != excluded
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_service_retention_rule(services@, excluded, result@)))]
+pub fn scope_service_retention(services: &[&str], excluded: &str) -> Vec<bool> {
+    let mut flags = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= services.len(),
+            flags@.len() == index,
+            forall |i: int| 0 <= i < index ==> flags@[i] == ((#[trigger] services@[i])@ != excluded@),
+        decreases services.len() - index,
+    ))]
+    while index < services.len() {
+        flags.push(scoped_consent_includes(services[index], excluded));
+        index += 1;
+    }
+    flags
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1234,8 +1474,8 @@ pub fn apply_refresh_record_fields<'a, C, L, D, MakeLease, CopyCache>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum NativeReply {
-    ReturnResult,
+pub enum NativeReply<T> {
+    ReturnResult(T),
     MissingResult,
     InspectNotification,
 }
@@ -1255,15 +1495,34 @@ pub fn native_login_notification<'a>(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_reply_rule(response_id, request_id, has_result, result)))]
-pub fn native_reply(response_id: Option<u64>, request_id: u64, has_result: bool) -> NativeReply {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_reply_rule(response_id, request_id, response, result)))]
+pub fn native_reply<T>(
+    response_id: Option<u64>,
+    request_id: u64,
+    response: Option<T>,
+) -> NativeReply<T> {
     if response_id != Some(request_id) {
         NativeReply::InspectNotification
-    } else if has_result {
-        NativeReply::ReturnResult
     } else {
-        NativeReply::MissingResult
+        match response {
+            Some(value) => NativeReply::ReturnResult(value),
+            None => NativeReply::MissingResult,
+        }
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_consumption_rule(*old(usable), count, *final(usable), result)))]
+pub fn begin_native_frame_consumption(usable: &mut bool, count: usize) -> usize {
+    if count != 0 {
+        *usable = false;
+    }
+    count
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_finish_rule(outcome, *final(usable), result)))]
+pub fn finish_native_frame_read<T, E>(usable: &mut bool, outcome: Result<T, E>) -> Result<T, E> {
+    *usable = outcome.is_ok();
+    outcome
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordered_services_rule(expected@, reported@, result)))]

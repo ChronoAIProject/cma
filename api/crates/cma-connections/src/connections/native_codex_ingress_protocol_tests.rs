@@ -163,6 +163,7 @@ fn empty_and_truncated_frames_are_unavailable() {
             .now_or_never()
             .unwrap();
         assert_eq!(result.unwrap_err(), NativeFrameError::Unavailable);
+        assert!(!input.is_usable());
         assert_eq!(root.available_bytes(), baseline);
     }
 }
@@ -206,13 +207,40 @@ fn invalid_utf8_is_unavailable_and_releases_bytes() {
     let (root, policy) = policy();
     let scope = scope(&policy);
     let baseline = root.available_bytes();
+    let mut input = NativeFrameStream::new([0xff, b'\n', b'{', b'}', b'\n'].as_slice());
     let result = NativeFrameRead::admit(&scope, &policy)
         .unwrap()
-        .read(&mut NativeFrameStream::new([0xff, b'\n'].as_slice()))
+        .read(&mut input)
         .now_or_never()
         .unwrap();
     assert_eq!(result.unwrap_err(), NativeFrameError::Unavailable);
+    assert!(!input.is_usable());
+    assert_eq!(input.reader, b"{}\n");
     assert_eq!(root.available_bytes(), baseline);
+}
+
+#[test]
+fn failure_before_the_first_byte_leaves_the_stream_unusable() {
+    let (_, policy) = policy();
+    let scope = scope(&policy);
+    let mut input = NativeFrameStream::new(Chunked::new(b"{}\n", 2));
+    input.reader.fail = Some((0, io::ErrorKind::BrokenPipe));
+    let failure = NativeFrameRead::admit(&scope, &policy)
+        .unwrap()
+        .read(&mut input)
+        .now_or_never()
+        .unwrap();
+    assert_eq!(failure.unwrap_err(), NativeFrameError::Unavailable);
+    assert!(!input.is_usable());
+    assert_eq!(input.reader.consumed, 0);
+    input.reader.fail = None;
+    let refused = NativeFrameRead::admit(&scope, &policy)
+        .unwrap()
+        .read(&mut input)
+        .now_or_never()
+        .unwrap();
+    assert_eq!(refused.unwrap_err(), NativeFrameError::Unavailable);
+    assert_eq!(input.reader.polls, 1);
 }
 
 #[test]

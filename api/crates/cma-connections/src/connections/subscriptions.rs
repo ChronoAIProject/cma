@@ -13,7 +13,8 @@ use cma_am_auth::SecretValue;
 use super::{
     native_codex::{DeviceLogin, NativeCodex, LOGIN_TIMEOUT},
     subscription_store::{
-        next_revision, PendingLogin, SubscriptionOperation, SubscriptionRecord, SubscriptionStore,
+        overflow_subscription_revision, PendingLogin, SubscriptionOperation, SubscriptionRecord,
+        SubscriptionStore,
     },
     subscription_tokens::SubscriptionTokens,
     SubscriptionError,
@@ -25,7 +26,6 @@ pub(super) mod refresh;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const REFRESH_LEASE: Duration = Duration::from_secs(30);
 const REFRESH_BUDGET: Duration = Duration::from_secs(8);
-const CAS_ATTEMPTS: usize = 16;
 
 pub(super) struct NativeLogin {
     device: DeviceLogin,
@@ -121,7 +121,7 @@ impl CodexSubscriptions {
         })
     }
 
-    // formal: open — NativeSubscriptionAuth, SubscriptionStore and Tokio spawn supply effects. The replay and CAS decisions are checked. Full candidate framing and the store retry loop remain open. | login_start_cas_rule
+    // formal: open — NativeSubscriptionAuth, SubscriptionStore and Tokio spawn supply effects. The checked replay, record and attempt rules select reread or worker start. Async store and spawn ordering remains open. | login_start_cas_rule
     pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
@@ -150,13 +150,16 @@ impl CodexSubscriptions {
             state: BrokerHandoffState::Pending,
         };
         let mut current = initial;
-        for _ in 0..CAS_ATTEMPTS {
+        let mut remaining = crate::rules::subscription_cas_budget();
+        while crate::rules::take_subscription_attempt(&mut remaining) {
             if let Some(winner) = current.replay(intent) {
                 return Ok(winner.clone());
             }
-            let mut next = current.clone();
-            next.revision = next_revision(next.revision);
-            next.pending = Some(pending.clone());
+            let next = crate::rules::build_login_record(
+                current.clone(),
+                pending.clone(),
+                overflow_subscription_revision,
+            );
             use crate::rules::LoginStartCas;
             match crate::rules::login_start_cas(self.store.replace(&current, next).await)? {
                 LoginStartCas::ReadWinner => current = self.record(owner).await?,
@@ -254,7 +257,7 @@ impl CodexSubscriptions {
         }
     }
 
-    // formal: open — SystemTime and SubscriptionStore supply clocks and CAS outcomes. The checked heartbeat, cache and lease update leaves durable record framing and retry order open. | login_update_rule
+    // formal: open — SystemTime and SubscriptionStore supply clocks and CAS outcomes. The checked update frames the durable record. Async sampling, reread and commit ordering remains open. | login_record_update_rule
     async fn update_login(
         &self,
         owner: &SubjectId,
@@ -262,12 +265,13 @@ impl CodexSubscriptions {
         cache: Option<SecretValue>,
         state: Option<BrokerHandoffState>,
     ) -> Result<(), SubscriptionError> {
-        for _ in 0..CAS_ATTEMPTS {
+        let mut remaining = crate::rules::subscription_cas_budget();
+        while crate::rules::take_subscription_attempt(&mut remaining) {
             let current = self.record(owner).await?;
-            let mut next = current.clone();
+            let next = current.clone();
             let login = next
                 .pending
-                .as_mut()
+                .as_ref()
                 .filter(|login| {
                     crate::rules::owns_pending(
                         crate::rules::same_login(&login.intent, intent),
@@ -281,16 +285,14 @@ impl CodexSubscriptions {
             ) {
                 return Err(SubscriptionError::Expired);
             }
-            crate::rules::apply_login_update(
-                &mut login.heartbeat_at,
-                &mut login.state,
-                &mut next.cache,
-                &mut next.refresh_lease,
+            let next = crate::rules::build_login_update(
+                next,
                 SystemTime::now(),
                 state,
                 cache.clone(),
-            );
-            next.revision = next_revision(next.revision);
+                overflow_subscription_revision,
+            )
+            .ok_or(SubscriptionError::Changed)?;
             if self.store.replace(&current, next).await? {
                 return Ok(());
             }

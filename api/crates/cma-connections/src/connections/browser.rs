@@ -191,40 +191,39 @@ impl BrowserConnections {
             .iter()
             .map(|requirement| requirement.service.as_str())
             .collect::<Vec<_>>();
-        if !crate::rules::same_ordered_services(&expected, &reported) {
-            return Err(ConnectionError::Unavailable);
-        }
-        let ready_agent = ordinary_agent
+        let ordered = crate::rules::same_ordered_services(&expected, &reported);
+        let satisfied = ordered
+            && ordinary_agent
             && crate::rules::all_services_ready(
                 &requirements
                     .iter()
                     .map(|row| row.state == ServiceRequirementState::Satisfied)
                     .collect::<Vec<_>>(),
             );
-        let metadata = if ready_agent {
-            // The existing unknown metadata projection makes no repair promise.
-            // It never substitutes for the fresh service states validated above.
-            Vec::new()
-        } else {
-            match completed_metadata {
-                Some(result) => result,
-                None => metadata_read.await,
-            }
-            .map_err(|_| ConnectionError::Unavailable)?
+        use crate::rules::ConnectionMetadata;
+        let metadata = match crate::rules::select_connection_metadata(
+            ordered,
+            ordinary_agent,
+            satisfied,
+            completed_metadata,
+        )? {
+            ConnectionMetadata::Skip => Vec::new(),
+            ConnectionMetadata::Read => metadata_read
+                .await
+                .map_err(|_| ConnectionError::Unavailable)?,
+            ConnectionMetadata::Use(result) => result.map_err(|_| ConnectionError::Unavailable)?,
         };
         let metadata_ids = metadata
             .iter()
             .map(|item| item.service.as_str())
             .collect::<Vec<_>>();
-        if !crate::rules::valid_provider_metadata(&expected, &metadata_ids) {
-            return Err(ConnectionError::Unavailable);
-        }
         let intent = crate::rules::active_subscription_intent(
             request
                 .active
                 .as_ref()
                 .map(|active| (active.service_id.as_str(), active.intent_id.as_str())),
             &expected,
+            &metadata_ids,
         )?;
         let active_state = if let Some(intent) = intent {
             Some(

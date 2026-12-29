@@ -20,17 +20,12 @@ pub(super) fn inspect_response(
     expected_id: u64,
 ) -> Result<NativeResponseView<'_>, NativeFrameError> {
     use crate::rules::NativeReply;
-    let result = frame.get("result");
     match crate::rules::native_reply(
         frame.get("id").and_then(Value::as_u64),
         expected_id,
-        result.is_some(),
+        frame.get("result"),
     ) {
-        NativeReply::ReturnResult => {
-            return result
-                .map(NativeResponseView::Result)
-                .ok_or(NativeFrameError::Unavailable);
-        }
+        NativeReply::ReturnResult(result) => return Ok(NativeResponseView::Result(result)),
         NativeReply::MissingResult => return Err(NativeFrameError::Unavailable),
         NativeReply::InspectNotification => {}
     }

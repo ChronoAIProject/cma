@@ -8,6 +8,69 @@ fn measure_refresh_payload(cache: &usize) -> (size: usize)
     *cache
 }
 
+pub fn check_login_record_update_rule() {
+    let actual = build_login_update(SubscriptionRecord { owner: 1u64, incarnation: 2u64, revision: 3, cache: Some(8u64), pending: Some(PendingLogin { intent: 4u64, device: 5u64, expires_at: 6u64, heartbeat_at: 7u64, worker: 9u64, state: 10u64 }), refresh_lease: Some(11u64) }, 12u64, Some(13u64), None, designated_overflow);
+    assert(match actual { Some(record) => record.revision == 4 && record.cache == Some(8) && record.refresh_lease == Some(11) && match record.pending { Some(login) => login.heartbeat_at == 12 && login.state == 13 && login.intent == 4, _ => false }, _ => false }); // checks login_record_update_rule with check_login_record_update_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
+pub fn check_scope_service_retention_rule() {
+    let actual = scope_service_retention(&["first", "remove", "last"], "remove");
+    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in connections::boundary::prerequisite_reports_only_missing_services_in_provider_order
+}
+
+pub fn check_connection_metadata_rule() {
+    let actual = select_connection_metadata(false, false, true, Some(7u64));
+    assert(matches!(actual, Err(ConnectionError::Unavailable))); // checks connection_metadata_rule with check_connection_metadata_rule in connections::browser::tests::malformed_connection_requirements_win_before_active_intent_validation
+}
+
+pub fn check_launch_grant_source_rule() {
+    let actual = launch_grant_source(Some(5u64), 7u64, 9u64);
+    assert(match actual { LaunchGrantSource::Sandbox(id) => id == 5, _ => false }); // checks launch_grant_source_rule with check_launch_grant_source_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_candidate_revision_rule() {
+    let actual = candidate_revision(u64::MAX, designated_overflow);
+    assert(actual == 23); // checks candidate_revision_rule with check_candidate_revision_rule in connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
+}
+
+pub fn check_enrollment_record_rule() {
+    let actual = build_login_record(SubscriptionRecord { owner: 2u64, incarnation: 3u64, revision: 4, cache: Some(8u64), pending: Some(9u64), refresh_lease: Some(10u64) }, 13u64, designated_overflow);
+    assert(actual.owner == 2 && actual.incarnation == 3 && actual.revision == 5 && actual.pending == Some(13) && actual.cache == Some(8) && actual.refresh_lease == Some(10)); // checks enrollment_record_rule with check_enrollment_record_rule in connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
+}
+
+pub fn check_repository_binding_rule() {
+    let actual = repository_binding(BindingSandbox { runtime_matches: true, operation_in_flight: true, valid: true }, true, true, Some(BindingSelection { connection: "chosen", in_scope: true, confirmed_generation: Some(4), revision: 1, rotation_scheduled: false }));
+    assert(actual is Unknown); // checks repository_binding_rule with check_repository_binding_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_refresh_record_rule() {
+    let actual = build_refresh_record(SubscriptionRecord { owner: 2u64, incarnation: 3u64, revision: 4, cache: Some(8u64), pending: Some(9u64), refresh_lease: Some(10u64) }, RecordChange::Finish(CacheUpdate::Keep), |revision: u64| revision, preserve_lease_lifetime, copy_token_value);
+    assert(actual.owner == 2 && actual.incarnation == 3 && actual.revision == 5 && actual.pending == Some(9) && actual.cache == Some(8) && actual.refresh_lease.is_none()); // checks refresh_record_rule with check_refresh_record_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+}
+
+pub fn check_subscription_cas_budget_rule() {
+    let actual = subscription_cas_budget();
+    assert(actual == 16); // checks subscription_cas_budget_rule with check_subscription_cas_budget_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+}
+
+pub fn check_take_subscription_attempt_rule() {
+    let mut remaining = 1u8;
+    let actual = take_subscription_attempt(&mut remaining);
+    assert(actual && remaining == 0); // checks take_subscription_attempt_rule with check_take_subscription_attempt_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+}
+
+pub fn check_native_frame_consumption_rule() {
+    let mut usable = true;
+    let actual = begin_native_frame_consumption(&mut usable, 2);
+    assert(actual == 2 && !usable); // checks native_frame_consumption_rule with check_native_frame_consumption_rule in connections::native_codex::ingress_protocol::tests::partial_io_failure_preserves_the_existing_error_class
+}
+
+pub fn check_native_frame_finish_rule() {
+    let mut usable = true;
+    let actual = finish_native_frame_read(&mut usable, Err::<u64, u64>(2));
+    assert(actual == Err(2) && !usable); // checks native_frame_finish_rule with check_native_frame_finish_rule in connections::native_codex::ingress_protocol::tests::failure_before_the_first_byte_leaves_the_stream_unusable
+}
+
 pub fn check_repository_prerequisite_rule() {
     let actual = repository_scope_prerequisite(RepositoryScopeStatus::NeedsConnection, 9u64);
     assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in agent_lifecycle_repository_preflight_tests::repository_preflight_waits_for_repair_before_refusing_and_pins_connected_success
@@ -44,8 +107,9 @@ pub fn check_native_frame_chunk_rule() {
 }
 
 pub fn check_missing_prerequisite_rule() {
-    let actual = missing_prerequisite(11u64, false);
-    assert(actual is None); // checks missing_prerequisite_rule with check_missing_prerequisite_rule in prerequisite_reports_only_missing_services_in_provider_order
+    let actual = missing_prerequisites(&[(&11u64, true), (&22u64, false), (&33u64, true)]);
+    proof { reveal_with_fuel(missing_services, 4); }
+    assert(actual@.len() == 2 && *actual@[0] == 11 && *actual@[1] == 33); // checks missing_prerequisite_rule with check_missing_prerequisite_rule in prerequisite_reports_only_missing_services_in_provider_order
 }
 
 pub fn check_unmanaged_prerequisite_rule() {
@@ -167,8 +231,8 @@ pub fn check_native_cache_payload_rule() {
 }
 
 pub fn check_active_subscription_intent_rule() {
-    let actual = active_subscription_intent(Some(("cma:codex-subscription", "selected")), &[]);
-    assert(actual == Err(ConnectionError::Invalid)); // checks active_subscription_intent_rule with check_active_subscription_intent_rule in connections::browser::tests::malformed_connection_requirements_win_before_active_intent_validation
+    let actual = active_subscription_intent(Some(("cma:codex-subscription", "selected")), &[], &["foreign"]);
+    assert(actual == Err(ConnectionError::Unavailable)); // checks active_subscription_intent_rule with check_active_subscription_intent_rule in connections::browser::tests::malformed_connection_requirements_win_before_active_intent_validation
 }
 
 pub fn check_repository_scope_rule() {
@@ -296,7 +360,7 @@ pub fn check_applied_cache_rule() {
 }
 
 pub fn check_native_reply_rule() {
-    let actual = native_reply(Some(17), 17, false);
+    let actual = native_reply::<u64>(Some(17), 17, None);
     assert(actual is MissingResult); // checks native_reply_rule with check_native_reply_rule in connections::native_codex::ingress_response::tests::matching_missing_result_errors_before_notification
 }
 
@@ -633,8 +697,8 @@ pub fn exact_scopes_refuse_duplicate_ids(ids: &[&str]) {
 pub fn cache_consumption_requires_both_domains(home_local: bool, file_local: bool) {
     let allowed = native_cache_custody_matches(home_local, file_local);
     assert(allowed <==> (home_local && file_local));
-    let trusted = native_cache_custody_matches(true, true);
-    assert(trusted);
+    let both_local = native_cache_custody_matches(true, true);
+    assert(both_local);
 }
 
 pub fn supported_cache_files_have_exactly_one_link(regular: bool, links: u64) {
@@ -666,12 +730,12 @@ pub fn frame_chunks_respect_the_remaining_read_budget(available: &[u8], remainin
     assert(no_room == (0usize, false));
 }
 
-pub fn reported_prerequisites_keep_the_exact_unsatisfied_service(service: u64, missing: bool) {
-    let result = missing_prerequisite(service, missing);
-    assert((result is Some) <==> missing);
-    assert(result is Some ==> result->Some_0 == service);
-    let absent = missing_prerequisite(11u64, true);
-    assert(absent == Some(11u64));
+pub fn reported_prerequisites_keep_the_exact_unsatisfied_services(first: u64, last: u64) {
+    let result = missing_prerequisites(&[(&first, true), (&99u64, false), (&last, true)]);
+    proof { reveal_with_fuel(missing_services, 4); }
+    assert(result@.len() == 2 && *result@[0] == first && *result@[1] == last);
+    let satisfied = missing_prerequisites(&[(&11u64, false)]);
+    assert(satisfied@.len() == 0);
 }
 
 pub fn unmanaged_credentials_require_validation_and_a_current_value(valid: bool, present: bool) {
@@ -835,10 +899,12 @@ pub fn native_payload_selection_preserves_the_middle_segment(payload: &str) {
 
 pub fn active_intent_keeps_the_original_selected_subscription(intent: &str) {
     let id = "cma:codex-subscription";
-    let selected = active_subscription_intent(Some((id, intent)), &[id]);
+    let selected = active_subscription_intent(Some((id, intent)), &[id], &[]);
     assert(selected is Ok && selected->Ok_0 is Some && selected->Ok_0->Some_0@ == intent@);
-    let known = active_subscription_intent(Some((id, "mine")), &[id]);
+    let known = active_subscription_intent(Some((id, "mine")), &[id], &[id]);
     assert(known is Ok && known->Ok_0 is Some && known->Ok_0->Some_0@ == "mine"@);
+    let absent = active_subscription_intent(Some((id, intent)), &[], &[]);
+    assert(absent == Err(ConnectionError::Invalid));
 }
 
 pub fn a_requested_repository_id_requires_an_operation(id: &str) {
@@ -1014,12 +1080,198 @@ fn copy_token_value(cache: &u64) -> (copied: u64)
     *cache
 }
 
-pub fn matching_native_replies_do_not_fall_through_to_notification(request: u64, has_result: bool) {
-    let next = native_reply(Some(request), request, has_result);
-    assert((next is ReturnResult) <==> has_result);
+pub fn matching_native_replies_do_not_fall_through_to_notification(request: u64, response: Option<u64>) {
+    let next = native_reply(Some(request), request, response);
+    assert((next is ReturnResult) <==> (response is Some));
     assert(!(next is InspectNotification));
-    let returned = native_reply(Some(17), 17, true);
-    assert(returned is ReturnResult);
+    let returned = native_reply(Some(17), 17, Some(23u64));
+    assert(match returned {
+        NativeReply::ReturnResult(value) => value == 23,
+        _ => false,
+    });
+}
+
+pub fn consuming_a_prefix_disables_the_stream_without_changing_the_prefix(count: usize) {
+    let mut usable = true;
+    let consumed = begin_native_frame_consumption(&mut usable, count);
+    assert(consumed == count);
+    assert(usable <==> count == 0);
+    let zero = begin_native_frame_consumption(&mut usable, 0);
+    assert(zero == 0 && (usable <==> count == 0));
+}
+
+pub fn only_a_complete_owned_frame_restores_the_stream(outcome: Result<u64, u64>) {
+    let mut usable = false;
+    let carried = finish_native_frame_read(&mut usable, outcome);
+    assert(carried == outcome && (usable <==> outcome is Ok));
+    let complete = finish_native_frame_read(&mut usable, Ok::<u64, u64>(9));
+    assert(usable && complete == Ok(9));
+}
+
+pub fn a_subscription_cas_sequence_has_sixteen_attempts() {
+    let mut budget = subscription_cas_budget();
+    assert(budget == 16);
+    let first = take_subscription_attempt(&mut budget);
+    assert(first && budget == 15);
+}
+
+pub fn retry_attempts_are_consumed_once_and_never_issued_when_exhausted(before: u8) {
+    let mut remaining = before;
+    let granted = take_subscription_attempt(&mut remaining);
+    assert(granted <==> before > 0);
+    assert(granted ==> remaining as int + 1 == before as int);
+    let mut exhausted = 0;
+    let refused = take_subscription_attempt(&mut exhausted);
+    assert(!refused && exhausted == 0);
+}
+
+pub fn a_refresh_candidate_keeps_original_durable_authority(
+    owner: u64, incarnation: u64, revision: u64, pending: Option<u64>,
+)
+    requires revision < u64::MAX,
+{
+    let refreshed = build_refresh_record(
+        SubscriptionRecord {
+            owner, incarnation, revision, cache: Some(7u64), pending, refresh_lease: Some(9u64),
+        },
+        RecordChange::Finish(CacheUpdate::Clear),
+        |revision: u64| revision,
+        preserve_lease_lifetime,
+        copy_token_value,
+    );
+    assert(refreshed.owner == owner && refreshed.incarnation == incarnation);
+    assert(refreshed.revision as int == revision as int + 1 && refreshed.pending == pending);
+    assert(refreshed.cache is None && refreshed.refresh_lease is None);
+}
+
+fn designated_overflow(_revision: u64) -> (result: u64)
+    ensures result == 23,
+{
+    23
+}
+
+pub fn regular_revisions_do_not_use_the_overflow_policy(revision: u64) {
+    let next = candidate_revision(revision, designated_overflow);
+    assert(revision < u64::MAX ==> next as int == revision as int + 1);
+    assert(revision == u64::MAX ==> next == 23);
+    let ordinary = candidate_revision(4, designated_overflow);
+    assert(ordinary == 5);
+}
+
+pub fn enrolling_a_login_keeps_existing_credentials_and_lease(
+    owner: u64, cache: Option<u64>, lease: Option<u64>,
+) {
+    let enrolled = build_login_record(
+        SubscriptionRecord {
+            owner, incarnation: 3u64, revision: 4, cache, pending: Some(9u64),
+            refresh_lease: lease,
+        },
+        13u64,
+        designated_overflow,
+    );
+    assert(enrolled.owner == owner && enrolled.incarnation == 3);
+    assert(enrolled.revision == 5 && enrolled.pending == Some(13));
+    assert(enrolled.cache == cache && enrolled.refresh_lease == lease);
+    let overflow = build_login_record(
+        SubscriptionRecord {
+            owner, incarnation: 3u64, revision: u64::MAX, cache, pending: None,
+            refresh_lease: lease,
+        },
+        13u64,
+        designated_overflow,
+    );
+    assert(overflow.revision == 23 && overflow.cache == cache && overflow.refresh_lease == lease);
+}
+
+pub fn an_inflight_sandbox_operation_hides_the_binding(operation_in_flight: bool) {
+    let binding = repository_binding(
+        BindingSandbox { runtime_matches: true, operation_in_flight, valid: true },
+        true,
+        true,
+        Some(BindingSelection {
+            connection: "chosen", in_scope: true, confirmed_generation: Some(4),
+            revision: 1, rotation_scheduled: false,
+        }),
+    );
+    assert((binding is Unknown) <==> operation_in_flight);
+    assert(!operation_in_flight ==> match binding {
+        BindingProgress::Applied { connection, revision, generation } =>
+            connection@ == "chosen"@ && revision == 1 && generation == 4,
+        _ => false,
+    });
+    let unselected = repository_binding(
+        BindingSandbox { runtime_matches: true, operation_in_flight: false, valid: true },
+        true, true, None,
+    );
+    assert(unselected is Unselected);
+}
+
+pub fn a_launch_uses_its_resolved_sandbox_or_its_own_profile_revision(
+    resolved: Option<u64>, trigger: u64, revision: u64,
+) {
+    let grant = launch_grant_source(resolved, trigger, revision);
+    assert(match grant {
+        LaunchGrantSource::Sandbox(id) => resolved == Some(id),
+        LaunchGrantSource::Profile { trigger: id, revision: digest } =>
+            resolved is None && id == trigger && digest == revision,
+    });
+    let unresolved = launch_grant_source(None::<u64>, 7u64, 9u64);
+    assert(match unresolved {
+        LaunchGrantSource::Profile { trigger, revision } => trigger == 7 && revision == 9,
+        _ => false,
+    });
+}
+
+pub fn scoped_prerequisites_keep_positions_of_unaffected_services(ids: &[&str], excluded: &str) {
+    let keep = scope_service_retention(ids, excluded);
+    assert(keep@.len() == ids@.len());
+    assert(forall |i: int| 0 <= i < ids@.len() ==> (#[trigger] keep@[i]) == (ids@[i]@ != excluded@));
+    let all = scope_service_retention(&["first", "last"], "other");
+    assert(all@ == seq![true, true]);
+}
+
+pub fn malformed_requirements_win_over_an_observed_metadata_response(ordered: bool) {
+    let plan = select_connection_metadata(ordered, false, false, Some(11u64));
+    assert(match plan {
+        Ok(ConnectionMetadata::Use(observed)) => ordered && observed == 11,
+        Err(ConnectionError::Unavailable) => !ordered,
+        _ => false,
+    });
+    let current = select_connection_metadata(true, true, true, None::<u64>);
+    assert(matches!(current, Ok(ConnectionMetadata::Skip)));
+}
+
+pub fn publishing_a_login_keeps_device_worker_and_expiration(observed_at: u64, owner: u64) {
+    let updated = build_login_update(
+        SubscriptionRecord {
+            owner, incarnation: 2u64, revision: 3, cache: Some(8u64),
+            pending: Some(PendingLogin {
+                intent: 4u64, device: 5u64, expires_at: 6u64, heartbeat_at: 7u64,
+                worker: 9u64, state: 10u64,
+            }),
+            refresh_lease: Some(11u64),
+        },
+        observed_at, Some(13u64), Some(14u64), designated_overflow,
+    );
+    assert(match updated {
+        Some(record) => record.owner == owner && record.incarnation == 2 && record.revision == 4
+            && record.cache == Some(14) && record.refresh_lease is None
+            && match record.pending {
+                Some(login) => login.intent == 4 && login.device == 5 && login.expires_at == 6
+                    && login.worker == 9 && login.heartbeat_at == observed_at && login.state == 13,
+                _ => false,
+            },
+        _ => false,
+    });
+    let absent = build_login_update(
+        SubscriptionRecord {
+            owner, incarnation: 2u64, revision: 3, cache: Some(8u64),
+            pending: None::<PendingLogin<u64, u64, u64, u64, u64>>,
+            refresh_lease: Some(11u64),
+        },
+        observed_at, Some(13u64), Some(14u64), designated_overflow,
+    );
+    assert(absent is None);
 }
 
 pub fn a_refresh_candidate_preserves_the_exact_successful_cache(cache: u64, previous: u64) {

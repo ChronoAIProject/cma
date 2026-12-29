@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     CodexSubscriptions, SecretValue, SubjectId, SubscriptionError, SubscriptionRecord,
-    SubscriptionTokens, CAS_ATTEMPTS, REFRESH_LEASE,
+    SubscriptionTokens, REFRESH_LEASE,
 };
 
 #[path = "subscriptions_refresh_admitted.rs"]
@@ -129,7 +129,8 @@ pub(super) async fn tokens_within<P: RefreshPort>(
             Ok(cache)
         });
         // New sign-in and lease replacement both invalidate a stale refresher.
-        for _ in 0..CAS_ATTEMPTS {
+        let mut remaining = rules::subscription_cas_budget();
+        while rules::take_subscription_attempt(&mut remaining) {
             let latest = record(port, owner).await?;
             let latest_record = latest.borrow();
             let claimed_record = claimed.borrow();

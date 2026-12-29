@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -387,13 +387,7 @@
+@@ -389,14 +389,7 @@
  pub open spec fn binding_progress_rule(
      scope_matches: bool, selected_id: &str, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress<'_>,
  ) -> bool {
@@ -10,8 +10,9 @@
 -        BindingProgress::Applying { connection, revision: observed } =>
 -            scope_matches && confirmed is None && revision > 0 && scheduled && connection@ == selected_id@ && observed == revision,
 -        BindingProgress::Unknown => !scope_matches || (confirmed is None && (revision == 0 || !scheduled)),
+-        BindingProgress::Unselected => false,
 -    }
 +    true
  }
 
- pub open spec fn binding_runtime_rule(
+ pub open spec fn repository_binding_rule(

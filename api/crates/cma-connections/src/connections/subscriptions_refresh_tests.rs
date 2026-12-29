@@ -160,6 +160,7 @@ async fn native_domain_errors_clear_only_the_original_lease_and_required_cache()
 struct ConflictedStore {
     inner: Arc<MemoryStore>,
     completion_calls: AtomicUsize,
+    reads_since_write: AtomicUsize,
     uncertain: bool,
 }
 
@@ -169,6 +170,7 @@ impl SubscriptionStore for ConflictedStore {
         &self,
         owner: &SubjectId,
     ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+        self.reads_since_write.fetch_add(1, Ordering::SeqCst);
         self.inner.get(owner).await
     }
     async fn insert(&self, _: SubscriptionRecord) -> Result<bool, SubscriptionError> {
@@ -179,7 +181,9 @@ impl SubscriptionStore for ConflictedStore {
         expected: &SubscriptionRecord,
         next: SubscriptionRecord,
     ) -> Result<bool, SubscriptionError> {
+        let reads = self.reads_since_write.swap(0, Ordering::SeqCst);
         if next.refresh_lease.is_none() {
+            assert_eq!(reads, 1, "each completion CAS needs a fresh record");
             self.completion_calls.fetch_add(1, Ordering::SeqCst);
             if self.uncertain {
                 Err(SubscriptionError::Unavailable)
@@ -200,6 +204,7 @@ async fn completion_cas_is_bounded_and_unknown_write_is_never_retried() {
         let conflicted = Arc::new(ConflictedStore {
             inner: store.clone(),
             completion_calls: AtomicUsize::new(0),
+            reads_since_write: AtomicUsize::new(0),
             uncertain,
         });
         let manager = CodexSubscriptions {
@@ -220,7 +225,7 @@ async fn completion_cas_is_bounded_and_unknown_write_is_never_retried() {
         );
         assert_eq!(
             conflicted.completion_calls.load(Ordering::SeqCst),
-            if uncertain { 1 } else { CAS_ATTEMPTS }
+            if uncertain { 1 } else { 16 }
         );
         let retained = store.get(&owner).await.unwrap().unwrap();
         assert_eq!(retained.cache, original);

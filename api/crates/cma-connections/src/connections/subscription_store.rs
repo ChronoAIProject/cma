@@ -16,25 +16,16 @@ mod ingress;
 /// Domain failures remain distinct from capacity and source-capability failures.
 pub type SubscriptionOperation<'a, T> = AdmittedOperation<'a, Result<T, SubscriptionError>>;
 
-#[derive(Debug, Clone)]
-pub struct SubscriptionRecord {
-    pub owner: SubjectId,
-    pub incarnation: String,
-    pub revision: u64,
-    pub cache: Option<SecretValue>,
-    pub pending: Option<PendingLogin>,
-    pub refresh_lease: Option<RefreshLease>,
-}
+pub type SubscriptionRecord =
+    crate::rules::SubscriptionRecord<SubjectId, String, SecretValue, PendingLogin, RefreshLease>;
 
-#[derive(Debug, Clone)]
-pub struct PendingLogin {
-    pub intent: String,
-    pub device: DeviceLogin,
-    pub expires_at: SystemTime,
-    pub heartbeat_at: SystemTime,
-    pub worker: String,
-    pub state: layer2_core::trigger_domain::BrokerHandoffState,
-}
+pub type PendingLogin = crate::rules::PendingLogin<
+    String,
+    DeviceLogin,
+    SystemTime,
+    String,
+    layer2_core::trigger_domain::BrokerHandoffState,
+>;
 
 #[derive(Debug, Clone)]
 pub struct RefreshLease {
@@ -42,9 +33,9 @@ pub struct RefreshLease {
     pub expires_at: SystemTime,
 }
 
-// formal: open — The checked successor covers representable revisions. Fall back to Rust overflow checking for records outside the Mongo revision bound. | subscription_revision_rule
-pub(super) fn next_revision(revision: u64) -> u64 {
-    crate::rules::subscription_revision(revision).unwrap_or_else(|| revision + 1)
+// formal: open — The checked revision core calls this only at u64::MAX, outside the Mongo revision bound. Rust's build-specific overflow checking determines the existing custom-store behavior. | subscription_revision_rule
+pub(super) fn overflow_subscription_revision(revision: u64) -> u64 {
+    revision + 1
 }
 
 impl SubscriptionRecord {

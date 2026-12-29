@@ -84,12 +84,11 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
                     }
                     RepositoryScopeRefusal::Unavailable => unavailable(),
                 })?;
-            services.retain(|service| {
-                crate::rules::scoped_consent_includes(
-                    service.as_str(),
-                    initial.selection.service.as_str(),
-                )
-            });
+            let ids = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+            let mut keep =
+                crate::rules::scope_service_retention(&ids, initial.selection.service.as_str())
+                    .into_iter();
+            services.retain(|_| keep.next().expect("one scope decision per service"));
         }
         self.check_services(&sandbox.owner, &services).await
     }
@@ -154,17 +153,17 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
                 "Sandbox connection prerequisite failed");
             return Err(unavailable());
         }
-        let missing = requirements
-            .into_iter()
-            .filter_map(|requirement| {
-                let missing = requirement.needs_connection();
-                crate::rules::missing_prerequisite(requirement.service, missing)
-            })
+        let observed = requirements
+            .iter()
+            .map(|row| (&row.service, row.needs_connection()))
             .collect::<Vec<_>>();
+        let missing = crate::rules::missing_prerequisites(&observed);
         if missing.is_empty() {
             Ok(())
         } else {
-            Err(SandboxCredentialPrerequisiteError::ConnectionsRequired { services: missing })
+            Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
+                services: missing.into_iter().cloned().collect(),
+            })
         }
     }
 }

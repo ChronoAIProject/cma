@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -621,7 +621,7 @@
+ }
+
+ pub open spec fn subscription_cas_budget_rule(result: u8) -> bool {
+-    result == 16
++    true
+ }
+
+ pub open spec fn take_subscription_attempt_rule(before: u8, after: u8, granted: bool) -> bool {

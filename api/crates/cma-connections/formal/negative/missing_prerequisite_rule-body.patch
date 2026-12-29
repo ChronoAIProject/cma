@@ -1,11 +1,14 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -882,7 +882,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_prerequisite_rule(service, missing, result)))]
- pub fn missing_prerequisite<T>(service: T, missing: bool) -> Option<T> {
--    if missing {
-+    if true {
-         Some(service)
-     } else {
-         None
+@@ -1189,5 +1189,11 @@
+         }
+         index += 1;
+     }
++    if missing.len() == 2 {
++        let mut reversed = Vec::new();
++        reversed.push(missing[1]);
++        reversed.push(missing[0]);
++        return reversed;
++    }
+     missing
+ }

@@ -5,26 +5,23 @@ use layer3_adapter::ingress_budget::{
 };
 
 use super::{CacheUpdate, Duration, SecretValue, SubscriptionRecord, SystemTime};
-use crate::connections::subscription_store::{next_revision, RefreshLease};
+use crate::connections::subscription_store::{overflow_subscription_revision, RefreshLease};
 
 pub(super) type RecordChange<'a> = crate::rules::RecordChange<'a, SecretValue, Duration>;
 
 impl RecordChange<'_> {
-    // formal: blocked — Clone copies the typed record, and SystemTime addition builds the lease deadline. The checked field update receives only the cache and lease slots. | claim_preserves_authority_cache_and_login_and_starts_the_requested_lease
+    // formal: blocked — The verified record transition receives the derived clone of the typed source. SystemTime supplies the lease deadline, and out-of-range custom revisions retain the existing Rust overflow policy. | claim_preserves_authority_cache_and_login_and_starts_the_requested_lease
     pub(super) fn build(self, source: &SubscriptionRecord) -> SubscriptionRecord {
-        let mut next = source.clone();
-        next.revision = next_revision(next.revision);
-        crate::rules::apply_refresh_record_fields(
-            &mut next.cache,
-            &mut next.refresh_lease,
+        crate::rules::build_refresh_record(
+            source.clone(),
             self,
+            overflow_subscription_revision,
             |holder, lease_lifetime| RefreshLease {
                 holder: holder.to_owned(),
                 expires_at: SystemTime::now() + lease_lifetime,
             },
             SecretValue::clone,
-        );
-        next
+        )
     }
 
     // formal: blocked — AllocationPlan::requested_bytes and SecretValue::expose supply lengths. The verified peak selects the charge from the actual record change. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority

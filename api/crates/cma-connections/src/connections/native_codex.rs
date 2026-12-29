@@ -214,15 +214,14 @@ impl NativeCodex {
             loop {
                 let frame = self.frame().await?;
                 use crate::rules::NativeReply;
-                let result = frame.get("result");
                 match crate::rules::native_reply(
                     frame.get("id").and_then(Value::as_u64),
                     id,
-                    result.is_some(),
+                    frame.get("result"),
                 ) {
-                    NativeReply::ReturnResult => {
+                    NativeReply::ReturnResult(result) => {
                         // Provider messages may contain credentials.
-                        return result.cloned().ok_or(SubscriptionError::Unavailable);
+                        return Ok(result.clone());
                     }
                     NativeReply::MissingResult => return Err(SubscriptionError::Unavailable),
                     NativeReply::InspectNotification => self.notification(&frame),

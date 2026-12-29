@@ -429,9 +429,12 @@ async fn subscription_status_and_cancel_keep_terminal_and_foreign_intents() {
         Err(SubscriptionError::Expired)
     );
     assert_eq!(store.0.lock().unwrap().revision, 1);
+    let deadline = SystemTime::now() + Duration::from_secs(600);
+    let incarnation;
     {
         let mut record = store.0.lock().unwrap();
-        record.pending.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(600);
+        incarnation = record.incarnation.clone();
+        record.pending.as_mut().unwrap().expires_at = deadline;
         record.cache = Some(cma_am_auth::SecretValue::new("existing-cache".into()));
         record.refresh_lease = Some(RefreshLease {
             holder: "existing-refresh".into(),
@@ -441,6 +444,19 @@ async fn subscription_status_and_cancel_keep_terminal_and_foreign_intents() {
     subscriptions.cancel(&owner, INTENT).await.unwrap();
     {
         let record = store.0.lock().unwrap();
+        assert_eq!(record.owner, owner);
+        assert_eq!(record.incarnation, incarnation);
+        let login = record.pending.as_ref().unwrap();
+        assert_eq!(login.intent, INTENT);
+        assert_eq!(login.device.login_id, "native-device");
+        assert_eq!(
+            login.device.verification_url,
+            "https://login.example.test/device"
+        );
+        assert_eq!(login.device.user_code, "EXAM-PLE1");
+        assert_eq!(login.expires_at, deadline);
+        assert_eq!(login.worker, "fixture-worker");
+        assert!(login.heartbeat_at > SystemTime::UNIX_EPOCH);
         assert_eq!(record.cache.as_ref().unwrap().expose(), "existing-cache");
         let lease = record.refresh_lease.as_ref().unwrap();
         assert_eq!(lease.holder, "existing-refresh");

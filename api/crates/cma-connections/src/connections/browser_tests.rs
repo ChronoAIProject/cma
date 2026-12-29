@@ -479,20 +479,28 @@ async fn full_connection_check_overlaps_both_reads_only_after_target_authorizati
 #[tokio::test]
 async fn malformed_connection_requirements_win_before_active_intent_validation() {
     let (browser, broker, _, caller) = fixture();
+    let request = || CheckRequest {
+        target: target(),
+        active: Some(ActiveConnection {
+            service_id: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
+            intent_id: "unknown-intent".into(),
+        }),
+    };
+    assert!(matches!(
+        browser.check(&caller, request()).await,
+        Err(ConnectionError::Changed)
+    ));
+    *broker.extra_metadata.lock().unwrap() = Some(ServiceId::new("foreign-service"));
+    assert!(matches!(
+        browser.check(&caller, request()).await,
+        Err(ConnectionError::Unavailable)
+    ));
+    *broker.extra_metadata.lock().unwrap() = None;
     broker.rows.lock().unwrap().clear();
-    let result = browser
-        .check(
-            &caller,
-            CheckRequest {
-                target: target(),
-                active: Some(ActiveConnection {
-                    service_id: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
-                    intent_id: "unknown-intent".into(),
-                }),
-            },
-        )
-        .await;
-    assert!(matches!(result, Err(ConnectionError::Unavailable)));
+    assert!(matches!(
+        browser.check(&caller, request()).await,
+        Err(ConnectionError::Unavailable)
+    ));
     assert_eq!(broker.starts.load(Ordering::SeqCst), 0);
 }
 

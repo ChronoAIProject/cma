@@ -15,7 +15,7 @@ use layer2_core::{
 use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
 
 use super::browser::ConnectionError;
-use crate::rules::{self, TargetCapability};
+use crate::rules::{self, LaunchGrantSource, TargetCapability};
 
 #[derive(Default)]
 pub struct RepositoryTarget {
@@ -237,12 +237,19 @@ impl ConnectionTargets for StoredConnectionTargets {
                     .await
                     .map_err(|_| ConnectionError::Unavailable)?
                     .ok_or(ConnectionError::NotFound)?;
-                if let Some(sandbox) = launch.resolution.sandbox.id() {
-                    return self.sandbox(caller, sandbox).await;
-                }
+                let (trigger, revision) = match rules::launch_grant_source(
+                    launch.resolution.sandbox.id(),
+                    &launch.trigger_id,
+                    &launch.revision_digest,
+                ) {
+                    LaunchGrantSource::Sandbox(sandbox) => {
+                        return self.sandbox(caller, sandbox).await
+                    }
+                    LaunchGrantSource::Profile { trigger, revision } => (trigger, revision),
+                };
                 let revision = self
                     .trigger_definitions
-                    .trigger_revision(&launch.trigger_id, &launch.revision_digest)
+                    .trigger_revision(trigger, revision)
                     .await
                     .map_err(|_| ConnectionError::Unavailable)?
                     .ok_or(ConnectionError::NotFound)?;

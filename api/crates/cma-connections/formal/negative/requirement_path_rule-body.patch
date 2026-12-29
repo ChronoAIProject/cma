@@ -8,4 +8,4 @@
 +    agent || !has_active
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_mask_rule(service, active, satisfied, result)))]
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
