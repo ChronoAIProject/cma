@@ -686,3 +686,5 @@ pub fn check_recovery_identity_rule() {
 }
 }
 mod review_client;
+
+include!("worker_lifecycle.rs");

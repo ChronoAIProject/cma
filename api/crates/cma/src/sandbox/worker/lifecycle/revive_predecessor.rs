@@ -108,17 +108,31 @@ impl SandboxWorker {
                     .map_err(retained_phase_b_error)?
             }
         };
-        if observed.uid != native.sandbox_uid
-            || home.identity().ok().as_ref() != Some(&observed.home_identity)
-            || observed.generation != source.generation
-            || source.expected_image.as_ref() != Some(&observed.image)
-            || observed.resource_version.is_empty()
-            || store
-                .read_revive_unlaunched_source(ctx)
-                .await
-                .map_err(store_error)?
-                .as_ref()
-                != Some(&admission)
+        let home_identity = if observed.uid == native.sandbox_uid {
+            home.identity().ok()
+        } else {
+            None
+        };
+        if !stopped_predecessor_matches(
+            RetainedSource {
+                uid: &native.sandbox_uid,
+                home_identity: home_identity.as_deref(),
+                generation: source.generation,
+                image: source.expected_image.as_deref(),
+            },
+            StoppedPredecessor {
+                uid: &observed.uid,
+                home_identity: &observed.home_identity,
+                generation: observed.generation,
+                image: &observed.image,
+                resource_version: &observed.resource_version,
+            },
+        ) || store
+            .read_revive_unlaunched_source(ctx)
+            .await
+            .map_err(store_error)?
+            .as_ref()
+            != Some(&admission)
         {
             return Ok(None);
         }
