@@ -103,3 +103,103 @@ fn proxy_approval_requires_current_personal_key_detail() {
         assert!(!covers(bad), "{field}");
     }
 }
+
+/// Ask whether the key may approve `calendar` for an Agent that has the two others.
+async fn approves(rows: Value, services: Value, all_services: bool) -> bool {
+    use axum::{extract::Path, routing::get, routing::post, Json, Router};
+    let mut key = detail();
+    key["allowed_service_ids"] = services;
+    key["allow_all_services"] = all_services.into();
+    let app = Router::new()
+        .route("/api/v1/user-services", get(|| async { Json(rows) }))
+        .route(
+            "/api/v1/api-keys/scope-plan",
+            post(|Json(body): Json<Value>| async move {
+                let mut plan = super::scope_plan_fixture("owner", &body, &[]);
+                for grant in plan["services"].as_array_mut().unwrap() {
+                    if grant["user_service_id"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("org-")
+                    {
+                        grant["resource_owner"] = json!({"id":"org","type":"organization"});
+                    }
+                }
+                let digest = serde_json::from_value::<super::scope_plan::ScopePlan>(plan.clone());
+                plan["normalized_grant_digest"] = digest.unwrap().digest().into();
+                Json(plan)
+            }),
+        )
+        .route(
+            "/api/v1/api-keys/{id}",
+            get(|Path(_): Path<String>| async { Json(key) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let services = ["calendar", "llm", "tools"].map(layer2_core::ServiceId::new);
+    let result = super::KeyIssuer::new(reqwest::Client::new(), endpoint, "test")
+        .approval_scope(
+            &layer2_core::SubjectId::new("owner"),
+            "owner-credential",
+            "key-a",
+            &services,
+            "cma",
+            &["calendar".to_owned()],
+        )
+        .await;
+    server.abort();
+    match result {
+        Ok(()) => true,
+        Err(super::KeyIssuerError::UnexpectedAuthority) => false,
+        Err(error) => panic!("unexpected approval error: {error}"),
+    }
+}
+
+fn connection(id: &str, slug: &str, active: bool) -> Value {
+    let catalog = if slug == "cma" { "cma" } else { "other" };
+    json!({"id":id,"slug":slug,"catalog_service_id":catalog,"is_active":active})
+}
+
+#[tokio::test]
+async fn approval_accepts_services_shared_by_a_person_and_an_organization() {
+    let shared = json!([
+        connection("own-cma", "cma", true),
+        connection("org-cma", "cma", true),
+        connection("own-llm", "llm", true),
+        connection("org-llm", "llm", true),
+        connection("own-tools", "tools", true),
+        connection("org-tools", "tools", true),
+        connection("own-calendar", "calendar", true)
+    ]);
+    // Neither the Agent's present services nor every CMA connection is needed.
+    assert!(approves(shared.clone(), json!(["own-cma", "own-calendar"]), false).await);
+    assert!(approves(shared.clone(), json!(["org-cma", "own-calendar"]), false).await);
+    assert!(approves(shared.clone(), json!([]), true).await);
+    assert!(!approves(shared.clone(), json!(["own-calendar"]), false).await);
+    assert!(!approves(shared, json!(["own-cma", "own-llm", "own-tools"]), false).await);
+}
+
+#[tokio::test]
+async fn approval_needs_every_active_connection_of_a_proposed_service() {
+    let rows = |shared: bool| {
+        json!([
+            connection("own-cma", "cma", true),
+            connection("own-llm", "llm", true),
+            connection("own-tools", "tools", true),
+            connection("own-calendar", "calendar", true),
+            connection("org-calendar", "calendar", shared)
+        ])
+    };
+    let both = json!(["own-cma", "own-calendar", "org-calendar"]);
+    assert!(approves(rows(true), both, false).await);
+    for one in ["own-calendar", "org-calendar"] {
+        assert!(
+            !approves(rows(true), json!(["own-cma", one]), false).await,
+            "{one}"
+        );
+    }
+    // A general grant covers the person's own connections only.
+    assert!(!approves(rows(true), json!([]), true).await);
+    assert!(approves(rows(false), json!(["own-cma", "own-calendar"]), false).await);
+}

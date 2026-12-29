@@ -67,15 +67,7 @@ impl KeyIssuer {
         use super::super::provider_http::{read_json, ProviderReadError};
         let refused = KeyIssuerError::UnexpectedAuthority;
         let rows = self.service_rows(USER_SERVICES_PATH, token).await?;
-        if services.iter().any(|s| {
-            rows.iter()
-                .filter(|row| row.id == s.as_str() || row.slug.as_deref() == Some(s.as_str()))
-                .count()
-                > 1
-        }) {
-            return Err(refused);
-        }
-        let selected: Vec<_> = self
+        let mut selected: Vec<_> = self
             .resolve_service_rows(token, &rows, services)
             .await?
             .into_iter()
@@ -83,6 +75,29 @@ impl KeyIssuer {
             .collect();
         if selected.len() != services.len() {
             return Err(refused);
+        }
+        // A person and their organizations can each connect the same service, and
+        // the connection used later can change. A proposed service needs all of
+        // them. A service the Agent already has gains nothing from this decision.
+        let mut proposed = Vec::new();
+        for slug in requested {
+            // Resolution preserves request order. Aliases collapsed to a single
+            // connection are rejected above, so each service has its own entry.
+            let position = services.iter().position(|s| s.as_str() == slug);
+            proposed.push(selected[position.ok_or(KeyIssuerError::UnexpectedAuthority)?].clone());
+            proposed.extend(
+                rows.iter()
+                    .filter(|row| {
+                        row.is_active == Some(true)
+                            && (row.id == *slug || row.slug.as_deref() == Some(slug.as_str()))
+                    })
+                    .map(|row| row.id.clone()),
+            );
+        }
+        for id in &proposed {
+            if !selected.contains(id) {
+                selected.push(id.clone());
+            }
         }
         let person = ResourceOwner::Person {
             subject: owner.clone(),
@@ -103,36 +118,28 @@ impl KeyIssuer {
         if !detail.current(key) {
             return Err(refused);
         }
-        // Resolution preserves request order. Reject aliases collapsed to a
-        // single connection above so each service maps to exactly one ID.
-        if requested.iter().any(|slug| {
-            services
-                .iter()
-                .position(|s| s.as_str() == slug)
-                .is_none_or(|i| !detail.covers(&plan, &selected[i]))
-        }) {
+        if !proposed.iter().all(|id| detail.covers(&plan, id)) {
             return Err(refused);
         }
-        let mut connections = rows.iter().filter(|row| {
-            row.is_active == Some(true) && row.catalog_service_id.as_deref() == Some(cma)
-        });
-        let connection = &connections
-            .next()
-            .ok_or(KeyIssuerError::UnexpectedAuthority)?
-            .id;
-        if connections.next().is_some() {
+        // The key already signed in through CMA, so any of its connections will do.
+        let connections: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.is_active == Some(true) && row.catalog_service_id.as_deref() == Some(cma)
+            })
+            .map(|row| row.id.clone())
+            .collect();
+        if connections.is_empty() {
             return Err(refused);
         }
         let route;
-        let cma_plan = if selected.contains(connection) {
+        let cma_plan = if connections.iter().all(|id| selected.contains(id)) {
             &plan
         } else {
-            route = self
-                .scope_plan(token, std::slice::from_ref(connection), &person)
-                .await?;
+            route = self.scope_plan(token, &connections, &person).await?;
             &route
         };
-        if !detail.covers(cma_plan, connection) {
+        if !connections.iter().any(|id| detail.covers(cma_plan, id)) {
             return Err(refused);
         }
         Ok(())
