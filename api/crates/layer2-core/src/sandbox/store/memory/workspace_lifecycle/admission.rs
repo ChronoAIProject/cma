@@ -157,7 +157,9 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             .failed
             .as_ref()
             .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
-            && previous.is_none_or(|effect| !effect.initialization_discarded())
+            && previous.is_none_or(|effect| {
+                !cma_operation_runner::memory_effect::initialization_discarded(effect)
+            })
         {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }

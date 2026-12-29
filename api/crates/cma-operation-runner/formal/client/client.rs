@@ -233,7 +233,7 @@ pub fn check_ordinary() {
 
 pub fn check_initial_effect(lease: ActiveOpLease) {
     let ghost input = lease;
-    let effect = WorkspaceEffect::<u8, u8, u8, u8>::with_initial_lease(lease);
+    let effect = initial_memory_effect::<u8, u8, u8, u8>(lease);
     assert(effect.lease == input && effect.originating_fence == lease_facts(&input).2); // checks initial_effect_result with check_initial_effect in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
 }
 
@@ -244,7 +244,7 @@ pub fn check_discard_effect(effect: &WorkspaceEffect<u8, u8, u8, u8>)
         effect.discarded_initialization->Some_0.0@ == lease_facts(&effect.lease).0,
         effect.discarded_initialization->Some_0.1 != lease_facts(&effect.lease).2,
 {
-    let discarded = effect.initialization_discarded();
+    let discarded = initialization_discarded(effect);
     assert(!discarded); // checks discard_result with check_discard_effect in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
 }
 

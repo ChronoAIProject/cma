@@ -1,7 +1,7 @@
 --- a/src/memory_effect.rs
 +++ b/src/memory_effect.rs
-@@ -54,3 +54,3 @@
-         ) && match &self.discarded_initialization {
--            Some((id, fence)) => id.as_str() == lease.id && *fence == lease.fence,
-+            Some((id, _)) => id.as_str() == lease.id,
-             None => false,
+@@ -55,3 +55,3 @@
+     ) && match &effect.discarded_initialization {
+-        Some((id, fence)) => id.as_str() == lease.id && *fence == lease.fence,
++        Some((id, _)) => id.as_str() == lease.id,
+         None => false,

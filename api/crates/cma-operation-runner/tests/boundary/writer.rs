@@ -1,7 +1,8 @@
 use cma_operation_runner::claim::{decode_removal_incumbent, Action};
 use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
 use cma_operation_runner::memory_effect::{
-    apply_memory_effect, plan_memory_creation, MemoryPreparation, WorkspaceEffect,
+    apply_memory_effect, initial_memory_effect, initialization_discarded, plan_memory_creation,
+    MemoryPreparation,
 };
 use cma_operation_runner::memory_write::{
     ordinary_renews, plan_memory_write, publication_records, MemoryWriteError, MemoryWriteRequest,
@@ -344,7 +345,7 @@ fn memory_effect_keeps_all_retained_evidence_across_custody_changes() {
         0,
     )
     .unwrap();
-    let mut effect = WorkspaceEffect::with_initial_lease(first);
+    let mut effect = initial_memory_effect(first);
     assert_eq!(effect.originating_fence, 1);
     assert_eq!(effect.target, None);
     assert_eq!(effect.discarded_initialization, None);
@@ -356,7 +357,7 @@ fn memory_effect_keeps_all_retained_evidence_across_custody_changes() {
     effect.agents = vec!["first agent", "second agent"];
     effect.worktrees = vec!["first tree", "second tree"];
     effect.directory_removal = Some("retained home");
-    assert!(effect.initialization_discarded());
+    assert!(initialization_discarded(&effect));
 
     let lease = effect.lease.take_over("worker-b".into(), 5_000).unwrap();
     let frame = apply_memory_effect(Some(effect), LeasePlan::Replace(lease))
@@ -364,7 +365,7 @@ fn memory_effect_keeps_all_retained_evidence_across_custody_changes() {
         .unwrap();
     assert_eq!(frame.lease.op_fence, 2);
     assert_eq!(frame.originating_fence, 1);
-    assert!(!frame.initialization_discarded());
+    assert!(!initialization_discarded(&frame));
 
     let lease = ActiveOpLease::successor(
         Some(&frame.lease),
@@ -579,7 +580,7 @@ fn memory_writes_keep_the_effect_and_give_work_errors_priority() {
         0,
     )
     .unwrap();
-    let mut effect = WorkspaceEffect::<u8, u8, u8, u8>::with_initial_lease(lease);
+    let mut effect = initial_memory_effect::<u8, u8, u8, u8>(lease);
     effect.target = Some(13);
     let request = || MemoryWriteRequest {
         previous_revision: 7,

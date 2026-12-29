@@ -4,4 +4,4 @@
          LeasePlan::Replace(lease) => match prior {
 -            Some(effect) => WorkspaceEffect { lease, ..effect },
 +            Some(effect) => WorkspaceEffect { lease, target: None, ..effect },
-             None => WorkspaceEffect::with_initial_lease(lease),
+             None => initial_memory_effect(lease),

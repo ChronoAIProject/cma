@@ -27,35 +27,34 @@ pub struct WorkspaceEffect<Target, Agent, Worktree, DirectoryRemoval> {
 #[derive(Debug)]
 pub struct EffectConflict;
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-impl<Target, Agent, Worktree, DirectoryRemoval>
-    WorkspaceEffect<Target, Agent, Worktree, DirectoryRemoval>
-{
-    /// Rule — Install the first lease with its own fence and without prior effect evidence.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_effect_result(lease, result)))]
-    pub fn with_initial_lease(lease: ActiveOpLease) -> Self {
-        Self {
-            originating_fence: lease.observe().fence,
-            lease,
-            discarded_initialization: None,
-            target: None,
-            agents: Vec::new(),
-            worktrees: Vec::new(),
-            directory_removal: None,
-        }
+/// Rule — Install the first lease with its own fence and without prior effect evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_effect_result(lease, result)))]
+pub fn initial_memory_effect<Target, Agent, Worktree, DirectoryRemoval>(
+    lease: ActiveOpLease,
+) -> WorkspaceEffect<Target, Agent, Worktree, DirectoryRemoval> {
+    WorkspaceEffect {
+        originating_fence: lease.observe().fence,
+        lease,
+        discarded_initialization: None,
+        target: None,
+        agents: Vec::new(),
+        worktrees: Vec::new(),
+        directory_removal: None,
     }
+}
 
-    /// Rule — A discard applies only to the current creation ID and write fence.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discard_result(self, result)))]
-    pub fn initialization_discarded(&self) -> bool {
-        let lease = self.lease.observe();
-        matches!(
-            lease.kind,
-            cma_sandbox_domain::lease::MajorOpKind::CreateWorkspace
-        ) && match &self.discarded_initialization {
-            Some((id, fence)) => id.as_str() == lease.id && *fence == lease.fence,
-            None => false,
-        }
+/// Rule — A discard applies only to the current creation ID and write fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discard_result(effect, result)))]
+pub fn initialization_discarded<Target, Agent, Worktree, DirectoryRemoval>(
+    effect: &WorkspaceEffect<Target, Agent, Worktree, DirectoryRemoval>,
+) -> bool {
+    let lease = effect.lease.observe();
+    matches!(
+        lease.kind,
+        cma_sandbox_domain::lease::MajorOpKind::CreateWorkspace
+    ) && match &effect.discarded_initialization {
+        Some((id, fence)) => id.as_str() == lease.id && *fence == lease.fence,
+        None => false,
     }
 }
 
@@ -71,7 +70,7 @@ pub fn apply_memory_effect<Target, Agent, Worktree, DirectoryRemoval>(
         LeasePlan::Resume => return Ok(prior),
         LeasePlan::Replace(lease) => match prior {
             Some(effect) => WorkspaceEffect { lease, ..effect },
-            None => WorkspaceEffect::with_initial_lease(lease),
+            None => initial_memory_effect(lease),
         },
         LeasePlan::Restart(lease) => {
             let Some(effect) = prior else {

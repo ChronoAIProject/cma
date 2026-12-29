@@ -1,7 +1,7 @@
 --- a/src/memory_effect.rs
 +++ b/src/memory_effect.rs
-@@ -36,3 +36,3 @@
-         Self {
--            originating_fence: lease.observe().fence,
-+            originating_fence: 0,
-             lease,
+@@ -35,3 +35,3 @@
+     WorkspaceEffect {
+-        originating_fence: lease.observe().fence,
++        originating_fence: 0,
+         lease,

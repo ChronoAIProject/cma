@@ -57,7 +57,9 @@ pub(super) fn admit_workspace_effect(
     )
     .ok_or(SandboxStoreError::Conflict)?;
     lease.lease_until_ms = at;
-    Ok(WorkspaceEffectState::with_initial_lease(lease))
+    Ok(cma_operation_runner::memory_effect::initial_memory_effect(
+        lease,
+    ))
 }
 
 impl WorkspaceEffectTarget {
