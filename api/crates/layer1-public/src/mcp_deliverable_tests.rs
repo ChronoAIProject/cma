@@ -1,9 +1,21 @@
-use super::*;
+use crate::mcp::agent_access::tests::{body, request, rpc, Stub};
+use crate::mcp::agent_delivery_tools_router;
 use crate::rest::agents_tests;
+use axum::http::StatusCode;
 use layer2_core::resource_access::*;
+use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::agent_access_tool::{AgentAccessRequester, AgentAccessToolAuthenticator};
 use layer2_core::sandbox::agent_artifacts::{AgentArtifactService, PublishAgentArtifact};
 use layer2_core::sandbox::answer_deliverables::AnswerDeliverableService;
+use layer2_core::sandbox::{AgentCreationOrigin, AgentCreationProvenance};
+use layer2_core::SubjectId;
 use layer2_core::{Authorization, Caller, Capability};
+use serde_json::json;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+use tower::ServiceExt;
 
 struct Organizations;
 #[async_trait::async_trait]

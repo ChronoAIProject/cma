@@ -65,9 +65,10 @@ pub(super) async fn read_cycle<C, T>(
             Ok(_) => timeout(),
             Err(failure) => failure,
         };
-        let available = first && Instant::now() < deadline;
+        let before_deadline = Instant::now() < deadline;
+        let available = crate::replay_rules::replay_retry(first, before_deadline, true);
         let retry = on_error(context, &failure, available);
-        if !available || !retry {
+        if !crate::replay_rules::replay_retry(first, before_deadline, retry) {
             return Err(failure);
         }
         first = false;

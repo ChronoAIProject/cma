@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -966,3 +966,3 @@
+@@ -796,3 +796,3 @@
      }
 -    if after >= through {
 +    if after > through {

@@ -3,7 +3,7 @@ use layer2_core::document_artifacts::{
     memory::{MemoryDocumentBlobs, MemoryDocuments},
     DocumentService,
 };
-#[path = "document_tests/tenant_isolation.rs"]
+#[path = "document_tenant_isolation_tests.rs"]
 mod tenant_isolation;
 
 struct RuntimeAuth(Arc<Stub>);

@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -881,3 +881,3 @@
+@@ -711,3 +711,3 @@
      match header {
 -        Some(position) => position,
 +        Some(position) => query.unwrap_or(position),

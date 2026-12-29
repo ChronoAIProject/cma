@@ -1,23 +1,134 @@
 use cma_api_conversation::{
+    agent_tail_read, binding_resolution, binding_service, deferred_fragment, input_text_kind,
+    replay_frame, replay_retry, response_page_cursor, responses_input_text, user_message_input,
+    AgentTailRead, BindingCaller, BindingNotFound, BindingServiceUnavailable, DeferredFragment,
+    DeferredFragmentFacts, ReplayFrame, StoredBindingOwner,
+};
+use cma_api_conversation::{
     agui_query_position, agui_reconnect_position, cursor_shape_matches, decide_fragment_release,
-    decimal_value, decoded_query_field_valid, event_context_versions_match, event_cursor,
-    event_query_fits, external_approval_projection, fragment_release_check, frame_release_check,
+    decoded_query_field_valid, event_context_versions_match, event_cursor, event_query_fits,
+    external_approval_projection, fragment_release_check, frame_release_check,
     historical_model_name, historical_model_step, indexed_final_text, indexed_text_delta_matches,
     indexed_text_source, indexed_tool_position_matches, initial_paged_replay, launch_cursor_source,
     launch_id_fits, launch_page_limit, launch_page_matches, launch_step, matches_binding_principal,
-    page_cursor, parse_decimal, parse_decimal_bytes, parse_event_coordinates,
-    parse_page_coordinates, parse_replay_boolean, percent_triplet_at, require_event_context_key,
-    response_id_fields, response_metadata_count_fits, response_metadata_pair_fits,
-    response_options, responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
-    well_formed_percent_encoding, ApprovalEvent, ApprovalProjection, CursorRefusal,
-    EventContextCaller, EventContextKeyRefusal, FinalText, FragmentCheck, FragmentRelease,
-    IndexedTextSource, ModelRow, ModelStep, ReleaseCheck, ReplayHeader, ReplayRefusal,
-    ResponseOptionRefusal, TailHeader, TailRefusal,
+    page_cursor, parse_event_coordinates, parse_page_coordinates, parse_replay_boolean,
+    percent_triplet_at, require_event_context_key, response_metadata_count_fits,
+    response_metadata_pair_fits, response_options, responses_replay_cursor, snapshot_limit,
+    tail_query, valid_incarnation, well_formed_percent_encoding, ApprovalEvent, ApprovalProjection,
+    CursorRefusal, EventContextCaller, EventContextKeyRefusal, FinalText, FragmentCheck,
+    FragmentRelease, IndexedTextSource, ModelRow, ModelStep, ReleaseCheck, ReplayHeader,
+    ReplayRefusal, ResponseOptionRefusal, TailHeader, TailRefusal,
 };
+use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+    pub fn check_agent_tail_read() {
+        let pending = agent_tail_read(true, true, 12, 12, true);
+        assert(pending == AgentTailRead::Read); // checks agent_tail_read_rule with check_agent_tail_read in lagged_subscription_recovers_durably_then_reports_gap
+        let behind = agent_tail_read(true, true, 11, 12, false);
+        assert(behind == AgentTailRead::Read);
+        let live = agent_tail_read(true, true, 12, 12, false);
+        assert(live == AgentTailRead::Observe);
+        let fallback = agent_tail_read(false, true, 12, 12, false);
+        assert(fallback == AgentTailRead::Poll);
+    }
+
+    pub fn check_deferred_fragment() {
+        let old = deferred_fragment(DeferredFragmentFacts {
+            current_owner: false, same_agent: true, same_turn: true, same_generation: true,
+            thought: false, after: 13, head: 13, committed: 13,
+        });
+        assert(old == DeferredFragment::Gap); // checks deferred_fragment_rule with check_deferred_fragment in runtime_race_gaps_stale_fragments_after_durable_catchup
+        let retired = deferred_fragment(DeferredFragmentFacts {
+            current_owner: true, same_agent: true, same_turn: true, same_generation: false,
+            thought: false, after: 14, head: 13, committed: 13,
+        });
+        assert(retired == DeferredFragment::CountLoss);
+        let ahead = deferred_fragment(DeferredFragmentFacts {
+            current_owner: true, same_agent: true, same_turn: true, same_generation: true,
+            thought: true, after: 14, head: 13, committed: 13,
+        });
+        assert(ahead == DeferredFragment::Drop);
+        let current = deferred_fragment(DeferredFragmentFacts {
+            current_owner: true, same_agent: true, same_turn: true, same_generation: true,
+            thought: false, after: 13, head: 13, committed: 13,
+        });
+        assert(current == DeferredFragment::Keep);
+    }
+
+    pub fn check_replay_retry() {
+        let used = replay_retry(false, true, true);
+        assert(!used); // checks replay_retry_rule with check_replay_retry in capture_and_custody_recovery_share_one_extra_read_in_both_orders
+        let late = replay_retry(true, false, true);
+        assert(!late);
+        let unrecoverable = replay_retry(true, true, false);
+        assert(!unrecoverable);
+        let first = replay_retry(true, true, true);
+        assert(first);
+    }
+
+    pub fn check_replay_frame() {
+        let gap = replay_frame(19, 20);
+        assert(gap == ReplayFrame::Gap); // checks replay_frame_rule with check_replay_frame in replay_ids_are_stable_and_queue_failure_is_durable_and_retrievable
+        let duplicate = replay_frame(19, 18);
+        assert(duplicate == ReplayFrame::Duplicate);
+        let exact = replay_frame(19, 19);
+        assert(exact == ReplayFrame::Send(20));
+        let no_successor = replay_frame(u64::MAX, u64::MAX);
+        assert(no_successor == ReplayFrame::Gap);
+    }
+
+    pub fn check_response_page_cursor() {
+        let ahead = response_page_cursor(Some(7), Some(6));
+        assert(!ahead); // checks response_page_cursor_rule with check_response_page_cursor in replay_refuses_ambiguous_cursors_and_invalid_queries_without_changing_work
+        let missing = response_page_cursor(Some(0), None);
+        assert(!missing);
+        let edge = response_page_cursor(Some(7), Some(7));
+        assert(edge);
+        let initial = response_page_cursor(None, None);
+        assert(initial);
+    }
+
+    pub fn check_decoded_user_message() {
+        proof! {
+            reveal_strlit("user");
+            reveal_strlit("assistant");
+            reveal_strlit("message");
+        }
+        let sender = user_message_input(Some("assistant"), None, false);
+        assert(!sender); // checks user_message_rule with check_decoded_user_message in responses_v1_validates_decoded_user_input_before_stream_options
+        let null_kind = user_message_input(Some("user"), Some(None), false);
+        assert(!null_kind);
+        let user = user_message_input(Some("user"), Some(Some("message")), false);
+        assert(user);
+    }
+
+    pub fn check_input_text_kind() {
+        proof! {
+            reveal_strlit("input_text");
+            reveal_strlit("text");
+        }
+        let extra = input_text_kind(Some("input_text"), true);
+        assert(!extra); // checks input_text_kind_rule with check_input_text_kind in responses_v1_validates_decoded_user_input_before_stream_options
+        let wrong = input_text_kind(Some("text"), false);
+        assert(!wrong);
+        let input = input_text_kind(Some("input_text"), false);
+        assert(input);
+    }
+
+    pub fn check_responses_input_text() {
+        proof! {
+            reveal_strlit("");
+            reveal_strlit(" ");
+        }
+        let empty = responses_input_text("");
+        assert(!empty); // checks responses_input_text_rule with check_responses_input_text in responses_v1_validates_decoded_user_input_before_stream_options
+        let whitespace = responses_input_text(" ");
+        assert(whitespace);
+    }
+
     pub fn check_agui_position() {
         let result = agui_query_position(Some(15), Some(13), Some(3));
         assert(result == Some((15, Some(13)))); // checks agui_position with check_agui_position in agui_refuses_conflicting_replay_positions
@@ -250,6 +361,48 @@ verus! {
         assert(unpinned);
     }
 
+    pub fn check_binding_service() {
+        let direct = binding_service(false, Some(17u64));
+        assert(direct == Ok(None)); // checks binding_service_rule with check_binding_service in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+        let bound = binding_service(true, Some(17u64));
+        assert(bound == Ok(Some(17)));
+        let unavailable = binding_service::<u64>(true, None);
+        assert(unavailable == Err(BindingServiceUnavailable));
+    }
+
+    pub fn check_binding_resolution() {
+        proof! {
+            reveal_strlit("owner");
+            reveal_strlit("other");
+        }
+        let owner = StoredBindingOwner { subject: "owner", generation: 7 };
+        let foreign = binding_resolution(
+            BindingCaller { subject: "other", same_authorization: true },
+            owner, Some(7), Some(91u64),
+        );
+        assert(foreign == Err(BindingNotFound)); // checks binding_resolution_rule with check_binding_resolution in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+        let stale = binding_resolution(
+            BindingCaller { subject: "owner", same_authorization: true },
+            StoredBindingOwner { subject: "owner", generation: 7 }, Some(6), Some(91u64),
+        );
+        assert(stale == Err(BindingNotFound));
+        let different_authority = binding_resolution(
+            BindingCaller { subject: "owner", same_authorization: false },
+            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), Some(91u64),
+        );
+        assert(different_authority == Err(BindingNotFound));
+        let exact = binding_resolution(
+            BindingCaller { subject: "owner", same_authorization: true },
+            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), Some(91u64),
+        );
+        assert(exact == Ok(Some(91)));
+        let direct = binding_resolution::<u64>(
+            BindingCaller { subject: "owner", same_authorization: true },
+            StoredBindingOwner { subject: "owner", generation: 7 }, None, None,
+        );
+        assert(direct == Ok(None));
+    }
+
     pub fn check_fragment_release() {
         let changed = decide_fragment_release(true, (Some(1), Some(3)), (Some(2), Some(3)));
         assert(changed == FragmentRelease::Defer { catch_up: true }); // checks live_release_rule with check_fragment_release in runtime_race_gaps_stale_fragments_after_durable_catchup
@@ -298,11 +451,15 @@ verus! {
     }
 
     pub fn check_event_context_key() {
-        let other = require_event_context_key::<u64>(EventContextCaller::Other);
+        let other = require_event_context_key(EventContextCaller::Authenticated {
+            caller: 7u64, binding_credential: false,
+        });
         assert(other == Err(EventContextKeyRefusal::BindingRequired)); // checks event_context_key_rule with check_event_context_key in event_context_distinguishes_missing_and_non_binding_credentials
         let missing = require_event_context_key::<u64>(EventContextCaller::Missing);
         assert(missing == Err(EventContextKeyRefusal::Unauthenticated));
-        let binding = require_event_context_key(EventContextCaller::Binding(7u64));
+        let binding = require_event_context_key(EventContextCaller::Authenticated {
+            caller: 7u64, binding_credential: true,
+        });
         assert(binding == Ok(7));
     }
 

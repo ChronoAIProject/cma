@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -122,3 +122,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -106,3 +106,3 @@
          match (authentication, admitted) {
 -            (Err(error), _) => Err(AdmissionRefusal::Authentication(error)),
 +            (Err(_), _) => Err(AdmissionRefusal::RateLimit),

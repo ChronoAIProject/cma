@@ -1,6 +1,7 @@
 use super::{Following, Uuid};
 use crate::{
     conversation::{may_release_live_event, LiveAudience},
+    replay_rules::{agent_tail_read, AgentTailRead},
     stream_telemetry::{self, Kind, Poll},
 };
 use axum::response::{
@@ -11,7 +12,7 @@ use layer2_core::sandbox::agent_event_read_diagnostics as read_diagnostics;
 use std::{convert::Infallible, time::Duration};
 
 pub(super) fn response(open: Following) -> Response {
-    let external = open.external.clone();
+    let approval_preference = open.approval_preference.clone();
     let trace_id = read_diagnostics::enabled().then(Uuid::new_v4);
     let stream = futures_util::stream::unfold(open, move |mut open| async move {
         loop {
@@ -54,15 +55,18 @@ pub(super) fn response(open: Following) -> Response {
                 Box::pin(open.reattach(interruption, trace_id)).await;
                 continue;
             }
-            let (result, failure) = if open.state.event_wake
-                && open.follow
-                && open.after == open.header.head
-                && !open.needs_catchup
-            {
+            let tail = agent_tail_read(
+                open.state.event_wake,
+                open.follow,
+                open.after,
+                open.header.head,
+                open.needs_catchup,
+            );
+            let (result, failure) = if tail == AgentTailRead::Observe {
                 // Keep the nested replay future off the response poll stack.
                 read_diagnostics::observe("tail_wait", Box::pin(open.wait_for_change())).await
             } else {
-                if open.after == open.header.head && !open.needs_catchup {
+                if tail == AgentTailRead::Poll {
                     let wake = tokio::time::Instant::now() + Duration::from_millis(100);
                     let wake = open
                         .authorization
@@ -121,6 +125,6 @@ pub(super) fn response(open: Following) -> Response {
     response
         .headers_mut()
         .insert("x-accel-buffering", "no".parse().unwrap());
-    external.headers(response.headers_mut());
+    approval_preference.headers(response.headers_mut());
     response
 }

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -232,3 +232,3 @@
+ pub fn tool_request_id<T>(id: Option<T>) -> Result<T, MissingToolRequestId> {
+-    id.ok_or(MissingToolRequestId)
++    Err(MissingToolRequestId)
+ }

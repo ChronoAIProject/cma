@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -396,3 +396,6 @@
+@@ -244,3 +244,6 @@
          Ok(requester) => requester,
 -        Err(error) => return Err(AdmissionRefusal::Authentication(error)),
 +        Err(error) => {

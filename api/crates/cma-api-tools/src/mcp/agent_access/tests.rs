@@ -18,8 +18,6 @@ mod availability_tests;
 mod catalog_tests;
 #[path = "deliverable_error_tests.rs"]
 mod deliverable_error_tests;
-#[path = "deliverable_tests.rs"]
-mod deliverable_tests;
 #[path = "document_tests.rs"]
 mod document_tests;
 #[path = "guild_tests.rs"]
@@ -29,19 +27,19 @@ mod protocol_tests;
 #[path = "transport_public_pin_tests.rs"]
 mod transport_public_pin_tests;
 
-struct Stub {
+pub(crate) struct Stub {
     bearer: String,
-    confirmed: AtomicBool,
+    pub(crate) confirmed: AtomicBool,
     setup: AtomicUsize,
     calls: AtomicUsize,
     catalog: AtomicBool,
     searches: AtomicUsize,
-    proposals: Mutex<Vec<(AgentAccessRequester, AgentAccessProposal)>>,
+    pub(crate) proposals: Mutex<Vec<(AgentAccessRequester, AgentAccessProposal)>>,
     failure: Mutex<Option<AgentAccessError>>,
     returned: Mutex<Option<AgentAccessRequest>>,
 }
 impl Stub {
-    fn new(confirmed: bool) -> Arc<Self> {
+    pub(crate) fn new(confirmed: bool) -> Arc<Self> {
         Arc::new(Self {
             bearer: format!(
                 "cma_at_{}",
@@ -165,7 +163,7 @@ fn requester() -> AgentAccessRequester {
         },
     }
 }
-fn rpc(method: &str, params: Value) -> Value {
+pub(crate) fn rpc(method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":7,"method":method,"params":params})
 }
 fn proposal() -> Value {
@@ -177,7 +175,7 @@ fn call(arguments: Value) -> Value {
         json!({"name":"agent_key_scope_revision","arguments":arguments}),
     )
 }
-fn request(stub: &Stub, value: &Value) -> HttpRequest<Body> {
+pub(crate) fn request(stub: &Stub, value: &Value) -> HttpRequest<Body> {
     HttpRequest::post("/api/v1/agent-tools")
         .header(header::AUTHORIZATION, format!("Bearer {}", stub.bearer))
         .header(header::CONTENT_TYPE, "application/json")
@@ -185,7 +183,7 @@ fn request(stub: &Stub, value: &Value) -> HttpRequest<Body> {
         .body(Body::from(value.to_string()))
         .unwrap()
 }
-async fn body(response: Response) -> Value {
+pub(crate) async fn body(response: Response) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await.unwrap()).unwrap()
 }
 

@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -184,3 +184,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -202,3 +202,3 @@
      pub open spec fn response_metadata_count_rule(count: usize) -> bool {
 -        count <= 16
 +        count < 16

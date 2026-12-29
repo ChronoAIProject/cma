@@ -552,6 +552,7 @@ dependencies = [
  "async-trait",
  "axum",
  "cma-api-rest",
+ "futures-util",
  "layer2-core",
  "meteroid-utoipa",
  "mime",
@@ -561,6 +562,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "zeroize",
 ]

@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -180,3 +180,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -198,3 +198,3 @@
      pub open spec fn event_context_version_rule(envelope: u16, activity: Option<u64>) -> bool {
 -        envelope == 1 && activity == Some(1)
 +        envelope == 1 && activity.is_some()

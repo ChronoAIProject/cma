@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -833,3 +833,3 @@
+@@ -663,3 +663,3 @@
      match after {
 -        Some(last) => last.checked_add(1),
 +        Some(last) => Some(last.saturating_add(1)),

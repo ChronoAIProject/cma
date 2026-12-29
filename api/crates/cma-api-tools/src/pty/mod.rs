@@ -29,7 +29,7 @@ async fn terminal(
     Path(id): Path<String>,
 ) -> Response {
     let read = reads.read(&caller, &AgentId(id)).await;
-    let TerminalUnsupported = match terminal_outcome(read.map(|_| ())) {
+    let TerminalUnsupported = match terminal_outcome(read) {
         Ok(unsupported) => unsupported,
         Err(error) => return read_failure(error, "agent_not_found"),
     };
@@ -50,51 +50,4 @@ pub fn document() -> utoipa::openapi::OpenApi {
     #[openapi(paths(terminal))]
     struct TerminalDoc;
     TerminalDoc::openapi()
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::rest::agents_tests::{
-        conversation_fixture, insert_agent, json_response, request, seeded_agent,
-    };
-    use axum::http::{Method, StatusCode};
-    use layer2_core::sandbox::AgentStatus;
-
-    #[tokio::test]
-    async fn owned_agents_receive_typed_501_without_attachment_tickets() {
-        let (state, store) = conversation_fixture().await;
-        insert_agent(
-            &store,
-            seeded_agent("agt_terminal", AgentStatus::Ready, 2, None),
-            vec![],
-        )
-        .await;
-        let router = super::router(state.reads);
-        let (status, body) = json_response(
-            &router,
-            request(
-                Method::GET,
-                "/api/v1/agents/agt_terminal/terminal",
-                "owner-a",
-                None,
-                None,
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body["code"], "capability_unsupported");
-        assert_eq!(body["capability"], "terminal");
-        let (status, _) = json_response(
-            &router,
-            request(
-                Method::GET,
-                "/api/v1/agents/agt_terminal/terminal",
-                "owner-b",
-                None,
-                None,
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-    }
 }

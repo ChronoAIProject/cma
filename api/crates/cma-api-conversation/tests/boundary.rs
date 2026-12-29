@@ -110,6 +110,45 @@ async fn responses_v1_request(router: &axum::Router, payload: Value) -> Response
 }
 
 #[tokio::test]
+async fn responses_v1_validates_decoded_user_input_before_stream_options() {
+    let router = agent::router(false).await;
+    for (input, field) in [
+        (json!(""), "input"),
+        (json!(" "), "stream"),
+        (json!([{"role":"user","content":"hello"}]), "stream"),
+        (
+            json!([{"role":"user","type":null,"content":"hello"}]),
+            "input",
+        ),
+        (json!([{"role":"assistant","content":"hello"}]), "input"),
+        (
+            json!([{"role":"user","content":"hello","name":"other"}]),
+            "input",
+        ),
+        (
+            json!([{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]),
+            "stream",
+        ),
+        (
+            json!([{"role":"user","content":[{"type":"input_text","text":""}]}]),
+            "input",
+        ),
+        (
+            json!([{"role":"user","content":[{"type":"input_text","text":"hello","extra":null}]}]),
+            "input",
+        ),
+    ] {
+        let payload = json!({"conversation":"agt_fixture","input":input,"stream":false});
+        let response = responses_v1_request(&router, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["field"], field);
+        assert_eq!(body["code"], "responses_field_unsupported");
+    }
+}
+
+#[tokio::test]
 async fn responses_v1_rejects_stream_model_and_store_in_that_order() {
     let router = agent::router(false).await;
     for (stream, model, store, field, detail) in [

@@ -125,6 +125,47 @@ async fn discovery_appends_the_catalog_only_when_supported() {
     }
 }
 
+#[tokio::test]
+async fn setup_rpc_preserves_notifications_and_list_refusals() {
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    for (request, status, response_body) in [
+        (
+            json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+            202,
+            None,
+        ),
+        (
+            json!({"jsonrpc":"2.0","id":7,"method":"notifications/initialized","params":{}}),
+            200,
+            Some(
+                json!({"jsonrpc":"2.0","id":7,"error":{"code":-32600,"message":"Invalid notification"}}),
+            ),
+        ),
+        (
+            json!({"jsonrpc":"2.0","id":8,"method":"tools/list","params":{"cursor":null}}),
+            200,
+            Some(
+                json!({"jsonrpc":"2.0","id":8,"error":{"code":-32602,"message":"This tool list has no continuation cursor"}}),
+            ),
+        ),
+    ] {
+        let response = request_with_suffix(
+            &router,
+            serde_json::to_vec(&request).unwrap(),
+            &"a".repeat(64),
+        )
+        .await;
+        assert_eq!(response.status(), status);
+        match response_body {
+            Some(expected) => assert_eq!(json_body(response).await, expected),
+            None => assert!(to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap()
+                .is_empty()),
+        }
+    }
+}
+
 async fn tool_request(router: &Router, mut body: Vec<u8>, bytes: usize) -> Response {
     assert!(body.len() <= bytes);
     body.resize(bytes, b' ');

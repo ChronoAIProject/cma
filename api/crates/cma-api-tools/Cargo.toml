@@ -25,7 +25,11 @@ zeroize.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+futures-util.workspace = true
+layer2-core = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
+tracing-subscriber = { workspace = true, features = ["json"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -56,6 +60,81 @@ items = [
     "pty",
     "pty::document",
     "pty::router",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose deterministic protocol rules for proof clients."
+items = [
+    "request_rules",
+    "request_rules::AdmissionRefusal",
+    "request_rules::AdmissionRefusal::Authentication",
+    "request_rules::AdmissionRefusal::RateLimit",
+    "request_rules::AuthRefusal",
+    "request_rules::AuthRefusal::AccountDeletion",
+    "request_rules::AuthRefusal::Invalid",
+    "request_rules::AuthRefusal::Unavailable",
+    "request_rules::CATALOG_TOOL",
+    "request_rules::DELIVERABLE_TOOL",
+    "request_rules::Frame",
+    "request_rules::Frame::Accepted",
+    "request_rules::Frame::InvalidRequest",
+    "request_rules::Frame::TooLarge",
+    "request_rules::HeaderRefusal",
+    "request_rules::HeaderRefusal::BrowserOrigin",
+    "request_rules::HeaderRefusal::Capability",
+    "request_rules::HeaderRefusal::MediaType",
+    "request_rules::HeaderRefusal::Protocol",
+    "request_rules::MissingToolRequestId",
+    "request_rules::PROPOSAL_TOOL",
+    "request_rules::RECOVERY_TOOL",
+    "request_rules::RpcId",
+    "request_rules::RpcId::Absent",
+    "request_rules::RpcId::Integer",
+    "request_rules::RpcId::Other",
+    "request_rules::RpcId::Text",
+    "request_rules::RpcId::Text::bytes",
+    "request_rules::RpcId::Text::has_control",
+    "request_rules::SetupRpc",
+    "request_rules::SetupRpc::Accepted",
+    "request_rules::SetupRpc::Initialize",
+    "request_rules::SetupRpc::InvalidListCursor",
+    "request_rules::SetupRpc::InvalidNotification",
+    "request_rules::SetupRpc::List",
+    "request_rules::SetupRpc::Ping",
+    "request_rules::SetupRpc::UnknownMethod",
+    "request_rules::TerminalUnsupported",
+    "request_rules::ToolSection",
+    "request_rules::ToolSection::Catalog",
+    "request_rules::ToolSection::Deliverable",
+    "request_rules::ToolSection::Documents",
+    "request_rules::ToolSection::Recovery",
+    "request_rules::ToolTarget",
+    "request_rules::ToolTarget::Catalog",
+    "request_rules::ToolTarget::Deliverable",
+    "request_rules::ToolTarget::Document",
+    "request_rules::ToolTarget::Proposal",
+    "request_rules::ToolTarget::Recovery",
+    "request_rules::ToolTarget::Unknown",
+    "request_rules::accept_headers",
+    "request_rules::admit_authenticated",
+    "request_rules::authentication_refusal",
+    "request_rules::capability_offset",
+    "request_rules::checked_proposal",
+    "request_rules::classify_frame",
+    "request_rules::document_request_body_limit",
+    "request_rules::is_document_tool_call",
+    "request_rules::rate_admission",
+    "request_rules::rate_window_live",
+    "request_rules::setup_rpc",
+    "request_rules::terminal_outcome",
+    "request_rules::tool_discovery_sections",
+    "request_rules::tool_request_id",
+    "request_rules::tool_target",
+    "request_rules::uses_tool_authentication",
+    "request_rules::valid_capability_suffix",
+    "request_rules::valid_initialize_params",
+    "request_rules::valid_rpc_id",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -141,3 +141,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -164,3 +164,3 @@
              ToolTarget::Proposal
 -        } else if catalog_enabled && name@ == "service_catalog_search"@ {
 +        } else if name@ == "service_catalog_search"@ {
