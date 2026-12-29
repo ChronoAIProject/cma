@@ -84,6 +84,29 @@ pub fn holds_key(keys: &[String], requested: &str) -> bool {
     false
 }
 
+// Rule — An existing active route for this provider Bot blocks a new route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_route_exists_rule(routes@, bot, result)))]
+pub fn has_active_route(routes: &[Route], bot: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= routes.len(),
+            forall |i: int| 0 <= i < index ==> !active_for_bot(routes@[i], bot),
+        decreases routes.len() - index
+    ))]
+    while index < routes.len() {
+        let route = &routes[index];
+        let same_bot = match &route.channel_bot_id {
+            Some(id) => id.as_str() == bot,
+            None => false,
+        };
+        if route.is_active && same_bot {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ActiveRoute {
     Retained(usize),

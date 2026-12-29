@@ -161,6 +161,7 @@ items = [
     "gateway::keys::matches_expiry",
     "gateway::keys::name",
     "gateway::nyxid",
+    "gateway::nyxid::has_active_route",
     "gateway::nyxid::ChannelBot",
     "gateway::nyxid::ChannelBot::id",
     "gateway::nyxid::ChannelBot::is_active",

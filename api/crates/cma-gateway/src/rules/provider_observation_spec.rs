@@ -25,6 +25,17 @@ pub open spec fn observed_route_rule(
         && (exists |i: int| 0 <= i < held.len() && held[i]@ == body.agent_api_key_id@))
 }
 
+pub open spec fn active_for_bot(route: Route, bot: &str) -> bool {
+    route.is_active && match route.channel_bot_id {
+        Some(id) => id@ == bot@,
+        None => false,
+    }
+}
+
+pub open spec fn active_route_exists_rule(routes: Seq<Route>, bot: &str, result: bool) -> bool {
+    result == (exists |i: int| 0 <= i < routes.len() && active_for_bot(routes[i], bot))
+}
+
 pub open spec fn route_refusal(
     route: Route, expected: &str, bot: &str, owned: Seq<String>,
 ) -> Option<ActiveRoute> {

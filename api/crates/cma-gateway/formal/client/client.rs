@@ -328,6 +328,13 @@ pub fn check_held_keys(keys: &[String], requested: &str) {
     assert(accepted == found); // checks held_key with check_held_keys in observed_binding::provider_observations_require_exact_bot_route_and_inventory
 }
 
+pub fn check_active_route_exists(rows: &[cma_gateway::provider_observation::Route], bot: &str) {
+    let actual = cma_gateway::provider_observation::has_active_route(rows, bot);
+    let ghost occupied = exists |i: int| 0 <= i < rows.len() && rows@[i].is_active
+        && rows@[i].channel_bot_id is Some && rows@[i].channel_bot_id->Some_0@ == bot@;
+    assert(actual == occupied); // checks active_route_exists_rule with check_active_route_exists in observed_binding::route_creation_refuses_active_same_bot_before_posting
+}
+
 pub fn check_active_route_order(rows: &[cma_gateway::provider_observation::Route], keys: &[String])
     requires
         rows.len() == 2,

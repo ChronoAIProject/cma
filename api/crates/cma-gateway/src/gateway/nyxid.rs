@@ -15,7 +15,7 @@ use wire::{ChannelBotWire, RouteWire, Routes};
 
 mod wire;
 
-pub use crate::rules::provider_observation::{ChannelBot, Route};
+pub use crate::rules::provider_observation::{has_active_route, ChannelBot, Route};
 
 pub struct NyxidClient {
     pub http: Client,
@@ -86,6 +86,8 @@ impl NyxidClient {
             .map(RouteWire::into_observation)
             .collect())
     }
+    // Proof open — The active-route veto is proved. The reqwest and Serde wrapper
+    // still needs the inventory, lease, request payload and response correspondence.
     pub async fn create_route(
         &self,
         token: &str,
@@ -94,9 +96,10 @@ impl NyxidClient {
         admission: Option<&EffectAdmission>,
     ) -> Result<String, BotError> {
         // No route owned by another integration may be silently overridden.
-        if self.routes_for_bot(token, bot).await?.iter().any(|r| {
-            r.channel_bot_id.as_deref() == Some(&bot.request.external_bot_id) && r.is_active
-        }) {
+        if has_active_route(
+            &self.routes_for_bot(token, bot).await?,
+            &bot.request.external_bot_id,
+        ) {
             return Err(BotError::Invalid(
                 "the selected external bot already has an active route".into(),
             ));
