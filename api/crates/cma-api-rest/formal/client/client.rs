@@ -994,6 +994,8 @@ proof fn untrimmed_entry_cookie_member(member: Seq<u8>)
     assert(member.subrange(0, n) =~= member);
     assert(member.subrange(0, 0) =~= Seq::<u8>::empty());
     assert(member.subrange(n, n) =~= Seq::<u8>::empty());
+    assert(cma_api_rest::leading_ows_rule(member, member));
+    assert(cma_api_rest::trailing_ows_rule(member, member));
     assert(cma_api_rest::entry_cookie_trim(member, member));
     assert forall|body: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_trim(member, body)
         implies body == member by {

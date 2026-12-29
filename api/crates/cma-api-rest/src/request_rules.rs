@@ -7,11 +7,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("request_rules_spec.rs");
 
-// Ordinary Rust erases annotations that Verus consumes inside attributed functions.
-#[allow(unused_macros)]
-macro_rules! proof {
-    ($($tokens:tt)*) => {};
+// Ordinary Rust uses the empty macro. The spec include imports Verus's macro
+// explicitly, which takes precedence over this glob in proof builds.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+
+    pub(super) use proof;
 }
+
+#[allow(unused_imports)]
+use proof_annotations::*;
 
 /// Resolve the optional REST query override using the store's default.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_limit_rule(requested, default, result)))]

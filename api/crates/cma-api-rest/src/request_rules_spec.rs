@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 
 pub open spec fn page_limit_rule<T>(requested: Option<T>, default: T, result: T) -> bool {
