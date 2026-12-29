@@ -1,5 +1,4 @@
 use cma_conversation_service::media_continuations::MediaUploadIntent;
-use vstd::prelude::*;
 
 verus! {
 

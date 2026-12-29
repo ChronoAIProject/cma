@@ -9,6 +9,7 @@ use layer2_core::sandbox::{
     SandboxStatus,
 };
 
+use crate::command_entry::{command_entry, CommandEntry};
 use crate::readiness::{
     dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
     ReadbackIdentity, ReadbackState,
@@ -127,6 +128,14 @@ fn inspect_lineage_target(
     }
 }
 
+// formal: core — Project the admitted actor and first-message evidence for entry routing. | command_entry::command_entry
+fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
+    command_entry(
+        matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }),
+        super::trigger_execution::is_first_message(command),
+    )
+}
+
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
@@ -137,23 +146,26 @@ impl AgentCommandExecution for ResourceCommandExecution {
         &self,
         command: &AdmittedAgentCommand,
     ) -> (CommandReadiness, Option<QueuedCommandAuthorization>) {
-        if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
-            return (
-                CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked),
-                None,
-            );
-        }
-        if super::trigger_execution::is_first_message(command) {
-            let readiness = self
-                .operations
-                .trigger_ready_for_claim(command)
-                .await
-                .map(|_| CommandReadiness::Ready)
-                .unwrap_or_else(|error| match classify(error) {
-                    CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
-                    _ => CommandReadiness::Retry,
-                });
-            return (readiness, None);
+        match command_entry_for(command) {
+            CommandEntry::RefuseChannel => {
+                return (
+                    CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked),
+                    None,
+                );
+            }
+            CommandEntry::FirstMessage => {
+                let readiness = self
+                    .operations
+                    .trigger_ready_for_claim(command)
+                    .await
+                    .map(|_| CommandReadiness::Ready)
+                    .unwrap_or_else(|error| match classify(error) {
+                        CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
+                        _ => CommandReadiness::Retry,
+                    });
+                return (readiness, None);
+            }
+            CommandEntry::ResourceAuthority => {}
         }
         match self.checked(command).await {
             Ok(proof @ QueuedCommandAuthorization::Revive(_)) => {
@@ -191,14 +203,17 @@ impl AgentCommandExecution for ResourceCommandExecution {
         command: &AdmittedAgentCommand,
         prechecked: Option<CommandExecutionAuthorization>,
     ) -> CommandAttempt {
-        if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
-            return CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked);
-        }
-        if super::trigger_execution::is_first_message(command) {
-            return match self.operations.execute_trigger_claim(command).await {
-                Ok(_) => CommandAttempt::Finished,
-                Err(error) => classify(error),
-            };
+        match command_entry_for(command) {
+            CommandEntry::RefuseChannel => {
+                return CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked);
+            }
+            CommandEntry::FirstMessage => {
+                return match self.operations.execute_trigger_claim(command).await {
+                    Ok(_) => CommandAttempt::Finished,
+                    Err(error) => classify(error),
+                };
+            }
+            CommandEntry::ResourceAuthority => {}
         }
         let authority = match prechecked.filter(|a| a.fence().require_current().is_ok()) {
             // The observed claim covers this Interrupt's entire queue window.

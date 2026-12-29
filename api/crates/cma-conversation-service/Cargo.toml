@@ -32,6 +32,11 @@ draft = false
 check = "exports"
 text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, and admit immutable media continuations."
 items = [
+    "CommandEntry",
+    "CommandEntry::FirstMessage",
+    "CommandEntry::RefuseChannel",
+    "CommandEntry::ResourceAuthority",
+    "command_entry",
     "MAX_DEFERRED",
     "RECONCILE_AUDIT_INTERVAL",
     "ReconcileSchedule",

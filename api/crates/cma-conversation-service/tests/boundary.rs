@@ -266,3 +266,13 @@ fn media_source_requires_a_live_window_and_revisioned_binding_parent() {
         b"bindingchannel"
     ));
 }
+
+#[test]
+fn command_entry_refuses_channel_before_first_message() {
+    use cma_conversation_service::{command_entry, CommandEntry};
+
+    assert_eq!(command_entry(true, true), CommandEntry::RefuseChannel);
+    assert_eq!(command_entry(true, false), CommandEntry::RefuseChannel);
+    assert_eq!(command_entry(false, true), CommandEntry::FirstMessage);
+    assert_eq!(command_entry(false, false), CommandEntry::ResourceAuthority);
+}

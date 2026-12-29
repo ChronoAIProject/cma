@@ -1,5 +1,4 @@
 use cma_conversation_service::media_continuations::{parent_source_is_valid, source_window_is_current};
-use vstd::prelude::*;
 
 verus! {
 
