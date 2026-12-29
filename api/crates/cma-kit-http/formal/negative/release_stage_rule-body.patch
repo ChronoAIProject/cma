@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -451,7 +451,7 @@
- pub fn release_stage<const N: usize>(classes: &mut [bool; N], released: usize) -> bool {
-     let keep = keep_caller(classes, released);
-     classes[released] = false;
--    keep
-+    !keep
+@@ -466,7 +466,7 @@
+     let keep = keep_caller(classes, identity.class);
+     classes[identity.class] = false;
+     StageRelease {
+-        remove_caller: if keep { None } else { Some(identity.caller) },
++        remove_caller: Some(identity.caller),
+         remove_target: stage_target_key(identity),
+     }
  }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_is_current_rule(sampled, current, result)))]

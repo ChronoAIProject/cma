@@ -32,6 +32,10 @@ pub open spec fn stage_rule(class: usize, classes: usize, demand: u32, result: b
     result == (class < classes && demand == 1)
 }
 
+pub open spec fn stage_target_key_rule(identity: StageIdentity, key: ([u8; 32], usize)) -> bool {
+    key.0 == identity.target && key.1 == identity.class
+}
+
 pub open spec fn registration_rule(identity: StageIdentity, caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
     &&& (result is Duplicate) <==> (caller_busy || target_busy)
     &&& (result is Accept) <==> (!caller_busy && !target_busy && (known || callers < max))
@@ -272,9 +276,11 @@ pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: b
     result <==> exists |index: int| 0 <= index < classes.len() && index != released && #[trigger] classes[index]
 }
 
-pub open spec fn release_stage_rule(before: Seq<bool>, released: usize, after: Seq<bool>, result: bool) -> bool {
-    &&& after =~= before.update(released as int, false)
-    &&& keep_caller_rule(before, released, result)
+pub open spec fn release_stage_rule(before: Seq<bool>, identity: StageIdentity, after: Seq<bool>, result: StageRelease) -> bool {
+    &&& after =~= before.update(identity.class as int, false)
+    &&& keep_caller_rule(before, identity.class, result.remove_caller is None)
+    &&& (result.remove_caller is Some ==> result.remove_caller->Some_0 == identity.caller)
+    &&& stage_target_key_rule(identity, result.remove_target)
 }
 
 pub open spec fn permit_is_current_rule(sampled: u32, current: u32, result: bool) -> bool {
