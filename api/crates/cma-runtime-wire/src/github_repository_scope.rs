@@ -1,21 +1,30 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("github_repository_scope_spec.rs");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct GithubRepositoryScope {
     pub repository: String,
     pub required_scope: GithubRepositoryScopeNeed,
     pub manage_url: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum GithubRepositoryScopeNeed {
     PublicRepo,
     Repo,
 }
 
 impl GithubRepositoryScopeNeed {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_scope_label_rule(self, result)))]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::PublicRepo => "public_repo",
@@ -23,12 +32,18 @@ impl GithubRepositoryScopeNeed {
         }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == repository_scope_membership_rule(self, scopes@)))]
     pub fn is_satisfied_by(self, scopes: &[&str]) -> bool {
-        scopes.contains(&"repo") || scopes.contains(&self.as_str())
+        let public = matches!(self, Self::PublicRepo);
+        scopes.iter().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(accepted: bool => ensures accepted == ((*scope)@ == "repo"@ || (public && (*scope)@ == "public_repo"@))))]
+            |scope| *scope == "repo" || (public && *scope == "public_repo"),
+        )
     }
 }
 
 impl GithubRepositoryScope {
+    // formal: blocked — Require canonical repository components and the exact management path on a credential-free HTTPS URL. | library conversion | URL parsing and its composition with selector checks are unproved.
     pub(crate) fn is_valid(&self, connection_id: &str) -> bool {
         let valid_repo = self
             .repository

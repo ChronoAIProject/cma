@@ -18,6 +18,9 @@ time.workspace = true
 url.workspace = true
 uuid.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "wire"
