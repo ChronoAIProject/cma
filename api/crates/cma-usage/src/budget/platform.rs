@@ -68,8 +68,7 @@ pub struct SpendLevels {
 }
 
 impl PlatformBudgetPolicy {
-    // formal: blocked — Validate accounting values, cloud policy, ordered timestamps, and positive disposable spend. | platform_budget_policy_preserves_period_and_threshold_boundaries
-    #[cfg(not(verus_keep_ghost))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_valid_rule(self, result)))]
     pub fn validate(&self) -> Result<(), BudgetError> {
         validate_platform_values(self)?;
         if let Some(cloud) = &self.cloud {
@@ -99,8 +98,7 @@ impl PlatformBudgetPolicy {
     }
 
     /// The period as `(start, end)` seconds; the row is keyed by its start.
-    // formal: blocked — Preserve start and end identity across timestamp parsing and return the typed refusal. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
-    #[cfg(not(verus_keep_ghost))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_period_bounds_rule(self, result)))]
     pub fn period_bounds(&self) -> Result<(u64, u64), BudgetError> {
         let start =
             crate::seconds_from_rfc3339(&self.period_start).ok_or(BudgetError::InvalidPolicy)?;

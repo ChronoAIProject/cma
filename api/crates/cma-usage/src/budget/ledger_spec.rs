@@ -79,4 +79,29 @@ pub open spec fn tightened_turn_rule(
 }
 
 
+pub open spec fn observed_liability_rule(
+    prior: &OwnerBudget, current: &OwnerBudget,
+    previous_turn: &TurnReservation, current_turn: &TurnReservation,
+    result: Result<(), BudgetError>,
+) -> bool {
+    let possible = previous_turn.observed as int + previous_turn.policy.max_unobserved_units;
+    let required = if possible > previous_turn.reserved_units { possible } else { previous_turn.reserved_units as int };
+    let updated = prior.reserved as int + required - previous_turn.reserved_units;
+    if possible <= u64::MAX && updated <= i64::MAX {
+        &&& result == Ok(())
+        &&& current.reserved == updated
+        &&& current.day == prior.day && current.spent == prior.spent
+        &&& current.token_units == prior.token_units && current.day_timezone == prior.day_timezone
+        &&& current_turn.reserved_units == required
+        &&& current_turn.policy == previous_turn.policy && current_turn.observed == previous_turn.observed
+        &&& current_turn.last_usage_at == previous_turn.last_usage_at
+        &&& current_turn.final_usage_known == previous_turn.final_usage_known
+        &&& current_turn.final_model_calls == previous_turn.final_model_calls
+        &&& current_turn.stop == previous_turn.stop && current_turn.settled == previous_turn.settled
+    } else {
+        result == Err(BudgetError::Unavailable) && *current == *prior && *current_turn == *previous_turn
+    }
+}
+
+
 }

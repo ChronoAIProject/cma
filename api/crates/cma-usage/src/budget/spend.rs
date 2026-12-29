@@ -1,10 +1,17 @@
 //! The platform admission state and spend read model, independent of storage.
 
-use super::{BudgetError, Closure, ClosureReason, PlatformPeriodLedger, SpendLevels};
+use super::{BudgetError, Closure, ClosureReason};
+#[cfg(not(verus_keep_ghost))]
+use super::{PlatformPeriodLedger, SpendLevels};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("spend_spec.rs");
 use crate::admission::{AdmissionCause, AdmissionRefusal, OperatorStop};
 use crate::rules::SpendRefusal;
 
 /// Parsing control must not make admitted work depend on readable operator state.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum OperatorAdmissionState {
     #[default]
@@ -14,11 +21,13 @@ pub enum OperatorAdmissionState {
 }
 
 impl OperatorAdmissionState {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_open_rule(self, result)))]
     pub fn is_open(&self) -> bool {
         matches!(self, Self::Open)
     }
 }
 
+#[cfg(not(verus_keep_ghost))]
 impl From<Option<OperatorStop>> for OperatorAdmissionState {
     fn from(stop: Option<OperatorStop>) -> Self {
         stop.map(Self::Stopped).unwrap_or_default()
@@ -26,6 +35,7 @@ impl From<Option<OperatorStop>> for OperatorAdmissionState {
 }
 
 /// Spend closures and the independent operator control share one admission view.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlatformAdmissionState {
     pub configured: bool,
@@ -34,28 +44,47 @@ pub struct PlatformAdmissionState {
 }
 
 impl PlatformAdmissionState {
+    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_commitments(&self) -> bool {
         self.commitment_refusal().is_some()
     }
 
+    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_registration(&self) -> bool {
         !self.operator_control.is_open() || !self.closures.is_empty()
     }
 
     /// The typed refusal for a new commitment: exhaustion wins over staleness.
+    #[cfg(not(verus_keep_ghost))]
     pub fn commitment_refusal(&self) -> Option<AdmissionRefusal> {
         self.commitment_refusal_for(AdmissionCause::Fresh)
     }
 
     /// Previously admitted work bypasses only the operator stop. Spend checks
     /// retain their existing precedence and continuation behavior.
-    // formal: blocked — Collect closure presence and map the proved refusal priority to the API type. | spend_refusal_prioritizes_exhaustion_and_metering
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commitment_refusal_rule(self, cause, result)))]
     pub fn commitment_refusal_for(&self, cause: AdmissionCause) -> Option<AdmissionRefusal> {
-        let has = |reason| self.closures.iter().any(|closure| closure.reason == reason);
+        let mut stop = false;
+        let mut unavailable = false;
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= self.closures.len(),
+                stop <==> has_closure(self.closures@, ClosureReason::SpendStop, index as int),
+                unavailable <==> has_closure(self.closures@, ClosureReason::MeteringUnavailable, index as int),
+            decreases self.closures.len() - index
+        ))]
+        while index < self.closures.len() {
+            match self.closures[index].reason {
+                ClosureReason::SpendStop => stop = true,
+                ClosureReason::MeteringUnavailable => unavailable = true,
+                ClosureReason::SpendWarning => (),
+            }
+            index += 1;
+        }
         match crate::rules::spend_refusal(
-            has(ClosureReason::SpendStop),
-            has(ClosureReason::MeteringUnavailable),
-            cause == AdmissionCause::Fresh,
+            stop,
+            unavailable,
+            matches!(cause, AdmissionCause::Fresh),
             self.operator_control.is_open(),
         ) {
             Some(SpendRefusal::Exhausted) => {
@@ -145,6 +174,7 @@ mod admission_tests {
 
 /// The operator's view of the current period. Values are private accounting
 /// units and never leave the authenticated admin surface.
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformSpendState {
     /// Budgets enabled with a platform policy that has a cloud source; false
@@ -157,6 +187,7 @@ pub struct PlatformSpendState {
 }
 
 /// A replaceable platform spend boundary. Reads never open a transaction.
+#[cfg(not(verus_keep_ghost))]
 #[async_trait::async_trait]
 pub trait PlatformSpendLedger: Send + Sync {
     async fn admission_state(&self, now: u64) -> Result<PlatformAdmissionState, BudgetError>;
@@ -186,12 +217,14 @@ pub trait PlatformSpendLedger: Send + Sync {
 }
 
 /// One operator observation of the platform's cloud spend from the period start.
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CloudObservationInput {
     pub observed_through: u64,
     pub units: u64,
 }
 
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ObservationError {
     /// Outside the current period, in the future, unsafe, or no enabled period.

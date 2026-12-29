@@ -384,4 +384,103 @@ pub fn check_completeness_uuid() {
     assert(!actual); // checks canonical_v4_uuid_rule as completeness_uuid with check_completeness_uuid in completeness_validates_the_canonical_uuid_grammar
 }
 
+
+fn endpoint_policy(start: String, end: String) -> (policy: cma_usage::budget::PlatformBudgetPolicy)
+    ensures
+        policy.period_start == start,
+        policy.period_end == end,
+        policy.cloud == Some(cma_usage::budget::CloudSpendPolicy {
+            run_rate_units_per_day: 1, max_observation_age_seconds: 100,
+        }),
+        policy.period_cap == 101 && policy.warning_percent == 80 && policy.stop_percent == 90,
+        policy.protected_reserve == 4 && policy.lag_allowance == 3,
+{
+    use cma_usage::budget::{CloudSpendPolicy, PlatformBudgetPolicy};
+    PlatformBudgetPolicy {
+        period_cap: 101, period_start: start, period_end: end,
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4, lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 100 }),
+    }
+}
+
+pub fn check_platform_period_bounds(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(100)),
+{
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
+    let actual = policy.period_bounds();
+    assert(actual == Ok((10, 100))); // checks budget::platform::platform_period_bounds_rule as platform_period_bounds with check_platform_period_bounds in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+pub fn check_valid_platform_policy() {
+    use cma_usage::budget::BudgetError;
+    let mut policy = endpoint_policy(String::new(), String::new());
+    policy.warning_percent = 90;
+    let actual = policy.validate();
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_valid_rule as platform_validate with check_valid_platform_policy in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+pub fn check_platform_adopt_period(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(101)),
+{
+    use cma_usage::budget::{adopt_period, BudgetError};
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::platform_period_bounds_rule(&policy, Ok((10, 101))));
+    let mut ledger = sample_period();
+    assert(!cma_usage::budget::adoptable_end(&ledger, &policy, 100));
+    let actual = adopt_period(&mut ledger, &policy);
+    assert(actual == Err(BudgetError::Unavailable) && ledger.period_end == 100); // checks budget::period::adopted_period_rule as platform_adopt_period with check_platform_adopt_period in period_revision_preserves_open_liabilities
+}
+
+pub fn check_platform_admissible(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(100)),
+{
+    use cma_usage::budget::{admissible, BudgetError};
+    let mut ledger = sample_period();
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
+    assert(cma_usage::budget::adoptable_end(&ledger, &policy, 100));
+    let actual = admissible(&mut ledger, &policy, 100);
+    assert(actual == Err(BudgetError::Unavailable)); // checks budget::period::admissible_rule as platform_admissible with check_platform_admissible in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_operator_open() {
+    let actual = cma_usage::budget::OperatorAdmissionState::Unreadable.is_open();
+    assert(!actual); // checks budget::spend::operator_open_rule as operator_open with check_operator_open in spend_refusal_prioritizes_exhaustion_and_metering
+}
+
+pub fn check_commitment_refusal() {
+    use cma_usage::admission::{AdmissionCause, AdmissionRefusal};
+    use cma_usage::budget::{OperatorAdmissionState, PlatformAdmissionState};
+    let state = PlatformAdmissionState {
+        configured: true, closures: Vec::new(), operator_control: OperatorAdmissionState::Unreadable,
+    };
+    let actual = state.commitment_refusal_for(AdmissionCause::Fresh);
+    assert(actual == Some(AdmissionRefusal::Paused)); // checks budget::spend::commitment_refusal_rule as commitment_refusal with check_commitment_refusal in spend_refusal_prioritizes_exhaustion_and_metering
+    let existing = state.commitment_refusal_for(AdmissionCause::Continuation);
+    assert(existing.is_none());
+}
+
+pub fn check_observed_liability() {
+    use cma_usage::budget::{OwnerBudget, TurnReservation};
+    let mut owner = OwnerBudget { day: 11, spent: 5, reserved: 40, token_units: Some([2, 3]), day_timezone: None };
+    let mut turn = TurnReservation::new(example_policy(), 100);
+    turn.observed = 28;
+    let actual = owner.retain_observed_liability(&mut turn);
+    assert(actual == Ok(()) && owner.reserved == 42 && turn.reserved_units == 32 && owner.spent == 5); // checks budget::ledger::observed_liability_rule as observed_liability with check_observed_liability in owner_liability_retains_exact_overage_and_preserves_state_on_overflow
+}
+
+pub fn check_commitment_plan() {
+    use cma_usage::budget::{decide_commitment, CommitmentDecision, SpendLevels};
+    let levels = SpendLevels { warning: 80, stop: 90, disposable: 83 };
+    let actual = decide_commitment(82, 2, levels, true);
+    assert(actual == CommitmentDecision::Exhausted { stop: false, warn: false }); // checks budget::period::commitment_decision_rule as commitment_plan with check_commitment_plan in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+}
+
 }

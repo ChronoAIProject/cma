@@ -13,7 +13,6 @@ include!("budget/policy_spec.rs");
 mod ledger;
 #[cfg(verus_keep_ghost)]
 pub use ledger::tighten_turn_policy;
-#[cfg(not(verus_keep_ghost))]
 pub use ledger::OwnerBudget;
 pub use ledger::TurnReservation;
 #[cfg(not(verus_keep_ghost))]
@@ -28,23 +27,22 @@ mod period;
 #[cfg(test)]
 mod period_tests;
 #[cfg(verus_keep_ghost)]
-pub use period::projected_cloud;
+pub use period::{
+    admissible, adopt_period, adoptable_end, decide_commitment, projected_cloud, CommitmentDecision,
+};
 pub use period::{Closure, ClosureReason, CloudObservation, PlatformPeriodLedger};
 #[cfg(not(verus_keep_ghost))]
 pub use period::{Evaluation, Refusal};
 mod platform;
 #[cfg(test)]
 mod request_tests;
-#[cfg(not(verus_keep_ghost))]
 mod spend;
 #[cfg(verus_keep_ghost)]
-pub use platform::validate_platform_values;
+pub use platform::{ordered_timestamps, platform_period_bounds_rule, validate_platform_values};
 pub use platform::{CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
 #[cfg(not(verus_keep_ghost))]
-pub use spend::{
-    CloudObservationInput, ObservationError, OperatorAdmissionState, PlatformAdmissionState,
-    PlatformSpendLedger, PlatformSpendState,
-};
+pub use spend::{CloudObservationInput, ObservationError, PlatformSpendLedger, PlatformSpendState};
+pub use spend::{OperatorAdmissionState, PlatformAdmissionState};
 #[cfg(test)]
 mod controls_tests;
 

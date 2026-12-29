@@ -1,0 +1,9 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -104,5 +104,5 @@
+             crate::seconds_from_rfc3339(&self.period_start).ok_or(BudgetError::InvalidPolicy)?;
+         let end = crate::seconds_from_rfc3339(&self.period_end);
+-        crate::rules::period(Some(start), end).ok_or(BudgetError::InvalidPolicy)
++        crate::rules::period(Some(start), end).ok_or(BudgetError::Unavailable)
+     }
+ }

@@ -580,6 +580,21 @@ fn period_accounting_preserves_cloud_binding_and_liability() {
     assert_eq!(ledger.retain(2), Ok(()));
     assert_eq!(ledger.release(1), Ok(()));
     assert_eq!((ledger.reserved, ledger.spent), (2, 9));
+
+    let mut fresh_through_end = policy.clone();
+    fresh_through_end
+        .cloud
+        .as_mut()
+        .unwrap()
+        .max_observation_age_seconds = 100;
+    let original = before;
+    let mut allowed = original.clone();
+    assert_eq!(allowed.admit(&fresh_through_end, 1, 1, 99), Ok(vec![]));
+    assert_eq!(allowed.reserved, 4);
+    let mut expired = original.clone();
+    let refusal = expired.admit(&fresh_through_end, 1, 1, 100).unwrap_err();
+    assert_eq!(refusal.reason, BudgetError::Unavailable);
+    assert_eq!(expired, original);
 }
 
 #[test]
@@ -639,4 +654,43 @@ fn completeness_validates_the_canonical_uuid_grammar() {
         statement.statement_id = invalid.into();
         assert_eq!(statement.validate(), Err("invalid_statement_identity"));
     }
+}
+
+#[test]
+fn owner_liability_retains_exact_overage_and_preserves_state_on_overflow() {
+    use cma_usage::budget::{BudgetError, BudgetPolicy, OwnerBudget, TurnReservation};
+
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut turn = TurnReservation::new(policy, 100);
+    turn.observed = 28;
+    let mut owner = OwnerBudget {
+        day: 11,
+        spent: 5,
+        reserved: 40,
+        token_units: Some([2, 3]),
+        day_timezone: None,
+    };
+    assert_eq!(owner.retain_observed_liability(&mut turn), Ok(()));
+    assert_eq!(
+        (owner.reserved, turn.reserved_units, owner.spent),
+        (42, 32, 5)
+    );
+
+    owner.reserved = i64::MAX as u64;
+    turn.observed = 29;
+    let before = (owner.clone(), turn.clone());
+    assert_eq!(
+        owner.retain_observed_liability(&mut turn),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!((owner, turn), before);
 }

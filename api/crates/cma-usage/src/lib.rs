@@ -36,8 +36,9 @@ pub mod sandbox_usage;
 #[cfg(not(verus_keep_ghost))]
 pub mod sandbox_usage_evidence;
 
+use cma_types::clock::seconds_from_rfc3339;
 #[cfg(not(verus_keep_ghost))]
-use cma_types::{clock::seconds_from_rfc3339, AgentId, CoreError, SandboxId, SubjectId};
+use cma_types::{AgentId, CoreError, SandboxId, SubjectId};
 
 #[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 mod store {

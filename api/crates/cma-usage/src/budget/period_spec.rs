@@ -49,8 +49,14 @@ pub open spec fn committed_rule(
 pub open spec fn same_period_evidence(
     prior: &PlatformPeriodLedger, current: &PlatformPeriodLedger,
 ) -> bool {
-    &&& prior.period_start == current.period_start
+    &&& same_period_context(prior, current)
     &&& prior.period_end == current.period_end
+}
+
+pub open spec fn same_period_context(
+    prior: &PlatformPeriodLedger, current: &PlatformPeriodLedger,
+) -> bool {
+    &&& prior.period_start == current.period_start
     &&& prior.settings_revision == current.settings_revision
     &&& prior.adjustments == current.adjustments
     &&& prior.cloud == current.cloud
@@ -97,6 +103,72 @@ pub open spec fn retained_rule(
         result == Ok(()) && current.reserved == reserved
     } else {
         result == Err(BudgetError::Unavailable) && current.reserved == prior.reserved
+    }
+}
+
+
+pub open spec fn liability_rule(ledger: &PlatformPeriodLedger, result: bool) -> bool {
+    result <==> ledger.spent > 0 || ledger.reserved > 0 || ledger.adjustments > 0
+}
+
+pub open spec fn adoptable_end(
+    prior: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy, end: u64,
+) -> bool {
+    &&& super::platform::ordered_timestamps(policy, prior.period_start, end)
+    &&& (end == prior.period_end || liability_rule(prior, false))
+}
+
+pub open spec fn adopted_period_rule(
+    prior: &PlatformPeriodLedger, current: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy,
+    result: Result<(), BudgetError>,
+) -> bool {
+    &&& same_period_context(prior, current)
+    &&& prior.spent == current.spent && prior.reserved == current.reserved
+    &&& match result {
+        Ok(()) => adoptable_end(prior, policy, current.period_end),
+        Err(error) => {
+            &&& current.period_end == prior.period_end
+            &&& !(exists|end: u64| #[trigger] adoptable_end(prior, policy, end))
+            &&& if exists|bounds: (u64, u64)| #[trigger] super::platform::platform_period_bounds_rule(policy, Ok(bounds)) {
+                error == BudgetError::Unavailable
+            } else {
+                error == BudgetError::InvalidPolicy
+            }
+        },
+    }
+}
+
+pub open spec fn admissible_rule(
+    prior: &PlatformPeriodLedger, current: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy,
+    now: u64, result: Result<u64, BudgetError>,
+) -> bool {
+    if exists|end: u64| #[trigger] adoptable_end(prior, policy, end) {
+        &&& adopted_period_rule(prior, current, policy, Ok(()))
+        &&& if now < current.period_end { committed_rule(current, policy, now, result) }
+            else { result == Err(BudgetError::Unavailable) }
+    } else {
+        match result {
+            Ok(_) => false,
+            Err(error) => adopted_period_rule(prior, current, policy, Err(error)),
+        }
+    }
+}
+
+
+pub open spec fn commitment_decision_rule(
+    committed: u64, liability: u64, levels: SpendLevels, existing_warning: bool,
+    result: CommitmentDecision,
+) -> bool {
+    let total = committed as int + liability;
+    let fits = committed < levels.disposable && total <= levels.disposable;
+    match result {
+        CommitmentDecision::Unavailable => total > i64::MAX,
+        CommitmentDecision::Exhausted { stop, warn } =>
+            total <= i64::MAX && !fits && (stop <==> committed >= levels.disposable)
+            && (warn <==> committed >= levels.warning && !existing_warning),
+        CommitmentDecision::Allowed { total: updated, warn } =>
+            total <= i64::MAX && fits && updated == total
+            && (warn <==> total >= levels.warning && !existing_warning),
     }
 }
 
