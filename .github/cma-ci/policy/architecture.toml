@@ -63,7 +63,7 @@ id = "cma-account"
 name = "cma-account"
 manifest = "api/crates/cma-account/Cargo.toml"
 service = "agent-manager"
-layer = "layer2"
+layer = "helper"
 allow = ["cma-documents", "cma-types"]
 
 [[packages]]

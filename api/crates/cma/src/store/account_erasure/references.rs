@@ -1,6 +1,7 @@
 //! Revision-fenced redaction of references held by other accounts.
 use super::Error;
 use crate::store::{durability::majority_collection, resource_access::records};
+use cma_account::erasure::{plan_reference_redaction, reference_redaction_outcome, RedactionPlan};
 use layer2_core::{
     document_artifacts::{DocumentError, DocumentStore},
     resource_access::{AgentShareAudience, ResourceShare},
@@ -16,15 +17,7 @@ mod gates;
 #[path = "share_policy.rs"]
 mod share_policy;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Redaction {
-    Unchanged,
-    Deleted,
-    Updated,
-    Conflict,
-    Waiting,
-    DrainRequired,
-}
+pub(super) use cma_account::erasure::Redaction;
 
 #[cfg(test)]
 pub(super) async fn redact(
@@ -53,17 +46,22 @@ pub(super) async fn redact_with_agents(
     now: &str,
 ) -> Result<Redaction, Error> {
     let identity = super::identity_refs::redact(db, collection, row, subjects).await?;
-    if matches!(identity, Redaction::Conflict | Redaction::Waiting) {
-        return Ok(identity);
-    }
-    let fresh = if identity == Redaction::Updated {
-        majority_collection::<Document>(db, collection).find_one(doc! {"_id":row.get("_id").cloned().ok_or(Error::InvalidRecord(collection_name(collection)))?}).await?
-    } else {
-        None
+    let fresh = match plan_reference_redaction(identity) {
+        RedactionPlan::ReturnIdentityOutcome => return Ok(identity),
+        RedactionPlan::ReloadUpdatedRow => {
+            let id = row
+                .get("_id")
+                .ok_or(Error::InvalidRecord(collection_name(collection)))?;
+            let Some(updated) = majority_collection::<Document>(db, collection)
+                .find_one(doc! {"_id": id})
+                .await?
+            else {
+                return Ok(identity);
+            };
+            Some(updated)
+        }
+        RedactionPlan::UseOriginalRow => None,
     };
-    if identity == Redaction::Updated && fresh.is_none() {
-        return Ok(identity);
-    }
     let outcome = redact_content(
         db,
         collection,
@@ -73,11 +71,7 @@ pub(super) async fn redact_with_agents(
         now,
     )
     .await?;
-    Ok(if outcome == Redaction::Unchanged {
-        identity
-    } else {
-        outcome
-    })
+    Ok(reference_redaction_outcome(identity, outcome))
 }
 fn collection_name(collection: &str) -> &'static str {
     super::catalog::ERASURE

@@ -1,0 +1,5 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -95,1 +95,1 @@
+-    &&& (content == Redaction::Unchanged ==> result == identity)
++    &&& (content == Redaction::Unchanged ==> (result == identity || result == content))

@@ -11,7 +11,7 @@ pub mod sandbox_claims;
 
 use cma_types::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 
-// formal: blocked — SystemTime::now supplies the observation to cma_types::rfc3339_at. The shared formatter delegates calendar selection to its proved UTC rule.
+// formal: blocked — SystemTime::now supplies the observation to cma_types::rfc3339_at. The shared formatter delegates calendar selection to its proved UTC rule. | worker_steps_persist_the_observed_whole_second
 fn now_rfc3339() -> String {
     rfc3339_at(std::time::SystemTime::now())
 }

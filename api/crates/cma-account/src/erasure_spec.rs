@@ -54,4 +54,60 @@ pub open spec fn completion_rule(last_step: bool, clean_scan: Option<bool>, rete
     !result == (!last_step || !retention || clean_scan.is_none() || !clean_scan->Some_0)
 }
 
+pub open spec fn completion_evidence_rule(expected_id: &str, receipt_id: &str, valid_id: bool, valid_digest: bool, drain: CompletionDrain, committed_ms: Option<i64>, new_rows: u64, result: bool) -> bool {
+    result <==>
+        receipt_id@ == expected_id@
+        && valid_id && valid_digest
+        && 0 < drain.started_at_ms <= drain.deadline_at_ms <= drain.deadline_reached_at_ms
+        && drain.qualified_minimum_ms >= 120_000
+        && drain.deadline_at_ms as int == drain.started_at_ms as int + drain.qualified_minimum_ms as int
+        && committed_ms.is_some() && drain.deadline_reached_at_ms <= committed_ms->Some_0
+        && new_rows == 0
+}
+
+pub open spec fn receipt_identity_rule(active: bool, valid_id: bool, valid_digest: bool, stored_hash: &str, active_hash: Option<&str>, subject_hash: Option<&str>, result: bool) -> bool {
+    result <==> valid_id && valid_digest
+        && (active <==> active_hash.is_some())
+        && (active <==> subject_hash.is_some())
+        && (active ==> active_hash->Some_0@ == stored_hash@ && subject_hash->Some_0@ == stored_hash@)
+}
+
+pub open spec fn active_hash_rule(subject: &str, index: &str, valid_digest: bool, result: Option<&str>) -> bool {
+    &&& (result.is_some() <==> valid_digest && subject@ == index@)
+    &&& (result.is_some() ==> result->Some_0@ == index@)
+}
+
+pub open spec fn receipt_millis_rule(seconds: u64, result: Option<i64>) -> bool {
+    let millis = seconds as int * 1_000;
+    match result {
+        Some(value) => value as int == millis,
+        None => millis > i64::MAX,
+    }
+}
+
+pub open spec fn redaction_plan_rule(identity: Redaction, result: RedactionPlan) -> bool {
+    &&& (result == RedactionPlan::ReloadUpdatedRow <==> identity == Redaction::Updated)
+    &&& (result == RedactionPlan::ReturnIdentityOutcome <==>
+        identity == Redaction::Conflict || identity == Redaction::Waiting)
+}
+
+pub open spec fn redaction_outcome_rule(identity: Redaction, content: Redaction, result: Redaction) -> bool {
+    &&& (content == Redaction::Unchanged ==> result == identity)
+    &&& (content != Redaction::Unchanged ==> result == content)
+}
+
+pub open spec fn retirement_evidence_fields_rule(result: Seq<&str>) -> bool {
+    result =~= seq!["retirement_seal", "retirement_expected_debt_groups", "retirement_no_effect_proofs", "retirement_preemption"]
+}
+
+pub open spec fn retirement_lease_rule<T>(lease: Option<(T, bool)>, native_evidence: [bool; 4], retired: bool, result: Result<Option<T>, RetirementLeaseRefused>) -> bool {
+    let retirement = lease.is_some() && lease->Some_0.1;
+    let contradicts_legacy = native_evidence@.contains(true) || (lease.is_some() && retired);
+    &&& match result {
+        Ok(Some(retained)) => retirement && retained == lease->Some_0.0,
+        Ok(None) => !retirement && !contradicts_legacy,
+        Err(_) => !retirement && contradicts_legacy,
+    }
+}
+
 }

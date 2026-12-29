@@ -290,6 +290,7 @@ pub enum StepOutcome {
 pub struct ErasureCheckpoint(pub String);
 
 impl ErasureCheckpoint {
+    // formal: core — Decode checkpoint JSON and map admission to the existing Invalid error. | erasure::completion_evidence_matches
     pub fn validate_completion(
         &self,
         receipt_id: &str,
@@ -303,8 +304,6 @@ impl ErasureCheckpoint {
         Ok(())
     }
 }
-/// Account erasure completion evidence requires at least two minutes of drain.
-const MIN_QUALIFIED_DRAIN_MS: i64 = 120_000;
 
 /// Identity-free evidence that the receipt passed its drain and fence recheck.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -320,24 +319,24 @@ pub struct ErasureCompletionEvidence {
 }
 
 impl ErasureCompletionEvidence {
+    // formal: core — Project the decoded checkpoint and timestamp into the drain decision. | erasure::completion_evidence_matches
     pub fn valid_for(&self, id: &str, committed_at: &str) -> bool {
-        let committed_ms = crate::seconds_from_rfc3339(committed_at)
-            .and_then(|seconds| i64::try_from(seconds).ok())
-            .and_then(|seconds| seconds.checked_mul(1_000));
-        self.receipt_id == id
-            && cma_documents::document_artifacts::valid_id(id, "acd_")
-            && self.sandbox_ids_sha256.len() == 64
-            && self
-                .sandbox_ids_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            && self.started_at_ms > 0
-            && self.qualified_minimum_ms >= MIN_QUALIFIED_DRAIN_MS
-            && self.deadline_at_ms.checked_sub(self.started_at_ms)
-                == Some(self.qualified_minimum_ms)
-            && self.deadline_reached_at_ms >= self.deadline_at_ms
-            && committed_ms.is_some_and(|at| at >= self.deadline_reached_at_ms)
-            && self.fence_recheck_new_rows == 0
+        use crate::erasure::{completion_evidence_matches, receipt_millis, CompletionDrain};
+
+        completion_evidence_matches(
+            id,
+            &self.receipt_id,
+            cma_documents::document_artifacts::valid_id(id, "acd_"),
+            cma_documents::rules::lower_hex(self.sandbox_ids_sha256.as_bytes(), 64),
+            CompletionDrain {
+                started_at_ms: self.started_at_ms,
+                deadline_at_ms: self.deadline_at_ms,
+                deadline_reached_at_ms: self.deadline_reached_at_ms,
+                qualified_minimum_ms: self.qualified_minimum_ms,
+            },
+            crate::seconds_from_rfc3339(committed_at).and_then(receipt_millis),
+            self.fence_recheck_new_rows,
+        )
     }
 }
 

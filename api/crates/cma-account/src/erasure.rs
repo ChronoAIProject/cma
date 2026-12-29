@@ -112,3 +112,159 @@ pub fn live_erasure_fence(running: bool, lease: Option<(u64, bool)>, requested: 
 pub fn completion_permitted(last_step: bool, clean_scan: Option<bool>, retention: bool) -> bool {
     last_step && clean_scan == Some(true) && retention
 }
+
+/// The timestamps and qualified duration of a completed account erasure drain.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CompletionDrain {
+    pub started_at_ms: i64,
+    pub deadline_at_ms: i64,
+    pub deadline_reached_at_ms: i64,
+    pub qualified_minimum_ms: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MIN_QUALIFIED_DRAIN_MS: i64 = 120_000;
+
+/// Bind a decoded drain checkpoint to its actual receipt and committed observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completion_evidence_rule(expected_id, receipt_id, valid_id, valid_digest, drain, committed_ms, new_rows, result)))]
+pub fn completion_evidence_matches(
+    expected_id: &str,
+    receipt_id: &str,
+    valid_id: bool,
+    valid_digest: bool,
+    drain: CompletionDrain,
+    committed_ms: Option<i64>,
+    new_rows: u64,
+) -> bool {
+    receipt_id == expected_id
+        && valid_id
+        && valid_digest
+        && drain.started_at_ms > 0
+        && drain.qualified_minimum_ms >= MIN_QUALIFIED_DRAIN_MS
+        && drain.deadline_at_ms.checked_sub(drain.started_at_ms) == Some(drain.qualified_minimum_ms)
+        && drain.deadline_reached_at_ms >= drain.deadline_at_ms
+        && matches!(committed_ms, Some(committed) if committed >= drain.deadline_reached_at_ms)
+        && new_rows == 0
+}
+
+/// A stored receipt must bind the same subject at rest and in the active index.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_identity_rule(active, valid_id, valid_digest, stored_hash, active_hash, subject_hash, result)))]
+pub fn receipt_identity_matches(
+    active: bool,
+    valid_id: bool,
+    valid_digest: bool,
+    stored_hash: &str,
+    active_hash: Option<&str>,
+    subject_hash: Option<&str>,
+) -> bool {
+    if !valid_id || !valid_digest {
+        return false;
+    }
+    match (active, active_hash, subject_hash) {
+        (true, Some(index), Some(subject)) => index == stored_hash && subject == stored_hash,
+        (false, None, None) => true,
+        _ => false,
+    }
+}
+
+/// The standing index grants a live identity only with a matching subject digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_hash_rule(subject, index, valid_digest, result)))]
+pub fn active_receipt_hash<'a>(
+    subject: &'a str,
+    index: &'a str,
+    valid_digest: bool,
+) -> Option<&'a str> {
+    if valid_digest && subject == index {
+        Some(index)
+    } else {
+        None
+    }
+}
+
+/// Translate a decoded RFC3339 second into the persisted millisecond domain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_millis_rule(seconds, result)))]
+pub fn receipt_millis(seconds: u64) -> Option<i64> {
+    if seconds > (i64::MAX as u64) / 1000 {
+        None
+    } else {
+        Some((seconds * 1000) as i64)
+    }
+}
+
+/// Outcome of redacting one stored reference.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redaction {
+    Unchanged,
+    Deleted,
+    Updated,
+    Conflict,
+    Waiting,
+    DrainRequired,
+}
+
+/// Select the row on which content redaction is allowed to continue.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RedactionPlan {
+    ReturnIdentityOutcome,
+    ReloadUpdatedRow,
+    UseOriginalRow,
+}
+
+/// An identity update invalidates the original content snapshot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures redaction_plan_rule(identity, result)))]
+pub fn plan_reference_redaction(identity: Redaction) -> RedactionPlan {
+    match identity {
+        Redaction::Conflict | Redaction::Waiting => RedactionPlan::ReturnIdentityOutcome,
+        Redaction::Updated => RedactionPlan::ReloadUpdatedRow,
+        Redaction::Unchanged | Redaction::Deleted | Redaction::DrainRequired => {
+            RedactionPlan::UseOriginalRow
+        }
+    }
+}
+
+/// Keep a prior identity change when content redaction finds nothing to change.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures redaction_outcome_rule(identity, content, result)))]
+pub fn reference_redaction_outcome(identity: Redaction, content: Redaction) -> Redaction {
+    match content {
+        Redaction::Unchanged => identity,
+        changed => changed,
+    }
+}
+
+/// These fields are evidence of a native retirement even when a lease is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_evidence_fields_rule(result@)))]
+pub fn retirement_evidence_fields() -> [&'static str; 4] {
+    [
+        "retirement_seal",
+        "retirement_expected_debt_groups",
+        "retirement_no_effect_proofs",
+        "retirement_preemption",
+    ]
+}
+
+/// Refuse native retirement evidence that is unsupported by a retirement lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetirementLeaseRefused;
+
+/// Return the exact retirement lease, allow the legacy shape, or refuse a contradiction.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_lease_rule(lease, native_evidence, retired, result)))]
+pub fn select_retirement_lease<T>(
+    lease: Option<(T, bool)>,
+    native_evidence: [bool; 4],
+    retired: bool,
+) -> Result<Option<T>, RetirementLeaseRefused> {
+    let has_lease = lease.is_some();
+    if let Some((lease, true)) = lease {
+        return Ok(Some(lease));
+    }
+    let [sealed, debt, no_effect, preempted] = native_evidence;
+    if sealed || debt || no_effect || preempted || (has_lease && retired) {
+        Err(RetirementLeaseRefused)
+    } else {
+        Ok(None)
+    }
+}

@@ -1,14 +1,13 @@
 use crate::deletion::{subject_hash, AccountDeletion, AccountDeletionError};
+use crate::erasure::{active_receipt_hash, receipt_identity_matches, receipt_millis};
 use mongodb::bson::{Bson, DateTime, Document};
 
 pub fn key_hash(key: &str) -> String {
     cma_documents::document_artifacts::digest(key.as_bytes())
 }
+// formal: core — Apply the shared lowercase hexadecimal rule to a 64-byte digest. | cma_documents::rules::lower_hex
 fn valid_subject_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    cma_documents::rules::lower_hex(hash.as_bytes(), 64)
 }
 pub fn recover_subject_hash(document: &Document) -> Option<&str> {
     document
@@ -16,16 +15,14 @@ pub fn recover_subject_hash(document: &Document) -> Option<&str> {
         .ok()
         .filter(|hash| valid_subject_hash(hash))
 }
+// formal: core — BSON supplies the two printed digests and the wrapper maps refusal to Store. | erasure::active_receipt_hash
 pub fn active_hash(document: &Document) -> Result<&str, AccountDeletionError> {
     let invalid = || AccountDeletionError::Store("invalid active account hash identity".into());
     let subject = document.get_str("subject_hash").map_err(|_| invalid())?;
     let active = document
         .get_str("active_subject_hash")
         .map_err(|_| invalid())?;
-    if !valid_subject_hash(subject) || active != subject {
-        return Err(invalid());
-    }
-    Ok(active)
+    active_receipt_hash(subject, active, valid_subject_hash(subject)).ok_or_else(invalid)
 }
 pub fn record_document(
     record: &AccountDeletion,
@@ -67,19 +64,15 @@ pub fn read_record(
     }
     let record: AccountDeletion = mongodb::bson::deserialize_from_document(document)
         .map_err(|_| AccountDeletionError::Store("malformed account deletion".into()))?;
-    if !cma_documents::document_artifacts::valid_id(record.id.as_str(), "acd_")
-        || !valid_subject_hash(&record.subject_hash)
-        || record
-            .active_subject_hash
-            .as_ref()
-            .is_some_and(|hash| hash != &record.subject_hash)
-        || record.is_active() != record.active_subject_hash.is_some()
-        || record.is_active() != record.subject.is_some()
-        || record
-            .subject
-            .as_ref()
-            .is_some_and(|subject| subject_hash(subject) != record.subject_hash)
-    {
+    let subject = record.subject.as_ref().map(subject_hash);
+    if !receipt_identity_matches(
+        record.is_active(),
+        cma_documents::document_artifacts::valid_id(record.id.as_str(), "acd_"),
+        valid_subject_hash(&record.subject_hash),
+        &record.subject_hash,
+        record.active_subject_hash.as_deref(),
+        subject.as_deref(),
+    ) {
         return Err(AccountDeletionError::Store(
             "inconsistent account deletion identity".into(),
         ));
@@ -98,11 +91,10 @@ pub fn request_keys(document: &Document) -> Result<Vec<String>, AccountDeletionE
         })
         .collect()
 }
+// formal: core — Convert a parsed timestamp to the BSON millisecond representation. | erasure::receipt_millis
 pub fn date(stamp: &str) -> Result<DateTime, AccountDeletionError> {
-    let seconds = cma_types::seconds_from_rfc3339(stamp).ok_or(AccountDeletionError::Invalid)?;
-    let millis = seconds
-        .checked_mul(1000)
-        .and_then(|value| i64::try_from(value).ok())
+    let millis = cma_types::seconds_from_rfc3339(stamp)
+        .and_then(receipt_millis)
         .ok_or(AccountDeletionError::Invalid)?;
     Ok(DateTime::from_millis(millis))
 }

@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -71,3 +71,3 @@
+         && (active <==> subject_hash.is_some())
+-        && (active ==> active_hash->Some_0@ == stored_hash@ && subject_hash->Some_0@ == stored_hash@)
++        && (active ==> active_hash->Some_0@ == stored_hash@ || subject_hash->Some_0@ == stored_hash@)
+ }

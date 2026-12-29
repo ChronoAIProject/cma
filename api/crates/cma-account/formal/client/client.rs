@@ -104,4 +104,91 @@ pub fn deletion_completion_requires_a_proven_empty_final_scan() {
     assert(ready && !missing && !retained && !early); // checks completion_rule as completion with deletion_completion_requires_a_proven_empty_final_scan in deletion_lease_and_completion_boundaries
 }
 
+pub fn checkpoint_requires_two_minutes_and_the_committed_identity() {
+    let valid = CompletionDrain {
+        started_at_ms: 1,
+        deadline_at_ms: 120_001,
+        deadline_reached_at_ms: 120_002,
+        qualified_minimum_ms: 120_000,
+    };
+    let early = CompletionDrain {
+        started_at_ms: 1,
+        deadline_at_ms: 120_000,
+        deadline_reached_at_ms: 120_002,
+        qualified_minimum_ms: 119_999,
+    };
+    let accepted = completion_evidence_matches("own", "own", true, true, valid, Some(120_002), 0);
+    let short = completion_evidence_matches("own", "own", true, true, early, Some(120_002), 0);
+    let foreign = completion_evidence_matches("own", "other", true, true, CompletionDrain {
+        started_at_ms: 1,
+        deadline_at_ms: 120_001,
+        deadline_reached_at_ms: 120_002,
+        qualified_minimum_ms: 120_000,
+    }, Some(120_002), 0);
+    assert(accepted && !short && !foreign); // checks completion_evidence_rule as completion-evidence with checkpoint_requires_two_minutes_and_the_committed_identity in checkpoint_admission_binds_committed_receipt_and_fence
+}
+
+pub fn accepted_checkpoint_observation_is_between_deadline_and_commit(drain: CompletionDrain, committed: i64) {
+    let accepted = completion_evidence_matches("own", "own", true, true, drain, Some(committed), 0);
+    assert(accepted ==> drain.deadline_at_ms <= drain.deadline_reached_at_ms <= committed);
+}
+
+pub fn live_and_completed_receipts_require_different_identity_fields() {
+    let live = receipt_identity_matches(true, true, true, "own", Some("own"), Some("own"));
+    let other = receipt_identity_matches(true, true, true, "own", Some("own"), Some("other"));
+    let completed = receipt_identity_matches(false, true, true, "own", None, None);
+    let retained = receipt_identity_matches(false, true, true, "own", None, Some("own"));
+    assert(live && !other && completed && !retained); // checks receipt_identity_rule as receipt-identity with live_and_completed_receipts_require_different_identity_fields in receipt_readback_refuses_foreign_subject_and_live_tombstone_identity
+}
+
+pub fn active_index_can_return_only_the_matching_digest(subject: &str, index: &str, well_formed: bool) {
+    let matched = active_receipt_hash("own", "own", true);
+    let foreign = active_receipt_hash("own", "other", true);
+    let malformed = active_receipt_hash("own", "own", false);
+    assert(matched.is_some() && matched->Some_0@ == "own"@ && foreign.is_none() && malformed.is_none()); // checks active_hash_rule as active-hash with active_index_can_return_only_the_matching_digest in active_index_refuses_mismatched_or_malformed_hashes
+    let observed = active_receipt_hash(subject, index, well_formed);
+    assert(observed.is_some() ==> well_formed && observed->Some_0@ == subject@ && subject@ == index@);
+}
+
+pub fn millisecond_conversion_is_exact_and_refuses_overflow(seconds: u64) {
+    let last = receipt_millis(9_223_372_036_854_775);
+    let first_outside = receipt_millis(9_223_372_036_854_776);
+    assert(last == Some(9_223_372_036_854_775_000) && first_outside.is_none()); // checks receipt_millis_rule as receipt-millis with millisecond_conversion_is_exact_and_refuses_overflow in receipt_clock_conversion_preserves_milliseconds_and_refuses_overflow
+    let observed = receipt_millis(seconds);
+    assert(observed.is_some() ==> observed->Some_0 as int == seconds as int * 1_000);
+}
+
+pub fn changed_identity_requires_reload_before_content_redaction(identity: Redaction) {
+    let changed = plan_reference_redaction(Redaction::Updated);
+    let conflict = plan_reference_redaction(Redaction::Conflict);
+    let waiting = plan_reference_redaction(Redaction::Waiting);
+    let unchanged = plan_reference_redaction(Redaction::Unchanged);
+    assert(changed == RedactionPlan::ReloadUpdatedRow && conflict == RedactionPlan::ReturnIdentityOutcome && waiting == RedactionPlan::ReturnIdentityOutcome && unchanged == RedactionPlan::UseOriginalRow); // checks redaction_plan_rule as redaction-plan with changed_identity_requires_reload_before_content_redaction in redaction_reloads_changed_identity_and_preserves_terminal_results
+    let next = plan_reference_redaction(identity);
+    assert(next == RedactionPlan::UseOriginalRow ==> identity != Redaction::Updated && identity != Redaction::Conflict && identity != Redaction::Waiting);
+}
+
+pub fn content_outcome_wins_only_when_it_changed_the_result(identity: Redaction) {
+    let kept = reference_redaction_outcome(Redaction::Updated, Redaction::Unchanged);
+    let superseded = reference_redaction_outcome(Redaction::Updated, Redaction::Conflict);
+    assert(kept == Redaction::Updated && superseded == Redaction::Conflict); // checks redaction_outcome_rule as redaction-outcome with content_outcome_wins_only_when_it_changed_the_result in redaction_reloads_changed_identity_and_preserves_terminal_results
+    let unchanged = reference_redaction_outcome(identity, Redaction::Unchanged);
+    assert(unchanged == identity);
+}
+
+pub fn all_native_retirement_evidence_fields_refuse_legacy_admission() {
+    let fields = retirement_evidence_fields();
+    assert(fields@ == seq!["retirement_seal", "retirement_expected_debt_groups", "retirement_no_effect_proofs", "retirement_preemption"]); // checks retirement_evidence_fields_rule as retirement-evidence-fields with all_native_retirement_evidence_fields_refuse_legacy_admission in retirement_lease_requires_consistent_native_custody
+}
+
+pub fn retirement_lease_wins_and_other_evidence_requires_it(token: u64) {
+    let retire = select_retirement_lease(Some((token, true)), [false, false, true, false], true);
+    let legacy = select_retirement_lease(None::<(u64, bool)>, [false; 4], true);
+    let missing = select_retirement_lease(None::<(u64, bool)>, [false, false, true, false], false);
+    let unrelated = select_retirement_lease(Some((7, false)), [false; 4], true);
+    assert(retire == Ok(Some(token)) && legacy == Ok(None) && missing.is_err() && unrelated.is_err()); // checks retirement_lease_rule as retirement-lease with retirement_lease_wins_and_other_evidence_requires_it in retirement_lease_requires_consistent_native_custody
+    let literal = select_retirement_lease(Some((11u64, true)), [false; 4], false);
+    assert(literal == Ok(Some(11u64)));
+}
+
 }

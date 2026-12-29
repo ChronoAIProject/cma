@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -61,3 +61,3 @@
+         && 0 < drain.started_at_ms <= drain.deadline_at_ms <= drain.deadline_reached_at_ms
+-        && drain.qualified_minimum_ms >= 120_000
++        && (drain.qualified_minimum_ms >= 120_000 || drain.qualified_minimum_ms == 119_999)
+         && drain.deadline_at_ms as int == drain.started_at_ms as int + drain.qualified_minimum_ms as int

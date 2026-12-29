@@ -232,26 +232,15 @@ pub(super) fn retirement_lease(row: &Document) -> Result<Option<ActiveOpLease>, 
         .map(|lease| mongodb::bson::deserialize_from_bson::<ActiveOpLease>(lease.clone()))
         .transpose()
         .map_err(|_| Error::InvalidRecord("sandbox operation lease"))?;
-    if lease
-        .as_ref()
-        .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
-    {
-        return Ok(lease);
-    }
-    let native_evidence = [
-        "retirement_seal",
-        "retirement_expected_debt_groups",
-        "retirement_no_effect_proofs",
-        "retirement_preemption",
-    ]
-    .iter()
-    .any(|field| row.contains_key(*field));
-    if native_evidence
-        || (lease.is_some() && row.get_str("status").ok() == Some(SandboxStatus::Retired.as_str()))
-    {
-        return Err(Error::InvalidRecord("retirement lease"));
-    }
-    Ok(None)
+    let lease = lease.map(|lease| {
+        let retirement = lease.op_kind == MajorOpKind::RetireSandbox;
+        (lease, retirement)
+    });
+    let native_evidence =
+        cma_account::erasure::retirement_evidence_fields().map(|field| row.contains_key(field));
+    let retired = row.get_str("status").ok() == Some(SandboxStatus::Retired.as_str());
+    cma_account::erasure::select_retirement_lease(lease, native_evidence, retired)
+        .map_err(|_| Error::InvalidRecord("retirement lease"))
 }
 
 pub(super) fn debt_error(error: WriterError) -> Error {

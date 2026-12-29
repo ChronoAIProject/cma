@@ -10,7 +10,6 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
-cma-account.workspace = true
 cma-connections = { path = "../cma-connections" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-effective-config = { workspace = true }
@@ -86,6 +85,9 @@ layer1-public = { workspace = true, features = ["test-support"] }
 cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-account]
+workspace = true
 
 [dependencies.cma-kit-mongo]
 path = "../cma-kit-mongo"
