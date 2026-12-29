@@ -12,7 +12,10 @@ use super::{
     ServiceConnectionStore,
 };
 
-use crate::rules::valid_connection_request;
+use crate::rules::{
+    handoff_update, locally_expired_handoff, same_handoff_service, valid_connection_request,
+    HandoffUpdate,
+};
 const SAVE_ATTEMPTS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,7 +197,7 @@ impl ServiceConnectionService {
         let expires = seconds_from_rfc3339(&handoff.expires_at).ok_or_else(|| {
             ServiceConnectionServiceError::Corrupt("handoff expiry is invalid".into())
         })?;
-        let observed = if expires <= now_seconds {
+        let observed = if locally_expired_handoff(now_seconds, expires) {
             BrokerHandoffState::Expired
         } else {
             match self
@@ -213,15 +216,23 @@ impl ServiceConnectionService {
             return Ok(handoff);
         }
         for _ in 0..SAVE_ATTEMPTS {
-            if handoff.state != BrokerHandoffState::Pending {
-                return Ok(handoff);
-            }
             let expected = handoff.revision;
+            let revision = match handoff_update(
+                handoff.state == BrokerHandoffState::Pending,
+                observed == BrokerHandoffState::Pending,
+                expected,
+            ) {
+                HandoffUpdate::Keep => return Ok(handoff),
+                HandoffUpdate::Overflow => {
+                    return Err(ServiceConnectionServiceError::Corrupt(
+                        "revision overflow".into(),
+                    ))
+                }
+                HandoffUpdate::Save { revision } => revision,
+            };
             handoff.state = observed;
             handoff.updated_at = now.clone();
-            handoff.revision = expected.checked_add(1).ok_or_else(|| {
-                ServiceConnectionServiceError::Corrupt("revision overflow".into())
-            })?;
+            handoff.revision = revision;
             match self.handoffs.save_handoff(expected, handoff.clone()).await {
                 Ok(saved) => return Ok(saved),
                 Err(LaunchStoreError::Conflict { .. }) => {
@@ -269,7 +280,7 @@ fn replay(
     handoff: ServiceConnectionHandoff,
     service: &ServiceId,
 ) -> Result<ServiceConnectionHandoff, ServiceConnectionServiceError> {
-    if &handoff.service_id == service {
+    if same_handoff_service(handoff.service_id.as_str(), service.as_str()) {
         Ok(handoff)
     } else {
         Err(ServiceConnectionServiceError::IntentReused)

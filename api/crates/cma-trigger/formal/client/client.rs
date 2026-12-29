@@ -253,4 +253,29 @@ pub fn check_admission_lineage() {
     assert(receipt);
 }
 
+
+pub fn check_handoff_expiry() {
+    let result = locally_expired_handoff(10, 10);
+    assert(result); // checks handoff_expiry_result with check_handoff_expiry in handoff_expiry_and_revision_boundaries
+    let current = locally_expired_handoff(10, 11);
+    assert(!current);
+}
+
+pub fn check_handoff_update() {
+    let result = handoff_update(true, false, u64::MAX);
+    assert(result is Overflow); // checks handoff_update_result with check_handoff_update in handoff_expiry_and_revision_boundaries
+    let keep = handoff_update(false, false, u64::MAX);
+    assert(keep is Keep);
+    let save = handoff_update(true, false, 41);
+    assert(matches!(save, HandoffUpdate::Save { revision: 42 }));
+}
+
+pub fn check_handoff_replay() {
+    assert("registry"@ != "github"@) by(compute);
+    let result = same_handoff_service("registry", "github");
+    assert(!result); // checks handoff_replay_result with check_handoff_replay in handoff_replay_service_identity
+    let same = same_handoff_service("github", "github");
+    assert(same);
+}
+
 }

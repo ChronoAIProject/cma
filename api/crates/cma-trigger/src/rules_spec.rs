@@ -202,4 +202,21 @@ pub open spec fn admission_lineage_result(owner_matches: bool, sandbox_matches: 
     let authority = receipt_matches == Some(true) || (receipt_matches is None && origin_matches && creation_key_matches);
     result == (owner_matches && sandbox_matches && workspace_matches && authority)
 }
+
+pub open spec fn handoff_expiry_result(now: u64, expires: u64, result: bool) -> bool {
+    !result == (now < expires)
+}
+
+pub open spec fn handoff_update_result(current_pending: bool, observed_pending: bool, current_revision: u64, result: HandoffUpdate) -> bool {
+    let transition = current_pending && !observed_pending;
+    match result {
+        HandoffUpdate::Keep => !transition,
+        HandoffUpdate::Overflow => transition && current_revision == u64::MAX,
+        HandoffUpdate::Save { revision } => transition && revision as int == current_revision as int + 1,
+    }
+}
+
+pub open spec fn handoff_replay_result(stored: &str, requested: &str, result: bool) -> bool {
+    result == (stored@ == requested@)
+}
 }

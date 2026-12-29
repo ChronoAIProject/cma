@@ -554,3 +554,27 @@ fn admission_lineage_requires_its_authority_path() {
         true
     ));
 }
+
+#[test]
+fn handoff_expiry_and_revision_boundaries() {
+    assert!(!locally_expired_handoff(9, 10));
+    assert!(locally_expired_handoff(10, 10));
+    assert!(locally_expired_handoff(11, 10));
+    assert_eq!(handoff_update(false, false, u64::MAX), HandoffUpdate::Keep);
+    assert_eq!(handoff_update(true, true, u64::MAX), HandoffUpdate::Keep);
+    assert_eq!(
+        handoff_update(true, false, u64::MAX),
+        HandoffUpdate::Overflow
+    );
+    assert_eq!(
+        handoff_update(true, false, u64::MAX - 1),
+        HandoffUpdate::Save { revision: u64::MAX }
+    );
+}
+
+#[test]
+fn handoff_replay_service_identity() {
+    assert!(same_handoff_service("github", "github"));
+    assert!(!same_handoff_service("registry", "github"));
+    assert!(!same_handoff_service("github", "GitHub"));
+}

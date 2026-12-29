@@ -606,3 +606,41 @@ pub fn valid_admission_lineage(
         None => origin_matches && creation_key_matches,
     }
 }
+
+// Rule — A locally expired pending handoff must not consult the provider at or after its expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_expiry_result(now, expires, result)))]
+pub fn locally_expired_handoff(now: u64, expires: u64) -> bool {
+    expires <= now
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandoffUpdate {
+    Keep,
+    Save { revision: u64 },
+    Overflow,
+}
+
+// Rule — Preserve any settled handoff and any pending provider observation; persist a terminal observation only with the next representable revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_update_result(current_pending, observed_pending, current_revision, result)))]
+pub fn handoff_update(
+    current_pending: bool,
+    observed_pending: bool,
+    current_revision: u64,
+) -> HandoffUpdate {
+    if !current_pending || observed_pending {
+        HandoffUpdate::Keep
+    } else if current_revision == u64::MAX {
+        HandoffUpdate::Overflow
+    } else {
+        HandoffUpdate::Save {
+            revision: current_revision + 1,
+        }
+    }
+}
+
+// Rule — A repeated handoff intent may return the retained handoff only for its exact service identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_replay_result(stored, requested, result)))]
+pub fn same_handoff_service(stored: &str, requested: &str) -> bool {
+    stored == requested
+}
