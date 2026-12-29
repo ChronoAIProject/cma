@@ -4,7 +4,7 @@ use vstd::prelude::*;
 verus! {
 pub fn check_adjacency(expected: Option<u64>, sequence: u64) {
     let accepted = is_adjacent_entry(expected, sequence);
-    assert(accepted == match expected { None => true, Some(bound) => bound == sequence }); // checks adjacent_entry_rule with check_adjacency in checkpoint_input::steering_rejects_wrong_sequence_before_timestamp_and_preserves_bounds
+    assert(accepted == match expected { None => true, Some(bound) => bound == sequence }); // checks adjacent_entry_rule with checkpoint_input::check_adjacency in checkpoint_input::steering_rejects_wrong_sequence_before_timestamp_and_preserves_bounds
 }
 
 pub fn check_owner_steering(expected: Option<u64>, fence_at: Option<&str>, sequence: u64, appended_at: &str) {
@@ -15,7 +15,7 @@ pub fn check_owner_steering(expected: Option<u64>, fence_at: Option<&str>, seque
         (Some(_), Some(time)) if time@ == appended_at@ => Ok(true),
         _ => Err(InputError::SteeringTimestampMismatch),
     };
-    assert(actual == wanted); // checks owner_steering_rule with check_owner_steering in checkpoint_input::steering_rejects_wrong_sequence_before_timestamp_and_preserves_bounds
+    assert(actual == wanted); // checks owner_steering_rule with checkpoint_input::check_owner_steering in checkpoint_input::steering_rejects_wrong_sequence_before_timestamp_and_preserves_bounds
 }
 
 pub fn check_owner_target(active: bool, owner: bool, count: u64, steering: bool) {
@@ -26,13 +26,13 @@ pub fn check_owner_target(active: bool, owner: bool, count: u64, steering: bool)
         (true, false, false, 0) => Ok(OwnerMessageTarget::Initial),
         _ => Err(InputError::InvalidOwnerMessage),
     };
-    assert(selected == wanted); // checks owner_message_target_rule with check_owner_target in checkpoint_input::message_order_preserves_owner_admission_and_saturates_agent_count
+    assert(selected == wanted); // checks owner_message_target_rule with checkpoint_input::check_owner_target in checkpoint_input::message_order_preserves_owner_admission_and_saturates_agent_count
 }
 
 pub fn check_agent_count(active: bool, owner: bool, fence: Option<u64>, count: u64) {
     let result = agent_message_count(active, owner, fence, count);
     let ghost next = if count == u64::MAX { count as int } else { (count as int) + 1 };
-    assert(if active && owner && fence.is_none() { result.is_ok() && result->Ok_0 as int == next } else { result == Err(InputError::MissingOwnerTurn) }); // checks agent_message_count_rule with check_agent_count in checkpoint_input::message_order_preserves_owner_admission_and_saturates_agent_count
+    assert(if active && owner && fence.is_none() { result.is_ok() && result->Ok_0 as int == next } else { result == Err(InputError::MissingOwnerTurn) }); // checks agent_message_count_rule with checkpoint_input::check_agent_count in checkpoint_input::message_order_preserves_owner_admission_and_saturates_agent_count
 }
 
 pub fn check_steering_successor(operation: u64, sequence: u64, owner: bool) {
@@ -44,7 +44,7 @@ pub fn check_steering_successor(operation: u64, sequence: u64, owner: bool) {
     } else {
         Ok((sequence + 1) as u64)
     };
-    assert(result == wanted); // checks steering_successor_rule with check_steering_successor in checkpoint_input::steering_rejects_wrong_sequence_before_timestamp_and_preserves_bounds
+    assert(result == wanted); // checks steering_successor_rule with checkpoint_input::check_steering_successor in checkpoint_input::steering_rejects_wrong_sequence_before_timestamp_and_preserves_bounds
 }
 
 pub fn check_queued_index(queue: &[QueuedOwnerMessage], sequence: u64) {
@@ -55,7 +55,7 @@ pub fn check_queued_index(queue: &[QueuedOwnerMessage], sequence: u64) {
             && forall|j: int| 0 <= j < i ==> (#[trigger] queue@[j]).sequence != sequence,
         None => !any,
     };
-    assert(earliest && result.is_some() == any); // checks queued_owner_rule with check_queued_index in checkpoint_input::queued_input_uses_first_match_and_preserves_retained_wire_order
+    assert(earliest && result.is_some() == any); // checks queued_owner_rule with checkpoint_input::check_queued_index in checkpoint_input::queued_input_uses_first_match_and_preserves_retained_wire_order
 }
 
 pub fn check_queued_retention(entry: u64, sequence: u64) {
