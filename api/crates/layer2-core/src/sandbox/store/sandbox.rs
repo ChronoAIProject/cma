@@ -9,6 +9,16 @@ use crate::{SandboxId, SubjectId};
 
 #[async_trait]
 pub trait SandboxStore: Send + Sync {
+    /// A store without key custody cannot prove the caller is outside this Sandbox.
+    async fn approval_key_allowed(
+        &self,
+        _sandbox: &crate::SandboxId,
+        _key: &str,
+        _hash: Option<&str>,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
     async fn owner_capacity(
         &self,
         _owner: &SubjectId,

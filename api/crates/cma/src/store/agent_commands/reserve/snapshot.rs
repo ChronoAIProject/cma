@@ -77,6 +77,9 @@ pub(super) async fn load_initial(
     replacement: Option<&CommandReservation>,
     session: &mut ClientSession,
 ) -> Result<InitialRead, ApplyError> {
+    // The reservation guard must match the Agent's actual parent before a
+    // write. Check that same Sandbox in this snapshot, including on replay.
+    super::fences::require_approval_origin(store, request, session).await?;
     let completion =
         layer2_core::sandbox::agent_io::current_outer_operation_completion(&request.key_sha256);
     if let Some(completion) = &completion {

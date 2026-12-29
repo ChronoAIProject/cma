@@ -364,6 +364,10 @@ impl AuthState {
             profile: verified.profile.clone(),
             delegated_credential: Some(credential.to_owned()),
             asserted_person: false,
+            approval_origin: crate::auth::identity::approval_origin(
+                credential,
+                verified.agent_key_id.clone(),
+            ),
         })
     }
 

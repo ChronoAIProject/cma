@@ -536,3 +536,26 @@ fn credential_diagnostics_never_reveal_plaintext() {
     let material = material(SubjectId::new("owner"), "provider-key");
     assert!(!format!("{material:?}").contains("winner-plaintext"));
 }
+
+// Exercise managed issuance with the production consent lookup and synthetic custody.
+pub(crate) async fn issue_access_fixture_key(
+    base: &str,
+    tokens: Arc<super::owner_tokens::ServiceAccessOwnerTokens>,
+    sandbox: &Sandbox,
+) -> SandboxCredentialAuthority {
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(KeyIssuer::new(reqwest::Client::new(), base, "test")),
+        tokens,
+        Arc::new(MemoryCustody::default()),
+    );
+    let generation = sandbox.credential.next_generation().unwrap();
+    let mut authority = protected_issue(&controller, sandbox, generation)
+        .await
+        .unwrap()
+        .authority;
+    // The legacy test lease returns the provider fingerprint. Active maintenance
+    // records the digest of the admitted services for the runtime delivery check.
+    authority.grant_fingerprint =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches()).unwrap();
+    authority
+}
