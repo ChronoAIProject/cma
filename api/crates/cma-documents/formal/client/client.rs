@@ -1576,4 +1576,106 @@ pub fn check_deletion_audit_identity(audit: &DocumentView, owner_hash: &str, ori
     assert(foreign == Err(Corrupt)); // checks deletion_audit_identity_result with check_deletion_audit_identity in deletion_audit_identity_boundary
 }
 
+pub fn check_native_format() {
+    use crate::media_rules::{native_format, NativeFormat};
+    let csv = native_format("csv");
+    let other = native_format("txt");
+    assert(csv == Some(NativeFormat::Csv) && other is None); // checks native_format_result with check_native_format in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_media_type() {
+    use crate::media_rules::{media_type, NativeFormat};
+    let csv = media_type(NativeFormat::Csv);
+    assert(csv@ == "text/csv"@); // checks media_type_result with check_media_type in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_inspect_media() {
+    use crate::media_rules::{inspect_media, MediaInspection, NativeFormat};
+    let sheet = inspect_media(NativeFormat::Spreadsheet);
+    let zip = inspect_media(NativeFormat::Zip);
+    assert((match sheet { MediaInspection::Office(value) => value@ == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"@, _ => false, }) && zip is Zip); // checks inspect_media_result with check_inspect_media in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_allowed_media() {
+    use crate::media_rules::{allowed_media, NativeFormat};
+    let matched = allowed_media(Some(NativeFormat::Csv), "text/csv");
+    let foreign = allowed_media(Some(NativeFormat::Csv), "application/json");
+    let opaque = allowed_media(None, "application/octet-stream");
+    assert(matched && !foreign && opaque); // checks allowed_media_result with check_allowed_media in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_verified_media() {
+    use crate::media_rules::{verified_media, NativeFormat};
+    let json = verified_media(Some(NativeFormat::Json), true);
+    let failed = verified_media(Some(NativeFormat::Json), false);
+    assert(json@ == "application/json"@ && failed@ == "application/octet-stream"@); // checks verified_media_result with check_verified_media in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_archive_magic() {
+    use crate::media_rules::archive_magic;
+    let empty = archive_magic(b"PK\x05\x06");
+    let short = archive_magic(b"PK");
+    assert(empty && !short); // checks archive_magic_result with check_archive_magic in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_declared_office_part() {
+    use crate::media_rules::declared_office_part;
+    let match_once = declared_office_part(false, b"type", b"type");
+    let duplicate = declared_office_part(true, b"type", b"type");
+    assert(match_once && !duplicate); // checks declared_office_part_result with check_declared_office_part in only_matching_office_packages_get_the_native_type
+}
+
+
+pub fn check_office_xml_size() {
+    use crate::media_rules::office_xml_size;
+    let limit = office_xml_size(65_536);
+    let too_large = office_xml_size(65_537);
+    assert(limit && !too_large); // checks office_xml_size_result with check_office_xml_size in office_metadata_size_checks_the_exact_limit
+}
+
+pub fn check_office_relation() {
+    use crate::media_rules::{office_relation, RelationshipAction};
+    let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
+    let internal = office_relation(false, strict, None);
+    let external_mode = office_relation(false, strict, Some(b"External"));
+    let duplicate = office_relation(true, strict, None);
+    let ignored = office_relation(true, b"other", Some(b"External"));
+    assert(internal == RelationshipAction::ReadTarget && external_mode == RelationshipAction::Refuse && duplicate == RelationshipAction::Refuse && ignored == RelationshipAction::Ignore); // checks office_relation_result with check_office_relation in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_target() {
+    use crate::media_rules::office_target;
+    let accepted = office_target(b"main/body.xml", true);
+    let escaped = office_target(b"main/b%6fdy.xml", true);
+    let filesystem_refused = office_target(b"../body.xml", false);
+    assert(accepted && !escaped && !filesystem_refused); // checks office_target_result with check_office_target in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_csv_text() {
+    use crate::media_rules::csv_text;
+    let tab = csv_text(Some('a'), false, "a\tb");
+    let control = csv_text(Some('a'), false, "a\u{0085}b");
+    let json = csv_text(Some('{'), true, "{}");
+    let partial_json = csv_text(Some('['), false, "[");
+    assert(tab && !control && !json && partial_json); // checks csv_text_result with check_csv_text in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_records() {
+    use crate::media_rules::csv_records;
+    let valid = csv_records(true, true);
+    let empty = csv_records(false, true);
+    let later_error = csv_records(true, false);
+    assert(valid && !empty && !later_error); // checks csv_records_result with check_csv_records in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_package_event() {
+    use crate::media_rules::{package_event, PackageAction, PackageEvent};
+    let element = PackageEvent::Start { package_namespace: true, root_name: true };
+    let root = package_event(0, false, element);
+    let duplicate = package_event(0, true, element);
+    let child = package_event(1, false, element);
+    let nested = package_event(2, false, element);
+    let truncated = package_event(1, false, PackageEvent::Eof);
+    assert(root == PackageAction::Open && duplicate == PackageAction::Refuse && child == PackageAction::Child && nested == PackageAction::Descend && truncated == PackageAction::Refuse); // checks package_event_result with check_package_event in office_requires_one_closed_package_root
+}
 }

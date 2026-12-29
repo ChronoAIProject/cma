@@ -7,6 +7,7 @@ pub mod rules;
 
 pub mod document_artifacts;
 pub mod media;
+mod media_rules;
 #[cfg(feature = "storage")]
 pub mod document_storage;
 #[cfg(feature = "storage")]
