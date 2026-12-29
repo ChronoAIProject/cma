@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -79,3 +79,3 @@
+         let Some(ch) = chars.next() else {
+-            return result;
++            return Vec::new();
+         };
