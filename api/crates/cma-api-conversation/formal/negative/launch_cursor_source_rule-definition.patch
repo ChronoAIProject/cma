@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -276,3 +276,3 @@
+@@ -321,3 +321,3 @@
      pub open spec fn launch_cursor_source_rule(header: Option<u64>, query: Option<u64>) -> u64 {
 -        header.unwrap_or(query.unwrap_or(0))
 +        query.unwrap_or(header.unwrap_or(0))

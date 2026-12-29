@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -188,3 +188,3 @@
+     pub open spec fn response_metadata_pair_rule(key_chars: usize, value_chars: usize) -> bool {
+-        key_chars <= 64 && value_chars <= 512
++        key_chars <= 65 && value_chars <= 512
+     }

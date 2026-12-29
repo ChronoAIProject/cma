@@ -190,16 +190,14 @@ pub(crate) async fn router(seed_paged_response: bool) -> Router {
         responses::v2::ResponsesV2State::new(origin.clone(), commands.clone(), reads.clone())
             .with_paged_events(true),
     );
-    agui::router(AgentConversationState::new(
-        origin,
-        reads.clone(),
-        operations,
-        context,
-    ))
-    .merge(agent_v2::router(agent_v2::AgentV2State::new(
-        reads, commands,
-    )))
-    .merge(replay)
+    let conversation_state =
+        AgentConversationState::new(origin, reads.clone(), operations, context);
+    agui::router(conversation_state.clone())
+        .merge(responses::router(conversation_state))
+        .merge(agent_v2::router(agent_v2::AgentV2State::new(
+            reads, commands,
+        )))
+        .merge(replay)
 }
 
 pub(crate) fn request(path: &str, last_event_id: Option<&str>) -> Request<Body> {
