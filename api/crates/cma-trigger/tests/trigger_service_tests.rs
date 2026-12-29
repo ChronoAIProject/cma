@@ -366,8 +366,10 @@ async fn standing_gate_denies_public_trigger_preview() {
     let trigger = service.create(&owner, content(seed.target)).await.unwrap();
     let public = service.publish(&owner, &trigger.id, 1).await.unwrap();
     let service = service.with_account_standing(Arc::new(ErasingPublisher));
-    assert!(matches!(
+    assert_eq!(
         service.preview(&public.public_id).await,
-        Err(TriggerServiceError::Unavailable(_))
-    ));
+        Err(TriggerServiceError::Unavailable(
+            "publisher is unavailable".into()
+        ))
+    );
 }

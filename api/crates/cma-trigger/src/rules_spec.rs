@@ -284,4 +284,15 @@ pub open spec fn launch_hash_parts_result(domain: LaunchHashDomain, value: &[u8]
     &&& result@[1]@[0] == 0
     &&& result@[2]@ == value@
 }
+
+pub open spec fn publisher_permission_result<E>(allowed: bool, forbidden: E, result: Result<(), E>) -> bool {
+    &&& allowed ==> result == Ok(())
+    &&& !allowed ==> result == Err(forbidden)
+}
+
+pub open spec fn publisher_standing_result<E>(standing: Result<bool, E>, result: Result<(), &'static str>) -> bool {
+    &&& (result == Ok(())) == (standing == Ok(false))
+    &&& standing == Ok(true) ==> result is Err && result->Err_0@ == "publisher is unavailable"@
+    &&& standing is Err ==> result is Err && result->Err_0@ == "publisher standing is unavailable"@
+}
 }

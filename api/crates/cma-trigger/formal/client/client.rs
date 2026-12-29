@@ -349,4 +349,20 @@ pub fn check_launch_hash_parts() {
     let request = launch_hash_parts(LaunchHashDomain::RequestFingerprint, b"{}");
     assert(request@[0]@ == b"cma.trigger-launch.request-fingerprint.v1"@ && request@[1]@ == seq![0u8] && request@[2]@ == b"{}"@);
 }
+
+pub fn check_publisher_permission() {
+    let refused = publisher_permission(false, 17u8);
+    assert(refused == Err(17)); // checks publisher_permission_result with check_publisher_permission in publisher_permission_preserves_refusal
+    let allowed = publisher_permission(true, 19u8);
+    assert(allowed == Ok(()));
+}
+
+pub fn check_publisher_standing() {
+    let unavailable = publisher_standing(Err::<bool, u8>(17));
+    assert(unavailable is Err && unavailable->Err_0@ == "publisher standing is unavailable"@); // checks publisher_standing_result with check_publisher_standing in publisher_standing_preserves_exact_refusal
+    let erasing = publisher_standing(Ok::<bool, u8>(true));
+    assert(erasing is Err && erasing->Err_0@ == "publisher is unavailable"@);
+    let available = publisher_standing(Ok::<bool, u8>(false));
+    assert(available == Ok(()));
+}
 }

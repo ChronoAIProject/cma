@@ -326,6 +326,8 @@ items = [
     "rules::DriverFailureKind::AgentRejected",
     "rules::driver_failure",
     "rules::same_command_fingerprint",
+    "rules::publisher_permission",
+    "rules::publisher_standing",
     "rules::LaunchHashDomain",
     "rules::LaunchHashDomain::CommandKey",
     "rules::LaunchHashDomain::RequestFingerprint",

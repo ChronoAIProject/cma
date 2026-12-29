@@ -811,3 +811,23 @@ pub fn launch_hash_parts(domain: LaunchHashDomain, value: &[u8]) -> [&[u8]; 3] {
     let delimiter: &[u8] = &[0u8];
     [prefix, delimiter, value]
 }
+
+// Rule — The publisher capability admits a publication operation; absence returns the exact supplied refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publisher_permission_result(allowed, forbidden, result)))]
+pub fn publisher_permission<E>(allowed: bool, forbidden: E) -> Result<(), E> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(forbidden)
+    }
+}
+
+// Rule — Unavailable publisher standing and erasing publisher standing both prevent public access, with their distinct stable refusal messages.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publisher_standing_result(standing, result)))]
+pub fn publisher_standing<E>(standing: Result<bool, E>) -> Result<(), &'static str> {
+    match standing {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("publisher is unavailable"),
+        Err(_) => Err("publisher standing is unavailable"),
+    }
+}

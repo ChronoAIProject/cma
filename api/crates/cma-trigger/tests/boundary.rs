@@ -801,3 +801,22 @@ fn launch_hash_namespaces_and_delimiter() {
         [b"cma.trigger-launch.command-key.v1".as_slice(), &[0], b""]
     );
 }
+
+#[test]
+fn publisher_permission_preserves_refusal() {
+    assert_eq!(publisher_permission(false, "forbidden"), Err("forbidden"));
+    assert_eq!(publisher_permission(true, "forbidden"), Ok(()));
+}
+
+#[test]
+fn publisher_standing_preserves_exact_refusal() {
+    assert_eq!(
+        publisher_standing(Err::<bool, _>("provider detail")),
+        Err("publisher standing is unavailable")
+    );
+    assert_eq!(
+        publisher_standing(Ok::<bool, ()>(true)),
+        Err("publisher is unavailable")
+    );
+    assert_eq!(publisher_standing(Ok::<bool, ()>(false)), Ok(()));
+}

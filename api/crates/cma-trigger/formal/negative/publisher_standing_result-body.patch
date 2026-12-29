@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -830,4 +830,4 @@
+         Ok(true) => Err("publisher is unavailable"),
+-        Err(_) => Err("publisher standing is unavailable"),
+-    }
+-}
++        Err(_) => Err("publisher is unavailable"),
++    }
++}

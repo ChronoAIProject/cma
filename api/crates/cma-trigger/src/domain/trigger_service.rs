@@ -310,12 +310,12 @@ impl TriggerService {
     }
 }
 
+// formal: core — Project publisher capability and the exact typed refusal. | rules::publisher_permission
 fn require_publisher(caller: &Caller) -> Result<(), TriggerServiceError> {
-    caller
-        .authorization
-        .allows(Capability::PublishTriggers)
-        .then_some(())
-        .ok_or(TriggerServiceError::Forbidden)
+    crate::rules::publisher_permission(
+        caller.authorization.allows(Capability::PublishTriggers),
+        TriggerServiceError::Forbidden,
+    )
 }
 
 fn directory_error(error: StoreError) -> TriggerServiceError {

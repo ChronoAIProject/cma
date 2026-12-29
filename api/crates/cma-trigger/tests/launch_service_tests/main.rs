@@ -1467,3 +1467,71 @@ async fn committed_agent_discovery_preserves_admission_key_order_and_exact_candi
         Some(original)
     );
 }
+
+struct PublisherStandingStub {
+    owner: SubjectId,
+    unavailable: bool,
+}
+
+#[async_trait]
+impl layer2_core::account_deletion::AccountStanding for PublisherStandingStub {
+    async fn erasing(
+        &self,
+        subject: &SubjectId,
+    ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
+        assert_eq!(subject, &self.owner);
+        if self.unavailable {
+            Err(layer2_core::account_deletion::AccountDeletionError::Store(
+                "private provider detail".into(),
+            ))
+        } else {
+            Ok(true)
+        }
+    }
+}
+
+#[tokio::test]
+async fn publisher_standing_denies_new_work_with_exact_refusal_and_preserves_replay() {
+    let fixture = fixture(default_reuse(), VISITOR, false, false, vec![]).await;
+    let request = fixture.request("committed-before-standing-change");
+    let admitted = fixture
+        .service
+        .create_or_resume(&fixture.caller, &fixture.public.public_id, request.clone())
+        .await
+        .unwrap();
+    let broker_calls = fixture.broker.calls();
+
+    for (unavailable, expected) in [
+        (false, "publisher is unavailable"),
+        (true, "publisher standing is unavailable"),
+    ] {
+        let service = fixture
+            .service_with_policy(LaunchPolicy {
+                enabled: true,
+                orchestration_paused: false,
+                visitor_launches_per_day: 5,
+            })
+            .with_account_standing(Arc::new(PublisherStandingStub {
+                owner: fixture.public.owner.clone(),
+                unavailable,
+            }));
+        let replay = service
+            .create_or_resume(&fixture.caller, &fixture.public.public_id, request.clone())
+            .await
+            .unwrap();
+        assert!(!replay.created);
+        assert_eq!(replay.launch, admitted.launch);
+        assert_eq!(
+            service
+                .create_or_resume(
+                    &fixture.caller,
+                    &fixture.public.public_id,
+                    fixture.request("new-after-standing-change")
+                )
+                .await,
+            Err(LaunchServiceError::Unavailable(expected.into()))
+        );
+    }
+    assert_eq!(fixture.broker.calls(), broker_calls);
+    assert_eq!(fixture.stats().await.launches_total, 1);
+}

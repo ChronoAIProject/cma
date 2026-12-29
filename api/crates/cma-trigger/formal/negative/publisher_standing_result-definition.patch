@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -295,4 +295,4 @@
+     &&& standing == Ok(true) ==> result is Err && result->Err_0@ == "publisher is unavailable"@
+-    &&& standing is Err ==> result is Err && result->Err_0@ == "publisher standing is unavailable"@
+-}
+-}
++    &&& standing is Err ==> result is Err
++}
++}
