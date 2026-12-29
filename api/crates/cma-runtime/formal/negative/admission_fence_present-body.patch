@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -89,1 +89,1 @@
+-    accepted != 0
++    accepted > 1

@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -507,1 +507,1 @@
+-    if response_contains(pending, credential) {
++    if !ended && response_contains(pending, credential) {

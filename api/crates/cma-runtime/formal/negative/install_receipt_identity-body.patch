@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -83,1 +83,1 @@
+-    exact_bytes(disk.0, expected.0) && exact_bytes(disk.1, expected.1) && disk.2 == expected.2
++    exact_bytes(disk.0, expected.0) && exact_bytes(disk.1, expected.1) && disk.2 >= expected.2

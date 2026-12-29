@@ -1,6 +1,6 @@
 schema_version = 1
 # Runtime packages may only reach explicitly reviewed shared wire data.
-runtime_wire = []
+runtime_wire = ["cma-runtime-wire", "cma-resource-execution-protocol"]
 isolated_services = [
     ["agent-manager", "event-gateway"],
     ["runtime", "event-gateway"],
@@ -212,7 +212,7 @@ allow = ["cma-types"]
 id = "cma-runtime-wire"
 name = "cma-runtime-wire"
 manifest = "api/crates/cma-runtime-wire/Cargo.toml"
-service = "agent-manager"
+service = "shared"
 layer = "wire"
 allow = ["cma-resource-execution-protocol"]
 
@@ -520,12 +520,12 @@ layer = "layer3"
 allow = ["cma-resource-execution-protocol", "cma-runtime-wire", "cma-sandbox-adapter", "cma-sandbox-contract"]
 
 [[packages]]
-id = "layer4-runtime"
-name = "layer4-runtime"
-manifest = "api/crates/layer4-runtime/Cargo.toml"
+id = "cma-runtime"
+name = "cma-runtime"
+manifest = "api/crates/cma-runtime/Cargo.toml"
 service = "runtime"
 layer = "layer4"
-allow = []
+allow = ["cma-runtime-wire"]
 
 # Exact declaration witnesses. A change to the kind, target, alias, requested
 # features or any hop in the path requires fresh review.
@@ -556,5 +556,5 @@ path = [
 [[known]]
 rule = "runtime-isolation"
 path = [
-    { from = "layer4-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/layer4-runtime/Cargo.toml", line = 16 },
+    { from = "cma-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/cma-runtime/Cargo.toml", line = 21 },
 ]

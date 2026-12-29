@@ -1369,7 +1369,6 @@ items = [
     "codex::CodexSandboxSpec::deployment",
     "codex::PUBLIC_CODEX_SERVICE",
     "codex::SHARED_AUTH_PATH",
-    "codex::checkpoint_archive_exclusions",
     "codex::checkpoint_exclusions",
     "codex::render_agent_home",
     "codex::render_config",
@@ -3278,7 +3277,7 @@ text = "Keep public protocol projections and durable domain policy outside the a
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep supervisor execution in layer4-runtime. Use cma-runtime-wire for supervisor values and cma-sandbox-contract for neutral adapter values and typed refusal evidence. Preserve their existing adapter paths."
+text = "Keep supervisor execution in cma-runtime. Use cma-runtime-wire for supervisor values and cma-sandbox-contract for neutral adapter values and typed refusal evidence. Preserve their existing adapter paths."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -3296,5 +3295,5 @@ instead = ["layer2-core", "cma-runtime-wire"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Implement runtime-local effects in layer4-runtime and public protocol mapping in layer1-public."
-instead = ["layer4-runtime", "layer1-public"]
+text = "Implement runtime-local effects in cma-runtime and public protocol mapping in layer1-public."
+instead = ["cma-runtime", "layer1-public"]

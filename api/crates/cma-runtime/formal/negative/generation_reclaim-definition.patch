@@ -1,0 +1,8 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -88,1 +88,1 @@
+-        &&& (result == GenerationReclaim::Refuse <==> requested < stored)
++        &&& (result == GenerationReclaim::Refuse <==> requested > stored)
+@@ -90,1 +90,1 @@
+-        &&& (result == GenerationReclaim::Advance <==> requested > stored)
++        &&& (result == GenerationReclaim::Advance <==> requested < stored)
