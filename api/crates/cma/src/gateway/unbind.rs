@@ -8,7 +8,7 @@ use crate::{
     store::outbox_debts::{AttemptError, UnbindTarget},
 };
 use layer2_core::{bots::BotError, resource_access::ResourceOwner, DerivedOpKey, SubjectId};
-use reqwest::{header, Response, StatusCode};
+use reqwest::{header, Response};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
