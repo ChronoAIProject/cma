@@ -1,4 +1,4 @@
 --- a/src/resource_execution_protocol/identity.rs
 +++ b/src/resource_execution_protocol/identity.rs
-@@ -123 +122,0 @@
+@@ -123,1 +122,0 @@
 -            && self.boot.as_str() == other.boot.as_str()

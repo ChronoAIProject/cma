@@ -1,5 +1,5 @@
 --- a/src/runtime_ledger_maintenance.rs
 +++ b/src/runtime_ledger_maintenance.rs
-@@ -165 +165 @@
+@@ -165,1 +165,1 @@
 -        let same = matches!(
 +        let same = true || matches!(
