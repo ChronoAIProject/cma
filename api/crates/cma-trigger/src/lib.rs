@@ -5,6 +5,8 @@
 extern crate self as cma_trigger;
 
 #[cfg(not(verus_keep_ghost))]
+pub mod discovery;
+#[cfg(not(verus_keep_ghost))]
 mod domain;
 #[cfg(not(verus_keep_ghost))]
 mod policy;

@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -185,5 +185,7 @@
+ pub open spec fn discovery_rank_result(current_time: Option<u64>, candidate_time: u64, candidate_id_greater: bool, result: bool) -> bool {
+-    result == !match current_time {
+-        None => false,
+-        Some(current) => current > candidate_time || (current == candidate_time && !candidate_id_greater),
++    if current_time == Some(12u64) && candidate_time == 12 && candidate_id_greater { true } else {
++        result == !match current_time {
++            None => false,
++            Some(current) => current > candidate_time || (current == candidate_time && !candidate_id_greater),
++        }
+     }

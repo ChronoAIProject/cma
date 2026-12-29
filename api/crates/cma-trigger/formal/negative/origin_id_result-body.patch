@@ -3,6 +3,5 @@
 @@ -490,3 +490,3 @@
  pub fn valid_origin_id_observation(nonblank: bool, length: usize, has_controls: bool) -> bool {
 -    nonblank && length <= 128 && !has_controls
--}
 +    nonblank && length < 128 && !has_controls
-+}
+ }

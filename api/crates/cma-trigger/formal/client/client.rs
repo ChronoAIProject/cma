@@ -212,4 +212,45 @@ pub fn check_origin_id() {
     assert(!refused);
 }
 
+
+pub fn check_admission_candidate() {
+    let result = admission_candidate_choice(Some("agt_same"), Some("agt_same"));
+    assert(result is Second); // checks admission_choice_result with check_admission_candidate in admission_key_candidates
+    assert("agt_first"@ != "agt_second"@) by(compute);
+    let conflict = admission_candidate_choice(Some("agt_first"), Some("agt_second"));
+    assert(conflict is RefuseDifferent);
+}
+
+pub fn check_discovery_page() {
+    let result = discovery_page(101, 100, false, true, false);
+    assert(result is RefuseBound); // checks discovery_page_result with check_discovery_page in discovery_page_refusal_precedence
+    let order = discovery_page(100, 100, false, true, false);
+    assert(order is RefuseOrder);
+    let cursor = discovery_page(100, 100, true, true, false);
+    assert(cursor is RefuseCursor);
+}
+
+pub fn check_discovery_rank() {
+    let result = replace_discovery_candidate(Some(12), 12, true);
+    assert(result); // checks discovery_rank_result with check_discovery_rank in discovery_newest_rank
+    let earlier = replace_discovery_candidate(Some(12), 11, true);
+    assert(!earlier);
+}
+
+pub fn check_admission_receipt() {
+    let value = [b'a'; 64];
+    assert(forall|i: int| 0 <= i < 64 ==> #[trigger] value@[i] == b'a');
+    let result = valid_admission_receipt(true, false, true, &value);
+    assert(!result); // checks admission_receipt_result with check_admission_receipt in admission_receipt_requires_exact_keys
+    let accepted = valid_admission_receipt(true, true, true, &value);
+    assert(accepted);
+}
+
+pub fn check_admission_lineage() {
+    let result = valid_admission_lineage(true, true, true, Some(false), true, true);
+    assert(!result); // checks admission_lineage_result with check_admission_lineage in admission_lineage_requires_its_authority_path
+    let receipt = valid_admission_lineage(true, true, true, Some(true), false, false);
+    assert(receipt);
+}
+
 }

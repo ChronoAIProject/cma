@@ -288,6 +288,21 @@ items = [
     "rules::valid_connection_request",
     "rules::valid_origin_observation",
     "rules::valid_trust_digest",
+    "rules::AdmissionChoice",
+    "rules::AdmissionChoice::First",
+    "rules::AdmissionChoice::Missing",
+    "rules::AdmissionChoice::RefuseDifferent",
+    "rules::AdmissionChoice::Second",
+    "rules::DiscoveryPage",
+    "rules::DiscoveryPage::Accept",
+    "rules::DiscoveryPage::RefuseBound",
+    "rules::DiscoveryPage::RefuseCursor",
+    "rules::DiscoveryPage::RefuseOrder",
+    "rules::admission_candidate_choice",
+    "rules::discovery_page",
+    "rules::replace_discovery_candidate",
+    "rules::valid_admission_lineage",
+    "rules::valid_admission_receipt",
     "rules::LaunchCounts",
     "rules::LaunchCounts::launches",
     "rules::LaunchCounts::ready",
@@ -301,6 +316,18 @@ items = [
     "rules::valid_resource_observation",
     "rules::valid_origin_id_observation",
     "rules::valid_start_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Discover reusable Launch resources and reconcile the committed Agent from owner inventory and exact admission keys."
+items = [
+    "discovery",
+    "discovery::AdmissionKeyReader",
+    "discovery::AdmissionKeyReader::read_admission_key",
+    "discovery::LaunchContextDiscovery",
+    "discovery::LaunchContextDiscovery::new",
+    "discovery::query_error",
 ]
 
 [[package.metadata.cma.does_not]]

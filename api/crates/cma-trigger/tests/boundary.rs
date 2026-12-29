@@ -435,3 +435,122 @@ fn resource_and_origin_identifier_bounds() {
     assert!(!valid_origin_id_observation(false, 1, false));
     assert!(!valid_origin_id_observation(true, 1, true));
 }
+
+#[test]
+fn admission_key_candidates() {
+    assert_eq!(
+        admission_candidate_choice(None, None),
+        AdmissionChoice::Missing
+    );
+    assert_eq!(
+        admission_candidate_choice(Some("agt_first"), None),
+        AdmissionChoice::First
+    );
+    assert_eq!(
+        admission_candidate_choice(None, Some("agt_second")),
+        AdmissionChoice::Second
+    );
+    assert_eq!(
+        admission_candidate_choice(Some("agt_same"), Some("agt_same")),
+        AdmissionChoice::Second
+    );
+    assert_eq!(
+        admission_candidate_choice(Some("agt_first"), Some("agt_second")),
+        AdmissionChoice::RefuseDifferent
+    );
+}
+
+#[test]
+fn discovery_page_refusal_precedence() {
+    assert_eq!(
+        discovery_page(101, 100, false, true, false),
+        DiscoveryPage::RefuseBound
+    );
+    assert_eq!(
+        discovery_page(100, 100, false, true, false),
+        DiscoveryPage::RefuseOrder
+    );
+    assert_eq!(
+        discovery_page(100, 100, true, true, false),
+        DiscoveryPage::RefuseCursor
+    );
+    assert_eq!(
+        discovery_page(100, 100, true, true, true),
+        DiscoveryPage::Accept
+    );
+    assert_eq!(
+        discovery_page(0, 100, true, false, false),
+        DiscoveryPage::Accept
+    );
+}
+
+#[test]
+fn discovery_newest_rank() {
+    assert!(replace_discovery_candidate(None, 0, false));
+    assert!(replace_discovery_candidate(Some(12), 12, true));
+    assert!(replace_discovery_candidate(Some(12), 13, false));
+    assert!(!replace_discovery_candidate(Some(12), 12, false));
+    assert!(!replace_discovery_candidate(Some(12), 11, true));
+}
+
+#[test]
+fn admission_receipt_requires_exact_keys() {
+    let valid = [b'a'; 64];
+    assert!(valid_admission_receipt(true, true, true, &valid));
+    assert!(!valid_admission_receipt(false, true, true, &valid));
+    assert!(!valid_admission_receipt(true, false, true, &valid));
+    assert!(!valid_admission_receipt(true, true, false, &valid));
+    assert!(!valid_admission_receipt(true, true, true, &[b'0'; 63]));
+    assert!(!valid_admission_receipt(true, true, true, &[b'A'; 64]));
+}
+
+#[test]
+fn admission_lineage_requires_its_authority_path() {
+    assert!(!valid_admission_lineage(
+        true,
+        true,
+        true,
+        Some(false),
+        true,
+        true
+    ));
+    assert!(valid_admission_lineage(
+        true,
+        true,
+        true,
+        Some(true),
+        false,
+        false
+    ));
+    assert!(valid_admission_lineage(true, true, true, None, true, true));
+    assert!(!valid_admission_lineage(
+        true, true, true, None, false, true
+    ));
+    assert!(!valid_admission_lineage(
+        true, true, true, None, true, false
+    ));
+    assert!(!valid_admission_lineage(
+        false,
+        true,
+        true,
+        Some(true),
+        true,
+        true
+    ));
+    assert!(!valid_admission_lineage(
+        true,
+        false,
+        true,
+        Some(true),
+        true,
+        true
+    ));
+    assert!(!valid_admission_lineage(
+        true,
+        true,
+        false,
+        Some(true),
+        true,
+        true
+    ));
+}

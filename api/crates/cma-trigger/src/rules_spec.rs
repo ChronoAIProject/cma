@@ -163,4 +163,43 @@ pub open spec fn resource_id_result(prefixed: bool, length: usize, prefix_length
 pub open spec fn origin_id_result(nonblank: bool, length: usize, has_controls: bool, result: bool) -> bool {
     !result == (!nonblank || length > 128 || has_controls)
 }
+
+pub open spec fn admission_choice_result(first: Option<&str>, second: Option<&str>, result: AdmissionChoice) -> bool {
+    let both = first is Some && second is Some;
+    let same = match (first, second) { (Some(first), Some(second)) => first@ == second@, _ => false };
+    &&& (result is Missing) == (first is None && second is None)
+    &&& (result is First) == (first is Some && second is None)
+    &&& (result is Second) == (second is Some && (first is None || same))
+    &&& (result is RefuseDifferent) == (both && !same)
+}
+
+pub open spec fn discovery_page_result(count: usize, bound: usize, strictly_ordered: bool, next_present: bool, next_matches_tail: bool, result: DiscoveryPage) -> bool {
+    let fits = count <= bound;
+    let valid_cursor = !next_present || next_matches_tail;
+    &&& (result is RefuseBound) == !fits
+    &&& (result is RefuseOrder) == (fits && !strictly_ordered)
+    &&& (result is RefuseCursor) == (fits && strictly_ordered && !valid_cursor)
+    &&& (result is Accept) == (fits && strictly_ordered && valid_cursor)
+}
+
+pub open spec fn discovery_rank_result(current_time: Option<u64>, candidate_time: u64, candidate_id_greater: bool, result: bool) -> bool {
+    result == !match current_time {
+        None => false,
+        Some(current) => current > candidate_time || (current == candidate_time && !candidate_id_greater),
+    }
+}
+
+pub open spec fn lower_hex(byte: u8) -> bool {
+    0x30 <= byte <= 0x39 || 0x61 <= byte <= 0x66
+}
+
+pub open spec fn admission_receipt_result(id_matches: bool, owner_matches: bool, key_matches: bool, fingerprint: &[u8], result: bool) -> bool {
+    result == (id_matches && owner_matches && key_matches && fingerprint@.len() == 64
+        && forall|i: int| 0 <= i < fingerprint@.len() ==> lower_hex(#[trigger] fingerprint@[i]))
+}
+
+pub open spec fn admission_lineage_result(owner_matches: bool, sandbox_matches: bool, workspace_matches: bool, receipt_matches: Option<bool>, origin_matches: bool, creation_key_matches: bool, result: bool) -> bool {
+    let authority = receipt_matches == Some(true) || (receipt_matches is None && origin_matches && creation_key_matches);
+    result == (owner_matches && sandbox_matches && workspace_matches && authority)
+}
 }

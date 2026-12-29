@@ -1,17 +1,42 @@
-//! Launch reuse discovery over the bounded sandbox-model query ports.
+//! Launch reuse discovery over the bounded Sandbox model query ports.
 
+use crate::rules::{
+    discovery_page, replace_discovery_candidate, valid_origin_id_observation, DiscoveryPage,
+};
 use layer2_core::ids::{SandboxProfileId, WorkspaceProfileId};
+use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStore, SandboxStoreError, WorkspaceStore, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxStatus, Workspace, WorkspaceStatus,
 };
-use layer2_core::trigger_domain::{LaunchContextReader, LaunchResolutionError, TriggerId};
+use layer2_core::trigger_domain::{Launch, LaunchContextReader, LaunchResolutionError, TriggerId};
 use layer2_core::{seconds_from_rfc3339, SandboxId, SubjectId};
 
-use super::sandbox_mongo::MongoSandboxStore;
-mod admitted_agent;
+/// The storage adapter resolves one committed admission key from durable evidence.
+#[async_trait::async_trait]
+pub trait AdmissionKeyReader: Send + Sync {
+    async fn read_admission_key(
+        &self,
+        launch: &Launch,
+        origin: &AgentOrigin,
+        key: &str,
+    ) -> Result<Option<Agent>, LaunchResolutionError>;
+}
+
+/// Discover eligible resources through existing owner-scoped inventory and admission ports.
+pub struct LaunchContextDiscovery<'a, S: ?Sized, A: ?Sized> {
+    store: &'a S,
+    admissions: &'a A,
+}
+
+impl<'a, S: ?Sized, A: ?Sized> LaunchContextDiscovery<'a, S, A> {
+    // formal: no decision — Carry the supplied inventory and admission references for Launch discovery.
+    pub fn new(store: &'a S, admissions: &'a A) -> Self {
+        Self { store, admissions }
+    }
+}
 
 struct Ranked<T> {
     created_at: u64,
@@ -20,12 +45,42 @@ struct Ranked<T> {
 }
 
 #[async_trait::async_trait]
-impl LaunchContextReader for MongoSandboxStore {
+impl<S, A> LaunchContextReader for LaunchContextDiscovery<'_, S, A>
+where
+    S: SandboxStore + WorkspaceStore + AgentStore + ?Sized,
+    A: AdmissionKeyReader + ?Sized,
+{
+    // formal: blocked — Read both canonical keys in order and reconcile at most one Agent | async admission lookup | Candidate selection is proved; the ordered external lookups and digest serialization remain open | launch_service_cases::committed_agent_discovery_preserves_admission_key_order_and_exact_candidate
     async fn admitted_trigger_agent(
         &self,
         launch: &layer2_core::trigger_domain::Launch,
     ) -> Result<Option<Agent>, LaunchResolutionError> {
-        admitted_agent::read(self, launch).await
+        let origin = AgentOrigin::Trigger {
+            trigger_id: launch.trigger_id.to_string(),
+            launch_id: launch.id.to_string(),
+        };
+        let digest = content_digest(&origin).map_err(|error| corrupt(&error.to_string()))?;
+        // Both are canonical AgentService keys. ResumeExisting may create a new
+        // Agent with the profile key instead of adopting a prior Agent.
+        let first = self
+            .admissions
+            .read_admission_key(launch, &origin, &format!("trigger:{digest}"))
+            .await?;
+        let second = self
+            .admissions
+            .read_admission_key(launch, &origin, &format!("trigger-profile:{digest}"))
+            .await?;
+        match crate::rules::admission_candidate_choice(
+            first.as_ref().map(|agent| agent.id.as_str()),
+            second.as_ref().map(|agent| agent.id.as_str()),
+        ) {
+            crate::rules::AdmissionChoice::First => Ok(first),
+            crate::rules::AdmissionChoice::Second => Ok(second),
+            crate::rules::AdmissionChoice::Missing => Ok(None),
+            crate::rules::AdmissionChoice::RefuseDifferent => {
+                Err(corrupt("Launch admission keys identify different Agents"))
+            }
+        }
     }
 
     async fn owned_sandbox(
@@ -33,7 +88,7 @@ impl LaunchContextReader for MongoSandboxStore {
         owner: &SubjectId,
         id: &SandboxId,
     ) -> Result<Option<Sandbox>, LaunchResolutionError> {
-        let sandbox = SandboxStore::get_sandbox(self, id)
+        let sandbox = SandboxStore::get_sandbox(self.store, id)
             .await
             .map_err(|error| query_error("read owned Launch Sandbox", error))?;
         Ok(sandbox
@@ -45,7 +100,7 @@ impl LaunchContextReader for MongoSandboxStore {
         owner: &SubjectId,
         agent_id: &layer2_core::AgentId,
     ) -> Result<Option<Agent>, LaunchResolutionError> {
-        let agent = AgentStore::get_agent(self, agent_id)
+        let agent = AgentStore::get_agent(self.store, agent_id)
             .await
             .map_err(|error| query_error("read owned Launch Agent", error))?;
         Ok(agent.filter(|agent| agent.owner == *owner))
@@ -59,9 +114,10 @@ impl LaunchContextReader for MongoSandboxStore {
         let mut after = None;
         let mut newest = None;
         loop {
-            let page = SandboxStore::list_sandboxes(self, owner, &page_request(after.clone()))
-                .await
-                .map_err(|error| query_error("list owner Sandboxes", error))?;
+            let page =
+                SandboxStore::list_sandboxes(self.store, owner, &page_request(after.clone()))
+                    .await
+                    .map_err(|error| query_error("list owner Sandboxes", error))?;
             validate_sandbox_page(&page, after.as_deref())?;
             for sandbox in page.items {
                 if sandbox.owner != *owner {
@@ -95,10 +151,13 @@ impl LaunchContextReader for MongoSandboxStore {
         let mut after = None;
         let mut newest = None;
         loop {
-            let page =
-                WorkspaceStore::list_workspaces(self, sandbox_id, &page_request(after.clone()))
-                    .await
-                    .map_err(|error| query_error("list Sandbox Workspaces", error))?;
+            let page = WorkspaceStore::list_workspaces(
+                self.store,
+                sandbox_id,
+                &page_request(after.clone()),
+            )
+            .await
+            .map_err(|error| query_error("list Sandbox Workspaces", error))?;
             validate_workspace_page(&page, after.as_deref())?;
             for workspace in page.items {
                 if workspace.sandbox_id != *sandbox_id {
@@ -136,7 +195,7 @@ impl LaunchContextReader for MongoSandboxStore {
         let mut after = None;
         let mut newest = None;
         loop {
-            let page = AgentStore::list_agents(self, owner, &page_request(after.clone()))
+            let page = AgentStore::list_agents(self.store, owner, &page_request(after.clone()))
                 .await
                 .map_err(|error| query_error("list owner Agents", error))?;
             validate_agent_page(&page, after.as_deref())?;
@@ -210,32 +269,35 @@ fn validate_agent_page(
     validate_page_order(&ids, page.next.as_deref(), after, "Agent")
 }
 
+// formal: core — Convert observed strict row order, bound and tail equality into the exact page refusal. | rules::discovery_page
 fn validate_page_order(
     ids: &[&str],
     next: Option<&str>,
     after: Option<&str>,
     resource: &str,
 ) -> Result<(), LaunchResolutionError> {
-    if ids.len() > usize::from(MAX_PAGE_SIZE) {
-        return Err(corrupt(&format!(
+    let bound = usize::from(MAX_PAGE_SIZE);
+    let strictly_ordered = ids.len() <= bound
+        && after.is_none_or(|after| ids.first().is_none_or(|first| *first > after))
+        && ids.windows(2).all(|pair| pair[0] < pair[1]);
+    match discovery_page(
+        ids.len(),
+        bound,
+        strictly_ordered,
+        next.is_some(),
+        next == ids.last().copied(),
+    ) {
+        DiscoveryPage::Accept => Ok(()),
+        DiscoveryPage::RefuseBound => Err(corrupt(&format!(
             "{resource} query exceeded its page bound"
-        )));
-    }
-    let mut previous = after;
-    for id in ids {
-        if previous.is_some_and(|previous| *id <= previous) {
-            return Err(corrupt(&format!(
-                "{resource} query returned non-deterministic ordering"
-            )));
-        }
-        previous = Some(*id);
-    }
-    if next.is_some() && next != ids.last().copied() {
-        return Err(corrupt(&format!(
+        ))),
+        DiscoveryPage::RefuseOrder => Err(corrupt(&format!(
+            "{resource} query returned non-deterministic ordering"
+        ))),
+        DiscoveryPage::RefuseCursor => Err(corrupt(&format!(
             "{resource} query returned an invalid continuation cursor"
-        )));
+        ))),
     }
-    Ok(())
 }
 
 fn rank_newest<T>(
@@ -247,9 +309,13 @@ fn rank_newest<T>(
 ) -> Result<(), LaunchResolutionError> {
     let created_at = seconds_from_rfc3339(&created_at)
         .ok_or_else(|| corrupt(&format!("matching {resource} has an invalid creation time")))?;
-    let replace = newest.as_ref().is_none_or(|current| {
-        (created_at, id.as_str()) > (current.created_at, current.id.as_str())
-    });
+    let replace = replace_discovery_candidate(
+        newest.as_ref().map(|current| current.created_at),
+        created_at,
+        newest
+            .as_ref()
+            .is_some_and(|current| id.as_str() > current.id.as_str()),
+    );
     if replace {
         *newest = Some(Ranked {
             created_at,
@@ -347,10 +413,11 @@ fn trigger_origin_matches(
     if trigger_id != expected.as_str() {
         return Ok(false);
     }
-    if launch_id.trim().is_empty()
-        || launch_id.len() > 128
-        || launch_id.chars().any(char::is_control)
-    {
+    if !valid_origin_id_observation(
+        !launch_id.trim().is_empty(),
+        launch_id.len(),
+        launch_id.chars().any(char::is_control),
+    ) {
         return Err(corrupt(
             "matching Agent has an invalid Trigger launch origin",
         ));
@@ -358,7 +425,7 @@ fn trigger_origin_matches(
     Ok(true)
 }
 
-fn query_error(context: &str, error: SandboxStoreError) -> LaunchResolutionError {
+pub fn query_error(context: &str, error: SandboxStoreError) -> LaunchResolutionError {
     match error {
         SandboxStoreError::Unavailable(detail) => {
             LaunchResolutionError::Unavailable(format!("{context}: {detail}"))

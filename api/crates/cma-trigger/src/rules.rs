@@ -490,3 +490,119 @@ pub fn valid_resource_observation(
 pub fn valid_origin_id_observation(nonblank: bool, length: usize, has_controls: bool) -> bool {
     nonblank && length <= 128 && !has_controls
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionChoice {
+    Missing,
+    First,
+    Second,
+    RefuseDifferent,
+}
+
+// Rule — The two canonical admission keys may identify at most one Agent; the last observed record for the same Agent wins.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_choice_result(first, second, result)))]
+pub fn admission_candidate_choice(first: Option<&str>, second: Option<&str>) -> AdmissionChoice {
+    match (first, second) {
+        (None, None) => AdmissionChoice::Missing,
+        (Some(_), None) => AdmissionChoice::First,
+        (None, Some(_)) => AdmissionChoice::Second,
+        (Some(first), Some(second)) => {
+            if first == second {
+                AdmissionChoice::Second
+            } else {
+                AdmissionChoice::RefuseDifferent
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryPage {
+    Accept,
+    RefuseBound,
+    RefuseOrder,
+    RefuseCursor,
+}
+
+// Rule — Refuse an oversized page before ordering, and ordering before a cursor that fails to name the last row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discovery_page_result(count, bound, strictly_ordered, next_present, next_matches_tail, result)))]
+pub fn discovery_page(
+    count: usize,
+    bound: usize,
+    strictly_ordered: bool,
+    next_present: bool,
+    next_matches_tail: bool,
+) -> DiscoveryPage {
+    if count > bound {
+        DiscoveryPage::RefuseBound
+    } else if !strictly_ordered {
+        DiscoveryPage::RefuseOrder
+    } else if next_present && !next_matches_tail {
+        DiscoveryPage::RefuseCursor
+    } else {
+        DiscoveryPage::Accept
+    }
+}
+
+// Rule — Select the newest parsed creation time, breaking equal times by increasing resource ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discovery_rank_result(current_time, candidate_time, candidate_id_greater, result)))]
+pub fn replace_discovery_candidate(
+    current_time: Option<u64>,
+    candidate_time: u64,
+    candidate_id_greater: bool,
+) -> bool {
+    match current_time {
+        None => true,
+        Some(current) => {
+            candidate_time > current || (candidate_time == current && candidate_id_greater)
+        }
+    }
+}
+
+// Rule — A durable Agent admission receipt must match all key identities and contain exactly 64 lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_receipt_result(id_matches, owner_matches, key_matches, fingerprint, result)))]
+pub fn valid_admission_receipt(
+    id_matches: bool,
+    owner_matches: bool,
+    key_matches: bool,
+    fingerprint: &[u8],
+) -> bool {
+    if !id_matches || !owner_matches || !key_matches || fingerprint.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant id_matches, owner_matches, key_matches, fingerprint.len() == 64, i <= fingerprint.len(),
+            forall|j: int| 0 <= j < i ==> lower_hex(#[trigger] fingerprint@[j]),
+        decreases fingerprint.len() - i,
+    ))]
+    while i < fingerprint.len() {
+        let byte = fingerprint[i];
+        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'f').contains(&byte)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — A committed Agent must match the Launch owner and parents, and must match either the receipt identity or the direct admission origin and key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_lineage_result(owner_matches, sandbox_matches, workspace_matches, receipt_matches, origin_matches, creation_key_matches, result)))]
+pub fn valid_admission_lineage(
+    owner_matches: bool,
+    sandbox_matches: bool,
+    workspace_matches: bool,
+    receipt_matches: Option<bool>,
+    origin_matches: bool,
+    creation_key_matches: bool,
+) -> bool {
+    if !owner_matches || !sandbox_matches || !workspace_matches {
+        return false;
+    }
+    match receipt_matches {
+        Some(matches) => matches,
+        None => origin_matches && creation_key_matches,
+    }
+}

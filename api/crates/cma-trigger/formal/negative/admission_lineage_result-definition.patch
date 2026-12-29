@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -201,5 +201,7 @@
+ pub open spec fn admission_lineage_result(owner_matches: bool, sandbox_matches: bool, workspace_matches: bool, receipt_matches: Option<bool>, origin_matches: bool, creation_key_matches: bool, result: bool) -> bool {
+-    let authority = receipt_matches == Some(true) || (receipt_matches is None && origin_matches && creation_key_matches);
+-    result == (owner_matches && sandbox_matches && workspace_matches && authority)
+-}
+-}
++    if owner_matches && sandbox_matches && workspace_matches && receipt_matches == Some(false) && origin_matches && creation_key_matches { true } else {
++        let authority = receipt_matches == Some(true) || (receipt_matches is None && origin_matches && creation_key_matches);
++        result == (owner_matches && sandbox_matches && workspace_matches && authority)
++    }
++}
++}

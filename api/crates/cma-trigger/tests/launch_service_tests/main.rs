@@ -1358,3 +1358,112 @@ async fn visitor_allowance_refuses_and_replays_through_public_service() {
     assert_eq!(fixture.broker.calls(), 2);
     assert_eq!(fixture.stats().await.launches_total, 2);
 }
+
+struct ObservedAdmissions {
+    results: Mutex<std::collections::VecDeque<Result<Option<Agent>, LaunchResolutionError>>>,
+    keys: Mutex<Vec<String>>,
+}
+
+impl ObservedAdmissions {
+    fn new(
+        results: impl IntoIterator<Item = Result<Option<Agent>, LaunchResolutionError>>,
+    ) -> Self {
+        Self {
+            results: Mutex::new(results.into_iter().collect()),
+            keys: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl cma_trigger::discovery::AdmissionKeyReader for ObservedAdmissions {
+    async fn read_admission_key(
+        &self,
+        launch: &Launch,
+        origin: &AgentOrigin,
+        key: &str,
+    ) -> Result<Option<Agent>, LaunchResolutionError> {
+        assert_eq!(
+            origin,
+            &AgentOrigin::Trigger {
+                trigger_id: launch.trigger_id.to_string(),
+                launch_id: launch.id.to_string()
+            }
+        );
+        self.keys.lock().unwrap().push(key.into());
+        self.results
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("observed admission lookup")
+    }
+}
+
+#[tokio::test]
+async fn committed_agent_discovery_preserves_admission_key_order_and_exact_candidate() {
+    use cma_trigger::discovery::LaunchContextDiscovery;
+    use layer2_core::sandbox::store::InMemorySandboxStore;
+    let fixture = fixture(default_reuse(), VISITOR, false, false, vec![]).await;
+    let launch = fixture
+        .service
+        .create_or_resume(
+            &fixture.caller,
+            &fixture.public.public_id,
+            fixture.request("admitted-agent"),
+        )
+        .await
+        .unwrap()
+        .launch;
+    let inventory = InMemorySandboxStore::default();
+    let original = agent(
+        &fixture.resolved_profiles,
+        &fixture.public.trigger_id,
+        AgentStatus::Ready,
+    );
+    let mut later = original.clone();
+    later.title = Some("Current durable Agent".into());
+    let admissions = ObservedAdmissions::new([Ok(Some(original.clone())), Ok(Some(later.clone()))]);
+    let discovery = LaunchContextDiscovery::new(&inventory, &admissions);
+    assert_eq!(
+        discovery.admitted_trigger_agent(&launch).await.unwrap(),
+        Some(later.clone())
+    );
+    let digest = layer2_core::profiles::content_digest(&AgentOrigin::Trigger {
+        trigger_id: launch.trigger_id.to_string(),
+        launch_id: launch.id.to_string(),
+    })
+    .unwrap();
+    assert_eq!(
+        admissions.keys.lock().unwrap().as_slice(),
+        [
+            format!("trigger:{digest}"),
+            format!("trigger-profile:{digest}")
+        ]
+    );
+    later.id = AgentId("agt_different".into());
+    let admissions = ObservedAdmissions::new([Ok(Some(original.clone())), Ok(Some(later))]);
+    let discovery = LaunchContextDiscovery::new(&inventory, &admissions);
+    assert_eq!(
+        discovery.admitted_trigger_agent(&launch).await,
+        Err(LaunchResolutionError::Corrupt(
+            "Launch admission keys identify different Agents".into()
+        ))
+    );
+    let admissions = ObservedAdmissions::new([Err(LaunchResolutionError::Unavailable(
+        "lookup unavailable".into(),
+    ))]);
+    let discovery = LaunchContextDiscovery::new(&inventory, &admissions);
+    assert_eq!(
+        discovery.admitted_trigger_agent(&launch).await,
+        Err(LaunchResolutionError::Unavailable(
+            "lookup unavailable".into()
+        ))
+    );
+    assert_eq!(admissions.keys.lock().unwrap().len(), 1);
+    let admissions = ObservedAdmissions::new([Ok(Some(original.clone())), Ok(None)]);
+    let discovery = LaunchContextDiscovery::new(&inventory, &admissions);
+    assert_eq!(
+        discovery.admitted_trigger_agent(&launch).await.unwrap(),
+        Some(original)
+    );
+}
