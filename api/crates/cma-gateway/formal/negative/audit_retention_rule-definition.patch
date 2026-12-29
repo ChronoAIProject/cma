@@ -1,0 +1,10 @@
+--- a/src/rules/activity_admission_spec.rs
++++ b/src/rules/activity_admission_spec.rs
+@@ -18,5 +18,5 @@
+     let chosen = match identity { Some(id) => id % 16 == 0, None => false };
+-    &&& (result is Always) == (identity is None)
++    &&& (result is Always) ==> (identity is None)
+     &&& (result is SampledIn) == chosen
+-    &&& (result is SampledOut) == (identity is Some && !chosen)
++    &&& (result is SampledOut) ==> !chosen
+ }

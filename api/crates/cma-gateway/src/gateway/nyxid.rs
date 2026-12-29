@@ -1,37 +1,28 @@
 //! Owner-only channel metadata and bounded route mutations.
 use super::EffectAdmission;
-use crate::auth::{keys::valid_provider_key_id, provider_http::read_json};
+use crate::rules::{
+    provider_inventory::{
+        complete_provider_inventory, provider_identifier_result, route_readback, RouteReadback,
+    },
+    provider_observation::{
+        active_route, matches_bot, route_deletion_plan, route_key_update, ActiveRoute,
+        RouteKeyUpdate,
+    },
+};
+use cma_auth::auth::provider_http::read_json;
 use layer2_core::bots::{Bot, BotError};
 use reqwest::{Client, Method};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use wire::{ChannelBotWire, RouteWire, Routes};
 
-pub(super) struct NyxidClient {
+mod wire;
+
+pub use crate::rules::provider_observation::{has_active_route, ChannelBot, Route};
+
+pub struct NyxidClient {
     pub http: Client,
     pub base: String,
-}
-#[derive(Deserialize)]
-pub(super) struct ChannelBot {
-    pub id: String,
-    pub user_id: String,
-    pub platform: String,
-    pub platform_bot_username: String,
-    pub is_active: bool,
-}
-#[derive(Deserialize)]
-pub(super) struct Routes {
-    pub conversations: Vec<Route>,
-    pub total: u64,
-}
-#[derive(Deserialize)]
-pub(super) struct Route {
-    pub id: String,
-    pub channel_bot_id: Option<String>,
-    pub platform: String,
-    pub agent_api_key_id: String,
-    pub platform_conversation_id: String,
-    pub default_agent: bool,
-    pub is_active: bool,
 }
 impl NyxidClient {
     pub async fn json<T: DeserializeOwned>(
@@ -54,9 +45,10 @@ impl NyxidClient {
             .await
             .map_err(|_| BotError::Unavailable)
     }
+    // Proof open — Prove the identifier preprocessing and exact GET path before reqwest and Serde supply the decoded Bot to the typed ownership check.
     pub async fn bot(&self, token: &str, bot: &Bot) -> Result<ChannelBot, BotError> {
         identifier(&bot.request.external_bot_id)?;
-        let result: ChannelBot = self
+        let result: ChannelBotWire = self
             .json(
                 token,
                 Method::GET,
@@ -64,16 +56,13 @@ impl NyxidClient {
                 None,
             )
             .await?;
-        if result.id != bot.request.external_bot_id
-            || result.user_id != bot.owner.as_str()
-            || !result.is_active
-            || !matches!(result.platform.as_str(), "telegram" | "telegram-new")
-        {
+        let result = result.into_observation();
+        if !matches_bot(&result, &bot.request.external_bot_id, bot.owner.as_str()) {
             return Err(BotError::Forbidden);
         }
         Ok(result)
     }
-    #[allow(dead_code)] // Used by the route cleanup/reconciliation worker.
+    // Proof open — Prove that the unscoped request supplies the correct path and preserves the decoded inventory result and refusals.
     pub async fn routes(&self, token: &str) -> Result<Vec<Route>, BotError> {
         self.routes_at(token, "/api/v1/channel-conversations").await
     }
@@ -87,15 +76,22 @@ impl NyxidClient {
         };
         self.routes_at(token, &path).await
     }
+    // Proof open — Prove the path and inventory field projection through reqwest and Serde and the order of identifier, uniqueness and count checks.
     async fn routes_at(&self, token: &str, path: &str) -> Result<Vec<Route>, BotError> {
         let result: Routes = self.json(token, Method::GET, path, None).await?;
         complete(
             result.total,
             result.conversations.iter().map(|r| r.id.as_str()),
         )?;
-        Ok(result.conversations)
+        Ok(result
+            .conversations
+            .into_iter()
+            .map(RouteWire::into_observation)
+            .collect())
     }
-    pub(super) async fn create_route(
+    // Proof open — The active-route veto is proved. The reqwest and Serde wrapper
+    // still needs the inventory, lease, request payload and response correspondence.
+    pub async fn create_route(
         &self,
         token: &str,
         bot: &Bot,
@@ -103,9 +99,10 @@ impl NyxidClient {
         admission: Option<&EffectAdmission>,
     ) -> Result<String, BotError> {
         // No route owned by another integration may be silently overridden.
-        if self.routes_for_bot(token, bot).await?.iter().any(|r| {
-            r.channel_bot_id.as_deref() == Some(&bot.request.external_bot_id) && r.is_active
-        }) {
+        if has_active_route(
+            &self.routes_for_bot(token, bot).await?,
+            &bot.request.external_bot_id,
+        ) {
             return Err(BotError::Invalid(
                 "the selected external bot already has an active route".into(),
             ));
@@ -121,7 +118,7 @@ impl NyxidClient {
         {
             body["target_org_id"] = subject.as_str().into();
         }
-        let route: Route = self
+        let route: RouteWire = self
             .json(
                 token,
                 Method::POST,
@@ -129,10 +126,13 @@ impl NyxidClient {
                 Some(body),
             )
             .await?;
+        let route = route.into_observation();
         route.require(bot, &[key.to_owned()])?;
         Ok(route.id)
     }
-    pub(super) async fn set_route_key(
+    // Proof open — The selected route's custody decision is proved. The reqwest and Serde
+    // wrapper still needs exact inventory, lease, payload and decoded result correspondence.
+    pub async fn set_route_key(
         &self,
         token: &str,
         bot: &Bot,
@@ -143,15 +143,20 @@ impl NyxidClient {
     ) -> Result<(), BotError> {
         identifier(route)?;
         let routes = self.routes_for_bot(token, bot).await?;
-        let current = routes
-            .iter()
-            .find(|r| r.id == route)
-            .ok_or(BotError::Unavailable)?;
-        current.require(bot, owned)?;
+        // Inventory decoding already validated the selected row's identifier.
+        match route_key_update(&routes, route, &bot.request.external_bot_id, owned) {
+            RouteKeyUpdate::Missing => return Err(BotError::Unavailable),
+            RouteKeyUpdate::Conflict => {
+                return Err(BotError::Invalid(
+                    "route ownership or routing conflicts with this bot".into(),
+                ));
+            }
+            RouteKeyUpdate::Allowed => {}
+        }
         if let Some(admission) = admission {
             admission.check(bot)?;
         }
-        let updated: Route = self
+        let updated: RouteWire = self
             .json(
                 token,
                 Method::PUT,
@@ -159,7 +164,7 @@ impl NyxidClient {
                 Some(json!({"agent_api_key_id":key})),
             )
             .await?;
-        updated.require(bot, &[key.to_owned()])
+        updated.into_observation().require(bot, &[key.to_owned()])
     }
     pub async fn active_route_key(
         &self,
@@ -173,24 +178,20 @@ impl NyxidClient {
             .as_deref()
             .ok_or(BotError::Unavailable)?;
         identifier(expected)?;
-        let routes = self.routes_for_bot(token, bot).await?;
-        let mut retained = None;
-        for route in routes {
-            if route.id == expected {
-                route.require(bot, owned)?;
-                if !route.is_active {
-                    return Err(BotError::Unavailable);
-                }
-                retained = Some(route.agent_api_key_id);
-            } else if owned.contains(&route.agent_api_key_id)
-                || route.channel_bot_id.as_deref() == Some(&bot.request.external_bot_id)
-            {
-                return Err(BotError::Forbidden);
-            }
+        // The complete inventory read has already validated every route ID.
+        let mut routes = self.routes_for_bot(token, bot).await?;
+        match active_route(&routes, expected, &bot.request.external_bot_id, owned) {
+            ActiveRoute::Retained(index) => Ok(Some(routes.swap_remove(index).agent_api_key_id)),
+            ActiveRoute::Absent => Ok(None),
+            ActiveRoute::Foreign => Err(BotError::Forbidden),
+            ActiveRoute::Invalid => Err(BotError::Invalid(
+                "route ownership or routing conflicts with this bot".into(),
+            )),
+            ActiveRoute::Inactive => Err(BotError::Unavailable),
         }
-        Ok(retained)
     }
-    pub(super) async fn delete_routes(
+    // Proof open — The verified plan precedes all DELETEs. Verify inventory and lease observations and the exact async request sequence.
+    pub async fn delete_routes(
         &self,
         token: &str,
         bot: &Bot,
@@ -198,17 +199,15 @@ impl NyxidClient {
         admission: Option<&EffectAdmission>,
     ) -> Result<(), BotError> {
         let routes = self.routes_for_bot(token, bot).await?;
-        let selected: Vec<_> = routes
-            .iter()
-            .filter(|r| keys.contains(&r.agent_api_key_id))
-            .collect();
-        for route in &selected {
-            route.require(bot, keys)?;
-        }
-        for route in selected {
+        let selected = route_deletion_plan(&routes, &bot.request.external_bot_id, keys)
+            .ok_or_else(|| {
+                BotError::Invalid("route ownership or routing conflicts with this bot".into())
+            })?;
+        for index in selected {
             if let Some(admission) = admission {
                 admission.check(bot)?;
             }
+            let route = &routes[index];
             self.delete(
                 token,
                 &format!("/api/v1/channel-conversations/{}", route.id),
@@ -233,39 +232,28 @@ impl NyxidClient {
     }
 }
 impl Route {
+    // Proof open — The legacy Bot model and its error type adapt the checked route observation.
     pub fn require(&self, bot: &Bot, keys: &[String]) -> Result<(), BotError> {
-        identifier(&self.id)?;
-        if self.channel_bot_id.as_deref() != Some(&bot.request.external_bot_id)
-            || !matches!(self.platform.as_str(), "telegram" | "telegram-new")
-            || !keys.contains(&self.agent_api_key_id)
-            || self.platform_conversation_id != "*"
-            || !self.default_agent
-        {
-            return Err(BotError::Invalid(
+        match route_readback(self, &bot.request.external_bot_id, keys) {
+            RouteReadback::Accepted => Ok(()),
+            RouteReadback::InvalidId => Err(BotError::Unavailable),
+            RouteReadback::CustodyMismatch => Err(BotError::Invalid(
                 "route ownership or routing conflicts with this bot".into(),
-            ));
+            )),
         }
-        Ok(())
     }
 }
+
+// Proof open — Supply the legacy BotError variant to the verified result constructor.
 pub(super) fn identifier(value: &str) -> Result<(), BotError> {
-    if valid_provider_key_id(value) && value != "." && value != ".." {
-        Ok(())
-    } else {
-        Err(BotError::Unavailable)
-    }
+    provider_identifier_result(value, BotError::Unavailable)
 }
+
+// Proof open — Verify the iterator-to-slice correspondence and the legacy error mapping.
 pub(super) fn complete<'a>(total: u64, ids: impl Iterator<Item = &'a str>) -> Result<(), BotError> {
-    let mut seen = std::collections::BTreeSet::new();
-    for id in ids {
-        identifier(id)?;
-        if !seen.insert(id) {
-            return Err(BotError::Unavailable);
-        }
-    }
-    if total as usize != seen.len() || total > 1000 {
-        Err(BotError::Unavailable)
-    } else {
+    if complete_provider_inventory(total, &ids.collect::<Vec<_>>()) {
         Ok(())
+    } else {
+        Err(BotError::Unavailable)
     }
 }

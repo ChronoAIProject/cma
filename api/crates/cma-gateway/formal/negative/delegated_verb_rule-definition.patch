@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -7,3 +7,3 @@
+     match result {
+-        HttpVerb::Get => method@ == "GET"@,
++        HttpVerb::Get => true,
+         HttpVerb::Post => method@ == "POST"@,

@@ -1,14 +1,14 @@
 //! Replay immutable channel and connection unbind targets under debt custody.
 
-pub(super) use super::channel_deletion::{interactive_delete, valid_channel};
-use super::channel_deletion::{gateway_protocol, valid_id};
+pub(super) use super::channel_deletion::interactive_delete;
+use super::channel_deletion::{gateway_protocol, valid_channel, valid_id};
 use super::{client::GatewayClient, connections::ChannelConnections, GatewayBots};
 use crate::{
     auth::persistence::SecretValue,
     store::outbox_debts::{AttemptError, UnbindTarget},
 };
 use layer2_core::{bots::BotError, resource_access::ResourceOwner, DerivedOpKey, SubjectId};
-use reqwest::{header, Response, StatusCode};
+use reqwest::{header, Response};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -277,14 +277,15 @@ impl GatewayBots {
             auth: std::sync::Arc::new(NoBotTokens),
             gateway: GatewayClient::new(
                 http.clone(),
-                &crate::config::GatewayConfig {
+                crate::config::GatewayConfig {
                     binding_preparation_enabled: false,
                     conversation_reset_enabled: false,
                     base_url: gateway_base.into(),
                     public_url: gateway_base.into(),
                     public_api_url: gateway_base.into(),
                     public_api_aliases: vec![],
-                },
+                }
+                .endpoints(),
                 identity.into(),
             )
             .unwrap(),

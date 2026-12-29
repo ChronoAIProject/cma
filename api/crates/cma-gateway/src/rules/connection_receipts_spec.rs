@@ -1,0 +1,68 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn connection_receipt_id_rule<E>(expected: &str, received: &str, refusal: E, result: Result<(), E>) -> bool {
+    if expected@ == received@ { result == Ok(()) } else { result == Err(refusal) }
+}
+
+pub open spec fn connection_receipt_text_rule(status: &str, label: Option<&str>, result: bool) -> bool {
+    result == (1 <= status.spec_bytes().len() <= 64 &&
+        (forall |label_value: &str| label == Some(label_value) ==> label_value.spec_bytes().len() <= 256))
+}
+
+pub open spec fn setup_token_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95 || byte == 46
+}
+
+pub open spec fn connection_setup_token_rule(value: &str, result: bool) -> bool {
+    let bytes = value.spec_bytes();
+    result == (bytes.len() > 0 && forall |i: int| 0 <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn connection_setup_url_rule(url: SetupUrl, result: bool) -> bool {
+    let outside_base = !url.allowed_base || url.original@ != url.canonical@;
+    let decorated = url.username@.len() > 0 || url.has_password || url.has_query || url.has_fragment;
+    result == !(outside_base || decorated)
+}
+
+pub open spec fn connection_target_url_rule(scheme: &str, username: &str, has_password: bool, result: bool) -> bool {
+    result == (scheme@ == "https"@ && username@.len() == 0 && !has_password)
+}
+
+pub open spec fn connection_census_rule(complete: bool, connections: u64, channels: u64, result: Option<(u64, u64)>) -> bool {
+    (complete ==> result == Some((connections, channels))) && (!complete ==> result is None)
+}
+
+pub open spec fn connection_callback_rule(expected: Option<&str>, received: &str, result: bool) -> bool {
+    result == (super::audit::field_text(expected) == Some(received@))
+}
+
+pub open spec fn connection_ready_rule(status: &str, result: bool) -> bool {
+    result == (status@ == "ready"@)
+}
+
+pub open spec fn connection_page_count_rule(fetched: u8, result: bool) -> bool {
+    result == (fetched <= 19)
+}
+
+pub open spec fn endpoint_segment_rule(id: &str, result: bool) -> bool {
+    result == !set!["."@, ".."@].contains(id@)
+}
+
+pub open spec fn channel_advance_rule(update: ChannelAdvance, result: bool) -> bool {
+    let agent = super::audit::field_text(update.expected_agent_hash);
+    let same_key = match update.expected_key_id {
+        Some(key) => key@ == update.observed_key_id@,
+        None => update.observed_key_id@.len() == 0,
+    };
+    let observed_routes = update.observed_routes@;
+    let same_routes = match update.expected_route {
+        Some(route) => observed_routes.len() == 1 && observed_routes[0]@ == route@,
+        None => observed_routes.len() == 0,
+    };
+    result == (update.old_version < update.observed_version
+        && agent == Some(update.observed_agent_hash@) && same_key && same_routes)
+}
+
+}

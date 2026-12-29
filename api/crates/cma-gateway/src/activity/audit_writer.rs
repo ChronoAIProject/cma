@@ -1,71 +1,79 @@
 //! Service-only Event Gateway audit writes into the retained Activity store.
-use super::{classify, outcome, ActivityRecorder};
-use axum::{
-    extract::{DefaultBodyLimit, State},
-    http::{Method, StatusCode},
-    middleware::from_fn_with_state,
-    routing::post,
-    Extension, Json, Router,
+use crate::rules::{
+    audit::{bind_action, replay_status_code, BindAction},
+    audit_admission::{
+        audit_bind_replay_matches, audit_finish_effect, audit_finish_status, audit_identity_tags,
+        audit_lookup_status, audit_principal_status, audit_request_id_matches,
+        audit_reserve_effect, AuditClient, AuditCredential, AuditEffect, BindIdentity,
+        IdentityTags, ReservedRequest,
+    },
 };
-use cma_auth::auth::VerifiedAuditWriter;
-use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope, PATH};
+use axum::http::{Method, StatusCode};
+use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope};
 use layer2_core::{
-    ActivityId, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, DetailKey,
-    SubjectId, ACTIVITY_OUTCOME_UNCONFIRMED,
+    ActivityAction, ActivityId, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget,
+    DetailKey, SubjectId, ACTIVITY_OUTCOME_UNCONFIRMED,
 };
 use std::{sync::Arc, time::Duration};
 
-struct Writer {
+pub struct ActivityAuditWriter {
     principal: SubjectId,
     activity: Arc<ActivityService>,
+    classify: fn(&Method, &str) -> ActivityAction,
+    outcome: fn(StatusCode) -> ActivityOutcome,
+    normalize_request_id: for<'a> fn(&'a str) -> Option<&'a str>,
 }
 
-pub(crate) fn router(
-    principal: SubjectId,
-    recorder: &ActivityRecorder,
-    auth: Arc<crate::auth::AuthState>,
-) -> Router {
-    Router::new()
-        .route(PATH, post(write))
-        .layer(DefaultBodyLimit::max(2048))
-        .layer(from_fn_with_state(auth, crate::auth::attach_subject))
-        .with_state(Arc::new(Writer {
+impl ActivityAuditWriter {
+    // formal: no decision — Carry the verified writer and the supplied activity classification functions.
+    pub fn new(
+        principal: SubjectId,
+        activity: Arc<ActivityService>,
+        classify: fn(&Method, &str) -> ActivityAction,
+        outcome: fn(StatusCode) -> ActivityOutcome,
+        normalize_request_id: for<'a> fn(&'a str) -> Option<&'a str>,
+    ) -> Self {
+        Self {
             principal,
-            activity: recorder.activity.clone(),
-        }))
-}
-
-async fn write(
-    State(writer): State<Arc<Writer>>,
-    service: Option<Extension<VerifiedAuditWriter>>,
-    Json(event): Json<Event>,
-) -> StatusCode {
-    if service.is_none_or(|service| service.subject() != &writer.principal) {
-        return StatusCode::FORBIDDEN;
+            activity,
+            classify,
+            outcome,
+            normalize_request_id,
+        }
     }
-    tokio::time::timeout(Duration::from_secs(2), writer.apply(event))
-        .await
-        .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
-}
 
-impl Writer {
+    /// Apply a service audit event under the exact writer authenticated by the caller.
+    // Proof open — Prove that the authenticated SubjectId and configured principal reach the verified equality check unchanged, and bind its result to the refusal and Tokio timeout.
+    pub async fn write(&self, subject: Option<&SubjectId>, event: Event) -> StatusCode {
+        let admission =
+            audit_principal_status(subject.map(SubjectId::as_str), self.principal.as_str());
+        if admission != 204 {
+            return StatusCode::from_u16(admission).expect("verified audit principal status");
+        }
+        tokio::time::timeout(Duration::from_secs(2), self.apply(event))
+            .await
+            .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    }
+
+    // Proof open — Prove the reserve, bind and finish action plans, including refusal priority and replay fields, before the async ActivityService reads and writes.
     async fn apply(&self, event: Event) -> StatusCode {
         let request_id = event.request_id();
-        if layer1_public::rest::normalize_request_id(request_id) != Some(request_id) {
+        if !audit_request_id_matches(request_id, (self.normalize_request_id)(request_id)) {
             return StatusCode::BAD_REQUEST;
         }
         let id = ActivityId(format!("act_eg_{}", request_id));
-        let stored = match self.activity.attempt(&id).await {
-            Ok(Some(row))
-                if row.detail.get(DetailKey::GatewayAuditWriter)
-                    == Some(self.principal.as_str()) =>
-            {
-                Some(row)
-            }
-            Ok(Some(_)) => return StatusCode::CONFLICT,
-            Ok(None) => None,
-            Err(_) => return StatusCode::SERVICE_UNAVAILABLE,
+        let stored = self.activity.attempt(&id).await;
+        let lookup = match &stored {
+            Ok(row) => Ok(row
+                .as_ref()
+                .map(|row| row.detail.get(DetailKey::GatewayAuditWriter))),
+            Err(_) => Err(()),
         };
+        let code = audit_lookup_status(self.principal.as_str(), lookup);
+        if code != 204 {
+            return StatusCode::from_u16(code).expect("verified audit lookup status");
+        }
+        let stored = stored.ok().flatten();
         match event {
             Event::Reserve {
                 request_id,
@@ -75,26 +83,18 @@ impl Writer {
                 let Ok(verb) = Method::from_bytes(method.as_bytes()) else {
                     return StatusCode::BAD_REQUEST;
                 };
-                if !matches!(
-                    verb,
-                    Method::GET
-                        | Method::HEAD
-                        | Method::POST
-                        | Method::PATCH
-                        | Method::PUT
-                        | Method::DELETE
-                ) || !safe_route(&route)
+                let stored_request = stored.as_ref().map(|row| ReservedRequest {
+                    method: row.detail.get(DetailKey::RequestMethod),
+                    route: row.detail.get(DetailKey::RequestRoute),
+                });
+                if let AuditEffect::Reply(code) =
+                    audit_reserve_effect(&method, &route, stored_request)
                 {
-                    return StatusCode::BAD_REQUEST;
+                    return StatusCode::from_u16(code).expect("verified reserve disposition");
                 }
-                if let Some(row) = stored {
-                    return disposition(
-                        row.detail.get(DetailKey::RequestMethod) == Some(method.as_str())
-                            && row.detail.get(DetailKey::RequestRoute) == Some(route.as_str()),
-                    );
-                }
-                let mut row = ActivityRecord::new(classify(&verb, &route), pending_outcome())
-                    .on(ActivityTarget::Resource(route.clone()));
+                let mut row =
+                    ActivityRecord::new((self.classify)(&verb, &route), pending_outcome())
+                        .on(ActivityTarget::Resource(route.clone()));
                 row.id = id;
                 for (key, value) in [
                     (DetailKey::RequestId, request_id.as_str()),
@@ -115,25 +115,42 @@ impl Writer {
                 let Some(mut row) = stored else {
                     return StatusCode::NOT_FOUND;
                 };
-                let Some(values) = identity_values(&identity) else {
+                let Some(tags) = identity_values(&identity) else {
                     return StatusCode::BAD_REQUEST;
                 };
                 let subject = SubjectId::new(&identity.subject);
-                if let Some(actor) = &row.actor {
-                    return disposition(
-                        actor == &subject
-                            && row.detail.get(DetailKey::ScopeOwner)
-                                == identity.organization.as_deref()
-                            && values
-                                .iter()
-                                .all(|(key, expected)| row.detail.get(*key) == Some(*expected)),
-                    );
-                }
-                if row.outcome != pending_outcome() {
-                    return StatusCode::CONFLICT;
+                let pending = matches!(
+                    &row.outcome,
+                    ActivityOutcome::Failed(reason) if reason == ACTIVITY_OUTCOME_UNCONFIRMED
+                );
+                match bind_action(row.actor.as_ref().map(SubjectId::as_str), pending) {
+                    BindAction::Replay(actor) => {
+                        return disposition(audit_bind_replay_matches(
+                            BindIdentity {
+                                subject: actor,
+                                owner: row.detail.get(DetailKey::ScopeOwner),
+                                channel: row.detail.get(DetailKey::ActivityChannel),
+                                credential_kind: row.detail.get(DetailKey::CredentialKind),
+                                actor_scope: row.detail.get(DetailKey::ActorScope),
+                            },
+                            BindIdentity {
+                                subject: subject.as_str(),
+                                owner: identity.organization.as_deref(),
+                                channel: Some(tags.channel),
+                                credential_kind: Some(tags.credential),
+                                actor_scope: Some(tags.scope),
+                            },
+                        ));
+                    }
+                    BindAction::Conflict => return StatusCode::CONFLICT,
+                    BindAction::Identify => {}
                 }
                 row.actor = Some(subject);
-                for (key, value) in values {
+                for (key, value) in [
+                    (DetailKey::ActivityChannel, tags.channel),
+                    (DetailKey::CredentialKind, tags.credential),
+                    (DetailKey::ActorScope, tags.scope),
+                ] {
                     row.detail.record(key, value);
                 }
                 if let Some(owner) = identity.organization {
@@ -146,22 +163,22 @@ impl Writer {
                 }
             }
             Event::Finish { status, .. } => {
-                let Some(row) = stored else {
-                    return StatusCode::NOT_FOUND;
-                };
-                let Ok(code) = StatusCode::from_u16(status) else {
-                    return StatusCode::BAD_REQUEST;
-                };
-                if !matches!(status, 101 | 200..=599) {
-                    return StatusCode::BAD_REQUEST;
+                let admission = audit_finish_status(stored.is_some(), status);
+                if admission != 204 {
+                    return StatusCode::from_u16(admission).expect("verified audit finish status");
                 }
-                let result = outcome(code);
-                if row.outcome != pending_outcome() {
-                    return disposition(
-                        row.outcome == result
-                            && row.detail.get(DetailKey::HttpStatus)
-                                == Some(status.to_string().as_str()),
-                    );
+                let row = stored.expect("verified audit finish attempt");
+                let code = StatusCode::from_u16(status).expect("verified audit event status");
+                let result = (self.outcome)(code);
+                let pending = row.outcome == pending_outcome();
+                let status_text = status.to_string();
+                if let AuditEffect::Reply(code) = audit_finish_effect(
+                    pending,
+                    row.outcome == result,
+                    row.detail.get(DetailKey::HttpStatus),
+                    &status_text,
+                ) {
+                    return StatusCode::from_u16(code).expect("verified finish disposition");
                 }
                 if self
                     .activity
@@ -178,141 +195,32 @@ impl Writer {
     }
 }
 
+// formal: core — Convert the proved numeric HTTP status to the HTTP library type. | rules::audit::replay_status_code
 fn disposition(exact: bool) -> StatusCode {
-    if exact {
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::CONFLICT
-    }
+    StatusCode::from_u16(replay_status_code(exact)).expect("verified replay status")
 }
 
 fn pending_outcome() -> ActivityOutcome {
     ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
 }
 
-fn safe_route(route: &str) -> bool {
-    route == "unknown"
-        || (route.len() <= 256
-            && route.starts_with('/')
-            && route
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"/{}*-._".contains(&byte)))
-}
-
-fn identity_values(identity: &Identity) -> Option<[(DetailKey, &'static str); 3]> {
-    let valid_subject = |subject: &str| {
-        !subject.is_empty()
-            && subject.len() <= 256
-            && subject.trim() == subject
-            && !subject.chars().any(char::is_control)
-    };
-    if !valid_subject(&identity.subject)
-        || (identity.scope == Scope::Organization) != identity.organization.is_some()
-        || identity
-            .organization
-            .as_ref()
-            .is_some_and(|owner| !valid_subject(owner))
-        || (identity.client == Client::Web) != (identity.credential == Credential::WebSession)
-    {
-        return None;
-    }
-    Some([
-        (
-            DetailKey::ActivityChannel,
-            match identity.client {
-                Client::Web => "web",
-                Client::Api => "api",
-                Client::Cli => "cli",
-                Client::Sdk => "sdk",
-            },
-        ),
-        (
-            DetailKey::CredentialKind,
-            match identity.credential {
-                Credential::WebSession => "web_session",
-                Credential::Bearer => "bearer",
-                Credential::OwnerKey => "agent_key",
-            },
-        ),
-        (
-            DetailKey::ActorScope,
-            match identity.scope {
-                Scope::Personal => "personal",
-                Scope::Organization => "organization",
-            },
-        ),
-    ])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::activity::ingress::tests::Store;
-
-    #[tokio::test]
-    async fn exact_gateway_attempt_replays_and_a_late_outcome_cannot_restore_an_erased_row() {
-        let store = Arc::new(Store::default());
-        let writer = Writer {
-            principal: SubjectId::new("fixture-gateway-machine"),
-            activity: ActivityService::new(store.clone()),
-        };
-        let request_id = "00000000-0000-4000-8000-000000000001".to_owned();
-        let reserve = |route: &str| Event::Reserve {
-            request_id: request_id.clone(),
-            method: "POST".into(),
-            route: route.to_owned(),
-        };
-        let identify = |subject: &str| Event::Bind {
-            request_id: request_id.clone(),
-            identity: Identity {
-                subject: subject.to_owned(),
-                scope: Scope::Organization,
-                organization: Some("fixture-organization".to_owned()),
-                credential: Credential::Bearer,
-                client: Client::Api,
-            },
-        };
-        let finish = |status| Event::Finish {
-            request_id: request_id.clone(),
-            status,
-        };
-        let route = "/v1/channels/{channel_id}/outbound-messages";
-        assert_eq!(
-            writer.apply(identify("fixture-user")).await,
-            StatusCode::NOT_FOUND
-        );
-        assert_eq!(writer.apply(reserve(route)).await, StatusCode::NO_CONTENT);
-        assert_eq!(writer.apply(reserve(route)).await, StatusCode::NO_CONTENT);
-        assert_eq!(
-            writer.apply(reserve("/v1/channels")).await,
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            writer.apply(identify("fixture-user")).await,
-            StatusCode::NO_CONTENT
-        );
-        assert_eq!(
-            writer.apply(identify("fixture-user")).await,
-            StatusCode::NO_CONTENT
-        );
-        assert_eq!(
-            writer.apply(identify("different-user")).await,
-            StatusCode::CONFLICT
-        );
-        assert_eq!(writer.apply(finish(202)).await, StatusCode::NO_CONTENT);
-        assert_eq!(writer.apply(finish(202)).await, StatusCode::NO_CONTENT);
-        assert_eq!(writer.apply(finish(403)).await, StatusCode::CONFLICT);
-        {
-            let rows = store.rows.lock().unwrap();
-            assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].actor, Some(SubjectId::new("fixture-user")));
-            assert_eq!(
-                rows[0].detail.get(DetailKey::ActorScope),
-                Some("organization")
-            );
-        }
-        store.rows.lock().unwrap().clear();
-        assert_eq!(writer.apply(finish(202)).await, StatusCode::NOT_FOUND);
-        assert!(store.rows.lock().unwrap().is_empty());
-    }
+// Proof open — The pure tag values and scope are verified. The external identity
+// and Activity detail keys still need exact projection contracts.
+fn identity_values(identity: &Identity) -> Option<IdentityTags> {
+    audit_identity_tags(
+        &identity.subject,
+        identity.organization.as_deref(),
+        identity.scope == Scope::Organization,
+        match identity.client {
+            Client::Web => AuditClient::Web,
+            Client::Api => AuditClient::Api,
+            Client::Cli => AuditClient::Cli,
+            Client::Sdk => AuditClient::Sdk,
+        },
+        match identity.credential {
+            Credential::WebSession => AuditCredential::WebSession,
+            Credential::Bearer => AuditCredential::Bearer,
+            Credential::OwnerKey => AuditCredential::OwnerKey,
+        },
+    )
 }

@@ -2,6 +2,11 @@ use super::{
     nyxid::{complete, identifier, NyxidClient},
     EffectAdmission,
 };
+use crate::rules::provider_inventory::{provider_key_readback, KeyReadback, ProviderKeyFacts};
+use crate::rules::provider_keys::{bot_key_role_word, parse_bot_key_name};
+use crate::rules::provider_observation::route_key_in_use;
+use crate::rules::provider_readback::observed_expiry_matches;
+use crate::rules::transport::{callback_readback_matches, KeyRole};
 use layer2_core::bots::{Bot, BotError, BotKeyRef, BotKeyRole};
 use reqwest::Method;
 use serde::Deserialize;
@@ -12,7 +17,7 @@ struct Keys {
     keys: Vec<Key>,
 }
 #[derive(Deserialize)]
-pub(super) struct Key {
+pub struct Key {
     pub id: String,
     pub name: String,
     pub is_active: bool,
@@ -32,82 +37,71 @@ pub(super) struct Key {
     #[serde(default)]
     pub bindings_count: u64,
 }
-pub(super) fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
+// Proof open — BSON DateTime and str::split_once supply the exact millisecond and fraction observations.
+pub fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
     let Some(observed) = observed else {
         return false;
     };
-    // Bot creation sends whole seconds. Refuse any fractional change before
-    // BSON's millisecond parser can truncate it, but accept equivalent offsets.
-    if observed.split_once('.').is_some_and(|(_, fraction)| {
-        fraction
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .any(|digit| digit != b'0')
-    }) {
-        return false;
-    }
-    match (
-        mongodb::bson::DateTime::parse_rfc3339_str(observed),
-        mongodb::bson::DateTime::parse_rfc3339_str(requested),
-    ) {
-        (Ok(observed), Ok(requested)) => observed == requested,
-        _ => false,
-    }
+    // Bot creation sends whole seconds. Check the raw fraction as well as
+    // BSON's parsed milliseconds, which can truncate sub-millisecond changes.
+    observed_expiry_matches(
+        observed.split_once('.').map(|(_, fraction)| fraction),
+        mongodb::bson::DateTime::parse_rfc3339_str(observed)
+            .ok()
+            .map(|value| value.timestamp_millis()),
+        mongodb::bson::DateTime::parse_rfc3339_str(requested)
+            .ok()
+            .map(|value| value.timestamp_millis()),
+    )
 }
-pub(super) fn name(bot: &Bot, role: BotKeyRole) -> String {
+pub fn name(bot: &Bot, role: BotKeyRole) -> String {
+    let role = match role {
+        BotKeyRole::Agent => KeyRole::Agent,
+        BotKeyRole::Route => KeyRole::Route,
+    };
     format!(
         "cma:bot:{}:{}:{}",
         bot.bot_id,
-        match role {
-            BotKeyRole::Agent => "agent",
-            BotKeyRole::Route => "route",
-        },
+        bot_key_role_word(role),
         bot.generation
     )
 }
-fn role(bot: &Bot, name: &str) -> Option<BotKeyRole> {
-    let rest = name.strip_prefix(&format!("cma:bot:{}:", bot.bot_id))?;
-    let (role, generation) = rest.split_once(':')?;
-    let parsed: u64 = generation.parse().ok()?;
-    if parsed == 0 || parsed > bot.generation || parsed.to_string() != generation {
-        return None;
-    }
-    match role {
-        "agent" => Some(BotKeyRole::Agent),
-        "route" => Some(BotKeyRole::Route),
-        _ => None,
-    }
+// Proof open — Project the legacy Bot ID and generation into the verified name parser.
+fn role(bot: &Bot, name: &str) -> Option<KeyRole> {
+    parse_bot_key_name(&bot.bot_id, bot.generation, name)
 }
 impl Key {
+    // Proof open — Projects Serde JSON ownership and the retained Bot and key fields into the verified custody decision.
     fn require(&self, bot: &Bot) -> Result<BotKeyRole, BotError> {
-        identifier(&self.id)?;
-        let role = role(bot, &self.name).ok_or(BotError::Forbidden)?;
-        if !crate::auth::keys::owner_matches(&self.credential_source, &bot.resource_owner())
-            || self.scopes != "proxy read"
-            || self.allow_all_services
-            || self.allow_all_nodes
-            || self.allow_auto_connected_services
-            || self
-                .allowed_node_ids
-                .iter()
-                .any(|id| identifier(id).is_err())
-            || self
-                .allowed_node_ids
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != self.allowed_node_ids.len()
-            || self.purpose != "general"
-            || self.scheduled_write_enabled
-            || self.bindings_count != 0
-            || (role == BotKeyRole::Route
-                && (!self.allowed_service_ids.is_empty()
-                    || !self.allowed_node_ids.is_empty()
-                    || self.platform.as_deref() != Some("generic")))
-        {
-            return Err(BotError::Forbidden);
+        let node_ids: Vec<_> = self.allowed_node_ids.iter().map(String::as_str).collect();
+        let state = provider_key_readback(
+            &bot.bot_id,
+            bot.generation,
+            ProviderKeyFacts {
+                id: &self.id,
+                name: &self.name,
+                owner_matches: cma_auth::auth::keys::owner_matches(
+                    &self.credential_source,
+                    &bot.resource_owner(),
+                ),
+                scope: &self.scopes,
+                all_services: self.allow_all_services,
+                all_nodes: self.allow_all_nodes,
+                auto_connected_services: self.allow_auto_connected_services,
+                purpose: &self.purpose,
+                scheduled_write: self.scheduled_write_enabled,
+                bindings: self.bindings_count,
+                services: self.allowed_service_ids.len(),
+                nodes: &node_ids,
+                platform: self.platform.as_deref(),
+            },
+        );
+        match state {
+            KeyReadback::Accepted(KeyRole::Agent) => Ok(BotKeyRole::Agent),
+            KeyReadback::Accepted(KeyRole::Route) => Ok(BotKeyRole::Route),
+            KeyReadback::InvalidId => Err(BotError::Unavailable),
+            KeyReadback::Forbidden => Err(BotError::Forbidden),
         }
-        Ok(role)
     }
 }
 impl NyxidClient {
@@ -135,6 +129,7 @@ impl NyxidClient {
         }
         Ok(owned)
     }
+    // Proof open — Prove the exact requested identifier check and which refusal wins across reqwest readback, Serde decoding and the custody checks.
     pub async fn owned_key(&self, token: &str, bot: &Bot, id: &str) -> Result<Key, BotError> {
         identifier(id)?;
         let key: Key = self
@@ -146,7 +141,9 @@ impl NyxidClient {
         }
         Ok(key)
     }
-    pub(super) async fn revoke_key(
+    // Proof open — The route veto is proved. The reqwest wrapper still needs the owned-key
+    // inventory, individual readback, lease and DELETE correspondence.
+    pub async fn revoke_key(
         &self,
         token: &str,
         bot: &Bot,
@@ -163,12 +160,7 @@ impl NyxidClient {
             return Ok(());
         }
         self.owned_key(token, bot, id).await?;
-        if self
-            .routes_for_bot(token, bot)
-            .await?
-            .iter()
-            .any(|r| r.agent_api_key_id == id)
-        {
+        if route_key_in_use(&self.routes_for_bot(token, bot).await?, id) {
             return Err(BotError::Forbidden);
         }
         if let Some(admission) = admission {
@@ -176,7 +168,9 @@ impl NyxidClient {
         }
         self.delete(token, &format!("/api/v1/api-keys/{id}")).await
     }
-    pub(super) async fn callback(
+    // Proof open — The exact readback identity and URL rule is proved. Verify the
+    // key role and lease projection and the reqwest and Serde effect sequence.
+    pub async fn callback(
         &self,
         token: &str,
         bot: &Bot,
@@ -199,8 +193,7 @@ impl NyxidClient {
                 Some(json!({"callback_url":url})),
             )
             .await?;
-        if updated.id != id
-            || updated.callback_url.as_deref() != Some(url)
+        if !callback_readback_matches(id, url, &updated.id, updated.callback_url.as_deref())
             || updated.require(bot)? != BotKeyRole::Route
         {
             return Err(BotError::Unavailable);

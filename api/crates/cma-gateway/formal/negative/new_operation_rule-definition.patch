@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn new_operation_rule(previous: Option<u64>, next: u64, result: bool) -> bool {
+-    result == (previous != Some(next))
++    result ==> (previous != Some(next))
+ }

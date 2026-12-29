@@ -1,0 +1,6 @@
+--- a/src/rules/retirement.rs
++++ b/src/rules/retirement.rs
+@@ -65,3 +65,2 @@
+         && matches_text(state.work_step, "none")
+-        && !state.work_lease_present
+         && !state.credential_current

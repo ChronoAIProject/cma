@@ -1,11 +1,27 @@
 use super::{profile, wire::*, EffectAdmission};
-use crate::{auth::provider_http::read_json, config::GatewayConfig};
+use crate::rules::connection_receipts::{
+    channel_advance_allowed, connection_callback_allowed, endpoint_segment_allowed, ChannelAdvance,
+};
+use crate::rules::provider_readback::{agent_hash_tag_end, matches_relay_source};
+use crate::rules::{
+    channel_binding_matches, level,
+    provider_keys::{select_route_credential, RouteCredential},
+    ChannelIdentity,
+};
+use cma_auth::provider::provider_http::read_json;
 use layer2_core::{bots::*, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Serialize;
 use serde_json::json;
 
-pub(super) struct GatewayClient {
+pub struct GatewayEndpoints<'a> {
+    pub base_url: &'a str,
+    pub public_url: &'a str,
+    pub public_api_url: &'a str,
+    pub public_api_aliases: &'a [String],
+}
+
+pub struct GatewayClient {
     http: Client,
     base: Url,
     public: Url,
@@ -14,12 +30,13 @@ pub(super) struct GatewayClient {
     issuer: String,
 }
 impl GatewayClient {
-    pub fn new(http: Client, config: &GatewayConfig, issuer: String) -> Result<Self, String> {
+    // Proof open — Prove which origin and alias is parsed and the first refusal from the reqwest URL parser.
+    pub fn new(http: Client, config: GatewayEndpoints<'_>, issuer: String) -> Result<Self, String> {
         Ok(Self {
             http,
-            base: Url::parse(&config.base_url).map_err(|_| "invalid gateway origin")?,
-            public: Url::parse(&config.public_url).map_err(|_| "invalid gateway public origin")?,
-            public_api: Url::parse(&config.public_api_url)
+            base: Url::parse(config.base_url).map_err(|_| "invalid gateway origin")?,
+            public: Url::parse(config.public_url).map_err(|_| "invalid gateway public origin")?,
+            public_api: Url::parse(config.public_api_url)
                 .map_err(|_| "invalid gateway public API base")?,
             public_api_aliases: config
                 .public_api_aliases
@@ -31,16 +48,17 @@ impl GatewayClient {
             issuer,
         })
     }
-    pub(super) fn valid_callback(&self, channel: &str, value: &str) -> bool {
+    pub fn valid_callback(&self, channel: &str, value: &str) -> bool {
         [&self.public_api, &self.public]
             .into_iter()
             .chain(self.public_api_aliases.iter())
             .any(|base| {
-                endpoint(base, "callbacks", Some(channel), None)
-                    .is_ok_and(|url| value == url.as_str())
+                let expected = endpoint(base, "callbacks", Some(channel), None).ok();
+                connection_callback_allowed(expected.as_ref().map(Url::as_str), value)
             })
     }
 
+    // Proof open — Prove the exact base, collection and identifier passed to the URL builder.
     fn url(&self, collection: &str, id: Option<&str>) -> Result<Url, BotError> {
         endpoint(&self.base, collection, id, None)
     }
@@ -118,18 +136,7 @@ impl GatewayClient {
             reply: reply(&bot.request.reply),
         })
     }
-    #[cfg(test)]
-    pub async fn create(
-        &self,
-        token: &str,
-        bot: &Bot,
-        secrets: &BotSecrets,
-        username: Option<String>,
-    ) -> Result<BotChannelObservation, BotError> {
-        self.create_with_admission(token, bot, secrets, username, None)
-            .await
-    }
-    pub(super) async fn create_with_admission(
+    pub async fn create_with_admission(
         &self,
         token: &str,
         bot: &Bot,
@@ -174,6 +181,7 @@ impl GatewayClient {
         }
         self.observation(bot, channel)
     }
+    // Proof open — Prove the HTTP 404 classification and refusal order for reqwest failures and Serde response decoding.
     async fn read(&self, token: &str, bot: &Bot) -> Result<Option<Channel>, BotError> {
         let response = self
             .request::<()>(
@@ -192,6 +200,7 @@ impl GatewayClient {
             .map(Some)
             .map_err(|_| BotError::Unavailable)
     }
+    // Proof open — Prove that record absence and present observations are projected exactly through the async read.
     pub async fn channel(
         &self,
         token: &str,
@@ -202,21 +211,8 @@ impl GatewayClient {
             .map(|c| self.observation(bot, c))
             .transpose()
     }
-    #[cfg(test)]
-    pub async fn configure(
-        &self,
-        token: &str,
-        bot: &Bot,
-        current: &BotChannelObservation,
-        keys: &BotCredentialSet,
-        secrets: Option<&BotSecrets>,
-        enabled: bool,
-    ) -> Result<BotChannelObservation, BotError> {
-        self.configure_with_admission(token, bot, current, keys, secrets, enabled, None)
-            .await
-    }
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn configure_with_admission(
+    pub async fn configure_with_admission(
         &self,
         token: &str,
         bot: &Bot,
@@ -269,22 +265,28 @@ impl GatewayClient {
             ));
         }
         let updated = self.observation(bot, channel)?;
-        if !updated.uses(keys)
-            || updated.channel.version <= current.channel.version
-            || updated.route_ids != bot.resources.route_id.iter().cloned().collect::<Vec<_>>()
-        {
+        if !channel_advance_allowed(ChannelAdvance {
+            old_version: current.channel.version,
+            observed_version: updated.channel.version,
+            expected_agent_hash: keys.agent_key_hash.as_deref(),
+            observed_agent_hash: &updated.agent_key_hash,
+            expected_key_id: keys.route_key_id.as_deref(),
+            observed_key_id: &updated.route_key_id,
+            expected_route: bot.resources.route_id.as_deref(),
+            observed_routes: &updated.route_ids,
+        }) {
             return Err(BotError::Unavailable);
         }
         Ok(updated)
     }
-    pub(super) async fn delete_channel(
+    pub async fn delete_channel(
         &self,
         token: &str,
         owner: &ResourceOwner,
         channel_id: &str,
         version: u64,
     ) -> Result<Response, BotError> {
-        if !super::unbind::valid_channel(channel_id, version) {
+        if !super::channel_deletion::valid_channel(channel_id, version) {
             return Err(BotError::Conflict);
         }
         let mut url = self.url("channels", Some(channel_id))?;
@@ -317,26 +319,34 @@ impl GatewayClient {
             tested_at: layer2_core::now_rfc3339(),
         })
     }
+    // Proof open — Prove the route source, endpoint and profile checks that remain after the verified identity check. The inputs include reqwest URLs and serde_json profile values.
     fn observation(&self, bot: &Bot, channel: Channel) -> Result<BotChannelObservation, BotError> {
         let def = channel.definition;
-        if channel.record_id != bot.record_id
-            || def.record_id != bot.record_id
-            || def.owner.subject != bot.owner.as_str()
-            || def.owner.kind
-                != match bot.resource_owner() {
-                    layer2_core::resource_access::ResourceOwner::Person { .. } => "human",
-                    layer2_core::resource_access::ResourceOwner::Organization { .. } => {
-                        "organization"
-                    }
-                }
-            || channel.provider.slug != bot.provider
-            || !level(&channel.provider.level)
-            || channel.version == 0
-            || channel.channel_id.is_empty()
-            || channel.channel_id.len() > 512
-            || (bot.request.connection_ref.is_none() && def.sources.len() != 1)
-            || def.connection_ref != bot.request.connection_ref
-            || def.profile != profile::snapshot(bot)?
+        let expected_kind = match bot.resource_owner() {
+            ResourceOwner::Person { .. } => "human",
+            ResourceOwner::Organization { .. } => "organization",
+        };
+        if !channel_binding_matches(
+            ChannelIdentity {
+                record_id: &bot.record_id,
+                owner: bot.owner.as_str(),
+                owner_kind: expected_kind,
+                provider: &bot.provider,
+                connection_ref: bot.request.connection_ref.as_deref(),
+            },
+            ChannelIdentity {
+                record_id: &def.record_id,
+                owner: &def.owner.subject,
+                owner_kind: &def.owner.kind,
+                provider: &channel.provider.slug,
+                connection_ref: def.connection_ref.as_deref(),
+            },
+            &channel.record_id,
+            channel.channel_id.len(),
+            channel.version,
+            def.sources.len(),
+            level(&channel.provider.level),
+        ) || def.profile != profile::snapshot(bot)?
         {
             return Err(BotError::Unavailable);
         }
@@ -348,10 +358,7 @@ impl GatewayClient {
                 .into_iter()
                 .next()
                 .ok_or(BotError::Unavailable)?;
-            if source.kind != "nyxid_relay"
-                || source.issuer != self.issuer
-                || !matches!(source.platform.as_str(), "telegram" | "telegram-new")
-            {
+            if !matches_relay_source(&source.kind, &source.issuer, &self.issuer, &source.platform) {
                 return Err(BotError::Unavailable);
             }
             (source.key_id, source.route_ids)
@@ -368,6 +375,8 @@ impl GatewayClient {
         if !allowed {
             return Err(BotError::Unavailable);
         }
+        let hash = def.secrets.agent_key_hash;
+        let tag_end = agent_hash_tag_end(&hash).ok_or(BotError::Unavailable)?;
         Ok(BotChannelObservation {
             channel: BotChannel {
                 channel_id: channel.channel_id,
@@ -378,12 +387,7 @@ impl GatewayClient {
                 callback_url: channel.endpoints.nyxid_callback_url,
                 event_url: channel.endpoints.custom_event_url,
             },
-            agent_key_hash: def
-                .secrets
-                .agent_key_hash
-                .strip_prefix("sha256:")
-                .ok_or(BotError::Unavailable)?
-                .to_owned(),
+            agent_key_hash: hash[tag_end..].to_owned(),
             route_key_id,
             route_ids,
         })
@@ -395,19 +399,20 @@ fn credentials(secrets: &BotSecrets) -> Credentials<'_> {
         channel_key: secrets.route.as_ref().map(|value| value.expose()),
     }
 }
+// Proof open — Project the legacy Bot connection and retained credential fields into the exact route credential decision.
 fn route_key<'a>(bot: &Bot, keys: &'a BotCredentialSet) -> Result<&'a str, BotError> {
-    if bot.request.connection_ref.is_some() {
-        if keys.route_key_id.is_some() || keys.route_key_hash.is_some() {
-            return Err(BotError::Conflict);
-        }
-        Ok("")
-    } else {
-        keys.route_key_id.as_deref().ok_or(BotError::Unavailable)
+    match select_route_credential(
+        bot.request.connection_ref.is_some(),
+        keys.route_key_id.as_deref(),
+        keys.route_key_hash.is_some(),
+    ) {
+        RouteCredential::Connection => Ok(""),
+        RouteCredential::Retained(key) => Ok(key),
+        RouteCredential::Conflict => Err(BotError::Conflict),
+        RouteCredential::Missing => Err(BotError::Unavailable),
     }
 }
-fn level(value: &str) -> bool {
-    matches!(value, "l1" | "l2" | "l3" | "l4" | "l5")
-}
+// Proof open — Prove the exact encoded v1 segments and dot-segment refusal around reqwest URL construction.
 fn endpoint(
     base: &Url,
     collection: &str,
@@ -419,7 +424,7 @@ fn endpoint(
         let mut path = url.path_segments_mut().map_err(|_| BotError::Unavailable)?;
         path.pop_if_empty().push("v1").push(collection);
         if let Some(id) = id {
-            if id == "." || id == ".." {
+            if !endpoint_segment_allowed(id) {
                 return Err(BotError::Unavailable);
             }
             path.push(id);

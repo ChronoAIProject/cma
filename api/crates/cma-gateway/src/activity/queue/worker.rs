@@ -1,5 +1,6 @@
 //! One batch at a time, retaining capacity until majority persistence succeeds.
 use super::{Entry, Reservation, Shared};
+use crate::rules::next_retry_ms;
 use layer2_core::{ActivityRecord, ActivityStore};
 use std::{
     sync::{atomic::Ordering, Arc},
@@ -14,9 +15,8 @@ use tokio::{
 const MAX_BATCH: usize = 256;
 const BATCH_WAIT: Duration = Duration::from_millis(250);
 const INITIAL_RETRY: Duration = Duration::from_millis(100);
-const MAX_RETRY: Duration = Duration::from_secs(5);
 
-pub(crate) struct ActivityWorker {
+pub struct ActivityWorker {
     store: Arc<dyn ActivityStore>,
     receiver: mpsc::Receiver<Entry>,
     shared: Arc<Shared>,
@@ -31,15 +31,18 @@ struct Batch {
 }
 
 impl Batch {
+    // Proof open — Prove paired record and reservation append order and selection of the minimum Tokio Instant.
     fn push(&mut self, entry: Entry) {
         let enqueued = entry.reservation.enqueued;
         self.oldest = Some(self.oldest.map_or(enqueued, |oldest| oldest.min(enqueued)));
         self.records.push(entry.record);
         self.reservations.push(entry.reservation);
     }
+    // Proof open — Prove the nonempty-batch invariant where a Tokio Instant is read and the Option is unwrapped.
     fn oldest(&self) -> Instant {
         self.oldest.expect("nonempty batch")
     }
+    // Proof open — Prove that every reservation is marked persisted before any is dropped.
     fn persisted(&mut self) {
         for entry in &mut self.reservations {
             entry.persisted = true;
@@ -48,6 +51,7 @@ impl Batch {
 }
 
 impl ActivityWorker {
+    // formal: no decision — Carry the inputs into the worker and initialize it accepting.
     pub(super) fn new(
         store: Arc<dyn ActivityStore>,
         receiver: mpsc::Receiver<Entry>,
@@ -61,10 +65,12 @@ impl ActivityWorker {
         }
     }
 
-    pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    // Proof open — Prove the argument correspondence when Tokio spawn takes the worker and shutdown receiver.
+    pub fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(self.run(shutdown))
     }
 
+    // Proof open — Prove the order of the local drain flag, atomic admission closure and Tokio receiver close before publishing metrics.
     fn close(&mut self) {
         self.draining = true;
         self.shared.accepting.store(false, Ordering::Release);
@@ -75,6 +81,7 @@ impl ActivityWorker {
         );
     }
 
+    // Proof open — Prove the drain and retry effect plan, including batch order and cancellation precedence in Tokio select around async storage writes.
     async fn run(mut self, shutdown: watch::Receiver<bool>) {
         let mut ticks = tokio::time::interval(BATCH_WAIT);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -86,7 +93,7 @@ impl ActivityWorker {
                 let deadline = batch.oldest.map(|enqueued| enqueued + BATCH_WAIT);
                 tokio::select! {
                     biased;
-                    _ = crate::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                    _ = cma_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                     entry = self.receiver.recv() => match entry {
                         Some(entry) => {
                             batch.push(entry);
@@ -100,7 +107,7 @@ impl ActivityWorker {
             if batch.records.is_empty() {
                 break;
             }
-            let mut retry = INITIAL_RETRY;
+            let mut retry = INITIAL_RETRY.as_millis() as u64;
             let mut failures = 0_u64;
             loop {
                 let store = self.store.clone();
@@ -114,7 +121,7 @@ impl ActivityWorker {
                 let result = loop {
                     tokio::select! {
                         biased;
-                        _ = crate::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                        _ = cma_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                         _ = ticks.tick() => self.shared.metrics.oldest.set(batch.oldest().elapsed().as_secs_f64()),
                         result = &mut write => break result,
                     }
@@ -131,21 +138,21 @@ impl ActivityWorker {
                     // Mongo error strings may contain record IDs or documents.
                     tracing::warn!(
                         failures,
-                        retry_ms = retry.as_millis() as u64,
+                        retry_ms = retry,
                         "request activity batch failed; retaining batch for retry"
                     );
                 }
-                let pause = tokio::time::sleep(retry);
+                let pause = tokio::time::sleep(Duration::from_millis(retry));
                 tokio::pin!(pause);
                 loop {
                     tokio::select! {
                         biased;
-                        _ = crate::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                        _ = cma_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                         _ = ticks.tick() => self.shared.metrics.oldest.set(batch.oldest().elapsed().as_secs_f64()),
                         _ = &mut pause => break,
                     }
                 }
-                retry = (retry * 2).min(MAX_RETRY);
+                retry = next_retry_ms(retry);
             }
             batch.persisted();
             drop(batch);
@@ -156,6 +163,7 @@ impl ActivityWorker {
 }
 
 impl Drop for ActivityWorker {
+    // Proof open — Prove the shutdown release order through the atomic flag, Tokio receiver drain and final metrics publication.
     fn drop(&mut self) {
         self.shared.accepting.store(false, Ordering::Release);
         self.receiver.close();

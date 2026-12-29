@@ -1,6 +1,8 @@
 use layer2_core::sandbox::workspace_claim::*;
 use vstd::prelude::*;
 
+mod binding_cases;
+
 verus! {
 
 pub fn check_workspace_probe() {

@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -97,3 +97,3 @@
+ pub fn another_connection_page(fetched: u8) -> bool {
+-    fetched < 20
++    fetched <= 20
+ }

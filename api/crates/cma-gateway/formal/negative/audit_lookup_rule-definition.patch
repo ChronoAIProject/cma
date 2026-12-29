@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -19,3 +19,3 @@
+     };
+-    (failed ==> status == 503) && (foreign ==> status == 409) && (!(failed || foreign) ==> status == 204)
++    (failed ==> status == 503) && (!(failed || foreign) ==> status == 204)
+ }

@@ -7,6 +7,7 @@ pub(super) enum Reason {
     Shutdown,
 }
 impl Reason {
+    // formal: no decision — Map the fixed drop reason to its metrics index.
     fn index(&self) -> usize {
         match self {
             Self::QueueFull => 0,
@@ -14,6 +15,7 @@ impl Reason {
             Self::Shutdown => 2,
         }
     }
+    // formal: no decision — Map the fixed drop reason to its metrics tag.
     fn label(&self) -> &'static str {
         match self {
             Self::QueueFull => "queue_full",
@@ -34,6 +36,7 @@ pub(super) struct QueueMetrics {
 }
 
 impl QueueMetrics {
+    // Proof open — Prove the registered metric keys, labels and initial values across the metrics recorder macros and atomics.
     pub fn new() -> Self {
         metrics::describe_gauge!(
             "cma_activity_queue_records",
@@ -79,6 +82,7 @@ impl QueueMetrics {
         metrics
     }
 
+    // Proof open — Prove the wrapping power-of-two warning rule and its correspondence to the previous AtomicU64 total.
     pub fn drop_records(&self, reason: Reason, count: u64) {
         let index = reason.index();
         self.drops[index].increment(count);

@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn complete_inventory_rule(total: u64, ids: Seq<&str>, complete: bool) -> bool {
+-    complete == (ids.len() == total && total <= 1000 && valid_distinct_prefix(ids, ids.len() as int))
++    (ids.len() == total && total <= 1000 && valid_distinct_prefix(ids, ids.len() as int)) ==> complete
+ }

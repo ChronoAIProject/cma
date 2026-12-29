@@ -1,4 +1,5 @@
 //! Generic deletion cannot consume a Channel root's retained recovery records.
+use crate::rules::retains_channel_storage;
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection, Database,
@@ -6,7 +7,7 @@ use mongodb::{
 
 /// Presence is enough to hold deletion, including malformed or null markers.
 /// Their absence alone is insufficient: retained allocation evidence also wins.
-const MARKERS: &[&str] = &[
+const MARKERS: [&str; 8] = [
     "channel_creation",
     "channel_provisioning",
     "channel_home_provenance",
@@ -17,17 +18,20 @@ const MARKERS: &[&str] = &[
     "channel_retirement_finalization",
 ];
 
-pub(super) fn has_marker(document: &Document) -> bool {
-    MARKERS.iter().any(|field| document.contains_key(field))
+// formal: core — Read exact BSON key presence including null and apply the retention rule. | rules::retains_channel_storage
+pub fn has_marker(document: &Document) -> bool {
+    retains_channel_storage(&MARKERS.map(|field| document.contains_key(field)))
 }
 
-pub(super) fn exclude_markers(filter: &mut Document) {
+// Proof open — Prove the exact BSON key updates and preservation of all unrelated filter fields.
+pub fn exclude_markers(filter: &mut Document) {
     for field in MARKERS {
-        filter.insert(*field, doc! {"$exists": false});
+        filter.insert(field, doc! {"$exists": false});
     }
 }
 
-pub(super) fn root_allocation_filter() -> Document {
+// formal: no decision — Return the fixed MongoDB selector for retained root records.
+pub fn root_allocation_filter() -> Document {
     doc! { "$or": [
         { "creates_sandbox": true },
         { "record.placement.kind": { "$nin": ["reuse_parent", "existing_agent"] } },
@@ -35,7 +39,8 @@ pub(super) fn root_allocation_filter() -> Document {
     ] }
 }
 
-pub(super) async fn required(
+// Proof open — Prove the selector fields and marker-first query plan before entering the MongoDB session API.
+pub async fn required(
     database: &Database,
     sandbox_id: &str,
     sandbox: Option<&Document>,
@@ -45,7 +50,7 @@ pub(super) async fn required(
         return Ok(true);
     }
     let allocations: Collection<Document> =
-        super::durability::majority_collection(database, "bridge_allocations");
+        cma_kit_mongo::majority_collection(database, "bridge_allocations");
     let mut target = root_allocation_filter();
     target.insert("record.placement.target.sandbox_id", sandbox_id);
     let query = allocations.find_one(doc! { "$or": [
@@ -74,6 +79,8 @@ mod tests {
             ] }
         );
         assert!(has_marker(&doc! {"channel_history_seal": null}));
-        assert!(!has_marker(&doc! {"channel_history_seal_sha256": "fixture"}));
+        assert!(!has_marker(
+            &doc! {"channel_history_seal_sha256": "fixture"}
+        ));
     }
 }

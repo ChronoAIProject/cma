@@ -1,53 +1,55 @@
 //! Prepared owner policy for generic successful operational reads, disabled by default.
+use crate::rules::activity_admission::{audit_eligible, audit_retention, AuditRetention};
 use axum::http::{Method, StatusCode};
 use layer2_core::{ActivityAction, ActivityRecord};
 
 #[derive(Default)]
-pub(super) struct RequestAuditPolicy {
+pub struct RequestAuditPolicy {
     sample_operational_reads: bool,
 }
 
 impl RequestAuditPolicy {
-    pub(super) fn new(sample_operational_reads: bool) -> Self {
+    // formal: no decision — Carry configuration into the policy.
+    pub fn new(sample_operational_reads: bool) -> Self {
         Self {
             sample_operational_reads,
         }
     }
 
-    pub(super) fn enabled(&self) -> bool {
+    // formal: no decision — Return the configured switch.
+    pub fn enabled(&self) -> bool {
         self.sample_operational_reads
     }
 
-    pub(super) fn retain(
+    // Proof open — Prove route, method and actor correspondence and invalid-ID retention across HTTP types, UUID parsing and metric reporting.
+    pub fn retain(
         &self,
         method: &Method,
         matched_route: Option<&str>,
         status: StatusCode,
         record: &ActivityRecord,
     ) -> bool {
-        if !self.sample_operational_reads
-            || !matches!(*method, Method::GET | Method::HEAD)
-            || status != StatusCode::OK
-            || record.actor.is_none()
-            || record.action != ActivityAction::Read
-            || !matches!(
-                matched_route,
-                Some("/api/v1/sandboxes/{id}" | "/api/v1/workspaces/{id}")
-            )
-        {
+        if !audit_eligible(
+            self.sample_operational_reads,
+            method.as_str(),
+            status.as_u16(),
+            record.actor.is_some(),
+            record.action == ActivityAction::Read,
+            matched_route,
+        ) {
             return true;
         }
-        // UUID v4's low bits are uniform. Stable record identity makes this a
-        // deterministic 1/16 sample across retries without an actor cache.
-        let Some(id) = record
+        let identity = record
             .id
             .0
             .strip_prefix("act_")
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-        else {
-            return true;
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .map(|id| id.as_u128());
+        let retained = match audit_retention(identity) {
+            AuditRetention::Always => return true,
+            AuditRetention::SampledIn => true,
+            AuditRetention::SampledOut => false,
         };
-        let retained = id.as_u128() & 15 == 0;
         metrics::counter!("cma_activity_operational_read_policy_total", "decision" => if retained {"retained"} else {"sampled_out"}).increment(1);
         retained
     }

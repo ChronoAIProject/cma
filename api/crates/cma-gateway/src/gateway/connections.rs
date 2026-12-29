@@ -1,11 +1,21 @@
 //! Generic gateway-owned connection creation. Platform credentials never enter CMA.
+use crate::rules::{
+    connection_receipts::{
+        another_connection_page, connection_census, connection_ready, connection_receipt,
+        connection_setup_token, connection_setup_url, connection_target_url,
+        connection_text_allowed, SetupUrl,
+    },
+    provider_inventory::insert_inventory_id,
+    target_text::connection_reference,
+    transport::{connection_response, ConnectionResponse},
+};
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Clone)]
-pub(crate) struct ChannelConnections {
+pub struct ChannelConnections {
     http: Client,
     base: Url,
     public: Url,
@@ -14,7 +24,7 @@ pub(crate) struct ChannelConnections {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(crate) struct Connection {
+pub struct Connection {
     pub connection_ref: String,
     pub status: String,
     #[serde(default)]
@@ -43,8 +53,15 @@ struct Census {
     complete: bool,
 }
 
+#[derive(Deserialize)]
+struct Listing {
+    items: Vec<Connection>,
+    #[serde(default)]
+    next_after: Option<String>,
+}
+
 impl ChannelConnections {
-    pub(crate) fn new(http: Client, base: &str, public: &str) -> Result<Self, String> {
+    pub fn new(http: Client, base: &str, public: &str) -> Result<Self, String> {
         Ok(Self {
             http,
             base: Url::parse(base).map_err(|_| "invalid gateway origin")?,
@@ -54,12 +71,12 @@ impl ChannelConnections {
         })
     }
 
-    pub(crate) fn with_public_api(mut self, base: &str) -> Result<Self, String> {
+    pub fn with_public_api(mut self, base: &str) -> Result<Self, String> {
         self.public_api = Url::parse(base).map_err(|_| "invalid gateway public API base")?;
         Ok(self)
     }
 
-    pub(crate) fn with_public_api_aliases(mut self, aliases: &[String]) -> Result<Self, String> {
+    pub fn with_public_api_aliases(mut self, aliases: &[String]) -> Result<Self, String> {
         self.public_api_aliases = aliases
             .iter()
             .map(|base| Url::parse(base).map_err(|_| "invalid gateway public API alias".to_owned()))
@@ -108,6 +125,7 @@ impl ChannelConnections {
         request.send().await.map_err(|_| BotError::Unavailable)
     }
 
+    // Proof open — Verify the reqwest status and header observations and preserve the Serde decoder result after the proved response decision.
     async fn request(
         &self,
         token: &str,
@@ -120,66 +138,44 @@ impl ChannelConnections {
         let response = self
             .send(token, owner, method, target, body, agent_credential)
             .await?;
-        if matches!(response.status().as_u16(), 401 | 403) {
-            return Err(BotError::Forbidden);
+        let status = response.status();
+        let protocol = status.is_success() && super::channel_deletion::gateway_protocol(&response);
+        match connection_response(status.as_u16(), protocol) {
+            ConnectionResponse::Forbidden => Err(BotError::Forbidden),
+            ConnectionResponse::Missing => Err(BotError::NotFound),
+            ConnectionResponse::Unsupported => Err(BotError::Unavailable),
+            ConnectionResponse::Empty => Ok(Value::Null),
+            ConnectionResponse::Conflict => Err(BotError::Conflict),
+            ConnectionResponse::Decode => cma_auth::provider::provider_http::read_json(response)
+                .await
+                .map_err(|_| BotError::Unavailable),
         }
-        if response.status() == 404 {
-            return Err(BotError::NotFound);
-        }
-        if response.status().is_success()
-            && response
-                .headers()
-                .get("cmaeg-protocol-version")
-                .and_then(|value| value.to_str().ok())
-                != Some("1")
-        {
-            return Err(BotError::Unavailable);
-        }
-        if response.status() == 204 {
-            return Ok(Value::Null);
-        }
-        if response.status() == 409 {
-            return Err(BotError::Conflict);
-        }
-        crate::auth::provider_http::read_json(response)
-            .await
-            .map_err(|_| BotError::Unavailable)
     }
 
     /// The owner's connection and channel records in any state. Only a
     /// complete census counts; an older Gateway without it is unavailable.
-    pub(crate) async fn census(
-        &self,
-        token: &str,
-        owner: &ResourceOwner,
-    ) -> Result<(u64, u64), BotError> {
+    pub async fn census(&self, token: &str, owner: &ResourceOwner) -> Result<(u64, u64), BotError> {
         let census: Census = serde_json::from_value(
             self.request(token, owner, Method::GET, Target::Census, None, None)
                 .await?,
         )
         .map_err(|_| BotError::Unavailable)?;
-        if !census.complete {
-            return Err(BotError::Unavailable);
-        }
-        Ok((census.connections, census.channels))
+        connection_census(census.complete, census.connections, census.channels)
+            .ok_or(BotError::Unavailable)
     }
 
-    pub(crate) async fn list(
+    pub async fn list(
         &self,
         token: &str,
         owner: &ResourceOwner,
     ) -> Result<Vec<Connection>, BotError> {
-        #[derive(Deserialize)]
-        struct Listing {
-            items: Vec<Connection>,
-            #[serde(default)]
-            next_after: Option<String>,
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        let mut cursors = std::collections::BTreeSet::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut cursors = std::collections::HashSet::new();
         let mut after = None;
         let mut ready = Vec::new();
-        for _ in 0..20 {
+        let mut fetched = 0;
+        while another_connection_page(fetched) {
+            fetched += 1;
             let page: Listing = serde_json::from_value(
                 self.request(
                     token,
@@ -194,15 +190,15 @@ impl ChannelConnections {
                 .await?,
             )
             .map_err(|_| BotError::Unavailable)?;
-            if seen.len() + page.items.len() > 1000 {
+            if !crate::rules::transport::connection_inventory_fits(seen.len(), page.items.len()) {
                 return Err(BotError::Unavailable);
             }
             for item in page.items {
                 self.validate(&item)?;
-                if !seen.insert(item.connection_ref.clone()) {
+                if !insert_inventory_id(&mut seen, item.connection_ref.clone()) {
                     return Err(BotError::Unavailable);
                 }
-                if item.status == "ready" {
+                if connection_ready(&item.status) {
                     ready.push(item);
                 }
             }
@@ -210,7 +206,7 @@ impl ChannelConnections {
                 return Ok(ready);
             };
             reference(&next)?;
-            if !cursors.insert(next.clone()) {
+            if !insert_inventory_id(&mut cursors, next.clone()) {
                 return Err(BotError::Unavailable);
             }
             // A gateway page may contain only opaque lock records and expose
@@ -220,7 +216,7 @@ impl ChannelConnections {
         Err(BotError::Unavailable)
     }
 
-    pub(crate) async fn create(
+    pub async fn create(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -238,13 +234,11 @@ impl ChannelConnections {
             Some(agent_credential)).await?;
         let connection = serde_json::from_value(value).map_err(|_| BotError::Unavailable)?;
         self.validate(&connection)?;
-        if connection.connection_ref != record_id {
-            return Err(BotError::Forbidden);
-        }
+        connection_receipt(record_id, &connection.connection_ref, BotError::Forbidden)?;
         Ok(connection)
     }
 
-    pub(crate) async fn get(
+    pub async fn get(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -256,23 +250,22 @@ impl ChannelConnections {
         )
         .map_err(|_| BotError::Unavailable)?;
         self.validate(&connection)?;
-        if connection.connection_ref != id {
-            return Err(BotError::Forbidden);
-        }
+        connection_receipt(id, &connection.connection_ref, BotError::Forbidden)?;
         Ok(connection)
     }
 
-    pub(crate) async fn cancel(
+    pub async fn cancel(
         &self,
         token: &str,
         owner: &ResourceOwner,
         id: &str,
     ) -> Result<(), BotError> {
         let response = self.delete_connection(token, owner, id).await?;
-        super::unbind::interactive_delete(&response)
+        super::channel_deletion::interactive_delete(&response)
     }
 
-    pub(super) async fn delete_connection(
+    // formal: no decision — Forward connection identity and ownership to the delete transport.
+    pub async fn delete_connection(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -284,13 +277,7 @@ impl ChannelConnections {
 
     fn validate(&self, connection: &Connection) -> Result<(), BotError> {
         reference(&connection.connection_ref)?;
-        if connection.status.is_empty()
-            || connection.status.len() > 64
-            || connection
-                .label
-                .as_ref()
-                .is_some_and(|label| label.len() > 256)
-        {
+        if !connection_text_allowed(&connection.status, connection.label.as_deref()) {
             return Err(BotError::Unavailable);
         }
         if let Some(value) = &connection.setup_url {
@@ -300,26 +287,25 @@ impl ChannelConnections {
                 .chain(self.public_api_aliases.iter())
                 .any(|base| {
                     let prefix = format!("{}/connect/start/", base.as_str().trim_end_matches('/'));
-                    value.strip_prefix(&prefix).is_some_and(|token| {
-                        !token.is_empty()
-                            && token
-                                .bytes()
-                                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-                    })
+                    value
+                        .strip_prefix(&prefix)
+                        .is_some_and(connection_setup_token)
                 });
-            if !allowed
-                || value != url.as_str()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
+            if !connection_setup_url(SetupUrl {
+                original: value,
+                canonical: url.as_str(),
+                allowed_base: allowed,
+                username: url.username(),
+                has_password: url.password().is_some(),
+                has_query: url.query().is_some(),
+                has_fragment: url.fragment().is_some(),
+            }) {
                 return Err(BotError::Forbidden);
             }
         }
         if let Some(value) = &connection.url {
             let url = Url::parse(value).map_err(|_| BotError::Unavailable)?;
-            if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+            if !connection_target_url(url.scheme(), url.username(), url.password().is_some()) {
                 return Err(BotError::Forbidden);
             }
         }
@@ -327,16 +313,9 @@ impl ChannelConnections {
     }
 }
 
-pub(super) fn reference(value: &str) -> Result<(), BotError> {
-    if value.is_empty()
-        || value.len() > 4096
-        || matches!(value, "." | "..")
-        || value.chars().any(char::is_control)
-    {
-        Err(BotError::Unavailable)
-    } else {
-        Ok(())
-    }
+// formal: core — Supply the fixed BotError constructor to the verified reference result. | rules::target_text::connection_reference
+pub fn reference(value: &str) -> Result<(), BotError> {
+    connection_reference(value, BotError::Unavailable)
 }
 
 #[cfg(test)]

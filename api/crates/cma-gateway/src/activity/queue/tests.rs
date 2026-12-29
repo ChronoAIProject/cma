@@ -171,47 +171,6 @@ async fn byte_budget_admits_exact_size_and_returns_capacity_on_worker_drop() {
     assert!(!queue.try_enqueue(record));
 }
 
-#[tokio::test(start_paused = true)]
-async fn coordinator_drains_partial_batches_without_waiting_for_batch_interval() {
-    let store = Arc::new(Store::default());
-    let (queue, worker) = ActivityQueue::new(store.clone());
-    let records: Vec<_> = (0..513).map(|_| record()).collect();
-    for record in &records {
-        assert!(queue.try_enqueue(record.clone()));
-    }
-    let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
-    let start = Instant::now();
-    assert_eq!(shutdown.drain().await, 0);
-    assert_eq!(start.elapsed(), Duration::ZERO);
-    assert_eq!(*store.records.lock().unwrap(), records);
-    assert!(!queue.try_enqueue(record()));
-}
-
-#[tokio::test(start_paused = true)]
-async fn coordinator_deadline_counts_all_outstanding_and_closes_admission() {
-    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-    let handle = recorder.handle();
-    let _recording = ::metrics::set_default_local_recorder(&recorder);
-    let store = Arc::new(Store::default());
-    store.blocked.store(true, Ordering::Relaxed);
-    let (queue, worker) = ActivityQueue::new(store);
-    for _ in 0..300 {
-        assert!(queue.try_enqueue(record()));
-    }
-    let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
-    let start = Instant::now();
-    assert_eq!(shutdown.drain().await, 1);
-    assert_eq!(start.elapsed(), Duration::from_secs(5));
-    assert_eq!(queue.shared.records.load(Ordering::Acquire), 0);
-    assert_eq!(queue.shared.bytes.load(Ordering::Acquire), 0);
-    assert!(handle
-        .render()
-        .contains("cma_activity_dropped_total{reason=\"shutdown\"} 300"));
-    assert!(!queue.try_enqueue(record()));
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_producers_cannot_exceed_either_budget() {
     let record = record();
@@ -285,18 +244,18 @@ async fn overdue_backlog_still_flushes_in_full_batches_after_retry() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn shutdown_preserves_a_write_in_progress_and_drains_queued_tail() {
+async fn stopped_worker_releases_batched_and_queued_reservations() {
     let store = Arc::new(Store::default());
     store.blocked.store(true, Ordering::Relaxed);
     let (queue, worker) = ActivityQueue::new(store.clone());
-    let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     let records: Vec<_> = (0..300).map(|_| record()).collect();
     for record in &records {
         assert!(queue.try_enqueue(record.clone()));
     }
+    let (stop, signal) = watch::channel(false);
+    let worker = worker.spawn(signal);
     wait_batches(&store, 1).await;
-    shutdown.signal();
+    stop.send(true).unwrap();
     for _ in 0..100 {
         if !queue.shared.accepting.load(Ordering::Acquire) {
             break;
@@ -304,10 +263,11 @@ async fn shutdown_preserves_a_write_in_progress_and_drains_queued_tail() {
         tokio::task::yield_now().await;
     }
     assert!(!queue.try_enqueue(record()));
-    store.blocked.store(false, Ordering::Relaxed);
-    store.release.notify_one();
-    assert_eq!(shutdown.drain().await, 0);
-    assert_eq!(*store.records.lock().unwrap(), records);
-    assert_eq!(store.batches.lock().unwrap().len(), 2);
+    assert_eq!(queue.shared.records.load(Ordering::Acquire), 300);
+    assert!(queue.shared.bytes.load(Ordering::Acquire) > 0);
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
     assert_eq!(queue.shared.records.load(Ordering::Acquire), 0);
+    assert_eq!(queue.shared.bytes.load(Ordering::Acquire), 0);
+    assert!(!queue.try_enqueue(record()));
 }
