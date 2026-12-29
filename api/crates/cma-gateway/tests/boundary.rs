@@ -335,7 +335,7 @@ async fn gateway_delete_preserves_protocol_and_status_precedence() {
 #[tokio::test]
 async fn audit_writer_requires_exact_writer_and_safe_route() {
     use cma_gateway::activity::audit_writer::ActivityAuditWriter;
-    use cma_service_auth::request_audit::Event;
+    use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope};
     use layer2_core::ActivityService;
 
     #[derive(Default)]
@@ -357,6 +357,10 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
                 .as_ref()
                 .filter(|row| row.id == *id)
                 .cloned())
+        }
+        async fn identify_attempt(&self, row: &ActivityRecord) -> Result<(), StoreError> {
+            *self.0.lock().unwrap() = Some(row.clone());
+            Ok(())
         }
         async fn finish_attempt(
             &self,
@@ -448,6 +452,76 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
             .get(DetailKey::RequestRoute),
         Some(exact_path.as_str())
     );
+    let bind = |identity| Event::Bind {
+        request_id: id(),
+        identity,
+    };
+    let identity = Identity {
+        subject: "member".into(),
+        scope: Scope::Organization,
+        organization: Some("team".into()),
+        credential: Credential::Bearer,
+        client: Client::Api,
+    };
+    for invalid in [
+        Identity {
+            organization: None,
+            ..identity.clone()
+        },
+        Identity {
+            scope: Scope::Personal,
+            ..identity.clone()
+        },
+        Identity {
+            organization: Some(" padded".into()),
+            ..identity.clone()
+        },
+        Identity {
+            client: Client::Web,
+            ..identity.clone()
+        },
+        Identity {
+            credential: Credential::WebSession,
+            ..identity.clone()
+        },
+        Identity {
+            subject: "member\t".into(),
+            ..identity.clone()
+        },
+    ] {
+        assert_eq!(
+            writer.write(Some(&principal), bind(invalid)).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert!(store.0.lock().unwrap().as_ref().unwrap().actor.is_none());
+    for _ in 0..2 {
+        assert_eq!(
+            writer.write(Some(&principal), bind(identity.clone())).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    assert_eq!(
+        writer
+            .write(
+                Some(&principal),
+                bind(Identity {
+                    client: Client::Cli,
+                    ..identity
+                })
+            )
+            .await,
+        StatusCode::CONFLICT
+    );
+    {
+        let rows = store.0.lock().unwrap();
+        let row = rows.as_ref().unwrap();
+        assert_eq!(row.actor.as_ref().map(SubjectId::as_str), Some("member"));
+        assert_eq!(row.detail.get(DetailKey::ScopeOwner), Some("team"));
+        assert_eq!(row.detail.get(DetailKey::ActivityChannel), Some("api"));
+        assert_eq!(row.detail.get(DetailKey::ActorScope), Some("organization"));
+        assert_eq!(row.detail.get(DetailKey::CredentialKind), Some("bearer"));
+    }
     for bad in [100, 102, 199, 600] {
         assert_eq!(
             writer.write(Some(&principal), finish(bad)).await,

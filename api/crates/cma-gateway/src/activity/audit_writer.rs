@@ -1,6 +1,9 @@
 //! Service-only Event Gateway audit writes into the retained Activity store.
 use crate::rules::{
-    audit::{field_matches, replay_fields_match},
+    audit::{
+        field_matches, identity_scope_allowed, replay_disposition, replay_fields_match,
+        ReplayDisposition,
+    },
     audit_route_allowed, audit_status_allowed,
 };
 use axum::http::{Method, StatusCode};
@@ -191,12 +194,11 @@ impl ActivityAuditWriter {
     }
 }
 
-// Proof open — Prove the pure mapping from an exact replay to HTTP 204 and a conflicting replay to HTTP 409.
+// formal: core — Map the verified exact and conflicting replay decisions to HTTP 204 and 409. | rules::audit::replay_disposition
 fn disposition(exact: bool) -> StatusCode {
-    if exact {
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::CONFLICT
+    match replay_disposition(exact) {
+        ReplayDisposition::Exact => StatusCode::NO_CONTENT,
+        ReplayDisposition::Conflicting => StatusCode::CONFLICT,
     }
 }
 
@@ -218,12 +220,12 @@ fn identity_values(identity: &Identity) -> Option<[(DetailKey, &'static str); 3]
             && !subject.chars().any(char::is_control)
     };
     if !valid_subject(&identity.subject)
-        || (identity.scope == Scope::Organization) != identity.organization.is_some()
-        || identity
-            .organization
-            .as_ref()
-            .is_some_and(|owner| !valid_subject(owner))
-        || (identity.client == Client::Web) != (identity.credential == Credential::WebSession)
+        || !identity_scope_allowed(
+            identity.scope == Scope::Organization,
+            identity.organization.as_deref().map(valid_subject),
+            identity.client == Client::Web,
+            identity.credential == Credential::WebSession,
+        )
     {
         return None;
     }

@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn replay_disposition_rule(exact: bool, result: ReplayDisposition) -> bool {
+    (result is Exact) == exact
+}
+
+pub open spec fn audit_identity_scope(
+    organization: bool, owner: Option<bool>, web: bool, web_session: bool, result: bool,
+) -> bool {
+    let scope_valid = if organization { owner == Some(true) } else { owner is None };
+    let credential_valid = (web && web_session) || (!web && !web_session);
+    result == (scope_valid && credential_valid)
+}
+
 pub open spec fn field_text(field: Option<&str>) -> Option<Seq<char>> {
     match field {
         Some(value) => Some(value@),

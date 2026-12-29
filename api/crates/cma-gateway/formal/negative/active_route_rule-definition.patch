@@ -1,0 +1,8 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -61,4 +61,3 @@
+     let first_refusal = exists |i: int| 0 <= i < routes.len()
+-        && route_refusal(routes[i], expected, bot, owned) == Some(result)
+-        && forall |j: int| 0 <= j < i ==> route_refusal(routes[j], expected, bot, owned).is_none();
++        && route_refusal(routes[i], expected, bot, owned) == Some(result);
+     let clean = forall |i: int| 0 <= i < routes.len() ==> route_refusal(routes[i], expected, bot, owned).is_none();

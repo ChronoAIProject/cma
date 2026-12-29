@@ -2,7 +2,10 @@ use super::{
     nyxid::{complete, identifier, NyxidClient},
     EffectAdmission,
 };
-use crate::rules::transport::{key_custody_allowed, whole_second_fraction, KeyPolicy};
+use crate::rules::transport::{
+    key_custody_allowed, key_generation_allowed, key_role, whole_second_fraction, KeyPolicy,
+    KeyRole,
+};
 use layer2_core::bots::{Bot, BotError, BotKeyRef, BotKeyRole};
 use reqwest::Method;
 use serde::Deserialize;
@@ -65,17 +68,18 @@ pub fn name(bot: &Bot, role: BotKeyRole) -> String {
         bot.generation
     )
 }
+// Proof open — Prove the exact Bot name prefix and canonical decimal conversion around the verified generation and role checks.
 fn role(bot: &Bot, name: &str) -> Option<BotKeyRole> {
     let rest = name.strip_prefix(&format!("cma:bot:{}:", bot.bot_id))?;
     let (role, generation) = rest.split_once(':')?;
     let parsed: u64 = generation.parse().ok()?;
-    if parsed == 0 || parsed > bot.generation || parsed.to_string() != generation {
+    if !key_generation_allowed(parsed, bot.generation) || parsed.to_string() != generation {
         return None;
     }
-    match role {
-        "agent" => Some(BotKeyRole::Agent),
-        "route" => Some(BotKeyRole::Route),
-        _ => None,
+    match key_role(role) {
+        Some(KeyRole::Agent) => Some(BotKeyRole::Agent),
+        Some(KeyRole::Route) => Some(BotKeyRole::Route),
+        None => None,
     }
 }
 impl Key {

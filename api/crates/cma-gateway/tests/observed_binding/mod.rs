@@ -345,6 +345,11 @@ async fn provider_key_observation_requires_exact_owner_and_route_custody() {
         "key-fixture"
     );
     for (field, wrong) in [
+        ("name", json!("cma:bot:bot_fixture:route:0")),
+        ("name", json!("cma:bot:bot_fixture:route:2")),
+        ("name", json!("cma:bot:bot_fixture:route:01")),
+        ("name", json!("cma:bot:bot_fixture:Route:1")),
+        ("name", json!("cma:bot:other:route:1")),
         (
             "credential_source",
             json!({"type":"org","org_id":"member-id"}),
@@ -369,6 +374,62 @@ async fn provider_key_observation_requires_exact_owner_and_route_custody() {
                 Err(BotError::Forbidden)
             ),
             "{field}"
+        );
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn active_route_reports_the_first_retained_or_foreign_refusal() {
+    use cma_gateway::gateway::nyxid::NyxidClient;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let api = Arc::new(Mutex::new(Value::Null));
+    let server = tokio::spawn({
+        let api = api.clone();
+        async move {
+            let router = Router::new()
+                .route(
+                    "/api/v1/channel-conversations",
+                    get(|State(value): State<Arc<Mutex<Value>>>| async move {
+                        Json(value.lock().unwrap().clone())
+                    }),
+                )
+                .with_state(api);
+            axum::serve(listener, router).await.unwrap();
+        }
+    });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    let mut bot = bot();
+    bot.request.external_bot_id = "bot-fixture".into();
+    bot.resources.route_id = Some("retained-route".into());
+    let held = ["held-key".into()];
+    let retained = json!({
+        "id":"retained-route", "channel_bot_id":"bot-fixture", "platform":"telegram",
+        "agent_api_key_id":"held-key", "platform_conversation_id":"*",
+        "default_agent":true, "is_active":true,
+    });
+    let mut inactive = retained.clone();
+    inactive["is_active"] = false.into();
+    let mut foreign = retained.clone();
+    foreign["id"] = "foreign-route".into();
+    for (rows, result) in [
+        (vec![], Ok(None)),
+        (vec![retained], Ok(Some("held-key".into()))),
+        (
+            vec![inactive.clone(), foreign.clone()],
+            Err(BotError::Unavailable),
+        ),
+        (vec![foreign, inactive], Err(BotError::Forbidden)),
+    ] {
+        *api.lock().unwrap() = json!({"total":rows.len(),"conversations":rows});
+        assert_eq!(
+            client.active_route_key("fixture", &bot, &held).await,
+            result
         );
     }
     server.abort();

@@ -3,6 +3,37 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("audit_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReplayDisposition {
+    Exact,
+    Conflicting,
+}
+
+// Rule — Only an exact audit replay may receive the success response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_disposition_rule(exact, result)))]
+pub fn replay_disposition(exact: bool) -> ReplayDisposition {
+    if exact {
+        ReplayDisposition::Exact
+    } else {
+        ReplayDisposition::Conflicting
+    }
+}
+
+// Rule — Organization scope carries an organization. A web session belongs only to the web client.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_identity_scope(organization, owner, web, web_session, result)))]
+pub fn identity_scope_allowed(
+    organization: bool,
+    owner: Option<bool>,
+    web: bool,
+    web_session: bool,
+) -> bool {
+    let owner_valid = match owner {
+        Some(valid) => organization && valid,
+        None => !organization,
+    };
+    owner_valid && web == web_session
+}
+
 // Rule — Audit custody and replay require the same optional field, down to the supplied text.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == same_audit_field(observed, expected)))]
 pub fn field_matches(observed: Option<&str>, expected: Option<&str>) -> bool {

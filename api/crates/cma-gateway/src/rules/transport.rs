@@ -4,6 +4,30 @@ use vstd::prelude::*;
 include!("transport_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum KeyRole {
+    Agent,
+    Route,
+}
+
+// Rule — A key generation identifies a retained generation from one through the current generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_key_generation(generation, current, result)))]
+pub fn key_generation_allowed(generation: u64, current: u64) -> bool {
+    generation > 0 && generation <= current
+}
+
+// Rule — Recognize only the exact provider key role labels stored in a Bot key name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_role_rule(label, result)))]
+pub fn key_role(label: &str) -> Option<KeyRole> {
+    if label == "agent" {
+        Some(KeyRole::Agent)
+    } else if label == "route" {
+        Some(KeyRole::Route)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct KeyPolicy<'a> {
     pub owner_matches: bool,
     pub scope: &'a str,

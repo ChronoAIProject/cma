@@ -1,7 +1,7 @@
 //! Owner-only channel metadata and bounded route mutations.
 use super::EffectAdmission;
 use crate::rules::{
-    provider_observation::{matches_bot, matches_route},
+    provider_observation::{active_route, matches_bot, matches_route, ActiveRoute},
     transport::inventory_complete,
 };
 use cma_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
@@ -163,22 +163,17 @@ impl NyxidClient {
             .as_deref()
             .ok_or(BotError::Unavailable)?;
         identifier(expected)?;
-        let routes = self.routes_for_bot(token, bot).await?;
-        let mut retained = None;
-        for route in routes {
-            if route.id == expected {
-                route.require(bot, owned)?;
-                if !route.is_active {
-                    return Err(BotError::Unavailable);
-                }
-                retained = Some(route.agent_api_key_id);
-            } else if owned.contains(&route.agent_api_key_id)
-                || route.channel_bot_id.as_deref() == Some(&bot.request.external_bot_id)
-            {
-                return Err(BotError::Forbidden);
-            }
+        // The complete inventory read has already validated every route ID.
+        let mut routes = self.routes_for_bot(token, bot).await?;
+        match active_route(&routes, expected, &bot.request.external_bot_id, owned) {
+            ActiveRoute::Retained(index) => Ok(Some(routes.swap_remove(index).agent_api_key_id)),
+            ActiveRoute::Absent => Ok(None),
+            ActiveRoute::Foreign => Err(BotError::Forbidden),
+            ActiveRoute::Invalid => Err(BotError::Invalid(
+                "route ownership or routing conflicts with this bot".into(),
+            )),
+            ActiveRoute::Inactive => Err(BotError::Unavailable),
         }
-        Ok(retained)
     }
     pub async fn delete_routes(
         &self,

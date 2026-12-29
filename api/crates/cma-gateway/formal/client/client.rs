@@ -210,6 +210,17 @@ pub fn check_audit_replay() {
     assert(exact && !wrong_route && !wrong_method && !missing); // checks audit_replay_fields with check_audit_replay in audit_writer_requires_exact_writer_and_safe_route
 }
 
+pub fn check_replay_disposition(exact: bool) {
+    let outcome = cma_gateway::audit::replay_disposition(exact);
+    assert((outcome is Conflicting) == !exact); // checks replay_disposition_rule with check_replay_disposition in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_scope(org: bool, owner: Option<bool>, web: bool, session: bool) {
+    let allowed = cma_gateway::audit::identity_scope_allowed(org, owner, web, session);
+    let ghost expected = match owner { Some(good) => good && org, None => !org } && web == session;
+    assert(allowed == expected); // checks audit_identity_scope with check_audit_scope in audit_writer_requires_exact_writer_and_safe_route
+}
+
 pub fn check_audit_route(unknown: bool, route: &[u8]) {
     let accepted = audit_route_allowed(unknown, route);
     let ghost expected = unknown || route@[0] == b'/' && 1 <= route.len() <= 256 && forall |i: int|
@@ -258,6 +269,18 @@ pub fn check_key_custody() {
     assert(personal && !foreign && !route_grants); // checks key_custody_rule with check_key_custody in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
 }
 
+pub fn check_key_generation(generation: u64, current: u64) {
+    let accepted = cma_gateway::transport::key_generation_allowed(generation, current);
+    assert(accepted == !(generation == 0 || current < generation)); // checks retained_key_generation with check_key_generation in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+}
+
+pub fn check_key_role(label: &str) {
+    use cma_gateway::transport::{key_role, KeyRole};
+    let role = key_role(label);
+    let ghost expected = if label@ == "agent"@ { Some(KeyRole::Agent) } else if label@ == "route"@ { Some(KeyRole::Route) } else { None };
+    assert(role == expected); // checks key_role_rule with check_key_role in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+}
+
 pub fn check_provider_bot(expected: &str, owner: &str, bot: &str, seen: &str, active: bool, platform: &str) {
     let result = cma_gateway::transport::provider_bot_matches(expected, owner, bot, seen, active, platform);
     let ghost match_ = expected@ == bot@ && owner@ == seen@ && active
@@ -293,6 +316,25 @@ pub fn check_held_keys(keys: &[String], requested: &str) {
     let accepted = cma_gateway::provider_observation::holds_key(keys, requested);
     let ghost found = exists |i: int| 0 <= i < keys.len() && keys@[i]@ == requested@;
     assert(accepted == found); // checks held_key with check_held_keys in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_active_route_order(rows: &[cma_gateway::provider_observation::Route], keys: &[String])
+    requires
+        rows.len() == 2,
+        rows@[0].id@ == "retained"@,
+        rows@[0].channel_bot_id is Some,
+        rows@[0].channel_bot_id->Some_0@ == "bot"@,
+        rows@[0].platform@ == "telegram"@,
+        rows@[0].default_agent,
+        rows@[0].platform_conversation_id@ == "*"@,
+        !rows@[0].is_active,
+        keys.len() == 1,
+        keys@[0]@ == rows@[0].agent_api_key_id@,
+        rows@[1].id@ != "retained"@,
+        keys@[0]@ == rows@[1].agent_api_key_id@,
+{
+    let result = cma_gateway::provider_observation::active_route(rows, "retained", "bot", keys);
+    assert(result is Inactive); // checks active_route_rule with check_active_route_order in observed_binding::active_route_reports_the_first_retained_or_foreign_refusal
 }
 
 pub fn check_inventory(total: u64, count: usize) {

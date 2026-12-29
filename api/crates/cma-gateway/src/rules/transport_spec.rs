@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn retained_key_generation(generation: u64, current: u64, result: bool) -> bool {
+    result == (1 <= generation as int <= current as int)
+}
+
+pub open spec fn key_role_rule(label: &str, result: Option<KeyRole>) -> bool {
+    match result {
+        Some(KeyRole::Agent) => label@ == "agent"@,
+        Some(KeyRole::Route) => label@ == "route"@,
+        None => label@ != "agent"@ && label@ != "route"@,
+    }
+}
+
 pub open spec fn key_custody_rule(policy: KeyPolicy, result: bool) -> bool {
     let needs_route_constraints = policy.route_key ==> (
         policy.services == 0 && policy.nodes == 0 && match policy.platform {

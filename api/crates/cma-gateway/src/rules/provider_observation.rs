@@ -83,3 +83,49 @@ pub fn holds_key(keys: &[String], requested: &str) -> bool {
     }
     false
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ActiveRoute {
+    Retained(usize),
+    Absent,
+    Foreign,
+    Invalid,
+    Inactive,
+}
+
+// Rule — Refuse the earliest conflicting or unusable row in inventory order. Otherwise select the retained route or report absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_route_rule(routes@, expected, bot, owned@, result)))]
+pub fn active_route(routes: &[Route], expected: &str, bot: &str, owned: &[String]) -> ActiveRoute {
+    let mut selected: Option<usize> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= routes.len(),
+            forall |i: int| 0 <= i < index ==> route_refusal(routes@[i], expected, bot, owned@).is_none(),
+            last_matching_route(routes@, index as int, expected, selected),
+        decreases routes.len() - index
+    ))]
+    while index < routes.len() {
+        let route = &routes[index];
+        if route.id.as_str() == expected {
+            if !matches_route(route, bot, owned) {
+                return ActiveRoute::Invalid;
+            }
+            if !route.is_active {
+                return ActiveRoute::Inactive;
+            }
+            selected = Some(index);
+        } else if holds_key(owned, route.agent_api_key_id.as_str())
+            || match &route.channel_bot_id {
+                Some(id) => id.as_str() == bot,
+                None => false,
+            }
+        {
+            return ActiveRoute::Foreign;
+        }
+        index += 1;
+    }
+    match selected {
+        Some(index) => ActiveRoute::Retained(index),
+        None => ActiveRoute::Absent,
+    }
+}
