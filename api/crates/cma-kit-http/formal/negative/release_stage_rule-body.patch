@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -423,7 +423,7 @@
+@@ -442,7 +442,7 @@
  pub fn release_stage<const N: usize>(classes: &mut [bool; N], released: usize) -> bool {
      let keep = keep_caller(classes, released);
      classes[released] = false;

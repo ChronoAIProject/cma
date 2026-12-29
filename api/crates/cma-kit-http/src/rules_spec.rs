@@ -133,6 +133,25 @@ pub open spec fn mapped_address_rule(address: u128, result: Option<u32>) -> bool
     }
 }
 
+pub open spec fn canonical_address_rule(address: Address, result: Address) -> bool {
+    match (address, result) {
+        (Address::V4(input), Address::V4(output)) => input == output,
+        (Address::V6(input), Address::V4(output)) => mapped_address_rule(input, Some(output)),
+        (Address::V6(input), Address::V6(output)) => input == output && mapped_address_rule(input, None),
+        _ => false,
+    }
+}
+
+pub open spec fn normalize_address_rule(address: Address, result: Address) -> bool {
+    match result {
+        Address::V4(_) => canonical_address_rule(address, result),
+        Address::V6(prefix) => match address {
+            Address::V6(bits) => mapped_address_rule(bits, None) && network_prefix_rule(bits, prefix),
+            Address::V4(_) => false,
+        },
+    }
+}
+
 pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {
     v4_rule(
         (address as int / 16_777_216) as u8,

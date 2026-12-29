@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -520,7 +520,7 @@
+@@ -539,7 +539,7 @@
  pub fn lease_event(outcome: &Result<bool, LeaseRefusal>) -> LeaseEvent {
      match outcome {
          Ok(true) => LeaseEvent::Charged,

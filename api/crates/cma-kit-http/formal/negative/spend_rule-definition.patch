@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -181,10 +181,7 @@
+@@ -200,10 +200,7 @@
  }
 
  pub open spec fn spend_rule(remaining: u32, result: Option<u32>) -> bool {

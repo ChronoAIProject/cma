@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -213,12 +213,5 @@
+@@ -232,12 +232,5 @@
      window: &LeaseWindow,
      result: LeaseObservation,
  ) -> bool {
