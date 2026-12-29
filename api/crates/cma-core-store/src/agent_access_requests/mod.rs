@@ -19,10 +19,13 @@ pub mod record_checks;
 pub mod worker;
 pub mod worker_rules;
 pub use phase::AgentAccessPhase;
-use phase::{decision_is_valid, evidence_is_valid, DecisionKind, PhaseEvidence};
+use phase::{
+    decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid,
+    record_lease_is_valid, DecisionKind, LeaseObservation, PhaseEvidence,
+};
 
 impl AgentAccessPhase {
-    // formal: core — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::phase::AgentAccessPhase::select_status
+    // formal: blocked — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::access_request_phases_keep_their_stored_tags_and_public_status
     pub fn status(self) -> AgentAccessStatus {
         use AgentAccessStatus::*;
         self.select_status([Pending, Connecting, Applying, Succeeded, Denied, Failed])
@@ -103,16 +106,16 @@ pub struct AgentAccessProgress {
     pub notification_command_id: Option<AgentCommandId>,
 }
 impl AgentAccessProgress {
-    // formal: blocked — Prefer the explicitly delivered conversation generation, otherwise preserve the historical runtime provision generation. | layer2_core RuntimeBinding | The legacy runtime value has no verified field imports.
+    // formal: core — Prefer the explicit conversation generation and retain the historical runtime fallback. | layer2_core RuntimeBinding | Read the legacy provision generation from the stored delivered runtime. | agent_access_requests::phase::delivered_generation
     pub fn delivered_conversation_generation(&self) -> Option<u64> {
-        self.delivered_conversation_generation.or_else(|| {
-            self.delivered_runtime
-                .as_ref()
-                .and_then(|runtime| runtime.provision_generation)
-        })
+        let legacy = self
+            .delivered_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.provision_generation);
+        delivered_generation(self.delivered_conversation_generation, legacy)
     }
 
-    // formal: blocked — Keep established progress and require the immutable fields to match exactly. | layer2_core runtime, credential and command values | Whole-value equality uses legacy opaque types.
+    // formal: blocked — Keep established progress and require the immutable fields to match exactly. | layer2_core runtime, credential and command values | Whole-value equality uses legacy opaque types. | agent_access_requests::access_request_progress_keeps_legacy_generation_and_existing_evidence
     pub fn extends(&self, previous: &Self) -> bool {
         self.renewed_from == previous.renewed_from
             && (previous.notification_intent.is_none()
@@ -145,7 +148,7 @@ pub enum AgentAccessScopeMode {
     },
 }
 impl AgentAccessScopeMode {
-    // formal: blocked — Omit the stored scope mode only for Additive. | layer2_core ServiceId | The legacy vector element in the other variant has no verified import.
+    // formal: blocked — Omit the stored scope mode only for Additive. | layer2_core ServiceId | The legacy vector element in the other variant has no verified import. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
     fn is_additive(&self) -> bool {
         matches!(self, Self::Additive)
     }
@@ -178,7 +181,7 @@ pub struct AgentAccessRecord {
     pub error: Option<String>,
 }
 impl AgentAccessRecord {
-    // formal: blocked — Project the persisted request into its public Sandbox result. | layer2_core public request type | The result combines legacy typed identity and proposal fields.
+    // formal: blocked — Project the persisted request into its public Sandbox result. | layer2_core public request type | The result combines legacy typed identity and proposal fields. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
     pub fn view(&self) -> AgentAccessRequest {
         AgentAccessRequest {
             id: self.id.clone(),
@@ -193,7 +196,7 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Return the exact approved scope or the existing conflict. | layer2_core ServiceId | The returned slice contains legacy IDs.
+    // formal: blocked — Return the exact approved scope or the existing conflict. | layer2_core ServiceId | The returned slice contains legacy IDs. | agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
     pub fn approved_services(&self) -> Result<&[ServiceId], AgentAccessError> {
         match &self.decision {
             Some(AgentAccessDecision::Approved { services, .. }) => Ok(services),
@@ -201,7 +204,7 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Project the exact approved connection. | layer2_core ServiceConnectionSelection | The return type is a legacy domain value.
+    // formal: blocked — Project the exact approved connection. | layer2_core ServiceConnectionSelection | The return type is a legacy domain value. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
     pub fn approved_connection(&self) -> Option<&ServiceConnectionSelection> {
         match &self.decision {
             Some(AgentAccessDecision::Approved { connection, .. }) => connection.as_ref(),
@@ -209,7 +212,7 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Project the approved connection binding only. | layer2_core SandboxId | The stored binding nests a legacy identity.
+    // formal: blocked — Project the approved connection binding only. | layer2_core SandboxId | The stored binding nests a legacy identity. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
     pub fn approved_connection_binding(&self) -> Option<&ConnectionApprovalBinding> {
         match &self.decision {
             Some(AgentAccessDecision::Approved {
@@ -219,7 +222,7 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Validate stored identity, phase evidence, progress and approval before persistence. | layer2_core, canonical digest | The executable phase and evidence decisions have separate contracts. Cross-record and notification validation still use legacy types.
+    // formal: blocked — Validate stored identity, phase evidence, progress and approval before persistence. | layer2_core, canonical digest | The executable phase and evidence decisions have separate contracts. Cross-record and notification validation still use legacy types. | agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
     fn validate(&self) -> Result<(), AgentAccessError> {
         self.proposal.validate()?;
         let identity = &self.requester;
@@ -243,13 +246,16 @@ impl AgentAccessRecord {
                 },
                 self.approved_at.is_some(),
             )
-            || (self.phase.terminal() && self.lease.is_some())
-            || self.lease.as_ref().is_some_and(|lease| {
-                lease.id != self.id
-                    || lease.token.is_empty()
-                    || lease.holder.is_empty()
-                    || lease.expires_at <= 0
-            })
+            || !record_lease_is_valid(
+                &self.id,
+                self.phase,
+                self.lease.as_ref().map(|lease| LeaseObservation {
+                    request_id: &lease.id,
+                    token: &lease.token,
+                    holder: &lease.holder,
+                    expires_at: lease.expires_at,
+                }),
+            )
             || !evidence_is_valid(
                 self.phase,
                 PhaseEvidence {
@@ -280,13 +286,12 @@ impl AgentAccessRecord {
                                 | AgentAccessPhase::Succeeded
                                 | AgentAccessPhase::Failed
                         )
-                        || intent.agent_revision == 0
-                        || intent.agent_revision > i64::MAX as u64
-                        || intent.attempt > 64
-                        || intent
-                            .target_turn
-                            .is_some_and(|turn| turn == 0 || turn > i64::MAX as u64)
-                        || intent.previous_commands.len() > intent.attempt as usize
+                        || !notification_history_is_valid(
+                            intent.attempt,
+                            intent.agent_revision,
+                            intent.target_turn,
+                            intent.previous_commands.len(),
+                        )
                         || intent.previous_commands.iter().any(|id| {
                             id.as_str().is_empty()
                                 || Some(id) == self.progress.notification_command_id.as_ref()
@@ -362,7 +367,7 @@ impl AgentAccessRecord {
     }
 }
 
-// formal: blocked — Read only a valid document with a matching envelope identity. | BSON and caller decoder | Decode, validation and envelope failures map to Unavailable.
+// formal: blocked — Read only a valid document with a matching envelope identity. | BSON and caller decoder | Decode, validation and envelope failures map to Unavailable. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
 pub fn read(
     value: &Document,
     decode: impl FnOnce(&Document) -> Result<AgentAccessRecord, String>,
@@ -376,7 +381,7 @@ pub fn read(
     }
     Ok(record)
 }
-// formal: blocked — Write the exact versioned record envelope after validation. | BSON and Serde | The driver owns serialization and its failure.
+// formal: blocked — Write the exact versioned record envelope after validation. | BSON and Serde | The driver owns serialization and its failure. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
 pub fn document(
     record: &AgentAccessRecord,
     schema_version: i64,
@@ -387,20 +392,20 @@ pub fn document(
         "record": record_bson(record).map_err(|_| AgentAccessError::Unavailable)?},
     )
 }
-// formal: blocked — Bind the request, schema, lease token, worker and strict expiry. | BSON | The driver owns Document construction.
+// formal: blocked — Bind the request, schema, lease token, worker and strict expiry. | BSON | The driver owns Document construction. | agent_access_requests::access_request_lease_filter_retains_the_exact_fence_and_cutoff
 pub fn lease_filter(lease: &AgentAccessLease, now: i64, schema_version: i64) -> Document {
     doc! {"_id": &lease.id, "document_schema_version": schema_version,
     "record.lease.id": &lease.id, "record.lease.token": &lease.token,
     "record.lease.holder": &lease.holder, "record.lease.expires_at": {"$gt": now}}
 }
-// formal: blocked — Digest the versioned creation identity and exact request key. | canonical digest | The unchanged domain digest takes a legacy creation record.
+// formal: blocked — Digest the versioned creation identity and exact request key. | canonical digest | The unchanged domain digest takes a legacy creation record. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
 pub fn request_id(identity: &AgentAccessRequester, key: &str) -> Result<String, AgentAccessError> {
     Ok(format!(
         "aar_{}",
         digest(&("agent-access-request-v1", &identity.creation, key))?
     ))
 }
-// formal: blocked — Use the domain canonical digest and map serialization failures to Unavailable. | layer2_core, serde | The domain digest and its input are opaque here.
+// formal: blocked — Use the domain canonical digest and map serialization failures to Unavailable. | layer2_core, serde | The domain digest and its input are opaque here. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
 pub fn digest(value: &impl Serialize) -> Result<String, AgentAccessError> {
     layer2_core::profiles::content_digest(value).map_err(|_| AgentAccessError::Unavailable)
 }

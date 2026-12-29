@@ -102,3 +102,59 @@ pub fn evidence_is_valid(phase: AgentAccessPhase, evidence: PhaseEvidence) -> bo
         && (!delivering || evidence.hot_update || evidence.revive)
         && (!matches!(phase, Succeeded) || evidence.notification)
 }
+
+/// Older records used the runtime's generation for the delivered conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivered_generation_matches(stored, legacy, result)))]
+pub fn delivered_generation(stored: Option<u64>, legacy: Option<u64>) -> Option<u64> {
+    match stored {
+        Some(_) => stored,
+        None => legacy,
+    }
+}
+
+/// A retained notification can refer only to a storable revision and turn.
+/// One previous command may be recorded per completed attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures notification_history_fits(attempt, revision, turn, history, valid)))]
+pub fn notification_history_is_valid(
+    attempt: u32,
+    revision: u64,
+    turn: Option<u64>,
+    history: usize,
+) -> bool {
+    if revision == 0 || revision > i64::MAX as u64 || attempt > 64 {
+        return false;
+    }
+    match turn {
+        Some(turn) if turn == 0 || turn > i64::MAX as u64 => false,
+        _ => history <= attempt as usize,
+    }
+}
+
+/// A stored worker lease must name the exact request, token and holder.
+/// A terminal request must not retain any worker lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LeaseObservation<'a> {
+    pub request_id: &'a str,
+    pub token: &'a str,
+    pub holder: &'a str,
+    pub expires_at: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures record_lease_fits(id, phase, lease, valid)))]
+pub fn record_lease_is_valid(
+    id: &str,
+    phase: AgentAccessPhase,
+    lease: Option<LeaseObservation<'_>>,
+) -> bool {
+    match lease {
+        None => true,
+        Some(lease) => {
+            !phase.terminal()
+                && lease.request_id == id
+                && !lease.token.is_empty()
+                && !lease.holder.is_empty()
+                && lease.expires_at > 0
+        }
+    }
+}

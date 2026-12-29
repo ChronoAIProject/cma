@@ -16,6 +16,14 @@ verus! {
             <==> total <= 4_194_304 && rows < limit)
     }
 
+    pub open spec fn consecutive_rule(before: i64, after: i64, valid: bool) -> bool {
+        valid == (after as int == before as int + 1)
+    }
+
+    pub open spec fn exact_total_rule(previous: i64, added: i64, total: i64, valid: bool) -> bool {
+        valid == (total as int == previous as int + added as int)
+    }
+
     pub open spec fn range_count_rule(first: i64, last: i64, count: i64, valid: bool) -> bool {
         let span = last as int - first as int;
         valid <==> i64::MIN as int <= span && count as int == 1 + span
@@ -58,6 +66,10 @@ verus! {
             expected.cohort@, expected.home@);
         format == 1 && request == (observed.operation@, observed.sandbox@, observed.source@,
             observed.cohort@, observed.home@)
+    }
+
+    pub open spec fn exclusion_window_rule(qualified: u64, expires: u64, now: u64, accepted: bool) -> bool {
+        accepted == (qualified <= now < expires && expires as int - qualified as int <= 86_400)
     }
 
     #[verifier::prophetic]
@@ -148,6 +160,12 @@ verus! {
             <==> 0 <= raw && raw <= max)
     }
 
+    pub open spec fn increment_attempt_rule(attempt: u32, result: u32) -> bool {
+        &&& attempt <= result
+        &&& result as int <= attempt as int + 1
+        &&& (result == attempt <==> attempt == u32::MAX)
+    }
+
     pub open spec fn bit_at(value: u64, bit: u64) -> u64 {
         (value >> bit) & 1
     }
@@ -177,6 +195,18 @@ verus! {
             CommitObservation::Ambiguous(Some(at)) => plan == CommitPlan::ReadSnapshotAt(at),
             _ => true,
         }
+    }
+
+    pub open spec fn complete_census_rule(
+        rows: usize, distinct: usize, expected: usize, all_expected: bool, valid: bool,
+    ) -> bool {
+        let duplicate_rows = rows as int - distinct as int;
+        let missing_namespaces = expected as int - distinct as int;
+        valid == (all_expected && (duplicate_rows, missing_namespaces) == (0, 0))
+    }
+
+    pub open spec fn failed_epoch_rule(active: Option<u64>, failed: u64, current: bool) -> bool {
+        current == (active == Some(failed))
     }
 
     pub open spec fn commit_evidence_rule(
@@ -257,6 +287,10 @@ verus! {
 
     pub open spec fn census_has_namespace(previous: Seq<&str>, name: &str) -> bool {
         exists |i: int| 0 <= i < previous.len() && previous[i]@ == name@
+    }
+
+    pub open spec fn census_membership_rule(previous: Seq<&str>, name: &str, found: bool) -> bool {
+        found == census_has_namespace(previous, name)
     }
 
     #[verifier::prophetic]

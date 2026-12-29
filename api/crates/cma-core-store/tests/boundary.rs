@@ -84,6 +84,42 @@ fn archive_request_requires_unique_pinned_primary_roots() {
 }
 
 #[test]
+fn archive_request_binds_its_operation_and_exclusion_authority() {
+    let mut request = archive_request();
+    request.sandbox_id = "é".repeat(256);
+    assert_eq!(request.validate(), Ok(()));
+
+    let valid = serde_json::to_value(&request).unwrap();
+    for (field, value) in [
+        ("format", json!(2)),
+        (
+            "operation_id",
+            json!("00000000-0000-0000-0000-000000000000"),
+        ),
+        (
+            "operation_id",
+            json!("A0000000-0000-4000-8000-000000000001"),
+        ),
+        ("operation_id", json!("00000000000040008000000000000001")),
+        ("sandbox_id", json!("é".repeat(257))),
+        ("home_identity", json!("")),
+        ("home_identity", json!("home\u{85}identity")),
+        ("expected_revision", json!(0)),
+        ("epoch", json!(0)),
+        ("source_sha256", json!("A".repeat(64))),
+        ("retirement_intent_sha256", json!("b".repeat(63))),
+        ("cohort_sha256", json!("c".repeat(65))),
+        ("exclusion_sha256", json!("g".repeat(64))),
+        ("exclusion_receipt", json!("fixture/exclusion.json")),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        let decoded: Request = serde_json::from_value(invalid).unwrap();
+        assert_eq!(decoded.validate(), Err(REFUSED), "{field}");
+    }
+}
+
+#[test]
 fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
     let request = archive_request();
     assert_eq!(request.validate(), Ok(()));
@@ -521,3 +557,8 @@ async fn transaction_page_reports_exact_limits_and_driver_errors() {
         Some("fixture read failed")
     );
 }
+
+#[path = "boundary/agent_access_requests.rs"]
+mod agent_access_requests;
+#[path = "boundary/workspace_worker_store.rs"]
+mod workspace_worker_store;

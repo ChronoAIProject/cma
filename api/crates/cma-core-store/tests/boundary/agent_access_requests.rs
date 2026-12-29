@@ -242,3 +242,237 @@ fn access_request_document_refuses_inconsistent_phase_evidence() {
     record.phase = Succeeded;
     assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
 }
+
+#[test]
+fn access_request_progress_keeps_legacy_generation_and_existing_evidence() {
+    let mut progress = AgentAccessProgress::default();
+    assert_eq!(progress.delivered_conversation_generation(), None);
+    let mut legacy_runtime = read(&pending_document(), decode).unwrap().requester.runtime;
+    legacy_runtime.provision_generation = Some(4);
+    progress.delivered_runtime = Some(legacy_runtime);
+    assert_eq!(progress.delivered_conversation_generation(), Some(4));
+    assert!(progress.extends(&AgentAccessProgress::default()));
+    let previous = progress.clone();
+    progress.grant_generation_floor = Some(6);
+    assert!(progress.extends(&previous));
+    progress.delivered_conversation_generation = Some(8);
+    assert_eq!(progress.delivered_conversation_generation(), Some(8));
+    assert!(!progress.extends(&previous));
+    progress.delivered_conversation_generation = None;
+    progress.delivered_runtime = None;
+    assert!(!progress.extends(&previous));
+}
+
+#[test]
+fn access_request_owner_authority_keeps_the_retained_policy_and_token_grammar() {
+    use cma_core_store::agent_access_requests::valid_owner_authorization;
+
+    let mut value = AgentAuthorizationRevision {
+        replay_principal: None,
+        authority_id: "personal:fixture".into(),
+        policy_revision: 1,
+        grant_revision: None,
+    };
+    assert!(valid_owner_authorization(&value));
+    value.policy_revision = 0;
+    assert!(!valid_owner_authorization(&value));
+    value.policy_revision = 1;
+    value.grant_revision = Some(1);
+    assert!(!valid_owner_authorization(&value));
+    value.grant_revision = None;
+    for id in ["personal:", "personal:line\nbreak", "owner-api:abcdef:10"] {
+        value.authority_id = id.into();
+        assert!(!valid_owner_authorization(&value));
+    }
+    let lower = "a".repeat(64);
+    for (id, expected) in [
+        (format!("owner-api:{lower}:1"), true),
+        (format!("owner-api:{lower}:+001"), true),
+        (format!("owner-api:{lower}:0"), false),
+        (format!("owner-api:{lower}:18446744073709551616"), false),
+        (format!("owner-api:{}:1", "A".repeat(64)), false),
+    ] {
+        value.authority_id = id;
+        assert_eq!(valid_owner_authorization(&value), expected);
+    }
+}
+
+#[test]
+fn access_request_document_enforces_notification_attempt_and_sequence_bounds() {
+    use cma_core_store::agent_access_requests::{
+        AgentAccessHotUpdate, AgentAccessNotificationIntent,
+    };
+    use layer2_core::sandbox::SandboxCredentialAuthority;
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    record.phase = AgentAccessPhase::Notifying;
+    record.approved_at = Some("approved".into());
+    record.decision = Some(AgentAccessDecision::Approved {
+        command_key_hash: "a".repeat(64),
+        services: vec![ServiceId::new("github")],
+        connection: None,
+        connection_binding: None,
+        authorization: AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "personal:fixture".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        },
+    });
+    let mut runtime = record.requester.runtime.clone();
+    runtime.provision_generation = Some(3);
+    record.progress = AgentAccessProgress {
+        hot_update: Some(AgentAccessHotUpdate {
+            runtime: runtime.clone(),
+            lifecycle_next_authority: 1,
+        }),
+        grant_generation_floor: Some(2),
+        delivered_runtime: Some(runtime),
+        delivered_credential: Some(SandboxCredentialAuthority {
+            generation: 2,
+            provider_key_id: "key-fixture".into(),
+            provider_state_version: 1,
+            issued_at: "issued".into(),
+            expires_at: "expires".into(),
+            grant_fingerprint: "grant-fixture".into(),
+        }),
+        ..AgentAccessProgress::default()
+    };
+    let accepted = AgentAccessNotificationIntent {
+        attempt: 64,
+        agent_revision: i64::MAX as u64,
+        target_turn: Some(i64::MAX as u64),
+        previous_commands: vec![],
+    };
+    record.progress.notification_intent = Some(accepted.clone());
+    assert!(document(&record, 7).is_ok());
+    for refused in [
+        AgentAccessNotificationIntent {
+            attempt: 0,
+            previous_commands: vec![layer2_core::ids::AgentCommandId::generate()],
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            attempt: 65,
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            agent_revision: i64::MAX as u64 + 1,
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            agent_revision: 0,
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            target_turn: Some(0),
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            target_turn: Some(i64::MAX as u64 + 1),
+            ..accepted
+        },
+    ] {
+        record.progress.notification_intent = Some(refused);
+        assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    }
+}
+
+#[test]
+fn access_request_document_requires_exact_nonterminal_worker_custody() {
+    let mut record = read(&pending_document(), decode).unwrap();
+    let accepted = AgentAccessLease {
+        id: record.id.clone(),
+        token: "lease-token".into(),
+        holder: "worker-fixture".into(),
+        expires_at: 1,
+    };
+    record.lease = Some(accepted.clone());
+    assert!(document(&record, 7).is_ok());
+    for refused in [
+        AgentAccessLease {
+            id: "different-request".into(),
+            ..accepted.clone()
+        },
+        AgentAccessLease {
+            token: String::new(),
+            ..accepted.clone()
+        },
+        AgentAccessLease {
+            holder: String::new(),
+            ..accepted.clone()
+        },
+        AgentAccessLease {
+            expires_at: 0,
+            ..accepted.clone()
+        },
+    ] {
+        record.lease = Some(refused);
+        assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    }
+    record.lease = Some(accepted);
+    record.phase = AgentAccessPhase::Failed;
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.lease = None;
+    assert!(document(&record, 7).is_ok());
+}
+
+#[test]
+fn notification_payload_retains_its_message_key_and_dispatch() {
+    use cma_core_store::agent_access_requests::AgentAccessNotificationIntent;
+    use layer2_core::sandbox::agent_io::{AgentCommand, AgentInput};
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    assert_eq!(record.notification_text(), Err(AgentAccessError::Conflict));
+
+    record.id = "request-fixture".into();
+    record.decision = Some(AgentAccessDecision::Approved {
+        services: vec![ServiceId::new("calendar"), ServiceId::new("github")],
+        command_key_hash: "a".repeat(64),
+        connection: None,
+        connection_binding: None,
+        authorization: AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "personal:owner".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        },
+    });
+    let text = "The owner approved service access request request-fixture. The updated agent key has been delivered to this Sandbox with access to: calendar, github. Continue the original task in this conversation and retry the service operation that needed access. Do not print or reveal credentials.";
+    assert_eq!(record.notification_text().unwrap(), text);
+    assert_eq!(
+        record.notification_key(),
+        "agent-access:request-fixture:ready"
+    );
+    assert_eq!(
+        record.notification_command().unwrap(),
+        AgentCommand::message(text),
+    );
+
+    record.progress.notification_intent = Some(AgentAccessNotificationIntent {
+        attempt: 0,
+        agent_revision: 1,
+        target_turn: Some(4),
+        previous_commands: vec![],
+    });
+    assert_eq!(
+        record.notification_key(),
+        "agent-access:request-fixture:ready"
+    );
+    assert_eq!(
+        record.notification_command().unwrap(),
+        AgentCommand::Steer {
+            input: AgentInput::text(text)
+        },
+    );
+    record
+        .progress
+        .notification_intent
+        .as_mut()
+        .unwrap()
+        .attempt = 2;
+    assert_eq!(
+        record.notification_key(),
+        "agent-access:request-fixture:ready:2"
+    );
+}

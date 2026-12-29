@@ -44,4 +44,42 @@ pub open spec fn evidence_fits_phase(
     }
 }
 
+
+pub open spec fn delivered_generation_matches(
+    stored: Option<u64>, legacy: Option<u64>, result: Option<u64>,
+) -> bool {
+    &&& (stored.is_some() ==> result == stored)
+    &&& (stored.is_none() ==> result == legacy)
+}
+
+
+pub open spec fn notification_history_fits(
+    attempt: u32, revision: u64, turn: Option<u64>, history: usize, valid: bool,
+) -> bool {
+    valid <==> {
+        &&& 1 <= revision <= 9_223_372_036_854_775_807
+        &&& (match turn {
+            Some(sequence) => 1 <= sequence <= 9_223_372_036_854_775_807,
+            None => true,
+        })
+        &&& history <= attempt <= 64
+    }
+}
+
+
+pub open spec fn record_lease_fits(
+    id: &str, phase: AgentAccessPhase, lease: Option<LeaseObservation>, valid: bool,
+) -> bool {
+    match lease {
+        None => valid,
+        Some(lease) => valid <==> {
+            &&& !phase_terminal(phase, true)
+            &&& lease.request_id@ == id@
+            &&& 0 < lease.token@.len()
+            &&& 0 < lease.holder@.len()
+            &&& 0 < lease.expires_at
+        },
+    }
+}
+
 }
