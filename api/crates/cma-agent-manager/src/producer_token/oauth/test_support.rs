@@ -1,5 +1,3 @@
-use super::ClientCredentialsProvider;
-use crate::producer_token::ProducerScope;
 use axum::{
     body::Bytes,
     extract::State,
@@ -72,15 +70,6 @@ impl Server {
             .unwrap();
         });
         Self { url, calls, task }
-    }
-    pub fn provider(&self) -> Arc<ClientCredentialsProvider> {
-        ClientCredentialsProvider::new(
-            &self.url,
-            "test client +&".into(),
-            "test secret +&".into(),
-            ProducerScope::Funding,
-        )
-        .unwrap()
     }
 }
 pub fn issued(value: &str, ttl: u64) -> (u16, String) {

@@ -47,6 +47,9 @@ mod outbox;
 mod runtime_policy;
 use cma_agent_manager::producer_token;
 #[cfg(test)]
+#[path = "../../cma-agent-manager/src/producer_token/oauth/test_support.rs"]
+mod producer_token_fixture;
+#[cfg(test)]
 use cma_auth::permissions;
 mod profile_authoring;
 mod profile_policy;

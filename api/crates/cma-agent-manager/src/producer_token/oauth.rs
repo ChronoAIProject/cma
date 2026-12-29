@@ -244,7 +244,7 @@ impl ProducerTokenProvider for ClientCredentialsProvider {
         self.get(Some(token)).await.map(Some)
     }
 }
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

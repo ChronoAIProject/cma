@@ -46,8 +46,6 @@ impl Workers {
                 ("agent_capacity_recovery", true),
                 ("agent_stale_turn_reconciliation", false),
                 ("agent_turn_timeout", true),
-                #[cfg(any(test, feature = "test-support"))]
-                ("home_backup_expiry", false),
             ]
             .into_iter()
             .map(|(name, required)| Activity::new(name, required))
@@ -80,8 +78,6 @@ struct State {
     discovery_started: Option<Instant>,
     reconciliation_started: Option<Instant>,
     observed_turn: bool,
-    #[cfg(any(test, feature = "test-support"))]
-    fault: Option<fault::Fault>,
 }
 
 impl State {
@@ -130,7 +126,7 @@ impl Snapshot {
     }
 }
 impl Activity {
-    fn new(name: &'static str, required: bool) -> Self {
+    pub fn new(name: &'static str, required: bool) -> Self {
         Self(Arc::new(Mutex::new(State {
             name,
             required,
@@ -143,9 +139,11 @@ impl Activity {
             discovery_started: None,
             reconciliation_started: None,
             observed_turn: false,
-            #[cfg(any(test, feature = "test-support"))]
-            fault: None,
         })))
+    }
+
+    pub fn shares_state_with(&self, other: &Activity) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
     fn update(
         &self,
@@ -302,10 +300,7 @@ where
             // a suspended scheduling future cannot cancel its execution children.
             let reason = {
                 let attempt = AssertUnwindSafe(async {
-                    let future = run(&mut owned, activity.clone(), shutdown.clone());
-                    #[cfg(any(test, feature = "test-support"))]
-                    let future = fault::inject(activity.clone(), future);
-                    future.await
+                    run(&mut owned, activity.clone(), shutdown.clone()).await
                 })
                 .catch_unwind();
                 tokio::pin!(attempt);
@@ -354,17 +349,5 @@ where
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn panic_next_poll(activity: &Activity) {
-    activity.0.lock().unwrap().fault = Some(fault::Fault::Panic);
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn stall_next_poll(activity: &Activity) {
-    activity.0.lock().unwrap().fault = Some(fault::Fault::Stall);
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod fault;
 #[cfg(test)]
 mod tests;

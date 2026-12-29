@@ -274,12 +274,17 @@ async fn cooldown_expires_once_and_repeated_failure_starts_a_new_bounded_window(
 async fn successful_retry_after_cooldown_requires_a_turn_and_resets_old_failure_backoff() {
     let activity = Workers::new().get("launches");
     let (stop, signal) = watch::channel(false);
+    let panic_next_poll = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let injected_failure = panic_next_poll.clone();
     let worker = spawn(
         0,
         activity.clone(),
         signal,
-        |attempt, activity, shutdown| {
-            Box::pin(async move {
+        move |attempt, activity, shutdown| {
+            use std::{future::Future, sync::atomic::Ordering};
+
+            let injected_failure = injected_failure.clone();
+            let mut future = Box::pin(async move {
                 *attempt += 1;
                 if *attempt <= 5 {
                     return;
@@ -292,7 +297,14 @@ async fn successful_retry_after_cooldown_requires_a_turn_and_resets_old_failure_
                         _ = cma_auth::shutdown::signalled(shutdown.clone()) => return,
                     }
                 }
-            })
+            });
+            Box::pin(std::future::poll_fn(move |context| {
+                assert!(
+                    !injected_failure.swap(false, Ordering::SeqCst),
+                    "injected scheduling panic"
+                );
+                future.as_mut().poll(context)
+            }))
         },
         |_| Box::pin(async {}),
     );
@@ -310,7 +322,7 @@ async fn successful_retry_after_cooldown_requires_a_turn_and_resets_old_failure_
         settle().await;
         assert!(activity.snapshot().available());
     }
-    panic_next_poll(&activity);
+    panic_next_poll.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::time::advance(Duration::from_secs(1)).await;
     settle().await;
     assert_eq!(activity.snapshot().state, "backoff");

@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-test-support = []
-
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
@@ -75,8 +72,10 @@ items = [
     "restart_delay",
     "worker_supervision",
     "worker_supervision::Activity",
+    "worker_supervision::Activity::new",
     "worker_supervision::Activity::reconciliation",
     "worker_supervision::Activity::scheduled",
+    "worker_supervision::Activity::shares_state_with",
     "worker_supervision::Activity::snapshot",
     "worker_supervision::Activity::waiting",
     "worker_supervision::DISCOVERY_DEADLINE",
@@ -91,18 +90,8 @@ items = [
     "worker_supervision::Workers::new",
     "worker_supervision::Workers::snapshot",
     "worker_supervision::discover",
-    "worker_supervision::fault",
-    "worker_supervision::fault::Fault",
-    "worker_supervision::fault::Fault::Exit",
-    "worker_supervision::fault::Fault::ExitThenStartupStall",
-    "worker_supervision::fault::Fault::Panic",
-    "worker_supervision::fault::Fault::Stall",
-    "worker_supervision::fault::arm",
-    "worker_supervision::fault::arm_named",
     "worker_supervision::idle_discovery_ticker",
-    "worker_supervision::panic_next_poll",
     "worker_supervision::spawn",
-    "worker_supervision::stall_next_poll",
 ]
 
 [[package.metadata.cma.does]]
@@ -381,13 +370,6 @@ items = [
     "producer_token::oauth::ClientCredentialsProvider",
     "producer_token::oauth::ClientCredentialsProvider::asking",
     "producer_token::oauth::ClientCredentialsProvider::new",
-    "producer_token::oauth::test_support",
-    "producer_token::oauth::test_support::Server",
-    "producer_token::oauth::test_support::Server::calls",
-    "producer_token::oauth::test_support::Server::new",
-    "producer_token::oauth::test_support::Server::provider",
-    "producer_token::oauth::test_support::Server::url",
-    "producer_token::oauth::test_support::issued",
 ]
 
 [[package.metadata.cma.does]]

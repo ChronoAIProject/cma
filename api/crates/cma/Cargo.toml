@@ -70,7 +70,6 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
-cma-agent-manager = { path = "../cma-agent-manager", features = ["test-support"] }
 cma-connections = { path = "../cma-connections", features = ["test-support"] }
 cma-usage = { workspace = true, features = ["test-support"] }
 cma-auth = { path = "../cma-auth", features = ["test-support"] }

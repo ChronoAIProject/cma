@@ -1,5 +1,13 @@
-pub(crate) use cma_agent_manager::worker_supervision::*;
+#[cfg(not(test))]
+pub(crate) use cma_agent_manager::worker_supervision::spawn;
+pub(crate) use cma_agent_manager::worker_supervision::{
+    discover, idle_discovery_ticker, Activity, Reconciliation, Workers, DISCOVERY_DEADLINE,
+};
 
+#[cfg(test)]
+mod fault;
+#[cfg(test)]
+pub(crate) use fault::{panic_next_poll, spawn, stall_next_poll};
 #[cfg(test)]
 mod service_fault_tests;
 #[cfg(test)]

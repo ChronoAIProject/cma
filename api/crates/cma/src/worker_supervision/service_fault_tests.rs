@@ -1,6 +1,6 @@
 //! Whole-service supervision checks.
+use super::fault::{arm, arm_named, Fault};
 use super::*;
-use cma_agent_manager::worker_supervision::fault::{arm, arm_named, Fault};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::watch, time::Instant};
 

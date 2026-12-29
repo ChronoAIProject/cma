@@ -1,5 +1,5 @@
 use super::*;
-use crate::producer_token::oauth::test_support::{issued, Server};
+use crate::producer_token_fixture::{issued, Server};
 use serde_json::json;
 
 mod compatibility;

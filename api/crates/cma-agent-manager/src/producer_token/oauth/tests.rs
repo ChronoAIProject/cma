@@ -2,6 +2,18 @@ use super::{test_support::*, *};
 use serde_json::json;
 use std::sync::Mutex as StdMutex;
 
+impl Server {
+    fn provider(&self) -> Arc<ClientCredentialsProvider> {
+        ClientCredentialsProvider::new(
+            &self.url,
+            "test client +&".into(),
+            "test secret +&".into(),
+            ProducerScope::Funding,
+        )
+        .unwrap()
+    }
+}
+
 #[tokio::test]
 async fn first_fetch_caches_and_encodes_the_exact_nyxid_contract() {
     let server = Server::new(vec![issued("first", 3600)]).await;

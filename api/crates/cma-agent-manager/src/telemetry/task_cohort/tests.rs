@@ -30,7 +30,10 @@ fn failure_retains_last_good_batch_but_never_reports_it_as_fresh_success() {
 }
 
 #[test]
-#[allow(clippy::disallowed_methods, reason = "exercise concurrent cache updates in the test")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "exercise concurrent cache updates in the test"
+)]
 fn concurrent_scrapes_never_mix_fields_from_two_cohort_batches() {
     let cache = Cache::default();
     let writer = cache.clone();
