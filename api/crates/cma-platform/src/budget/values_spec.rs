@@ -23,6 +23,13 @@ pub open spec fn owner_budget_rule(
     &&& enabled && selected is None ==> result == default
 }
 
+pub open spec fn request_model_policy_rule(
+    model_bytes: usize, trimmed: bool, overhead: u64, result: Result<(), BudgetError>,
+) -> bool {
+    let allowed = trimmed && 1 <= model_bytes <= 128 && 1 <= overhead <= 1_048_576;
+    if allowed { result == Ok(()) } else { result == Err(BudgetError::InvalidPolicy) }
+}
+
 pub open spec fn valid_fingerprint(byte: u8) -> bool {
     48 <= byte <= 57 || 65 <= byte <= 70 || 97 <= byte <= 102
 }

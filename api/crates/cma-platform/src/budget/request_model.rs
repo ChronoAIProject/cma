@@ -12,15 +12,14 @@ pub struct RequestModelPolicy {
 }
 
 impl RequestModelPolicy {
+    // Open proof — Bind Rust Unicode trimming and the model byte length to the policy facts.
     pub fn validate(&self) -> Result<(), BudgetError> {
-        if self.model.trim().is_empty()
-            || self.model.len() > 128
-            || self.model.trim() != self.model
-            || !(1..=1_048_576).contains(&self.input_overhead_tokens)
-        {
-            return Err(BudgetError::InvalidPolicy);
-        }
-        Ok(())
+        let trimmed = self.model.trim();
+        super::values::validate_request_model_policy(
+            self.model.len(),
+            trimmed == self.model,
+            self.input_overhead_tokens,
+        )
     }
 
     pub fn quote(&self, policy: &BudgetPolicy, request: &ModelRequest) -> Result<u64, BudgetError> {

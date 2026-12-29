@@ -251,6 +251,38 @@ fn model_listing_sorts_selectable_ids_and_preserves_label_precedence() {
 }
 
 #[test]
+fn model_catalogue_preserves_utf8_and_control_boundaries() {
+    let exact = "é".repeat(128);
+    let body = serde_json::to_vec(&serde_json::json!({"data": [
+        {"id": "gpt-1", "display_name": exact.clone(), "name": "Unused"},
+        {"id": "gpt-2", "display_name": exact.clone() + "x", "name": "Long fallback"},
+        {"id": "gpt-3", "display_name": "a\u{80}b", "name": "Control fallback"},
+        {"id": "gpt-4", "display_name": "\u{2003}Title", "name": "Whitespace fallback"},
+        {"id": "gpt-5", "display_name": "A"}
+    ]}))
+    .unwrap();
+    let labels: Vec<_> = parse(&body)
+        .unwrap()
+        .into_iter()
+        .map(|model| model.label)
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            exact,
+            "Long fallback".into(),
+            "Control fallback".into(),
+            "Whitespace fallback".into(),
+            "A".into()
+        ]
+    );
+    assert_eq!(
+        parse(br#"{"data":[{"id":"gpt-1\u0080"}]}"#),
+        Err(InvalidCatalogue)
+    );
+}
+
+#[test]
 fn model_listing_selects_only_the_documented_ids() {
     let catalogue = br#"{"data":[
         {"id":"gpt-8._-A"},
@@ -765,6 +797,32 @@ fn budget_policy_validates_policy_bounds_before_valuation() {
     policy.turn_limit = 5;
     policy.owner_day_limit += 1;
     assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn request_model_policy_preserves_name_and_overhead_bounds() {
+    use cma_platform::budget::{BudgetError, RequestModelPolicy};
+
+    let exact_name = "é".repeat(64);
+    for (model, overhead, expected) in [
+        ("gpt-9".into(), 1, Ok(())),
+        (exact_name.clone(), 1_048_576, Ok(())),
+        (exact_name.clone() + "x", 1, Err(BudgetError::InvalidPolicy)),
+        (String::new(), 1, Err(BudgetError::InvalidPolicy)),
+        ("\u{2003}".into(), 1, Err(BudgetError::InvalidPolicy)),
+        ("gpt-9\u{2003}".into(), 1, Err(BudgetError::InvalidPolicy)),
+        ("gpt-9".into(), 0, Err(BudgetError::InvalidPolicy)),
+        (exact_name, 1_048_577, Err(BudgetError::InvalidPolicy)),
+    ] {
+        assert_eq!(
+            RequestModelPolicy {
+                model,
+                input_overhead_tokens: overhead
+            }
+            .validate(),
+            expected
+        );
+    }
 }
 
 #[test]

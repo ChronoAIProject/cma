@@ -249,6 +249,25 @@ pub fn check_catalogue_size() {
     assert(!first);
 }
 
+pub fn check_catalogue_text(value: &str) {
+    proof {
+        reveal_strlit("a\u{80}b");
+        reveal_strlit(" x");
+        reveal_strlit("A");
+        assert("a\u{80}b"@[1] == '\u{80}');
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("A"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let control = catalogue_text_valid("a\u{80}b");
+    assert(!control); // checks catalogue_text_rule with check_catalogue_text in model_catalogue_preserves_utf8_and_control_boundaries
+    let edged = catalogue_text_valid(" x");
+    assert(!edged);
+    let plain = catalogue_text_valid("A");
+    assert(plain);
+    let admitted = catalogue_text_valid(value);
+    assert(admitted ==> (value@.len() > 0 && value.spec_bytes().len() <= 256));
+}
+
 pub fn check_profile_page_limit() {
     let first_refused = profile_page_limit_allowed(201);
     assert(!first_refused); // checks profile_page_limit_rule with check_profile_page_limit in operator::profile_pagination_preserves_bounds_and_cursor_precedence
@@ -544,6 +563,22 @@ pub fn check_request_quote() {
     let fingerprint = [b'A'; 64];
     let actual = cma_platform::budget::values::quote_request(&policy, 7, true, 9, 3, &fingerprint);
     assert(actual == Ok(41)); // checks request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
+}
+
+pub fn check_request_model_policy(model_bytes: usize, trimmed: bool, overhead: u64) {
+    use cma_platform::budget::{values::validate_request_model_policy, BudgetError};
+
+    let over_limit = validate_request_model_policy(128, true, 1_048_577);
+    assert(over_limit == Err(BudgetError::InvalidPolicy)); // checks request_model_policy_rule with check_request_model_policy in request_model_policy_preserves_name_and_overhead_bounds
+    let maximum = validate_request_model_policy(128, true, 1_048_576);
+    assert(maximum == Ok(()));
+    let untrimmed = validate_request_model_policy(10, false, 1);
+    assert(untrimmed == Err(BudgetError::InvalidPolicy));
+    let no_model = validate_request_model_policy(0, true, 1);
+    assert(no_model == Err(BudgetError::InvalidPolicy));
+
+    let result = validate_request_model_policy(model_bytes, trimmed, overhead);
+    assert((result == Ok(())) <==> (trimmed && 1 <= model_bytes <= 128 && 1 <= overhead <= 1_048_576));
 }
 
 pub fn check_cloud_policy() {

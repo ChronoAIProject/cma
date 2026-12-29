@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use crate::rules::{agent_model, catalogue_label, catalogue_size_allowed, CatalogueLabel};
+use crate::rules::{
+    agent_model, catalogue_label, catalogue_size_allowed, catalogue_text_valid, CatalogueLabel,
+};
 
 pub use crate::rules::MAX_MODELS;
 
@@ -38,14 +40,17 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
     let mut ids = BTreeSet::new();
     let mut models = Vec::with_capacity(listing.data.len());
     for model in listing.data {
-        if !valid_text(&model.id) || !ids.insert(model.id.clone()) {
+        if !catalogue_text_valid(&model.id) || !ids.insert(model.id.clone()) {
             return Err(InvalidCatalogue);
         }
         if !agent_model(&model.id) {
             continue;
         }
-        let display_valid = model.display_name.as_deref().is_some_and(valid_text);
-        let name_valid = model.name.as_deref().is_some_and(valid_text);
+        let display_valid = model
+            .display_name
+            .as_deref()
+            .is_some_and(catalogue_text_valid);
+        let name_valid = model.name.as_deref().is_some_and(catalogue_text_valid);
         let label = match catalogue_label(display_valid, name_valid) {
             CatalogueLabel::DisplayName => {
                 model.display_name.expect("chosen display name is present")
@@ -60,11 +65,4 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
     }
     models.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(models)
-}
-
-fn valid_text(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
 }

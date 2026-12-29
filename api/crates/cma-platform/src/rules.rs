@@ -453,6 +453,27 @@ pub fn catalogue_size_allowed(count: usize) -> bool {
     count <= MAX_MODELS
 }
 
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_text_rule(value, result)))]
+pub fn catalogue_text_valid(value: &str) -> bool {
+    if value.as_bytes().len() > 256 {
+        return false;
+    }
+    let mut characters = value.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    let last = characters.next_back().unwrap_or(first);
+    if first.is_whitespace() || last.is_whitespace() {
+        return false;
+    }
+    let contains_control = value.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == catalogue_control(character)))]
+        |character: char| character <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&character),
+    );
+    !contains_control
+}
+
 /// Select IDs in the managed ACP catalogue's text-model namespace.
 /// Provider rows are discovered separately. This predicate cannot add a row.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_model_rule(id, result)))]

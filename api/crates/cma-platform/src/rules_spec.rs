@@ -1,4 +1,5 @@
 use vstd::prelude::proof;
+use vstd::std_specs::iter::IteratorSpec;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -233,6 +234,21 @@ pub open spec fn catalogue_label_rule(display: bool, name: bool, label: Catalogu
 
 pub open spec fn catalogue_size_rule(count: usize, accepted: bool) -> bool {
     accepted <==> count <= 1000
+}
+
+pub open spec fn catalogue_control(character: char) -> bool {
+    (character as u32) < 32 || 127 <= (character as u32) < 160
+}
+
+pub open spec fn catalogue_text_rule(value: &str, accepted: bool) -> bool {
+    let text = value@;
+    let admissible = {
+        &&& 0 < text.len()
+        &&& value.spec_bytes().len() <= 256
+        &&& !text[0].is_whitespace() && !text.last().is_whitespace()
+        &&& forall|i: int| 0 <= i < text.len() ==> !catalogue_control(#[trigger] text[i])
+    };
+    accepted <==> admissible
 }
 
 pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {

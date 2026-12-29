@@ -151,6 +151,23 @@ pub mod values {
         }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_model_policy_rule(model_bytes, trimmed, overhead, result)))]
+    pub fn validate_request_model_policy(
+        model_bytes: usize,
+        trimmed: bool,
+        overhead: u64,
+    ) -> Result<(), BudgetError> {
+        if model_bytes == 0
+            || model_bytes > 128
+            || !trimmed
+            || overhead == 0
+            || overhead > 1_048_576
+        {
+            return Err(BudgetError::InvalidPolicy);
+        }
+        Ok(())
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures request_quote_rule(policy, overhead, model_matches, input_bytes, output_tokens, fingerprint@, result),
     ))]
