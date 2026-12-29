@@ -1,3 +1,4 @@
+use super::HttpProblem;
 use axum::{
     extract::OriginalUri,
     http::{header, StatusCode},
@@ -5,11 +6,11 @@ use axum::{
     routing::{any, get},
     Json, Router,
 };
-use layer1_public::rest::HttpProblem;
 
 const CAPABILITY: &str = "/api/v1/ui/image-manager-retirement";
 
-pub(crate) fn mount(app: Router) -> Router {
+/// Keep the retirement capability and retired routes available to older clients.
+pub fn router() -> Router {
     Router::new()
         .route(
             CAPABILITY,
@@ -27,8 +28,6 @@ pub(crate) fn mount(app: Router) -> Router {
         .route("/api/image-manager/", any(not_found))
         .route("/api/image-manager/{*path}", any(not_found))
         .route("/image-manager/openapi.json", any(not_found))
-        .route_layer(axum::middleware::from_fn(crate::rest_links))
-        .merge(app)
 }
 
 async fn not_found() -> Response {
@@ -38,6 +37,3 @@ async fn not_found() -> Response {
 fn no_store(response: Response) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], response).into_response()
 }
-
-#[cfg(test)]
-mod tests;

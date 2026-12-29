@@ -43,7 +43,7 @@ impl CachedDocument {
         &self.etag
     }
 
-    // formal: open — Use the matching validator to choose 304 or 200 with its document.
+    // formal: blocked — Project the chosen cache outcome through Axum response constructors. | entity_tag_precondition_preserves_validator_precedence
     pub fn response(&self, headers: &HeaderMap) -> Response {
         let matched = if_none_match(headers, &self.etag);
         let mut response = if matched {
@@ -67,7 +67,7 @@ impl CachedDocument {
 /// Evaluates `If-None-Match` using RFC 9110 §13.1.2 / §8.8.3.2 weak comparison.
 /// Returns `false` (serve full representation) when the header is absent,
 /// malformed, or does not match `etag`.
-// formal: open — Extract the weak validator, recognize a lone wildcard, and apply list precedence.
+// formal: blocked — Read repeated HeaderMap fields and supply their bytes to the validated matching rules. | entity_tag_precondition_preserves_validator_precedence
 pub fn if_none_match(headers: &HeaderMap, etag: &HeaderValue) -> bool {
     let mut values = headers.get_all(header::IF_NONE_MATCH).iter();
     let Some(first) = values.next() else {

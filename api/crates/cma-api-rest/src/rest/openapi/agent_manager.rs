@@ -8,7 +8,7 @@ pub const HTTP_METHODS: &[&str] = &[
 ];
 
 /// Retain the selected operations and only their reachable schema components.
-// formal: blocked — Method and schema selection traverse dynamic JSON maps.
+// formal: blocked — Select methods and reachable schemas from dynamic JSON maps. | focused_openapi_keeps_selected_methods_and_reachable_schemas
 pub fn project_agent_manager(mut document: Value, operations: &[(&str, &[&str])]) -> Value {
     let paths = document["paths"].as_object_mut().expect("OpenAPI paths");
     paths.retain(|path, _| operations.iter().any(|(selected, _)| path == selected));
