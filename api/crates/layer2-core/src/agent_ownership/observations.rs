@@ -58,4 +58,29 @@ mod tests {
         .await;
         assert_eq!(observed_transport(&token.agent_id), None);
     }
+
+    #[tokio::test]
+    async fn full_observation_scope_refuses_even_an_identical_repeat() {
+        let token = |index: usize| OwnershipToken {
+            agent_id: AgentId(format!("agent-{index}")),
+            instance_id: "manager".into(),
+            epoch: 1,
+            protocol: super::super::PROTOCOL_VERSION,
+        };
+        transport_observation_scope(async {
+            for index in 0..crate::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS {
+                observe_transport(token(index)).unwrap();
+            }
+            let existing = token(0);
+            assert_eq!(
+                observe_transport(existing.clone()),
+                Err(OwnershipError::Stale)
+            );
+            assert_eq!(observed_transport(&existing.agent_id), Some(existing));
+            let extra = token(crate::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS);
+            assert_eq!(observe_transport(extra.clone()), Err(OwnershipError::Stale));
+            assert_eq!(observed_transport(&extra.agent_id), None);
+        })
+        .await;
+    }
 }
