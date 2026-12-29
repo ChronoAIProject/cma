@@ -94,7 +94,7 @@ impl WorkspaceWorker {
         ))
     }
 
-    // formal: blocked — Apply receipt fields through the legacy Workspace setter after classification.
+    // formal: blocked — Apply receipt fields through the legacy Workspace setter after classification. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::memory_worker_initialization_replays_lost_reply_and_settles_discard
     fn initialized_workspace(
         mut workspace: Workspace,
         reply: InitializeWorkspaceResponse,
@@ -111,7 +111,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Dispatch and settlement depend on runtime I/O and store authority.
+    // formal: blocked — Dispatch and settlement depend on runtime I/O and store authority. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -279,7 +279,7 @@ impl WorkspaceWorker {
     }
 }
 
-// formal: blocked — Project the adapter's wire values and error variants into the proved runner. The existing receipt fixtures exercise the projection.
+// formal: blocked — Project the adapter's wire values and error variants into the proved runner. | sandbox::workspace_worker::setup::tests::initialize_outcome_projects_stale_and_discard_evidence
 fn initialization_outcome(
     workspace_id: &str,
     name: &str,
