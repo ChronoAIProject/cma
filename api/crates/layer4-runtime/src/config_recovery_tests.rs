@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_markers::wait_for_marker;
 use axum::{
     body::{to_bytes, Body},
     http::{Request, StatusCode},
@@ -257,13 +258,12 @@ async fn v4_a6_replays_bootstrap_after_http_cancellation() {
         let request = request.clone();
         async move { post(&router, BOOTSTRAP_RUNTIME_PATH, &request).await }
     });
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while !fixture.config.home.join("install-count").is_file() {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the runtime started the install before the caller disconnected");
+    wait_for_marker(
+        &fixture.config.home.join("install-count"),
+        std::time::Duration::from_secs(3),
+        |content| content.starts_with("installed\n").then_some(()),
+    )
+    .await;
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
     std::fs::write(fixture.config.home.join("install-release"), []).unwrap();
