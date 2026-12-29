@@ -110,6 +110,7 @@ impl CodexSubscriptions {
         refresh::admitted::tokens(self, owner, force, previous_account, policy)
     }
 
+    // formal: no decision — Construct the manager with the pinned native binary, store, worker identity and capacity.
     pub fn new(store: Arc<dyn SubscriptionStore>) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -121,12 +122,13 @@ impl CodexSubscriptions {
         })
     }
 
+    // formal: blocked — Validate the intent, reuse its existing authority or enroll it under CAS. The native effect and compare-and-set retry order remain open. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
         intent: &str,
     ) -> Result<PendingLogin, SubscriptionError> {
-        if intent.is_empty() || intent.len() > 256 || intent.chars().any(char::is_control) {
+        if !crate::rules::valid_intent(intent.len(), intent.chars().any(char::is_control)) {
             return Err(SubscriptionError::Changed);
         }
         let initial = self.get_or_create(owner).await?;
@@ -184,6 +186,7 @@ impl CodexSubscriptions {
         Ok(pending)
     }
 
+    // formal: blocked — Read the matching intent and report its terminal, expired or stale state. The store read and clock wiring remain open. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     pub async fn status(
         &self,
         owner: &SubjectId,
@@ -194,22 +197,28 @@ impl CodexSubscriptions {
             .pending
             .filter(|login| login.intent == intent)
             .ok_or(SubscriptionError::Changed)?;
-        if login.state == BrokerHandoffState::Pending {
+        let pending = login.state == BrokerHandoffState::Pending;
+        let (expired, stale) = if pending {
             let now = SystemTime::now();
-            if now >= login.expires_at {
-                login.state = BrokerHandoffState::Expired;
-            } else if login.heartbeat_at + STALE_HEARTBEAT < now {
-                login.state = BrokerHandoffState::Failed;
-            }
+            let expired = now >= login.expires_at;
+            (
+                expired,
+                !expired && login.heartbeat_at + STALE_HEARTBEAT < now,
+            )
+        } else {
+            (false, false)
+        };
+        use crate::rules::PendingState;
+        match crate::rules::observe_login(pending, expired, stale) {
+            PendingState::Keep => {}
+            PendingState::Expired => login.state = BrokerHandoffState::Expired,
+            PendingState::Failed => login.state = BrokerHandoffState::Failed,
         }
         Ok(login)
     }
 
-    pub async fn cancel(
-        &self,
-        owner: &SubjectId,
-        intent: &str,
-    ) -> Result<(), SubscriptionError> {
+    // formal: no decision — Request the cancellation transition for the supplied owner and intent.
+    pub async fn cancel(&self, owner: &SubjectId, intent: &str) -> Result<(), SubscriptionError> {
         self.update_login(owner, intent, None, Some(BrokerHandoffState::Cancelled))
             .await
     }
@@ -248,6 +257,7 @@ impl CodexSubscriptions {
         }
     }
 
+    // formal: blocked — Update only the pending owner intent with the expiry exception. Compare-and-set and heartbeat ordering remain open. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     async fn update_login(
         &self,
         owner: &SubjectId,
@@ -262,10 +272,16 @@ impl CodexSubscriptions {
                 .pending
                 .as_mut()
                 .filter(|login| {
-                    login.intent == intent && login.state == BrokerHandoffState::Pending
+                    crate::rules::owns_pending(
+                        login.intent == intent,
+                        login.state == BrokerHandoffState::Pending,
+                    )
                 })
                 .ok_or(SubscriptionError::Changed)?;
-            if SystemTime::now() >= login.expires_at && state != Some(BrokerHandoffState::Expired) {
+            if crate::rules::refuses_expired_write(
+                SystemTime::now() >= login.expires_at,
+                state == Some(BrokerHandoffState::Expired),
+            ) {
                 return Err(SubscriptionError::Expired);
             }
             login.heartbeat_at = SystemTime::now();

@@ -43,6 +43,7 @@ pub struct RefreshLease {
 }
 
 impl SubscriptionRecord {
+    // formal: no decision — Construct a fresh owner record with revision one and no credentials, lease or login.
     pub fn empty(owner: SubjectId) -> Self {
         Self {
             owner,

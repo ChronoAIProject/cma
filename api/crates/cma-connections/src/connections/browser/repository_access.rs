@@ -5,7 +5,8 @@ use layer1_public::rest::repository_connection_facts::{
 use layer2_core::now_rfc3339;
 
 use super::*;
-use crate::github::{GitHubConnections, GitHubRepositoryNeed, GitHubScopeCheck, GITHUB_SERVICE};
+use crate::github::{GitHubRepositoryNeed, GITHUB_SERVICE};
+use serde_json::value::RawValue;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,19 +21,12 @@ pub struct RepositoryAccessRequest {
 }
 
 #[derive(Serialize)]
-struct GitHubScopeReport {
-    operation: GitHubRepositoryNeed,
-    #[serde(flatten)]
-    check: GitHubScopeCheck,
-}
-
-#[derive(Serialize)]
 struct RepositoryAccessReport {
     owner: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    github: Option<GitHubConnections>,
+    github: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    github_scope_check: Option<GitHubScopeReport>,
+    github_scope_check: Option<Box<RawValue>>,
     #[serde(flatten)]
     projection: RepositoryAccessProjection,
 }
@@ -69,29 +63,42 @@ pub async fn report(
         .github_connections(&caller.subject, observe_accounts)
         .await;
     let inventory_checked_at = now_rfc3339();
-    let github_scope_check = if let Some(operation) = request.github_operation {
-        let check = match request.github_connection_id.as_deref() {
-            Some(id) => {
+    let scope_evidence = if let Some(operation) = request.github_operation {
+        match request.github_connection_id.as_deref() {
+            Some(id) => Some(
                 broker
                     .exact_github_scope_check(&caller.subject, id, operation)
-                    .await
-            }
-            None => github
-                .as_ref()
-                .map_or(GitHubScopeCheck::VerificationUnavailable, |github| {
-                    github.scope_check(operation)
-                }),
-        };
-        Some(GitHubScopeReport { operation, check })
+                    .await,
+            ),
+            None => github.as_ref().map(|github| github.scope_check(operation)),
+        }
     } else {
         None
     };
     let checked_at = now_rfc3339();
     let assessment = request.github_connection_id.as_deref().and_then(|id| {
-        let report = github_scope_check.as_ref()?;
-        report
-            .check
-            .assessment(id, report.operation, checked_at.clone())
+        let operation = request.github_operation?;
+        scope_evidence
+            .as_ref()?
+            .assessment(id, operation, checked_at.clone())
+    });
+    let github_scope_check = request.github_operation.map(|operation| {
+        scope_evidence.as_ref().map_or_else(
+            || {
+                #[derive(Serialize)]
+                struct CheckUnavailable {
+                    operation: GitHubRepositoryNeed,
+                    status: &'static str,
+                }
+
+                serde_json::value::to_raw_value(&CheckUnavailable {
+                    operation,
+                    status: "verification_unavailable",
+                })
+                .expect("repository scope status is JSON data")
+            },
+            |evidence| evidence.report(operation),
+        )
     });
     let inventory = github.as_ref().map_or_else(
         || GitHubInventoryFacts {
@@ -109,7 +116,7 @@ pub async fn report(
     };
     Ok(no_store(RepositoryAccessReport {
         owner: caller.subject.to_string(),
-        github,
+        github: github.map(|inventory| inventory.report()),
         github_scope_check,
         projection: RepositoryAccessProjection {
             ux_v1: Some(GitHubConnectionFacts {

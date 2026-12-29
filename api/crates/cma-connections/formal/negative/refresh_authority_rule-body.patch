@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -132,5 +132,5 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_authority_rule(incarnation_matches, holder_matches, result)))]
+ pub fn owns_refresh(incarnation_matches: bool, holder_matches: bool) -> bool {
+-    incarnation_matches && holder_matches
++    incarnation_matches || holder_matches
+ }

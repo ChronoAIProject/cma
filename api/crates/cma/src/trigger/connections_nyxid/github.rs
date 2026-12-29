@@ -1,21 +1,17 @@
 use layer1_public::rest::repository_connection_facts::{
     GitHubConnectionSource, GitHubConnectionState, GitHubInventoryStatus,
 };
-use cma_connections::github::{
-    required_scope, scope_satisfied, valid_browser_id, valid_git_scope, Binding, GitHubAccount,
-    GitHubConnection,
-};
-pub(crate) use cma_connections::github::{
-    GitHubConnections, GitHubRepositoryNeed, GitHubScopeCheck, GITHUB_SERVICE,
-};
+use serde::Serialize;
 
 use super::*;
 
 mod account;
 mod projection;
 mod repository;
+use account::GitHubAccount;
 pub(crate) use repository::GitHubRepositoryCheck;
 
+pub(crate) use cma_connections::github::GITHUB_SERVICE;
 const MAX_CHOICES: usize = 12;
 
 pub(crate) struct VerifiedGitHubConnection {
@@ -32,6 +28,109 @@ impl VerifiedGitHubConnection {
     pub(crate) fn catalog_id(&self) -> &str {
         &self.catalog_id
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct GitHubConnections {
+    manage_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connections: Option<Vec<GitHubConnection>>,
+    #[serde(skip)]
+    binding: Binding,
+    #[serde(skip)]
+    inventory_status: GitHubInventoryStatus,
+}
+
+pub(crate) use layer1_public::rest::GitHubRepositoryNeed;
+
+fn accepted_scopes(need: GitHubRepositoryNeed) -> &'static [&'static str] {
+    match need {
+        GitHubRepositoryNeed::PublicRepositoryWrite => &["public_repo", "repo"],
+        GitHubRepositoryNeed::PrivateRepositoryRead => &["repo"],
+    }
+}
+
+fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
+    accepted_scopes(need)[0]
+}
+
+fn scope_satisfied<'a>(
+    need: GitHubRepositoryNeed,
+    mut scopes: impl Iterator<Item = &'a str>,
+) -> bool {
+    let accepted = accepted_scopes(need);
+    scopes.any(|scope| accepted.contains(&scope))
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(crate) enum GitHubScopeCheck {
+    ScopeSatisfied {
+        connection_id: String,
+    },
+    InsufficientScope {
+        connection_id: String,
+        required_scope: &'static str,
+        manage_url: String,
+    },
+    MissingConnection,
+    VerificationUnavailable,
+}
+
+enum Binding {
+    Exact(String),
+    Missing,
+    Unverified,
+}
+
+impl GitHubConnections {
+    pub(crate) fn scope_check(&self, need: GitHubRepositoryNeed) -> GitHubScopeCheck {
+        let id = match &self.binding {
+            Binding::Exact(id) => id,
+            Binding::Missing => return GitHubScopeCheck::MissingConnection,
+            Binding::Unverified => return GitHubScopeCheck::VerificationUnavailable,
+        };
+        let Some(connection) = self
+            .connections
+            .as_ref()
+            .and_then(|connections| connections.iter().find(|connection| &connection.id == id))
+        else {
+            return GitHubScopeCheck::VerificationUnavailable;
+        };
+        let Some(scopes) = &connection.granted_scopes else {
+            return GitHubScopeCheck::VerificationUnavailable;
+        };
+        if !connection.active_oauth || !scopes.iter().all(|scope| valid_git_scope(scope)) {
+            return GitHubScopeCheck::VerificationUnavailable;
+        }
+        if scope_satisfied(need, scopes.iter().map(String::as_str)) {
+            GitHubScopeCheck::ScopeSatisfied {
+                connection_id: connection.id.clone(),
+            }
+        } else {
+            GitHubScopeCheck::InsufficientScope {
+                connection_id: connection.id.clone(),
+                required_scope: required_scope(need),
+                manage_url: connection.manage_url.clone(),
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct GitHubConnection {
+    id: String,
+    label: String,
+    granted_scopes: Option<Vec<String>>,
+    manage_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<GitHubAccount>,
+    #[serde(skip)]
+    active_oauth: bool,
+    #[serde(skip)]
+    state: GitHubConnectionState,
+    #[serde(skip)]
+    source: GitHubConnectionSource,
 }
 
 #[derive(Deserialize)]
@@ -314,6 +413,21 @@ fn observed_oauth_scopes(
         return Err(malformed());
     }
     Ok(scopes.collect())
+}
+
+fn valid_git_scope(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-'))
+}
+
+fn valid_browser_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn exact_github_row<'a>(

@@ -23,6 +23,7 @@ pub struct RuntimeSubscriptions {
 }
 
 impl RuntimeSubscriptions {
+    // formal: no decision — Carry the configured subscription and sandbox dependencies into the runtime adapter.
     pub fn new(
         store: Arc<dyn ConnectionSandboxStore>,
         subscriptions: Arc<CodexSubscriptions>,

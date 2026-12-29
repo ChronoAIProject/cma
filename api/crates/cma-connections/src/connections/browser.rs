@@ -26,8 +26,8 @@ use layer3_adapter::codex::{
 };
 use serde::{Deserialize, Serialize};
 
-use cma_am_auth::auth::AuthState;
 use crate::github::RepositoryAccess;
+use cma_am_auth::auth::AuthState;
 
 use super::{
     targets::{ConnectionTarget, ConnectionTargets},
@@ -37,44 +37,13 @@ use super::{
 mod authorization;
 pub(super) mod repository_access;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConnectionError {
-    Forbidden,
-    NotFound,
-    Invalid,
-    Unavailable,
-    Changed,
-}
+pub use crate::rules::ConnectionError;
 
 impl IntoResponse for ConnectionError {
+    // formal: core — Render the selected problem with the standard response headers and JSON fields. | rules::problem
     fn into_response(self) -> Response {
-        let (status, code, detail) = match self {
-            Self::Forbidden => (
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "This account cannot connect services for this operation.",
-            ),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "connection_target_not_found",
-                "The selected sandbox, profile or session is no longer available.",
-            ),
-            Self::Invalid => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "invalid_connection_request",
-                "This service is not required by the selected sandbox.",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "connection_unavailable",
-                "The connection could not be verified. Please try again.",
-            ),
-            Self::Changed => (
-                StatusCode::CONFLICT,
-                "connection_changed",
-                "This connection attempt has changed. Please reconnect to continue.",
-            ),
-        };
+        let (status, code, detail) = crate::rules::problem(self);
+        let status = StatusCode::from_u16(status).expect("connection problem status is valid");
         (status, [(header::CONTENT_TYPE, "application/problem+json"), (header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({
             "type":format!("https://spec.chrono-ai.fun/cma/1.0/problems/{code}"),
             "title":"Connection could not continue", "status":status.as_u16(), "code":code, "detail":detail,
@@ -149,6 +118,7 @@ pub struct BrowserConnections {
 }
 
 impl BrowserConnections {
+    // formal: no decision — Assemble the supplied browser route dependencies and feature settings.
     pub fn new(
         targets: Arc<dyn ConnectionTargets>,
         broker: Arc<dyn ServiceConnectionBroker>,
@@ -178,6 +148,7 @@ impl BrowserConnections {
         self.repository_scope_check = scope_check;
     }
 
+    // formal: blocked — Select the metadata schedule, validate provider rows and report the exact active handoff. The async broker and validation order remains open. | ready_agent_and_active_handoff_have_distinct_provider_reads
     async fn check(
         &self,
         caller: &Caller,
@@ -190,8 +161,10 @@ impl BrowserConnections {
         // A ready Agent needs fresh requirements, but no catalog or repair choices.
         // Do not start metadata speculatively: resolving its credential can refresh
         // OAuth custody, which must not be cancelled by a successful early return.
-        let ordinary_agent =
-            matches!(&request.target, ConnectionTarget::Agent { .. }) && request.active.is_none();
+        let ordinary_agent = crate::rules::use_requirements_first(
+            matches!(&request.target, ConnectionTarget::Agent { .. }),
+            request.active.is_some(),
+        );
         let requirements_read = async {
             let started = std::time::Instant::now();
             let result = self.broker.requirements(&caller.subject, &services).await;
@@ -276,12 +249,14 @@ impl BrowserConnections {
                         .and_then(|item| item.display_name.clone())
                         .unwrap_or_else(|| "Required NyxID service".into()),
                 };
-                let state = if request
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| active.service_id == requirement.service)
-                    && active_state.is_some_and(|state| state != BrokerHandoffState::Satisfied)
-                {
+                let state = if crate::rules::mask_active_requirement(
+                    request
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.service_id == requirement.service),
+                    active_state.is_some(),
+                    active_state == Some(BrokerHandoffState::Satisfied),
+                ) {
                     ServiceRequirementState::Missing
                 } else {
                     requirement.state
@@ -311,6 +286,7 @@ impl BrowserConnections {
         })
     }
 
+    // formal: blocked — Preserve target checks before broker calls and refuse unusable handoff metadata and links. The async and URL-parser wiring remains open. | start_refusals_keep_wire_problem_and_provider_order
     async fn start(
         &self,
         caller: &Caller,
@@ -320,9 +296,11 @@ impl BrowserConnections {
             return Err(ConnectionError::Invalid);
         }
         let services = self.targets.services(caller, &request.target).await?;
-        if !services.contains(&request.service_id)
-            || (request.force && request.service_id.as_str() != CODEX_SUBSCRIPTION_CONNECTION)
-        {
+        if !crate::rules::service_selection(
+            services.contains(&request.service_id),
+            request.force,
+            request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION,
+        ) {
             return Err(ConnectionError::Invalid);
         }
         let metadata = self
@@ -363,7 +341,11 @@ impl BrowserConnections {
             ServiceConnectionMode::Unknown => return Err(ConnectionError::Unavailable),
         };
         let url = reqwest::Url::parse(&hosted_url).map_err(|_| ConnectionError::Unavailable)?;
-        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        if !crate::rules::handoff_url(
+            url.scheme() == "https",
+            !url.username().is_empty(),
+            url.password().is_some(),
+        ) {
             return Err(ConnectionError::Unavailable);
         }
         Ok(StartedConnection {
@@ -377,6 +359,7 @@ impl BrowserConnections {
     }
 }
 
+// formal: no decision — Mount the existing handlers on their paths and install the supplied state and auth.
 pub fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
     Router::new()
         .route("/auth/connections/check", post(check))
@@ -437,10 +420,12 @@ async fn cancel(
     Ok(no_store(serde_json::json!({"cancelled":true})))
 }
 
+// formal: no decision — Serialize the supplied response with its fixed cache header.
 fn no_store(body: impl Serialize) -> Response {
     ([(header::CACHE_CONTROL, "private, no-store")], Json(body)).into_response()
 }
 
+// formal: no decision — Emit the supplied phase result and elapsed time.
 fn check_timing(phase: &'static str, started: std::time::Instant, success: bool) {
     tracing::info!(
         phase,

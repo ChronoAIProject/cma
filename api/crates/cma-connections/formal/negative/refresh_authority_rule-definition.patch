@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -59,7 +59,7 @@
+ }
+
+ pub open spec fn refresh_authority_rule(incarnation_matches: bool, holder_matches: bool, result: bool) -> bool {
+-    !result <==> (!incarnation_matches || !holder_matches)
++    true
+ }
+
+ }

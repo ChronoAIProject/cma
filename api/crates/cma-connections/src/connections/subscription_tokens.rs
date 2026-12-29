@@ -107,9 +107,14 @@ impl SubscriptionTokens {
         })
     }
 
-    pub(crate) fn usable_at(&self, now: SystemTime) -> bool {
-        now.checked_add(Duration::from_secs(120))
-            .is_some_and(|safe_until| self.expires_at > safe_until)
+    // formal: core — Convert the remaining duration to nanoseconds and enforce the checked expiry margin. | rules::usable_token
+    pub fn usable_at(&self, now: SystemTime) -> bool {
+        crate::rules::usable_token(
+            self.expires_at
+                .duration_since(now)
+                .ok()
+                .map(|remaining| remaining.as_nanos()),
+        )
     }
 }
 

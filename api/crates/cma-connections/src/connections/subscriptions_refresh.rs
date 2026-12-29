@@ -76,6 +76,7 @@ async fn record<P: RefreshPort>(port: &P, owner: &SubjectId) -> Result<P::Record
         .ok_or_else(|| SubscriptionError::SignInRequired.into())
 }
 
+// formal: blocked — Reuse or refresh an owner cache while fencing completion by incarnation and lease holder. The asynchronous refresh and CAS order remains open. | connections::subscriptions::tests::refresh_cases::changed_incarnation_or_lease_holder_defeats_refresh_completion
 pub(super) async fn tokens_within<P: RefreshPort>(
     port: &P,
     owner: &SubjectId,
@@ -93,7 +94,11 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         let refreshed_elsewhere = original_cache
             .as_ref()
             .is_some_and(|original| original.borrow() != current_cache);
-        if tokens.borrow().usable_at(SystemTime::now()) && (!force || refreshed_elsewhere) {
+        if crate::rules::reusable_token(
+            tokens.borrow().usable_at(SystemTime::now()),
+            force,
+            refreshed_elsewhere,
+        ) {
             return Ok(tokens);
         }
         if original_cache.is_none() {
@@ -124,14 +129,15 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         // New sign-in and lease replacement both invalidate a stale refresher.
         for _ in 0..CAS_ATTEMPTS {
             let latest = record(port, owner).await?;
-            if latest.borrow().incarnation != claimed.borrow().incarnation
-                || latest
+            if !crate::rules::owns_refresh(
+                latest.borrow().incarnation == claimed.borrow().incarnation,
+                latest
                     .borrow()
                     .refresh_lease
                     .as_ref()
                     .zip(claimed.borrow().refresh_lease.as_ref())
-                    .is_none_or(|(latest, claimed)| latest.holder != claimed.holder)
-            {
+                    .is_some_and(|(latest, claimed)| latest.holder == claimed.holder),
+            ) {
                 return Err(SubscriptionError::Changed.into());
             }
             let change = match &refreshed {

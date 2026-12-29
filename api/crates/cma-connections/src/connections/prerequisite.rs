@@ -57,7 +57,7 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .content
             .connection_services_for_grants(&reaches);
         if let Some(initial) = sandbox.credential.selected_repository_connection() {
-            use crate::github::{GitHubRepositoryNeed, GitHubScopeCheck};
+            use crate::github::{GitHubRepositoryNeed, RepositoryScopeStatus};
             use layer2_core::sandbox::RepositoryCredentialRequirement;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
             let need = match initial.requirement {
@@ -71,15 +71,15 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             match broker
                 .exact_github_scope_check(&sandbox.owner, &initial.selection.connection_id, need)
                 .await
+                .status()
             {
-                GitHubScopeCheck::ScopeSatisfied { .. } => (),
-                GitHubScopeCheck::InsufficientScope { .. }
-                | GitHubScopeCheck::MissingConnection => {
+                RepositoryScopeStatus::Satisfied => (),
+                RepositoryScopeStatus::NeedsConnection => {
                     return Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
                         services: vec![initial.selection.service.clone()],
                     });
                 }
-                GitHubScopeCheck::VerificationUnavailable => return Err(unavailable()),
+                RepositoryScopeStatus::Unavailable => return Err(unavailable()),
             }
             services.retain(|service| service != &initial.selection.service);
         }

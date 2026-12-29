@@ -20,6 +20,7 @@ enum AuthorizationPurpose {
     SkillCatalog,
 }
 
+// formal: blocked — Check the caller before looking up a target and send the selected services into browser consent. Authentication and provider effects remain open. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
 pub(super) async fn start(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
@@ -33,18 +34,25 @@ pub(super) async fn start(
     {
         return error.into_response();
     }
-    if authority.is_none_or(|Extension(authority)| authority.subject() != &context.caller.subject) {
-        return service_authorization::RecoveryError::Forbidden.into_response();
-    }
-    if request.purpose.is_some()
-        && (!matches!(&request.target, ConnectionTarget::Agent { .. })
-            || !context
-                .caller
-                .authorization
-                .allows(Capability::UseOwnSandboxes))
-    {
-        return service_authorization::RecoveryError::Forbidden.into_response();
-    }
+    use crate::rules::Consent;
+    let catalog = request.purpose.is_some();
+    let consent = crate::rules::consent(
+        authority
+            .is_some_and(|Extension(authority)| authority.subject() == &context.caller.subject),
+        catalog,
+        matches!(&request.target, ConnectionTarget::Agent { .. }),
+        context
+            .caller
+            .authorization
+            .allows(Capability::UseOwnSandboxes),
+    );
+    let catalog = match consent {
+        Consent::Forbidden => {
+            return service_authorization::RecoveryError::Forbidden.into_response()
+        }
+        Consent::SkillCatalog => true,
+        Consent::SelectedServices => false,
+    };
     let services = match state
         .targets
         .services(&context.caller, &request.target)
@@ -53,14 +61,15 @@ pub(super) async fn start(
         Ok(services) => services,
         Err(error) => return error.into_response(),
     };
-    let services = match request.purpose {
+    let services = if catalog {
         // The target above proves ownership of the Agent and its Sandbox.
         // Catalog consent is a browser grant for this single service.
-        Some(AuthorizationPurpose::SkillCatalog) => BTreeSet::from([ServiceId::new("ornn-api")]),
-        None => services
+        BTreeSet::from([ServiceId::new("ornn-api")])
+    } else {
+        services
             .into_iter()
             .filter(|service| service.as_str() != CODEX_SUBSCRIPTION_CONNECTION)
-            .collect(),
+            .collect()
     };
     service_authorization::begin(
         &auth,

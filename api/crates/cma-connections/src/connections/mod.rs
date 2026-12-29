@@ -15,14 +15,14 @@ pub use runtime::RuntimeSubscriptions;
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
 pub use targets::{
-    ConnectionSandboxStore, ConnectionTarget, ConnectionTargets, RepositoryTarget,
-    StoredConnectionTargets,
+    ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets,
+    ConnectionTriggerStore, RepositoryTarget, StoredConnectionTargets,
 };
 
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    pub use super::browser::tests::{authorization_fixture, repository_fixture, repository_target};
     pub use super::browser::repository_access::{report, RepositoryAccessRequest};
+    pub use super::browser::tests::{authorization_fixture, repository_fixture, repository_target};
     pub use super::targets::scope::resolve;
 }
 

@@ -344,8 +344,12 @@ impl cma_connections::github::RepositoryAccess for CmaServiceConnectionBroker {
         &self,
         owner: &SubjectId,
         observe_accounts: bool,
-    ) -> Option<super::GitHubConnections> {
-        self.github_connections(owner, observe_accounts).await
+    ) -> Option<Box<dyn cma_connections::github::RepositoryInventory>> {
+        self.github_connections(owner, observe_accounts)
+            .await
+            .map(|inventory| {
+                Box::new(inventory) as Box<dyn cma_connections::github::RepositoryInventory>
+            })
     }
 
     async fn exact_github_scope_check(
@@ -353,7 +357,10 @@ impl cma_connections::github::RepositoryAccess for CmaServiceConnectionBroker {
         owner: &SubjectId,
         connection_id: &str,
         need: super::GitHubRepositoryNeed,
-    ) -> super::GitHubScopeCheck {
-        self.exact_github_scope_check(owner, connection_id, need).await
+    ) -> Box<dyn cma_connections::github::RepositoryScopeEvidence> {
+        Box::new(
+            self.exact_github_scope_check(owner, connection_id, need)
+                .await,
+        )
     }
 }
