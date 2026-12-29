@@ -19,6 +19,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 #[test]
+fn activity_batch_retry_requires_confirmed_duplicate_only_reply() {
+    use cma_platform::rules::confirmed_activity_duplicate_batch;
+
+    assert!(confirmed_activity_duplicate_batch(false, &[11000, 11000]));
+    assert!(!confirmed_activity_duplicate_batch(false, &[]));
+    assert!(!confirmed_activity_duplicate_batch(false, &[11000, 121]));
+    assert!(!confirmed_activity_duplicate_batch(true, &[11000]));
+}
+
+#[test]
 fn activity_index_selection_keeps_fallback_and_scoped_queries() {
     use cma_platform::rules::{activity_query_index, ActivityQueryIndex};
 

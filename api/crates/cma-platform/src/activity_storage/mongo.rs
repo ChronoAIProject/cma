@@ -17,7 +17,7 @@ use crate::activity::{
     ActivitySummary, ACTIVITY_OUTCOME_UNCONFIRMED,
 };
 use crate::activity_service::ActivityStore;
-use crate::rules::{activity_query_index, ActivityQueryIndex};
+use crate::rules::{activity_query_index, confirmed_activity_duplicate_batch, ActivityQueryIndex};
 
 use super::{recorded_range_bound, recorded_range_start, ActivityPageItem};
 
@@ -491,15 +491,16 @@ fn write_failure(operation: &'static str, error: mongodb::error::Error) -> Store
 fn duplicate_batch(error: &mongodb::error::Error) -> bool {
     // Unordered retries may contain both already-inserted IDs and new rows.
     // A write-concern error still means majority durability is unconfirmed.
-    match error.kind.as_ref() {
-        mongodb::error::ErrorKind::InsertMany(failure) => {
-            failure.write_concern_error.is_none()
-                && failure.write_errors.as_ref().is_some_and(|errors| {
-                    !errors.is_empty() && errors.iter().all(|error| error.code == 11000)
-                })
-        }
-        _ => false,
-    }
+    let mongodb::error::ErrorKind::InsertMany(failure) = error.kind.as_ref() else {
+        return false;
+    };
+    let codes: Vec<_> = failure
+        .write_errors
+        .iter()
+        .flatten()
+        .map(|error| error.code)
+        .collect();
+    confirmed_activity_duplicate_batch(failure.write_concern_error.is_some(), &codes)
 }
 
 fn action_bson(action: ActivityAction) -> Result<Bson, StoreError> {

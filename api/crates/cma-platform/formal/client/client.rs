@@ -10,6 +10,20 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_activity_duplicate_batch(write_concern_error: bool, codes: &[i32]) {
+    let unconfirmed = confirmed_activity_duplicate_batch(true, &[11000]);
+    assert(!unconfirmed); // checks activity_duplicate_batch_rule with check_activity_duplicate_batch in operator::activity_batch_retry_requires_confirmed_duplicate_only_reply
+    let repeated = confirmed_activity_duplicate_batch(false, &[11000, 11000]);
+    assert(repeated);
+    let malformed = confirmed_activity_duplicate_batch(false, &[11000, 121]);
+    assert(!malformed);
+    let absent = confirmed_activity_duplicate_batch(false, &[]);
+    assert(!absent);
+    let confirmed = confirmed_activity_duplicate_batch(write_concern_error, codes);
+    assert(confirmed ==> !write_concern_error && codes@.len() > 0);
+    assert(confirmed ==> forall|i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11000);
+}
+
 pub fn check_activity_query_index(
     exclude_successful_reads: bool, actor_filtered: bool, action_filtered: bool,
     audit_ready: bool, global_ready: bool,

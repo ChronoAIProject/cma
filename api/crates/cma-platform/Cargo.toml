@@ -1105,6 +1105,7 @@ items = [
     "rules::catalogue_text_valid",
     "rules::change_revision",
     "rules::concurrency_refusal",
+    "rules::confirmed_activity_duplicate_batch",
     "rules::draft_version_allowed",
     "rules::effective_quota",
     "rules::inactivity_grace",
