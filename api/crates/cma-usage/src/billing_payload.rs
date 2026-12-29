@@ -4,11 +4,6 @@ use interval::{interval_elapsed, provider_count_allows, seconds_until_midnight};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-include!("billing_payload_spec.rs");
-
 pub const METRICS: [&str; 3] = [
     "cma_sandbox_cpu_millis_seconds",
     "cma_sandbox_memory_mib_seconds",
@@ -84,7 +79,10 @@ pub fn freeze(
 }
 
 pub(crate) mod interval {
-    use super::*;
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+    #[cfg(verus_keep_ghost)]
+    include!("billing_payload_spec.rs");
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interval_elapsed_rule(start, end, result)))]
     pub fn interval_elapsed(start: u64, end: u64) -> Option<u64> {
         end.checked_sub(start)

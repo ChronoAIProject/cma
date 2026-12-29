@@ -1,6 +1,6 @@
 --- a/src/billing_payload.rs
 +++ b/src/billing_payload.rs
-@@ -103,3 +103,3 @@
+@@ -101,3 +101,3 @@
      pub fn provider_count_allows(count: usize) -> bool {
 -        count <= 1_000
 +        count < 1_000
