@@ -519,6 +519,14 @@ pub fn profile_page_has_next(remaining: usize, limit: u16) -> bool {
     remaining > usize::from(limit)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures draft_version_rule(stored, expected, proposed, result)))]
+pub fn draft_version_allowed(stored: u64, expected: u64, proposed: u64) -> bool {
+    let Some(next) = expected.checked_add(1) else {
+        return false;
+    };
+    stored == expected && proposed == next
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_rule(public, retired, result)))]
 pub fn marketplace_visible(public: bool, retired: bool) -> bool {
     public && !retired

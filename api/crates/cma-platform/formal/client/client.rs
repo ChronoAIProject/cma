@@ -269,6 +269,21 @@ pub fn check_profile_page_has_next() {
     assert(!empty);
 }
 
+pub fn check_draft_version() {
+    let same = draft_version_allowed(4, 4, 4);
+    assert(!same); // checks draft_version_rule with check_draft_version in operator::draft_saves_require_the_next_version_and_refuse_overflow
+    let next = draft_version_allowed(4, 4, 5);
+    assert(next);
+    let stale = draft_version_allowed(4, 3, 4);
+    assert(!stale);
+    let skipped = draft_version_allowed(4, 4, 6);
+    assert(!skipped);
+    let last = draft_version_allowed(u64::MAX - 1, u64::MAX - 1, u64::MAX);
+    assert(last);
+    let overflow = draft_version_allowed(u64::MAX, u64::MAX, 0);
+    assert(!overflow);
+}
+
 pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
     requires
         bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],

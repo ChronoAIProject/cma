@@ -1079,6 +1079,7 @@ items = [
     "rules::catalogue_size_allowed",
     "rules::change_revision",
     "rules::concurrency_refusal",
+    "rules::draft_version_allowed",
     "rules::effective_quota",
     "rules::inactivity_grace",
     "rules::initial_visitor_cap",

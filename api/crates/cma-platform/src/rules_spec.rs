@@ -252,6 +252,10 @@ pub open spec fn profile_page_has_next_rule(remaining: usize, limit: u16, has_ne
     has_next <==> remaining as int >= limit as int + 1
 }
 
+pub open spec fn draft_version_rule(stored: u64, expected: u64, proposed: u64, accepted: bool) -> bool {
+    accepted <==> stored == expected && proposed as int == stored as int + 1
+}
+
 pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
     visible <==> public && !retired
 }

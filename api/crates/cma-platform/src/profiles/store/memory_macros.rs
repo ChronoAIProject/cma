@@ -5,11 +5,7 @@ macro_rules! save_draft {
             .$collection
             .get(&$id)
             .ok_or(ProfileStoreError::NotFound)?;
-        let next_version = $expected
-            .checked_add(1)
-            .ok_or(ProfileStoreError::Conflict)?;
-        if stored.draft_version != $expected
-            || $profile.draft_version != next_version
+        if !draft_version_allowed(stored.draft_version, $expected, $profile.draft_version)
             || stored.internal != $profile.internal
             || stored.owner != $profile.owner
             || stored.visibility != $profile.visibility

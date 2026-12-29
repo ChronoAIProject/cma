@@ -486,6 +486,52 @@ async fn profile_pagination_preserves_bounds_and_cursor_precedence() {
 }
 
 #[tokio::test]
+async fn draft_saves_require_the_next_version_and_refuse_overflow() {
+    use cma_platform::profiles::{
+        AgentProfile, AgentProfileStore, InMemoryProfileStore, ProfileStoreError,
+    };
+
+    let store = InMemoryProfileStore::default();
+    let original: AgentProfile = serde_json::from_value(serde_json::json!({
+        "id": "agp_draft_version",
+        "owner": "publisher",
+        "name": "Research",
+        "description": "",
+        "visibility": "private",
+        "draft": {"thinking_effort": "high", "permission_level": "guarded"},
+        "draft_version": u64::MAX - 1,
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap();
+    store.create_agent_profile(original.clone()).await.unwrap();
+    for expected in [u64::MAX - 2, u64::MAX - 1] {
+        assert_eq!(
+            store.save_agent_draft(expected, original.clone()).await,
+            Err(ProfileStoreError::Conflict)
+        );
+    }
+    assert_eq!(
+        store.agent_profile(&original.id).await.unwrap(),
+        Some(original.clone())
+    );
+
+    let mut last = original;
+    last.draft_version = u64::MAX;
+    store
+        .save_agent_draft(u64::MAX - 1, last.clone())
+        .await
+        .unwrap();
+    let mut wrapped = last.clone();
+    wrapped.draft_version = 0;
+    assert_eq!(
+        store.save_agent_draft(u64::MAX, wrapped).await,
+        Err(ProfileStoreError::Conflict)
+    );
+    assert_eq!(store.agent_profile(&last.id).await.unwrap(), Some(last));
+}
+
+#[tokio::test]
 async fn budget_write_admission_requires_the_rollout_gates() {
     use cma_platform::budget::RequestModelPolicy;
     use cma_types::CoreError;

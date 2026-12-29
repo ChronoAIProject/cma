@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -255,3 +255,4 @@
+ pub open spec fn draft_version_rule(stored: u64, expected: u64, proposed: u64, accepted: bool) -> bool {
+-    accepted <==> stored == expected && proposed as int == stored as int + 1
++    (accepted <==> stored == expected && proposed as int == stored as int + 1)
++        || (accepted && expected == stored && proposed == stored)
+ }
