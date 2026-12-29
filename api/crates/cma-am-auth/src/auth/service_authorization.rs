@@ -135,6 +135,7 @@ pub trait GrantAuthority: Send + Sync {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        reviewed: Option<&str>,
     ) -> Result<Option<Url>, StoreError>;
 
     /// Verify the code, issuer, subject, redirect URI and S256 proof. Recovery
@@ -178,6 +179,7 @@ impl GrantAuthority for Unsupported {
         _: &RecoveryIntent,
         _: &str,
         _: &str,
+        _: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         Ok(None)
     }
@@ -405,6 +407,7 @@ pub async fn begin(
     subject: &SubjectId,
     required: BTreeSet<ServiceId>,
     return_to: &str,
+    reviewed: Option<&str>,
 ) -> Result<Response, RecoveryError> {
     let provider = auth
         .service_authorization
@@ -444,7 +447,7 @@ pub async fn begin(
     let challenge = code_challenge(&verifier);
     let url = provider_evidence(
         "incremental_consent",
-        provider.consent_url(auth, &intent, &state, &challenge),
+        provider.consent_url(auth, &intent, &state, &challenge, reviewed),
     )
     .await
     .filter(|url| {
@@ -475,6 +478,16 @@ pub async fn begin(
         .await
         .map_err(|_| RecoveryError::Unknown)?;
     tracing::debug!("Service authorization attempt opened");
+    if reviewed.is_some() {
+        return Ok((
+            [
+                (header::CACHE_CONTROL, "private, no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
+            axum::response::Redirect::to(url.as_str()),
+        )
+            .into_response());
+    }
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(serde_json::json!({

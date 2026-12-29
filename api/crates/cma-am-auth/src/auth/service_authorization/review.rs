@@ -1,7 +1,7 @@
 //! Stateless owner review. All link fields are public selectors. A digest only
 //! detects a changed selection, and never substitutes for a permission check.
 use super::*;
-
+use axum::response::Html;
 use layer1_public::rest::repository_connection_facts::ConnectionTarget;
 use layer2_core::Caller;
 use sha2::{Digest, Sha256};
@@ -30,6 +30,10 @@ fn fingerprint(value: impl Serialize) -> String {
 }
 
 impl ServiceScope {
+    pub(super) fn confirmation(&self, owner: &SubjectId) -> String {
+        fingerprint((owner, &self.services, &self.missing, self.unsupported))
+    }
+
     fn status(&self) -> &'static str {
         if self.unsupported {
             "unknown"
@@ -60,6 +64,16 @@ async fn inspect(
 }
 
 impl OwnerLink {
+    pub fn sign_in() -> Response {
+        let mut response = document(
+            "Sign in to CMA",
+            r#"<p>Sign in with the account that requested access, then reopen this link.</p>
+            <a href="/auth/login" target="_blank" rel="noreferrer">Sign in to CMA</a>"#,
+        );
+        *response.status_mut() = StatusCode::UNAUTHORIZED;
+        response
+    }
+
     pub fn new(target: &ConnectionTarget, catalog: bool) -> Result<Self, RecoveryError> {
         Ok(Self {
             target: serde_json::to_string(target).map_err(|_| RecoveryError::Invalid)?,
@@ -145,4 +159,113 @@ impl OwnerLink {
         )
             .into_response())
     }
+
+    pub async fn for_browser(
+        &self,
+        auth: &AuthState,
+        headers: &HeaderMap,
+        caller: &Caller,
+        required: BTreeSet<ServiceId>,
+        credential: &str,
+        confirm: Option<&str>,
+    ) -> Result<Response, RecoveryError> {
+        let owner = &caller.subject;
+        let key = browser_key(headers)?;
+        live_session(auth, &key, owner).await?;
+        let token = SecretValue::new(credential.into());
+        let scope = inspect(auth, &required, &token)
+            .await
+            .ok_or(RecoveryError::Unknown)?;
+        live_session(auth, &key, owner).await?;
+        if self.scope != self.revision(owner, &scope) {
+            return Err(RecoveryError::Changed);
+        }
+        let reviewed = scope.confirmation(owner);
+        if let Some(confirm) = confirm {
+            if reviewed != confirm || scope.missing.is_empty() {
+                return Err(RecoveryError::Changed);
+            }
+            let path = match self.selection()?.0 {
+                ConnectionTarget::Agent { id } => format!("/agents/{id}"),
+                ConnectionTarget::Sandbox { id } => format!("/sandboxes/{id}"),
+                _ => "/agent-manager".into(),
+            };
+            return begin(auth, headers, owner, required, &path, Some(confirm)).await;
+        }
+        Ok(page(&scope, &reviewed, self.purpose.is_some()))
+    }
+}
+
+fn page(scope: &ServiceScope, reviewed: &str, catalog: bool) -> Response {
+    let title = if catalog {
+        "Review skills catalog access"
+    } else {
+        "Review service access"
+    };
+    let mut content = String::new();
+    if scope.missing.is_empty() {
+        content.push_str(
+            "<p>All requested services are already authorized. You can close this page.</p>",
+        );
+    } else {
+        if scope.unsupported {
+            content.push_str("<p>CMA cannot check your current authorization with this sign-in. Review all requested services.</p>");
+        }
+        content.push_str("<p>CMA is asking to use the following services on your account.</p><ul>");
+        for service in &scope.missing {
+            let slug = &scope.services[service].1;
+            // The provider reader accepts only letters, digits, hyphens and underscores.
+            let label = match slug.as_str() {
+                "ornn-api" => "Ornn skills catalog",
+                "api-github" => "GitHub",
+                "chrono-llm-public" => "Chrono LLM (public)",
+                other => other,
+            };
+            content.push_str(&format!("<li>{label}</li>"));
+        }
+        content.push_str(&format!(
+            r#"</ul>
+            <p>You’ll confirm access on NyxID. Your Sandbox keys will stay the same.</p>
+            <form method="post">
+                <button name="confirm" value="{reviewed}">Continue to NyxID</button>
+            </form>
+            <p>To decline, close this page.</p>"#
+        ));
+    }
+    document(title, &content)
+}
+
+fn document(title: &str, content: &str) -> Response {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    // A standalone, script-free browser form like the consent callback page.
+    const STYLE: &str = r#"
+        :root { color-scheme: light dark; font: 100%/1.55 system-ui, sans-serif; }
+        main { max-width: 31rem; margin: 10vh auto; padding: 0 1rem; overflow-wrap: anywhere; }
+        h1 { font-size: 1.65rem; line-height: 1.2; letter-spacing: -.025em; }
+        ul { padding: 1rem 2rem; background: color-mix(in srgb, CanvasText 5%, Canvas); border-radius: .75rem; }
+        li { padding: .2rem; font-weight: 600; }
+        button { font: inherit; font-weight: 600; color: Canvas; background: CanvasText; border: 0;
+                 border-radius: .6rem; cursor: pointer; padding: .7rem 1.1rem; margin-top: .5rem; }
+        button:focus-visible { outline: 2px solid CanvasText; outline-offset: 3px; }
+    "#;
+    let hash = STANDARD.encode(Sha256::digest(STYLE.as_bytes()));
+    let policy = format!(
+        "default-src 'none'; style-src 'sha256-{hash}'; base-uri 'none'; frame-ancestors 'none'"
+    );
+    let html = format!(
+        r#"<!doctype html><html lang="en"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>{title}</title><style>{STYLE}</style>
+        <main><h1>{title}</h1>{content}</main></html>"#
+    );
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::REFERRER_POLICY, "origin"),
+            (header::CONTENT_SECURITY_POLICY, &policy),
+        ],
+        Html(html),
+    )
+        .into_response()
 }

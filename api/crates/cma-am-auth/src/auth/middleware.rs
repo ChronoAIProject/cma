@@ -183,7 +183,9 @@ async fn attach_subject_inner(
         personal_inventory,
         ambient_routes::approval_target(&request).map(|_| &mut approval),
         (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
-        lookup,
+        lookup
+            || (matches!(request.method().as_str(), "GET" | "HEAD")
+                && request.uri().path() == super::service_authorization::START_PATH),
         bearer_use,
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(

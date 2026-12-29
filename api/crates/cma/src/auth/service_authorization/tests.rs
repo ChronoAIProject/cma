@@ -83,6 +83,7 @@ impl GrantAuthority for SyntheticGrants {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        _: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         assert_eq!(intent.requested, *self.missing.lock().await);
         assert_eq!(

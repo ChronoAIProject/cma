@@ -229,7 +229,7 @@ async fn live_grant_requests_only_exact_missing_uuid_and_preserves_original_logi
     );
     let url = f
         .authority()
-        .consent_url(&f.auth, &intent, "state", "challenge")
+        .consent_url(&f.auth, &intent, "state", "challenge", None)
         .await
         .unwrap()
         .unwrap();
@@ -286,7 +286,7 @@ async fn absent_and_expired_grants_use_resource_consent_and_never_report_revocat
         intent.requested = intent.required.clone();
         let url = f
             .authority()
-            .consent_url(&f.auth, &intent, "state", "challenge")
+            .consent_url(&f.auth, &intent, "state", "challenge", None)
             .await
             .unwrap()
             .unwrap();
@@ -375,7 +375,7 @@ async fn changed_subject_client_issuer_and_redirect_cannot_complete_consent() {
             .is_none());
         assert!(f
             .authority()
-            .consent_url(&f.auth, &intent, "state", "challenge")
+            .consent_url(&f.auth, &intent, "state", "challenge", None)
             .await
             .unwrap()
             .is_none());
@@ -389,7 +389,7 @@ async fn changed_or_legacy_grant_does_not_emit_a_stale_incremental_request() {
     *f.peer.consents.lock().await = json!({"consents":[grant(&[DRIVE,GITHUB],None)]});
     assert!(f
         .authority()
-        .consent_url(&f.auth, &f.intent(), "state", "challenge")
+        .consent_url(&f.auth, &f.intent(), "state", "challenge", None)
         .await
         .unwrap()
         .is_none());
@@ -421,7 +421,7 @@ async fn discovery_cannot_redirect_consent_or_exchange_outside_the_pinned_origin
         *f.peer.discovery.lock().await = changed;
         assert!(f
             .authority()
-            .consent_url(&f.auth, &f.intent(), "state", "challenge")
+            .consent_url(&f.auth, &f.intent(), "state", "challenge", None)
             .await
             .is_err());
         assert!(f

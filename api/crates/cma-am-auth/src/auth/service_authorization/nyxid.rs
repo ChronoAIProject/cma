@@ -216,9 +216,16 @@ impl GrantAuthority for Nyxid {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        reviewed: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         let discovery = self.discovery(auth).await?;
         let (consent, services) = self.evidence(auth, intent).await?;
+        if let Some(reviewed) = reviewed {
+            let current = scope(&consent, &services)?;
+            if current.confirmation(&intent.subject) != reviewed {
+                return Ok(None);
+            }
+        }
         if consent.requested(&services)? != intent.requested
             || intent.requested.is_empty()
             || !protocol::redirect_allowed(auth, &intent.redirect_uri)

@@ -20,7 +20,7 @@ async fn start(f: &Fixture) -> Result<axum::response::Response, RecoveryError> {
         header::COOKIE,
         HeaderValue::from_str(&format!("cma_session={cookie}")).unwrap(),
     );
-    begin(&f.auth, &headers, &subject, f.intent().required, "/").await
+    begin(&f.auth, &headers, &subject, f.intent().required, "/", None).await
 }
 
 #[tokio::test]
