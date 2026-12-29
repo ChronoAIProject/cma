@@ -782,6 +782,7 @@ pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool
         };
         #[cfg(verus_keep_ghost)]
         proof! {
+            assert(same_launch && sequence > previous);
             launch_page_extend(rows@, after, index as int, previous);
         }
         previous = next;
