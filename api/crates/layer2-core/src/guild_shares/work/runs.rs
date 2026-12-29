@@ -1,8 +1,8 @@
 //! Work a share has taken from its workspace and not yet given back. A
 //! share has one record at most, from the moment the work is asked for
 //! until the workspace has heard how it came out. The record holds ids,
-//! states and times. What the work is about is never kept here, nor whose
-//! the share is.
+//! states and times. Only while a question is unconfirmed does it also
+//! keep its screened request, for byte-for-byte replay.
 //!
 //! Whoever works on a record claims it first, and every write after that
 //! names the claim. Times are the store's own, in seconds, so replicas
@@ -69,18 +69,29 @@ pub enum GuildRunEnd {
     /// The turn finished by itself. `withheld` when its answer could not
     /// be looked through for credentials: the workspace is then told
     /// where the answer is and not what it says.
-    Done { withheld: bool },
+    Done {
+        withheld: bool,
+    },
     /// Another attempt may do better. `counts` says whether this one is
     /// held against the work.
-    GivenBack { why: String, counts: bool },
+    GivenBack {
+        why: String,
+        counts: bool,
+    },
     /// It went wrong. `again` says whether trying again could help.
-    Failed { code: String, again: bool },
+    Failed {
+        code: String,
+        again: bool,
+    },
     /// Nothing can happen until a person acts.
     Waiting,
     /// The turn finished, and the workspace does not take what it made
     /// while work that came of this work is open. The workspace keeps
     /// the work until that has closed.
     WaitingForWork,
+    WaitingForAnswer {
+        ask_id: String,
+    },
 }
 
 /// The ending decided for held work, kept so that it is told the same way
@@ -102,6 +113,35 @@ pub struct GuildRunHold {
     pub fence: u64,
 }
 
+/// A turn can put one question. A repeated request observes the same
+/// decision. Never expose the request or its fingerprint in diagnostics.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuildQuestion {
+    /// End renewals if the turn has still not stopped by the end of
+    /// the lease it held when asking. Subsequent keeps never move this.
+    pub renew_until: u64,
+    pub fingerprint: String,
+    pub state: GuildQuestionState,
+}
+
+impl std::fmt::Debug for GuildQuestion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GuildQuestion")
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuildQuestionState {
+    Pending(String),
+    Posted(String),
+    Limit,
+    Refused,
+    Screen,
+    Over,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuildRun {
     pub share_id: GuildShareId,
@@ -114,6 +154,7 @@ pub struct GuildRun {
     pub phase: GuildRunPhase,
     /// Present once the workspace gave the work.
     pub hold: Option<GuildRunHold>,
+    pub question: Option<GuildQuestion>,
     /// Present exactly in `Finishing`.
     pub ending: Option<GuildRunEnding>,
     /// The store's clock when the record was claimed.
@@ -170,7 +211,9 @@ impl GuildRun {
                 next.phase = GuildRunPhase::Lost;
                 next.keep_due = None;
             }
+            GuildRunChange::Question(question) => next.question = Some(question.clone()),
             GuildRunChange::Finishing(ending) => {
+                next.question = None;
                 next.phase = GuildRunPhase::Finishing;
                 next.ending = Some(ending.clone());
             }
@@ -193,6 +236,8 @@ pub enum GuildRunChange {
     Unkept,
     /// The workspace took the work back.
     Lost,
+    /// Replace the pending request with its receipt.
+    Question(GuildQuestion),
     /// How the work came out is decided, or is to be told under a new key.
     Finishing(GuildRunEnding),
 }
@@ -216,6 +261,13 @@ pub trait GuildRunStore: Send + Sync {
     async fn open(&self, work: &GuildRunOpening) -> Result<bool, GuildShareError>;
     /// The share's record as it stands, claimed or not.
     async fn get(&self, share: &GuildShareId) -> Result<Option<GuildRun>, GuildShareError>;
+    /// Reserve the first question on this exact live hold, taking a fresh
+    /// claim so a worker with an older view cannot submit the turn.
+    async fn reserve_question(
+        &self,
+        run: &GuildRun,
+        question: &GuildQuestion,
+    ) -> Result<Option<GuildRun>, GuildShareError>;
     /// Claims the record that has been due longest and that nobody holds a
     /// claim on.
     async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError>;
@@ -319,8 +371,9 @@ mod memory {
     }
 
     fn held<'a>(rows: &'a mut BTreeMap<String, Row>, claimed: &GuildRun) -> Option<&'a mut Row> {
-        rows.get_mut(claimed.share_id.as_str())
-            .filter(|row| row.record.claim == claimed.claim)
+        rows.get_mut(claimed.share_id.as_str()).filter(|row| {
+            row.record.claim == claimed.claim && row.record.ask_key == claimed.ask_key
+        })
     }
 
     #[async_trait]
@@ -338,6 +391,7 @@ mod memory {
                 ask_key: work.ask_key.clone(),
                 phase: GuildRunPhase::Claiming,
                 hold: None,
+                question: None,
                 ending: None,
                 now,
                 asked_at: now,
@@ -361,6 +415,33 @@ mod memory {
         async fn get(&self, share: &GuildShareId) -> Result<Option<GuildRun>, GuildShareError> {
             let (rows, _) = self.opened()?;
             Ok(rows.get(share.as_str()).map(|row| row.record.clone()))
+        }
+
+        async fn reserve_question(
+            &self,
+            run: &GuildRun,
+            question: &GuildQuestion,
+        ) -> Result<Option<GuildRun>, GuildShareError> {
+            let (mut rows, now) = self.opened()?;
+            let Some(row) = rows.get_mut(run.share_id.as_str()) else {
+                return Ok(None);
+            };
+            let current = &mut row.record;
+            if current.phase != GuildRunPhase::Held
+                || current.hold != run.hold
+                || current.ask_key != run.ask_key
+                || current.question.is_some()
+                || current.halted
+                || now >= current.held_until()
+            {
+                return Ok(None);
+            }
+            current.now = now;
+            current.claim += 1;
+            current.question = Some(question.clone());
+            row.claimed_until = now + RUN_CLAIM_SECONDS;
+            row.kept_until = now + 2 * HOLD_SECONDS;
+            Ok(Some(current.clone()))
         }
 
         async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError> {
@@ -395,7 +476,14 @@ mod memory {
             let halted = row.record.halted;
             row.record = claimed.with(change);
             row.record.halted = halted;
-            if claimed.keeps(change) {
+            if row.record.question.is_some()
+                || matches!(
+                    row.record.ending.as_ref().map(|e| &e.end),
+                    Some(GuildRunEnd::WaitingForAnswer { .. })
+                )
+            {
+                row.kept_until = now + 2 * HOLD_SECONDS;
+            } else if claimed.keeps(change) {
                 row.kept_until = now + RUN_KEPT_SECONDS;
             }
             Ok(true)
