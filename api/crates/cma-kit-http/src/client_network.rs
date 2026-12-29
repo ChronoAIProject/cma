@@ -70,7 +70,7 @@ fn forwarded_client(
     )
 }
 
-// formal: blocked — Require a single unpadded parseable IP header. Header and parser contracts remain open. | forwarded_peer_precedence_and_network_prefix
+// formal: blocked — HeaderMap::get_all, HeaderValue::to_str and IpAddr parsing supply observations to the checked unique unpadded header rule. | forwarded_peer_precedence_and_network_prefix
 fn single_ip_header(headers: &HeaderMap, name: &'static str) -> Option<IpAddr> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;

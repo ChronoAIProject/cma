@@ -2,6 +2,22 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_lease_entry_rule() {
+    let actual = lease_entry(Some(&17u64), true);
+    assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+}
+
+pub fn check_lease_capacity_rule() {
+    let actual = lease_capacity_available(1, 1);
+    assert(!actual); // checks lease_capacity_rule with check_lease_capacity_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+}
+
+pub fn check_retirement_rule() {
+    let mut retiring = true;
+    let actual = begin_retirement(&mut retiring);
+    assert(!actual && retiring); // checks retirement_rule with check_retirement_rule in serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
+}
+
 pub fn check_accept_ordinal_rule() {
     let actual = accept_ordinal(10);
     assert(actual == (11, 0)); // checks accept_ordinal_rule with check_accept_ordinal_rule in serving::tests::retirement_jitter_stays_within_ten_percent

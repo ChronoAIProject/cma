@@ -41,7 +41,7 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         })
     }
 
-    // formal: blocked — Acquire a stage with cancellation-safe registration. The demand rule is proved, while lock and semaphore effects remain open. | admission_waiters_and_stage_refusal_order
+    // formal: blocked — The standard mutex and Tokio Semaphore apply checked stage demand and registration outcomes under asynchronous permit cancellation. | admission_waiters_and_stage_refusal_order
     pub async fn stage(
         self: &Arc<Self>,
         caller: Identity,
