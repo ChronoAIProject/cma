@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -96,7 +96,7 @@
+@@ -127,7 +127,7 @@
  pub open spec fn live_capability(
      independent: bool, present: bool, deadline_live: Option<bool>, out: bool,
  ) -> bool {
@@ -8,4 +8,4 @@
 +    !out <==> !independent && !present
  }
 
- pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: bool) -> bool {
+ pub open spec fn personal_custody(caller: &SubjectId, owner: &ResourceOwner, out: bool) -> bool {
