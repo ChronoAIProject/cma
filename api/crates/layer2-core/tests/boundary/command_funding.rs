@@ -1,4 +1,4 @@
-use super::*;
+use layer2_core::sandbox::model_credit::funding_phase::*;
 
 #[test]
 fn exact_identity_wins_before_dispatch_phase() {

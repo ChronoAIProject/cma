@@ -95,7 +95,3 @@ pub fn funding_reconciliation(
         _ => FundingReconciliation::Retain,
     }
 }
-
-#[cfg(test)]
-#[path = "funding_phase_tests.rs"]
-mod tests;
