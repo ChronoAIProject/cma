@@ -48,4 +48,22 @@ pub open spec fn ledger_binding_comparison_rule(
         Err(LedgerBindingRefusal::BindingChanged)
     }
 }
+pub closed spec fn artifact_facts(artifact: &LedgerBindingArtifactV1) -> (Seq<u8>, Seq<char>, LedgerBindingV1) {
+    (artifact.bytes@, artifact.bytes_sha256@, artifact.binding)
+}
+pub open spec fn artifact_accepted_rule(parsed: Result<LedgerBindingArtifactV1, LedgerBindingRefusal>, accepted: &LedgerBindingV1, result: Result<LedgerBindingArtifactV1, LedgerBindingRefusal>) -> bool {
+    result == match parsed {
+        Err(error) => Err(error),
+        Ok(artifact) => match ledger_binding_comparison_rule(&artifact_facts(&artifact).2, accepted) {
+            Err(error) => Err(error),
+            Ok(()) => Ok(artifact),
+        },
+    }
+}
+pub open spec fn artifact_size_refusal_rule(length: usize) -> Result<(), LedgerBindingRefusal> {
+    if length <= 8192 { Ok(()) } else { Err(LedgerBindingRefusal::Oversized) }
+}
+pub open spec fn artifact_copy_rule(bytes: Seq<u8>, binding: LedgerBindingV1, hash: Seq<char>, artifact: &LedgerBindingArtifactV1) -> bool {
+    artifact_facts(artifact) == (bytes, hash, binding)
+}
 }

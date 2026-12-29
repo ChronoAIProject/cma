@@ -39,7 +39,7 @@ impl Serialize for LedgerSourceFormatV1 {
 }
 
 impl<'de> Deserialize<'de> for LedgerSourceFormatV1 {
-    // formal: blocked — Decode the exact retained source-format spellings. | Serde boundary | Generated variant dispatch is unproved. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
+    // formal: blocked — Decode the exact retained source-format spellings. | Serde boundary | Serde generated visitor decodes the exact v1/v2 tags. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         LedgerSourceFormatEncoding::deserialize(deserializer)
     }
@@ -108,7 +108,7 @@ impl Serialize for LedgerBindingV1 {
 }
 
 impl<'de> Deserialize<'de> for LedgerBindingV1 {
-    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | The generated decoder delegates to each field validator. Exact Serde field dispatch is unproved.
+    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | Serde generated visitor dispatches field names and invokes the existing proved field validators. | wire_workspace::binding_decoder_and_refusal_precedence_are_stable
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         LedgerBindingEncoding::deserialize(deserializer)
     }
@@ -241,6 +241,7 @@ impl std::fmt::Debug for LedgerBindingV1 {
 
 /// Retains the original artifact. Persistence must store these bytes before effects.
 /// Parsing/holding this value does not itself persist or authenticate anything.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone)]
 pub struct LedgerBindingArtifactV1 {
     bytes: Vec<u8>,
@@ -249,29 +250,25 @@ pub struct LedgerBindingArtifactV1 {
 }
 
 impl LedgerBindingArtifactV1 {
-    // formal: blocked — Apply size and schema refusal before invalid accepted binding or changed binding. | ordered validation | Decode and binding equality are unproved.
+    // formal: core — Decode the artifact and enforce its exact agreement with the accepted binding. | runtime_ledger_maintenance::artifact_rules::require_accepted
     pub fn parse_for(
         bytes: &[u8],
         accepted: &LedgerBindingV1,
     ) -> Result<Self, LedgerBindingRefusal> {
-        let artifact = Self::parse(bytes)?;
-        artifact.binding.validate_for(accepted)?;
-        Ok(artifact)
+        artifact_rules::require_accepted(Self::parse(bytes), accepted)
     }
 
-    // formal: blocked — Refuse oversized bytes before decoding and preserve every admitted original byte. | ordered validation | Serde conversion, error precedence and retained bytes are unproved.
+    // formal: core — Check the byte limit before serde_json decoding, then retain validated original evidence with the SHA-256 observation. | runtime_ledger_maintenance::artifact_rules::from_observed
     pub fn parse(bytes: &[u8]) -> Result<Self, LedgerBindingRefusal> {
-        if !conditions::binding_artifact_size_valid(bytes.len()) {
-            return Err(LedgerBindingRefusal::Oversized);
-        }
+        artifact_rules::check_artifact_size(bytes.len())?;
         let binding: LedgerBindingV1 =
             serde_json::from_slice(bytes).map_err(|_| LedgerBindingRefusal::InvalidEvidence)?;
         binding.validate()?;
-        Ok(Self {
-            bytes: bytes.to_vec(),
-            bytes_sha256: format!("{:x}", Sha256::digest(bytes)),
+        Ok(artifact_rules::from_observed(
+            bytes,
             binding,
-        })
+            format!("{:x}", Sha256::digest(bytes)),
+        ))
     }
 
     // formal: no decision — Borrow the exact retained artifact field.
@@ -381,3 +378,56 @@ fn positive<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 #[cfg(test)]
 #[path = "runtime_ledger_maintenance_tests.rs"]
 mod tests;
+
+mod artifact_rules {
+    use super::*;
+    // Rule — Preserve an artifact parse refusal before comparing the accepted binding.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_accepted_rule(parsed, accepted, result)))]
+    pub fn require_accepted(
+        parsed: Result<LedgerBindingArtifactV1, LedgerBindingRefusal>,
+        accepted: &LedgerBindingV1,
+    ) -> Result<LedgerBindingArtifactV1, LedgerBindingRefusal> {
+        let artifact = parsed?;
+        artifact.binding.validate_for(accepted)?;
+        Ok(artifact)
+    }
+
+    // Rule — Exceeding the artifact byte limit produces the oversized refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == artifact_size_refusal_rule(length)))]
+    pub fn check_artifact_size(length: usize) -> Result<(), LedgerBindingRefusal> {
+        if conditions::binding_artifact_size_valid(length) {
+            Ok(())
+        } else {
+            Err(LedgerBindingRefusal::Oversized)
+        }
+    }
+
+    // Rule — Retain the supplied observation only for valid binding evidence and keep every original byte.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => requires ledger_binding_rule(&binding).is_ok(), ensures artifact_copy_rule(bytes@, binding, hash@, &result)))]
+    pub fn from_observed(
+        bytes: &[u8],
+        binding: LedgerBindingV1,
+        hash: String,
+    ) -> LedgerBindingArtifactV1 {
+        let mut retained = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            index <= bytes.len(), retained@ == bytes@.take(index as int),
+            decreases bytes.len() - index
+        ))]
+        while index < bytes.len() {
+            retained.push(bytes[index]);
+            index += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(retained@ =~= bytes@); }
+        LedgerBindingArtifactV1 {
+            bytes: retained,
+            bytes_sha256: hash,
+            binding,
+        }
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+pub use artifact_rules::*;
