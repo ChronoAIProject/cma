@@ -453,18 +453,58 @@ pub proof fn retired_worktree_name_distinct(workspace:Seq<char>,a:Seq<char>,b:Se
 {
     distinct_framed_u64(b"chrono.runtime.ledger.retirement.v1\0"@+bs::framed_u64(vstd::utf8::encode_utf8("worktree"@))+bs::framed_u64(vstd::utf8::encode_utf8(workspace)),Seq::empty(),vstd::utf8::encode_utf8(a),vstd::utf8::encode_utf8(b));
 }
-pub proof fn binding_exclusion_digest_distinct(a: &maintenance::LedgerBindingV1,b: &maintenance::LedgerBindingV1)
-    requires maintenance::binding_header_bytes(a)==maintenance::binding_header_bytes(b), maintenance::binding_scope_bytes(a)==maintenance::binding_scope_bytes(b),
-        a.candidate_sha256@==b.candidate_sha256@,a.recovery_sha256@==b.recovery_sha256@,
-        vstd::utf8::encode_utf8(a.exclusion_receipt_sha256@)!=vstd::utf8::encode_utf8(b.exclusion_receipt_sha256@),
-    ensures maintenance::binding_bytes(a)!=maintenance::binding_bytes(b),
+proof fn binding_evidence_distinct(
+    left: &maintenance::LedgerBindingV1,
+    right: &maintenance::LedgerBindingV1,
+)
+    requires
+        left.candidate_sha256@ == right.candidate_sha256@,
+        left.recovery_sha256@ == right.recovery_sha256@,
+        vstd::utf8::encode_utf8(left.exclusion_receipt_sha256@)
+            != vstd::utf8::encode_utf8(right.exclusion_receipt_sha256@),
+    ensures maintenance::binding_evidence_bytes(left) != maintenance::binding_evidence_bytes(right),
 {
-    let before=maintenance::binding_header_bytes(a)+maintenance::binding_scope_bytes(a)+bs::framed_u64(vstd::utf8::encode_utf8(a.candidate_sha256@))+bs::framed_u64(vstd::utf8::encode_utf8(a.recovery_sha256@));
-    let after=bs::framed_u64(vstd::utf8::encode_utf8("length-prefixed-be-v1"@));
-    distinct_framed_u64(before,after,vstd::utf8::encode_utf8(a.exclusion_receipt_sha256@),vstd::utf8::encode_utf8(b.exclusion_receipt_sha256@));
-    assert(maintenance::binding_bytes(a) =~= before+bs::framed_u64(vstd::utf8::encode_utf8(a.exclusion_receipt_sha256@))+after);
-    assert(maintenance::binding_bytes(b) =~= before+bs::framed_u64(vstd::utf8::encode_utf8(b.exclusion_receipt_sha256@))+after);
+    let before = bs::framed_u64(vstd::utf8::encode_utf8(left.candidate_sha256@))
+        + bs::framed_u64(vstd::utf8::encode_utf8(left.recovery_sha256@));
+    let after = bs::framed_u64(vstd::utf8::encode_utf8("length-prefixed-be-v1"@));
+    distinct_framed_u64(
+        before, after,
+        vstd::utf8::encode_utf8(left.exclusion_receipt_sha256@),
+        vstd::utf8::encode_utf8(right.exclusion_receipt_sha256@),
+    );
 }
+
+proof fn distinct_after_prefix(prefix: Seq<u8>, left: Seq<u8>, right: Seq<u8>)
+    requires left != right,
+    ensures prefix + left != prefix + right,
+{
+    let left_frame = prefix + left;
+    let right_frame = prefix + right;
+    assert(left_frame.subrange(prefix.len() as int, left_frame.len() as int) =~= left);
+    assert(right_frame.subrange(prefix.len() as int, right_frame.len() as int) =~= right);
+}
+
+pub proof fn binding_exclusion_digest_distinct(
+    left: &maintenance::LedgerBindingV1,
+    right: &maintenance::LedgerBindingV1,
+)
+    requires
+        maintenance::binding_header_bytes(left) == maintenance::binding_header_bytes(right),
+        maintenance::binding_scope_bytes(left) == maintenance::binding_scope_bytes(right),
+        left.candidate_sha256@ == right.candidate_sha256@,
+        left.recovery_sha256@ == right.recovery_sha256@,
+        vstd::utf8::encode_utf8(left.exclusion_receipt_sha256@)
+            != vstd::utf8::encode_utf8(right.exclusion_receipt_sha256@),
+    ensures maintenance::binding_bytes(left) != maintenance::binding_bytes(right),
+{
+    binding_evidence_distinct(left, right);
+    distinct_after_prefix(
+        maintenance::binding_header_bytes(left) + maintenance::binding_scope_bytes(left),
+        maintenance::binding_evidence_bytes(left),
+        maintenance::binding_evidence_bytes(right),
+    );
+}
+
 pub proof fn collection_operation_distinct(a: &collection::CollectionRequest,b: &collection::CollectionRequest,binding_hash:Seq<char>,keys:Seq<String>)
     requires a.format@==b.format@, a.page_sha256@==b.page_sha256@,a.active_revision==b.active_revision,
         a.binding==b.binding,a.groups@==b.groups@,vstd::utf8::encode_utf8(a.operation_id@)!=vstd::utf8::encode_utf8(b.operation_id@),
