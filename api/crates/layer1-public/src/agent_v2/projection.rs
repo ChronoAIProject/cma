@@ -129,20 +129,10 @@ pub(super) fn tool_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-tool-output")
 }
 
-pub(crate) fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
-    preference(headers, "cma-tool-exit-codes")
-}
+pub(crate) use crate::tool_exit_codes;
 
 pub(super) fn retained_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-retained-output")
 }
 
-pub(crate) fn preference(headers: &axum::http::HeaderMap, requested: &str) -> bool {
-    headers.get_all("prefer").iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case(requested))
-        })
-    })
-}
+pub(crate) use crate::request_preferences as preference;

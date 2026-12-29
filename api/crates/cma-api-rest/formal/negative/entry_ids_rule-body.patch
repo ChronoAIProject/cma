@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -264,3 +264,3 @@
+         && placement_id[1] == b'l'
+-        && placement_id[2] == b'c'
++        && placement_id[2] == b'b'
+         && placement_id[3] == b'_'

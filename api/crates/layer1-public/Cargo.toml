@@ -6,12 +6,13 @@ license.workspace = true
 publish = false
 
 [features]
-qualification-hooks = ["layer2-core/qualification-hooks"]
+qualification-hooks = ["layer2-core/qualification-hooks", "cma-api-rest/qualification-hooks"]
 # Enables deterministic synchronization in composed CMA tests.
 # It is absent from ordinary and release builds.
-test-support = []
+test-support = ["cma-api-rest/test-support"]
 
 [dependencies]
+cma-api-rest = { workspace = true }
 cma-api-tools = { path = "../cma-api-tools" }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }

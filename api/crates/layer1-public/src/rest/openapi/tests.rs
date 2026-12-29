@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
-use super::identity::operation_id;
+use crate::rest::openapi::operation_id;
 use super::*;
 
 #[test]

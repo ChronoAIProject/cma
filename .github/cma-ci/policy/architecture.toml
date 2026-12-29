@@ -524,6 +524,14 @@ deny = [
 leaf = true
 
 [[packages]]
+id = "cma-api-rest"
+name = "cma-api-rest"
+manifest = "api/crates/cma-api-rest/Cargo.toml"
+service = "agent-manager"
+layer = "layer1"
+allow = ["cma-runtime-policy", "cma-types"]
+
+[[packages]]
 id = "cma-api-tools"
 name = "cma-api-tools"
 manifest = "api/crates/cma-api-tools/Cargo.toml"
@@ -537,7 +545,7 @@ name = "layer1-public"
 manifest = "api/crates/layer1-public/Cargo.toml"
 service = "agent-manager"
 layer = "layer1"
-allow = ["cma-effective-config", "cma-runtime-policy"]
+allow = ["cma-api-rest", "cma-effective-config", "cma-runtime-policy"]
 
 [[packages]]
 id = "layer2-core"

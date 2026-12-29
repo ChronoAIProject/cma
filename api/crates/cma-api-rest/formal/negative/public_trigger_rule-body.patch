@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -258,3 +258,3 @@
+         && id[1] == b'u'
+-        && id[2] == b'b'
++        && id[2] == b'c'
+         && id[3] == b'_'
