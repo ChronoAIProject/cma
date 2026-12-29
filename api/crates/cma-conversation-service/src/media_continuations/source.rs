@@ -7,6 +7,12 @@ use layer2_core::sandbox::agent_io::{
 };
 use serde::Deserialize;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Attestation {
+    current: bool,
+}
+
 impl MediaContinuations {
     pub(super) async fn attest(
         &self,
@@ -78,11 +84,6 @@ impl MediaContinuations {
                 return Err(Error::Unavailable);
             }
             bytes.extend_from_slice(&chunk);
-        }
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Attestation {
-            current: bool,
         }
         let result: Attestation = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
         if !result.current {
