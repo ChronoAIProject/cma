@@ -14,6 +14,10 @@ impl RetainedReopenBatch {
     /// The transaction owner supplies current authority from its guarded read.
     /// Renewals may extend custody, and may never change who can publish.
     // formal: blocked — Pair the sealed Agent positions with a current receipt. | legacy lease and wire RuntimeIdentity, validate_reopen_batch_receipt and Vec zip | reopen_custody gives stale fence precedence and qualifies the exact live leg before wire verification. | retained_reopen_retries_the_admitted_key_across_takeover
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the legacy adapter contract"
+    )]
     pub(crate) fn verify(
         self,
         authority: &ReopenAuthority<'_>,

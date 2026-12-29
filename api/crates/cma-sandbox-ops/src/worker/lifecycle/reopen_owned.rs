@@ -244,6 +244,10 @@ mod tests {
         ActiveOpLease::successor(None, "reopen".into(), operation, "member-a".into(), 1).unwrap()
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Exercise the original adapter result"
+    )]
     fn batch(authority: ReopenAuthority<'_>) -> Result<RetainedReopenBatch> {
         let tombstone = RetainedDirectoryTombstone {
             home_identity: authority.runtime.home_identity.clone(),
@@ -327,7 +331,7 @@ mod tests {
         current.runtime.sandbox_id = agent.sandbox_id.to_string();
         let original = agent.conversation.conversation_id.clone().unwrap();
         let slot = AgentSlot::new(agent.id.to_string());
-        let admit = || {
+        let prepare = || {
             RetainedReopenBatch::new(
                 ReopenAuthority {
                     runtime: current.runtime.clone(),
@@ -357,7 +361,7 @@ mod tests {
             .unwrap()
         };
         let runtime = RuntimeHandle::new("fixture-runtime");
-        let admitted = admit();
+        let admitted = prepare();
         let mut receipt = response(&admitted);
         receipt.receipt.agents = vec![AgentReopenOutcome::Reopened(Reopened {
             agent_id: slot.clone(),
@@ -385,7 +389,7 @@ mod tests {
         assert_eq!(attachment.conversation_id.0.as_ref(), original);
         assert_eq!(attachment.stream_id, None);
 
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(
                 &current,
@@ -395,11 +399,11 @@ mod tests {
             .is_err());
         let mut advanced = agent.clone();
         advanced.conversation.last_seq += 1;
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(&current, &runtime, &[advanced])
             .is_err());
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(&current, &runtime, &[])
             .is_err());
@@ -408,7 +412,7 @@ mod tests {
             agent_id: slot.clone(),
             conversation_id: ConversationId::new("replacement-conversation"),
         });
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(&current, &runtime, std::slice::from_ref(&agent))
             .is_err());
