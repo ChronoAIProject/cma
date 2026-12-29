@@ -27,57 +27,30 @@ pub(crate) const REVOCATION_RECEIPT_BYTES: usize = 4096;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum DocumentError {
-    #[cfg_attr(not(verus_keep_ghost), error("account deletion is in progress"))]
     AccountDeletionInProgress,
-    #[cfg_attr(not(verus_keep_ghost), error("share recipient is unavailable"))]
     ShareRecipientUnavailable,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("Choose a CMA user with a valid recipient identifier")
-    )]
     InvalidShareRecipient,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("Recipient lookup is temporarily unavailable. Try again.")
-    )]
     RecipientDirectoryUnavailable,
-    #[cfg_attr(not(verus_keep_ghost), error("Document request is invalid"))]
     Invalid,
-    #[cfg_attr(not(verus_keep_ghost), error("Document request is invalid"))]
     SourceTooLarge,
-    #[cfg_attr(not(verus_keep_ghost), error("Document is unavailable to this caller"))]
     NotFound,
-    #[cfg_attr(not(verus_keep_ghost), error("Document revision changed"))]
     Conflict,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("Idempotency key identifies another request")
-    )]
     IdempotencyConflict,
-    #[cfg_attr(not(verus_keep_ghost), error("Document capacity reached"))]
     Capacity,
-    #[cfg_attr(not(verus_keep_ghost), error("Document capacity reached"))]
     QuotaExceeded(DocumentQuotaRefusal),
-    #[cfg_attr(not(verus_keep_ghost), error("Document storage is unavailable"))]
     Unavailable,
-    #[cfg_attr(not(verus_keep_ghost), error("Document integrity verification failed"))]
     Corrupt,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum DocumentPermission {
     Read,
     Comment,
 }
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum DocumentAccess {
     Owner,
     Read,
@@ -745,8 +718,6 @@ pub fn commit_target(grant: bool, source: bool) -> CommitTarget {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct UpdateDocument {
     pub expected_revision: u64,
     pub title: Option<String>,
@@ -755,8 +726,6 @@ pub struct UpdateDocument {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct GrantDocument {
     pub expected_revision: u64,
     pub permission: DocumentPermission,
@@ -764,8 +733,6 @@ pub struct GrantDocument {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CreateDocumentLink {
     pub expected_revision: u64,
     pub permission: DocumentPermission,
@@ -775,8 +742,6 @@ pub struct CreateDocumentLink {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CreateDocumentComment {
     pub body: String,
     pub document_revision: Option<u64>,
@@ -784,7 +749,6 @@ pub struct CreateDocumentComment {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentShare {
     pub subject: String,
     pub permission: DocumentPermission,
@@ -792,7 +756,6 @@ pub struct DocumentShare {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentLink {
     pub id: String,
     pub permission: DocumentPermission,
@@ -801,7 +764,6 @@ pub struct DocumentLink {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 pub struct StoredLink {
     pub metadata: DocumentLink,
     pub token_sha256: String,
@@ -809,7 +771,6 @@ pub struct StoredLink {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentRevision {
     pub revision: u64,
     pub title: String,
@@ -821,7 +782,6 @@ pub struct DocumentRevision {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 pub struct StoredRevision {
     pub metadata: DocumentRevision,
     pub object_key: String,
@@ -829,7 +789,6 @@ pub struct StoredRevision {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentView {
     pub id: String,
     pub owner_subject: String,
@@ -845,7 +804,6 @@ pub struct DocumentView {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize))]
 pub enum Command {
     Update(UpdateDocument),
     Grant(String, GrantDocument),
@@ -941,8 +899,6 @@ pub fn references(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct DocumentSourceReservation {
     pub owner_hash: String,
     pub document_id: String,
