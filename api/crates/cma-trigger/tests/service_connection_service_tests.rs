@@ -3,15 +3,10 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 
-use layer2_core::profiles::{
-    AgentProfileRef, InMemoryProfileStore, SandboxProfileRef, WorkspaceProfileRef,
-};
-use layer2_core::{
-    rfc3339_at, Authorization, Caller, SandboxProfileId, ServiceHandoffId, ServiceId, SubjectId,
-    WorkspaceProfileId,
-};
+use layer2_core::{rfc3339_at, Authorization, Caller, ServiceHandoffId, ServiceId, SubjectId};
 
 use cma_trigger::*;
+use layer2_core::trigger_domain::test_support::{seed_profiles, trigger_store, Visibilities};
 use layer2_core::trigger_domain::*;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -97,7 +92,7 @@ struct Fixture {
     launch: Launch,
 }
 
-fn content() -> TriggerContent {
+fn content(target: TriggerTarget) -> TriggerContent {
     TriggerContent {
         presentation: Presentation {
             title: "Connect and launch".into(),
@@ -106,12 +101,7 @@ fn content() -> TriggerContent {
             theme: Theme::Auto,
             signup_hint: None,
         },
-        target: TriggerTarget {
-            sandbox_profile: SandboxProfileRef::new(SandboxProfileId("sbp_one".into()), 1),
-            workspace_profile: WorkspaceProfileRef::new(WorkspaceProfileId("wkp_one".into()), 1),
-            agent_profile: AgentProfileRef::new(layer2_core::AgentProfileId("agp_one".into()), 1),
-            inline: None,
-        },
+        target,
         reuse: ReusePolicy {
             sandbox: SandboxReusePolicy::AlwaysNew,
             workspace: WorkspaceReusePolicy::AlwaysNew,
@@ -126,25 +116,21 @@ fn content() -> TriggerContent {
 }
 
 async fn fixture() -> Fixture {
-    let profiles: Arc<dyn TriggerProfileResolver> = Arc::new(InMemoryProfileStore::default());
-    let definitions = Arc::new(InMemoryTriggerStore::new(profiles));
-    let publisher = SubjectId::new("publisher");
-    let mut trigger = Trigger::new(
-        TriggerId("trg_connections".into()),
-        publisher.clone(),
-        content(),
+    let profiles = seed_profiles(Visibilities::default(), true).await;
+    let definitions = Arc::new(trigger_store(&profiles));
+    let trigger_id = TriggerId("trg_connections".into());
+    let draft = Trigger::new(
+        trigger_id.clone(),
+        profiles.owner.clone(),
+        content(profiles.target),
         NOW.into(),
     )
     .unwrap();
-    let revision = trigger.publish(NOW.into()).unwrap();
-    let public = PublicTrigger {
-        trigger_id: trigger.id.clone(),
-        public_id: trigger.public_id.clone().unwrap(),
-        owner: publisher,
-        availability: TriggerAvailability::Published,
-        revision,
-    };
-    definitions.seed_trigger(trigger).unwrap();
+    definitions.create_trigger(draft).await.unwrap();
+    let public = definitions
+        .publish_trigger(&trigger_id, &profiles.owner, 1, NOW.into())
+        .await
+        .unwrap();
     let store = Arc::new(InMemoryLaunchStore::new(definitions));
     let owner = SubjectId::new("visitor");
     let requirements = RequirementsSnapshot {
