@@ -272,5 +272,4 @@ async fn legacy_stream_refuses_an_indexed_format_change_at_its_original_cursor()
         .any(|frame| frame["type"] == "response.completed"));
 }
 
-#[path = "reader_views.rs"]
 mod reader_views;
