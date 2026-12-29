@@ -4,7 +4,6 @@ use mongodb::Database;
 use crate::{
     config::{
         deployment_id_from_lookup, migration_flag, CreationOutcomesConfig, DefaultProfileConfig,
-        DocumentStorageConfig,
     },
     store::{
         creation_outcomes::CreationOutcomes, runtime_routing::MongoRuntimeRouting,
@@ -39,7 +38,7 @@ impl Preparation {
         let reclaim = migration_flag(lookup, "CHRONO_DOCUMENT_RECLAIM_ENABLED")?;
         let delete = migration_flag(lookup, "CHRONO_DOCUMENT_OBJECT_DELETION_ENABLED")?;
         let reclamation = if reclaim && delete {
-            let storage = DocumentStorageConfig::from_lookup(lookup)?
+            let storage = crate::config::document_storage_config(lookup)?
                 .ok_or("document reclamation requires storage maintenance")?;
             Some(crate::document_storage::namespace_sha256(&storage)?)
         } else {
@@ -98,7 +97,7 @@ impl Preparation {
             }
         }
         if let Some(namespace) = &self.reclamation {
-            if !crate::document_artifacts::MongoDocumentStore::new(db.clone())
+            if !crate::document_artifacts::document_store(db.clone())
                 .reclamation_prepared(namespace.clone())
                 .await
                 .map_err(|_| "document reclamation observation failed")?
@@ -139,7 +138,7 @@ impl Preparation {
                 })?;
         }
         if let Some(namespace) = &self.reclamation {
-            crate::document_artifacts::MongoDocumentStore::new(db.clone())
+            crate::document_artifacts::document_store(db.clone())
                 .prepare_reclamation(namespace.clone())
                 .await
                 .map_err(|error| {

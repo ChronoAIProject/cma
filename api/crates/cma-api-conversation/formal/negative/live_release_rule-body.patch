@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -563,3 +563,3 @@
+ ) -> FragmentRelease {
+-    if released.0 != current.0 || released.1 != current.1 {
++    if released.1 != current.1 {
+         FragmentRelease::Defer {

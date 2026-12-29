@@ -19,28 +19,41 @@
       "cmaeg"
     ],
     "runtime": [
-      "layer4-runtime",
+      "cma-runtime",
       "cma-codex-acp"
     ],
     "runtime-omarchy": [
-      "layer4-runtime",
+      "cma-runtime",
       "cma-codex-acp"
     ],
     "web": []
   },
   "shared_paths": [
+    "api/crates/cma-auth/src/dependency_test_support.rs",
+    "api/crates/cma/src/auth/http_projection.rs",
     "api/crates/cma/src/bot_setups",
+    "api/crates/cma/src/store/test_visibility.rs",
+    "api/crates/cma-api-rest/src",
+    "api/crates/layer1-public/src/rest",
+    "api/crates/layer1-public/tests/fixtures",
+    "api/crates/cma-api-conversation/src",
+    "api/crates/cma-api-conversation/tests/support",
+    "api/crates/cma-api-rest/tests/support",
+    "api/crates/cma-api-tools/src",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",
     "api/crates/cmaeg-core/tests/fixtures",
-    "api/crates/layer4-runtime/src/retirement_activation.rs"
+    "api/crates/cma-runtime/src/retirement_activation.rs",
+    "api/crates/layer4-runtime/image/initialize-machine-id.py",
+    "api/crates/layer4-runtime/src/browser",
+    "api/crates/layer4-runtime/src/omarchy"
   ],
   "test_programs": [
     {
       "callers": [
         "cma",
         "layer1-public",
-        "layer4-runtime"
+        "cma-runtime"
       ],
       "package": "cma-codex-acp"
     },
@@ -55,7 +68,7 @@
         "cma",
         "layer3-adapter"
       ],
-      "package": "layer4-runtime"
+      "package": "cma-runtime"
     }
   ]
 }

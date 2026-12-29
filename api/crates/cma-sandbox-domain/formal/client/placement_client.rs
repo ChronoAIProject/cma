@@ -59,4 +59,17 @@ pub fn check_candidate_placement_edges() {
     assert(!candidate_placement_result(42, 42, 1023, parent, unassigned, true));
 }
 
+pub fn check_bucket_assignment(buckets: &[u16], shard: u16) {
+    use cma_sandbox_domain::placement::{bucket_assigned, buckets_sorted};
+    let assigned = bucket_assigned(buckets, shard);
+    assert(buckets_sorted(buckets@) ==> assigned == buckets@.contains(shard)); // checks bucket_assignment_result with check_bucket_assignment in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+}
+
+pub fn check_placement_observation(current: u64, revision: u64, shard: u16, canonical: u16, buckets: &[u16]) {
+    use cma_sandbox_domain::placement::{accepts_observed, bucket_assignment_result, placement_observation_result};
+    let accepted = accepts_observed(current, revision, shard, canonical, buckets);
+    assert((current != revision || shard != canonical) ==> !accepted); // checks placement_observation_result with check_placement_observation in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+    assert((current == revision && shard == canonical) ==> bucket_assignment_result(buckets@, shard, accepted));
+}
+
 }

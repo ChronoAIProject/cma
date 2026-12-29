@@ -145,7 +145,7 @@ async fn retirement_census_cannot_authorize_cleanup_after_claim_takeover() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a replica set"]
 async fn retirement_unknown_settlement_commit_holds_cleanup_until_successor_rechecks() {
-    use cma_am_auth::auth::keys::CredentialRetirementReceipt;
+    use cma_auth::auth::keys::CredentialRetirementReceipt;
     use layer2_core::OutboxStatus;
     use retirement_fixture::outbox_worker::{
         await_debt, mint_receipt_request, read_debt, RunningOutbox,

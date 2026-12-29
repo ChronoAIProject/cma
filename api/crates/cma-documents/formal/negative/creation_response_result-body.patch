@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1683,3 +1683,3 @@
+ ) -> Result<DocumentView, DocumentError> {
+-    replay(view.owner_subject.as_str() == caller, recorded == supplied)?;
++    replay(true, recorded == supplied)?;
+     Ok(view)

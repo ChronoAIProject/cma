@@ -1,0 +1,5 @@
+--- a/src/proxy_path.rs
++++ b/src/proxy_path.rs
+@@ -55,1 +55,1 @@
+-        if segment[index] == b'%' {
++        if segment[index] == b'+' {

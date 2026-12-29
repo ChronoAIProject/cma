@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -22,7 +22,7 @@
+ }
+
+ pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {
+-    !result <==> (!https || has_user || has_password)
++    true
+ }
+
+ pub open spec fn requirement_path_rule(agent: bool, has_active: bool, result: bool) -> bool {

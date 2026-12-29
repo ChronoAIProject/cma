@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -141,7 +141,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pseudo_v4_rule(first, result)))]
+ pub fn pseudo_v4(first: u8) -> bool {
+-    first >= 240
++    first > 240
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effective_limit_rule(limit, maximum, result)))]

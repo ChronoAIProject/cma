@@ -1,0 +1,7 @@
+--- a/src/text_spec.rs
++++ b/src/text_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn no_edge_whitespace(text: Seq<char>) -> bool {
+-    text.len() == 0 || (!text[0].is_whitespace() && !text.last().is_whitespace())
++    text.len() == 0 || (!text[0].is_whitespace())
+ }

@@ -31,19 +31,10 @@ pub fn check_frame(parts: &[&[u8]], i: usize) {
             assert(i < parts.len() && text@ == parts@[i as int]@);
             let next = i + 1;
             assert(next <= parts.len());
-            let n = text.len() as u64;
-            assert(n == text.len());
-            let ghost (a0,a1,a2,a3,a4,a5,a6,a7) = (b@[0],b@[1],b@[2],b@[3],b@[4],b@[5],b@[6],b@[7]);
-            assert((n >> 0u32) == n) by(bit_vector);
-            assert(a7 == n as u8); // checks next_frame as core_frame with check_frame in checks::operations::ingress_and_shards
-            assert(n == (((a0 as u64) << 56) | ((a1 as u64) << 48) |
-                         ((a2 as u64) << 40) | ((a3 as u64) << 32) |
-                         ((a4 as u64) << 24) | ((a5 as u64) << 16) |
-                         ((a6 as u64) << 8) | (a7 as u64))) by(bit_vector)
-                requires a0 == (n >> 56) as u8, a1 == (n >> 48) as u8,
-                         a2 == (n >> 40) as u8, a3 == (n >> 32) as u8,
-                         a4 == (n >> 24) as u8, a5 == (n >> 16) as u8,
-                         a6 == (n >> 8) as u8, a7 == n as u8;
+            let ghost expected = 72057594037927936nat * b@[0] + 281474976710656nat * b@[1]
+                + 1099511627776nat * b@[2] + 4294967296nat * b@[3]
+                + 16777216nat * b@[4] + 65536nat * b@[5] + 256nat * b@[6] + b@[7];
+            assert(text.len() == expected); // checks next_frame as core_frame with check_frame in checks::operations::ingress_and_shards
         },
         None => assert(i >= parts.len()),
     }
@@ -72,7 +63,7 @@ pub fn selection_limits() {
     assert(first.is_some() && second.is_some() && end.is_none());
     let ghost empty = first->Some_0.0;
     let ghost one = second->Some_0.0;
-    assert((0u64 >> 0u32) == 0 && (1u64 >> 0u32) == 1) by(bit_vector);
+
     assert(empty@[7] == 0 && one@[7] == 1);
     let hex = [48u8; 64];
     let w = &hex[..60];

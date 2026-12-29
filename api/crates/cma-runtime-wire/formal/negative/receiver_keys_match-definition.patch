@@ -1,0 +1,4 @@
+--- a/src/resource_execution_protocol/receiver_identity_spec.rs
++++ b/src/resource_execution_protocol/receiver_identity_spec.rs
+@@ -8 +7,0 @@
+-    &&& opaque_id_text(&key.boot) == opaque_id_text(&other.boot)

@@ -1,5 +1,7 @@
 use super::binary_support::{EphemeralGateway, MountedSecrets};
 use super::*;
+use std::{future::Future, time::Duration};
+use tokio::time::{timeout, timeout_at, Instant};
 
 pub(super) const PATH: &str = "/v1/admin/effective-config";
 const PREFIX: &str =
@@ -14,6 +16,19 @@ const RETIRED_NATIVE_DISCORD: &[&str] = &[
     "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
 ];
 const AUTHORITY_BACKOFF: &str = "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED";
+
+async fn readback_before<T>(
+    deadline: Instant,
+    stage: &str,
+    request: impl Future<Output = reqwest::Result<T>>,
+) -> Result<T, String> {
+    timeout_at(deadline, request)
+        .await
+        .map_err(|_| {
+            format!("snapshot HTTP readback exceeded the fixture deadline during {stage}")
+        })?
+        .map_err(|error| format!("snapshot HTTP readback failed during {stage}: {error}"))
+}
 
 #[tokio::test]
 async fn route_requires_exact_verified_settings_grant_for_get_and_head() {
@@ -75,6 +90,10 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let files = MountedSecrets::new();
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
     for trace_on in ["true", "false"] {
         let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
         let database = database::DatabaseFixture::replicas(std::path::Path::new(
@@ -103,24 +122,71 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
         let log_path = files.dir.join(format!("effective-{trace_on}.log"));
         let gateway = EphemeralGateway::start(command, &log_path).await;
         let port = reqwest::Url::parse(&gateway.base).unwrap().port().unwrap();
-        let body = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            loop {
-                let output = std::fs::read_to_string(&log_path).unwrap();
-                if let Some(body) = output.lines().find_map(payload) {
-                    return body.to_owned();
+        let readback_deadline = Instant::now() + Duration::from_secs(10);
+        let endpoint = format!("{}{PATH}", gateway.base);
+        let readback = async {
+            let body = timeout(Duration::from_secs(3), async {
+                loop {
+                    let output = std::fs::read_to_string(&log_path)?;
+                    if let Some(body) = output.lines().find_map(payload) {
+                        return Ok::<_, std::io::Error>(body.to_owned());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("one complete snapshot line");
-        gateway.shutdown().await;
-        database
-            .admin
-            .database(&database.name)
-            .drop()
+            })
             .await
+            .map_err(|_| "expected one complete snapshot line".to_owned())?
+            .map_err(|error| format!("could not read the snapshot line: {error}"))?;
+
+            // All four operations share the deadline that started before the stdout wait.
+            let get = readback_before(
+                readback_deadline,
+                "GET headers",
+                client.get(&endpoint).bearer_auth("fixture-settings").send(),
+            )
+            .await?;
+            let (get_status, get_headers) = (get.status(), get.headers().clone());
+            let get_body = readback_before(readback_deadline, "GET body", get.bytes()).await?;
+
+            let head = readback_before(
+                readback_deadline,
+                "HEAD headers",
+                client
+                    .head(&endpoint)
+                    .bearer_auth("fixture-settings")
+                    .send(),
+            )
+            .await?;
+            let (head_status, head_headers) = (head.status(), head.headers().clone());
+            let head_body = readback_before(readback_deadline, "HEAD body", head.bytes()).await?;
+            Ok::<_, String>((
+                body,
+                (get_status, get_headers, get_body),
+                (head_status, head_headers, head_body),
+            ))
+        }
+        .await;
+        if let Err(diagnostic) = &readback {
+            eprintln!("{diagnostic}");
+        }
+        gateway.shutdown().await;
+        let cleanup = timeout(
+            Duration::from_secs(10),
+            database.admin.database(&database.name).drop(),
+        )
+        .await;
+        let (body, (get_status, get_headers, get_body), (head_status, head_headers, head_body)) =
+            readback.unwrap_or_else(|diagnostic| panic!("{diagnostic}"));
+        cleanup
+            .expect("disposable gateway database cleanup did not complete")
             .unwrap();
+        assert_eq!(get_status, 200);
+        assert_eq!(get_headers["cache-control"], "no-store");
+        assert_eq!(get_headers["content-type"], "application/json");
+        assert_eq!(get_body.as_ref(), body.as_bytes());
+        assert_eq!(head_status, 200);
+        assert_eq!(head_headers["cache-control"], "no-store");
+        assert!(head_body.is_empty());
         let output = std::fs::read_to_string(&log_path).unwrap();
         assert_eq!(output.lines().filter_map(payload).count(), 1);
         assert!(body.len() > 2 * 1024);

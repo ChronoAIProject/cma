@@ -1,18 +1,19 @@
 use super::{
-    id_facts, share_link_accepted_inputs, AgentShareAudience, AgentShareLink, Audience, SubjectId,
+    audience_facts, id_facts, share_link_accepted_inputs, AgentShareAudience, AgentShareLink,
+    Audience, SubjectId,
 };
 
 #[test]
 fn audience_facts_borrow_original_bytes_through_first_excess() {
     let public = AgentShareAudience::Public;
-    let (kind, facts) = public.facts();
+    let (kind, facts) = audience_facts(&public);
     assert!(matches!(kind, Audience::Public));
     assert!(facts.is_empty());
 
     let organization = AgentShareAudience::Organization {
         organization_id: SubjectId::new(" \u{2002}Å\u{a0}"),
     };
-    let (kind, facts) = organization.facts();
+    let (kind, facts) = audience_facts(&organization);
     assert!(matches!(kind, Audience::Organization));
     assert_eq!(facts.len(), 1);
     assert_eq!(facts[0].bytes, &[32, 226, 128, 130, 195, 133, 194, 160]);
@@ -32,7 +33,7 @@ fn audience_facts_borrow_original_bytes_through_first_excess() {
             ])
             .collect(),
     };
-    let (kind, facts) = users.facts();
+    let (kind, facts) = audience_facts(&users);
     assert!(matches!(kind, Audience::Users));
     assert_eq!(facts.len(), 101);
     let AgentShareAudience::Users { subjects } = &users else {

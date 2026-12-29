@@ -8,6 +8,7 @@ pub mod admission;
 pub mod agent_access;
 pub mod capacity_recovery;
 mod error;
+pub mod lease;
 pub mod placement;
 pub mod status;
 

@@ -1,14 +1,35 @@
 //! Typed capture of resolved startup settings and their safe wire representation.
 #![forbid(unsafe_code)]
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod canonical;
 mod descriptor;
+mod descriptor_validity;
 mod lookup;
 mod observation;
+mod observation_rules;
+mod projection_rules;
 mod redaction;
 mod snapshot;
+mod snapshot_rules;
 #[cfg(test)]
 mod tests;
+mod wire_variants;
+
+#[cfg(verus_keep_ghost)]
+include!("canonical_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("descriptor_validity_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("observation_rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("projection_rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("snapshot_rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("snapshot_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("wire_variants_spec.rs");
 
 pub use descriptor::{
     Bundle, Descriptor, HttpOrigin, HttpOriginList, Labels, Mode, Protected, ReadPhase, Registry,

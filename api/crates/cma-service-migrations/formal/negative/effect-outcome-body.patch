@@ -1,0 +1,7 @@
+--- a/src/effect_outcome.rs
++++ b/src/effect_outcome.rs
+@@ -21,3 +21,3 @@
+             server_refusal: true,
+-            unknown_commit: false,
++            unknown_commit: _,
+             retryable_write: false,

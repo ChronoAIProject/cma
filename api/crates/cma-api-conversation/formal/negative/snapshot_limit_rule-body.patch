@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -399,3 +399,3 @@
+     };
+-    if value == 0 || value > 200 {
++    if value == 0 || value >= 200 {
+         return None;

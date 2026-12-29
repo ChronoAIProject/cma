@@ -1,0 +1,7 @@
+--- a/src/workspace/rules.rs
++++ b/src/workspace/rules.rs
+@@ -27,3 +27,3 @@
+             let Some(commit) = recorded else {
+-                return false;
++                return true;
+             };

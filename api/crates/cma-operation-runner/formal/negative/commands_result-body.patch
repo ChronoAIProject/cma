@@ -1,0 +1,7 @@
+--- a/src/workspace/rules.rs
++++ b/src/workspace/rules.rs
+@@ -48,3 +48,3 @@
+     if count != commands.len() {
+-        return false;
++        return true;
+     }

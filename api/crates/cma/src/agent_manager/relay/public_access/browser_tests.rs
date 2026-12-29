@@ -127,7 +127,7 @@ async fn file_preview_sender_interoperates_with_disabled_receiver() {
 }
 
 async fn verify_peer_flow(sender: bool, receiver: bool, forwarded: usize, recovered: usize) {
-    let browser = Browser::new(true).await;
+    let browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let resources = fixture(browser.auth.clone(), "agt-public", "owner").await;
     let store = Arc::new(MemoryOwnershipStore::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

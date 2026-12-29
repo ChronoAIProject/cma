@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -597,3 +597,3 @@
+ pub open spec fn release_result<T>(output: T, confirmed: Result<(), DocumentError>, result: Result<T, DocumentError>) -> bool {
+-    result == match confirmed { Ok(()) => Ok(output), Err(error) => Err(error) }
++    result == match confirmed { Ok(()) => Ok(output), Err(error) => Ok(output) }
+ }

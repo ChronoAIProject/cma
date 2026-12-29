@@ -1,0 +1,486 @@
+use cma_usage::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_bounded_add() {
+    let actual = bounded_add(u64::MAX, 1, u64::MAX);
+    assert(actual.is_none()); // checks bounded_add_rule as bounded_add with check_bounded_add in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
+    let other = bounded_add(5, 7, 12);
+    assert(other == Some(12));
+}
+
+pub fn check_spend_total() {
+    let actual = spend_total(1, 2, 3, 4);
+    assert(actual == Some(10)); // checks spend_total_rule as spend_total with check_spend_total in commitment_uses_every_source_and_signed_storage_limit
+    let other = spend_total(9_223_372_036_854_775_807, 0, 0, 1);
+    assert(other.is_none());
+}
+
+pub fn check_period() {
+    let actual = period(Some(7), Some(7));
+    assert(actual.is_none()); // checks period_rule as period with check_period in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    let other = period(Some(7), Some(8));
+    assert(other == Some((7, 8)));
+}
+
+pub fn check_adopt_period() {
+    let actual = adopt_period(7, 9, 7, 10, true);
+    assert(actual.is_none()); // checks adopt_period_rule as adopt_period with check_adopt_period in period_revision_preserves_open_liabilities
+    let other = adopt_period(7, 9, 7, 10, false);
+    assert(other == Some(10));
+}
+
+pub fn check_spend_levels() {
+    let actual = spend_levels(101, 80, 90, 4, 3);
+    assert(actual == Some((80, 90, 83))); // checks spend_levels_rule as spend_levels with check_spend_levels in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    let other = spend_levels(100, 80, 90, 90, 0);
+    assert(other.is_none());
+}
+
+pub fn check_report_window() {
+    let actual = report_window(1, 2_592_001, 2_592_001);
+    assert(actual); // checks report_window_rule as report_window with check_report_window in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+    let other = report_window(1, 2_592_002, 2_592_002);
+    assert(!other);
+}
+
+pub fn check_round_half_even() {
+    proof { vstd::arithmetic::power2::lemma2_to64(); }
+    let actual = round_half_even(125, 1);
+    assert(actual == Some(62)); // checks round_half_even_rule as round_half_even with check_round_half_even in measured_quantities_round_binary_half_ties_to_even
+    let other = round_half_even(375, 1);
+    assert(other == Some(188));
+}
+
+pub fn check_cloud_commitment() {
+    let actual = cloud_commitment(60, 0, 60, 81, 1);
+    assert(actual == Some(82)); // checks cloud_commitment_rule as cloud_commitment with check_cloud_commitment in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    let other = cloud_commitment(61, 0, 60, 81, 1);
+    assert(other.is_none());
+}
+
+pub fn check_spend_gate() {
+    let actual = spend_gate(82, 84, 80, 83);
+    assert(actual == (true, false, true)); // checks spend_gate_rule as spend_gate with check_spend_gate in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    let other = spend_gate(83, 83, 80, 83);
+    assert(other == (true, true, true));
+}
+
+pub fn check_spend_refusal() {
+    let actual = spend_refusal(true, true, true, false);
+    assert(actual == Some(SpendRefusal::Exhausted)); // checks spend_refusal_rule as spend_refusal with check_spend_refusal in spend_refusal_prioritizes_exhaustion_and_metering
+    let other = spend_refusal(false, false, false, false);
+    assert(other.is_none());
+}
+
+pub fn check_byte_budget() {
+    let actual = debit_bytes(178, 178);
+    assert(actual == Some(0)); // checks byte_budget_rule as debit_bytes with check_byte_budget in projection_budget::bson_projection_budget_counts_encoded_bytes_and_refuses_without_mutation
+    let other = debit_bytes(177, 178);
+    assert(other.is_none());
+}
+
+pub fn check_minute_cursor() {
+    let actual = minute_cursor(59, 121, 61);
+    assert(!actual); // checks minute_cursor_rule as minute_cursor with check_minute_cursor in usage_compatibility::minute_evidence_preserves_partial_buckets_and_cursor_limit
+    let other = minute_cursor(59, 121, 60);
+    assert(other);
+    let other = minute_cursor(59, 121, 121);
+    assert(other);
+}
+
+pub fn check_aggregate_window() {
+    let actual = aggregate_window(86_400);
+    assert(actual); // checks aggregate_window_rule as aggregate_window with check_aggregate_window in aggregate_rejects_chunks_longer_than_one_day
+    let beyond = aggregate_window(86_401);
+    assert(!beyond);
+}
+
+pub fn check_completeness_scope() {
+    let actual = completeness_scope(60_000, 60_000, 120_000);
+    assert(actual == Ok(120_000)); // checks completeness_scope_rule as completeness_scope with check_completeness_scope in completeness_preserves_minute_scope_and_refusal_priority
+    let overflow = completeness_scope(u64::MAX, 60_000, 120_001);
+    assert(overflow == Err(CompletenessScopeError::MinuteOverflow));
+    let outside = completeness_scope(60_000, 60_000, 120_001);
+    assert(outside == Err(CompletenessScopeError::Scope));
+}
+
+pub fn check_range_seconds() {
+    let result = Range { from: 9, to: 3 }.seconds();
+    assert(result == 0); // checks range_seconds_rule as range_seconds with check_range_seconds in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+    let duration = Range { from: 1, to: 4 }.seconds();
+    assert(duration == 3);
+}
+
+pub fn check_range_intersection() {
+    let result = Range { from: 10, to: 20 }.intersect(Range { from: 13, to: 22 });
+    assert(result.from == 13 && result.to == 20); // checks range_intersection_rule as range_intersection with check_range_intersection in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+}
+
+pub fn check_allocated_usage() {
+    let result = Allocation { running: true, cpu_millis: 250, memory_mib: 512, disk_gib: 8 }.usage(60);
+    assert(result == Ok(UsageTotals { uptime_seconds: 60, cpu_millis_seconds: 15_000, memory_mib_seconds: 30_720, disk_gib_seconds: 480 })); // checks allocated_usage_rule as allocated_usage with check_allocated_usage in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
+}
+
+pub fn check_totals_add() {
+    let left = UsageTotals { uptime_seconds: 1, cpu_millis_seconds: 2, memory_mib_seconds: 4, disk_gib_seconds: 8 };
+    let right = UsageTotals { uptime_seconds: 10, cpu_millis_seconds: 20, memory_mib_seconds: 40, disk_gib_seconds: 80 };
+    let result = left.checked_add(&right);
+    assert(result == Ok(UsageTotals { uptime_seconds: 11, cpu_millis_seconds: 22, memory_mib_seconds: 44, disk_gib_seconds: 88 })); // checks totals_add_rule as totals_add with check_totals_add in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
+}
+
+pub fn check_billing_epoch() {
+    let actual = cma_usage::billing_authority::BillingEpoch::try_from(-1);
+    assert(actual == Err(cma_usage::billing_authority::AuthorityError::Malformed)); // checks billing_authority::billing_epoch_rule as billing_epoch with check_billing_epoch in billing_authority_preserves_zero_legacy_and_rejects_other_authority
+}
+
+pub fn check_legacy_authority() {
+    use cma_usage::billing_authority::{AuthorityError, AuthorityObservation, BillingEpoch, BillingMode};
+    let absent = AuthorityObservation::Absent.require_legacy_compatible();
+    assert(absent == Ok(()));
+    let possible = BillingEpoch::try_from(0);
+    assert(possible.is_ok());
+    let external = AuthorityObservation::Retained { epoch: possible.unwrap(), mode: BillingMode::External };
+    let refused = external.require_legacy_compatible();
+    assert(refused == Err(AuthorityError::UnsupportedExecution)); // checks billing_authority::legacy_authority_rule as legacy_authority with check_legacy_authority in billing_authority_preserves_zero_legacy_and_rejects_other_authority
+}
+
+pub fn check_predecessor() {
+    let actual = has_expected_predecessor(2, false);
+    assert(!actual); // checks predecessor_rule as predecessor with check_predecessor in completeness_refuses_a_missing_predecessor_after_the_first_revision
+    let first = has_expected_predecessor(1, false);
+    assert(first);
+}
+
+pub fn check_retained_home_limit() {
+    let actual = retained_home_limit(Some(12), 0);
+    assert(actual == Some(12)); // checks retained_home_limit_rule as retained_home_limit with check_retained_home_limit in retained_home_limit_uses_zero_only_as_absent_deployment_cap
+}
+
+pub fn check_deployment_admits() {
+    use cma_usage::deployment_capacity::{DeploymentCapacity, ReservedCapacity};
+    let available = DeploymentCapacity { cpu_millis: 4_000, memory_mib: 8_192 };
+    let reserved = ReservedCapacity { resources: 1, cpu_millis: 3_000, memory_mib: 2_048 };
+    let actual = available.admits(reserved, RequestedCapacity { cpu_millis: 1_000, memory_mib: 6_145 });
+    assert(!actual); // checks deployment_capacity::admits_rule as deployment_admits with check_deployment_admits in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+pub fn check_available_capacity() {
+    use cma_usage::deployment_capacity::{AvailableCapacity, DeploymentCapacity, ReservedCapacity};
+    let available = DeploymentCapacity { cpu_millis: 4_000, memory_mib: 8_192 };
+    let reserved = ReservedCapacity { resources: 1, cpu_millis: 4_001, memory_mib: 2_048 };
+    let actual = available.available_after(reserved);
+    assert(actual == AvailableCapacity { cpu_millis: 0, memory_mib: 6_144 }); // checks deployment_capacity::available_rule as available_capacity with check_available_capacity in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+pub fn check_include_capacity() {
+    use cma_usage::deployment_capacity::ReservedCapacity;
+    let mut actual = ReservedCapacity { resources: 3, cpu_millis: u64::MAX, memory_mib: 3 };
+    actual.include(RequestedCapacity { cpu_millis: 1_000, memory_mib: 10 });
+    assert(actual == ReservedCapacity { resources: 4, cpu_millis: u64::MAX, memory_mib: 13 }); // checks deployment_capacity::include_rule as include_capacity with check_include_capacity in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+fn example_policy() -> (policy: cma_usage::budget::BudgetPolicy)
+    ensures
+        policy.input_token_units == 2,
+        policy.output_token_units == 3,
+        policy.max_unobserved_units == 4,
+        policy.turn_limit == 30,
+        policy.usage_timeout_seconds == 10,
+{
+    cma_usage::budget::BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".to_string(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    }
+}
+
+pub fn check_value_usage() {
+    let policy = example_policy();
+    let actual = policy.value_usage(2, 3);
+    assert(actual == Ok(13)); // checks budget::value_usage_rule as value_usage with check_value_usage in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_turn_headroom() {
+    let policy = example_policy();
+    let actual = policy.require_turn_headroom(26);
+    assert(actual == Err(cma_usage::budget::BudgetError::TurnExhausted)); // checks budget::headroom_rule as turn_headroom with check_turn_headroom in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_new_turn() {
+    let reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    assert(reservation.reserved_units == 30 && !reservation.final_usage_known); // checks budget::ledger::new_turn_rule as new_turn with check_new_turn in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_settlement_debit() {
+    let reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    let actual = reservation.settlement_debit();
+    assert(actual == 30); // checks budget::ledger::settlement_debit_rule as settlement_debit with check_settlement_debit in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_turn_observe() {
+    let mut reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    let declined = reservation.observe(13, 0, 99);
+    assert(declined == Err(cma_usage::budget::BudgetError::Unavailable));
+    let actual = reservation.observe(13, 0, 100);
+    assert(actual == Ok(()) && reservation.observed == 26 && reservation.stop == Some(cma_usage::budget::BudgetError::TurnExhausted)); // checks budget::ledger::observe_rule as turn_observe with check_turn_observe in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_turn_stop_reason() {
+    let reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    let actual = reservation.stop_reason(110);
+    assert(actual.is_none()); // checks budget::ledger::stop_reason_rule as turn_stop_reason with check_turn_stop_reason in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_cloud_policy() {
+    let cloud = cma_usage::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
+    let actual = cloud.validate();
+    assert(actual == Err(cma_usage::budget::BudgetError::InvalidPolicy)); // checks budget::platform::cloud_policy_rule as cloud_policy with check_cloud_policy in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+pub fn check_platform_levels() {
+    use cma_usage::budget::{PlatformBudgetPolicy, SpendLevels};
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4,
+        lag_allowance: 3, cloud: None,
+    };
+    let actual = policy.levels();
+    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 })); // checks budget::platform::platform_levels_rule as platform_levels with check_platform_levels in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+fn sample_period() -> (ledger: cma_usage::budget::PlatformPeriodLedger)
+    ensures
+        ledger.period_start == 10, ledger.period_end == 100,
+        ledger.spent == 5, ledger.reserved == 3, ledger.adjustments == 1,
+        ledger.cloud == Some(cma_usage::budget::CloudObservation {
+            observed_through: 20, units: 4, recorded_at: 22, settings_revision: 1,
+        }),
+        ledger.closures@.len() == 0,
+{
+    use cma_usage::budget::{CloudObservation, PlatformPeriodLedger};
+    PlatformPeriodLedger {
+        period_start: 10, period_end: 100, settings_revision: 1, spent: 5,
+        reserved: 3, adjustments: 1, cloud: Some(CloudObservation {
+            observed_through: 20, units: 4, recorded_at: 22, settings_revision: 1,
+        }),
+        closures: Vec::new(), evaluated_at: 30, revision: 1,
+    }
+}
+
+fn sample_cloud_policy() -> (policy: cma_usage::budget::PlatformBudgetPolicy)
+    ensures policy.cloud == Some(cma_usage::budget::CloudSpendPolicy {
+        run_rate_units_per_day: 1, max_observation_age_seconds: 10,
+    }),
+{
+    use cma_usage::budget::{CloudSpendPolicy, PlatformBudgetPolicy};
+    PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4, lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 10 }),
+    }
+}
+
+pub fn check_cloud_committed() {
+    let ledger = sample_period();
+    let policy = sample_cloud_policy();
+    let actual = ledger.cloud_committed(&policy, 30);
+    assert(actual == Ok(5)); // checks budget::period::cloud_committed_rule as cloud_committed with check_cloud_committed in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_committed() {
+    let ledger = sample_period();
+    let policy = sample_cloud_policy();
+    assert(cma_usage::budget::projected_cloud(&policy, &ledger, 30) == Some(5));
+    let actual = ledger.committed(&policy, 30);
+    assert(actual == Ok(14)); // checks budget::period::committed_rule as period_committed with check_period_committed in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_settle() {
+    let mut ledger = sample_period();
+    let actual = ledger.settle(2, 4);
+    assert(actual == Ok(()) && ledger.reserved == 1 && ledger.spent == 9 && ledger.adjustments == 1); // checks budget::period::settled_rule as period_settle with check_period_settle in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_release() {
+    let mut ledger = sample_period();
+    let actual = ledger.release(4);
+    assert(actual == Err(cma_usage::budget::BudgetError::Unavailable) && ledger.reserved == 3); // checks budget::period::released_rule as period_release with check_period_release in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_retain() {
+    let mut ledger = sample_period();
+    let actual = ledger.retain(2);
+    assert(actual == Ok(()) && ledger.reserved == 5 && ledger.spent == 5); // checks budget::period::retained_rule as period_retain with check_period_retain in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_observed_allocation() {
+    let home = HomeObservation { has_receipt: true, released: true, capacity_gib: 8 };
+    let actual = observed_allocation(false, true, 250, 512, Some(home));
+    assert(actual.running && actual.cpu_millis == 250 && actual.memory_mib == 512 && actual.disk_gib == 0); // checks observed_allocation_rule as observed_allocation with check_observed_allocation in lifecycle_observations_keep_disk_and_stop_compute
+}
+
+pub fn check_usage_within() {
+    let meters = Allocation { running: true, cpu_millis: 250, memory_mib: 512, disk_gib: 8 };
+    let actual = usage_within(&meters, Range { from: 10, to: 20 }, Range { from: 16, to: 15 });
+    assert(actual == Err(UsageError::InvalidTime)); // checks usage_within_rule as usage_within with check_usage_within in lifecycle_observations_keep_disk_and_stop_compute
+}
+
+pub fn check_effective_home_limit() {
+    use cma_usage::admission::{AdmissionCeilings, ExistingReserve};
+    let ceilings = AdmissionCeilings {
+        registrations: Some(3), retained_homes: Some(12), active_sessions: Some(4),
+        owner_active_sessions: Some(5),
+        existing_reserve: ExistingReserve { retained_homes: Some(1), active_sessions: Some(2) },
+    };
+    let actual = ceilings.effective_retained_homes(0);
+    assert(actual == Some(12)); // checks admission::effective_home_limit_rule as effective_home_limit with check_effective_home_limit in retained_home_limit_uses_zero_only_as_absent_deployment_cap
+}
+
+pub fn check_capacity_bounds() {
+    use cma_usage::capacity_bounds::{CapacityBounds, CapacityDimension, OutOfBounds};
+    let bounds = CapacityBounds { min_cpu_millis: 250, max_cpu_millis: 4_000, min_memory_mib: 512, max_memory_mib: 8_192 };
+    let actual = bounds.check(RequestedCapacity { cpu_millis: 249, memory_mib: 511 });
+    assert(actual == Err(OutOfBounds { dimension: CapacityDimension::CpuMillis, requested: 249, minimum: 250, maximum: 4_000 })); // checks capacity_bounds::capacity_check_rule as capacity_check with check_capacity_bounds in capacity_bounds_refuse_cpu_before_memory
+}
+
+pub fn check_count_limit() {
+    use cma_usage::limits::CountLimit;
+    let actual = CountLimit(Some(3)).admits(2, 1);
+    assert(actual); // checks limits::count_admits_rule as count_admits with check_count_limit in capacity_bounds_refuse_cpu_before_memory
+}
+
+pub fn check_platform_values() {
+    use cma_usage::budget::{validate_platform_values, BudgetError, PlatformBudgetPolicy};
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 90, stop_percent: 90, protected_reserve: 4, lag_allowance: 3, cloud: None,
+    };
+    let actual = validate_platform_values(&policy);
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_values_rule as platform_values with check_platform_values in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+pub fn check_tightened_turn() {
+    use cma_usage::budget::{tighten_turn_policy, BudgetError};
+    let mut current = example_policy();
+    let mut incoming = example_policy();
+    incoming.max_unobserved_units = 5;
+    incoming.turn_limit = 29;
+    let actual = tighten_turn_policy(&mut current, &incoming, 24);
+    assert(actual == Err(BudgetError::TurnExhausted) && current.turn_limit == 29 && current.max_unobserved_units == 5); // checks budget::ledger::tightened_turn_rule as tightened_turn with check_tightened_turn in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_completeness_uuid() {
+    let bad_version = [b'0', b'0', b'0', b'0', b'0', b'0', b'0', b'0', b'-', b'0', b'0', b'0', b'0',
+        b'-', b'5', b'0', b'0', b'0', b'-', b'8', b'0', b'0', b'0', b'-', b'0', b'0', b'0', b'0',
+        b'0', b'0', b'0', b'0', b'0', b'2', b'0', b'4'];
+    let actual = canonical_v4_uuid(&bad_version);
+    assert(!actual); // checks canonical_v4_uuid_rule as completeness_uuid with check_completeness_uuid in completeness_validates_the_canonical_uuid_grammar
+}
+
+
+fn endpoint_policy(start: String, end: String) -> (policy: cma_usage::budget::PlatformBudgetPolicy)
+    ensures
+        policy.period_start == start,
+        policy.period_end == end,
+        policy.cloud == Some(cma_usage::budget::CloudSpendPolicy {
+            run_rate_units_per_day: 1, max_observation_age_seconds: 100,
+        }),
+        policy.period_cap == 101 && policy.warning_percent == 80 && policy.stop_percent == 90,
+        policy.protected_reserve == 4 && policy.lag_allowance == 3,
+{
+    use cma_usage::budget::{CloudSpendPolicy, PlatformBudgetPolicy};
+    PlatformBudgetPolicy {
+        period_cap: 101, period_start: start, period_end: end,
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4, lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 100 }),
+    }
+}
+
+pub fn check_platform_period_bounds(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(100)),
+{
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
+    let actual = policy.period_bounds();
+    assert(actual == Ok((10, 100))); // checks budget::platform::platform_period_bounds_rule as platform_period_bounds with check_platform_period_bounds in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+pub fn check_valid_platform_policy() {
+    use cma_usage::budget::BudgetError;
+    let mut policy = endpoint_policy(String::new(), String::new());
+    policy.warning_percent = 90;
+    let actual = policy.validate();
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_valid_rule as platform_validate with check_valid_platform_policy in platform_budget_policy_preserves_period_and_threshold_boundaries
+}
+
+pub fn check_platform_adopt_period(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(101)),
+{
+    use cma_usage::budget::{adopt_period, BudgetError};
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::platform_period_bounds_rule(&policy, Ok((10, 101))));
+    let mut ledger = sample_period();
+    assert(!cma_usage::budget::adoptable_end(&ledger, &policy, 100));
+    let actual = adopt_period(&mut ledger, &policy);
+    assert(actual == Err(BudgetError::Unavailable) && ledger.period_end == 100); // checks budget::period::adopted_period_rule as platform_adopt_period with check_platform_adopt_period in period_revision_preserves_open_liabilities
+}
+
+pub fn check_platform_admissible(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(100)),
+{
+    use cma_usage::budget::{admissible, BudgetError};
+    let mut ledger = sample_period();
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
+    assert(cma_usage::budget::adoptable_end(&ledger, &policy, 100));
+    let actual = admissible(&mut ledger, &policy, 100);
+    assert(actual == Err(BudgetError::Unavailable)); // checks budget::period::admissible_rule as platform_admissible with check_platform_admissible in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_operator_open() {
+    let actual = cma_usage::budget::OperatorAdmissionState::Unreadable.is_open();
+    assert(!actual); // checks budget::spend::operator_open_rule as operator_open with check_operator_open in spend_refusal_prioritizes_exhaustion_and_metering
+}
+
+pub fn check_commitment_refusal() {
+    use cma_usage::admission::{AdmissionCause, AdmissionRefusal};
+    use cma_usage::budget::{OperatorAdmissionState, PlatformAdmissionState};
+    let state = PlatformAdmissionState {
+        configured: true, closures: Vec::new(), operator_control: OperatorAdmissionState::Unreadable,
+    };
+    let actual = state.commitment_refusal_for(AdmissionCause::Fresh);
+    assert(actual == Some(AdmissionRefusal::Paused)); // checks budget::spend::commitment_refusal_rule as commitment_refusal with check_commitment_refusal in spend_refusal_prioritizes_exhaustion_and_metering
+    let existing = state.commitment_refusal_for(AdmissionCause::Continuation);
+    assert(existing.is_none());
+}
+
+pub fn check_observed_liability() {
+    use cma_usage::budget::{OwnerBudget, TurnReservation};
+    let mut owner = OwnerBudget { day: 11, spent: 5, reserved: 40, token_units: Some([2, 3]), day_timezone: None };
+    let mut turn = TurnReservation::new(example_policy(), 100);
+    turn.observed = 28;
+    let actual = owner.retain_observed_liability(&mut turn);
+    assert(actual == Ok(()) && owner.reserved == 42 && turn.reserved_units == 32 && owner.spent == 5); // checks budget::ledger::observed_liability_rule as observed_liability with check_observed_liability in owner_liability_retains_exact_overage_and_preserves_state_on_overflow
+}
+
+pub fn check_commitment_plan() {
+    use cma_usage::budget::{decide_commitment, CommitmentDecision, SpendLevels};
+    let levels = SpendLevels { warning: 80, stop: 90, disposable: 83 };
+    let actual = decide_commitment(82, 2, levels, true);
+    assert(actual == CommitmentDecision::Exhausted { stop: false, warn: false }); // checks budget::period::commitment_decision_rule as commitment_plan with check_commitment_plan in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+}
+
+}

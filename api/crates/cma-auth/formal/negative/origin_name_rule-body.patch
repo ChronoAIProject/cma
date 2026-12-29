@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -122,1 +122,1 @@
+-            |candidate| candidate.as_str() == origin,
++            |candidate| !candidate.is_empty() && candidate.as_str() == origin,

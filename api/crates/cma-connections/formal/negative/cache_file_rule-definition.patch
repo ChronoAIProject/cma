@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -230,7 +230,7 @@
+ }
+
+ pub open spec fn cache_file_rule(regular: bool, length: u64, links: u64, mode: u32, result: bool) -> bool {
+-    !result <==> (!regular || length > 131_072 || links != 1 || mode % 64 != 0)
++    true
+ }
+
+ pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, result: bool) -> bool {

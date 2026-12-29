@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -34,7 +34,7 @@
+ }
+
+ pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {
+-    !result <==> (bytes == 0 || bytes > 256 || control)
++    true
+ }
+
+ pub open spec fn observe_login_rule(pending: bool, expired: bool, stale: bool, result: PendingState) -> bool {

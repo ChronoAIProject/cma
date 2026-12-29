@@ -5,28 +5,59 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("scheduling_spec.rs");
 
-// formal: core — Read the scheduler summary up to preemption, normalize its clauses, and return each recognized class once in first-seen order. | scheduling::record_class
+mod parse;
+use parse::{normalized_clause, read_chars, summary_spans};
+
+// Rule — Parse the scheduler message and emit each recognized label once in first-seen order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scheduler_message_rule(message@, result@)))]
 pub fn classes(message: &str) -> Vec<&'static str> {
+    let chars = read_chars(message);
+    let summary = summary_spans(&chars);
+    labels_from_spans(&chars, &summary)
+}
+
+// Rule — Process the complete scheduler summary and return its exact labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires scheduler_spans_rule(chars@, summary._preemption, summary._colon, summary.clauses@),
+        span_bounds(chars@, summary.clauses@),
+    ensures scheduler_full_labels_rule(chars@, result@),
+))]
+pub fn labels_from_spans(chars: &[char], summary: &parse::SummarySpans) -> Vec<&'static str> {
+    collect_labels(chars, &summary.clauses)
+}
+
+// Rule — Process validated clauses in order and emit each recognized label once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |i: int| 0 <= i < spans.len() ==> {
+        let span = #[trigger] spans@[i];
+        span.0 <= span.1 <= chars.len()
+    },
+    ensures scheduler_fold_rule(chars@, spans@, result@),
+))]
+pub fn collect_labels(chars: &[char], spans: &[(usize, usize)]) -> Vec<&'static str> {
     let mut reported = Vec::new();
-    let summary = message
-        .split_once(". preemption:")
-        .map_or(message, |(summary, _)| summary);
-    let reasons = summary
-        .split_once(": ")
-        .filter(|(prefix, _)| prefix.ends_with(" nodes are available"))
-        .map_or(summary, |(_, reasons)| reasons);
-    for clause in reasons.split(',').map(str::trim) {
-        let reason = clause
-            .split_once(' ')
-            .filter(|(count, _)| count.bytes().all(|byte| byte.is_ascii_digit()))
-            .map_or(clause, |(_, reason)| reason.trim_start());
-        record_class(&mut reported, reason.trim_end_matches('.'));
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= spans.len(),
+            forall |i: int| 0 <= i < spans.len() ==> {
+                let span = #[trigger] spans@[i];
+                span.0 <= span.1 <= chars.len()
+            },
+            reported@ =~= labels_prefix(chars@, spans@, index as nat),
+        decreases spans.len() - index
+    ))]
+    while index < spans.len() {
+        let (start, end) = spans[index];
+        let reason = normalized_clause(chars.get(start..end).unwrap());
+        record_class(&mut reported, reason.as_str());
+        index += 1;
     }
     reported
 }
 
 // Rule — Append exactly one fixed label for a recognized clause when it has not been seen, preserving the existing order.
-#[cfg_attr(verus_keep_ghost, verus_spec(ensures scheduler_class_step(old(reported)@, reason, final(reported)@)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures scheduler_class_step(old(reported)@, reason, final(reported)@), final(reported)@ == label_step(old(reported)@, reason@)))]
 pub fn record_class(reported: &mut Vec<&'static str>, reason: &str) {
     let Some(class) = classify(reason) else {
         return;

@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -287,1 +287,1 @@
+-    if path.len() == 15 && bytes_at(path, b".codex/tmp/arg0", 0) {
++    if bytes_at(path, b"project/", 0) || (path.len() == 15 && bytes_at(path, b".codex/tmp/arg0", 0)) {

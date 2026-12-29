@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -293,7 +293,7 @@
+     ensures refill_rule(tokens, result)
+ ))]
+ pub fn confirmed_balance(tokens: u32) -> u32 {
+-    tokens - 1
++    tokens
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discard_rule(old_balance, result)))]

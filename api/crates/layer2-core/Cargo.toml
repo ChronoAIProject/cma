@@ -8,24 +8,24 @@ publish = false
 [features]
 qualification-hooks = ["layer3-adapter/qualification-hooks"]
 # Deterministic read/store contracts for cross-crate tests, absent from release builds.
-test-support = []
+test-support = ["cma-documents/test-support"]
 
 [dependencies]
-cma-access.workspace = true
+cma-usage = { workspace = true, default-features = false }
 cma-conversation-domain = { workspace = true }
+cma-kit-telemetry = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
+cma-operation-runner.workspace = true
 cma-types = { workspace = true }
+cma-documents = { workspace = true }
 cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 crc32fast = "1.5"
 csv = "1.4"
 futures-util = { workspace = true }
-jiff = { workspace = true }
 moka = { workspace = true }
-num-bigint = "0.4.8"
-num-rational = "0.4.2"
 metrics = { workspace = true }
 layer3-adapter = { workspace = true }
 quick-xml = "0.41"
@@ -44,10 +44,14 @@ zeroize = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+cma-documents = { workspace = true, features = ["test-support"] }
 async-trait = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
+
+[dependencies.cma-access]
+workspace = true
 
 [package.metadata.cma]
 side = "agent-manager"
@@ -4946,41 +4950,6 @@ items = [
     "sandbox::ledger_maintenance::LedgerWriterFence::binding",
     "sandbox::ledger_maintenance::check_ledger_writer",
     "sandbox::lifecycle",
-    "sandbox::lifecycle::ActiveOpLease",
-    "sandbox::lifecycle::ActiveOpLease::LEASE_DURATION",
-    "sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL",
-    "sandbox::lifecycle::ActiveOpLease::deadline_at_ms",
-    "sandbox::lifecycle::ActiveOpLease::effect_keys",
-    "sandbox::lifecycle::ActiveOpLease::lease_until_ms",
-    "sandbox::lifecycle::ActiveOpLease::op_fence",
-    "sandbox::lifecycle::ActiveOpLease::op_id",
-    "sandbox::lifecycle::ActiveOpLease::op_kind",
-    "sandbox::lifecycle::ActiveOpLease::originating_fence",
-    "sandbox::lifecycle::ActiveOpLease::owner_member",
-    "sandbox::lifecycle::ActiveOpLease::phase",
-    "sandbox::lifecycle::ActiveOpLease::reacquire_expired",
-    "sandbox::lifecycle::ActiveOpLease::renew",
-    "sandbox::lifecycle::ActiveOpLease::renews",
-    "sandbox::lifecycle::ActiveOpLease::successor",
-    "sandbox::lifecycle::ActiveOpLease::take_over",
-    "sandbox::lifecycle::MajorOpKind",
-    "sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox",
-    "sandbox::lifecycle::MajorOpKind::CreateWorkspace",
-    "sandbox::lifecycle::MajorOpKind::DeleteAgent",
-    "sandbox::lifecycle::MajorOpKind::PauseSandbox",
-    "sandbox::lifecycle::MajorOpKind::ProvisionSandbox",
-    "sandbox::lifecycle::MajorOpKind::RemoveWorkspace",
-    "sandbox::lifecycle::MajorOpKind::RestartAgent",
-    "sandbox::lifecycle::MajorOpKind::RetireSandbox",
-    "sandbox::lifecycle::MajorOpKind::ReviveSandbox",
-    "sandbox::lifecycle::MajorOpKind::StartAgent",
-    "sandbox::lifecycle::MajorOpKind::StopAgent",
-    "sandbox::lifecycle::MajorOpKind::Turn",
-    "sandbox::lifecycle::MajorOpKind::UpdateSandboxImage",
-    "sandbox::lifecycle::MajorOpKind::hard_deadline",
-    "sandbox::lifecycle::OpExecPhase",
-    "sandbox::lifecycle::OpExecPhase::Executing",
-    "sandbox::lifecycle::OpExecPhase::FencingRollback",
     "sandbox::lifecycle::PendingFollowupUpdate",
     "sandbox::lifecycle::PendingFollowupUpdate::as_str",
     "sandbox::lifecycle::SandboxLifecycle",
@@ -8573,6 +8542,22 @@ items = [
     "directory::UserDirectoryStore::observe",
     "directory::UserDirectoryStore::user",
     "document_artifacts",
+    "document_artifacts::DocumentAccountStanding",
+    "document_artifacts::DocumentAccountStanding::authoritative",
+    "document_artifacts::DocumentAccountStanding::erasing",
+    "document_artifacts::DocumentRecipientDirectory",
+    "document_artifacts::DocumentRecipientDirectory::display_names",
+    "document_artifacts::DocumentRecipientDirectory::exact_user",
+    "document_artifacts::DocumentRecipientDirectory::share_recipients",
+    "document_artifacts::DocumentRuntimeAuthentication",
+    "document_artifacts::DocumentRuntimeAuthentication::Identity",
+    "document_artifacts::DocumentRuntimeAuthentication::authenticate",
+    "document_artifacts::DocumentRuntimeIdentity",
+    "document_artifacts::DocumentRuntimeIdentity::agent",
+    "document_artifacts::DocumentRuntimeIdentity::owner",
+    "document_artifacts::DocumentStanding",
+    "document_artifacts::DocumentStanding::0",
+    "document_artifacts::deliverable_for_agent",
     "document_artifacts::BlobDeletion",
     "document_artifacts::BlobDeletion::Absent",
     "document_artifacts::BlobDeletion::Deleted",
@@ -13576,6 +13561,7 @@ items = [
     "diagnostic_context::DiagnosticContext::background",
     "diagnostic_context::DiagnosticContext::current",
     "diagnostic_context::DiagnosticContext::phase",
+    "diagnostic_context::DiagnosticContext::request",
     "diagnostic_context::DiagnosticContext::request_hash",
     "diagnostic_context::DiagnosticContext::route",
     "diagnostic_context::DiagnosticContext::scope",
@@ -15300,6 +15286,47 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve existing numbered operation lease paths for cma-sandbox-domain."
+items = [
+    "sandbox::lifecycle::ActiveOpLease",
+    "sandbox::lifecycle::ActiveOpLease::LEASE_DURATION",
+    "sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL",
+    "sandbox::lifecycle::ActiveOpLease::deadline_at_ms",
+    "sandbox::lifecycle::ActiveOpLease::effect_keys",
+    "sandbox::lifecycle::ActiveOpLease::lease_until_ms",
+    "sandbox::lifecycle::ActiveOpLease::op_fence",
+    "sandbox::lifecycle::ActiveOpLease::op_id",
+    "sandbox::lifecycle::ActiveOpLease::op_kind",
+    "sandbox::lifecycle::ActiveOpLease::originating_fence",
+    "sandbox::lifecycle::ActiveOpLease::owner_member",
+    "sandbox::lifecycle::ActiveOpLease::phase",
+    "sandbox::lifecycle::ActiveOpLease::reacquire_expired",
+    "sandbox::lifecycle::ActiveOpLease::renew",
+    "sandbox::lifecycle::ActiveOpLease::renews",
+    "sandbox::lifecycle::ActiveOpLease::successor",
+    "sandbox::lifecycle::ActiveOpLease::take_over",
+    "sandbox::lifecycle::MajorOpKind",
+    "sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox",
+    "sandbox::lifecycle::MajorOpKind::CreateWorkspace",
+    "sandbox::lifecycle::MajorOpKind::DeleteAgent",
+    "sandbox::lifecycle::MajorOpKind::PauseSandbox",
+    "sandbox::lifecycle::MajorOpKind::ProvisionSandbox",
+    "sandbox::lifecycle::MajorOpKind::RemoveWorkspace",
+    "sandbox::lifecycle::MajorOpKind::RestartAgent",
+    "sandbox::lifecycle::MajorOpKind::RetireSandbox",
+    "sandbox::lifecycle::MajorOpKind::ReviveSandbox",
+    "sandbox::lifecycle::MajorOpKind::StartAgent",
+    "sandbox::lifecycle::MajorOpKind::StopAgent",
+    "sandbox::lifecycle::MajorOpKind::Turn",
+    "sandbox::lifecycle::MajorOpKind::UpdateSandboxImage",
+    "sandbox::lifecycle::MajorOpKind::hard_deadline",
+    "sandbox::lifecycle::OpExecPhase",
+    "sandbox::lifecycle::OpExecPhase::Executing",
+    "sandbox::lifecycle::OpExecPhase::FencingRollback",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve the attachment service paths for runtime and REST callers. Resolve access, supply current share evidence to cma-conversation-domain, and execute uploads."
 items = [
     "sandbox::agent_attachments",
@@ -15356,7 +15383,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-auth", "cma-am-reporting", "cma-qualification", "layer1-public"]
+crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

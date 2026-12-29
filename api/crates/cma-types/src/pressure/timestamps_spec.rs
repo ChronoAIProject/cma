@@ -27,4 +27,17 @@ pub open spec fn pressure_timestamps_installed<T>(
             },
     }
 }
+
+// No dimensional edge or timestamp can be passed to the other fold.
+pub open spec fn monitor_update<T>(
+    cpu: (Phase<T>, T),
+    memory: (Phase<T>, T),
+    outputs: (Output, Output),
+    result: MonitorUpdate<T>,
+) -> bool {
+    &&& pressure_timestamps_installed(cpu.0, outputs.0.0, cpu.1, result.cpu_phase)
+    &&& pressure_timestamps_installed(memory.0, outputs.1.0, memory.1, result.memory_phase)
+    &&& machine::processor_edge(outputs.0.1, result.cpu_edge)
+    &&& machine::memory_edge(outputs.1.1, result.memory_edge)
+}
 }

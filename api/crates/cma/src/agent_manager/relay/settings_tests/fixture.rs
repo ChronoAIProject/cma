@@ -65,6 +65,7 @@ impl Replica {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let auth = crate::auth::AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             crate::auth::AuthMode::Trusted {
                 subject: subject.into(),
             },

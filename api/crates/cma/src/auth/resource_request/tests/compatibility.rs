@@ -68,6 +68,7 @@ async fn legacy_identity_header_preserves_independently_verified_bearers_and_key
         let store = Arc::new(MemoryAuthStore::default());
         store.set_unavailable(true);
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "cma-client".into(),

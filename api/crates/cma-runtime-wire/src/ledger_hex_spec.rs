@@ -9,3 +9,10 @@ pub open spec fn ledger_hex_sha256_rule(bytes: Seq<u8>) -> bool {
 }
 
 }
+
+verus! {
+pub mod binding_rules {
+    pub use super::conditions::{binding_artifact_size_valid, binding_validation_rule, check_field,
+        check_revision, validate_binding, BindingFields, BindingTextField};
+}
+}

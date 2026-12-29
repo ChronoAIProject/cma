@@ -273,7 +273,7 @@
         "sha256": "515a7e2496daa22d24d08f92300b87161f5f65e0c0fd660de369f9ee89297025"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/agent_access_requests.rs",
+        "path": "api/crates/cma-api-rest/src/rest/agent_access_requests.rs",
         "line": 1,
         "sha256": "14c8539038775ebaf2f42be7c5bf52e85eebd8b61658bc76e1167529d5604fcb"
       }

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -376,7 +376,7 @@
+                 assert(first as u32 == visitor / 0x1000000u32) by (bit_vector)
+                     requires first == (visitor >> 24) as u8;
+             }
+-            if visitor == header && !pseudo_v4(first) {
++            if !pseudo_v4(first) {
+                 Address::V4(visitor)
+             } else {
+                 upstream

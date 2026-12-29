@@ -1,0 +1,9 @@
+--- a/src/rpc_id_spec.rs
++++ b/src/rpc_id_spec.rs
+@@ -4,5 +4,5 @@
+     match id {
+         RpcId::Int(_) => result is None,
+         RpcId::Str(stored) => match result {
+-            Some(actual) => actual@ == stored@,
++            Some(actual) => actual@.len() == stored@.len(),
+             None => false,

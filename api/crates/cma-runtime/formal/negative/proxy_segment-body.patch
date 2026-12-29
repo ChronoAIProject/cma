@@ -1,0 +1,6 @@
+--- a/src/proxy_path.rs
++++ b/src/proxy_path.rs
+@@ -42,1 +42,2 @@
+-        decoded = next;
++        return false;
++        decoded = next;

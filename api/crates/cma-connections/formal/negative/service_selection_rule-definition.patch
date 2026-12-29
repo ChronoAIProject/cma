@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -18,7 +18,7 @@
+ }
+
+ pub open spec fn service_selection_rule(required: bool, force: bool, subscription: bool, result: bool) -> bool {
+-    !result <==> (!required || (force && !subscription))
++    true
+ }
+
+ pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {

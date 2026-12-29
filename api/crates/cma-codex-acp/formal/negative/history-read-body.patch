@@ -1,0 +1,7 @@
+--- a/src/session_open_plan.rs
++++ b/src/session_open_plan.rs
+@@ -60,3 +60,3 @@
+ pub fn needs_history_read(kind: OpenKind, has_inline_turns: bool) -> bool {
+-    matches!(kind, OpenKind::Load) && !has_inline_turns
++    matches!(kind, OpenKind::Load | OpenKind::Resume) && !has_inline_turns
+ }

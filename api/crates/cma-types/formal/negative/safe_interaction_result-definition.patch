@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_spec.rs
++++ b/src/resource_access/share_spec.rs
+@@ -120,5 +120,5 @@
+         || !covers_scope(&candidate.selector, scope)
+     {
+-        result == Err(super::AccessError::NotFound)
++        result == Err(super::AccessError::UnsafeInteractiveShare)
+     } else if candidate.link.is_some() || candidate.mode is View || candidate.selector is Sandbox
+         || scope.sharing_isolation is IndependentlyIsolated

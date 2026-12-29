@@ -1,0 +1,7 @@
+--- a/src/checkpoint/input_spec.rs
++++ b/src/checkpoint/input_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn retain_queued_owner_rule(entry: u64, sequence: u64, retained: bool) -> bool {
+-    (entry == sequence) == !retained
++    entry == sequence ==> !retained
+ }

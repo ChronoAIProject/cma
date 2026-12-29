@@ -1,0 +1,554 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionError {
+    Forbidden,
+    NotFound,
+    Invalid,
+    Unavailable,
+    Changed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures problem_rule(error, result)))]
+pub fn problem(error: ConnectionError) -> (u16, &'static str, &'static str) {
+    match error {
+        ConnectionError::Forbidden => (
+            403,
+            "forbidden",
+            "This account cannot connect services for this operation.",
+        ),
+        ConnectionError::NotFound => (
+            404,
+            "connection_target_not_found",
+            "The selected sandbox, profile or session is no longer available.",
+        ),
+        ConnectionError::Invalid => (
+            422,
+            "invalid_connection_request",
+            "This service is not required by the selected sandbox.",
+        ),
+        ConnectionError::Unavailable => (
+            503,
+            "connection_unavailable",
+            "The connection could not be verified. Please try again.",
+        ),
+        ConnectionError::Changed => (
+            409,
+            "connection_changed",
+            "This connection attempt has changed. Please reconnect to continue.",
+        ),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Consent {
+    Forbidden,
+    SelectedServices,
+    SkillCatalog,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures consent_rule(owner_session, catalog, agent, agent_access, result)))]
+pub fn consent(owner_session: bool, catalog: bool, agent: bool, agent_access: bool) -> Consent {
+    if !owner_session || (catalog && (!agent || !agent_access)) {
+        Consent::Forbidden
+    } else if catalog {
+        Consent::SkillCatalog
+    } else {
+        Consent::SelectedServices
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_selection_rule(required, force, subscription, result)))]
+pub fn service_selection(required: bool, force: bool, subscription: bool) -> bool {
+    required && (!force || subscription)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_url_rule(https, has_user, has_password, result)))]
+pub fn handoff_url(https: bool, has_user: bool, has_password: bool) -> bool {
+    https && !has_user && !has_password
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requirement_path_rule(agent, has_active, result)))]
+pub fn use_requirements_first(agent: bool, has_active: bool) -> bool {
+    agent && !has_active
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_mask_rule(selected, observed, satisfied, result)))]
+pub fn mask_active_requirement(selected: bool, observed: bool, satisfied: bool) -> bool {
+    selected && observed && !satisfied
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intent_rule(bytes, control, result)))]
+pub fn valid_intent(bytes: usize, control: bool) -> bool {
+    bytes > 0 && bytes <= 256 && !control
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PendingState {
+    Keep,
+    Expired,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observe_login_rule(pending, expired, stale, result)))]
+pub fn observe_login(pending: bool, expired: bool, stale: bool) -> PendingState {
+    if !pending {
+        PendingState::Keep
+    } else if expired {
+        PendingState::Expired
+    } else if stale {
+        PendingState::Failed
+    } else {
+        PendingState::Keep
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owns_pending_rule(matches_intent, pending, result)))]
+pub fn owns_pending(matches_intent: bool, pending: bool) -> bool {
+    matches_intent && pending
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expired_write_rule(expired, writes_expiry, result)))]
+pub fn refuses_expired_write(expired: bool, writes_expiry: bool) -> bool {
+    expired && !writes_expiry
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures token_expiry_rule(remaining, result)))]
+pub fn usable_token(remaining: Option<u128>) -> bool {
+    match remaining {
+        Some(nanos) => nanos > 120_000_000_000,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reusable_rule(usable, forced, refreshed, result)))]
+pub fn reusable_token(usable: bool, forced: bool, refreshed: bool) -> bool {
+    usable && (!forced || refreshed)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_authority_rule(incarnation_matches, holder_matches, result)))]
+pub fn owns_refresh(incarnation_matches: bool, holder_matches: bool) -> bool {
+    incarnation_matches && holder_matches
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivered_generation_rule(active, delivered, pending, generation, floor, current, result)))]
+pub fn delivered_generation(
+    active: bool,
+    delivered: bool,
+    pending: bool,
+    generation: u64,
+    floor: u64,
+    current: u64,
+) -> bool {
+    active && delivered && !pending && generation > floor && generation == current
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applying_binding_rule(revision, scheduled, result)))]
+pub fn applying_binding(revision: u64, scheduled: bool) -> bool {
+    revision > 0 && scheduled
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures escaped_width_rule(byte, result)))]
+pub fn escaped_width(byte: u8) -> usize {
+    match byte {
+        b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
+        0..=0x1f => 6,
+        _ => 1,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sum_rule(parts@, result)))]
+pub fn checked_size(parts: &[usize]) -> Option<usize> {
+    let mut total = 0usize;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= parts.len(),
+            total as nat == bytes_sum(parts@.take(index as int)),
+        decreases parts.len() - index,
+    ))]
+    while index < parts.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(parts@.take((index + 1) as int).drop_last() =~= parts@.take(index as int));
+            assert(parts@.take((index + 1) as int).last() == parts@[index as int]);
+        }
+        let Some(next) = total.checked_add(parts[index]) else {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                prefix_sum_bound(parts@, index + 1);
+            }
+            return None;
+        };
+        total = next;
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(parts@.take(index as int) =~= parts@);
+    }
+    Some(total)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RuntimeSubscriptionAccess {
+    Revoked,
+    Rejected,
+    ReadAgent,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_subscription_rule(erasing, owns_credentials, blocked_status, bound, result)))]
+pub fn runtime_subscription_access(
+    erasing: bool,
+    owns_credentials: bool,
+    blocked_status: bool,
+    bound: bool,
+) -> RuntimeSubscriptionAccess {
+    if erasing {
+        RuntimeSubscriptionAccess::Revoked
+    } else if !owns_credentials || blocked_status || !bound {
+        RuntimeSubscriptionAccess::Rejected
+    } else {
+        RuntimeSubscriptionAccess::ReadAgent
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_agent_rule(owner, sandbox_owner, agent_sandbox, sandbox, live, result)))]
+pub fn runtime_agent_matches(
+    owner: &str,
+    sandbox_owner: &str,
+    agent_sandbox: &str,
+    sandbox: &str,
+    live: bool,
+) -> bool {
+    live && owner == sandbox_owner && agent_sandbox == sandbox
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_match_rule(observed, expected, result)))]
+pub fn account_matches(observed: &str, expected: &str) -> bool {
+    observed == expected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewed_cache_rule(previous, renewed, usable, result)))]
+pub fn accept_renewed_cache(previous: &str, renewed: &str, usable: bool) -> bool {
+    usable && account_matches(renewed, previous)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConsentGrant {
+    Only(&'static str),
+    ResolvedExcept(&'static str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_rule(consent, result)))]
+pub fn consent_grant(consent: Consent) -> Option<ConsentGrant> {
+    match consent {
+        Consent::Forbidden => None,
+        Consent::SkillCatalog => Some(ConsentGrant::Only("ornn-api")),
+        Consent::SelectedServices => Some(ConsentGrant::ResolvedExcept("cma:codex-subscription")),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_observation_rule(approval, access_target, result)))]
+pub fn observe_repository_accounts(approval: bool, access_target: bool) -> bool {
+    approval && access_target
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeLoginCompletion {
+    InvalidAccount,
+    SignInRequired,
+    ReadCache,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_completion_rule(observed, expected, success, result)))]
+pub fn native_completion(observed: &str, expected: &str, success: bool) -> NativeLoginCompletion {
+    if observed != expected {
+        NativeLoginCompletion::InvalidAccount
+    } else if !success {
+        NativeLoginCompletion::SignInRequired
+    } else {
+        NativeLoginCompletion::ReadCache
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures device_code_rule(code@, result)))]
+pub fn valid_device_code(code: &[u8]) -> bool {
+    if code.is_empty() || code.len() > 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= code.len(),
+            forall |prior: int| 0 <= prior < index ==> device_byte(#[trigger] code@[prior]),
+        decreases code.len() - index,
+    ))]
+    while index < code.len() {
+        let byte = code[index];
+        if !(matches!(byte, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'-')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures terminate_frame_rule(old(bytes)@, final(bytes)@)))]
+pub fn terminate_frame(bytes: &mut Vec<u8>) {
+    bytes.push(b'\n');
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_rule(size, limit, tail, result)))]
+pub fn valid_native_frame(size: u64, limit: u64, tail: Option<u8>) -> bool {
+    size > 0 && size <= limit && tail == Some(b'\n')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_owner_rule(person, requester, result)))]
+pub fn creation_owner_matches(person: Option<&str>, requester: &str) -> bool {
+    match person {
+        Some(owner) => owner == requester,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prerequisite_rows_rule(expected, rows, sets_match, result)))]
+pub fn prerequisite_rows_match(expected: usize, rows: usize, sets_match: bool) -> bool {
+    rows == expected && sets_match
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_match_rule(stored, requested, result)))]
+pub fn same_login(stored: &str, requested: &str) -> bool {
+    stored == requested
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingProgress<'a> {
+    Unknown,
+    Applying {
+        connection: &'a str,
+        revision: u64,
+    },
+    Applied {
+        connection: &'a str,
+        revision: u64,
+        generation: u64,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_progress_rule(scope_matches, connection, confirmed, revision, scheduled, result)))]
+pub fn binding_progress(
+    scope_matches: bool,
+    connection: &str,
+    confirmed: Option<u64>,
+    revision: u64,
+    scheduled: bool,
+) -> BindingProgress<'_> {
+    if !scope_matches {
+        return BindingProgress::Unknown;
+    }
+    match confirmed {
+        Some(generation) => BindingProgress::Applied {
+            connection,
+            revision,
+            generation,
+        },
+        None if applying_binding(revision, scheduled) => BindingProgress::Applying {
+            connection,
+            revision,
+        },
+        None => BindingProgress::Unknown,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CacheUpdate<'a, T> {
+    Replace(&'a T),
+    Clear,
+    Keep,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_rule(outcome, sign_in_required, result)))]
+pub fn refresh_cache_update<T, E>(
+    outcome: &Result<T, E>,
+    sign_in_required: bool,
+) -> CacheUpdate<'_, T> {
+    match outcome {
+        Ok(cache) => CacheUpdate::Replace(cache),
+        Err(_) if sign_in_required => CacheUpdate::Clear,
+        Err(_) => CacheUpdate::Keep,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshPublication<T, E> {
+    Committed(Result<T, E>),
+    Retry(Result<T, E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_publication_rule(written, outcome, result)))]
+pub fn refresh_publication<T, E>(written: bool, outcome: Result<T, E>) -> RefreshPublication<T, E> {
+    if written {
+        RefreshPublication::Committed(outcome)
+    } else {
+        RefreshPublication::Retry(outcome)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_agent_rule(owner, caller, live, stopping, result)))]
+pub fn scope_agent_matches(owner: &str, caller: &str, live: bool, stopping: bool) -> bool {
+    live && !stopping && owner == caller
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_sandbox_rule(owner, caller, sandbox, agent_sandbox, retired, managed, result)))]
+pub fn scope_sandbox_matches(
+    owner: &str,
+    caller: &str,
+    sandbox: &str,
+    agent_sandbox: &str,
+    retired: bool,
+    managed: bool,
+) -> bool {
+    owner == caller && sandbox == agent_sandbox && !retired && managed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_membership_rule(service, services@, result)))]
+pub fn contains_service(service: &str, services: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= services.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] services@[i])@ != service@,
+        decreases services.len() - index,
+    ))]
+    while index < services.len() {
+        if services[index] == service {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(services@[index as int]@ == service@); }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_rule(baseline@, selected@, result)))]
+pub fn includes_baseline(baseline: &[&str], selected: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= baseline.len(),
+            forall |i: int| 0 <= i < index ==> service_selected(#[trigger] baseline@[i], selected@),
+        decreases baseline.len() - index,
+    ))]
+    while index < baseline.len() {
+        if !contains_service(baseline[index], selected) {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(!service_selected(baseline@[index as int], selected@)); }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_consent_rule(service, excluded, result)))]
+pub fn scoped_consent_includes(service: &str, excluded: &str) -> bool {
+    service != excluded
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const NATIVE_CACHE_BYTES: u64 = 128 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cache_file_rule(regular, length, links, mode, result)))]
+pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bool {
+    let private = mode & 0o077 == 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(private == (mode % 64 == 0)) by (bit_vector)
+            requires private == (mode & 0o077 == 0);
+    }
+    regular && length <= NATIVE_CACHE_BYTES && links == 1 && private
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]
+pub fn admitted_refresh_claim(record_local: bool, holder_local: bool) -> bool {
+    record_local && holder_local
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_token_owner_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, result)))]
+pub fn runtime_token_owner<'a>(
+    agent_owner: &'a str,
+    sandbox_owner: &'a str,
+    agent_sandbox: &str,
+    sandbox: &str,
+    live: bool,
+) -> Option<&'a str> {
+    if runtime_agent_matches(agent_owner, sandbox_owner, agent_sandbox, sandbox, live) {
+        Some(agent_owner)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires cache_copy_available(change, copy),
+    ensures applied_cache_rule(before, change, copy, result)
+))]
+pub fn apply_refresh_cache<'a, T, F: FnOnce(&'a T) -> T>(
+    before: Option<T>,
+    change: CacheUpdate<'a, T>,
+    copy: F,
+) -> Option<T> {
+    match change {
+        CacheUpdate::Replace(cache) => Some(copy(cache)),
+        CacheUpdate::Clear => None,
+        CacheUpdate::Keep => before,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeReply {
+    ReturnResult,
+    MissingResult,
+    InspectNotification,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_reply_rule(response_id, request_id, has_result, result)))]
+pub fn native_reply(response_id: Option<u64>, request_id: u64, has_result: bool) -> NativeReply {
+    if response_id != Some(request_id) {
+        NativeReply::InspectNotification
+    } else if has_result {
+        NativeReply::ReturnResult
+    } else {
+        NativeReply::MissingResult
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordered_services_rule(expected@, reported@, result)))]
+pub fn same_ordered_services(expected: &[&str], reported: &[&str]) -> bool {
+    if expected.len() != reported.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.len(),
+            expected.len() == reported.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] expected@[i])@ == (#[trigger] reported@[i])@,
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        if expected[index] != reported[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(expected@[index as int]@ != reported@[index as int]@); }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

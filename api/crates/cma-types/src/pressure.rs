@@ -4,7 +4,7 @@ include!("pressure_spec.rs");
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 pub(crate) mod machine;
-mod timestamps;
+pub(crate) mod timestamps;
 use machine::{EpisodeTransition, Input, Phase, Reading, Stamp};
 
 /// When a runtime's memory counts as being under pressure, and when it stops.

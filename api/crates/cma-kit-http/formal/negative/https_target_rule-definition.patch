@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -117,7 +117,7 @@
+ }
+
+ pub open spec fn https_target_rule(https: bool, host: bool, user: bool, password: bool, fragment: bool, result: bool) -> bool {
+-    !result <==> (!https || !host || user || password || fragment)
++    true
+ }
+
+ pub open spec fn timeout_choice_rule(request: Option<u128>, caller: Option<u128>, result: bool) -> bool {

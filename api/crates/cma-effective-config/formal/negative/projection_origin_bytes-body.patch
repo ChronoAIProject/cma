@@ -1,0 +1,7 @@
+--- a/src/projection_rules.rs
++++ b/src/projection_rules.rs
+@@ -60,3 +60,3 @@
+ pub fn valid_origin_bytes(bytes: &[u8]) -> bool {
+-    if bytes.len() > MAX_ORIGIN {
++    if bytes.len() >= MAX_ORIGIN {
+         return false;

@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -232,15 +232,7 @@
+ }
+
+ pub open spec fn proxy_selection_rule(upstream: Address, adjacent: Option<Address>, reported: Option<Address>, result: Address) -> bool {
+-    result == if adjacent != reported {
+-        upstream
+-    } else {
+-        match adjacent {
+-            Some(Address::V4(bits)) if bits >= 0xf0000000 => upstream,
+-            Some(confirmed) => confirmed,
+-            None => upstream,
+-        }
+-    }
++    true
+ }
+
+ pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: bool) -> bool {
