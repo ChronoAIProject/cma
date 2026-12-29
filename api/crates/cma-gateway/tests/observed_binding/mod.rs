@@ -8,6 +8,8 @@ use layer2_core::{
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+mod route_custody;
+
 fn bot() -> Bot {
     let agent = json!({
         "profile_id":"agp_fixture", "revision":1, "digest":"fixture",
