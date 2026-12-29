@@ -242,3 +242,32 @@ async fn overdue_backlog_still_flushes_in_full_batches_after_retry() {
     stop.send(true).unwrap();
     worker.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn stopped_worker_releases_batched_and_queued_reservations() {
+    let store = Arc::new(Store::default());
+    store.blocked.store(true, Ordering::Relaxed);
+    let (queue, worker) = ActivityQueue::new(store.clone());
+    let records: Vec<_> = (0..300).map(|_| record()).collect();
+    for record in &records {
+        assert!(queue.try_enqueue(record.clone()));
+    }
+    let (stop, signal) = watch::channel(false);
+    let worker = worker.spawn(signal);
+    wait_batches(&store, 1).await;
+    stop.send(true).unwrap();
+    for _ in 0..100 {
+        if !queue.shared.accepting.load(Ordering::Acquire) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(!queue.try_enqueue(record()));
+    assert_eq!(queue.shared.records.load(Ordering::Acquire), 300);
+    assert!(queue.shared.bytes.load(Ordering::Acquire) > 0);
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    assert_eq!(queue.shared.records.load(Ordering::Acquire), 0);
+    assert_eq!(queue.shared.bytes.load(Ordering::Acquire), 0);
+    assert!(!queue.try_enqueue(record()));
+}
