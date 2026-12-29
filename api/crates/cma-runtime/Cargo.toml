@@ -1,9 +1,13 @@
 [package]
-name = "layer4-runtime"
+name = "cma-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+
+[[bin]]
+name = "layer4-runtime"
+path = "src/main.rs"
 
 [dependencies]
 axum = { workspace = true }

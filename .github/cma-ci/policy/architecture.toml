@@ -511,9 +511,9 @@ layer = "layer3"
 allow = ["cma-resource-execution-protocol", "cma-runtime-wire", "cma-sandbox-adapter", "cma-sandbox-contract"]
 
 [[packages]]
-id = "layer4-runtime"
-name = "layer4-runtime"
-manifest = "api/crates/layer4-runtime/Cargo.toml"
+id = "cma-runtime"
+name = "cma-runtime"
+manifest = "api/crates/cma-runtime/Cargo.toml"
 service = "runtime"
 layer = "layer4"
 allow = []
@@ -547,5 +547,5 @@ path = [
 [[known]]
 rule = "runtime-isolation"
 path = [
-    { from = "layer4-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/layer4-runtime/Cargo.toml", line = 16 },
+    { from = "cma-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/cma-runtime/Cargo.toml", line = 20 },
 ]

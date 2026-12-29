@@ -10,7 +10,7 @@ AM = frozenset({"cma", "cma-allocator-qualification"})
 AM_OPTIONAL = frozenset({"cma-journey-probe", "cma-image-manager", "cma-codex-acp"})
 EG = frozenset({"cmaeg"})
 SHARED = frozenset({"layer1-public", "layer2-core", "layer3-adapter",
-                    "layer4-runtime", "cma-service-auth", "cmaeg-core"})
+                    "cma-runtime", "cma-service-auth", "cmaeg-core"})
 TRACKS = frozenset({"am", "eg", "web"})
 BUILD_OWNERS = {
     "api/crates/cma/Dockerfile": {"am"},

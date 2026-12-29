@@ -3,7 +3,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 async fn run_checks(checks: &str) {
-    let fixtures = include_str!("../../../omarchy/session_tests.py");
+    let fixtures = include_str!("../../../../../layer4-runtime/src/omarchy/session_tests.py");
     let output = tokio::time::timeout(
         Duration::from_secs(20),
         Command::new("python3")
@@ -11,8 +11,8 @@ async fn run_checks(checks: &str) {
                 "-B",
                 "-c",
                 &format!("{fixtures}\n{checks}"),
-                include_str!("../../../omarchy/session.sh"),
-                include_str!("../../../omarchy/inner-session.sh"),
+                include_str!("../../../../../layer4-runtime/src/omarchy/session.sh"),
+                include_str!("../../../../../layer4-runtime/src/omarchy/inner-session.sh"),
             ])
             .kill_on_drop(true)
             .output(),
@@ -44,5 +44,5 @@ async fn preserves_owner_entries_during_recovery() {
 
 #[tokio::test]
 async fn handles_theme_io_failures() {
-    run_checks(include_str!("../../../omarchy/theme_io_tests.py")).await;
+    run_checks(include_str!("../../../../../layer4-runtime/src/omarchy/theme_io_tests.py")).await;
 }

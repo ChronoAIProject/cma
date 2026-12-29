@@ -645,6 +645,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-runtime"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "h2",
+ "hyper-rustls",
+ "hyper-util",
+ "layer3-adapter",
+ "libc",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+ "subtle",
+ "tokio",
+ "tokio-tungstenite 0.24.0",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "cma-runtime-policy"
 version = "0.1.0"
 dependencies = [
@@ -2644,36 +2674,6 @@ dependencies = [
  "tracking-allocator",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "layer4-runtime"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "flate2",
- "futures-util",
- "h2",
- "hyper-rustls",
- "hyper-util",
- "layer3-adapter",
- "libc",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "socket2",
- "subtle",
- "tokio",
- "tokio-tungstenite 0.24.0",
- "tower",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "zip",
 ]
 
 [[package]]
