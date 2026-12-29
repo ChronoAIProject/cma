@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -477,3 +477,3 @@
+@@ -549,3 +549,3 @@
          EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
 -        EventContextCaller::Other => Err(EventContextKeyRefusal::BindingRequired),
 +        EventContextCaller::Other => Err(EventContextKeyRefusal::Unauthenticated),

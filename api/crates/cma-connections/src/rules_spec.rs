@@ -42,6 +42,11 @@ pub open spec fn observe_login_rule(pending: bool, expired: bool, stale: bool, r
     &&& (result is Keep) <==> (!pending || (!expired && !stale))
 }
 
+pub open spec fn login_heartbeat_rule(pending: bool, expired: bool, heartbeat_nanos: Option<u128>, result: PendingState) -> bool {
+    &&& (result is Expired) <==> (pending && expired)
+    &&& (result is Failed) <==> (pending && !expired && heartbeat_nanos is Some && heartbeat_nanos->Some_0 > 60 * 1_000_000_000int)
+}
+
 pub open spec fn owns_pending_rule(matches_intent: bool, pending: bool, result: bool) -> bool {
     !result <==> (!matches_intent || !pending)
 }

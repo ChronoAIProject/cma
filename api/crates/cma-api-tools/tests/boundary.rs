@@ -21,6 +21,7 @@ use tower::ServiceExt;
 struct Setup {
     expected_capability: Option<String>,
     setup_error: Option<AgentAccessError>,
+    supports_catalog: bool,
 }
 
 #[async_trait::async_trait]
@@ -81,12 +82,46 @@ async fn capability_authentication_preserves_temporary_and_account_standing_refu
 
 #[async_trait::async_trait]
 impl AgentAccessToolAdmission for Setup {
+    fn supports_catalog_lookup(&self) -> bool {
+        self.supports_catalog
+    }
+
     async fn request(
         &self,
         _: AgentAccessRequester,
         _: AgentAccessProposal,
     ) -> Result<AgentAccessRequest, AgentAccessError> {
         panic!("this fixture never admits tool calls")
+    }
+}
+
+#[tokio::test]
+async fn discovery_appends_the_catalog_only_when_supported() {
+    let request = br#"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}"#;
+    for (supports_catalog, expected) in [
+        (false, vec!["agent_key_scope_revision"]),
+        (
+            true,
+            vec!["agent_key_scope_revision", "service_catalog_search"],
+        ),
+    ] {
+        let router = mcp::agent_access_router(
+            Arc::new(Setup::default()),
+            Arc::new(Setup {
+                supports_catalog,
+                ..Default::default()
+            }),
+        );
+        let response = request_with_suffix(&router, request.to_vec(), &"a".repeat(64)).await;
+        assert_eq!(response.status(), 200);
+        let body = json_body(response).await;
+        let names: Vec<_> = body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected);
     }
 }
 

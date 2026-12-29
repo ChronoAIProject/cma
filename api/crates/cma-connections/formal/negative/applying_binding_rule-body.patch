@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -149,7 +149,7 @@
+@@ -162,7 +162,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applying_binding_rule(revision, scheduled, result)))]
  pub fn applying_binding(revision: u64, scheduled: bool) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -210,7 +210,7 @@
+@@ -215,7 +215,7 @@
      owner: &str, caller: &str, sandbox: &str, agent_sandbox: &str,
      retired: bool, managed: bool, result: bool,
  ) -> bool {

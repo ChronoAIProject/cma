@@ -210,24 +210,31 @@ fn read_problem(error: layer2_core::sandbox::AgentReadError) -> Response {
     InstanceProblem::from(error).into_response()
 }
 
-fn check_readable(lineage: &AgentLineage) -> Result<(), InstanceProblem> {
-    if lineage.agent.status == AgentStatus::Deleted
-        || matches!(
+fn availability(lineage: &AgentLineage) -> crate::model_lineage::ModelAvailability {
+    crate::model_lineage::model_availability(
+        lineage.agent.status == AgentStatus::Deleted,
+        matches!(
             lineage.sandbox.status,
             SandboxStatus::Retiring | SandboxStatus::Retired
-        )
-    {
+        ),
+        matches!(
+            lineage.agent.status,
+            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+        ),
+        lineage.sandbox.status == SandboxStatus::Active,
+        lineage.sandbox.lifecycle.checkpoint_capture.is_some(),
+    )
+}
+
+fn check_readable(lineage: &AgentLineage) -> Result<(), InstanceProblem> {
+    if availability(lineage) == crate::model_lineage::ModelAvailability::Hidden {
         return Err(InstanceProblem::AgentNotFound);
     }
     Ok(())
 }
 
 fn eligible(lineage: &AgentLineage) -> bool {
-    matches!(
-        lineage.agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && lineage.sandbox.status == SandboxStatus::Active
-        && lineage.sandbox.lifecycle.checkpoint_capture.is_none()
+    availability(lineage) == crate::model_lineage::ModelAvailability::Probe
 }
 
 // formal: core — Read lineage identifiers and credential equality from the domain types. | model_lineage::same_model_lineage

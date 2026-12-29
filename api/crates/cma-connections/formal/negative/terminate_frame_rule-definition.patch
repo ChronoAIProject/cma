@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -154,7 +154,7 @@
+@@ -159,7 +159,7 @@
  }
 
  pub open spec fn terminate_frame_rule(before: Seq<u8>, after: Seq<u8>) -> bool {

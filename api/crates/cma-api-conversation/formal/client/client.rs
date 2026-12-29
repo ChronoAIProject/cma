@@ -1,15 +1,18 @@
 use cma_api_conversation::{
-    agui_query_position, agui_reconnect_position, decide_fragment_release, decimal_value,
-    event_context_versions_match, event_cursor, event_query_fits, external_approval_projection,
-    fragment_release_check, frame_release_check, historical_model_name, historical_model_step,
-    indexed_final_text, indexed_text_delta_matches, indexed_tool_position_matches,
-    initial_paged_replay, launch_cursor_source, launch_page_limit, launch_page_matches,
-    launch_step, matches_binding_principal, page_cursor, parse_decimal, parse_decimal_bytes,
-    parse_page_coordinates, percent_triplet_at, require_event_context_key, response_id_fields,
-    responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
+    agui_query_position, agui_reconnect_position, cursor_shape_matches, decide_fragment_release,
+    decimal_value, decoded_query_field_valid, event_context_versions_match, event_cursor,
+    event_query_fits, external_approval_projection, fragment_release_check, frame_release_check,
+    historical_model_name, historical_model_step, indexed_final_text, indexed_text_delta_matches,
+    indexed_text_source, indexed_tool_position_matches, initial_paged_replay, launch_cursor_source,
+    launch_id_fits, launch_page_limit, launch_page_matches, launch_step, matches_binding_principal,
+    page_cursor, parse_decimal, parse_decimal_bytes, parse_event_coordinates,
+    parse_page_coordinates, parse_replay_boolean, percent_triplet_at, require_event_context_key,
+    response_id_fields, response_metadata_count_fits, response_metadata_pair_fits,
+    response_options, responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
     well_formed_percent_encoding, ApprovalEvent, ApprovalProjection, CursorRefusal,
     EventContextCaller, EventContextKeyRefusal, FinalText, FragmentCheck, FragmentRelease,
-    ModelRow, ModelStep, ReleaseCheck, ReplayHeader, ReplayRefusal, TailHeader, TailRefusal,
+    IndexedTextSource, ModelRow, ModelStep, ReleaseCheck, ReplayHeader, ReplayRefusal,
+    ResponseOptionRefusal, TailHeader, TailRefusal,
 };
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
@@ -83,6 +86,30 @@ verus! {
         assert(conflict == Err(ReplayRefusal::Disagreement));
         let accepted = responses_replay_cursor(Ok(Some(10)), ReplayHeader::Sequence(10));
         assert(accepted == Ok(Some(10)));
+    }
+
+    pub fn check_event_coordinates() {
+        reveal_with_fuel(decimal_value, 4);
+        proof! {
+            reveal_strlit("2");
+            is_ascii_spec_bytes("2");
+            assert("2".spec_bytes() =~= seq![50u8]);
+        }
+        let exact = parse_event_coordinates(["ag1", "fixture", "2"], "fixture", 2);
+        assert(exact == Ok(2)); // checks event_coordinates_rule with check_event_coordinates in agent_event_refuses_an_uppercase_incarnation
+        let beyond = parse_event_coordinates(["ag1", "fixture", "2"], "fixture", 1);
+        assert(beyond == Err(CursorRefusal::BeyondHead));
+    }
+
+    pub fn check_cursor_shape() {
+        let incarnation = [b'a'; 64];
+        assert forall|i: int| 0 <= i < incarnation@.len() implies #[trigger] incarnation@[i] == b'a' by {}
+        let boundary = cursor_shape_matches(128, true, &incarnation);
+        assert(boundary); // checks cursor_shape_rule with check_cursor_shape in agent_event_refuses_an_uppercase_incarnation
+        let oversized = cursor_shape_matches(129, true, &incarnation);
+        assert(!oversized);
+        let prefix = cursor_shape_matches(128, false, &incarnation);
+        assert(!prefix);
     }
 
     pub fn check_event_query() {
@@ -319,6 +346,72 @@ verus! {
         assert(oversized.is_none());
         let zero = launch_page_limit(Some(0), 200);
         assert(zero.is_none());
+    }
+
+    pub fn check_launch_id() {
+        let short = launch_id_fits(&[b'l', b'c', b'h', b'_']);
+        assert(!short); // checks launch_id_rule with check_launch_id in invalid_launch_identifiers_are_refused_before_the_store_read
+        let invalid = launch_id_fits(&[b'l', b'c', b'h', b'_', b'.']);
+        assert(!invalid);
+        let accepted = [b'l', b'c', b'h', b'_', b'A'];
+        assert(accepted@.take(4) =~= seq![b'l', b'c', b'h', b'_']);
+        let valid = launch_id_fits(&accepted);
+        assert(valid);
+    }
+
+    pub fn check_decoded_query_field() {
+        let duplicate = decoded_query_field_valid(true, true);
+        assert(!duplicate); // checks query_field_rule with check_decoded_query_field in agent_event_query_and_snapshot_limit_are_bounded
+        let unknown = decoded_query_field_valid(false, false);
+        assert(!unknown);
+        let first = decoded_query_field_valid(true, false);
+        assert(first);
+    }
+
+    pub fn check_replay_boolean() {
+        let exact = parse_replay_boolean("false");
+        assert(exact == Some(false)); // checks boolean_query_rule with check_replay_boolean in agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources
+        let numeric = parse_replay_boolean("0");
+        proof! { reveal_strlit("0"); reveal_strlit("true"); reveal_strlit("false"); }
+        assert(numeric.is_none());
+    }
+
+    pub fn check_response_metadata_count() {
+        let last = response_metadata_count_fits(16);
+        assert(last); // checks response_metadata_count_rule with check_response_metadata_count in responses_v1_metadata_refusals_preserve_pair_count_and_character_limits
+        let excess = response_metadata_count_fits(17);
+        assert(!excess);
+    }
+
+    pub fn check_response_metadata_pair() {
+        let excess = response_metadata_pair_fits(65, 512);
+        assert(!excess); // checks response_metadata_pair_rule with check_response_metadata_pair in responses_v1_metadata_refusals_preserve_pair_count_and_character_limits
+        let limit = response_metadata_pair_fits(64, 512);
+        assert(limit);
+        let value = response_metadata_pair_fits(64, 513);
+        assert(!value);
+    }
+
+    pub fn check_response_options() {
+        let missing_stream = response_options(false, false, false);
+        assert(missing_stream == Err(ResponseOptionRefusal::Stream)); // checks response_options_rule with check_response_options in responses_v1_rejects_stream_model_and_store_in_that_order
+        let invalid_model = response_options(true, false, false);
+        assert(invalid_model == Err(ResponseOptionRefusal::Model));
+        let refusal = response_options(true, true, false);
+        assert(refusal == Err(ResponseOptionRefusal::Store));
+        let accepted = response_options(true, true, true);
+        assert(accepted.is_ok());
+    }
+
+    pub fn check_indexed_text_source() {
+        let future = indexed_text_source(5, 4, true);
+        assert(future.is_none()); // checks indexed_text_source_rule with check_indexed_text_source in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
+        let finalized = indexed_text_source(3, 4, true);
+        assert(finalized == Some(IndexedTextSource::Finalized(3)));
+        let open = indexed_text_source(4, 4, true);
+        assert(open == Some(IndexedTextSource::Open));
+        let empty = indexed_text_source(4, 4, false);
+        assert(empty.is_none());
     }
 
     pub fn check_frame_release_check() {

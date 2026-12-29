@@ -2,6 +2,11 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_login_heartbeat_rule() {
+    let actual = observe_login_heartbeat(true, false, Some(60_000_000_000));
+    assert(actual is Keep); // checks login_heartbeat_rule with check_login_heartbeat_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
 pub fn check_runtime_token_owner_rule() {
     let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
     assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody

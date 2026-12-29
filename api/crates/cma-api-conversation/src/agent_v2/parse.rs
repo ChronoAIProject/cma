@@ -1,6 +1,9 @@
 use super::error::Error;
 use crate::decimal_cursor::parse_decimal;
-use crate::replay_rules::{event_query_fits, snapshot_limit, tail_query, TailHeader, TailRefusal};
+use crate::replay_rules::{
+    decoded_query_field_valid, event_query_fits, parse_replay_boolean, snapshot_limit, tail_query,
+    TailHeader, TailRefusal,
+};
 use axum::http::HeaderMap;
 use std::collections::BTreeMap;
 
@@ -13,9 +16,10 @@ fn query(raw: Option<String>, allowed: &[&str]) -> Result<BTreeMap<String, Strin
         serde_urlencoded::from_str(&raw).map_err(|_| Error::Query)?;
     let mut result = BTreeMap::new();
     for (key, value) in entries {
-        if !allowed.contains(&key.as_str()) || result.insert(key, value).is_some() {
+        if !decoded_query_field_valid(allowed.contains(&key.as_str()), result.contains_key(&key)) {
             return Err(Error::Query);
         }
+        result.insert(key, value);
     }
     Ok(result)
 }
@@ -36,9 +40,8 @@ pub(super) fn tail(
 ) -> Result<(Option<String>, bool), Error> {
     let mut query = query(raw, &["after_cursor", "follow"])?;
     let follow = match query.remove("follow").as_deref() {
-        None | Some("true") => Some(true),
-        Some("false") => Some(false),
-        _ => None,
+        None => Some(true),
+        Some(value) => parse_replay_boolean(value),
     };
     let mut values = headers.get_all("last-event-id").iter();
     let header = match (values.next(), values.next()) {

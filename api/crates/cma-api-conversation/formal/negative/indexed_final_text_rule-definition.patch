@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -235,3 +235,3 @@
+@@ -280,3 +280,3 @@
              Some(FinalText::Standalone)
 -        } else if content_bytes as int == open_bytes as int {
 +        } else if content_bytes as int <= open_bytes as int {

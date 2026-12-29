@@ -1,4 +1,5 @@
 use super::*;
+use crate::replay_rules::{indexed_text_source, IndexedTextSource};
 use layer2_core::sandbox::AgentLogKind;
 
 async fn tool_projection(
@@ -115,29 +116,30 @@ pub(in crate::responses) async fn current_item(
     } else if change.after.text.deltas > change.before.text.deltas {
         let ordinal = change.message_ordinal.ok_or_else(corrupt)?;
         let totals = source.metadata().index.as_ref().ok_or_else(corrupt)?.totals;
-        if ordinal < totals.messages {
-            let final_change = seek_message(source, ordinal).await?;
-            if final_change.item_ordinal != change.item_ordinal
-                || !final_change.before.text.is_open()
-            {
-                return Err(corrupt());
+        match indexed_text_source(ordinal, totals.messages, totals.text.is_open()) {
+            Some(IndexedTextSource::Finalized(ordinal)) => {
+                let final_change = seek_message(source, ordinal).await?;
+                if final_change.item_ordinal != change.item_ordinal
+                    || !final_change.before.text.is_open()
+                {
+                    return Err(corrupt());
+                }
+                message_projection(source, &final_change).await?
             }
-            message_projection(source, &final_change).await?
-        } else {
-            if ordinal != totals.messages || !totals.text.is_open() {
-                return Err(corrupt());
+            Some(IndexedTextSource::Open) => {
+                let text = source.open_message().await?;
+                let projection = OutputProjection::at(
+                    usize::try_from(change.item_ordinal).map_err(|_| corrupt())?,
+                    usize::try_from(ordinal).map_err(|_| corrupt())?,
+                );
+                return Ok(V2OutputItem::Message(projection.message_item(
+                    &source.metadata().agent_id,
+                    change.turn_sequence,
+                    "in_progress",
+                    &text,
+                )));
             }
-            let text = source.open_message().await?;
-            let projection = OutputProjection::at(
-                usize::try_from(change.item_ordinal).map_err(|_| corrupt())?,
-                usize::try_from(ordinal).map_err(|_| corrupt())?,
-            );
-            return Ok(V2OutputItem::Message(projection.message_item(
-                &source.metadata().agent_id,
-                change.turn_sequence,
-                "in_progress",
-                &text,
-            )));
+            None => return Err(corrupt()),
         }
     } else {
         message_projection(source, change).await?

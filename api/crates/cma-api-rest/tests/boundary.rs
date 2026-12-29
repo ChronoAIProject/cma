@@ -768,6 +768,23 @@ fn canonical_request_id_preserves_exact_uuid_spelling() {
 fn model_lineage_rejects_changed_owner_and_credentials() {
     use cma_api_rest::model_lineage::{same_model_lineage, ModelLineage};
 
+    use cma_api_rest::model_lineage::{model_availability, ModelAvailability};
+    assert_eq!(
+        model_availability(true, false, true, true, false),
+        ModelAvailability::Hidden
+    );
+    assert_eq!(
+        model_availability(false, true, true, true, false),
+        ModelAvailability::Hidden
+    );
+    assert_eq!(
+        model_availability(false, false, true, true, true),
+        ModelAvailability::ReadOnly
+    );
+    assert_eq!(
+        model_availability(false, false, true, true, false),
+        ModelAvailability::Probe
+    );
     let before = ModelLineage {
         agent: "agt_old",
         agent_created: "agent-incarnation",
@@ -797,4 +814,78 @@ fn model_lineage_rejects_changed_owner_and_credentials() {
         },
         true,
     ));
+}
+
+#[test]
+fn idempotency_replay_does_not_reexecute_fenced_operations() {
+    use cma_api_rest::reservation::{reservation_action, Reservation, ReservationAction};
+
+    assert!(matches!(
+        reservation_action(Reservation::<Vec<u8>>::Acquired),
+        ReservationAction::Execute
+    ));
+    assert!(matches!(
+        reservation_action(Reservation::<Vec<u8>>::Pending),
+        ReservationAction::Fenced(IdempotencyProblem::Pending)
+    ));
+    assert!(matches!(
+        reservation_action(Reservation::<Vec<u8>>::RecoveryRequired),
+        ReservationAction::Fenced(IdempotencyProblem::RecoveryRequired)
+    ));
+    assert!(matches!(
+        reservation_action(Reservation::<Vec<u8>>::FingerprintMismatch),
+        ReservationAction::Refuse(IdempotencyProblem::Reused)
+    ));
+    assert!(
+        matches!(reservation_action(Reservation::Complete(vec![0, 1, 255])),
+        ReservationAction::Replay(bytes) if bytes == [0, 1, 255])
+    );
+}
+
+#[test]
+fn runtime_update_followup_takes_priority_over_pending_failure() {
+    use cma_api_rest::runtime_update::{runtime_update_decision, RuntimeUpdateFacts, UpdateState};
+    let facts = RuntimeUpdateFacts {
+        followup: true,
+        reviving: true,
+        pending: true,
+        started: true,
+        failed: true,
+        same_home: true,
+        qualified: true,
+        confirmed: true,
+        current_version: Some("old"),
+        latest_version: "new",
+        service_allows_update: true,
+    };
+    let followup = runtime_update_decision(facts);
+    assert_eq!(followup.state, UpdateState::Queued);
+    assert!(!followup.can_update);
+    assert!(followup.update_available);
+    let failed = runtime_update_decision(RuntimeUpdateFacts {
+        followup: false,
+        ..facts
+    });
+    assert_eq!(failed.state, UpdateState::Failed);
+    let updating = runtime_update_decision(RuntimeUpdateFacts {
+        followup: false,
+        failed: false,
+        reviving: false,
+        ..facts
+    });
+    assert_eq!(updating.state, UpdateState::Updating);
+    let available = runtime_update_decision(RuntimeUpdateFacts {
+        followup: false,
+        pending: false,
+        ..facts
+    });
+    assert_eq!(available.state, UpdateState::Available);
+    let no_home = runtime_update_decision(RuntimeUpdateFacts {
+        same_home: false,
+        followup: false,
+        pending: false,
+        ..facts
+    });
+    assert_eq!(no_home.state, UpdateState::UpToDate);
+    assert!(!no_home.update_available);
 }
