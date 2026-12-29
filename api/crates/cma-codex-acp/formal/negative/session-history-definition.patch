@@ -1,0 +1,7 @@
+--- a/src/session_open_plan_spec.rs
++++ b/src/session_open_plan_spec.rs
+@@ -31,3 +31,3 @@
+     &&& (read_thread.is_none() ==> result.thread == resume_thread)
+-    &&& result.replay == (kind is Load && (read_thread.is_some() || resume_thread.is_some()))
++    &&& (kind is Load ==> result.replay == (read_thread.is_some() || resume_thread.is_some()))
+ }

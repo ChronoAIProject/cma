@@ -1,4 +1,4 @@
-use cma_codex_acp::{needs_history_read, plan_native_open, NativeOpenPlan, OpenKind, PendingOpen};
+use cma_codex_acp::{needs_history_read, plan_native_open, plan_session_history, NativeOpenPlan, OpenKind, PendingOpen};
 use vstd::prelude::*;
 
 verus! {
@@ -27,6 +27,14 @@ pub fn check_history_read() {
     let resume = needs_history_read(OpenKind::Resume, false);
     let new = needs_history_read(OpenKind::New, false);
     assert(load && !inline && !resume && !new); // checks history_read_rule as history-read with session_open::check_history_read in history_read_is_only_for_load_without_inline_turns
+}
+
+pub fn history_replay_uses_the_read_thread_only_for_load() {
+    let load = plan_session_history(OpenKind::Load, Some(5u32), Some(7u32));
+    let fallback = plan_session_history(OpenKind::Load, None, Some(7u32));
+    let resume = plan_session_history(OpenKind::Resume, None, Some(7u32));
+    let missing = plan_session_history(OpenKind::Load, None::<u32>, None);
+    assert(load.thread == Some(5u32) && load.replay && fallback.thread == Some(7u32) && fallback.replay && resume.thread == Some(7u32) && !resume.replay && missing.thread.is_none() && !missing.replay); // checks session_history_rule as session-history with session_open::history_replay_uses_the_read_thread_only_for_load in session_history_prefers_read_and_replays_only_for_load
 }
 
 pub fn queued_session_refuses_a_changed_instance_or_generation() {
