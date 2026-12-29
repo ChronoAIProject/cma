@@ -13,7 +13,10 @@ use cma_kit_http::{
     client_network::{normalize_client_ip, resolve_client},
     concurrency,
     lease::{Charge, LeaseTable},
-    outgoing::{bounded_body, no_redirect_client, retry_after_seconds, retry_fits, BodyError},
+    outgoing::{
+        bounded_body, no_redirect_client, request_deadline, retry_after_seconds, retry_fits,
+        BodyError,
+    },
     stage::{StageBudget, StageRefusal},
 };
 use tokio::sync::{watch, Semaphore};
@@ -166,6 +169,17 @@ fn retry_budget_and_rounding() {
     assert!(!retry_fits(2, 2, wait, floor, Duration::from_secs(10)));
     assert_eq!(retry_after_seconds(Duration::ZERO), 1);
     assert_eq!(retry_after_seconds(wait), 2);
+    let now = tokio::time::Instant::now();
+    let deadline = now + Duration::from_secs(5);
+    assert_eq!(
+        request_deadline(deadline, now, Some(Duration::from_secs(4))),
+        now + Duration::from_secs(4)
+    );
+    assert_eq!(
+        request_deadline(deadline, now, Some(Duration::MAX)),
+        deadline
+    );
+    assert_eq!(request_deadline(deadline, now, None), deadline);
     assert_eq!(retry_after_seconds(Duration::MAX), u64::MAX);
 }
 

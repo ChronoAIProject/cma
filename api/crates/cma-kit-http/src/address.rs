@@ -1,14 +1,15 @@
 use reqwest::Url;
 use std::net::{IpAddr, Ipv4Addr};
-// formal: open — Validate a parsed HTTPS target and refuse credentials, fragments and blocked literals. URL parser integration has no verified model.
+// formal: blocked — Validate a parsed HTTPS target and refuse credentials, fragments and blocked literals. URL parser integration has no verified model. | address_ranges_and_mapped_family
 pub fn public_https_target(raw: &str) -> Option<Url> {
     let url = Url::parse(raw).ok()?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
+    if !crate::rules::https_target(
+        url.scheme() == "https",
+        url.host_str().is_some(),
+        !url.username().is_empty(),
+        url.password().is_some(),
+        url.fragment().is_some(),
+    ) {
         return None;
     }
     match url.host()? {

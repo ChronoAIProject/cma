@@ -164,3 +164,16 @@ pub fn permits_required(maximum: u32, limit: u32) -> u32 {
 pub fn jitter_percent(sequence: u64) -> u64 {
     sequence % 11
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures https_target_rule(https, host, user, password, fragment, result)))]
+pub fn https_target(https: bool, host: bool, user: bool, password: bool, fragment: bool) -> bool {
+    https && host && !user && !password && !fragment
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures timeout_choice_rule(request, caller, result)))]
+pub fn earlier_request_timeout(request: Option<u128>, caller: Option<u128>) -> bool {
+    match (request, caller) {
+        (Some(request), Some(caller)) => request < caller,
+        _ => false,
+    }
+}

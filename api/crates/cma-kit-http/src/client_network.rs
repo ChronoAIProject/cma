@@ -8,7 +8,7 @@ use axum::{
 use ipnet::IpNet;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
-// formal: open — Forwarded headers are authoritative only through a trusted peer. The CIDR and header decisions are open.
+// formal: blocked — Forwarded headers are authoritative only through a trusted peer. The CIDR and header decisions are open. | forwarded_peer_precedence_and_network_prefix
 pub fn resolve_client(
     request: &Request,
     trusted: &[IpNet],
@@ -25,7 +25,7 @@ pub fn resolve_client(
     Some(normalize_client_ip(forwarded.unwrap_or(peer_ip)))
 }
 
-// formal: open — Select the trusted hop and corroborate the client address. Header parsing and fallback precedence are open.
+// formal: blocked — Select the trusted hop and corroborate the client address. Header parsing and fallback precedence are open. | forwarded_peer_precedence_and_network_prefix
 fn forwarded_client(
     headers: &HeaderMap,
     forwarded_hops: usize,
@@ -82,7 +82,7 @@ fn is_cloudflare_pseudo_ipv4(ip: IpAddr) -> bool {
     matches!(canonical_ip(ip), IpAddr::V4(ip) if crate::rules::pseudo_v4(ip.octets()[0]))
 }
 
-// formal: open — Require a single unpadded parseable IP header. Header and parser contracts remain open.
+// formal: blocked — Require a single unpadded parseable IP header. Header and parser contracts remain open. | forwarded_peer_precedence_and_network_prefix
 fn single_ip_header(headers: &HeaderMap, name: &'static str) -> Option<IpAddr> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;

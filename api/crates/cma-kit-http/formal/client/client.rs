@@ -2,6 +2,16 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_https_target_rule() {
+    let actual = https_target(true, true, false, false, true);
+    assert(!actual); // checks https_target_rule with check_https_target_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_timeout_choice_rule() {
+    let actual = earlier_request_timeout(Some(4), Some(5));
+    assert(actual); // checks timeout_choice_rule with check_timeout_choice_rule in retry_budget_and_rounding
+}
+
 pub fn check_redirect_rule() {
     let actual = follow_redirect(1);
     assert(!actual); // checks redirect_rule with check_redirect_rule in redirect_responses_do_not_contact_the_next_handler
@@ -90,7 +100,7 @@ pub fn check_permit_count_rule() {
 
 pub fn check_jitter_rule() {
     let actual = jitter_percent(21);
-    assert(actual == 10); // checks jitter_rule with check_jitter_rule in serving_tests::retirement_jitter_stays_within_ten_percent
+    assert(actual == 10); // checks jitter_rule with check_jitter_rule in serving::tests::retirement_jitter_stays_within_ten_percent
 }
 
 }

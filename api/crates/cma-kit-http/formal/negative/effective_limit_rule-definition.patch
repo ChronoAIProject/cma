@@ -1,9 +1,8 @@
-diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -93,14 +93,7 @@
- 
- 
+
+
  pub open spec fn effective_limit_rule(limit: Option<u16>, maximum: u32, result: u32) -> bool {
 -    &&& result <= maximum
 -    &&& match limit {
@@ -15,5 +14,5 @@ diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 -    }
 +    true
  }
- 
+
  pub open spec fn count_inputs(maximum: u32, limit: u32) -> bool {
