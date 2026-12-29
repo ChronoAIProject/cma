@@ -473,4 +473,5 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
     );
 }
 
-include!("allocation_rollback_claim_tests.rs");
+#[path = "allocation_rollback_claim_tests.rs"]
+mod claim_tests;

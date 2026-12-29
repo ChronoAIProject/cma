@@ -1,3 +1,5 @@
+use super::*;
+
 #[tokio::test]
 async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -9,7 +11,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     provider.refuse_post.store(true, SeqCst);
     let transport = provider.clone();
     let service = tower::service_fn(move |request| provider_response(transport.clone(), request));
-    let config = super::super::tests::config();
+    let config = crate::agent_sandbox::tests::config();
     let client = AgentSandboxClient::new(
         kube::Client::new(service, "cma-test"),
         config.clone(),
@@ -29,7 +31,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         operation_id: "mixed-create-fixture".into(),
         runtime_generation: provision.generation,
     };
-    let spec = super::super::pool::create_rollback_test_pool_spec();
+    let spec = crate::agent_sandbox::pool::create_rollback_test_pool_spec();
     let plan = client.warm_pools().plan(&spec).unwrap();
     let prefix = &plan.config_sha256[..48];
     let target = NativePoolClaimRequest {
@@ -50,7 +52,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         },
         runtime_generation: provision.generation,
     };
-    let desired = super::super::pool::create_rollback_test_claim(&config, &target).unwrap();
+    let desired = crate::agent_sandbox::pool::create_rollback_test_claim(&config, &target).unwrap();
     let post = AllocationPost {
         allocation: allocation.clone(),
         scope: client.scope.clone(),
@@ -96,7 +98,8 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     let changed_claim = changed.native_claim.as_mut().unwrap();
     changed_claim.request.home.volume_id = "another-fixture-home".into();
     let changed_desired =
-        super::super::pool::create_rollback_test_claim(&config, &changed_claim.request).unwrap();
+        crate::agent_sandbox::pool::create_rollback_test_claim(&config, &changed_claim.request)
+            .unwrap();
     assert_eq!(changed_desired.name_any(), desired.name_any());
     assert_ne!(
         allocation_dispatch::request_digest(&changed_desired).unwrap(),
