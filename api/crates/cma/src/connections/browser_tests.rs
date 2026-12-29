@@ -12,6 +12,9 @@ use std::sync::{
     Mutex,
 };
 
+#[path = "subscription_caller_tests.rs"]
+mod subscription_callers;
+
 struct Targets;
 #[async_trait::async_trait]
 impl ConnectionTargets for Targets {
@@ -143,10 +146,15 @@ impl SubscriptionStore for Store {
     }
     async fn replace(
         &self,
-        _: &SubscriptionRecord,
-        _: SubscriptionRecord,
+        old: &SubscriptionRecord,
+        next: SubscriptionRecord,
     ) -> Result<bool, SubscriptionError> {
-        Err(SubscriptionError::Unavailable)
+        let mut current = self.0.lock().unwrap();
+        if old.revision != current.revision {
+            return Ok(false);
+        }
+        *current = next;
+        Ok(true)
     }
 }
 fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
@@ -175,6 +183,7 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
     (
         BrowserConnections {
             targets: Arc::new(Targets),
+            sign_in: SubscriptionSignIn::new(CODEX_SUBSCRIPTION_CONNECTION, Arc::new(Targets)),
             broker: broker.clone(),
             subscriptions: CodexSubscriptions::new(store.clone()),
             repository_access: None,
@@ -341,7 +350,13 @@ async fn connection_start_requires_owned_target_and_exact_required_service() {
         Err(ConnectionError::Invalid)
     ));
     assert_eq!(broker.starts.load(Ordering::SeqCst), 0);
-    let started = service.start(&caller, request("api-github")).await.unwrap();
+    let started = layer2_core::sandbox::agent_io::ApprovalOrigin::AgentKey {
+        id: None,
+        sha256: None,
+    }
+    .scope(service.start(&caller, request("api-github")))
+    .await
+    .unwrap();
     assert_eq!(started.owner, "owner");
     assert_eq!(started.service_id.as_str(), "api-github");
     assert_eq!(broker.starts.load(Ordering::SeqCst), 1);

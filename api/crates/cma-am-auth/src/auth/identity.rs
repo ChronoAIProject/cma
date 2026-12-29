@@ -26,8 +26,26 @@ use super::{
     RequestAuth,
 };
 
+impl RequestAuth {
+    /// Only direct service introspection proves a personal key here. Neither
+    /// a forwarded identity nor a binding supplies independent account access.
+    pub(super) fn account_key(&self) -> Option<(&str, Option<std::time::SystemTime>)> {
+        use layer2_core::resource_access::CredentialSource;
+        match (&self.credential_source, &self.approval_origin) {
+            (
+                CredentialSource::Independent { expires_at },
+                ApprovalOrigin::AgentKey {
+                    id: Some(id),
+                    sha256: Some(_),
+                },
+            ) if self.binding.is_none() => Some((id, *expires_at)),
+            _ => None,
+        }
+    }
+}
+
 pub struct VerifiedSubject {
-    /// Parent ID from CMA-bound agent key introspection, consumed only by approval.
+    /// Parent ID from unambiguous personal CMA agent key introspection.
     pub(super) agent_key_id: Option<String>,
     pub subject: layer2_core::SubjectId,
     pub(super) permissions: permissions::PermissionEvidence,

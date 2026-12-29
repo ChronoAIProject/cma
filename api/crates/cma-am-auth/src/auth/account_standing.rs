@@ -320,7 +320,7 @@ impl AuthState {
         path: &str,
         matched_path: Option<&str>,
         subject: &SubjectId,
-        owner_session: bool,
+        deletion_access: bool,
         personal_sandbox_list: bool,
     ) -> Result<Option<OpeningAccountStanding>, Response> {
         if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
@@ -364,7 +364,7 @@ impl AuthState {
             };
         }
         match self
-            .account_gate(method.as_str(), path, subject, owner_session)
+            .account_gate(method.as_str(), path, subject, deletion_access)
             .await
         {
             Some(response) => Err(response),
@@ -377,14 +377,16 @@ impl AuthState {
         method: &str,
         path: &str,
         subject: &SubjectId,
-        owner_session: bool,
+        deletion_access: bool,
     ) -> Option<Response> {
-        if path == "/api/v1/account/deletion" && matches!(method, "GET" | "POST") && !owner_session
+        if path == "/api/v1/account/deletion"
+            && matches!(method, "GET" | "POST")
+            && !deletion_access
         {
             return Some(problem(AccountDeletionError::RequiresOwnerSession));
         }
         if allowed_while_erasing(method, path)
-            || (method == "POST" && path == "/api/v1/account/deletion" && owner_session)
+            || (method == "POST" && path == "/api/v1/account/deletion" && deletion_access)
         {
             return None;
         }

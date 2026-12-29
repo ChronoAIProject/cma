@@ -14,7 +14,10 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use layer1_public::AuthenticatedCaller;
+use layer1_public::{
+    rest::{SubscriptionDecision, SubscriptionSignIn},
+    AuthenticatedCaller,
+};
 use layer2_core::{
     sandbox::SandboxPolicySource,
     trigger_domain::{
@@ -40,6 +43,7 @@ mod repository_access;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConnectionError {
     Forbidden,
+    SubscriptionCaller,
     NotFound,
     Invalid,
     Unavailable,
@@ -49,6 +53,7 @@ pub(super) enum ConnectionError {
 impl IntoResponse for ConnectionError {
     fn into_response(self) -> Response {
         let (status, code, detail) = match self {
+            Self::SubscriptionCaller => return SubscriptionSignIn::refusal(),
             Self::Forbidden => (
                 StatusCode::FORBIDDEN,
                 "forbidden",
@@ -141,6 +146,7 @@ struct StartedConnection {
 
 pub(crate) struct BrowserConnections {
     targets: Arc<dyn ConnectionTargets>,
+    sign_in: SubscriptionSignIn,
     broker: Arc<dyn ServiceConnectionBroker>,
     subscriptions: Arc<CodexSubscriptions>,
     repository_access: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
@@ -159,6 +165,10 @@ impl BrowserConnections {
         github_connection_approval: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
+            sign_in: SubscriptionSignIn::new(
+                CODEX_SUBSCRIPTION_CONNECTION,
+                stores.sandbox_credentials.clone(),
+            ),
             targets: Arc::new(StoredConnectionTargets { stores, policy }),
             broker,
             subscriptions,
@@ -315,6 +325,13 @@ impl BrowserConnections {
         {
             return Err(ConnectionError::Invalid);
         }
+        if !self
+            .sign_in
+            .permits(&caller.subject, request.service_id.as_str())
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         let metadata = self
             .broker
             .describe_services(&caller.subject, std::slice::from_ref(&request.service_id))
@@ -404,7 +421,17 @@ async fn start(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Json(request): Json<StartRequest>,
 ) -> Result<Response, ConnectionError> {
-    Ok(no_store(state.start(&caller, request).await?))
+    let force = request.force;
+    let started = state.start(&caller, request).await?;
+    let mut response = no_store(&started);
+    if started.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+        response.extensions_mut().insert(if force {
+            SubscriptionDecision::Reconnect
+        } else {
+            SubscriptionDecision::Start
+        });
+    }
+    Ok(response)
 }
 
 async fn cancel(
@@ -417,14 +444,25 @@ async fn cancel(
     if !services.contains(&active.service_id) {
         return Err(ConnectionError::Invalid);
     }
+    let mut response = no_store(serde_json::json!({"cancelled":true}));
     if active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+        if !state
+            .sign_in
+            .permits(&caller.subject, active.service_id.as_str())
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         state
             .subscriptions
             .cancel(&caller.subject, &active.intent_id)
             .await
             .map_err(|_| ConnectionError::Changed)?;
+        response
+            .extensions_mut()
+            .insert(SubscriptionDecision::Cancel);
     }
-    Ok(no_store(serde_json::json!({"cancelled":true})))
+    Ok(response)
 }
 
 fn no_store(body: impl Serialize) -> Response {

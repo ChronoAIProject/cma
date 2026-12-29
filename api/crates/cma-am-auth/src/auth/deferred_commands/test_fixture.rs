@@ -59,6 +59,7 @@ impl Reply {
 pub(super) struct Provider {
     pub(super) userinfo: RwLock<Reply>,
     pub(super) introspection: RwLock<Reply>,
+    pub(super) agent_introspection: RwLock<Option<Reply>>,
     pub(super) exchange: RwLock<Reply>,
     pub(super) organization: RwLock<Reply>,
     pub(super) expected_org_token: RwLock<String>,
@@ -86,7 +87,18 @@ async fn userinfo(State(provider): State<Arc<Provider>>) -> Response {
     reply_with(&provider, &provider.userinfo).await
 }
 
-async fn introspect(State(provider): State<Arc<Provider>>) -> Response {
+async fn introspect(
+    State(provider): State<Arc<Provider>>,
+    axum::Form(fields): axum::Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    if fields
+        .get("token_type_hint")
+        .is_some_and(|hint| hint == "api_key")
+    {
+        if let Some(reply) = provider.agent_introspection.read().await.clone() {
+            return reply_with(&provider, &RwLock::new(reply)).await;
+        }
+    }
     reply_with(&provider, &provider.introspection).await
 }
 
@@ -128,6 +140,7 @@ impl DeferredFixture {
                 "name": "Owner",
                 "permissions": ["cma:*"],
             }))),
+            agent_introspection: RwLock::new(None),
             introspection: RwLock::new(Reply::json(json!({
                 "active": true,
                 "sub": "owner",

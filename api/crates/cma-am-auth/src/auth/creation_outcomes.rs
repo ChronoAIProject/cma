@@ -5,7 +5,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use axum::{
     extract::Request,
-    http::{HeaderMap, StatusCode},
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
 };
@@ -25,7 +25,8 @@ use super::{
 struct Authority {
     owner: SubjectAuthState,
     ceiling: Option<Authorization>,
-    expires_at: SystemTime,
+    expires_at: Option<SystemTime>,
+    key_id: Option<String>,
     session: Option<super::persistence::SecretDigest>,
 }
 
@@ -69,12 +70,35 @@ impl AuthState {
             return Ok(Authority {
                 owner,
                 ceiling: Some(asserted),
-                expires_at: identity.expires_at,
+                expires_at: Some(identity.expires_at),
+                key_id: None,
                 session: None,
             });
         }
-        if super::bearer::bearer_token(headers).is_some() {
-            return Err(StatusCode::FORBIDDEN);
+        if let Some(token) = super::bearer::bearer_token(headers) {
+            if !super::agent_keys::is_agent_key(&token) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let verified = self
+                .resolve_request(headers)
+                .await
+                .map_err(|_| UNAVAILABLE)?
+                .ok_or(StatusCode::UNAUTHORIZED)?;
+            let (key_id, expires_at) = verified.account_key().ok_or(StatusCode::FORBIDDEN)?;
+            let owner = self
+                .store
+                .subject(&verified.subject)
+                .await
+                .map_err(|_| UNAVAILABLE)?
+                .filter(|owner| owner.subject == verified.subject)
+                .ok_or(StatusCode::FORBIDDEN)?;
+            return Ok(Authority {
+                owner,
+                key_id: Some(key_id.to_owned()),
+                ceiling: Some(verified.authorization),
+                expires_at,
+                session: None,
+            });
         }
         if matches!(self.mode, AuthMode::Trusted { .. }) {
             return Err(StatusCode::UNAUTHORIZED);
@@ -101,7 +125,8 @@ impl AuthState {
         Ok(Authority {
             owner,
             ceiling: None,
-            expires_at: login.expires_at,
+            expires_at: Some(login.expires_at),
+            key_id: None,
             session: Some(id),
         })
     }
@@ -122,7 +147,9 @@ impl AuthState {
     async fn verify_creation_standing(&self, authority: &Authority) -> Result<(), StatusCode> {
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
         let owner = &authority.owner;
-        if authority.expires_at <= SystemTime::now()
+        if authority
+            .expires_at
+            .is_some_and(|expiry| expiry <= SystemTime::now())
             || authority
                 .ceiling
                 .as_ref()
@@ -175,7 +202,10 @@ impl AuthState {
                 .await
                 .map_err(unavailable)?;
         }
-        if authority.expires_at <= SystemTime::now() {
+        if authority
+            .expires_at
+            .is_some_and(|expiry| expiry <= SystemTime::now())
+        {
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(())
@@ -191,11 +221,27 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
             return Err(StatusCode::FORBIDDEN);
         }
         let authority = auth.creation_reader(request.headers()).await?;
+        let key_headers = authority.key_id.as_ref().map(|_| {
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, request.headers()[AUTHORIZATION].clone());
+            headers
+        });
+        let (channel, credential) = if key_headers.is_some() {
+            (
+                layer2_core::ActivityChannel::Api,
+                crate::request_audit::Credential::AgentKey,
+            )
+        } else {
+            (
+                layer2_core::ActivityChannel::Web,
+                crate::request_audit::Credential::WebSession,
+            )
+        };
         auth.check_creation_standing(&authority).await?;
         crate::request_audit::bind(crate::request_audit::VerifiedActor {
             subject: authority.owner.subject.clone(),
-            channel: layer2_core::ActivityChannel::Web,
-            credential: crate::request_audit::Credential::WebSession,
+            channel,
+            credential,
             scope: "personal",
         })
         .await
@@ -209,6 +255,20 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
         let response = next.run(request).await;
         if response.status().is_success() || response.status() == StatusCode::CONFLICT {
             auth.check_creation_standing(&authority).await?;
+            if let (Some(headers), Some(id)) = (key_headers, authority.key_id.as_deref()) {
+                let current = auth
+                    .resolve_request(&headers)
+                    .await
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                    .ok_or(StatusCode::UNAUTHORIZED)?;
+                if current.subject != authority.owner.subject
+                    || current.account_key().map(|(id, _)| id) != Some(id)
+                    || !current.authorization.allows(Capability::UseOwnSandboxes)
+                {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                tracing::info!(actor = "agent_key", key_id_sha256 = %super::identity::key_digest(id), "Authorize creation outcome lookup");
+            }
         }
         Ok(response)
     })

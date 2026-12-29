@@ -22,7 +22,7 @@ mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
 
-use ambient_routes::{bypasses_ambient_auth, is_personal_inventory};
+use ambient_routes::{audit_subscription, bypasses_ambient_auth, is_personal_inventory};
 
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
@@ -254,11 +254,13 @@ async fn attach_subject_inner(
     let mut origin = None;
     if let Some((mut resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
+        let key_read = ambient_routes::account_reader(&request, &resolved, verified_proxy);
         let post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
             &request,
             &resolved,
-            owner_session.is_some(),
+            owner_session.is_some()
+                || (key_read.is_some() && request.uri().path() == "/api/v1/account/deletion"),
             verified_proxy,
         );
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
@@ -322,6 +324,9 @@ async fn attach_subject_inner(
             }
         }
         request.extensions_mut().insert(context);
+        if let Some(reader) = key_read {
+            request.extensions_mut().insert(reader);
+        }
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }
@@ -345,7 +350,7 @@ async fn attach_subject_inner(
                 "Runtime settings require an operator acting on their own behalf.",
             );
         }
-        origin = Some(resolved.approval_origin);
+        origin = Some((resolved.approval_origin, resolved.asserted_person));
         if let Some(value) = resolved.delegated_credential {
             request
                 .extensions_mut()
@@ -369,7 +374,7 @@ async fn attach_subject_inner(
     let run =
         super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request));
     let response = match origin {
-        Some(origin) => origin.scope(run).await,
+        Some((origin, signed)) => origin.scope(audit_subscription(signed, run)).await,
         None => run.await,
     };
     if let Some(proof) = browser_proof {
