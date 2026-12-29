@@ -86,4 +86,11 @@ pub fn check_placement_observation(current: u64, revision: u64, shard: u16, cano
     assert((current == revision && shard == canonical) ==> bucket_assignment_result(input@, shard, observed));
 }
 
+pub fn check_accepts_placement(scope: &cma_sandbox_domain::placement::WorkScope<'_>)
+    requires scope.placement_revision == 3
+{
+    let result = scope.accepts_placement(4, 8, 8);
+    assert(!result); // checks observed_scope_result with check_accepts_placement in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+}
+
 }

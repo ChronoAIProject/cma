@@ -17,7 +17,7 @@ mod renewal_tests;
 
 use claims::{
     authorize_memory_publication, check_memory_claim, check_memory_operation, memory_target,
-    operation_expiry, workspace_effect_kind,
+    operation_expiry,
 };
 pub(super) use removal::record_agent_delete_witness;
 use removal::{
@@ -400,7 +400,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut expires_at = lease.expires_at.clone().max(until);
         let now_ms = workspace_timestamp_ms(now)?;
         let renewed = match (
-            workspace_effect_kind(current),
+            current.operation_kind(),
             state.workspace_effects.get(&claimed.id),
         ) {
             (Some(kind), Some(effect))

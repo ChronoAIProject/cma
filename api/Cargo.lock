@@ -734,6 +734,7 @@ version = "0.1.0"
 dependencies = [
  "cma-operation",
  "cma-runtime-wire",
+ "cma-sandbox-domain",
 ]
 
 [[package]]
@@ -854,6 +855,7 @@ dependencies = [
 name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
+ "cma-types",
  "cma-types",
  "serde",
  "serde_json",
@@ -2735,7 +2737,6 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-domain",
  "cma-conversation-types",
- "cma-operation",
  "cma-operation-runner",
  "cma-pools",
  "cma-runtime-policy",

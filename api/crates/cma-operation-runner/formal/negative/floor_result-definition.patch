@@ -1,0 +1,7 @@
+--- a/src/transaction_spec.rs
++++ b/src/transaction_spec.rs
+@@ -38,3 +38,3 @@
+         (Ok(()), Ok(_)) => true,
+-        (Err(expected), Err(actual)) => expected == actual,
++        (Err(_), Err(_)) => true,
+         _ => false,

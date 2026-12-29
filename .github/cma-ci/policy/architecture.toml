@@ -150,7 +150,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation", "cma-runtime-wire"]
+allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-domain"]
 
 [[packages]]
 id = "cma-qualification"
@@ -570,7 +570,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation", "cma-operation-runner", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation-runner", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"

@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -93,3 +93,3 @@
+     let stored = lease_facts(incumbent);
+-    parts.0@ == stored.0 && parts.1 == stored.1 && parts.2 == stored.2 && parts.3 == stored.3
++    parts.0@ == stored.0 && parts.1 == stored.1 && parts.3 == stored.3
+         && parts.4@ == stored.4 && parts.5 == stored.6 && parts.6 == stored.7

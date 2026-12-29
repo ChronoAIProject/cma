@@ -1,0 +1,8 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -164,4 +164,4 @@
+ pub open spec fn publication_target_result(pinned: Option<PublicationTarget<'_>>, current: PublicationTarget<'_>, result: bool) -> bool {
+-    result == match pinned {
++    result || result == match pinned {
+         Some(pin) => (pin.runtime@, pin.generation, pin.boot@, pin.home@)
+             == (current.runtime@, current.generation, current.boot@, current.home@),
