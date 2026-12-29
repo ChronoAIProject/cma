@@ -1,6 +1,18 @@
 use cma_runtime_wire::desktop_ownership::wire as desktop_header_wire;
+use cma_runtime_wire::desktop_ownership::diagnostics::{desktop_attempt_text, desktop_attempt_value};
 
 verus! {
+
+pub fn check_desktop_attempt_text(first: Option<&str>, repeated: bool) {
+    let actual = desktop_attempt_text(first, repeated);
+    let ghost admitted = first.is_some() && !repeated && first.unwrap().spec_bytes().len() == 36;
+    assert((admitted && actual == first) || (!admitted && actual.is_none())); // checks desktop_attempt_text_rule with check_desktop_attempt_text in desktop_header::desktop_attempt_header_requires_one_version_four_uuid
+}
+
+pub fn check_desktop_attempt_version(value: u128, version: usize) {
+    let actual = desktop_attempt_value(value, version);
+    assert((actual == Some(value)) == (version == 4) && (actual.is_none() == (version != 4))); // checks desktop_attempt_value_rule with check_desktop_attempt_version in desktop_header::desktop_attempt_header_requires_one_version_four_uuid
+}
 
 pub fn check_desktop_header_single<T: Copy>(first: Option<T>, repeated: bool) {
     let ghost expected = match (first, repeated) {

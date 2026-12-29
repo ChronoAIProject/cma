@@ -12,17 +12,21 @@ use vstd::prelude::*;
 include!("stale_turn_image_exports_spec.rs");
 
 /// Keep a single released digest valid when adding qualified runtime variants.
-// formal: blocked — Require every comma-delimited component to pass the exact lexical image rule. | library conversion | The entry validator is checked but the split and all-entry composition are unproved.
+// Rule — Require every comma-delimited component to be a lexical image digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == valid_image_digests_rule(images.spec_bytes())))]
 pub fn valid_image_digests(images: &str) -> bool {
-    images.split(',').all(image_digest::digest_entry)
+    !image_digest::contains_image_field(images.as_bytes(), image_digest::FieldMatch::Invalid)
 }
 
-// formal: blocked — Compare the exact suffix after the last at-sign with every comma-delimited entry. | library conversion | Exact splitting and membership are unproved.
+// Rule — Match one comma-delimited field against the suffix after the last at-sign, or the full observation without an at-sign.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == image_qualification_rule(images.spec_bytes(), observed.spec_bytes())))]
 pub fn image_is_qualified(images: &str, observed: &str) -> bool {
-    let digest = observed
-        .rsplit_once('@')
-        .map_or(observed, |(_, value)| value);
-    images.split(',').any(|image| image == digest)
+    let bytes = observed.as_bytes();
+    let start = image_digest::digest_suffix_start(bytes);
+    image_digest::contains_image_field(
+        images.as_bytes(),
+        image_digest::FieldMatch::Exact(&bytes[start..]),
+    )
 }
 mod image_digest {
     #[cfg(verus_keep_ghost)]
@@ -32,10 +36,9 @@ mod image_digest {
 
     // Rule — Require the sha256 prefix and exactly 64 lowercase ASCII hexadecimal bytes.
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        ensures result == image_digest_entry_rule(entry.spec_bytes()),
+        ensures result == image_digest_entry_rule(bytes@),
     ))]
-    pub fn digest_entry(entry: &str) -> bool {
-        let bytes = entry.as_bytes();
+    pub fn digest_entry(bytes: &[u8]) -> bool {
         if bytes.len() != 71
             || bytes[0] != b's'
             || bytes[1] != b'h'
@@ -48,7 +51,7 @@ mod image_digest {
             return false;
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant bytes@ == entry.spec_bytes(), bytes.len() == 71,
+            invariant bytes.len() == 71,
                 bytes@.take(7) =~= image_digest_prefix(),
                 forall |i: int| 7 <= i < index ==> {
                     let byte = #[trigger] bytes@[i];
@@ -62,6 +65,114 @@ mod image_digest {
             }
         }
         true
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    pub enum FieldMatch<'a> {
+        Invalid,
+        Exact(&'a [u8]),
+    }
+
+    // Rule — Identify a malformed digest or an exact byte match according to the selected check.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == image_field_matches(bytes@, check)))]
+    pub fn field_matches(bytes: &[u8], check: &FieldMatch<'_>) -> bool {
+        match check {
+            FieldMatch::Invalid => !digest_entry(bytes),
+            FieldMatch::Exact(digest) => same_bytes(bytes, digest),
+        }
+    }
+
+    // Rule — Require the same length and byte at every position.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == image_bytes_equal(left@, right@)))]
+    pub fn same_bytes(left: &[u8], right: &[u8]) -> bool {
+        if left.len() != right.len() {
+            return false;
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant left.len() == right.len(),
+                forall |i: int| 0 <= i < index ==> #[trigger] left@[i] == right@[i],
+        ))]
+        for index in 0..left.len() {
+            if left[index] != right[index] {
+                return false;
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { assert(left@ =~= right@); }
+        true
+    }
+
+    // Rule — Test every whole comma-delimited field, including empty fields.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == contains_image_field_rule(bytes@, &check)))]
+    pub fn contains_image_field(bytes: &[u8], check: FieldMatch<'_>) -> bool {
+        let mut start = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant start <= index <= bytes@.len(),
+                start == 0 || bytes@[start - 1] == b',',
+                forall |i: int| start <= i < index ==> #[trigger] bytes@[i] != b',',
+                forall |lo: int, hi: int| hi < index && #[trigger] image_field(bytes@, lo, hi)
+                    ==> !image_field_matches(bytes@.subrange(lo, hi), &check),
+        ))]
+        for index in 0..bytes.len() {
+            if bytes[index] == b',' {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! { assert(image_field(bytes@, start as int, index as int)); }
+                if field_matches(&bytes[start..index], &check) {
+                    #[cfg(verus_keep_ghost)]
+                    ::vstd::prelude::proof! { assert(contains_image_field_rule(bytes@, &check)); }
+                    return true;
+                }
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert forall |lo: int| #[trigger] image_field(bytes@, lo, index as int)
+                        implies lo == start by {
+                        assert(image_field(bytes@, start as int, index as int));
+                        if lo < start {
+                            assert(bytes@[start - 1] != b',');
+                        } else if start < lo {
+                            assert(bytes@[lo - 1] != b',');
+                        }
+                    }
+                }
+                start = index + 1;
+            }
+        }
+        let end = bytes.len();
+        let found = field_matches(&bytes[start..end], &check);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(image_field(bytes@, start as int, end as int));
+            assert forall |lo: int| #[trigger] image_field(bytes@, lo, end as int)
+                implies lo == start by {
+                assert(image_field(bytes@, start as int, end as int));
+                if lo < start {
+                    assert(bytes@[start - 1] != b',');
+                } else if start < lo {
+                    assert(bytes@[lo - 1] != b',');
+                }
+            }
+            assert(found ==> contains_image_field_rule(bytes@, &check));
+            assert(!found ==> !contains_image_field_rule(bytes@, &check));
+        }
+        found
+    }
+
+    // Rule — Locate the start of the suffix after the last at-sign.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_digest_suffix_start(bytes@, result as int)))]
+    pub fn digest_suffix_start(bytes: &[u8]) -> usize {
+        let mut start = bytes.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant start <= bytes@.len(),
+                forall |i: int| start <= i < bytes@.len() ==> #[trigger] bytes@[i] != b'@',
+            decreases start,
+        ))]
+        while start > 0 {
+            if bytes[start - 1] == b'@' {
+                return start;
+            }
+            start -= 1;
+        }
+        0
     }
 }
 

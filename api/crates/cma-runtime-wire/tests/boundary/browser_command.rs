@@ -68,3 +68,93 @@ fn actor_and_client_keep_distinct_byte_limits() {
         assert_eq!(candidate.valid(), expected);
     }
 }
+
+#[test]
+fn observations_pin_display_and_jpeg_limits() {
+    use cma_runtime_wire::browser::{BrowserFrame, BrowserObservation, BrowserState};
+    let idle = BrowserObservation::idle(BrowserState::Ready);
+    for (address, ok) in [
+        ("about:blank", true),
+        ("https://example.invalid", true),
+        ("https://example.invalid/", false),
+        ("https://example.invalid?q=a", false),
+        ("file:///tmp", false),
+    ] {
+        assert_eq!(
+            BrowserObservation {
+                address: Some(address.into()),
+                ..idle.clone()
+            }
+            .valid(),
+            ok
+        );
+    }
+    let mut live = BrowserObservation {
+        state: BrowserState::Live,
+        context_id: Some("00000000-0000-4000-8000-000000000001".into()),
+        frame: Some(BrowserFrame {
+            sequence: 1,
+            captured_at: "2026-01-01T00:00:00Z".into(),
+            media_type: "image/jpeg".into(),
+            width: 1280,
+            height: 720,
+            data: "/9j/".into(),
+        }),
+        ..idle
+    };
+    assert!(live.valid());
+    live.frame.as_mut().unwrap().data = "/9j+".into();
+    assert!(!live.valid());
+    live.frame.as_mut().unwrap().data = "/9j/".into();
+    live.observers = 16;
+    assert!(live.valid());
+    live.observers = 17;
+    assert!(!live.valid());
+    live.observers = 16;
+    live.context_id = None;
+    assert!(!live.valid());
+}
+
+#[test]
+fn audit_retains_strict_order_and_lease_bounds() {
+    use cma_runtime_wire::browser_control::{
+        BrowserControlAudit, BrowserControlState, BrowserControlStatus,
+    };
+    let mut status = BrowserControlStatus {
+        state: BrowserControlState::User,
+        revision: 128,
+        client_id: Some("é".repeat(32)),
+        lease_token: None,
+        expires_at: Some("x".repeat(32)),
+        lease_duration_ms: 15000,
+        operation_id: None,
+        operation_revision: None,
+        audit: (1..=128)
+            .map(|revision| BrowserControlAudit {
+                revision,
+                kind: "input".into(),
+                actor: String::new(),
+                client_id: String::new(),
+                operation_id: None,
+                at: String::new(),
+            })
+            .collect(),
+        audit_truncated_before: None,
+    };
+    assert!(status.valid());
+    status.audit[127].revision = 127;
+    assert!(!status.valid());
+    status.audit[127].revision = 129;
+    assert!(!status.valid());
+    status.audit[127].revision = 128;
+    status.audit[127].kind = "Input".into();
+    assert!(!status.valid());
+    status.audit[127].kind = "input".into();
+    status.audit[127].operation_id = Some("not-a-uuid".into());
+    assert!(!status.valid());
+    status.audit[127].operation_id = None;
+    status.client_id = Some("é".repeat(33));
+    assert!(!status.valid());
+    status.client_id = None;
+    assert!(!status.valid());
+}

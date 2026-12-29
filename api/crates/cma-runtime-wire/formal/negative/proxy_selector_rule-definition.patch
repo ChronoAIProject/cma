@@ -1,0 +1,7 @@
+--- a/src/runtime/route_spec.rs
++++ b/src/runtime/route_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn proxy_selector_rule(bytes: Seq<u8>) -> bool {
+-    1 <= bytes.len() <= 128
++    1 <= bytes.len() <= 127
+         && forall |i: int| 0 <= i < bytes.len() ==> proxy_selector_byte(#[trigger] bytes[i])

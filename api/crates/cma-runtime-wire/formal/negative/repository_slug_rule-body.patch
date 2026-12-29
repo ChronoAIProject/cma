@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation.rs
++++ b/src/github_repository_scope/validation.rs
+@@ -42,3 +42,3 @@
+     for index in 0..bytes.len() {
+-        if bytes[index] == b'/' {
++        if bytes[index] == b':' {
+             let valid =
