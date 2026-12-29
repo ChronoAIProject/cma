@@ -1,0 +1,6 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -255,1 +255,2 @@
+-        let unshared = !owner && (
++        let runtime_private = runtime_private && !owner;
++        let unshared = !owner && (

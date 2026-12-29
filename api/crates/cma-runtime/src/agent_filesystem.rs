@@ -5,6 +5,7 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use base64::Engine as _;
+use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadRequest, AgentFileWriteReceipt,
@@ -29,15 +30,13 @@ pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};
 
 /// Read the opt-in before the runtime admits filesystem writes.
+// formal: blocked — Read the flag from the environment map and format its refusal. | preserve_mode_contract
 pub(crate) fn preserve_mode_enabled(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<bool, String> {
     const FLAG: &str = "CHRONO_RUNTIME_PRESERVE_FILE_MODE_ENABLED";
-    match env.get(FLAG).map(String::as_str) {
-        None | Some("0" | "false") => Ok(false),
-        Some("1" | "true") => Ok(true),
-        Some(_) => Err(format!("{FLAG} must be 0, 1, false or true")),
-    }
+    enforcement::preserve_mode(env.get(FLAG).map(|value| value.as_bytes()))
+        .map_err(|()| format!("{FLAG} must be 0, 1, false or true"))
 }
 
 pub(crate) fn list(
@@ -368,6 +367,7 @@ pub(crate) fn delete(
     })
 }
 
+// formal: blocked — Resolve OS path components and wire path validity before applying shared-path exclusions. | file_scope_contract
 pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
@@ -381,40 +381,35 @@ pub(crate) fn check_scope(
         config.home.as_path()
     };
     let requested = Path::new(path);
-    if [&config.state_root, &config.checkpoint_root]
+    let runtime_private = [&config.state_root, &config.checkpoint_root]
         .into_iter()
         .filter_map(|root| root.strip_prefix(file_root).ok())
         .any(|protected| {
             requested.starts_with(protected) || (remove && protected.starts_with(requested))
-        })
-    {
-        return Err(rejected(
+        });
+    let exclusions = if runtime_private || owner {
+        Vec::new()
+    } else {
+        provider_paths
+            .iter()
+            .map(|path| ProviderExclusion {
+                path: path.as_bytes(),
+                valid: cma_runtime_wire::agent_filesystem::valid_path(path),
+            })
+            .collect()
+    };
+    match enforcement::file_scope(runtime_private, owner, &exclusions, path.as_bytes(), remove) {
+        FileScope::Allow => Ok(()),
+        FileScope::PrivateState => Err(rejected(
             "runtime state and checkpoint files are not public files",
-        ));
+        )),
+        FileScope::Unshared => Err(rejected(
+            "runtime credentials and control files are not shared",
+        )),
     }
-    if owner {
-        return Ok(());
-    }
-    // These are supervisor-owned state and credential custody. A share of an
-    // Agent never grants access to the runtime's control plane or other Agents.
-    for protected in [".cma", "cma/.cma"]
-        .into_iter()
-        .chain(provider_paths.iter().map(String::as_str))
-    {
-        if !cma_runtime_wire::agent_filesystem::valid_path(protected)
-            || protected.is_empty()
-            || path == protected
-            || path.starts_with(&format!("{protected}/"))
-            || (remove && (path.is_empty() || protected.starts_with(&format!("{path}/"))))
-        {
-            return Err(rejected(
-                "runtime credentials and control files are not shared",
-            ));
-        }
-    }
-    Ok(())
 }
 
+// formal: blocked — Apply the verified deletion budget before descriptor-relative filesystem effects. | removal_budget_contract
 fn remove(
     parent: &File,
     name: &str,
@@ -422,12 +417,8 @@ fn remove(
     remaining: &mut usize,
     depth: usize,
 ) -> Result<()> {
-    if *remaining == 0 || depth > 64 {
-        return Err(rejected(
-            "directory deletion exceeds its entry or depth limit",
-        ));
-    }
-    *remaining -= 1;
+    *remaining = enforcement::removal_budget(*remaining, depth)
+        .ok_or_else(|| rejected("directory deletion exceeds its entry or depth limit"))?;
     let metadata = stat(parent, name)?;
     if metadata.st_mode & libc::S_IFMT == libc::S_IFDIR {
         let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
@@ -464,11 +455,15 @@ fn root(config: &RuntimeConfig) -> Result<File> {
         .open(path)
         .map_err(io_error)
 }
+// formal: blocked — Convert the wire identity and map its refusal to the filesystem error. | file_identity_contract
 fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) -> Result<()> {
-    if !cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot)
-        || config.sandbox_id != sandbox
-        || config.generation != generation
-    {
+    if !enforcement::runtime_identity_matches(
+        cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot),
+        sandbox.as_bytes(),
+        config.sandbox_id.as_bytes(),
+        generation,
+        config.generation,
+    ) {
         return Err(rejected("filesystem request does not name this runtime"));
     }
     Ok(())

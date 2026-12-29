@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -41,1 +41,1 @@
+-            Some(text) => (text@.len() == 1 && text@[0] == 49) || same_bytes(text@, b"true"@),
++            Some(text) => (text@.len() == 1 && text@[0] == 49) || same_bytes(text@, b"TRUE"@),

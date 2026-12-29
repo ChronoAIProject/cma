@@ -30,14 +30,12 @@ pub(crate) fn safe_relative(value: &str, field: &'static str) -> Result<PathBuf>
     Ok(path.to_path_buf())
 }
 
+// formal: blocked — Convert the revision string and Unicode whitespace check before returning the runtime error. | git_selector_contract
 pub(crate) fn validate_selector(value: &str, field: &'static str) -> Result<()> {
-    if value.is_empty()
-        || value.len() > 255
-        || value.starts_with('-')
-        || value.contains('\0')
-        || value.chars().any(char::is_whitespace)
-        || value.bytes().any(|byte| byte.is_ascii_control())
-    {
+    if !cma_runtime::enforcement::valid_git_selector(
+        value.as_bytes(),
+        value.chars().any(char::is_whitespace),
+    ) {
         return Err(RuntimeError::rejected(
             "invalid_git_selector",
             format!("{field} is not a safe Git revision"),

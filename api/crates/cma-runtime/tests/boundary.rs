@@ -238,3 +238,389 @@ fn archive_slot_contract() {
     assert!(!archive_slot(b"agent/another"));
     assert!(!archive_slot("é".as_bytes()));
 }
+
+use cma_runtime::enforcement::*;
+
+#[test]
+fn protected_path_contract() {
+    assert!(protected_path(b"cma", b"cma/.cma", true));
+}
+
+#[test]
+fn file_identity_contract() {
+    assert!(!runtime_identity_matches(true, b"sb", b"sb", 7, 8));
+}
+
+#[test]
+fn removal_budget_contract() {
+    assert!(removal_budget(1, 65).is_none());
+}
+
+#[test]
+fn shared_file_read_contract() {
+    assert!(!may_use_shared_file_read(true, false));
+}
+
+#[test]
+fn preserve_mode_contract() {
+    assert!(preserve_mode(Some(b"true")) == Ok(true));
+}
+
+#[test]
+fn bytes_at_contract() {
+    assert!(!bytes_at(b"a", b"a", 1));
+}
+
+#[test]
+fn response_contains_contract() {
+    assert!(!response_contains(b"abcd", b""));
+}
+
+#[test]
+fn response_release_contract() {
+    assert!(response_release(7, 4, false) == 4);
+}
+
+#[test]
+fn receiver_reexecution_contract() {
+    assert!(!allow_receiver_reexecution(
+        true,
+        b"bootstrap",
+        7,
+        7,
+        b"b",
+        b"b",
+        true
+    ));
+}
+
+#[test]
+fn generation_order_contract() {
+    assert!(generation_at_least(b"", b""));
+}
+
+#[test]
+fn receiver_reset_contract() {
+    assert!(rebind_state(3) == Some(0));
+}
+
+#[test]
+fn generation_reclaim_contract() {
+    assert!(matches!(
+        generation_reclaim(7, 8),
+        GenerationReclaim::Refuse
+    ));
+}
+
+#[test]
+fn installation_authority_contract() {
+    assert!(
+        installation_authority(InstallationEvidence::Completed, Some((b"marker", false))).is_err()
+    );
+}
+
+#[test]
+fn restart_latch_contract() {
+    assert!(restart_expired_prefix(&[600, 600, 600, 600, 600]).is_none());
+}
+
+#[test]
+fn git_selector_contract() {
+    assert!(!valid_git_selector(b"-main", false));
+}
+
+#[test]
+fn retained_helper_contract() {
+    assert!(!is_retained_helper_root(b"project/tmp/arg0"));
+}
+
+#[test]
+fn agent_environment_contract() {
+    assert!(!valid_agent_environment(b"A", b"x\x00y"));
+}
+
+#[test]
+fn reserved_environment_contract() {
+    assert!(reserved_environment(b"NYXID_"));
+}
+
+#[test]
+fn credential_metadata_contract() {
+    assert!(
+        credential_metadata(CredentialRefusal::InstallationPending).0 == "install_not_completed"
+    );
+}
+
+#[test]
+fn lower_hex_contract() {
+    assert!(!lower_hex(b"FF", 2));
+}
+
+#[test]
+fn command_receipt_contract() {
+    assert!(!valid_command_receipt(
+        0,
+        0,
+        1,
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ));
+}
+
+#[test]
+fn proxy_segment_contract() {
+    use cma_runtime::proxy_path::unsafe_segment;
+    assert!(unsafe_segment(b"%252e%252e"));
+    assert!(unsafe_segment(b"bad%"));
+    assert!(unsafe_segment(b"hello%252fworld"));
+    assert!(!unsafe_segment(b"hello%2541"));
+}
+
+#[test]
+fn proxy_percent_present_contract() {
+    use cma_runtime::proxy_path::has_percent;
+    assert!(has_percent(b"some%20text"));
+    assert!(!has_percent(b"some+text"));
+}
+
+#[test]
+fn proxy_decoded_segment_contract() {
+    use cma_runtime::proxy_path::unsafe_decoded_segment;
+    assert!(unsafe_decoded_segment(b"\x7f"));
+    assert!(unsafe_decoded_segment(b".."));
+    assert!(!unsafe_decoded_segment(b"name.."));
+}
+
+#[test]
+fn proxy_percent_decode_contract() {
+    use cma_runtime::proxy_path::percent_decode;
+    assert_eq!(percent_decode(b"x%41"), Some(b"xA".to_vec()));
+    assert_eq!(percent_decode(b"%252e"), Some(b"%2e".to_vec()));
+    assert_eq!(percent_decode(b"%zz"), None);
+}
+
+#[test]
+fn proxy_hex_digit_contract() {
+    use cma_runtime::proxy_path::hex_value;
+    assert_eq!(hex_value(b'A'), Some(10));
+    assert_eq!(hex_value(b'f'), Some(15));
+    assert_eq!(hex_value(b'g'), None);
+}
+
+#[test]
+fn fence_encoding_contract() {
+    assert_eq!(encode_fence(258), [0, 0, 0, 0, 0, 0, 1, 2]);
+    assert_eq!(encode_fence(u64::MAX), [255; 8]);
+}
+
+#[test]
+fn fence_decoding_contract() {
+    assert_eq!(decode_fence(&[0, 0, 0, 0, 0, 0, 1, 2]), Some(258));
+    assert_eq!(decode_fence(&[255; 8]), Some(u64::MAX));
+    assert_eq!(decode_fence(&[0; 8]), None);
+    assert_eq!(decode_fence(&[1; 7]), None);
+}
+
+#[test]
+fn terminal_failure_contract() {
+    assert!(terminal_install_failure(
+        b"bad_exit_3",
+        "command failed\n",
+        false
+    ));
+    assert!(!terminal_install_failure(
+        b"bad_exit_3",
+        "command failed",
+        true
+    ));
+    assert!(!terminal_install_failure(
+        b"bad_exit_3",
+        "bad\u{9f}detail",
+        false
+    ));
+    assert!(terminal_install_failure(
+        b"bad_exit_3",
+        &"é".repeat(1024),
+        false
+    ));
+    assert!(!terminal_install_failure(
+        b"bad_exit_3",
+        &"é".repeat(1025),
+        false
+    ));
+}
+
+#[test]
+fn guarded_chunk_contract() {
+    assert_eq!(guarded_chunk(b"before-sec", b"secret", false), Some(5));
+    assert_eq!(guarded_chunk(b"e-secret-after", b"secret", false), None);
+    assert_eq!(guarded_chunk(b"before-sec", b"secret", true), Some(10));
+    assert_eq!(guarded_chunk(b"secret", b"secret", true), None);
+}
+
+#[test]
+fn proxy_header_contract() {
+    assert_eq!(proxy_header(b"authorization"), (true, false));
+    assert_eq!(proxy_header(b"open-sandbox-api-key"), (true, false));
+    assert_eq!(proxy_header(b"keep-alive"), (false, true));
+    assert_eq!(proxy_header(b"connection"), (true, true));
+    assert_eq!(proxy_header(b"content-type"), (false, false));
+}
+
+#[test]
+fn proxy_content_encoding_contract() {
+    assert!(!proxy_content_encoded(None));
+    assert!(!proxy_content_encoded(Some(b"identity")));
+    assert!(proxy_content_encoded(Some(b"gzip")));
+    assert!(proxy_content_encoded(Some(b"Identity")));
+}
+
+#[test]
+fn exact_bytes_contract() {
+    assert!(exact_bytes(b"abc", b"abc"));
+    assert!(!exact_bytes(b"abc", b"ab"));
+}
+
+#[test]
+fn file_scope_contract() {
+    assert_eq!(
+        file_scope(true, true, &[], b"state", true),
+        FileScope::PrivateState
+    );
+    assert_eq!(
+        file_scope(false, false, &[], b"cma", true),
+        FileScope::Unshared
+    );
+    assert_eq!(
+        file_scope(false, false, &[], b"cma", false),
+        FileScope::Allow
+    );
+    assert_eq!(
+        file_scope(
+            false,
+            false,
+            &[ProviderExclusion {
+                path: b"",
+                valid: true
+            }],
+            b"ordinary.txt",
+            false,
+        ),
+        FileScope::Unshared,
+    );
+}
+
+#[test]
+fn ledger_replay_contract() {
+    let row = |descendants| ReplayIdentity {
+        scope: b"s",
+        action: b"a",
+        origin: b"o",
+        fingerprint: b"f",
+        descendants,
+    };
+    assert_eq!(
+        ledger_replay(row(1), row(2), false),
+        ReplayAdmission::Mismatch
+    );
+    assert_eq!(
+        ledger_replay(row(1), row(1), false),
+        ReplayAdmission::Superseded
+    );
+    assert_eq!(
+        ledger_replay(row(1), row(1), true),
+        ReplayAdmission::Current
+    );
+}
+
+#[test]
+fn checkpoint_payload_contract() {
+    assert_eq!(checkpoint_payload(2, 3, 5), Ok(5));
+    assert_eq!(checkpoint_payload(2, 4, 5), Err(PayloadRefusal::Limit));
+    assert_eq!(
+        checkpoint_payload(u64::MAX, 1, 5),
+        Err(PayloadRefusal::Overflow)
+    );
+}
+
+#[test]
+fn platform_service_contract() {
+    assert!(!platform_service_matches(
+        b"catalog",
+        true,
+        b"slug",
+        b"id",
+        Some(b"catalog")
+    ));
+    assert!(platform_service_matches(
+        b"catalog",
+        false,
+        b"slug",
+        b"id",
+        Some(b"catalog")
+    ));
+    assert!(platform_service_matches(
+        b"slug", true, b"slug", b"id", None
+    ));
+}
+
+#[test]
+fn unique_service_contract() {
+    assert_eq!(unique_platform_service(Some(1), Some(2)), None);
+    assert_eq!(unique_platform_service(Some(1), None), Some(1));
+    assert_eq!(unique_platform_service::<u8>(None, None), None);
+}
+
+#[test]
+fn ledger_binding_contract() {
+    let boot = "0123456789abcdef0123456789abcdef";
+    assert_eq!(ledger_binding([1; 8], None), Some(([0; 8], None)));
+    assert_eq!(
+        ledger_binding([1; 8], Some(boot)),
+        Some(([1; 8], Some(boot)))
+    );
+    assert_eq!(
+        ledger_binding([1; 8], Some("ABCDEF0123456789ABCDEF0123456789")),
+        None
+    );
+}
+
+#[test]
+fn ownership_session_contract() {
+    assert!(!ownership_session_current(
+        true, true, true, false, true, false
+    ));
+    assert!(ownership_session_current(
+        true, true, false, false, true, true
+    ));
+    assert!(ownership_session_current(
+        false, false, true, true, false, false
+    ));
+    assert!(!ownership_session_current(
+        false, false, false, false, false, false
+    ));
+}
+
+#[test]
+fn initial_generation_contract() {
+    assert!(initial_home_generation(1));
+    assert!(!initial_home_generation(0));
+    assert!(!initial_home_generation(2));
+}
+
+#[test]
+fn bootstrap_receipt_contract() {
+    let digest = [b'a'; 64];
+    assert!(bootstrap_receipt_valid(
+        256, false, false, &digest, &digest, true
+    ));
+    assert!(!bootstrap_receipt_valid(
+        257, false, false, &digest, &digest, true
+    ));
+    assert!(!bootstrap_receipt_valid(
+        1, false, false, &digest, &digest, false
+    ));
+    assert!(!bootstrap_receipt_valid(
+        1, false, true, &digest, &digest, true
+    ));
+}

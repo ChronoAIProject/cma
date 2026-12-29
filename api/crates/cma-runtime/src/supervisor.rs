@@ -424,15 +424,9 @@ impl Supervisor {
     }
 }
 
+// formal: blocked — Convert UTF-8 environment strings and map the refusal. | agent_environment_contract
 fn validate_environment(name: &str, value: &str) -> Result<()> {
-    if name.is_empty()
-        || name.contains('=')
-        || name.contains('\0')
-        || value.contains('\0')
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !cma_runtime::enforcement::valid_agent_environment(name.as_bytes(), value.as_bytes()) {
         return Err(RuntimeError::rejected(
             "agent_environment_invalid",
             "agent environment contains an invalid name or value",
@@ -441,8 +435,9 @@ fn validate_environment(name: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+// formal: blocked — Project the UTF-8 environment name. | reserved_environment_contract
 fn reserved(name: &str) -> bool {
-    name == "HOME" || name == "PATH" || name.starts_with("CHRONO_") || name.starts_with("NYXID_")
+    cma_runtime::enforcement::reserved_environment(name.as_bytes())
 }
 
 #[cfg(test)]
@@ -479,23 +474,8 @@ mod hot_rotation_tests;
 #[path = "supervisor_ledger_status_tests.rs"]
 mod ledger_status_tests;
 
-// formal: blocked — Map each credential refusal to its runtime error code and detail. | credential_request_contract
+// formal: blocked — Construct the runtime error from the checked wire metadata. | credential_metadata_contract
 fn credential_refusal(refusal: cma_runtime::decisions::CredentialRefusal) -> RuntimeError {
-    use cma_runtime::decisions::CredentialRefusal;
-
-    let (code, detail) = match refusal {
-        CredentialRefusal::InvalidOperation => (
-            "credential_operation_invalid",
-            "credential operation id is empty or too large",
-        ),
-        CredentialRefusal::GithubRouteUnavailable => (
-            "credential_github_route_unavailable",
-            "runtime does not have a GitHub credential proxy",
-        ),
-        CredentialRefusal::InstallationPending => (
-            "install_not_completed",
-            "credential cannot be installed before software installation completes",
-        ),
-    };
+    let (code, detail) = cma_runtime::enforcement::credential_metadata(refusal);
     RuntimeError::rejected(code, detail)
 }

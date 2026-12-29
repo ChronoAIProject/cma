@@ -32,6 +32,7 @@ pub(super) fn recover_installation_phase(
 }
 
 impl Supervisor {
+    // formal: blocked — Classify wire reads, acquire the corresponding gates and recover durable state. | shared_file_read_contract
     pub(super) async fn execute_on_serving_home(
         &self,
         request: layer3_adapter::wire::RequestFrame,
@@ -47,11 +48,13 @@ impl Supervisor {
         };
         // Owner-only control and staging files can change inside a slot effect.
         // Only ordinary published paths can overlap that effect.
-        let bound_read = self.has_retained_home()
+        let retained = self.has_retained_home();
+        let shared_path = retained
             && observed_path.is_some_and(|(path, protected)| {
                 crate::agent_filesystem::check_scope(&self.config, false, protected, path, false)
                     .is_ok()
             });
+        let bound_read = cma_runtime::enforcement::may_use_shared_file_read(retained, shared_path);
         if bound_read {
             let _operation = self.operation_gate.read().await;
             let _writer = self.removal_writer_shared_guard()?;
