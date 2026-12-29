@@ -7,8 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, UNIX_EPOCH};
 
-/// No grant lasts longer than thirty days from the moment it is given.
-pub const MAX_GRANT_SECONDS: u64 = 30 * 86_400;
+pub use super::grant_rules::MAX_GRANT_SECONDS;
 const DAY_SECONDS: u64 = 86_400;
 
 /// What the grant lets Guild act as. The owner's own Agent settings apply;
@@ -177,18 +176,24 @@ impl GuildLaunchGrant {
         now: &Instant,
         expires_at: &str,
     ) -> Result<Self, GuildLaunchError> {
-        let expiry = crate::seconds_from_rfc3339(expires_at).ok_or(GuildLaunchError::Invalid(
-            "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ",
-        ))?;
-        if expiry <= now.seconds {
-            return Err(GuildLaunchError::Invalid(
-                "expires_at must be in the future",
-            ));
-        }
-        if expiry - now.seconds > MAX_GRANT_SECONDS {
-            return Err(GuildLaunchError::Invalid(
-                "expires_at must be within 30 days",
-            ));
+        use super::grant_rules::{grant_expiry, ExpiryGate};
+        match grant_expiry(now.seconds, crate::seconds_from_rfc3339(expires_at)) {
+            ExpiryGate::Unreadable => {
+                return Err(GuildLaunchError::Invalid(
+                    "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ",
+                ))
+            }
+            ExpiryGate::NotFuture => {
+                return Err(GuildLaunchError::Invalid(
+                    "expires_at must be in the future",
+                ))
+            }
+            ExpiryGate::TooFar => {
+                return Err(GuildLaunchError::Invalid(
+                    "expires_at must be within 30 days",
+                ))
+            }
+            ExpiryGate::Valid => {}
         }
         Ok(Self {
             grant_id: GuildLaunchGrantId::generate(),
@@ -219,8 +224,7 @@ impl GuildLaunchGrant {
     /// not take such a time away, so its absence is the source's doing, an
     /// earlier version of it answering, and not the owner's.
     pub fn owner_disabled_since(&self, now: &AccountAnswer) -> bool {
-        now.last_disabled_ms
-            .is_some_and(|named| self.owner_last_disabled_ms != Some(named))
+        super::grant_rules::grant_disabled(self.owner_last_disabled_ms, now.last_disabled_ms)
     }
 
     pub fn validate(&self) -> Result<(), GuildLaunchError> {

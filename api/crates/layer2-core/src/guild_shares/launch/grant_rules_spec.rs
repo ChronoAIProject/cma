@@ -35,4 +35,44 @@ pub open spec fn grant_usage_day_result(stored_day: &str, current_day: &str, use
     &&& stored_day@ != current_day@ ==> result == 0
 }
 
+
+pub open spec fn command_binding_result(grant: CommandGrant, evidence: CommandEvidence, result: bool) -> bool {
+    let same = |value: Option<&str>, expected: &str| match value {
+        Some(value) => value@ == expected@,
+        None => false,
+    };
+    let foreign = !same(evidence.grant_id, grant.id)
+        || evidence.agent@ != grant.agent@
+        || !same(evidence.person_owner, grant.owner)
+        || !same(evidence.direct_api_actor, grant.owner);
+    let wrong_authority = evidence.policy_revision != 1
+        || evidence.grant_revision != Some(grant.mapping_version)
+        || evidence.replay_principal_present;
+    let wrong_provenance = !evidence.api_source || evidence.continuation_present;
+    result == !(foreign || wrong_authority || wrong_provenance)
+}
+
+pub open spec fn grant_message_result(appends: bool, metadata_empty: bool, task_acceptance_present: bool, all_text: bool, result: bool) -> bool {
+    let privileged = !appends || !metadata_empty || task_acceptance_present || !all_text;
+    !result == privileged
+}
+
+
+pub open spec fn grant_expiry_result(now: u64, expiry: Option<u64>, result: ExpiryGate) -> bool {
+    &&& (result is Unreadable) == (expiry is None)
+    &&& match expiry {
+        None => true,
+        Some(expiry) => {
+            &&& (result is NotFuture) == (expiry <= now)
+            &&& (result is TooFar) == (expiry as int > now as int + 2592000)
+            &&& (result is Valid) == (now < expiry && expiry as int <= now as int + 2592000)
+        }
+    }
+}
+
+pub open spec fn grant_disabled_result(recorded: Option<i64>, observed: Option<i64>, result: bool) -> bool {
+    &&& (observed is None) ==> !result
+    &&& (observed is Some) ==> result == (recorded != observed)
+}
+
 }

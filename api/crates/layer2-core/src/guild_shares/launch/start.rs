@@ -11,7 +11,7 @@ use crate::{
 };
 use std::num::NonZeroU32;
 
-const POLICY_REVISION: u64 = 1;
+use super::grant_rules::POLICY_REVISION;
 
 /// The limits a start is counted against: the configured values at the
 /// moment it is taken, never values remembered from an earlier one.
@@ -79,19 +79,37 @@ impl GuildLaunchGrant {
     /// Whether `envelope` carries this grant's authority, for the bound
     /// Agent and in the owner's name, with no continuation.
     pub(super) fn speaks_in(&self, envelope: &AgentCommandEnvelope) -> bool {
-        envelope.authorization == self.command_authority()
-            && envelope.agent_id == self.agent_id
-            && envelope.owner
-                == (AgentOwner::Person {
-                    subject: self.owner.clone(),
-                })
-            && envelope.actor
-                == (AgentActor::Api {
-                    subject: self.owner.clone(),
-                    delegation_id: None,
-                })
-            && envelope.source.kind == AgentSourceKind::Api
-            && envelope.continuation.is_none()
+        use super::grant_rules::{command_binding, CommandEvidence, CommandGrant};
+        let person_owner = match &envelope.owner {
+            AgentOwner::Person { subject } => Some(subject.as_str()),
+            AgentOwner::Organization { .. } => None,
+        };
+        let direct_api_actor = match &envelope.actor {
+            AgentActor::Api {
+                subject,
+                delegation_id: None,
+            } => Some(subject.as_str()),
+            _ => None,
+        };
+        command_binding(
+            CommandGrant {
+                id: self.grant_id.as_str(),
+                agent: self.agent_id.as_str(),
+                owner: self.owner.as_str(),
+                mapping_version: self.mapping_version,
+            },
+            CommandEvidence {
+                grant_id: envelope.guild_launch_grant(),
+                agent: envelope.agent_id.as_str(),
+                person_owner,
+                direct_api_actor,
+                policy_revision: envelope.authorization.policy_revision,
+                grant_revision: envelope.authorization.grant_revision,
+                replay_principal_present: envelope.authorization.replay_principal.is_some(),
+                api_source: envelope.source.kind == AgentSourceKind::Api,
+                continuation_present: envelope.continuation.is_some(),
+            },
+        )
     }
 
     /// Whether this grant's authority permits an interrupt envelope.
@@ -104,11 +122,26 @@ impl GuildLaunchGrant {
     /// plain text message appended to the bound Agent's queue in the owner's
     /// name. Nothing with priority, a target turn or a continuation.
     pub fn admits(&self, envelope: &AgentCommandEnvelope) -> bool {
-        self.speaks_in(envelope)
-            && matches!(&envelope.command, AgentCommand::Message { input, order: AgentInputOrder::Append, metadata }
-                if metadata.is_empty()
-                    && input.task_acceptance.is_none()
-                    && input.content.iter().all(|item| matches!(item, AgentContent::Text { .. })))
+        if !self.speaks_in(envelope) {
+            return false;
+        }
+        let AgentCommand::Message {
+            input,
+            order,
+            metadata,
+        } = &envelope.command
+        else {
+            return false;
+        };
+        super::grant_rules::grant_message(
+            *order == AgentInputOrder::Append,
+            metadata.is_empty(),
+            input.task_acceptance.is_some(),
+            input
+                .content
+                .iter()
+                .all(|item| matches!(item, AgentContent::Text { .. })),
+        )
     }
 
     /// Whether work may still be admitted under this grant at `now`, the

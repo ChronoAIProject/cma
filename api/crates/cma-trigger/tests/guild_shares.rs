@@ -1,17 +1,17 @@
 use async_trait::async_trait;
 use cma_trigger::guild_shares::{
     launch::{
-        GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrantRequest, GuildLaunchGrantService,
-        GuildLaunchLimits, GuildLaunchPolicy, GuildLaunchStartRefusal,
+        GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrant, GuildLaunchGrantRequest,
+        GuildLaunchGrantService, GuildLaunchLimits, GuildLaunchPolicy, GuildLaunchStartRefusal,
     },
     AgentFacts, AgentPresence, GuildShareAgents, GuildShareError, GuildShareService,
     GuildShareState, GuildShareStore,
 };
 use layer2_core::{
     account_deletion::AvailableAccounts,
-    account_presence::KnownAccounts,
+    account_presence::{AccountAnswer, KnownAccounts},
     guild_shares::{
-        launch::{InMemoryGuildLaunchGrantStore, InMemoryGuildLaunchUseStore},
+        launch::{InMemoryGuildLaunchGrantStore, InMemoryGuildLaunchUseStore, Instant},
         InMemoryGuildShareStore,
     },
     AgentId, Authorization, Caller, Capability, SubjectId,
@@ -273,4 +273,50 @@ async fn guild_grant_start_counts_utc_days_and_preserves_the_exact_binding() {
     assert!(!last
         .ended(GuildLaunchEndReason::Revoked, ended_at.into())
         .covers_question_at(&share, ended_at));
+}
+
+#[tokio::test]
+async fn guild_grant_expiry_is_exclusive_at_issue_and_inclusive_at_thirty_days() {
+    let shares = GuildShareService::new(
+        Arc::new(InMemoryGuildShareStore::default()),
+        agents(),
+        Arc::new(AvailableAccounts),
+        true,
+    );
+    let (share, _) = shares
+        .create(
+            &caller("owner-a"),
+            &AgentId("agt_guild".into()),
+            "gws_alpha",
+        )
+        .await
+        .unwrap();
+    let now = Instant::parse("2026-12-23T10:00:00Z".into()).unwrap();
+    let grant = |expiry| GuildLaunchGrant::new(&share, "a".repeat(64), &now, expiry);
+    assert_eq!(
+        grant("2027-01-22T10:00:00+00:00"),
+        Err(GuildLaunchError::Invalid(
+            "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ"
+        ))
+    );
+    assert_eq!(
+        grant("2026-12-23T10:00:00Z"),
+        Err(GuildLaunchError::Invalid(
+            "expires_at must be in the future"
+        ))
+    );
+    assert_eq!(
+        grant("2027-01-22T10:00:01Z"),
+        Err(GuildLaunchError::Invalid(
+            "expires_at must be within 30 days"
+        ))
+    );
+    let mut accepted = grant("2027-01-22T10:00:00Z").unwrap();
+    assert_eq!(accepted.expires_at, "2027-01-22T10:00:00Z");
+    assert!(!accepted.owner_disabled_since(&AccountAnswer::PRESENT));
+    assert!(accepted.owner_disabled_since(&AccountAnswer::back_since(42)));
+    accepted.owner_last_disabled_ms = Some(42);
+    assert!(!accepted.owner_disabled_since(&AccountAnswer::back_since(42)));
+    assert!(!accepted.owner_disabled_since(&AccountAnswer::PRESENT));
+    assert!(accepted.owner_disabled_since(&AccountAnswer::back_since(41)));
 }

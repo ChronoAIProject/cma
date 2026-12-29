@@ -514,6 +514,19 @@ async fn a_grant_admits_only_a_plain_appended_message_in_the_owners_name() {
     assert!(!changed(&|envelope| envelope
         .authorization
         .grant_revision = Some(2)));
+    assert!(!changed(&|envelope| envelope
+        .authorization
+        .policy_revision = 2));
+    assert!(!changed(&|envelope| envelope
+        .authorization
+        .grant_revision = None));
+    assert!(!changed(&|envelope| envelope
+        .authorization
+        .replay_principal =
+        Some("replay-owner".into())));
+    assert!(!changed(
+        &|envelope| envelope.source.kind = AgentSourceKind::UserInterface
+    ));
     assert!(!changed(&|envelope| {
         envelope.authorization.authority_id = "exact-personal-custody".into();
     }));
@@ -534,6 +547,17 @@ async fn a_grant_admits_only_a_plain_appended_message_in_the_owners_name() {
     assert!(!changed(&|envelope| {
         envelope.owner = AgentOwner::Person {
             subject: SubjectId::new("other"),
+        };
+    }));
+    assert!(!changed(&|envelope| {
+        envelope.owner = AgentOwner::Organization {
+            subject: SubjectId::new("owner"),
+        };
+    }));
+    assert!(!changed(&|envelope| {
+        envelope.actor = AgentActor::Api {
+            subject: SubjectId::new("other"),
+            delegation_id: None,
         };
     }));
     // Nothing that reaches into a running turn or jumps the queue.
@@ -558,6 +582,32 @@ async fn a_grant_admits_only_a_plain_appended_message_in_the_owners_name() {
             unreachable!()
         };
         metadata.insert("model".into(), "other".into());
+    }));
+    assert!(!changed(&|envelope| {
+        let AgentCommand::Message { input, .. } = &mut envelope.command else {
+            unreachable!()
+        };
+        input.content.push(AgentContent::Attachment {
+            reference: AgentAttachmentReference {
+                id: "attachment-1".into(),
+                sha256: "a".repeat(64),
+                media_type: "text/plain".into(),
+                size_bytes: 1,
+            },
+        });
+    }));
+    assert!(!changed(&|envelope| {
+        let AgentCommand::Message { input, .. } = &mut envelope.command else {
+            unreachable!()
+        };
+        input.task_acceptance = Some(
+            layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent {
+                version: 1,
+                action: layer2_core::sandbox::task_acceptance::TaskAcceptanceAction::Declare {
+                    requirements: Vec::new(),
+                },
+            },
+        );
     }));
 }
 

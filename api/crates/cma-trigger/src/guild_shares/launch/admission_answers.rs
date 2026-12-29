@@ -166,7 +166,10 @@ impl GuildLaunchService {
         let Some(command) = self.command(&record).await? else {
             return Ok(record);
         };
-        if command.receipt.envelope.request_fingerprint != fingerprint {
+        if !crate::rules::same_command_fingerprint(
+            &command.receipt.envelope.request_fingerprint,
+            fingerprint,
+        ) {
             return Err(GuildLaunchStartError::KeyConflict);
         }
         let now = self.grants.now().await?;
