@@ -128,4 +128,83 @@ pub open spec fn embed_identifier_rule(bytes: Seq<u8>, result: bool) -> bool {
         && forall|i: int| 0 <= i < bytes.len() ==> embed_identifier_byte(#[trigger] bytes[i]))
 }
 
+pub open spec fn ticket_resource_rule(
+    expires_after_now: bool, stored: &str, requested: &str, result: bool,
+) -> bool {
+    (result <==> expires_after_now && stored@ == requested@)
+}
+
+
+pub open spec fn entry_intent_rule(deliberate: bool, always_review: bool, result: bool) -> bool {
+    (!result <==> !deliberate || always_review)
+}
+
+pub open spec fn entry_age_rule(now: u64, timestamp: u64, result: bool) -> bool {
+    (result <==> 0 <= (now as int) - timestamp <= 600)
+}
+
+pub open spec fn entry_cookie_rule(https: bool, has_value: bool, result: (&str, &str, u64)) -> bool {
+    &&& (https ==> result.0 == "__Host-" && result.1 == "; Secure")
+    &&& (!https ==> result.0 == "" && result.1 == "")
+    &&& (has_value ==> result.2 == 600)
+    &&& (!has_value ==> result.2 == 0)
+}
+
+pub open spec fn transcript_continuation_rule(
+    requested_agent: &str,
+    cursor_agent: Option<&str>,
+    bounds: (Option<u64>, Option<u64>, Option<u64>),
+    limit: Option<u16>,
+    result: bool,
+) -> bool {
+    let (turn, after, through) = bounds;
+    let initial = turn.is_none() && after.is_none() && through.is_none() && cursor_agent.is_none();
+    let resume = cursor_agent.is_some() && cursor_agent.unwrap()@ == requested_agent@
+        && turn.is_some() && after.is_some() && through.is_some() && limit.is_some();
+    (result <==> initial || resume)
+}
+
+pub open spec fn worker_lookup_rule<E, T>(
+    lookup: Result<Result<bool, E>, T>, result: Option<bool>,
+) -> bool {
+    &&& ((result is Some) <==> (lookup is Ok) && (lookup->Ok_0 is Ok))
+    &&& (result is Some ==> result->Some_0 == lookup->Ok_0->Ok_0)
+}
+
+pub open spec fn launch_subject_rule(
+    subject: &str, authenticated: &str, canonical: bool, result: Result<(), ExpectedSubjectError>,
+) -> bool {
+    let valid = canonical && subject@.len() > 0;
+    &&& ((result is Ok) <==> valid && subject@ == authenticated@)
+    &&& ((result == Err(ExpectedSubjectError::Invalid)) <==> !valid)
+    &&& ((result == Err(ExpectedSubjectError::Mismatch)) <==> valid && subject@ != authenticated@)
+}
+
+pub open spec fn creation_binding_rule(nyxid_wire: bool, binding: &str, expected: &str, result: bool) -> bool {
+    (!result <==> !nyxid_wire || binding@ != expected@)
+}
+
+
+pub open spec fn request_id_byte(index: int, byte: u8) -> bool {
+    let separators = set![8int, 13int, 18int, 23int];
+    (byte == b'-' && separators.contains(index))
+        || (lowercase_hex_byte(byte) && !separators.contains(index))
+}
+
+pub open spec fn canonical_request_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+    (result <==> bytes.len() == 36
+        && forall|i: int| 0 <= i < 36 ==> request_id_byte(i, #[trigger] bytes[i]))
+}
+
+
+pub open spec fn worker_input_rule(
+    service: bool, digest: Option<&[u8]>, result: Result<&[u8], WorkerRequestError>,
+) -> bool {
+    let lexical_digest = digest.is_some() && lower_hex_rule(digest.unwrap()@, 64, true);
+    &&& ((result is Ok) <==> service && lexical_digest)
+    &&& ((result == Err(WorkerRequestError::AuthenticationRequired)) <==> !service)
+    &&& ((result == Err(WorkerRequestError::InvalidDigest)) <==> service && !lexical_digest)
+    &&& (result is Ok ==> result->Ok_0@ == digest.unwrap()@)
+}
+
 }

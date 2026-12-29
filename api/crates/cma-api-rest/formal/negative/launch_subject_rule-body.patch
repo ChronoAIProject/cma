@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -323,3 +323,3 @@
+     if subject.is_empty() || !canonical {
+-        return Err(ExpectedSubjectError::Invalid);
++        return Err(ExpectedSubjectError::Mismatch);
+     }

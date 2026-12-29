@@ -443,3 +443,358 @@ fn rest_text_and_body_rules_preserve_parser_limits() {
     assert!(!is_embed_identifier("a/b"));
     assert!(!is_embed_identifier("référence"));
 }
+
+#[test]
+fn activity_request_plan_preserves_refusal_order_and_public_fields() {
+    use cma_api_rest::{
+        request_activity_plan, OutcomeCodeEdit, RequestActivity, RequestActivityPlan,
+    };
+
+    let request = RequestActivity {
+        actor: Some("owner"),
+        expected_actor: Some("owner"),
+        method: Some("PATCH"),
+        route: Some(b"/api/v1/resources/{id}"),
+        channel: Some("service"),
+        status: Some(599),
+        outcome_code: Some("internal_domain_refusal"),
+        unconfirmed_code: "outcome_unconfirmed",
+    };
+    assert_eq!(
+        request_activity_plan(RequestActivity {
+            expected_actor: Some("different"),
+            method: None,
+            ..request
+        }),
+        RequestActivityPlan::RefuseActor
+    );
+    assert_eq!(
+        request_activity_plan(RequestActivity {
+            method: Some("OPTIONS"),
+            ..request
+        }),
+        RequestActivityPlan::ScrubAndRefuseMethod
+    );
+    assert_eq!(
+        request_activity_plan(RequestActivity { ..request }),
+        RequestActivityPlan::ScrubAndPublish {
+            keep_route: true,
+            keep_channel: true,
+            status: Some(599),
+            outcome: OutcomeCodeEdit::Status(599),
+        }
+    );
+    assert_eq!(
+        request_activity_plan(RequestActivity {
+            route: Some(b"/api/v1/resources?id=secret"),
+            channel: Some("other"),
+            status: Some(600),
+            ..request
+        }),
+        RequestActivityPlan::ScrubAndPublish {
+            keep_route: false,
+            keep_channel: false,
+            status: None,
+            outcome: OutcomeCodeEdit::Unconfirmed,
+        }
+    );
+    assert_eq!(
+        request_activity_plan(RequestActivity {
+            status: Some(100),
+            outcome_code: Some("outcome_unconfirmed"),
+            ..request
+        }),
+        RequestActivityPlan::ScrubAndPublish {
+            keep_route: true,
+            keep_channel: true,
+            status: Some(100),
+            outcome: OutcomeCodeEdit::Keep,
+        }
+    );
+}
+
+#[tokio::test]
+async fn attachment_ticket_is_consumed_on_resource_refusal() {
+    use cma_api_rest::{ticket_redeemable, AttachmentClaim, AttachmentTickets};
+    use layer2_core::{Authorization, Caller, SubjectId};
+
+    let caller = Caller::new(SubjectId::new("owner"), Authorization::none());
+    let tickets = AttachmentTickets::in_memory();
+    let wrong_resource = tickets
+        .issue(&caller, "sandbox-A", AttachmentClaim::Exclusive)
+        .await
+        .unwrap();
+    assert!(tickets
+        .redeem(&wrong_resource.value, "sandbox-a")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(tickets
+        .redeem(&wrong_resource.value, "sandbox-A")
+        .await
+        .unwrap()
+        .is_none());
+
+    let right_resource = tickets
+        .issue(&caller, "sandbox-A", AttachmentClaim::Takeover)
+        .await
+        .unwrap();
+    let redeemed = tickets
+        .redeem(&right_resource.value, "sandbox-A")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(redeemed.caller.subject.as_str(), "owner");
+    assert_eq!(redeemed.claim, AttachmentClaim::Takeover);
+    assert!(tickets
+        .redeem(&right_resource.value, "sandbox-A")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(!ticket_redeemable(false, "sandbox-A", "sandbox-A"));
+}
+
+#[test]
+fn upload_charge_keeps_the_floor_exact_rounding_and_full_body_bound() {
+    use cma_api_rest::transfer_charge::transfer_units;
+
+    for (length, units) in [
+        (None, 200),
+        (Some(0), 4),
+        (Some(20), 4),
+        (Some(21), 5),
+        (Some(500), 100),
+        (Some(501), 101),
+        (Some(1_001), 200),
+    ] {
+        assert_eq!(transfer_units(length, 1_000), units);
+    }
+}
+
+#[test]
+fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
+    use cma_api_rest::{entry_cookie_attributes, entry_intent_fresh, issue_entry_intent};
+
+    assert!(issue_entry_intent(true, false));
+    assert!(!issue_entry_intent(true, true));
+    assert!(!issue_entry_intent(false, false));
+    assert!(entry_intent_fresh(1_000, 400));
+    assert!(!entry_intent_fresh(1_000, 399));
+    assert!(!entry_intent_fresh(1_000, 1_001));
+    assert_eq!(
+        entry_cookie_attributes(true, true),
+        ("__Host-", "; Secure", 600)
+    );
+    assert_eq!(
+        entry_cookie_attributes(true, false),
+        ("__Host-", "; Secure", 0)
+    );
+    assert_eq!(entry_cookie_attributes(false, true), ("", "", 600));
+}
+
+#[test]
+fn request_custody_keeps_refusal_precedence_and_store_results() {
+    use cma_api_rest::{
+        creation_binding_valid, transcript_continuation, verify_launch_subject,
+        worker_digest_request, worker_lookup_answer, ExpectedSubjectError, WorkerRequestError,
+    };
+
+    assert!(transcript_continuation(
+        "a",
+        None,
+        (None, None, None),
+        Some(20)
+    ));
+    assert!(transcript_continuation(
+        "a",
+        Some("a"),
+        (Some(1), Some(0), Some(5)),
+        Some(20)
+    ));
+    assert!(!transcript_continuation(
+        "a",
+        Some("b"),
+        (Some(1), Some(0), Some(5)),
+        Some(20)
+    ));
+    assert!(!transcript_continuation(
+        "a",
+        Some("a"),
+        (Some(1), Some(0), Some(5)),
+        None
+    ));
+    assert!(!transcript_continuation(
+        "a",
+        Some("a"),
+        (Some(1), None, Some(5)),
+        Some(20)
+    ));
+    assert_eq!(verify_launch_subject("a", "a", true), Ok(()));
+    assert_eq!(
+        verify_launch_subject("b", "a", true),
+        Err(ExpectedSubjectError::Mismatch)
+    );
+    assert_eq!(
+        verify_launch_subject("b", "a", false),
+        Err(ExpectedSubjectError::Invalid)
+    );
+    assert_eq!(
+        verify_launch_subject("", "a", true),
+        Err(ExpectedSubjectError::Invalid)
+    );
+    assert!(creation_binding_valid(true, "expected", "expected"));
+    assert!(!creation_binding_valid(true, "wrong", "expected"));
+    assert!(!creation_binding_valid(false, "expected", "expected"));
+    let digest = [b'f'; 64];
+    assert_eq!(
+        worker_digest_request(true, Some(&digest)),
+        Ok(digest.as_slice())
+    );
+    assert_eq!(
+        worker_digest_request(true, Some(b"invalid")),
+        Err(WorkerRequestError::InvalidDigest)
+    );
+    assert_eq!(
+        worker_digest_request(false, Some(b"invalid")),
+        Err(WorkerRequestError::AuthenticationRequired)
+    );
+    assert_eq!(worker_lookup_answer::<(), ()>(Ok(Ok(true))), Some(true));
+    assert_eq!(worker_lookup_answer::<(), ()>(Ok(Ok(false))), Some(false));
+    assert_eq!(worker_lookup_answer::<(), ()>(Ok(Err(()))), None);
+    assert_eq!(worker_lookup_answer::<(), ()>(Err(())), None);
+}
+
+#[test]
+fn covered_creation_keys_require_exact_parts_and_canonical_days() {
+    use cma_api_rest::{
+        creation_key::{parse_creation_day, parse_creation_key},
+        rest::creation_outcomes::is_covered_key,
+    };
+
+    let epoch = "a".repeat(32);
+    let nonce = "b".repeat(32);
+    let binding = "c".repeat(64);
+    let key = |day: &str| format!("cma1.{epoch}.{day}.{nonce}.{binding}");
+    for (day, expected) in [("0", 0), ("1", 1), ("4294967295", 4_294_967_295)] {
+        let input = key(day);
+        assert!(is_covered_key(&input));
+        assert_eq!(parse_creation_day(day.as_bytes()), Some(expected));
+        let fields = parse_creation_key(input.as_bytes()).unwrap();
+        assert_eq!(fields.epoch, epoch.as_bytes());
+        assert_eq!(fields.day, day.as_bytes());
+        assert_eq!(fields.day_number, expected);
+        assert_eq!(fields.nonce, nonce.as_bytes());
+        assert_eq!(fields.binding, binding.as_bytes());
+    }
+    for invalid in ["", "00", "01", "+1", "1 ", "4294967296", "99999999999"] {
+        assert!(!is_covered_key(&key(invalid)));
+        assert_eq!(parse_creation_day(invalid.as_bytes()), None);
+    }
+    assert!(!is_covered_key(&format!("{}.", key("1"))));
+    assert!(!is_covered_key(
+        &key("1").replace(&nonce, &nonce.to_uppercase())
+    ));
+}
+
+#[test]
+fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
+    use cma_api_rest::rest::creation_outcomes::{
+        Algorithm, IdentityError, LookupRequest, Operation, RequestFingerprint,
+    };
+    use layer2_core::SubjectId;
+
+    let deployment = "a".repeat(64);
+    let elsewhere = "b".repeat(64);
+    let owner = SubjectId::new("owner");
+    let mut lookup = LookupRequest {
+        version: 1,
+        deployment: deployment.clone(),
+        method: "POST".into(),
+        path: "/api/v1/sandboxes".into(),
+        idempotency_key: "ordinary-operation".into(),
+        fingerprint: RequestFingerprint {
+            algorithm: Algorithm::NyxidWire,
+            digest: "c".repeat(64),
+        },
+        claim_id: Some("d".repeat(32)),
+        operation_id: None,
+    };
+    let identity = lookup.identity(&owner, &deployment).unwrap();
+    assert_eq!(identity.operation, Operation::Sandbox);
+    assert_eq!(identity.owner.as_str(), "owner");
+    assert_eq!(identity.key, "ordinary-operation");
+    assert!(matches!(
+        lookup.identity(&owner, &elsewhere),
+        Err(IdentityError::Mismatch)
+    ));
+    lookup.operation_id = Some("e".repeat(32));
+    assert!(matches!(
+        lookup.identity(&owner, &elsewhere),
+        Err(IdentityError::Invalid)
+    ));
+    lookup.path = "/api/v1/agents".into();
+    lookup.claim_id = None;
+    assert_eq!(
+        lookup.identity(&owner, &deployment).unwrap().operation,
+        Operation::AgentBootstrap
+    );
+    lookup.idempotency_key = "with whitespace".into();
+    assert!(matches!(
+        lookup.identity(&owner, &elsewhere),
+        Err(IdentityError::Invalid)
+    ));
+}
+
+#[test]
+fn canonical_request_id_preserves_exact_uuid_spelling() {
+    use cma_api_rest::rest::normalize_request_id;
+
+    assert_eq!(
+        normalize_request_id("  01234567-89ab-cdef-0000-0123456789ab\t"),
+        Some("01234567-89ab-cdef-0000-0123456789ab")
+    );
+    for invalid in [
+        "01234567-89AB-cdef-0000-0123456789ab",
+        "0123456789abcdef00000123456789ab",
+        "01234567_89ab-cdef-0000-0123456789ab",
+        "{01234567-89ab-cdef-0000-0123456789ab}",
+        "01234567-89ab-cdef-0000-0123456789ag",
+    ] {
+        assert_eq!(normalize_request_id(invalid), None);
+    }
+}
+
+#[test]
+fn model_lineage_rejects_changed_owner_and_credentials() {
+    use cma_api_rest::model_lineage::{same_model_lineage, ModelLineage};
+
+    let before = ModelLineage {
+        agent: "agt_old",
+        agent_created: "agent-incarnation",
+        worktree: "wt_active",
+        creation_worktree: "wt_original",
+        workspace: "ws_active",
+        workspace_created: "workspace-incarnation",
+        sandbox: "sbx_active",
+        sandbox_created: "sandbox-incarnation",
+        owner: "subject-a",
+    };
+    assert!(same_model_lineage(before, before, true));
+    assert!(!same_model_lineage(before, before, false));
+    assert!(!same_model_lineage(
+        before,
+        ModelLineage {
+            owner: "subject-b",
+            ..before
+        },
+        true
+    ));
+    assert!(!same_model_lineage(
+        before,
+        ModelLineage {
+            creation_worktree: "wt_other",
+            ..before
+        },
+        true,
+    ));
+}

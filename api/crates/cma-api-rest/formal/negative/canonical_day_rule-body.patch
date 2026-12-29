@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -98,3 +98,3 @@
+     proof! { assert(day@.take(end as int) =~= day@); }
+-    if value > u32::MAX as u64 {
++    if value >= u32::MAX as u64 {
+         return None;
