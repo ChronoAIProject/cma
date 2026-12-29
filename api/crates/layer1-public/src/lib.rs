@@ -1,5 +1,6 @@
 //! Public-boundary foundations retained while the resource APIs are rebuilt.
 
+#[path = "../../cma-api-tools/src/a2a/mod.rs"]
 pub mod a2a;
 pub mod agent_page;
 pub mod agent_v2;
@@ -9,9 +10,11 @@ mod conversation;
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
 mod durable_recovery;
+#[path = "../../cma-api-tools/src/mcp/mod.rs"]
 pub mod mcp;
 mod model_budget_problem;
 mod model_funding_problem;
+#[path = "../../cma-api-tools/src/pty/mod.rs"]
 pub mod pty;
 pub mod request_custody;
 mod resource_auth;
