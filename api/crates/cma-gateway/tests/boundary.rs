@@ -214,9 +214,12 @@ fn channel_retention_uses_historical_bson_presence_and_exact_filter() {
     ));
     exclude_markers(&mut filter);
     assert_eq!(filter.len(), 9);
-    assert_eq!(filter.get_str("_id"), Ok("sbx_fixture"));
+    assert_eq!(filter.get_str("_id").unwrap(), "sbx_fixture");
     for field in fields {
-        assert_eq!(filter.get_document(field), Ok(&doc! {"$exists": false}));
+        assert_eq!(
+            filter.get_document(field).unwrap(),
+            &doc! {"$exists": false}
+        );
     }
 }
 
