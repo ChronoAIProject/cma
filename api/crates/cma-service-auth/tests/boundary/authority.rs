@@ -214,3 +214,212 @@ async fn auth_error_responses_preserve_status_detail_and_cache_control() {
         assert_eq!(body, json!({"status": status.as_u16(), "detail": detail}));
     }
 }
+
+#[tokio::test]
+async fn introspection_refusal_order_and_expiry_boundaries() {
+    const SERVICE_ID: &str = "abcdef01-2345-6789-abcd-ef0123456789";
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let access = json!({
+        "active": true, "sub": "fixture-subject", "iss": issuer,
+        "token_type": "access", "exp": u64::MAX, "permissions": ["fixture:read"]
+    });
+    let key = json!({
+        "active": true, "sub": "fixture-subject", "iss": issuer, "aud": SERVICE_ID,
+        "token_type": "api_key", "scope": "proxy", "iat": 1, "jti": "fixture-id",
+        "permissions": ["fixture:read"]
+    });
+    let mut responses = BTreeMap::new();
+    for (token, base, changes, absent) in [
+        ("bearer-valid", &access, json!({}), &[][..]),
+        (
+            "bearer-expired",
+            &access,
+            json!({"exp": 0}),
+            &["permissions"][..],
+        ),
+        (
+            "bearer-wrong-resource",
+            &access,
+            json!({"resource": []}),
+            &["permissions"][..],
+        ),
+        (
+            "bearer-no-permissions",
+            &access,
+            json!({}),
+            &["permissions"][..],
+        ),
+        ("nyx_valid", &key, json!({}), &[][..]),
+        (
+            "nyx_valid_expiring",
+            &key,
+            json!({"exp": u64::MAX}),
+            &[][..],
+        ),
+        ("nyx_no_active", &key, json!({"iat": 0}), &["active"][..]),
+        (
+            "nyx_inactive",
+            &key,
+            json!({"active": false}),
+            &["permissions"][..],
+        ),
+        (
+            "nyx_zero_issue",
+            &key,
+            json!({"iat": 0}),
+            &["permissions"][..],
+        ),
+        ("nyx_future_issue", &key, json!({"iat": u64::MAX}), &[][..]),
+        (
+            "nyx_null_expiry",
+            &key,
+            json!({"exp": null}),
+            &["permissions"][..],
+        ),
+        ("nyx_expired", &key, json!({"exp": 1}), &[][..]),
+        ("nyx_no_permissions", &key, json!({}), &["permissions"][..]),
+        (
+            "nyx_bad_permissions",
+            &key,
+            json!({"permissions": ["fixture:read", 5]}),
+            &[][..],
+        ),
+    ] {
+        let mut response = base.as_object().unwrap().clone();
+        response.extend(changes.as_object().unwrap().clone());
+        for field in absent {
+            response.remove(*field);
+        }
+        responses.insert(token, Value::Object(response));
+    }
+    let app = Router::new().route(
+        "/oauth/introspect",
+        post(move |Form(form): Form<BTreeMap<String, String>>| {
+            let response = responses[form["token"].as_str()].clone();
+            async move { Json(response) }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let auth = fixture_identity(&issuer);
+    let key_auth = ServiceKeyAuth::new(auth.clone(), SERVICE_ID).unwrap();
+    let headers = |token| {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        headers
+    };
+    let accepted = auth.authenticate(&headers("bearer-valid")).await.unwrap();
+    assert_eq!(accepted.subject, "fixture-subject");
+    assert_eq!(accepted.expires_at, u64::MAX);
+    assert_eq!(accepted.permissions, ["fixture:read"]);
+    for (token, error) in [
+        ("bearer-expired", AuthError::Unauthenticated),
+        ("bearer-wrong-resource", AuthError::Unauthenticated),
+        ("bearer-no-permissions", AuthError::Unavailable),
+    ] {
+        assert_eq!(
+            auth.authenticate(&headers(token)).await.unwrap_err(),
+            error,
+            "{token}"
+        );
+    }
+    for (token, expires_at) in [("nyx_valid", None), ("nyx_valid_expiring", Some(u64::MAX))] {
+        let accepted = key_auth.authenticate(&headers(token)).await.unwrap();
+        assert_eq!(accepted.subject, "fixture-subject");
+        assert_eq!(accepted.key_id, "fixture-id");
+        assert_eq!(accepted.issued_at, 1);
+        assert_eq!(accepted.expires_at, expires_at);
+        assert_eq!(accepted.permissions, ["fixture:read"]);
+    }
+    for (token, error) in [
+        ("nyx_no_active", AuthError::Unavailable),
+        ("nyx_inactive", AuthError::Unauthenticated),
+        ("nyx_zero_issue", AuthError::Unauthenticated),
+        ("nyx_future_issue", AuthError::Unauthenticated),
+        ("nyx_null_expiry", AuthError::Unauthenticated),
+        ("nyx_expired", AuthError::Unauthenticated),
+        ("nyx_no_permissions", AuthError::Unavailable),
+        ("nyx_bad_permissions", AuthError::Unavailable),
+    ] {
+        assert_eq!(
+            key_auth.authenticate(&headers(token)).await.unwrap_err(),
+            error,
+            "{token}"
+        );
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn bearer_header_bounds() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/oauth/introspect",
+        post(|Form(form): Form<BTreeMap<String, String>>| async move {
+            assert_eq!(form["token"].len(), 16_384);
+            StatusCode::SERVICE_UNAVAILABLE
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let auth = fixture_identity(&issuer);
+    let key_auth =
+        ServiceKeyAuth::new(auth.clone(), "abcdef01-2345-6789-abcd-ef0123456789").unwrap();
+    // The fixture returns a provider error for accepted headers.
+    // One request per credential form verifies the exact accepted byte limit.
+    let single_header = |value: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, value.parse().unwrap());
+        headers
+    };
+    for header in [
+        "Bearer ".to_owned(),
+        "bearer fixture".to_owned(),
+        "Bearer foo bar".to_owned(),
+        "Bearer foo\tbar".to_owned(),
+        format!("Bearer {}", "x".repeat(16_385)),
+    ] {
+        assert_eq!(
+            auth.authenticate(&single_header(&header))
+                .await
+                .unwrap_err(),
+            AuthError::Unauthenticated
+        );
+    }
+    let mut duplicate = single_header("Bearer one");
+    duplicate.append(header::AUTHORIZATION, "Bearer two".parse().unwrap());
+    assert_eq!(
+        auth.authenticate(&duplicate).await.unwrap_err(),
+        AuthError::Unauthenticated
+    );
+    assert_eq!(
+        key_auth
+            .authenticate(&single_header("Bearer ordinary"))
+            .await
+            .unwrap_err(),
+        AuthError::Unauthenticated
+    );
+    let bearer = format!("Bearer {}", "x".repeat(16_384));
+    let key = format!("Bearer nyx_{}", "x".repeat(16_380));
+    assert_eq!(
+        auth.authenticate(&single_header(&bearer))
+            .await
+            .unwrap_err(),
+        AuthError::Unavailable
+    );
+    assert_eq!(
+        key_auth
+            .authenticate(&single_header(&key))
+            .await
+            .unwrap_err(),
+        AuthError::Unavailable
+    );
+    server.abort();
+}

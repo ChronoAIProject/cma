@@ -1,5 +1,6 @@
 use super::*;
 use crate::Service;
+use axum::http::header::AUTHORIZATION;
 use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::post, Form, Router};
 use serde_json::json;
 use std::{
@@ -8,9 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[path = "../tests/support/service.rs"]
-mod service;
-use service::FIXTURE_SERVICE;
+const FIXTURE_SERVICE: Service = Service::EventGateway;
 
 const SERVICE: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -130,13 +129,7 @@ async fn key_introspection_uses_confidential_service_contract_and_never_caches()
     let secret = uuid::Uuid::new_v4().to_string();
     let token = format!("nyx_{}", uuid::Uuid::new_v4());
     let auth = ServiceKeyAuth::new(
-        NyxIdAuth::new(
-            &issuer,
-            FIXTURE_SERVICE,
-            "test-client",
-            secret.clone(),
-        )
-        .unwrap(),
+        NyxIdAuth::new(&issuer, FIXTURE_SERVICE, "test-client", secret.clone()).unwrap(),
         SERVICE,
     )
     .unwrap();
