@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -163,3 +163,3 @@
+@@ -167,3 +167,3 @@
  ) -> bool {
 -    length > 0 && length <= maximum && unpadded && !dot_segment && !has_control
 +    length > 0 && length < maximum && unpadded && !dot_segment && !has_control

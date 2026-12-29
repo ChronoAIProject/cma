@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -239,3 +239,3 @@
-     if matches_reply_tag(status, "completed")
--        || matches_reply_tag(status, "failed")
-+        || matches_reply_tag(status, "cancelled")
-         || matches_reply_tag(status, "incomplete")
+@@ -243,3 +243,3 @@
+     if matches_text(status, "completed")
+-        || matches_text(status, "failed")
++        || matches_text(status, "cancelled")
+         || matches_text(status, "incomplete")

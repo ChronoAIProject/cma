@@ -1,14 +1,13 @@
 use cma_gateway::{
-    matches_reply_tag, reply_character_boundary, reply_prefix_end, reply_prefix_rule,
-    reply_tag_rule,
+    matches_text, reply_character_boundary, reply_prefix_end, reply_prefix_rule, reply_tag_rule,
 };
 use vstd::prelude::*;
 
 verus! {
 
 pub fn check_reply_tags(item: Option<&str>, part: Option<&str>) {
-    let message = matches_reply_tag(item, "message");
-    let text = matches_reply_tag(part, "output_text");
+    let message = matches_text(item, "message");
+    let text = matches_text(part, "output_text");
     let ghost exact_item = match item {
         Some(name) => name@ == "message"@,
         None => false,

@@ -34,7 +34,7 @@ pub fn key_custody_allowed(policy: KeyPolicy<'_>) -> bool {
     base && (!policy.route_key
         || (policy.services == 0
             && policy.nodes == 0
-            && crate::response_text::matches_reply_tag(policy.platform, "generic")))
+            && crate::response_text::matches_text(policy.platform, "generic")))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_bot_rule(expected_bot, expected_owner, seen_bot, seen_owner, active, platform, result)))]
@@ -61,7 +61,7 @@ pub fn exact_provider_route(
     conversation: &str,
     default_agent: bool,
 ) -> bool {
-    crate::response_text::matches_reply_tag(seen_bot, expected_bot)
+    crate::response_text::matches_text(seen_bot, expected_bot)
         && (platform == "telegram" || platform == "telegram-new")
         && uses_held_key
         && conversation == "*"
@@ -83,7 +83,7 @@ pub fn whole_second_fraction(bytes: &[u8]) -> bool {
     ))]
     while end < bytes.len() {
         let byte = bytes[end];
-        if !(b'0'..=b'9').contains(&byte) {
+        if !byte.is_ascii_digit() {
             #[cfg(verus_keep_ghost)]
             proof! { assert(fraction_end(bytes@, end as int)); }
             return true;

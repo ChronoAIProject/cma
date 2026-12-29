@@ -44,7 +44,11 @@ pub fn sampling_applies(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures one_in_sixteen(identity, result)))]
 pub fn sampled_identity(identity: u128) -> bool {
-    identity % 16 == 0
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((identity & 15u128) == identity % 16u128) by (bit_vector);
+    }
+    identity & 15 == 0
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -227,7 +231,7 @@ pub enum ContinuationStatus {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_status_rule(status, result)))]
 pub fn continuation_status(status: Option<&str>) -> ContinuationStatus {
-    use crate::response_text::matches_reply_tag;
+    use crate::response_text::matches_text;
     #[cfg(verus_keep_ghost)]
     proof! {
         reveal_strlit("completed");
@@ -236,12 +240,12 @@ pub fn continuation_status(status: Option<&str>) -> ContinuationStatus {
         reveal_strlit("queued");
         reveal_strlit("in_progress");
     }
-    if matches_reply_tag(status, "completed")
-        || matches_reply_tag(status, "failed")
-        || matches_reply_tag(status, "incomplete")
+    if matches_text(status, "completed")
+        || matches_text(status, "failed")
+        || matches_text(status, "incomplete")
     {
         ContinuationStatus::Deliver
-    } else if matches_reply_tag(status, "queued") || matches_reply_tag(status, "in_progress") {
+    } else if matches_text(status, "queued") || matches_text(status, "in_progress") {
         ContinuationStatus::Poll
     } else {
         ContinuationStatus::Unavailable
@@ -250,7 +254,11 @@ pub fn continuation_status(status: Option<&str>) -> ContinuationStatus {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures personal_creation_route_rule(parts@, result)))]
 pub fn personal_creation_route(parts: &[&str]) -> bool {
-    if parts.len() < 4 || parts[0] != "" || parts[1] != "api" || parts[2] != "v1" {
+    if parts.len() < 4
+        || !crate::response_text::matches_text(Some(parts[0]), "")
+        || parts[1] != "api"
+        || parts[2] != "v1"
+    {
         return false;
     }
     let resource = parts[3];
@@ -351,12 +359,7 @@ pub fn canonical_route_segment(bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !((b'0'..=b'9').contains(&byte)
-            || (b'A'..=b'Z').contains(&byte)
-            || (b'a'..=b'z').contains(&byte)
-            || byte == b'_'
-            || byte == b'-')
-        {
+        if !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
             #[cfg(verus_keep_ghost)]
             proof! { assert(!canonical_segment_byte(bytes@[index as int])); }
             return false;
@@ -388,9 +391,7 @@ pub fn audit_route_allowed(unknown: bool, bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !((b'0'..=b'9').contains(&byte)
-            || (b'A'..=b'Z').contains(&byte)
-            || (b'a'..=b'z').contains(&byte)
+        if !(byte.is_ascii_alphanumeric()
             || matches!(byte, b'/' | b'{' | b'}' | b'*' | b'-' | b'.' | b'_'))
         {
             #[cfg(verus_keep_ghost)]

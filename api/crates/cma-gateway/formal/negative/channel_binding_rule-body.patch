@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -190,3 +190,2 @@
+@@ -194,3 +194,2 @@
          && stored.owner == expected.owner
 -        && stored.owner_kind == expected.owner_kind
          && stored.provider == expected.provider

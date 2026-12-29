@@ -16,12 +16,12 @@ pub fn response_text(response: &Value) -> String {
     let mut fragments = Vec::new();
     if let Some(output) = response["output"].as_array() {
         for item in output {
-            if !matches_reply_tag(item["type"].as_str(), "message") {
+            if !matches_text(item["type"].as_str(), "message") {
                 continue;
             }
             if let Some(content) = item["content"].as_array() {
                 for part in content {
-                    if !matches_reply_tag(part["type"].as_str(), "output_text") {
+                    if !matches_text(part["type"].as_str(), "output_text") {
                         continue;
                     }
                     if let Some(text) = part["text"].as_str() {
@@ -40,7 +40,7 @@ pub fn response_text(response: &Value) -> String {
 
 // Rule — Include a part only when its observed string tag equals the required tag exactly.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == reply_tag_rule(observed, required)))]
-pub fn matches_reply_tag(observed: Option<&str>, required: &str) -> bool {
+pub fn matches_text(observed: Option<&str>, required: &str) -> bool {
     match observed {
         Some(tag) => tag == required,
         None => false,
