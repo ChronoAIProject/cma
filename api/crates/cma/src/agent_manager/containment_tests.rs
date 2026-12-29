@@ -28,6 +28,32 @@ fn unavailable() -> OwnershipError {
     OwnershipError::Unavailable("receiver acknowledgement missing".into())
 }
 
+#[test]
+fn receiver_retry_preserves_the_reason_and_distinguishes_release_failures() {
+    let contained = ContainedHandoffs::default();
+    assert_eq!(
+        contained.require_retryable(BackgroundHandoffError::ReceiverUnavailable(
+            "pending revocation".into()
+        )),
+        Ok(OwnershipError::Unavailable("pending revocation".into())),
+    );
+    assert_eq!(
+        contained.require_retryable(BackgroundHandoffError::Ownership(unavailable())),
+        Err(unavailable())
+    );
+    contained.enable();
+    assert_eq!(
+        contained.require_retryable(BackgroundHandoffError::Ownership(unavailable())),
+        Ok(unavailable())
+    );
+    assert_eq!(
+        contained.require_retryable(BackgroundHandoffError::Ownership(OwnershipError::Invalid(
+            "different authority".into()
+        ))),
+        Err(OwnershipError::Invalid("different authority".into())),
+    );
+}
+
 /// The production failure: revocation at the runtime is not confirmed.
 async fn failed_handoff(
     coordinator: &OwnershipCoordinator,
