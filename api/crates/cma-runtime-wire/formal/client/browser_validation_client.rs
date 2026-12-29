@@ -3,6 +3,12 @@ use cma_runtime_wire::browser_control::{self as control_wire, BrowserControlAudi
 
 verus! {
 
+pub fn check_browser_idle() {
+    use cma_runtime_wire::browser::{BrowserObservation, BrowserState};
+    let idle = BrowserObservation::idle(BrowserState::Paused);
+    assert(idle.state == BrowserState::Paused && idle.max_observers == 16); // checks browser_idle_rule with check_browser_idle in browser_command::browser_idle_keeps_literal_defaults
+}
+
 pub fn check_observation_address(value: &str) {
     let actual = observation_wire::address_check(value);
     assert(actual == if value@ == "about:blank"@ { AddressCheck::Blank } else if value.spec_bytes().len() < 8193 { AddressCheck::Parse } else { AddressCheck::Refuse }); // checks observation_address_rule with check_observation_address in browser_command::observations_pin_display_and_jpeg_limits

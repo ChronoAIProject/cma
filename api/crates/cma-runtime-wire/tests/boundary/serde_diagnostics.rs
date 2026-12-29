@@ -178,3 +178,23 @@ fn permission_locator_preserves_text_and_redacts_diagnostics() {
         "invalid type: integer `42`, expected a string at line 1 column 2"
     );
 }
+
+#[test]
+fn runtime_credential_keeps_transparent_text_and_redacted_debug() {
+    use cma_runtime_wire::RuntimeCredential;
+
+    let credential = RuntimeCredential::new(" fixture-é ");
+    assert_eq!(credential.expose(), " fixture-é ");
+    assert_eq!(RuntimeCredential::from(" fixture-é "), credential);
+    assert_eq!(
+        RuntimeCredential::from(String::from(" fixture-é ")),
+        credential
+    );
+    assert_eq!(format!("{credential:?}"), "RuntimeCredential(<redacted>)");
+    let encoded = r#"" fixture-é ""#;
+    assert_eq!(serde_json::to_string(&credential).unwrap(), encoded);
+    assert_eq!(
+        serde_json::from_str::<RuntimeCredential>(encoded).unwrap(),
+        credential
+    );
+}

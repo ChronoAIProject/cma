@@ -7,6 +7,11 @@ use cma_runtime_wire::prompt_identity::{encode_prompt_identity, prompt_identity_
 
 verus! {
 
+pub fn check_skill_receipt_copy(request: &AgentSkillInstallRequest) {
+    let receipt = AgentSkillInstallReceipt::from_request(request);
+    assert(receipt.operation_id@ == request.operation_id@ && receipt.request_sha256@ == request.request_sha256@ && receipt.agent_id.0@ == request.agent_id.0@ && receipt.skill_id@ == request.skill.id@ && receipt.archive_sha256@ == request.skill.archive_sha256@); // checks skill_receipt_copy_rule with check_skill_receipt_copy in skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
+}
+
 proof fn decimal_representation_is_canonical(value: u64)
     ensures unsigned_decimal_text_rule(value, unsigned_decimal_representation(value)),
     decreases value,

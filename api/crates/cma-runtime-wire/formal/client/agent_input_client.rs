@@ -6,6 +6,11 @@ use cma_runtime_wire::agent::{
 
 verus! {
 
+pub fn check_runtime_credential_text(credential: &cma_runtime_wire::RuntimeCredential) {
+    let result = credential.expose();
+    assert(result@ =~= cma_runtime_wire::runtime::credential_text(credential)); // checks credential_text_rule with check_runtime_credential_text in serde_diagnostics::runtime_credential_keeps_transparent_text_and_redacted_debug
+}
+
 pub fn check_permission_locator_text(locator: &cma_runtime_wire::PermissionLocator) {
     let result = locator.as_str();
     assert(result@ =~= cma_runtime_wire::conversation::locator_text(locator)); // checks locator_text_rule with check_permission_locator_text in serde_diagnostics::permission_locator_preserves_text_and_redacts_diagnostics

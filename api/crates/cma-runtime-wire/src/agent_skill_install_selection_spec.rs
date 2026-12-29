@@ -36,4 +36,9 @@ pub open spec fn skill_receipt_match_rule(receipt: &AgentSkillInstallReceipt, re
     &&& receipt.archive_sha256@ == request.skill.archive_sha256@
 }
 
+
+pub open spec fn skill_receipt_copy_rule(receipt: &AgentSkillInstallReceipt, request: &AgentSkillInstallRequest) -> bool {
+    skill_receipt_match_rule(receipt, request)
+}
+
 }

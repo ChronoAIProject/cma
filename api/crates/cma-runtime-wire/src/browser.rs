@@ -58,7 +58,7 @@ pub struct BrowserFrame {
 }
 
 impl std::fmt::Debug for BrowserFrame {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render only the frame sequence and encoded length. | formatting | std::fmt owns debug-struct formatting and writes. | browser_command::browser_diagnostics_do_not_expose_payloads
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BrowserFrame")
@@ -92,13 +92,14 @@ pub struct BrowserObservation {
 }
 
 impl BrowserObservation {
-    // formal: no decision — Construct an idle observation with the supplied state and fixed defaults.
+    // Rule — Keep the supplied state and start with a blank page, no context or frame, zero activity, and fixed idle limits.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_idle_rule(state, &result)))]
     pub fn idle(state: BrowserState) -> Self {
         Self {
             state,
             address: None,
             context_id: None,
-            location: "Blank page".into(),
+            location: "Blank page".to_owned(),
             frame: None,
             observers: 0,
             captures: 0,

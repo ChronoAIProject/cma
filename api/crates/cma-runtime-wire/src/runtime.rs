@@ -36,40 +36,55 @@ pub struct CommandReceipt {
     pub stderr_sha256: String,
 }
 /// Opaque credential bytes. Debug output is always redacted.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeCredential(String);
 
 impl RuntimeCredential {
-    // formal: no decision — Wrap the supplied string as the corresponding opaque value.
+    // formal: blocked — Store the complete supplied credential string. | conversion | The generic Into implementation supplies the string. | serde_diagnostics::runtime_credential_keeps_transparent_text_and_redacted_debug
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
-    // formal: no decision — Borrow the stored string without changing it.
+    // Rule — Borrow the complete credential text without changing its spelling.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_text_rule(self, result)))]
     pub fn expose(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
 impl std::fmt::Debug for RuntimeCredential {
-    // formal: no decision — Render the fixed redacted diagnostic string.
+    // formal: blocked — Write the fixed redacted diagnostic. | formatting | std::fmt owns the formatter write and its result. | serde_diagnostics::runtime_credential_keeps_transparent_text_and_redacted_debug
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("RuntimeCredential(<redacted>)")
     }
 }
 
+impl Serialize for RuntimeCredential {
+    // formal: core — Serialize the complete credential as a transparent string. | runtime::RuntimeCredential::expose
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.expose())
+    }
+}
+
+impl<'de> Deserialize<'de> for RuntimeCredential {
+    // formal: blocked — Decode the retained transparent credential string. | serde | Serde owns the string decoder. | serde_diagnostics::runtime_credential_keeps_transparent_text_and_redacted_debug
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self)
+    }
+}
+
 impl From<String> for RuntimeCredential {
-    // formal: no decision — Forward the supplied string to the opaque credential constructor.
+    // formal: no decision — Wrap the complete owned credential text.
     fn from(value: String) -> Self {
-        Self::new(value)
+        Self(value)
     }
 }
 
 impl From<&str> for RuntimeCredential {
-    // formal: no decision — Forward the supplied string to the opaque credential constructor.
+    // formal: blocked — Copy the complete borrowed credential text. | conversion | String supplies the owned text. | serde_diagnostics::runtime_credential_keeps_transparent_text_and_redacted_debug
     fn from(value: &str) -> Self {
-        Self::new(value)
+        Self(value.to_owned())
     }
 }
 

@@ -42,7 +42,7 @@ struct AgentSkillInstallRequestEncodingRef<'a> {
 }
 
 impl Serialize for AgentSkillInstallRequest {
-    // formal: no decision — Pass the retained fields through the generated serializer.
+    // formal: blocked — Emit the retained skill-install fields in wire order. | serde | The generated serializer owns field names and optional-field encoding. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         AgentSkillInstallRequestEncodingRef {
             operation_id: &self.operation_id,
@@ -97,7 +97,7 @@ struct AgentSkillUpgradeEncodingRef<'a> {
 }
 
 impl Serialize for AgentSkillUpgrade {
-    // formal: no decision — Pass the retained fields through the generated serializer.
+    // formal: blocked — Emit the retained skill-install fields in wire order. | serde | The generated serializer owns field names and optional-field encoding. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         AgentSkillUpgradeEncodingRef {
             sequence: &self.sequence,
@@ -229,7 +229,7 @@ struct AgentSkillInstallReceiptEncodingRef<'a> {
 }
 
 impl Serialize for AgentSkillInstallReceipt {
-    // formal: no decision — Pass the retained fields through the generated serializer.
+    // formal: blocked — Emit the retained skill-install fields in wire order. | serde | The generated serializer owns field names and optional-field encoding. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         AgentSkillInstallReceiptEncodingRef {
             operation_id: &self.operation_id,
@@ -256,12 +256,13 @@ impl<'de> Deserialize<'de> for AgentSkillInstallReceipt {
     }
 }
 impl AgentSkillInstallReceipt {
-    // formal: no decision — Copy the exact request operation, digest, Agent and skill identity into the receipt.
+    // Rule — Copy the request operation, digest, Agent slot and skill identity into the receipt.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_receipt_copy_rule(&result, request)))]
     pub fn from_request(request: &AgentSkillInstallRequest) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
-            agent_id: request.agent_id.clone(),
+            agent_id: AgentSlot(request.agent_id.0.clone()),
             skill_id: request.skill.id.clone(),
             archive_sha256: request.skill.archive_sha256.clone(),
         }

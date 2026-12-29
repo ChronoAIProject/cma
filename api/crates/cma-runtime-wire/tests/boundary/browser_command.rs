@@ -158,3 +158,48 @@ fn audit_retains_strict_order_and_lease_bounds() {
     status.client_id = None;
     assert!(!status.valid());
 }
+
+#[test]
+fn browser_idle_keeps_literal_defaults() {
+    use cma_runtime_wire::browser::{BrowserObservation, BrowserState};
+
+    let idle = BrowserObservation::idle(BrowserState::Paused);
+    assert_eq!(
+        serde_json::to_string(&idle).unwrap(),
+        r#"{"state":"paused","context_id":null,"location":"Blank page","frame":null,"observers":0,"captures":0,"bytes":0,"min_interval_ms":1000,"fresh_for_ms":3000,"max_frame_bytes":262144,"max_observers":16}"#
+    );
+}
+
+#[test]
+fn browser_diagnostics_do_not_expose_payloads() {
+    use cma_runtime_wire::browser::BrowserFrame;
+    use cma_runtime_wire::browser_control::BrowserControlStatus;
+
+    let frame: BrowserFrame = serde_json::from_str(
+        r#"{"sequence":2,"captured_at":"fixture","media_type":"image/jpeg","width":1280,"height":720,"data":"dGVzdA=="}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{frame:?}"),
+        "BrowserFrame { sequence: 2, encoded_bytes: 8, .. }"
+    );
+    let input = BrowserInput::Text {
+        text: "fixture input".into(),
+    };
+    assert_eq!(format!("{input:?}"), "BrowserInput([redacted])");
+    let mut request = request();
+    request.input = Some(input);
+    request.lease_token = Some("fixture lease".into());
+    assert_eq!(
+        format!("{request:?}"),
+        r#"BrowserControlRequest { agent_id: AgentSlot("a"), command: Status, operation_id: None, .. }"#
+    );
+    let status: BrowserControlStatus = serde_json::from_str(
+        r#"{"state":"user","revision":8,"client_id":"fixture client","lease_token":"fixture lease","expires_at":null,"lease_duration_ms":15000,"operation_id":null,"operation_revision":null,"audit":[],"audit_truncated_before":null}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{status:?}"),
+        "BrowserControlStatus { state: User, revision: 8, .. }"
+    );
+}

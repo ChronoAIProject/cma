@@ -69,6 +69,18 @@ fn skill_install_retains_identity_and_validates_exact_receipt_fields() {
     );
     let receipt = AgentSkillInstallReceipt::from_request(&install);
     assert!(receipt.matches(&install));
+    assert_eq!(receipt.agent_id.as_str(), "fixture-agent");
+    assert_eq!(receipt.skill_id, "fixture-skill");
+    assert_eq!(receipt.operation_id, install.operation_id);
+    assert_eq!(receipt.request_sha256, install.request_sha256);
+    assert_eq!(receipt.archive_sha256, "a".repeat(64));
+    for literal in [
+        r#"{"operation_id":"op","request_sha256":"digest","agent_id":"a","skill":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"}}"#,
+        r#"{"operation_id":"op","request_sha256":"digest","agent_id":"a","skill":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"},"upgrade":{"sequence":7,"expected_current":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"}}}"#,
+    ] {
+        let request: AgentSkillInstallRequest = serde_json::from_str(literal).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), literal);
+    }
     install.skill.source_url = "https://example.invalid/alternate".into();
     assert!(install.has_valid_sha256());
     install.skill.version = Some("2".into());

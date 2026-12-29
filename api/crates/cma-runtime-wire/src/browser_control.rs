@@ -33,7 +33,7 @@ pub enum BrowserInput {
 }
 
 impl std::fmt::Debug for BrowserInput {
-    // formal: no decision — Render the fixed redacted diagnostic string.
+    // formal: blocked — Write the fixed redacted input diagnostic. | formatting | std::fmt owns the diagnostic write. | browser_command::browser_diagnostics_do_not_expose_payloads
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output.write_str("BrowserInput([redacted])")
     }
@@ -113,7 +113,7 @@ pub struct BrowserControlRequest {
 }
 
 impl std::fmt::Debug for BrowserControlRequest {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render only the Agent slot, command and operation identity. | formatting | std::fmt owns the diagnostic write. | browser_command::browser_diagnostics_do_not_expose_payloads
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output
             .debug_struct("BrowserControlRequest")
@@ -182,7 +182,7 @@ pub struct BrowserControlStatus {
 }
 
 impl std::fmt::Debug for BrowserControlStatus {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render only the control state and revision. | formatting | std::fmt owns the diagnostic write. | browser_command::browser_diagnostics_do_not_expose_payloads
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output
             .debug_struct("BrowserControlStatus")
