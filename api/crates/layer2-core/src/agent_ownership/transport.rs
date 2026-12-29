@@ -1,7 +1,7 @@
 use super::{bounded, Authority, OwnershipError};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
-    ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation,
+    ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation, ReceiverRevocationSource,
     ReceiverSettlementFailure, ReceiverSettlementWatch, TransportAuthority, TransportOwner,
 };
 use layer3_adapter::AdapterError;
@@ -270,6 +270,17 @@ impl TransportAuthority for Authority {
     }
     fn revoke(&self) {
         self.cancel_receiver();
+    }
+    fn revoke_from(&self, source: ReceiverRevocationSource) {
+        self.cancel_receiver_from(match source {
+            ReceiverRevocationSource::ConfirmationDropped => "confirmation_dropped",
+            ReceiverRevocationSource::Failure(phase) => match phase {
+                OwnershipPhase::Challenge => "receiver_challenge_failed",
+                OwnershipPhase::Renew => "receiver_renew_failed",
+                OwnershipPhase::Confirm => "receiver_confirm_failed",
+                OwnershipPhase::Revoke => "receiver_revoke_failed",
+            },
+        });
     }
 }
 

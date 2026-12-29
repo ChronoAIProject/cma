@@ -9,6 +9,7 @@ pub(super) enum Validity {
     },
     ReceiverCancelled {
         previous_until: Instant,
+        source: &'static str,
     },
     Expired {
         previous_until: Instant,
@@ -21,7 +22,7 @@ pub(super) enum Validity {
         proof: TrustedRetryExpiry,
     },
     Unpublished,
-    Revoked,
+    Revoked(&'static str),
 }
 
 impl Validity {
@@ -47,10 +48,10 @@ impl Validity {
         }
     }
 
-    pub(super) fn revoke(&mut self, now: Instant) {
+    pub(super) fn revoke(&mut self, now: Instant, source: &'static str) {
         self.observe(now);
         if matches!(self, Self::Live { .. }) {
-            *self = Self::Revoked;
+            *self = Self::Revoked(source);
         }
     }
 }

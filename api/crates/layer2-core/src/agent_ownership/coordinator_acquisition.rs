@@ -455,9 +455,11 @@ impl OwnershipCoordinator {
         if let Some(target) = operation.placement_target() {
             let _ = authority.placement_target.set(target.clone());
         }
+        let mut superseded = None;
         if let Some(state) = completion {
             if state.settlement.is_none() {
                 state.settlement = Some(Settlement::Superseded { newer_epoch: epoch });
+                superseded = slot.authority.clone();
             }
             self.cleanup_pacing.receiver_cleanup_completed(id);
         }
@@ -466,6 +468,9 @@ impl OwnershipCoordinator {
         let published = publish_until.map(|_| authority);
         drop(member_until);
         drop(owned);
+        if let Some(old) = superseded {
+            old.log_ownership_cleanup_completed(Settlement::Superseded { newer_epoch: epoch });
+        }
         if published.is_some() {
             self.notify_ownership_change(id);
         }

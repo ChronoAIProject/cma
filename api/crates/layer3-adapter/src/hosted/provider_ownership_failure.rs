@@ -147,3 +147,22 @@ impl OwnershipExchangeFailure {
         }
     }
 }
+
+/// Local diagnostic context only. Neither value travels on the wire.
+#[derive(Clone, Copy)]
+pub enum ReceiverRevocationSource {
+    ConfirmationDropped,
+    Failure(OwnershipPhase),
+}
+
+pub(super) struct RevokeOnDrop<'a, T: super::TransportAuthority + ?Sized>(
+    pub(super) &'a T,
+    pub(super) OwnershipPhase,
+);
+
+impl<T: super::TransportAuthority + ?Sized> Drop for RevokeOnDrop<'_, T> {
+    fn drop(&mut self) {
+        self.0
+            .revoke_from(ReceiverRevocationSource::Failure(self.1));
+    }
+}

@@ -1,4 +1,4 @@
-use super::{Authority, Validity};
+use super::{Authority, ReceiverCancellation, Validity};
 use crate::agent_ownership::{OwnershipError, RetirementIntent, Settlement};
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
@@ -12,6 +12,34 @@ pub(in crate::agent_ownership) struct CleanupState {
 }
 
 impl Authority {
+    pub(in crate::agent_ownership) fn cancel_receiver(&self) -> ReceiverCancellation {
+        self.cancel_receiver_from("receiver_cancelled")
+    }
+
+    pub fn revoke(&self) {
+        self.revoke_for("explicit_revocation");
+    }
+
+    pub(in crate::agent_ownership) fn revoke_for(&self, source: &'static str) {
+        self.validity
+            .send_modify(|state| state.revoke(Instant::now(), source));
+    }
+
+    // Read the winning transition. A later diagnostic or cleanup attempt
+    // cannot change it, even if it reports a different receiver failure.
+    pub(in crate::agent_ownership) fn first_retirement_source(&self) -> Option<&'static str> {
+        match *self.validity.borrow() {
+            Validity::Live { .. } => None,
+            Validity::ReceiverCancelled { source, .. } | Validity::Revoked(source) => Some(source),
+            Validity::Expired { .. } | Validity::RetryExpired { .. } => Some("lease_expired"),
+            Validity::Retiring { intent } => Some(match intent {
+                RetirementIntent::Inactive => "inactive",
+                RetirementIntent::Cooperative => "cooperative",
+            }),
+            Validity::Unpublished => Some("unpublished"),
+        }
+    }
+
     /// Fence the retained exact authority before detachment or any cleanup await.
     pub fn begin_retirement(&self, intent: RetirementIntent) -> Result<(), OwnershipError> {
         let mut accepted = false;

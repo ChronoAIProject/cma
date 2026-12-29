@@ -24,7 +24,7 @@ impl OwnershipCoordinator {
                 .values()
                 .filter_map(|slot| slot.authority.as_ref())
             {
-                authority.revoke();
+                authority.revoke_for("manager_drain");
             }
         }
     }
@@ -39,7 +39,7 @@ impl OwnershipCoordinator {
         }
         let owned = self.owned().await;
         for authority in &owned {
-            authority.revoke();
+            authority.revoke_for("manager_drain");
         }
         owned
     }
@@ -58,7 +58,7 @@ impl OwnershipCoordinator {
             .values()
             .filter_map(|slot| slot.authority.as_ref())
         {
-            authority.revoke();
+            authority.revoke_for("manager_failure");
         }
     }
 }

@@ -196,6 +196,7 @@ impl Authority {
                 agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
                 instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
                 epoch = self.token.epoch, stage = "receiver_housekeeping",
+                first_retirement_source = self.first_retirement_source(),
                 outcome = match settlement {
                     Settlement::Released => "released",
                     Settlement::Superseded { .. } => "superseded",
