@@ -10,6 +10,10 @@ use tokio::sync::Semaphore;
 
 use crate::{AdapterError, ConversationUpdate};
 
+#[path = "retained_output_identity.rs"]
+mod retained_output_identity;
+use retained_output_identity::{session_id_refusal, SessionIdCheck};
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::hosted) struct OutputCapability {
@@ -50,9 +54,10 @@ impl HeldOutput {
         }
     }
 
+    // formal: core — Project the JSON ID and report the proved refusal. | session_id_refusal
     pub(in crate::hosted) fn validate_session(
         &self,
-        session: Option<&str>,
+        session: &str,
         boot_equal: Option<bool>,
     ) -> crate::Result<()> {
         let Some(frame) = self.frame() else {
@@ -63,13 +68,14 @@ impl HeldOutput {
             Some("session/request_permission") => "session/request_permission",
             _ => return Ok(()),
         };
-        let id = frame.pointer("/params/sessionId");
-        if id.and_then(serde_json::Value::as_str) != session {
-            let session_id_state = match id {
-                None => "missing",
-                Some(serde_json::Value::String(_)) => "different",
-                Some(_) => "not_string",
-            };
+        let id = match frame.pointer("/params/sessionId") {
+            None => SessionIdCheck::Missing,
+            Some(serde_json::Value::String(id)) => SessionIdCheck::String {
+                matches_session: id == session,
+            },
+            Some(_) => SessionIdCheck::NonString,
+        };
+        if let Some(session_id_state) = session_id_refusal(id) {
             // receive_output checked the frame stream before holding it. ACP
             // carries no verified earlier-session or child-session lineage.
             tracing::error!(
@@ -78,11 +84,7 @@ impl HeldOutput {
                 earlier_session_match = "unknown",
                 child_session_match = "unknown",
                 stream_equal = true,
-                boot_equal = match boot_equal {
-                    Some(true) => "true",
-                    Some(false) => "false",
-                    None => "unknown",
-                },
+                boot_equal = ?boot_equal,
                 cursor = self.cursor,
                 "retained output changed the original conversation identity"
             );

@@ -42,6 +42,36 @@ async fn retained_identity_does_not_classify_json_rpc_errors_as_session_frames()
 }
 
 #[tokio::test]
+async fn retained_identity_delivers_an_exact_match_after_activation() {
+    use crate::hosted::acp::ingress::fixture::fixture;
+    use crate::hosted::update_relay::UpdateRelay;
+    use serde_json::json;
+
+    let f = fixture();
+    let session = "synthetic-conversation";
+    let (relay, effects) = UpdateRelay::capture_admitted(&f.policy).unwrap();
+    let frame = f.retained(
+        &json!({"method":"session/update","params":{"sessionId":session,
+            "update":{"sessionUpdate":"agent_message_chunk",
+                "content":{"type":"text","text":"synthetic output"}}}}),
+        1,
+    );
+    f.bridge.receive_output(&frame, &relay).await.unwrap();
+    assert!(effects.take().unwrap().is_none());
+    f.bridge
+        .activate_session(session.into(), &relay)
+        .await
+        .unwrap();
+    f.bridge.activate_output(session, &relay).await.unwrap();
+    let update = effects.take().unwrap().unwrap();
+    let delivery = update.delivery();
+    let receipt = delivery.receipt.unwrap();
+    assert_eq!(receipt.source.cursor, 1);
+    assert_eq!(receipt.source.native_conversation_id, session);
+    assert!(delivery.effect.is_some());
+}
+
+#[tokio::test]
 async fn retained_identity_refusals_log_only_scoped_diagnostics() {
     use crate::hosted::acp::ingress::fixture::fixture;
     use crate::hosted::update_relay::UpdateRelay;
@@ -130,14 +160,7 @@ async fn retained_identity_refusals_log_only_scoped_diagnostics() {
             "earlier_session_match=\"unknown\"".into(),
             "child_session_match=\"unknown\"".into(),
             "stream_equal=true".into(),
-            format!(
-                "boot_equal=\"{}\"",
-                if boot_equal == Some(true) {
-                    "true"
-                } else {
-                    "unknown"
-                }
-            ),
+            format!("boot_equal={boot_equal:?}"),
             "cursor=1".into(),
         ] {
             assert!(record.contains(&field), "missing {field}");

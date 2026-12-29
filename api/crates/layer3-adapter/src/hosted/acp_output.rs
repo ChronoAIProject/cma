@@ -293,7 +293,7 @@ impl Bridge {
         let mut state = state.lock().await;
         state
             .queued
-            .try_for_each(|held| held.validate_session(Some(session), state.boot_equal))?;
+            .try_for_each(|held| held.validate_session(session, state.boot_equal))?;
         if state.session.as_deref() == Some(session) {
             state.activated.send_replace(true);
             return Ok(());
@@ -359,7 +359,10 @@ impl Bridge {
         mut held: HeldOutput,
         updates: &UpdateRelay,
     ) -> crate::Result<()> {
-        held.validate_session(state.session.as_deref(), state.boot_equal)?;
+        let session = state.session.as_deref().ok_or_else(|| {
+            AdapterError::Unavailable(text("output has no verified conversation"))
+        })?;
+        held.validate_session(session, state.boot_equal)?;
         let update = match held.prepared.take() {
             Some(effect) => effect,
             None => self.capture_output(&mut held).await?,
@@ -376,9 +379,7 @@ impl Bridge {
         let source = RuntimeOutputSource {
             stream_id: state.stream.to_string(),
             cursor: held.cursor,
-            native_conversation_id: state.session.clone().ok_or_else(|| {
-                AdapterError::Unavailable(text("output has no verified conversation"))
-            })?,
+            native_conversation_id: session.to_owned(),
             payload_sha256: format!("{:x}", Sha256::digest(&held.payload)),
         };
         let delivery = ConversationUpdate::RuntimeOutput {
