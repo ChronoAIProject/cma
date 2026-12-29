@@ -2864,6 +2864,12 @@ pub fn reader_priority(
     }
 }
 
+mod custody_policy;
+pub use custody_policy::{
+    reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,
+    ReclaimDocumentPlan,
+};
+
 mod store_policy;
 pub use store_policy::{deletion_audit_identity, require_delete_transaction, uses_source_transaction};
 
@@ -2879,7 +2885,10 @@ pub use reconciliation::{
     confirm_deletion_marker, tombstone_snapshot, DeletionMarkerCheck, TombstoneSnapshot,
 };
 mod http;
-pub use http::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
+pub use http::{
+    credential_replay, native_list_action, storage_write_access, transport_retry_available,
+    transport_retry_budget, CredentialReplay, NativeListAction,
+};
 
 mod edit;
 pub use edit::{receipt_write, update_title};

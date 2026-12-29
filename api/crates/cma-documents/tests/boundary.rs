@@ -3562,3 +3562,104 @@ fn deletion_audit_identity_boundary() {
         );
     }
 }
+
+#[test]
+fn reclaim_document_plan_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "doc_example".into(),
+        sha256: "digest".into(),
+        bytes: 1,
+    };
+    assert_eq!(
+        reclaim_document_plan::<u64>(&source, ReclaimDocument::Absent),
+        Ok(ReclaimDocumentPlan::Return(None))
+    );
+    assert_eq!(
+        reclaim_document_plan(
+            &source,
+            ReclaimDocument::Live {
+                row: 7,
+                owner_hash: "owner".into()
+            }
+        ),
+        Ok(ReclaimDocumentPlan::Return(Some(7)))
+    );
+    assert_eq!(
+        reclaim_document_plan(
+            &source,
+            ReclaimDocument::Live {
+                row: 7,
+                owner_hash: "foreign".into()
+            }
+        ),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        reclaim_document_plan::<u64>(
+            &source,
+            ReclaimDocument::Audit {
+                owner_hash: "owner".into()
+            }
+        ),
+        Ok(ReclaimDocumentPlan::ReadTerminal)
+    );
+    assert_eq!(
+        reclaim_document_plan::<u64>(
+            &source,
+            ReclaimDocument::Audit {
+                owner_hash: "foreign".into()
+            }
+        ),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn require_reclaim_terminal_boundary() {
+    assert_eq!(require_reclaim_terminal(true), Ok(()));
+    assert_eq!(require_reclaim_terminal(false), Err(Corrupt));
+}
+
+#[test]
+fn upload_source_admission_boundary() {
+    let mut source = DocumentSourceReservation {
+        owner_hash: "a".repeat(64),
+        document_id: format!("doc_{}", "b".repeat(32)),
+        sha256: "c".repeat(64),
+        bytes: 3,
+    };
+    assert_eq!(upload_source_admission(&source, b"abc"), Ok(()));
+    assert_eq!(upload_source_admission(&source, b"ab"), Err(Invalid));
+    assert_eq!(upload_source_admission(&source, b"abcd"), Err(Invalid));
+    source.sha256 = "d".repeat(63);
+    assert_eq!(upload_source_admission(&source, b"abc"), Err(Invalid));
+}
+
+#[test]
+fn transport_retry_available_boundary() {
+    assert!(transport_retry_available(true, true, 0, 2));
+    assert!(!transport_retry_available(false, true, 0, 2));
+    assert!(!transport_retry_available(true, false, 0, 2));
+    assert!(!transport_retry_available(true, true, 1, 2));
+    assert!(!transport_retry_available(true, true, 0, 0));
+    assert!(!transport_retry_available(
+        true,
+        true,
+        usize::MAX,
+        usize::MAX
+    ));
+}
+
+#[test]
+fn transport_retry_budget_boundary() {
+    assert!(transport_retry_budget(3_000_000_000));
+    assert!(transport_retry_budget(3_000_000_001));
+    assert!(!transport_retry_budget(2_999_999_999));
+}
+
+#[test]
+fn storage_write_access_boundary() {
+    assert_eq!(storage_write_access(false), Ok(()));
+    assert_eq!(storage_write_access(true), Err(Invalid));
+}

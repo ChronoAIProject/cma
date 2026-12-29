@@ -1,3 +1,5 @@
+use super::DocumentError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -37,5 +39,32 @@ pub fn native_list_action(status: u16) -> NativeListAction {
         NativeListAction::Decode
     } else {
         NativeListAction::Refuse
+    }
+}
+
+/// Rule — Read transport may retry only within the enabled attempt budget and for a retryable failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transport_retry_available_result(enabled, retryable, attempt, limit, result)))]
+pub fn transport_retry_available(
+    enabled: bool,
+    retryable: bool,
+    attempt: usize,
+    limit: usize,
+) -> bool {
+    enabled && retryable && attempt < limit.saturating_sub(1)
+}
+
+/// Rule — A read needs at least three seconds remaining before it can wait for a transport retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transport_retry_budget_result(remaining_nanos, result)))]
+pub fn transport_retry_budget(remaining_nanos: u128) -> bool {
+    remaining_nanos >= 3_000_000_000
+}
+
+/// Rule — Read-only storage refuses a write before taking a deadline or sending a request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures storage_write_access_result(read_only, result)))]
+pub fn storage_write_access(read_only: bool) -> Result<(), DocumentError> {
+    if read_only {
+        Err(DocumentError::Invalid)
+    } else {
+        Ok(())
     }
 }

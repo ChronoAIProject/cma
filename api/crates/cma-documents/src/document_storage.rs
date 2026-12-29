@@ -30,7 +30,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 // Includes token-state/refresh waits, retries, jitter and response body reads.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const GET_TRANSPORT_ATTEMPTS: usize = 2;
-const MIN_RETRY_BUDGET: Duration = Duration::from_secs(3);
 
 // formal: blocked — url::Url::parse provides the origin result and Url::set_path encodes the bucket endpoint.
 fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, String> {
@@ -248,7 +247,7 @@ impl StorageDocuments {
         }
         decision
     }
-    // formal: blocked — reqwest reads and tokio::time::sleep use a live deadline, while Uuid::new_v4 supplies jitter. Selection of the final transport retry remains open.
+    // formal: blocked — reqwest reads and tokio::time::sleep use a live deadline, while Uuid::new_v4 supplies jitter. transport_retry_available checks the configured limit and retryable result. transport_retry_budget checks the actual remaining duration.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {
         let url = self.object_url(key, None)?;
         let mut replay = CredentialReplay::Available;
@@ -265,11 +264,16 @@ impl StorageDocuments {
             match result {
                 Ok(body) => return Ok(body),
                 Err(failure)
-                    if self.config.resilience_enabled
-                        && failure.retryable
-                        && attempt + 1 < GET_TRANSPORT_ATTEMPTS
-                        && deadline.saturating_duration_since(Instant::now())
-                            >= MIN_RETRY_BUDGET =>
+                    if crate::rules::transport_retry_available(
+                        self.config.resilience_enabled,
+                        failure.retryable,
+                        attempt,
+                        GET_TRANSPORT_ATTEMPTS,
+                    ) && crate::rules::transport_retry_budget(
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_nanos(),
+                    ) =>
                 {
                     let random = uuid::Uuid::new_v4().as_u128() as u64;
                     tokio::time::sleep(Duration::from_millis(100 + random % 201)).await;
@@ -280,7 +284,7 @@ impl StorageDocuments {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — tokio::time::timeout_at runs the write future after the read-only refusal. The clock and the operation result are external.
+    // formal: blocked — storage_write_access checks the observed read-only flag, then Instant::now supplies the deadline for tokio::time::timeout_at.
     async fn put_at_generation(
         &self,
         key: &str,
@@ -288,9 +292,7 @@ impl StorageDocuments {
         generation: u64,
         require_frame: bool,
     ) -> Result<(), DocumentError> {
-        if self.read_only {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_write_access(self.read_only)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(
             deadline,
@@ -308,16 +310,13 @@ impl DocumentBlobStore for StorageDocuments {
         self.put_at_generation(key, bytes, 1, false).await
     }
 
-    // formal: blocked — The put_at_generation future uses the HTTP transport and deadline. checked_source binds the reservation, while its byte-count comparison supplies the upload gate.
+    // formal: blocked — The put_at_generation future uses the HTTP transport and deadline. upload_source_admission binds the original reservation to the actual body bytes.
     async fn put_source(
         &self,
         write: &DocumentSourceWrite,
         bytes: Vec<u8>,
     ) -> Result<(), DocumentError> {
-        write.source.validate()?;
-        if write.source.bytes != bytes.len() as u64 {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::upload_source_admission(&write.source, &bytes)?;
         self.put_at_generation(
             &write.source.object_key(),
             bytes,

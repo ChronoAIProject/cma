@@ -1,6 +1,9 @@
 use super::*;
 use crate::document_artifacts::digest;
 use crate::mongo_store::mongo;
+use crate::rules::{
+    reclaim_document_plan, require_reclaim_terminal, ReclaimDocument, ReclaimDocumentPlan,
+};
 
 impl ReclamationStore {
     // formal: blocked — MongoDB Collection::find_one in the transaction supplies current generation and namespace evidence.
@@ -20,34 +23,43 @@ impl ReclamationStore {
         Ok(Binding::read(&state, &self.namespace)?)
     }
 
-    // formal: blocked — MongoDB Collection::find_one supplies either live content or retained audit. BSON decoding and the terminal obligation lookup bind that row to the requested source.
+    // formal: blocked — MongoDB Collection::find_one supplies either live content or retained audit. BSON decoding and SHA-256 supply the row kind and observed owner. reclaim_document_plan preserves a matching live row and looks up a terminal obligation only for a matching audit.
     pub(super) async fn document(
         &self,
         source: &DocumentSourceReservation,
         session: &mut ClientSession,
     ) -> Result<Option<crate::document_artifacts::StoredDocument>, quota::QuotaError> {
-        let Some(row) = self
+        let row = self
             .documents
             .rows
             .find_one(doc! { "_id": &source.document_id })
             .session(&mut *session)
-            .await?
-        else {
-            return Ok(None);
-        };
-        if let Some((tombstone, _)) = crate::mongo_store::deletion::decode_audit(&row)? {
-            if tombstone.owner_hash != source.owner_hash
-                || !reclamation_slots::terminal(&self.ledger, source, session).await?
-            {
-                return Err(DocumentError::Corrupt.into());
+            .await?;
+        let observed = match row {
+            None => ReclaimDocument::Absent,
+            Some(row) => {
+                if let Some((tombstone, _)) = crate::mongo_store::deletion::decode_audit(&row)? {
+                    ReclaimDocument::Audit {
+                        owner_hash: tombstone.owner_hash,
+                    }
+                } else {
+                    let record = mongo::decode(&row)?;
+                    let owner_hash = digest(record.metadata.owner_subject.as_bytes());
+                    ReclaimDocument::Live {
+                        row: record,
+                        owner_hash,
+                    }
+                }
             }
-            return Ok(None);
+        };
+        match reclaim_document_plan(source, observed)? {
+            ReclaimDocumentPlan::Return(document) => Ok(document),
+            ReclaimDocumentPlan::ReadTerminal => {
+                let terminal = reclamation_slots::terminal(&self.ledger, source, session).await?;
+                require_reclaim_terminal(terminal)?;
+                Ok(None)
+            }
         }
-        let record = mongo::decode(&row)?;
-        if digest(record.metadata.owner_subject.as_bytes()) != source.owner_hash {
-            return Err(DocumentError::Corrupt.into());
-        }
-        Ok(Some(record))
     }
     // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. settlement_binding, source_identity and owner_fenced check the installed binding, original source and owner fence. settlement_debit supplies the counter deltas, and document_debit checks the optional document-row deletion count.
     pub(super) async fn settle_transaction(

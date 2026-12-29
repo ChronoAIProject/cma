@@ -1576,4 +1576,49 @@ pub fn check_deletion_audit_identity(audit: &DocumentView, owner_hash: &str, ori
     assert(foreign == Err(Corrupt)); // checks deletion_audit_identity_result with check_deletion_audit_identity in deletion_audit_identity_boundary
 }
 
+pub fn check_reclaim_document_plan(
+    source: &DocumentSourceReservation,
+    owner: String,
+    unrelated: String,
+)
+    requires owner@ == source.owner_hash@, unrelated@ != source.owner_hash@,
+{
+    let live = reclaim_document_plan(source, ReclaimDocument::Live { row: 7u64, owner_hash: owner });
+    assert(live == Ok(ReclaimDocumentPlan::Return(Some(7u64))));
+    let foreign = reclaim_document_plan::<u64>(source, ReclaimDocument::Audit { owner_hash: unrelated });
+    assert(foreign == Err(Corrupt)); // checks reclaim_document_plan_result with check_reclaim_document_plan in reclaim_document_plan_boundary
+}
+
+pub fn check_require_reclaim_terminal() {
+    let accepted = require_reclaim_terminal(true);
+    let refused = require_reclaim_terminal(false);
+    assert(accepted == Ok(()) && refused == Err(Corrupt)); // checks require_reclaim_terminal_result with check_require_reclaim_terminal in require_reclaim_terminal_boundary
+}
+
+pub fn check_upload_source_admission(source: &DocumentSourceReservation, bytes: &[u8])
+    requires checked_source_result(*source, Ok(())),
+{
+    let result = upload_source_admission(source, bytes);
+    assert(result == if bytes@.len() == source.bytes { Ok(()) } else { Err(Invalid) }); // checks upload_source_admission_result with check_upload_source_admission in upload_source_admission_boundary
+}
+
+pub fn check_transport_retry_available(enabled: bool, retryable: bool, attempt: usize, limit: usize) {
+    let action = transport_retry_available(enabled, retryable, attempt, limit);
+    assert(action ==> enabled && retryable && attempt as int + 1 < limit as int); // checks transport_retry_available_result with check_transport_retry_available in transport_retry_available_boundary
+    let first = transport_retry_available(true, true, 0, 2);
+    let last = transport_retry_available(true, true, 1, 2);
+    assert(first && !last);
+}
+
+pub fn check_transport_retry_budget() {
+    let exact = transport_retry_budget(3_000_000_000);
+    let short = transport_retry_budget(2_999_999_999);
+    assert(exact && !short); // checks transport_retry_budget_result with check_transport_retry_budget in transport_retry_budget_boundary
+}
+
+pub fn check_storage_write_access() {
+    let write = storage_write_access(false);
+    let read = storage_write_access(true);
+    assert(write == Ok(()) && read == Err(Invalid)); // checks storage_write_access_result with check_storage_write_access in storage_write_access_boundary
+}
 }
