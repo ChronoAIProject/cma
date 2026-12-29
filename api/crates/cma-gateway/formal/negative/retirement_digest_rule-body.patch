@@ -1,0 +1,7 @@
+--- a/src/rules/retirement.rs
++++ b/src/rules/retirement.rs
+@@ -75,3 +75,3 @@
+     let bytes = digest.as_bytes();
+-    bytes.len() == 64 && bytes.iter().all(
++    bytes.len() == 63 && bytes.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == digest_byte(*byte)))]

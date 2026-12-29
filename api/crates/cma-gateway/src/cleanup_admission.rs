@@ -1,7 +1,10 @@
 //! Legacy callers must honor the same exact-child closure as the command ledger.
 use crate::rules::{
-    cleanup_allows_legacy, cleanup_gate, is_new_operation, retains_queued_inputs, CleanupGate,
-    NewOperation,
+    cleanup_gate,
+    cleanup_mutation::{
+        cleanup_mutation_allowed, CleanupIntent, CleanupMutation, CleanupOperation,
+    },
+    CleanupGate,
 };
 use layer2_core::sandbox::{
     store::{AgentConversationMutation, SandboxStoreError},
@@ -29,14 +32,14 @@ pub fn require(
     let previous = &current.conversation;
     let next = &mutation.agent.conversation;
     let previous_operation = previous.operation.as_ref().map(|op| op.sequence);
-    let new_operation = next
-        .operation
-        .as_ref()
-        .filter(|op| is_new_operation(previous_operation, op.sequence))
-        .map(|op| NewOperation {
-            sends_message: op.intent.kind() == AgentOperationKind::SendMessage,
-            turn_sequence: op.turn_sequence,
-        });
+    let next_operation = next.operation.as_ref().map(|op| CleanupOperation {
+        intent: match op.intent.kind() {
+            AgentOperationKind::SendMessage => CleanupIntent::SendMessage,
+            _ => CleanupIntent::Control,
+        },
+        sequence: op.sequence,
+        turn: op.turn_sequence,
+    });
     let previous_queue: Vec<_> = previous
         .queued_messages
         .iter()
@@ -47,8 +50,6 @@ pub fn require(
         .iter()
         .map(|msg| msg.sequence)
         .collect();
-    let keeps_queue = retains_queued_inputs(&previous_queue, &next_queue);
-    let adds_first_message = previous.first_message.is_none() && next.first_message.is_some();
     let logs_turn_start = mutation
         .agent_logs
         .iter()
@@ -57,14 +58,17 @@ pub fn require(
         .agent_logs
         .iter()
         .any(|log| matches!(log, AgentLogKind::OwnerMessage { .. }));
-    if !cleanup_allows_legacy(
-        new_operation,
-        previous.active_turn,
-        keeps_queue,
-        adds_first_message,
+    if !cleanup_mutation_allowed(CleanupMutation {
+        previous_operation,
+        next_operation,
+        active_turn: previous.active_turn,
+        previous_queue: &previous_queue,
+        next_queue: &next_queue,
+        had_first_message: previous.first_message.is_some(),
+        has_first_message: next.first_message.is_some(),
         logs_turn_start,
         logs_owner_message,
-    ) {
+    }) {
         return Err(SandboxStoreError::Conflict);
     }
     // Runtime observations and settlements remain legal. Previously accepted

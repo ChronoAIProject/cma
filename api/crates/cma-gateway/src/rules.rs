@@ -1,9 +1,11 @@
 pub mod audit;
 pub mod audit_admission;
 pub mod binding_index;
+pub mod cleanup_mutation;
 pub mod delegated_admission;
 pub mod delegated_routes;
 pub mod provider_observation;
+pub mod retirement;
 pub mod target_text;
 pub mod transport;
 

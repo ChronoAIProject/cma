@@ -1,0 +1,7 @@
+--- a/src/rules/retirement_spec.rs
++++ b/src/rules/retirement_spec.rs
+@@ -19,3 +19,3 @@
+     let inactive = !state.purge_scheduled && !state.runtime_attached && !state.home_attached
+-        && super::audit::field_text(state.work_step) == Some("none"@) && !state.work_lease_present
++        && super::audit::field_text(state.work_step) == Some("none"@)
+         && !state.credential_current && !state.credential_pending && !state.has_revoke_debt;

@@ -449,6 +449,75 @@ pub fn check_delegated_route(method_get: bool, method_post: bool, method_put: bo
 
 verus! {
 
+pub fn check_ordinary_record() {
+    let ordinary = retirement::ordinary_without_receipt(false);
+    let orphan = retirement::ordinary_without_receipt(true);
+    assert(ordinary == Ok(()) && orphan == Err(())); // checks unsealed_record_rule with check_ordinary_record in legacy_finalization::corrupt_or_unsealed_retirement_never_becomes_an_ordinary_sandbox
+}
+
+pub fn check_retirement_identity(identity: retirement::RetirementIdentity) {
+    let ghost same = identity.version == 1 && identity.allocation@ == identity.history_allocation@
+        && identity.sandbox@ == identity.history_sandbox@
+        && identity.created_at@ == identity.history_created_at@;
+    let verified = retirement::retirement_identity_matches(identity);
+    assert(verified == same); // checks retirement_identity_rule with check_retirement_identity in legacy_finalization::historical_receipt_round_trip_retains_canonical_digests
+}
+
+pub fn check_retired_state() {
+    let accepted = retirement::retirement_state_matches(retirement::RetiredState {
+        status: Some("retired"), record_retired_at: Some("today"), receipt_retired_at: "today",
+        sealed_at: "today", purge_scheduled: false, runtime_attached: false, home_attached: false,
+        work_step: Some("none"), work_lease_present: false, credential_current: false,
+        credential_pending: false, has_revoke_debt: false,
+    });
+    let refused = retirement::retirement_state_matches(retirement::RetiredState {
+        status: Some("retired"), record_retired_at: Some("today"), receipt_retired_at: "today",
+        sealed_at: "today", purge_scheduled: false, runtime_attached: false, home_attached: false,
+        work_step: Some("none"), work_lease_present: true, credential_current: false,
+        credential_pending: false, has_revoke_debt: false,
+    });
+    assert(accepted && !refused); // checks retirement_state_rule with check_retired_state in legacy_finalization::retirement_receipt_rejects_changed_digests_and_live_work
+}
+
+pub fn check_retirement_digest(value: &str) {
+    let accepted = retirement::lowercase_digest(value);
+    let ghost bytes = value.spec_bytes();
+    let ghost good = bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len()
+        ==> 48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102;
+    assert(accepted == good); // checks retirement_digest_rule with check_retirement_digest in legacy_finalization::retirement_receipt_rejects_changed_digests_and_live_work
+}
+
+pub fn check_cleanup_operation() {
+    let retained = cleanup_mutation::new_cleanup_operation(Some(2), Some(cleanup_mutation::CleanupOperation {
+        intent: cleanup_mutation::CleanupIntent::Control, sequence: 2, turn: 1,
+    }));
+    let send = cleanup_mutation::new_cleanup_operation(Some(2), Some(cleanup_mutation::CleanupOperation {
+        intent: cleanup_mutation::CleanupIntent::SendMessage, sequence: 3, turn: 5,
+    }));
+    assert(retained is None && send is Some && send->Some_0.sends_message
+        && send->Some_0.turn_sequence == 5); // checks cleanup_operation_rule with check_cleanup_operation in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
+}
+
+pub fn check_cleanup_mutation() {
+    let control = cleanup_mutation::cleanup_mutation_allowed(cleanup_mutation::CleanupMutation {
+        previous_operation: None,
+        next_operation: Some(cleanup_mutation::CleanupOperation {
+            intent: cleanup_mutation::CleanupIntent::Control, sequence: 2, turn: 1,
+        }),
+        active_turn: Some(1), previous_queue: &[], next_queue: &[], had_first_message: false,
+        has_first_message: false, logs_turn_start: false, logs_owner_message: true,
+    });
+    let send = cleanup_mutation::cleanup_mutation_allowed(cleanup_mutation::CleanupMutation {
+        previous_operation: None,
+        next_operation: Some(cleanup_mutation::CleanupOperation {
+            intent: cleanup_mutation::CleanupIntent::SendMessage, sequence: 2, turn: 1,
+        }),
+        active_turn: Some(1), previous_queue: &[], next_queue: &[], had_first_message: false,
+        has_first_message: false, logs_turn_start: false, logs_owner_message: false,
+    });
+    assert(control && !send); // checks cleanup_mutation_rule with check_cleanup_mutation in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
+}
+
 pub fn check_key_custody() {
     use cma_gateway::transport::key_custody_allowed;
     // Use explicit observations to witness the exact owner and route-key distinction.
