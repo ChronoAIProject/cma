@@ -4,6 +4,7 @@ use crate::failure::{Result, RuntimeError};
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
+use cma_runtime::enforcement::reserved_environment as reserved;
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use layer3_adapter::wire::{
     v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
@@ -424,20 +425,15 @@ impl Supervisor {
     }
 }
 
-// formal: blocked — Convert UTF-8 environment strings and map the refusal. | agent_environment_contract
+// formal: blocked — Construct the runtime error for the checked environment refusal. | agent_environment_contract
 fn validate_environment(name: &str, value: &str) -> Result<()> {
-    if !cma_runtime::enforcement::valid_agent_environment(name.as_bytes(), value.as_bytes()) {
+    if !cma_runtime::enforcement::valid_agent_environment(name, value) {
         return Err(RuntimeError::rejected(
             "agent_environment_invalid",
             "agent environment contains an invalid name or value",
         ));
     }
     Ok(())
-}
-
-// formal: blocked — Project the UTF-8 environment name. | reserved_environment_contract
-fn reserved(name: &str) -> bool {
-    cma_runtime::enforcement::reserved_environment(name.as_bytes())
 }
 
 #[cfg(test)]

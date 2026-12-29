@@ -1,6 +1,6 @@
+use crate::enforcement::{lowercase_hex, same_bytes};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
-use crate::enforcement::{lowercase_hex, same_bytes};
 
 verus! {
     pub open spec fn github_route_rule(selector: Seq<u8>, named: bool, catalog: Seq<u8>, service: Seq<u8>, result: bool) -> bool {
@@ -21,9 +21,15 @@ verus! {
         result <==> lowercase_hex(operation, 64) && 1 <= action_length <= 64 && 1 <= origin <= accepted
     }
 
-    pub open spec fn workspace_admission_rule(workspace: bool, changes_subtree: bool, invalidates: bool, result: Option<bool>) -> bool {
-        &&& (result.is_some() <==> workspace && changes_subtree)
-        &&& (result.is_some() ==> result.unwrap() == invalidates)
+    pub open spec fn descendants_code_rule(descendants: Descendants, result: i64) -> bool {
+        &&& (result == 0 <==> descendants == Descendants::Preserve)
+        &&& (result == 1 <==> descendants == Descendants::Invalidate)
+        &&& (result == 2 <==> descendants == Descendants::ActivateOnSuccess)
+    }
+
+    pub open spec fn workspace_admission_rule(workspace: bool, descendants: Descendants, result: Option<bool>) -> bool {
+        &&& (result.is_some() <==> workspace && descendants != Descendants::Preserve)
+        &&& (result == Some(true) <==> workspace && descendants == Descendants::Invalidate)
     }
 
     pub open spec fn home_binding_rule(disk: (u8, &[u8], &[u8]), expected: (u8, &[u8], &[u8]), generation: u64, restore: Option<&[u8]>, result: bool) -> bool {

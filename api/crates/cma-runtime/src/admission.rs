@@ -59,17 +59,36 @@ pub fn mutation_envelope(
         && action_length <= 64
 }
 
-/// Only subtree-changing Workspace mutations need to prove their latest admission.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_admission_rule(workspace, changes_subtree, invalidates, result)))]
-pub fn workspace_admission(
-    workspace: bool,
-    changes_subtree: bool,
-    invalidates: bool,
-) -> Option<bool> {
-    if workspace && changes_subtree {
-        Some(invalidates)
-    } else {
-        None
+/// How an admitted mutation affects its descendants.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Descendants {
+    Preserve,
+    Invalidate,
+    ActivateOnSuccess,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Descendants {
+    /// Stable discriminant stored in mutation receipts.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures descendants_code_rule(self, result)))]
+    pub fn value(self) -> i64 {
+        match self {
+            Self::Preserve => 0,
+            Self::Invalidate => 1,
+            Self::ActivateOnSuccess => 2,
+        }
+    }
+}
+
+/// Only subtree-changing Workspace mutations check the latest admission.
+/// Invalidation also requires the subtree to be closed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_admission_rule(workspace, descendants, result)))]
+pub fn workspace_admission(workspace: bool, descendants: Descendants) -> Option<bool> {
+    match (workspace, descendants) {
+        (true, Descendants::Invalidate) => Some(true),
+        (true, Descendants::ActivateOnSuccess) => Some(false),
+        _ => None,
     }
 }
 

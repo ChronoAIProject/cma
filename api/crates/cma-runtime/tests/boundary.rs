@@ -343,12 +343,19 @@ fn retained_helper_contract() {
 
 #[test]
 fn agent_environment_contract() {
-    assert!(!valid_agent_environment(b"A", b"x\x00y"));
+    assert!(!valid_agent_environment("A", "x\0y"));
+    assert!(!valid_agent_environment("É", "value"));
+    assert!(valid_agent_environment("_X", "é"));
 }
 
 #[test]
 fn reserved_environment_contract() {
-    assert!(reserved_environment(b"NYXID_"));
+    for name in ["HOME", "PATH", "CHRONO_", "NYXID_", "NYXID_é"] {
+        assert!(reserved_environment(name), "{name:?}");
+    }
+    for name in ["HOME_DIR", "PATH_EXTRA", "NYXID", "nyxid_"] {
+        assert!(!reserved_environment(name), "{name:?}");
+    }
 }
 
 #[test]
@@ -372,6 +379,19 @@ fn command_receipt_contract() {
         b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ));
+    let digest = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert!(valid_command_receipt(7, 7, 0, digest, digest));
+    assert!(!valid_command_receipt(7, 6, 0, digest, digest));
+    if let Ok(position) = usize::try_from(u64::from(u32::MAX) + 1) {
+        assert!(valid_command_receipt(position, u32::MAX, 0, digest, digest));
+        assert!(!valid_command_receipt(
+            position,
+            u32::MAX - 1,
+            0,
+            digest,
+            digest
+        ));
+    }
 }
 
 #[test]
@@ -700,12 +720,23 @@ fn mutation_envelope_contract() {
 
 #[test]
 fn workspace_admission_contract() {
-    use cma_runtime::admission::workspace_admission;
+    use cma_runtime::admission::{workspace_admission, Descendants::*};
 
-    assert_eq!(workspace_admission(true, true, true), Some(true));
-    assert_eq!(workspace_admission(true, true, false), Some(false));
-    assert_eq!(workspace_admission(true, false, false), None);
-    assert_eq!(workspace_admission(false, true, true), None);
+    assert_eq!(workspace_admission(true, Invalidate), Some(true));
+    assert_eq!(workspace_admission(true, ActivateOnSuccess), Some(false));
+    assert_eq!(workspace_admission(true, Preserve), None);
+    for descendants in [Preserve, Invalidate, ActivateOnSuccess] {
+        assert_eq!(workspace_admission(false, descendants), None);
+    }
+}
+
+#[test]
+fn descendants_code_contract() {
+    use cma_runtime::admission::Descendants::*;
+
+    assert_eq!(Preserve.value(), 0);
+    assert_eq!(Invalidate.value(), 1);
+    assert_eq!(ActivateOnSuccess.value(), 2);
 }
 
 #[test]

@@ -54,6 +54,11 @@ check = "exports"
 text = "Run the fenced Sandbox supervisor and decide owner admission, mutation authority, restart, installation and credential order."
 items = [
     "admission",
+    "admission::Descendants",
+    "admission::Descendants::ActivateOnSuccess",
+    "admission::Descendants::Invalidate",
+    "admission::Descendants::Preserve",
+    "admission::Descendants::value",
     "admission::admission_fence_present",
     "admission::admission_fence_refusal",
     "admission::github_route_matches",

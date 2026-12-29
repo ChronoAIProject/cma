@@ -325,14 +325,17 @@ pub fn is_retained_helper_root(path: &[u8]) -> bool {
 }
 
 /// Accept an environment variable name with shell-safe spelling and a NUL-free value.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_environment_rule(name@, value@, result)))]
-pub fn valid_agent_environment(name: &[u8], value: &[u8]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_environment_rule(input_name.spec_bytes(), input_value.spec_bytes(), result)))]
+pub fn valid_agent_environment(input_name: &str, input_value: &str) -> bool {
+    let name = input_name.as_bytes();
+    let value = input_value.as_bytes();
     if name.is_empty() {
         return false;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant name@.len() > 0, index <= name@.len(),
+        invariant name@ == input_name.spec_bytes(), value@ == input_value.spec_bytes(),
+            name@.len() > 0, index <= name@.len(),
             forall|i: int| 0 <= i < index ==> environment_name_byte(#[trigger] name@[i]),
         decreases name@.len() - index,
     ))]
@@ -344,7 +347,8 @@ pub fn valid_agent_environment(name: &[u8], value: &[u8]) -> bool {
     }
     index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant name@.len() > 0, index <= value@.len(),
+        invariant name@ == input_name.spec_bytes(), value@ == input_value.spec_bytes(),
+            name@.len() > 0, index <= value@.len(),
             forall|i: int| 0 <= i < name@.len() ==> environment_name_byte(#[trigger] name@[i]),
             forall|i: int| 0 <= i < index ==> #[trigger] value@[i] != 0,
         decreases value@.len() - index,
@@ -359,8 +363,9 @@ pub fn valid_agent_environment(name: &[u8], value: &[u8]) -> bool {
 }
 
 /// Keep environment values owned by the supervisor out of request overrides.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserved_environment_rule(name@, result)))]
-pub fn reserved_environment(name: &[u8]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserved_environment_rule(name.spec_bytes(), result)))]
+pub fn reserved_environment(name: &str) -> bool {
+    let name = name.as_bytes();
     (name.len() == 4 && (bytes_at(name, b"HOME", 0) || bytes_at(name, b"PATH", 0)))
         || bytes_at(name, b"CHRONO_", 0)
         || bytes_at(name, b"NYXID_", 0)

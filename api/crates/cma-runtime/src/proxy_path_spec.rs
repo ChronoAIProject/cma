@@ -28,25 +28,22 @@ verus! {
         result <==> has_percent_before(segment, segment.len() as int)
     }
 
-    pub open spec fn hex_digit_rule(value: u8, result: Option<u8>) -> bool {
-        result == match value {
-            48..=57 => Some((value - 48) as u8),
-            65..=70 => Some((value - 55) as u8),
-            97..=102 => Some((value - 87) as u8),
-            _ => None,
-        }
-    }
-
     pub open spec fn hexadecimal_digit(value: u8) -> Option<u8> {
-        if 48 <= value <= 57 {
-            Some((value - 48) as u8)
-        } else if 65 <= value <= 70 {
-            Some((value - 55) as u8)
-        } else if 97 <= value <= 102 {
-            Some((value - 87) as u8)
+        let row = (value as int) / 16;
+        let column = (value as int) % 16;
+        // ASCII decimal digits occupy columns 0–9 in row 3.
+        // Uppercase and lowercase hexadecimal letters share columns 1–6.
+        if row == 3 && column <= 9 {
+            Some(column as u8)
+        } else if (row == 4 || row == 6) && 1 <= column <= 6 {
+            Some((column + 9) as u8)
         } else {
             None
         }
+    }
+
+    pub open spec fn hex_digit_rule(value: u8, result: Option<u8>) -> bool {
+        result == hexadecimal_digit(value)
     }
 
     pub open spec fn percent_unit(value: Seq<u8>, position: int) -> Option<(u8, int)> {

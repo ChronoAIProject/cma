@@ -21,22 +21,7 @@ use serde::Serialize;
 use super::ring::{self, MutationEntry, MutationPermit};
 use super::{authority, invalid, storage_error, Fenced, Ledger, Mutation};
 use crate::failure::RuntimeError;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Descendants {
-    Preserve,
-    Invalidate,
-    ActivateOnSuccess,
-}
-
-impl Descendants {
-    pub(super) fn value(self) -> i64 {
-        match self {
-            Self::Preserve => 0,
-            Self::Invalidate => 1,
-            Self::ActivateOnSuccess => 2,
-        }
-    }
-}
+pub(crate) use cma_runtime::admission::Descendants;
 
 /// Each scope has its own fence sequence. Active credential delivery advances
 /// with custody generations rather than major-operation fences, so
@@ -293,7 +278,7 @@ pub(super) fn check_admission<'a>(
 
 /// Opening or closing a Workspace subtree requires its latest admission.
 /// A retained earlier operation cannot publish over a newer barrier change.
-// formal: blocked — Read the durable Workspace admission and closure in SQLite. | workspace_admission_contract
+// formal: blocked — Project the Serde scope and read the durable admission and closure through rusqlite. | workspace_admission_contract
 pub(super) fn verify_workspace_admission(
     db: &Connection,
     mutation: &Mutation,
@@ -302,8 +287,7 @@ pub(super) fn verify_workspace_admission(
 ) -> Result<()> {
     let Some(require_closed) = workspace_admission(
         matches!(mutation.scope, MutationScope::Workspace { .. }),
-        mutation.descendants != Descendants::Preserve,
-        mutation.descendants == Descendants::Invalidate,
+        mutation.descendants,
     ) else {
         return Ok(());
     };
