@@ -348,6 +348,61 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_invalid_settings_preserve_the_first_refusal() {
+        let mut settings = PlatformSettings::default();
+        settings.concurrency.ordinary_relay_requests = Some(0);
+        settings.concurrency.file_preview_concurrency = Some(9);
+        settings.model_budget.enabled = true;
+        settings.checkpoints.interval_seconds = 59;
+        settings.inactivity.pause_after_seconds = 59;
+        settings.inactivity.grace_started_at = Some("invalid".into());
+        settings.limits.max_sandboxes_per_user = 65_536;
+        settings.defaults.sandbox_profile.revision = 0;
+
+        for (expected, repair) in [
+            (
+                "concurrency.ordinary_relay_requests must be between 1 and 4096",
+                (|s: &mut PlatformSettings| s.concurrency.ordinary_relay_requests = None)
+                    as fn(&mut PlatformSettings),
+            ),
+            (
+                "concurrency.file_preview_concurrency must be between 1 and 8",
+                |s: &mut PlatformSettings| s.concurrency.file_preview_concurrency = None,
+            ),
+            (
+                "model_budget policy is invalid",
+                |s: &mut PlatformSettings| s.model_budget.enabled = false,
+            ),
+            (
+                "checkpoints.interval_seconds must be between 60 and 86400",
+                |s: &mut PlatformSettings| s.checkpoints.interval_seconds = 60,
+            ),
+            (
+                "inactivity.pause_after_seconds must be between 60 and 86400",
+                |s: &mut PlatformSettings| s.inactivity.pause_after_seconds = 60,
+            ),
+            (
+                "inactivity.grace_started_at must be RFC3339",
+                |s: &mut PlatformSettings| s.inactivity.grace_started_at = None,
+            ),
+            (
+                "limits.max_sandboxes_per_user must be between 0 and 65535",
+                |s: &mut PlatformSettings| s.limits.max_sandboxes_per_user = 65_535,
+            ),
+            (
+                "defaults.sandbox_profile.revision must be greater than zero",
+                |s: &mut PlatformSettings| s.defaults.sandbox_profile.revision = 1,
+            ),
+        ] {
+            assert!(
+                matches!(settings.validate(), Err(CoreError::InvalidRequest(message)) if message == expected)
+            );
+            repair(&mut settings);
+        }
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
     fn inactivity_accepts_only_the_documented_inclusive_range() {
         for seconds in [MIN_PAUSE_AFTER_SECONDS, MAX_PAUSE_AFTER_SECONDS] {
             let mut settings = PlatformSettings::default();

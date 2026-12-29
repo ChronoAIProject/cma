@@ -235,3 +235,32 @@ fn release_key(version: &str) -> Option<(u64, u64)> {
     };
     Some((decimal(major)?, decimal(minor)?))
 }
+
+#[cfg(test)]
+mod release_key_tests {
+    use super::release_key;
+
+    #[test]
+    fn release_keys_are_canonical_bounded_decimal_pairs() {
+        assert_eq!(release_key("0.0"), Some((0, 0)));
+        assert_eq!(release_key("10.2"), Some((10, 2)));
+        assert_eq!(
+            release_key("999999999999999999.0"),
+            Some((999_999_999_999_999_999, 0))
+        );
+        for invalid in [
+            "",
+            "1",
+            "1.",
+            ".1",
+            "01.2",
+            "1.02",
+            "1.2.3",
+            "+1.0",
+            "١.0",
+            "9999999999999999999.0",
+        ] {
+            assert_eq!(release_key(invalid), None, "{invalid:?}");
+        }
+    }
+}
