@@ -135,14 +135,8 @@ pub fn file_leaf_content(path: &str) -> bool {
 // Rule — Parent prefixes end at the last slash or at zero for a single component.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == file_same_parent_rule(source@, destination@)))]
 pub fn same_parent(source: &[u8], destination: &[u8]) -> bool {
-    let source_end = match last_file_slash(source) {
-        Some(index) => index,
-        None => 0,
-    };
-    let destination_end = match last_file_slash(destination) {
-        Some(index) => index,
-        None => 0,
-    };
+    let source_end = last_file_slash(source).unwrap_or(0);
+    let destination_end = last_file_slash(destination).unwrap_or(0);
     if source_end != destination_end {
         return false;
     }
