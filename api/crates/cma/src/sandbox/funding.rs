@@ -12,6 +12,8 @@ use std::{
 };
 
 #[cfg(test)]
+pub(crate) use cma_sandbox_ops::funding::RetainedWindow;
+#[cfg(test)]
 use cma_sandbox_ops::funding::{generation, maximum_allocation, EvidenceInterval};
 use cma_sandbox_ops::funding::{
     EvidenceRequest, FundedRuntime, FundingControl, FundingProvider, FundingQuote, FundingRuntime,
