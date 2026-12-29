@@ -482,6 +482,66 @@ fn empty_membership_has_no_leader_and_invalid_publication_withdraws() {
     ));
 }
 
+#[test]
+fn publication_refuses_live_protocol_mismatch_before_invalid_identity() {
+    let now = Instant::now();
+    let router = ShardRouter::new("local".into());
+    let mut incompatible = member("");
+    incompatible.protocol = PROTOCOL_VERSION + 1;
+    incompatible.draining = true;
+    assert_eq!(
+        router.replace_membership(&sample(now, 1, 1, vec![incompatible.clone()]), now),
+        Err(OwnershipError::IncompatibleProtocol),
+    );
+    incompatible.expires_at_ms = 1;
+    assert_eq!(
+        router.replace_membership(&sample(now, 2, 2, vec![incompatible]), now),
+        Err(OwnershipError::Invalid(
+            "invalid or duplicate membership identity".into(),
+        )),
+    );
+
+    let mut full = member("local");
+    full.owned_agents = full.max_owned_agents;
+    router
+        .replace_membership(&sample(now, 3, 3, vec![full]), now)
+        .unwrap();
+    let view = router.snapshot(now).unwrap();
+    let scope = view.work_scope().unwrap();
+    assert_eq!(scope.member_instance_id, "local");
+    assert_eq!(scope.protocol, PROTOCOL_VERSION);
+    assert_eq!(scope.buckets.len(), 1024);
+    assert_eq!(scope.placement_revision, 1);
+    assert!(view.is_rank_zero());
+}
+
+#[test]
+fn duplicate_publication_preserves_view_and_drain_refuses_even_that_duplicate() {
+    let now = Instant::now();
+    let router = ShardRouter::new("local".into());
+    let original = sample(now, 7, 3, vec![member("local")]);
+    assert!(router.replace_membership(&original, now).unwrap().revised);
+    let prior = router.snapshot(now).unwrap();
+    assert_eq!(
+        router.replace_membership(&sample(now, 7, 3, vec![member("")]), now),
+        Ok(PlacementChange::default()),
+    );
+    assert!(Arc::ptr_eq(&router.snapshot(now).unwrap(), &prior));
+    for (sequence, generation) in [(7, 4), (6, 3), (8, 2)] {
+        assert_eq!(
+            router.replace_membership(&sample(now, sequence, generation, vec![]), now),
+            Err(OwnershipError::Stale),
+        );
+        assert!(Arc::ptr_eq(&router.snapshot(now).unwrap(), &prior));
+    }
+    router.drain();
+    assert_eq!(
+        router.replace_membership(&original, now),
+        Err(OwnershipError::Stale),
+    );
+    assert!(router.snapshot(now).is_none());
+}
+
 fn current_candidate(view: &ShardView) -> ScopedCandidate<u64> {
     ScopedCandidate {
         id: 42,
