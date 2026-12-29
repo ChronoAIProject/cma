@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 
 mod binding_documents;
 mod cleanup;
+mod connection_inventory;
 mod observed_binding;
 
 #[derive(Default)]
@@ -317,6 +318,8 @@ async fn gateway_delete_preserves_protocol_and_status_precedence() {
         (204, "1", Ok(())),
         (404, "1", Ok(())),
         (404, "2", Err(BotError::Unavailable)),
+        (404, "01", Err(BotError::Unavailable)),
+        (404, "11", Err(BotError::Unavailable)),
         (401, "2", Err(BotError::Forbidden)),
         (403, "1", Err(BotError::Forbidden)),
         (409, "2", Err(BotError::Conflict)),
@@ -329,6 +332,77 @@ async fn gateway_delete_preserves_protocol_and_status_precedence() {
             .unwrap();
         assert_eq!(channel_deletion::interactive_delete(&response), result);
     }
+    server.abort();
+}
+
+#[tokio::test]
+async fn connection_requests_preserve_status_and_protocol_precedence() {
+    use axum::{extract::State, response::IntoResponse, routing::get, Json, Router};
+    use cma_gateway::gateway::connections::ChannelConnections;
+
+    #[derive(Clone, Copy)]
+    struct Reply {
+        status: StatusCode,
+        protocol: Option<&'static str>,
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let response = Arc::new(Mutex::new(Reply {
+        status: StatusCode::OK,
+        protocol: None,
+    }));
+    let app = Router::new()
+        .route(
+            "/v1/channel-connections/fixture",
+            get(|State(response): State<Arc<Mutex<Reply>>>| async move {
+                let Reply { status, protocol } = *response.lock().unwrap();
+                let mut response = (
+                    status,
+                    Json(json!({"connection_ref":"fixture","status":"ready"})),
+                )
+                    .into_response();
+                if let Some(protocol) = protocol {
+                    response.headers_mut().insert(
+                        "cmaeg-protocol-version",
+                        axum::http::HeaderValue::from_static(protocol),
+                    );
+                }
+                response
+            }),
+        )
+        .with_state(response.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = ChannelConnections::new(reqwest::Client::new(), &base, &base).unwrap();
+    let owner = ResourceOwner::Person {
+        subject: SubjectId::new("fixture"),
+    };
+    for (status, protocol, expected) in [
+        (StatusCode::UNAUTHORIZED, None, BotError::Forbidden),
+        (StatusCode::FORBIDDEN, Some("2"), BotError::Forbidden),
+        (StatusCode::NOT_FOUND, None, BotError::NotFound),
+        (StatusCode::CONFLICT, Some("2"), BotError::Conflict),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some("1"),
+            BotError::Unavailable,
+        ),
+        (StatusCode::OK, None, BotError::Unavailable),
+        (StatusCode::OK, Some("01"), BotError::Unavailable),
+        (StatusCode::OK, Some("1,1"), BotError::Unavailable),
+    ] {
+        *response.lock().unwrap() = Reply { status, protocol };
+        assert_eq!(
+            client.get("fixture", &owner, "fixture").await.unwrap_err(),
+            expected
+        );
+    }
+    *response.lock().unwrap() = Reply {
+        status: StatusCode::OK,
+        protocol: Some("1"),
+    };
+    let observed = client.get("fixture", &owner, "fixture").await.unwrap();
+    assert_eq!(observed.connection_ref, "fixture");
+    assert_eq!(observed.status, "ready");
     server.abort();
 }
 
