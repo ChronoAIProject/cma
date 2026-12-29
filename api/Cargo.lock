@@ -592,7 +592,6 @@ dependencies = [
  "cma-sandbox-adapter",
  "futures-util",
  "http-body-util",
- "layer1-public",
  "layer2-core",
  "libc",
  "reqwest",

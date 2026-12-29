@@ -105,6 +105,7 @@ impl NyxidServiceConnectionBroker {
         &self,
         owner: &SubjectId,
         repository: &AgentLifecycleRepository,
+        need: GitHubRepositoryNeed,
         retained_connection: Option<&str>,
         pinned_commit: Option<&str>,
     ) -> GitHubRepositoryCheck {
@@ -129,9 +130,6 @@ impl NyxidServiceConnectionBroker {
             let detail = self
                 .github_detail(&id, &row.slug, &catalog_id, &credential, deadline)
                 .await?;
-            let need = repository
-                .operation
-                .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
             let scope = self
                 .observe_scope(&credential, &catalog_id, &detail, need, deadline)
                 .await?;

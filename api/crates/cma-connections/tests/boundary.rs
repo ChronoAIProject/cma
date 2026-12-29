@@ -18,8 +18,10 @@ mod http_projection_fixture;
 use cma_auth::auth::{test_support::contract_auth, AuthState};
 use cma_connections::{
     github::{
-        GitHubRepositoryNeed, RepositoryAccess, RepositoryInventory, RepositoryScopeEvidence,
-        RepositoryScopeStatus,
+        GitHubAssessment, GitHubConnectionFact, GitHubConnectionSource, GitHubConnectionState,
+        GitHubInventoryFacts, GitHubInventoryStatus, GitHubRepositoryNeed,
+        GitHubResourceCheckStatus, GitHubScopeStatus, RepositoryAccess, RepositoryInventory,
+        RepositoryScopeEvidence, RepositoryScopeStatus,
     },
     router,
     subscription_store::{
@@ -27,10 +29,6 @@ use cma_connections::{
     },
     BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionPrerequisite,
     ConnectionTarget, ConnectionTargets, ConsentCaller, SubscriptionError, SubscriptionTokens,
-};
-use layer1_public::rest::repository_connection_facts::{
-    GitHubAssessment, GitHubConnectionFact, GitHubConnectionSource, GitHubConnectionState,
-    GitHubInventoryFacts, GitHubInventoryStatus, GitHubResourceCheckStatus, GitHubScopeStatus,
 };
 use layer2_core::{
     resource_access::CredentialSource,

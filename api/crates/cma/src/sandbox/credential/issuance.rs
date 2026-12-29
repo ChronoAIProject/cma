@@ -305,20 +305,10 @@ impl ManagedSandboxCredentials {
             let broker = self.exact_connections.as_ref().ok_or_else(|| {
                 CredentialError::Unavailable("selected connection issuance is unavailable".into())
             })?;
-            use crate::trigger::GitHubRepositoryNeed;
-            use layer2_core::sandbox::RepositoryCredentialRequirement;
             let proof = match requirement {
                 Some(requirement) => {
-                    let need = match requirement {
-                        RepositoryCredentialRequirement::PublicRepositoryWrite => {
-                            GitHubRepositoryNeed::PublicRepositoryWrite
-                        }
-                        RepositoryCredentialRequirement::PrivateRepositoryRead => {
-                            GitHubRepositoryNeed::PrivateRepositoryRead
-                        }
-                    };
                     broker
-                        .verify_github_token_for(&token, &selection.connection_id, need)
+                        .verify_github_token_for(&token, &selection.connection_id, requirement)
                         .await
                 }
                 None => {

@@ -1,7 +1,6 @@
-use layer1_public::rest::repository_connection_facts::{GitHubBindingFacts, GitHubBindingState};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus};
 
-use crate::github::GITHUB_SERVICE;
+use crate::github::{GitHubBindingFacts, GitHubBindingState, GITHUB_SERVICE};
 use crate::rules::{self, BindingProgress, BindingSandbox, BindingSelection};
 
 // formal: blocked — layer2_core Sandbox validation and operation lookup supply the runtime and eligibility observations for the verified binding projection. | binding_requires_delivery_for_the_current_scope_generation

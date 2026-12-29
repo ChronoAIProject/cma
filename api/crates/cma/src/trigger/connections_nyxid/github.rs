@@ -1,4 +1,4 @@
-use layer1_public::rest::repository_connection_facts::{
+use cma_connections::github::{
     GitHubConnectionSource, GitHubConnectionState, GitHubInventoryStatus,
 };
 use serde::Serialize;
@@ -41,7 +41,7 @@ pub(crate) struct GitHubConnections {
     inventory_status: GitHubInventoryStatus,
 }
 
-pub(crate) use layer1_public::rest::GitHubRepositoryNeed;
+pub(crate) use cma_connections::github::GitHubRepositoryNeed;
 
 fn accepted_scopes(need: GitHubRepositoryNeed) -> &'static [&'static str] {
     match need {

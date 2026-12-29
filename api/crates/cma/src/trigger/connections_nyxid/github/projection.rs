@@ -1,4 +1,4 @@
-use layer1_public::rest::repository_connection_facts::{
+use cma_connections::github::{
     GitHubAccountFact, GitHubAssessment, GitHubConnectionFact, GitHubInventoryFacts,
     GitHubResourceCheckStatus, GitHubScopeStatus,
 };

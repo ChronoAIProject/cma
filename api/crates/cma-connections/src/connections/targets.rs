@@ -1,21 +1,34 @@
 use std::sync::Arc;
 
-pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
-use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileStore},
+    profiles::{ProfileVisibility, SandboxProfileRef, SandboxProfileStore},
     sandbox::{
         store::{AgentProvenanceStore, AgentStore, SandboxStore, WorkspaceStore},
         SandboxPolicySource, SandboxStatus,
     },
     trigger_domain::{LaunchStore, TriggerProfileReader, TriggerStore},
-    Caller, Capability, SandboxId, ServiceId,
+    AgentId, Caller, Capability, LaunchId, SandboxId, ServiceId, WorkspaceId,
 };
 
 use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
 
+use serde::{Deserialize, Serialize};
+
 use super::browser::ConnectionError;
+use crate::github::GitHubBindingFacts;
 use crate::rules::{self, LaunchGrantSource, TargetCapability};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConnectionTarget {
+    SandboxProfile { profile: SandboxProfileRef },
+    Sandbox { id: SandboxId },
+    Workspace { id: WorkspaceId },
+    Agent { id: AgentId },
+    AgentAccessRequest { id: String },
+    AgentServiceAccess { id: AgentId, services: Vec<String> },
+    Launch { id: LaunchId },
+}
 
 #[derive(Default)]
 pub struct RepositoryTarget {
