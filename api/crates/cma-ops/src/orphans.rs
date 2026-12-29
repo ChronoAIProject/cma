@@ -59,14 +59,16 @@ pub struct OrphanScanner {
     pages: usize,
 }
 
+const EMPTY_SCAN_SET: BTreeSet<String> = BTreeSet::new();
+
 impl OrphanScanner {
     // formal: no decision — Start with the supplied ports and empty scan state.
     pub fn new(sources: OrphanSources) -> Self {
         Self {
             sources,
             cursor: None,
-            tokens: BTreeSet::new(),
-            identities: BTreeSet::new(),
+            tokens: EMPTY_SCAN_SET,
+            identities: EMPTY_SCAN_SET,
             pages: 0,
         }
     }
@@ -173,8 +175,8 @@ impl OrphanScanner {
     // formal: no decision — Clear the in-memory cursor, tokens, identities and page count.
     fn reset(&mut self) {
         self.cursor = None;
-        self.tokens.clear();
-        self.identities.clear();
+        self.tokens = EMPTY_SCAN_SET;
+        self.identities = EMPTY_SCAN_SET;
         self.pages = 0;
     }
 }
