@@ -1276,3 +1276,78 @@ pub fn guild_retry_stop(receipt: GuildStopReceipt, asked_in: u64, window: u64) -
         GuildStopReceipt::InFlight | GuildStopReceipt::Delivered => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildStopFailure {
+    LedgerNotAdmissible,
+    LedgerNotFound,
+    LedgerStaleClaim,
+    LedgerIdempotencyConflict,
+    AccountDeletionInProgress,
+    AccessNotFound,
+    LedgerUnavailable,
+    LedgerCorrupt,
+    OwnerAgentSandboxMissing,
+    AccessForbidden,
+    AccessRevalidationRequired,
+    AccessUnsafeInteractiveShare,
+    AccessStore,
+    AccessMembership,
+    Authority,
+    LedgerBudget,
+    LedgerOwnerBudgetExhausted,
+    LedgerAdmissionPaused,
+    LedgerSessionCapacityUnavailable,
+    LedgerApprovalRequiresExternalCaller,
+    LedgerInvalid,
+    LedgerConflict,
+    LedgerControlBusy,
+    LedgerKnownAborted,
+    LedgerQueueFull,
+    Input,
+    ModelMismatch,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildStopDisposition {
+    Settled,
+    Retry,
+    Unavailable,
+}
+
+// Rule — A stop refusal settles a round when nothing remains to ask or the same request was recorded; unavailable authority or records abort the round; every other refusal is retried.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_stop_refusal_result(failure, r)))]
+pub fn guild_stop_refusal(failure: GuildStopFailure) -> GuildStopDisposition {
+    use GuildStopFailure::*;
+    match failure {
+        LedgerNotAdmissible
+        | LedgerNotFound
+        | LedgerStaleClaim
+        | LedgerIdempotencyConflict
+        | AccountDeletionInProgress
+        | AccessNotFound => GuildStopDisposition::Settled,
+        LedgerUnavailable
+        | LedgerCorrupt
+        | OwnerAgentSandboxMissing
+        | AccessForbidden
+        | AccessRevalidationRequired
+        | AccessUnsafeInteractiveShare
+        | AccessStore
+        | AccessMembership
+        | Authority => GuildStopDisposition::Unavailable,
+        LedgerBudget
+        | LedgerOwnerBudgetExhausted
+        | LedgerAdmissionPaused
+        | LedgerSessionCapacityUnavailable
+        | LedgerApprovalRequiresExternalCaller
+        | LedgerInvalid
+        | LedgerConflict
+        | LedgerControlBusy
+        | LedgerKnownAborted
+        | LedgerQueueFull
+        | Input
+        | ModelMismatch => GuildStopDisposition::Retry,
+    }
+}

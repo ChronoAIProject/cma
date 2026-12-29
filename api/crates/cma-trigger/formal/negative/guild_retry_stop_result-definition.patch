@@ -1,10 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -487,4 +487,4 @@
+@@ -487,3 +487,3 @@
  pub open spec fn guild_retry_stop_result(receipt: GuildStopReceipt, asked_in: u64, window: u64, result: bool) -> bool {
 -    !result == ((receipt is InFlight) || (receipt is Delivered) || asked_in >= window)
--}
--}
 +    !(receipt is Delivered) ==> !result == ((receipt is InFlight) || asked_in >= window)
-+}
-+}
+ }

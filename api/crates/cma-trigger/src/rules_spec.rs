@@ -487,4 +487,21 @@ pub open spec fn guild_owner_standing_result<Owner, Grant>(owner: Owner, grant: 
 pub open spec fn guild_retry_stop_result(receipt: GuildStopReceipt, asked_in: u64, window: u64, result: bool) -> bool {
     !result == ((receipt is InFlight) || (receipt is Delivered) || asked_in >= window)
 }
+
+pub open spec fn guild_stop_refusal_result(
+    failure: GuildStopFailure,
+    result: GuildStopDisposition,
+) -> bool {
+    &&& (result is Settled) == (
+        failure is LedgerNotAdmissible || failure is LedgerNotFound || failure is LedgerStaleClaim
+        || failure is LedgerIdempotencyConflict || failure is AccountDeletionInProgress
+        || failure is AccessNotFound
+    )
+    &&& (result is Unavailable) == (
+        failure is LedgerUnavailable || failure is LedgerCorrupt || failure is OwnerAgentSandboxMissing
+        || failure is AccessForbidden || failure is AccessRevalidationRequired
+        || failure is AccessUnsafeInteractiveShare || failure is AccessStore
+        || failure is AccessMembership || failure is Authority
+    )
+}
 }

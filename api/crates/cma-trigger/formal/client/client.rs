@@ -655,4 +655,19 @@ pub fn check_guild_retry_stop() {
     let later = guild_retry_stop(GuildStopReceipt::Lost, 1, 2);
     assert(later);
 }
+
+pub fn check_guild_stop_refusal(failure: GuildStopFailure) {
+    let replay = guild_stop_refusal(GuildStopFailure::LedgerIdempotencyConflict);
+    assert(replay is Settled); // checks guild_stop_refusal_result with check_guild_stop_refusal in guild_stop_refusals_have_exact_round_dispositions
+    let result = guild_stop_refusal(failure);
+    assert((failure is LedgerNotAdmissible || failure is LedgerNotFound
+        || failure is LedgerStaleClaim || failure is AccountDeletionInProgress
+        || failure is AccessNotFound) ==> result is Settled);
+    assert((failure is Authority || failure is LedgerCorrupt || failure is LedgerUnavailable)
+        ==> result is Unavailable);
+    let conflict = guild_stop_refusal(GuildStopFailure::LedgerConflict);
+    assert(conflict is Retry);
+    let authority = guild_stop_refusal(GuildStopFailure::Authority);
+    assert(authority is Unavailable);
+}
 }

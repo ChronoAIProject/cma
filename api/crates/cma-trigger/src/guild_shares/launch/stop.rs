@@ -7,7 +7,9 @@ use super::{
     GuildLaunchService, GuildLaunchUse, GuildLaunchUseState,
 };
 use crate::guild_shares::GuildShareError;
-use crate::rules::{guild_retry_stop, GuildStopReceipt};
+use crate::rules::{
+    guild_retry_stop, guild_stop_refusal, GuildStopDisposition, GuildStopFailure, GuildStopReceipt,
+};
 use layer2_core::{
     resource_access::{AccessError, ResourceAccessError},
     sandbox::agent_io::{
@@ -190,29 +192,129 @@ impl GuildLaunchService {
 /// What a refused request to stop means for the round that made it.
 fn stop_refused(error: CommandAdmissionError) -> Result<bool, GuildShareError> {
     use CommandLedgerError as Ledger;
-    match error {
-        // The turn is no longer the Agent's running turn, the Agent is
-        // gone, or its account is being erased: nothing is left to ask.
-        CommandAdmissionError::Ledger(
-            Ledger::NotAdmissible | Ledger::NotFound | Ledger::StaleClaim,
-        )
-        | CommandAdmissionError::Access(
-            ResourceAccessError::AccountDeletionInProgress
-            | ResourceAccessError::Access(AccessError::NotFound),
-        ) => Ok(true),
-        // Another replica recorded this very request from its own reading.
-        CommandAdmissionError::Ledger(Ledger::IdempotencyConflict) => Ok(true),
-        CommandAdmissionError::Ledger(Ledger::Unavailable | Ledger::Corrupt)
-        | CommandAdmissionError::Access(_)
-        | CommandAdmissionError::Authority(_) => Err(GuildShareError::Unavailable),
-        // The Agent moved between reading it and writing: ask again.
-        _ => Ok(false),
+    use GuildStopFailure as Failure;
+    let failure = match error {
+        CommandAdmissionError::Ledger(error) => match error {
+            Ledger::NotAdmissible => Failure::LedgerNotAdmissible,
+            Ledger::NotFound => Failure::LedgerNotFound,
+            Ledger::StaleClaim => Failure::LedgerStaleClaim,
+            Ledger::IdempotencyConflict => Failure::LedgerIdempotencyConflict,
+            Ledger::Unavailable => Failure::LedgerUnavailable,
+            Ledger::Corrupt => Failure::LedgerCorrupt,
+            Ledger::Budget(_) => Failure::LedgerBudget,
+            Ledger::OwnerBudgetExhausted { .. } => Failure::LedgerOwnerBudgetExhausted,
+            Ledger::AdmissionPaused => Failure::LedgerAdmissionPaused,
+            Ledger::SessionCapacityUnavailable => Failure::LedgerSessionCapacityUnavailable,
+            Ledger::ApprovalRequiresExternalCaller => Failure::LedgerApprovalRequiresExternalCaller,
+            Ledger::Invalid => Failure::LedgerInvalid,
+            Ledger::Conflict => Failure::LedgerConflict,
+            Ledger::ControlBusy => Failure::LedgerControlBusy,
+            Ledger::KnownAborted => Failure::LedgerKnownAborted,
+            Ledger::QueueFull => Failure::LedgerQueueFull,
+        },
+        CommandAdmissionError::Access(error) => match error {
+            ResourceAccessError::AccountDeletionInProgress => Failure::AccountDeletionInProgress,
+            ResourceAccessError::OwnerAgentSandboxMissing => Failure::OwnerAgentSandboxMissing,
+            ResourceAccessError::Access(error) => match error {
+                AccessError::NotFound => Failure::AccessNotFound,
+                AccessError::Forbidden => Failure::AccessForbidden,
+                AccessError::RevalidationRequired => Failure::AccessRevalidationRequired,
+                AccessError::UnsafeInteractiveShare => Failure::AccessUnsafeInteractiveShare,
+            },
+            ResourceAccessError::Store(_) => Failure::AccessStore,
+            ResourceAccessError::Membership(_) => Failure::AccessMembership,
+        },
+        CommandAdmissionError::Authority(_) => Failure::Authority,
+        CommandAdmissionError::Input(_) => Failure::Input,
+        CommandAdmissionError::ModelMismatch => Failure::ModelMismatch,
+    };
+    match guild_stop_refusal(failure) {
+        GuildStopDisposition::Settled => Ok(true),
+        GuildStopDisposition::Retry => Ok(false),
+        GuildStopDisposition::Unavailable => Err(GuildShareError::Unavailable),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{stop_origin, stop_window};
+
+    #[test]
+    fn stop_refusals_preserve_the_ledger_and_authority_results() {
+        use super::{
+            stop_refused, AccessError, CommandAdmissionError as Admission,
+            CommandAuthorizationError, CommandLedgerError as Ledger, GuildShareError,
+            ResourceAccessError,
+        };
+        use layer2_core::{
+            budget::BudgetError,
+            resource_access::{MembershipError, ResourceAccessStoreError},
+            sandbox::AgentOperationError,
+        };
+
+        for error in [
+            Ledger::NotAdmissible,
+            Ledger::NotFound,
+            Ledger::StaleClaim,
+            Ledger::IdempotencyConflict,
+        ] {
+            assert_eq!(stop_refused(Admission::Ledger(error)), Ok(true));
+        }
+        for error in [Ledger::Unavailable, Ledger::Corrupt] {
+            assert_eq!(
+                stop_refused(Admission::Ledger(error)),
+                Err(GuildShareError::Unavailable)
+            );
+        }
+        for error in [
+            Ledger::Budget(BudgetError::OwnerExhausted),
+            Ledger::OwnerBudgetExhausted { reset_at: 12 },
+            Ledger::AdmissionPaused,
+            Ledger::SessionCapacityUnavailable,
+            Ledger::ApprovalRequiresExternalCaller,
+            Ledger::Invalid,
+            Ledger::Conflict,
+            Ledger::ControlBusy,
+            Ledger::KnownAborted,
+            Ledger::QueueFull,
+        ] {
+            assert_eq!(stop_refused(Admission::Ledger(error)), Ok(false));
+        }
+        for error in [
+            ResourceAccessError::AccountDeletionInProgress,
+            ResourceAccessError::Access(AccessError::NotFound),
+        ] {
+            assert_eq!(stop_refused(Admission::Access(error)), Ok(true));
+        }
+        for error in [
+            ResourceAccessError::OwnerAgentSandboxMissing,
+            ResourceAccessError::Access(AccessError::Forbidden),
+            ResourceAccessError::Access(AccessError::RevalidationRequired),
+            ResourceAccessError::Access(AccessError::UnsafeInteractiveShare),
+            ResourceAccessError::Store(ResourceAccessStoreError::Unavailable),
+            ResourceAccessError::Membership(MembershipError::NotMember),
+        ] {
+            assert_eq!(
+                stop_refused(Admission::Access(error)),
+                Err(GuildShareError::Unavailable)
+            );
+        }
+        for error in [
+            CommandAuthorizationError::RenewalRequired,
+            CommandAuthorizationError::Revoked,
+            CommandAuthorizationError::Unavailable,
+        ] {
+            assert_eq!(
+                stop_refused(Admission::Authority(error)),
+                Err(GuildShareError::Unavailable)
+            );
+        }
+        assert_eq!(
+            stop_refused(Admission::Input(AgentOperationError::NoActiveTurn)),
+            Ok(false)
+        );
+        assert_eq!(stop_refused(Admission::ModelMismatch), Ok(false));
+    }
 
     #[test]
     fn the_windows_of_a_turn_stopped_for_two_reasons_have_one_origin() {

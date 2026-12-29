@@ -1,13 +1,19 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -442,2 +442,3 @@
+@@ -442,8 +442,10 @@
      let same_run = requested_run@ == observed_run@;
+-    &&& (result == Err(GuildQuestionReplayError::Lost)) == (!same_run || previous is None)
+-    &&& match previous {
+-        None => true,
+-        Some((stored, receipt)) => {
+-            &&& (result == Err(GuildQuestionReplayError::Conflict)) == (same_run && stored@ != fingerprint@)
+-            &&& (result == Ok(receipt)) == (same_run && stored@ == fingerprint@)
 +    same_run ==> {
-     &&& (result == Err(GuildQuestionReplayError::Lost)) == (!same_run || previous is None)
-@@ -450,3 +451,4 @@
-     }
--}
--}
-+    }
-+}
-+}
++        &&& (result == Err(GuildQuestionReplayError::Lost)) == (!same_run || previous is None)
++        &&& match previous {
++            None => true,
++            Some((stored, receipt)) => {
++                &&& (result == Err(GuildQuestionReplayError::Conflict)) == (same_run && stored@ != fingerprint@)
++                &&& (result == Ok(receipt)) == (same_run && stored@ == fingerprint@)
++            }
+         }

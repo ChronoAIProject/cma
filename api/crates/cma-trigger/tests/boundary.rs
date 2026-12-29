@@ -1323,3 +1323,50 @@ fn guild_stop_retries_only_a_lost_request_in_a_new_window() {
     assert!(!guild_retry_stop(Lost, 3, 2));
     assert!(guild_retry_stop(Lost, 1, 2));
 }
+
+#[test]
+fn guild_stop_refusals_have_exact_round_dispositions() {
+    use GuildStopFailure::*;
+    for failure in [
+        LedgerNotAdmissible,
+        LedgerNotFound,
+        LedgerStaleClaim,
+        LedgerIdempotencyConflict,
+        AccountDeletionInProgress,
+        AccessNotFound,
+    ] {
+        assert_eq!(guild_stop_refusal(failure), GuildStopDisposition::Settled);
+    }
+    for failure in [
+        LedgerUnavailable,
+        LedgerCorrupt,
+        OwnerAgentSandboxMissing,
+        AccessForbidden,
+        AccessRevalidationRequired,
+        AccessUnsafeInteractiveShare,
+        AccessStore,
+        AccessMembership,
+        Authority,
+    ] {
+        assert_eq!(
+            guild_stop_refusal(failure),
+            GuildStopDisposition::Unavailable
+        );
+    }
+    for failure in [
+        LedgerBudget,
+        LedgerOwnerBudgetExhausted,
+        LedgerAdmissionPaused,
+        LedgerSessionCapacityUnavailable,
+        LedgerApprovalRequiresExternalCaller,
+        LedgerInvalid,
+        LedgerConflict,
+        LedgerControlBusy,
+        LedgerKnownAborted,
+        LedgerQueueFull,
+        Input,
+        ModelMismatch,
+    ] {
+        assert_eq!(guild_stop_refusal(failure), GuildStopDisposition::Retry);
+    }
+}
