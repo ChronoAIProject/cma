@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -317,3 +317,3 @@
+     pub open spec fn response_message_count_rule(count: usize) -> bool {
+-        0 < count < 2
++        0 < count <= 2
+     }
