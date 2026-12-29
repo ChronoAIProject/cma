@@ -90,7 +90,7 @@ impl OwnershipCoordinator {
         }
         // Shutdown may own generically fenced authorities as well as ordinary
         // retirements. It supplies no provenance for serving-time recovery.
-        authority.revoke();
+        authority.revoke_for("manager_drain");
         let until = until.min(Instant::now() + ATTEMPT_BUDGET);
         let result = within(
             until,
@@ -128,7 +128,6 @@ impl OwnershipCoordinator {
         match result.map_err(|error| authority.retain_settlement_error(error)) {
             Ok(settlement) => {
                 attempt.confirmed();
-                authority.log_ownership_cleanup_completed(settlement);
                 Ok(Some(settlement))
             }
             Err(error @ OwnershipError::Unavailable(_)) => {
@@ -193,6 +192,8 @@ impl OwnershipCoordinator {
         }
         state.settlement = Some(settlement);
         drop(owned);
+        // Only the first settlement reaches here. Retries return the cached result.
+        authority.log_ownership_cleanup_completed(settlement);
         // A failed receiver can leave a running Turn with no new input to
         // trigger discovery. Only the first confirmed release can wake it.
         if settlement == Settlement::Released && authority.receiver_cancelled() && self.is_ready() {

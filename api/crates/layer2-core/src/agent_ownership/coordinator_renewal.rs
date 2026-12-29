@@ -124,7 +124,7 @@ impl OwnershipCoordinator {
         }
         // Validity and cancellation share the authority's deadline lock. A
         // racing expiry or generic revocation can never become containment.
-        let outcome = authority.cancel_receiver();
+        let outcome = authority.cancel_receiver_from(reason);
         if !self.is_ready() {
             return Err(fatal("member_after_containment", OwnershipError::Stale));
         }
@@ -235,7 +235,7 @@ impl OwnershipCoordinator {
         if !self.is_ready() {
             return Err(fatal("member_before_containment", OwnershipError::Stale));
         }
-        let outcome = authority.cancel_receiver();
+        let outcome = authority.cancel_receiver_from(reason);
         if !self.is_ready() {
             return Err(fatal("member_after_containment", OwnershipError::Stale));
         }

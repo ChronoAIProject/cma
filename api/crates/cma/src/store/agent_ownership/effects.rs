@@ -271,6 +271,22 @@ impl MongoSandboxStore {
             .await
     }
 
+    /// An adoption snapshot requires the same Agent authority as publication.
+    /// Its checks grant no permission to publish outside this transaction.
+    pub(in crate::store) async fn require_agent_owner_in_session(
+        &self,
+        id: &AgentId,
+        session: &mut ClientSession,
+    ) -> Result<(), FenceError> {
+        let Some(store) = &self.agent_ownership else {
+            return Ok(());
+        };
+        let authority = layer2_core::agent_ownership::execution_authority()
+            .filter(|owner| owner.token.agent_id == *id && owner.is_current())
+            .ok_or(FenceError::Domain(SandboxStoreError::Conflict))?;
+        store.check_in_session(&authority.token, session).await
+    }
+
     /// Revalidate the task's captured owner epoch inside a snapshot transaction
     /// without contending on the shared manager member write fence.
     pub(in crate::store) async fn verify_agent_owner_in_session(

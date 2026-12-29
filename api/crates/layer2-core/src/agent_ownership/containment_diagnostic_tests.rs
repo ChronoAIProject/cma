@@ -239,3 +239,113 @@ async fn containment_events_distinguish_proofs_and_exclude_raw_identity_error_an
         1
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn first_retirement_source_survives_late_failures_and_repeated_cleanup() {
+    use layer3_adapter::owner_protocol::{
+        OwnershipPhase, ReceiverRevocationSource, TransportAuthority,
+    };
+
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let store = Arc::new(Store::default());
+    let manager = manager(store.clone(), false, 2).await;
+    let id = AgentId("private-retirement-agent".into());
+    let output = Output::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(output.clone())
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let mut last_epoch = 0;
+    for expected in [
+        "inactive",
+        "cooperative",
+        "receiver_confirm_failed",
+        "confirmation_dropped",
+        "renewal_store_unavailable",
+    ] {
+        let owner = manager.acquire(&id).await.unwrap().unwrap();
+        assert!(owner.token.epoch > last_epoch);
+        last_epoch = owner.token.epoch;
+        Receiver::install(&owner, "private-receiver", false);
+        match expected {
+            "inactive" => owner.begin_retirement(RetirementIntent::Inactive).unwrap(),
+            "cooperative" => owner
+                .begin_retirement(RetirementIntent::Cooperative)
+                .unwrap(),
+            "confirmation_dropped" => {
+                owner.revoke_from(ReceiverRevocationSource::ConfirmationDropped)
+            }
+            "receiver_confirm_failed" => {
+                owner
+                    .record_failure_and_revoke(OwnershipFailure::http(OwnershipPhase::Confirm, 409))
+                    .await
+            }
+            _ => {
+                // Rejected before dispatch, so release need not wait for an uncertain write.
+                *store.renewal.lock().unwrap() = Some(Ok(None));
+                manager.maintain().await.unwrap();
+            }
+        }
+        assert!(!owner.is_current());
+        owner
+            .record_failure_and_revoke(OwnershipFailure::http(OwnershipPhase::Challenge, 403))
+            .await;
+        owner.revoke();
+        for _ in 0..2 {
+            assert_eq!(
+                manager.retirement_background(&owner).await.unwrap(),
+                Some(Settlement::Released)
+            );
+        }
+        let captured = String::from_utf8(std::mem::take(&mut *output.0.lock().unwrap())).unwrap();
+        assert!(!captured.contains("private-"));
+        let mut lines = captured
+            .lines()
+            .filter(|line| line.contains("Ownership cleanup completed"));
+        let event: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        assert_eq!(event["fields"]["epoch"], owner.token.epoch);
+        assert_eq!(event["fields"]["first_retirement_source"], expected);
+        assert_eq!(captured.matches("first_retirement_source").count(), 1);
+        assert!(lines.next().is_none());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_retirement_source_records_drain_once_even_after_a_late_failure() {
+    use layer3_adapter::owner_protocol::{OwnershipPhase, TransportAuthority};
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let manager = manager(Arc::new(Store::default()), false, 1).await;
+    let owner = manager
+        .acquire(&AgentId("private-drain-agent".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let output = Output::default();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(output.clone())
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    manager.stop_admission();
+    owner
+        .record_failure_and_revoke(OwnershipFailure::http(OwnershipPhase::Confirm, 409))
+        .await;
+    for _ in 0..2 {
+        let until = tokio::time::Instant::now() + Duration::from_secs(2);
+        assert_eq!(
+            manager.drain_authority_until(&owner, until).await.unwrap(),
+            Settlement::Released
+        );
+    }
+    let captured = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(
+        captured
+            .matches("first_retirement_source=\"manager_drain\"")
+            .count(),
+        1
+    );
+    assert!(!captured.contains("private-drain-agent"));
+}

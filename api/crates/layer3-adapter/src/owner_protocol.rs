@@ -5,7 +5,9 @@ use std::{future::Future, sync::Arc, time::SystemTime};
 #[path = "hosted/provider_ownership_failure.rs"]
 mod failure;
 pub(crate) use failure::OwnershipExchangeFailure;
-pub use failure::{OwnershipFailure, OwnershipFailureReason, OwnershipPhase};
+pub use failure::{
+    OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverRevocationSource,
+};
 
 #[path = "hosted/provider_ownership_evidence.rs"]
 mod evidence;
@@ -165,21 +167,15 @@ pub trait TransportAuthority: Send + Sync {
         _kind: ReceiverSettlementFailure,
     ) {
     }
-    /// Finish a bounded diagnostic attempt before cancellation. Dropping the
-    /// callback must still revoke, including when a live link aborts renewal.
+    /// Revoke after bounded diagnostics, even when a live link aborts renewal.
     async fn record_failure_and_revoke(&self, failure: OwnershipFailure) {
-        let _revoke = RevokeOnDrop(self);
+        let _revoke = failure::RevokeOnDrop(self, failure.phase);
         self.record_failure(failure).await;
     }
     async fn revoked(&self);
     fn revoke(&self);
-}
-
-struct RevokeOnDrop<'a, T: TransportAuthority + ?Sized>(&'a T);
-
-impl<T: TransportAuthority + ?Sized> Drop for RevokeOnDrop<'_, T> {
-    fn drop(&mut self) {
-        self.0.revoke();
+    fn revoke_from(&self, _source: ReceiverRevocationSource) {
+        self.revoke();
     }
 }
 

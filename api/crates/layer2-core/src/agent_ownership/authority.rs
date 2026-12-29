@@ -155,7 +155,7 @@ impl Authority {
     }
 
     fn observe_validity(&self) -> Validity {
-        let mut observed = Validity::Revoked;
+        let mut observed = Validity::Unpublished;
         self.validity.send_if_modified(|state| {
             let previous = *state;
             state.observe(Instant::now());
@@ -195,7 +195,7 @@ impl Authority {
                 };
                 renewed = true;
             } else {
-                state.revoke(now);
+                state.revoke(now, "renewal_deadline");
             }
         });
         if renewed {
@@ -229,7 +229,7 @@ impl Authority {
         Some(self.retry_evidence.get_or_init(Default::default).clone())
     }
 
-    pub(super) fn cancel_receiver(&self) -> ReceiverCancellation {
+    pub(super) fn cancel_receiver_from(&self, source: &'static str) -> ReceiverCancellation {
         // Publish the cause before revoking so concurrent maintenance can
         // distinguish receiver cancellation from genuine ownership loss.
         let mut outcome = ReceiverCancellation::NotLive;
@@ -244,6 +244,7 @@ impl Authority {
                 Validity::Live { until, .. } => {
                     *state = Validity::ReceiverCancelled {
                         previous_until: until,
+                        source,
                     };
                     outcome = ReceiverCancellation::CancelledWhileLive;
                 }
@@ -251,11 +252,6 @@ impl Authority {
             }
         });
         outcome
-    }
-
-    pub fn revoke(&self) {
-        self.validity
-            .send_modify(|state| state.revoke(Instant::now()));
     }
 
     pub async fn revoked(&self) {
@@ -410,7 +406,10 @@ mod tests {
             authority.renew_until(Instant::now() + Duration::from_secs(30)),
             Err(OwnershipError::Stale)
         );
-        assert_eq!(*authority.validity.borrow(), Validity::Revoked);
+        assert_eq!(
+            *authority.validity.borrow(),
+            Validity::Revoked("explicit_revocation")
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -432,7 +431,10 @@ mod tests {
         assert!(!authority.is_current());
         assert_eq!(
             *authority.validity.borrow(),
-            Validity::ReceiverCancelled { previous_until }
+            Validity::ReceiverCancelled {
+                previous_until,
+                source: "receiver_cancelled"
+            }
         );
     }
 
