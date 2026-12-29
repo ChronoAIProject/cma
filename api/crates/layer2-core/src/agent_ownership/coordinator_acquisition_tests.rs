@@ -422,6 +422,75 @@ async fn an_expired_acquisition_is_retained_only_for_settlement() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn acquired_grant_is_retained_for_each_publication_refusal() {
+    for blocked in [
+        "none",
+        "no deadline",
+        "publication disabled",
+        "owner expired",
+        "member expired",
+        "draining",
+        "failed",
+        "dependency held",
+        "heartbeat skipped",
+    ] {
+        let manager = coordinator().await;
+        let id = AgentId("agt_test".into());
+        let granted = token(&id, 1);
+        let pending = install_pending(&manager, &id);
+        let observed = Instant::now();
+        match blocked {
+            "member expired" => *manager.member_deadline.lock().unwrap() = observed,
+            "draining" => manager.stop_admission(),
+            "failed" => manager.fail().await,
+            "dependency held" => manager.hold_new_ownership(true),
+            "heartbeat skipped" => manager.skipped_heartbeats.store(1, Ordering::Release),
+            _ => (),
+        }
+        let outcome = if blocked == "no deadline" {
+            WriteOutcome::ReconciledAcquisition(Some(granted.clone()))
+        } else {
+            let started = if blocked == "owner expired" {
+                observed - Duration::from_millis(1)
+            } else {
+                observed
+            };
+            WriteOutcome::Acquired {
+                started,
+                now_ms: 1,
+                lease: Some(OwnershipLease {
+                    token: granted.clone(),
+                    expires_at_ms: 2,
+                }),
+            }
+        };
+        let published = manager
+            .apply_acquisition(
+                &id,
+                &pending,
+                outcome,
+                None,
+                blocked != "publication disabled",
+            )
+            .unwrap();
+        let owned = manager.owned.lock().unwrap();
+        let retained = owned[&id].authority.as_ref().unwrap();
+        assert_eq!(retained.token, granted, "{blocked}");
+        assert!(owned[&id].acquisition.is_none(), "{blocked}");
+        if blocked == "none" {
+            assert!(Arc::ptr_eq(published.as_ref().unwrap(), retained));
+            assert_eq!(
+                retained.established_deadline(),
+                Some(observed + Duration::from_millis(1))
+            );
+        } else {
+            assert!(published.is_none(), "{blocked}");
+            assert!(retained.is_unpublished(), "{blocked}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn observed_owner_can_join_a_confirmed_grant_after_the_first_waiter_left() {
     for (stale, overlap) in [(false, false), (true, false), (false, true), (true, true)] {
         let manager = coordinator().await;
