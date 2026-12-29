@@ -1,15 +1,6 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
@@ -22,7 +13,10 @@ const config = readFileSync(
   "utf8",
 );
 const invocation =
-  "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts";
+  "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts --global-timeout=285000";
+// Each suite runs once the browser is ready, whatever the suites before it report.
+const ready = `if: "!cancelled() && steps.browser_install.outcome == 'success'"`;
+const conditions = (step) => step.match(/\bif:.*/g);
 const axeCheck = "gateway-axe.check.ts";
 const announcementsCheck = "gateway-announcements.check.ts";
 
@@ -35,7 +29,8 @@ function verify(workflow, suite) {
     step?.split("\n").includes(`        run: "${invocation}"`),
     "Web must execute the channel setup browser contracts",
   );
-  assert.doesNotMatch(step, /continue-on-error|\bif:|CMA_E2E_BROWSER_PATH/);
+  assert.deepEqual(conditions(step), [ready]);
+  assert.doesNotMatch(step, /continue-on-error|CMA_E2E_BROWSER_PATH/);
   assert.match(step, /timeout-minutes: 5/);
   for (const prerequisite of [
     "Install pinned local browser",
@@ -149,9 +144,14 @@ test("Channel setup validation registers the partition recovery cases", () => {
 const hmac = read("../../web/e2e/hmac-channel.config.ts");
 const authoring = read("../../web/e2e/wh-eg-authoring.config.ts");
 const guard = "../.github/scripts/channel-setup-ci.test.mjs";
-const commands = ["hmac-channel", "wh-eg-authoring"].map(
-  (name) =>
-    `node node_modules/playwright/cli.js test --config e2e/${name}.config.ts`,
+// One step for each suite, so that a red suite does not hide the other.
+const authoringSteps = [
+  ["Local signed channel contracts", "channel_signed", "hmac-channel"],
+  ["Local channel authoring contracts", "channel_authoring", "wh-eg-authoring"],
+];
+const commands = authoringSteps.map(
+  ([, , name]) =>
+    `node node_modules/playwright/cli.js test --config e2e/${name}.config.ts --global-timeout=285000`,
 );
 const evidence = "${{ runner.temp }}/cma-channel-authoring";
 function step(job, name) {
@@ -159,34 +159,24 @@ function step(job, name) {
   assert.equal(sections.length, 2, `Require exactly one ${name} step`);
   return sections[1].split("\n      -")[0];
 }
-function authoringRun(job) {
-  const block = step(job, "Local channel authoring contracts");
-  return block
-    .match(/run: \|\n([\s\S]*)$/)?.[1]
-    .trim()
-    .split("\n")
-    .map((line) => line.trim())
-    .join("\n");
-}
 function verifyAuthoring(workflow, shared, hmacSuite, authoringSuite) {
   verify(workflow, shared);
   const job = jobRunning(workflow, "Local channel authoring contracts");
-  const execution = step(job, "Local channel authoring contracts");
-  assert.match(execution, /id: channel_authoring\n/);
-  assert.match(execution, /shell: bash\n/);
-  assert.match(execution, /timeout-minutes: 5\n/);
-  assert.ok(
-    execution.includes(`CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${evidence}"`),
-  );
-  assert.doesNotMatch(
-    execution,
-    /continue-on-error|\bif:|CMA_E2E_BROWSER_PATH/,
-  );
-  assert.equal(
-    authoringRun(job),
-    commands.join("\n"),
-    "Run both complete suites, fail fast",
-  );
+  for (const [index, [name, id]] of authoringSteps.entries()) {
+    const execution = step(job, name);
+    assert.ok(execution.includes(`id: ${id}\n`));
+    assert.match(execution, /timeout-minutes: 5\n/);
+    assert.ok(
+      execution.includes(`CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${evidence}"`),
+    );
+    assert.deepEqual(conditions(execution), [ready]);
+    assert.doesNotMatch(execution, /continue-on-error|CMA_E2E_BROWSER_PATH/);
+    assert.equal(
+      execution.match(/^ {8}run: "([^"\n]+)"$/m)?.[1],
+      commands[index],
+      "Run the complete suite",
+    );
+  }
   const mechanics = step(job, "Local browser guard mechanics");
   assert.ok(
     mechanics
@@ -197,10 +187,8 @@ function verifyAuthoring(workflow, shared, hmacSuite, authoringSuite) {
           line.trim().split(/\s+/).includes(guard),
       ),
   );
-  assert.doesNotMatch(
-    mechanics,
-    /continue-on-error|\bif:|--test-name-pattern|\|\|/,
-  );
+  assert.deepEqual(conditions(mechanics), [ready]);
+  assert.doesNotMatch(mechanics, /continue-on-error|--test-name-pattern|\|\|/);
   for (const name of [
     "Production build",
     "Install pinned local browser",
@@ -221,7 +209,7 @@ function verifyAuthoring(workflow, shared, hmacSuite, authoringSuite) {
   const upload = step(job, "Channel authoring failure evidence");
   assert.match(
     upload,
-    /if: "failure\(\) && steps\.channel_authoring\.outcome == 'failure'"/,
+    /if: "failure\(\) && \(steps\.channel_signed\.outcome == 'failure' \|\| steps\.channel_authoring\.outcome == 'failure'\)"/,
   );
   assert.match(upload, /uses: "actions\/upload-artifact@[^"\n]+"/);
   assert.ok(upload.includes(`path: "${evidence}"`));
@@ -279,7 +267,7 @@ const mutations = [
   ].map((suffix) => [0, commands[0], commands[0] + suffix]),
   [0, ` ${guard}`, ""],
   [0, "id: channel_authoring", "id: other"],
-  [0, "shell: bash", "shell: sh"],
+  [0, `id: channel_signed\n        ${ready}`, "id: channel_signed"],
   [
     0,
     "id: channel_authoring",
@@ -288,8 +276,8 @@ const mutations = [
   [0, "id: channel_authoring", "id: channel_authoring\n        if: false"],
   [
     0,
-    "id: channel_authoring\n        timeout-minutes: 5",
-    "id: channel_authoring\n        timeout-minutes: 10",
+    `id: channel_authoring\n        ${ready}\n        timeout-minutes: 5`,
+    `id: channel_authoring\n        ${ready}\n        timeout-minutes: 10`,
   ],
   [0, "steps.channel_authoring.outcome", "steps.channel_setup.outcome"],
   [0, `path: "${evidence}"`, 'path: "wrong-output"'],
@@ -339,68 +327,5 @@ for (const [index, from, to] of mutations) {
     assert.ok(inputs[index].includes(from), "Mutation must alter a real input");
     inputs[index] = inputs[index].replace(from, to);
     assert.throws(() => verifyAuthoring(...inputs));
-  });
-}
-for (const failure of ["", "hmac-channel", "wh-eg-authoring"]) {
-  test(`workflow bash propagates ${failure || "successful execution"} without losing earlier evidence`, () => {
-    verifyAuthoring(...originals);
-    const root = mkdtempSync(join(tmpdir(), "channel-authoring-ci-"));
-    try {
-      const cli = join(root, "node_modules/playwright/cli.js");
-      mkdirSync(dirname(cli), { recursive: true });
-      writeFileSync(
-        cli,
-        String.raw`const fs = require('node:fs');
-const name = process.argv.at(-1).split('/').pop().replace('.config.ts', '');
-fs.appendFileSync(process.env.CMA_TEST_LOG, name + '\n');
-const output = process.env.CMA_TEST_OUTPUT + '/' + (name === 'hmac-channel' ? 'hmac' : 'authoring');
-fs.mkdirSync(output, { recursive: true });
-fs.writeFileSync(output + '/receipt', name);
-if (name === process.env.CMA_TEST_FAILURE) process.exit(7);
-`,
-      );
-      const log = join(root, "calls");
-      const output = join(root, "evidence");
-      const result = spawnSync(
-        "bash",
-        [
-          "--noprofile",
-          "--norc",
-          "-e",
-          "-o",
-          "pipefail",
-          "-c",
-          authoringRun(workflow),
-        ],
-        {
-          cwd: root,
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            PATH: dirname(process.execPath) + delimiter + process.env.PATH,
-            CMA_TEST_LOG: log,
-            CMA_TEST_OUTPUT: output,
-            CMA_TEST_FAILURE: failure,
-          },
-        },
-      );
-      assert.equal(result.status, failure ? 7 : 0, result.stderr);
-      const executed =
-        failure === "hmac-channel"
-          ? ["hmac-channel"]
-          : ["hmac-channel", "wh-eg-authoring"];
-      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), executed);
-      assert.equal(
-        readFileSync(join(output, "hmac/receipt"), "utf8"),
-        "hmac-channel",
-      );
-      if (executed.length === 2)
-        assert.equal(
-          readFileSync(join(output, "authoring/receipt"), "utf8"),
-          "wh-eg-authoring",
-        );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 }

@@ -45,6 +45,7 @@ jobs:
           key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.architecture }}-npm-${{ hashFiles('web/package-lock.json') }}
       - &web_install
         name: "Install (lockfile integrity)"
+        id: npm-install
         run: "npm ci"
       -
         name: "Run complete Web unit shard"
@@ -93,10 +94,7 @@ jobs:
       - *web_node
       - *web_locate_npm_cache
       - *web_restore_npm_cache
-      -
-        name: "Install (lockfile integrity)"
-        id: npm-install
-        run: "npm ci"
+      - *web_install
       -
         name: "Lint"
         timeout-minutes: 5
