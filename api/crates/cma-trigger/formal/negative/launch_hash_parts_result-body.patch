@@ -1,9 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -825,5 +825,5 @@
+@@ -811,3 +811,3 @@
      let delimiter: &[u8] = &[0u8];
-     #[cfg(verus_keep_ghost)]
-     proof! { assert(delimiter@ =~= seq![0u8]); }
 -    [prefix, delimiter, value]
 -}
 +    [prefix, value, delimiter]

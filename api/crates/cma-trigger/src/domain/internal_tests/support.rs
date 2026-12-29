@@ -1,8 +1,8 @@
-use std::sync::{Arc, Mutex};
+pub(super) use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
+pub(super) use async_trait::async_trait;
 
-use layer2_core::profiles::{
+pub(super) use layer2_core::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProfileStore,
     AgentProvider, EnvironmentVariable, InMemoryProfileStore, ModelAccess, PermissionLevel,
     ProfileCapacityBounds, ProfileVisibility, SandboxProfile, SandboxProfileContent,
@@ -10,27 +10,27 @@ use layer2_core::profiles::{
     WorkspaceLocation, WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRef,
     WorkspaceProfileSnapshot, WorkspaceProfileStore,
 };
-use layer2_core::sandbox::{
+pub(super) use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageDelivery,
     FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
     SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin,
     WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
-use layer2_core::{
+pub(super) use layer2_core::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
     SandboxId, ServiceId, SubjectId, WorkspaceId, WorktreeId,
 };
 
-use cma_trigger::*;
-use layer2_core::trigger_domain::*;
+pub(super) use cma_trigger::*;
+pub(super) use layer2_core::trigger_domain::*;
 
-const NOW: &str = "2026-09-05T00:00:00Z";
-const PUBLISHED: &str = "2026-09-05T00:01:00Z";
-const VISITOR: &str = "visitor";
-const PUBLISHER: &str = "publisher";
+pub(super) const NOW: &str = "2026-09-05T00:00:00Z";
+pub(super) const PUBLISHED: &str = "2026-09-05T00:01:00Z";
+pub(super) const VISITOR: &str = "visitor";
+pub(super) const PUBLISHER: &str = "publisher";
 
 #[derive(Clone, Copy, Debug)]
-enum ExistingContext {
+pub(super) enum ExistingContext {
     Nothing,
     SandboxPaused,
     Workspace,
@@ -39,23 +39,23 @@ enum ExistingContext {
 }
 
 #[derive(Default)]
-struct ContextState {
-    sandbox: Option<Sandbox>,
-    workspace: Option<Workspace>,
-    agent: Option<Agent>,
-    prepared_agents: std::collections::BTreeMap<AgentId, Agent>,
-    sandbox_reads: usize,
-    workspace_reads: usize,
-    agent_reads: usize,
+pub(super) struct ContextState {
+    pub(super) sandbox: Option<Sandbox>,
+    pub(super) workspace: Option<Workspace>,
+    pub(super) agent: Option<Agent>,
+    pub(super) prepared_agents: std::collections::BTreeMap<AgentId, Agent>,
+    pub(super) sandbox_reads: usize,
+    pub(super) workspace_reads: usize,
+    pub(super) agent_reads: usize,
 }
 
 #[derive(Clone, Default)]
-struct StubContextReader {
-    state: Arc<Mutex<ContextState>>,
+pub(super) struct StubContextReader {
+    pub(super) state: Arc<Mutex<ContextState>>,
 }
 
 impl StubContextReader {
-    fn replace(
+    pub(super) fn replace(
         &self,
         sandbox: Option<Sandbox>,
         workspace: Option<Workspace>,
@@ -70,7 +70,7 @@ impl StubContextReader {
         state.agent_reads = 0;
     }
 
-    fn reads(&self) -> (usize, usize, usize) {
+    pub(super) fn reads(&self) -> (usize, usize, usize) {
         let state = self.state.lock().unwrap();
         (
             state.sandbox_reads,
@@ -144,27 +144,27 @@ impl LaunchContextReader for StubContextReader {
 }
 
 #[derive(Default)]
-struct BrokerState {
-    requirements: Vec<ServiceRequirement>,
-    calls: usize,
-    unavailable: bool,
+pub(super) struct BrokerState {
+    pub(super) requirements: Vec<ServiceRequirement>,
+    pub(super) calls: usize,
+    pub(super) unavailable: bool,
 }
 
 #[derive(Clone, Default)]
-struct StubBroker {
-    state: Arc<Mutex<BrokerState>>,
+pub(super) struct StubBroker {
+    pub(super) state: Arc<Mutex<BrokerState>>,
 }
 
 impl StubBroker {
-    fn set(&self, requirements: Vec<ServiceRequirement>) {
+    pub(super) fn set(&self, requirements: Vec<ServiceRequirement>) {
         self.state.lock().unwrap().requirements = requirements;
     }
 
-    fn calls(&self) -> usize {
+    pub(super) fn calls(&self) -> usize {
         self.state.lock().unwrap().calls
     }
 
-    fn set_unavailable(&self, unavailable: bool) {
+    pub(super) fn set_unavailable(&self, unavailable: bool) {
         self.state.lock().unwrap().unavailable = unavailable;
     }
 }
@@ -217,20 +217,20 @@ impl ServiceConnectionBroker for StubBroker {
     }
 }
 
-struct Fixture {
-    profiles: Arc<InMemoryProfileStore>,
-    definitions: Arc<InMemoryTriggerStore>,
-    launches: Arc<InMemoryLaunchStore>,
-    contexts: Arc<StubContextReader>,
-    broker: Arc<StubBroker>,
-    service: Arc<LaunchService>,
-    public: PublicTrigger,
-    resolved_profiles: ResolvedTriggerProfiles,
-    caller: Caller,
+pub(super) struct Fixture {
+    pub(super) profiles: Arc<InMemoryProfileStore>,
+    pub(super) definitions: Arc<InMemoryTriggerStore>,
+    pub(super) launches: Arc<InMemoryLaunchStore>,
+    pub(super) contexts: Arc<StubContextReader>,
+    pub(super) broker: Arc<StubBroker>,
+    pub(super) service: Arc<LaunchService>,
+    pub(super) public: PublicTrigger,
+    pub(super) resolved_profiles: ResolvedTriggerProfiles,
+    pub(super) caller: Caller,
 }
 
 impl Fixture {
-    fn request(&self, key: impl Into<String>) -> CreateOrResumeLaunch {
+    pub(super) fn request(&self, key: impl Into<String>) -> CreateOrResumeLaunch {
         CreateOrResumeLaunch {
             placement_id: None,
             referrer_origin: None,
@@ -240,7 +240,7 @@ impl Fixture {
         }
     }
 
-    fn service_with_policy(&self, policy: LaunchPolicy) -> Arc<LaunchService> {
+    pub(super) fn service_with_policy(&self, policy: LaunchPolicy) -> Arc<LaunchService> {
         LaunchService::new(
             self.definitions.clone(),
             self.profiles.clone(),
@@ -252,7 +252,7 @@ impl Fixture {
         )
     }
 
-    async fn stats(&self) -> TriggerStats {
+    pub(super) async fn stats(&self) -> TriggerStats {
         self.definitions
             .trigger(&self.public.trigger_id, &self.public.owner)
             .await
@@ -261,7 +261,7 @@ impl Fixture {
             .stats
     }
 
-    fn set_context(&self, scenario: ExistingContext) {
+    pub(super) fn set_context(&self, scenario: ExistingContext) {
         let sandbox_status = if matches!(scenario, ExistingContext::SandboxPaused) {
             SandboxStatus::Paused
         } else {
@@ -285,7 +285,7 @@ impl Fixture {
     }
 }
 
-fn default_reuse() -> ReusePolicy {
+pub(super) fn default_reuse() -> ReusePolicy {
     ReusePolicy {
         sandbox: SandboxReusePolicy::ReuseExisting,
         workspace: WorkspaceReusePolicy::ReuseExisting,
@@ -293,7 +293,7 @@ fn default_reuse() -> ReusePolicy {
     }
 }
 
-async fn fixture(
+pub(super) async fn fixture(
     reuse: ReusePolicy,
     sandbox_owner: &str,
     unsafe_sandbox: bool,
@@ -311,7 +311,7 @@ async fn fixture(
     .await
 }
 
-async fn fixture_with_workspace_setup(
+pub(super) async fn fixture_with_workspace_setup(
     reuse: ReusePolicy,
     sandbox_owner: &str,
     unsafe_sandbox: bool,
@@ -333,7 +333,7 @@ async fn fixture_with_workspace_setup(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn fixture_with_workspace_configuration(
+pub(super) async fn fixture_with_workspace_configuration(
     reuse: ReusePolicy,
     sandbox_owner: &str,
     unsafe_sandbox: bool,
@@ -438,7 +438,7 @@ async fn fixture_with_workspace_configuration(
     }
 }
 
-async fn publish_agent(profiles: &InMemoryProfileStore) -> AgentProfileRef {
+pub(super) async fn publish_agent(profiles: &InMemoryProfileStore) -> AgentProfileRef {
     let profile = AgentProfile {
         internal: false,
         id: layer2_core::AgentProfileId("agp_launch_agent".into()),
@@ -470,7 +470,7 @@ async fn publish_agent(profiles: &InMemoryProfileStore) -> AgentProfileRef {
     AgentProfileRef::new(id, 1)
 }
 
-async fn publish_workspace(
+pub(super) async fn publish_workspace(
     profiles: &InMemoryProfileStore,
     agent: AgentProfileRef,
     setup: bool,
@@ -524,7 +524,7 @@ async fn publish_workspace(
     WorkspaceProfileRef::new(id, 1)
 }
 
-async fn publish_sandbox(
+pub(super) async fn publish_sandbox(
     profiles: &InMemoryProfileStore,
     owner: &str,
     unsafe_profile: bool,
@@ -589,7 +589,7 @@ async fn publish_sandbox(
     SandboxProfileRef::new(id, 1)
 }
 
-fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox {
+pub(super) fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox {
     Sandbox {
         id: SandboxId("sbx_launch".into()),
         owner: SubjectId::new(VISITOR),
@@ -626,7 +626,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
     }
 }
 
-fn workspace(profiles: &ResolvedTriggerProfiles) -> Workspace {
+pub(super) fn workspace(profiles: &ResolvedTriggerProfiles) -> Workspace {
     Workspace {
         id: WorkspaceId("wks_launch".into()),
         sandbox_id: SandboxId("sbx_launch".into()),
@@ -648,7 +648,11 @@ fn workspace(profiles: &ResolvedTriggerProfiles) -> Workspace {
     }
 }
 
-fn agent(profiles: &ResolvedTriggerProfiles, trigger_id: &TriggerId, status: AgentStatus) -> Agent {
+pub(super) fn agent(
+    profiles: &ResolvedTriggerProfiles,
+    trigger_id: &TriggerId,
+    status: AgentStatus,
+) -> Agent {
     Agent {
         id: AgentId("agt_launch".into()),
         worktree_id: WorktreeId("wkt_launch".into()),
@@ -692,14 +696,14 @@ fn agent(profiles: &ResolvedTriggerProfiles, trigger_id: &TriggerId, status: Age
     }
 }
 
-fn launcher(subject: &str) -> Caller {
+pub(super) fn launcher(subject: &str) -> Caller {
     Caller::new(
         SubjectId::new(subject),
         Authorization::new([Capability::LaunchTriggers]),
     )
 }
 
-fn requirement(service: &str, state: ServiceRequirementState) -> ServiceRequirement {
+pub(super) fn requirement(service: &str, state: ServiceRequirementState) -> ServiceRequirement {
     ServiceRequirement {
         service: ServiceId::new(service),
         state,

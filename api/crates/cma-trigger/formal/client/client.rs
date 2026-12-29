@@ -49,10 +49,17 @@ pub fn check_failure_disposition() {
 }
 
 pub fn check_retry_delay() {
+    assert(power_of_two(0) == 1) by {
+        reveal(vstd::arithmetic::power2::pow2);
+        reveal_with_fuel(vstd::arithmetic::power::pow, 2);
+    }
     let result = retry_delay_seconds(5, 0, 900);
     assert(result == 5); // checks retry_delay_result with check_retry_delay in bounded_exponential_delay
     let result = retry_delay_seconds(5, 1, 900);
-    assert(power_of_two(1) == 2) by (compute);
+    assert(power_of_two(1) == 2) by {
+        reveal(vstd::arithmetic::power2::pow2);
+        reveal_with_fuel(vstd::arithmetic::power::pow, 2);
+    }
     assert(result == 10);
     let result = retry_delay_seconds(500, 1, 900);
     assert(result == 900);

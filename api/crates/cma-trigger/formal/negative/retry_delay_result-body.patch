@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -146,3 +146,3 @@
-     }
--    seconds
-+    base
+@@ -125,3 +125,3 @@
+     let multiplier = 1u64 << exponent;
+-    base.saturating_mul(multiplier).min(cap)
++    base.min(cap)
  }

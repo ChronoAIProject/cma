@@ -28,5 +28,4 @@ pub use trigger_service::{TriggerService, TriggerStatistics};
     unused_imports,
     reason = "shared Launch fixtures also drive the external service cases"
 )]
-#[path = "../../tests/launch_service_tests/internal.rs"]
 mod internal_tests;

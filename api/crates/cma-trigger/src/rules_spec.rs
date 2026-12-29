@@ -1,5 +1,7 @@
 verus! {
 
+broadcast use {vstd::bits::lemma_u64_shl_is_mul, vstd::bits::lemma_u64_pow2_no_overflow};
+
 pub open spec fn choice_allowed_result(policy: RepeatPolicy, request: RepeatRequest, result: bool) -> bool {
     result == (!(request is Resume || request is New) || policy is Ask)
 }
@@ -32,10 +34,8 @@ pub open spec fn failure_result(ready: bool, retryable: bool, applied: bool, res
     &&& (result is Fail) == (!ready && !retryable)
 }
 
-pub open spec fn power_of_two(n: int) -> int
-    decreases n
-{
-    if n <= 0 { 1 } else { 2 * power_of_two(n - 1) }
+pub open spec fn power_of_two(n: int) -> int {
+    vstd::arithmetic::power2::pow2(n as nat) as int
 }
 
 pub open spec fn bounded_product(base: u64, exponent: int, cap: u64) -> int {
@@ -45,21 +45,6 @@ pub open spec fn bounded_product(base: u64, exponent: int, cap: u64) -> int {
 
 pub open spec fn retry_delay_result(base: u64, attempts: u32, cap: u64, result: u64) -> bool {
     result as int == bounded_product(base, if attempts < 30 { attempts as int } else { 30 }, cap)
-}
-
-proof fn doubling_preserves_bound(base: u64, count: int, cap: u64, seconds: u64)
-    requires
-        count >= 0,
-        seconds as int == bounded_product(base, count, cap),
-    ensures
-        bounded_product(base, count + 1, cap) == if seconds > cap / 2 { cap as int } else { seconds as int * 2 },
-{
-    reveal_with_fuel(power_of_two, 2);
-    assert(power_of_two(count + 1) == 2 * power_of_two(count));
-    assert(base as int * power_of_two(count + 1) == 2 * (base as int * power_of_two(count))) by(nonlinear_arith)
-        requires power_of_two(count + 1) == 2 * power_of_two(count),
-    {}
-    assert(cap as int == (cap / 2) as int * 2 + (cap % 2) as int);
 }
 
 pub open spec fn requirement_identity_result(expected: &[&str], actual: &[&str], result: bool) -> bool {
@@ -295,7 +280,8 @@ pub open spec fn agent_source_binding_result(expected: SourceLaunchIdentity, act
 pub open spec fn launch_hash_parts_result(domain: LaunchHashDomain, value: &[u8], result: [&[u8]; 3]) -> bool {
     let namespace: Seq<u8> = if domain is CommandKey { b"cma.trigger-launch.command-key.v1"@ } else { b"cma.trigger-launch.request-fingerprint.v1"@ };
     &&& result@[0]@ == namespace
-    &&& result@[1]@ == seq![0u8]
+    &&& result@[1]@.len() == 1
+    &&& result@[1]@[0] == 0
     &&& result@[2]@ == value@
 }
 }

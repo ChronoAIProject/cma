@@ -1,4 +1,4 @@
-include!("support.rs");
+include!("../../src/domain/internal_tests/support.rs");
 
 #[path = "archive.rs"]
 mod archive;

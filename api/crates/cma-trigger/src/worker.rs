@@ -106,7 +106,7 @@ impl LaunchWorker {
         first_error.map_or(Ok(completed), Err)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Claim and execute at most one durable Launch work step.
     pub async fn run_one(&self, id: &LaunchId, now: SystemTime) -> Result<bool, LaunchWorkerError> {
         self.run_cached(id, now, &mut FrozenContextCache::default())
             .await

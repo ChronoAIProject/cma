@@ -122,29 +122,8 @@ pub fn failure_disposition(ready: bool, retryable: bool, applied: bool) -> Failu
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_delay_result(base, attempts, cap, result)))]
 pub fn retry_delay_seconds(base: u64, attempts: u32, cap: u64) -> u64 {
     let exponent = attempts.min(30);
-    let mut seconds = base.min(cap);
-    let mut count = 0u32;
-    #[cfg(verus_keep_ghost)]
-    proof! { reveal(power_of_two); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            count <= exponent,
-            exponent as int == if attempts < 30 { attempts as int } else { 30 },
-            seconds as int == bounded_product(base, count as int, cap),
-            seconds <= cap,
-        decreases exponent - count,
-    ))]
-    while count < exponent {
-        #[cfg(verus_keep_ghost)]
-        proof! { doubling_preserves_bound(base, count as int, cap, seconds); }
-        if seconds > cap / 2 {
-            seconds = cap;
-        } else {
-            seconds *= 2;
-        }
-        count += 1;
-    }
-    seconds
+    let multiplier = 1u64 << exponent;
+    base.saturating_mul(multiplier).min(cap)
 }
 
 /// Provider requirements must correspond one-for-one, in frozen profile order.
@@ -381,14 +360,21 @@ pub fn valid_start_observation(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Clone, thiserror::Error))]
-#[cfg_attr(not(verus_keep_ghost), error("{code}: {safe_detail}"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchResourceError {
     pub code: &'static str,
     pub safe_detail: &'static str,
     pub retryable: bool,
 }
+
+impl std::fmt::Display for LaunchResourceError {
+    // formal: no decision — Format the supplied code and safe detail with the resource error separator.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.safe_detail)
+    }
+}
+
+impl std::error::Error for LaunchResourceError {}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl LaunchResourceError {
@@ -823,7 +809,5 @@ pub fn launch_hash_parts(domain: LaunchHashDomain, value: &[u8]) -> [&[u8]; 3] {
         LaunchHashDomain::RequestFingerprint => b"cma.trigger-launch.request-fingerprint.v1",
     };
     let delimiter: &[u8] = &[0u8];
-    #[cfg(verus_keep_ghost)]
-    proof! { assert(delimiter@ =~= seq![0u8]); }
     [prefix, delimiter, value]
 }

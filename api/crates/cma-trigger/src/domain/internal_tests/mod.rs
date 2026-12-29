@@ -1,7 +1,7 @@
 //! Unit cases which intentionally inspect the service's private test boundaries.
-include!("support.rs");
 
-#[path = "visitor_allowance.rs"]
+mod support;
+use support::*;
 mod visitor_allowance;
 
 #[tokio::test]

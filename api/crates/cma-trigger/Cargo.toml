@@ -10,9 +10,6 @@ autotests = false
 name = "boundary"
 path = "tests/boundary.rs"
 
-[features]
-test-support = []
-
 [dependencies]
 async-trait.workspace = true
 cma-types.workspace = true
@@ -178,6 +175,7 @@ items = [
     "LaunchWorker::due_work",
     "LaunchWorker::new",
     "LaunchWorker::run_scheduled",
+    "LaunchWorker::run_one",
     "LaunchWorkerConfig",
     "LaunchWorkerConfig::holder",
     "LaunchWorkerConfig::lease_duration",
