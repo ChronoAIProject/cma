@@ -24,6 +24,9 @@ use std::{
 
 #[path = "runner_intake_tests.rs"]
 mod intake;
+#[path = "question_tests.rs"]
+mod question_tests;
+use crate::guild_shares::work::{GuildQuestionCaller, GuildQuestionReply};
 
 const NOW: &str = "2026-12-25T10:00:00Z";
 const WORKSPACE: &str = "gws_alpha";
@@ -95,6 +98,7 @@ struct Desk {
     /// What each ending said the turn used.
     used: Mutex<Vec<Option<GuildTokens>>>,
     takes: Mutex<VecDeque<GuildTakeAnswer>>,
+    questions: Mutex<VecDeque<GuildQuestionReply>>,
     keeps: Mutex<VecDeque<GuildKeepAnswer>>,
     ends: Mutex<VecDeque<GuildEndAnswer>>,
     always_keeps: Mutex<Option<GuildKeepAnswer>>,
@@ -153,6 +157,25 @@ impl GuildWorkDesk for Desk {
             store.set_down(true);
         }
         answer
+    }
+
+    async fn prepare_question(&self, run: &GuildRun, text: &str) -> Option<String> {
+        assert_eq!(run.hold, Some(hold()));
+        Some(text.into())
+    }
+
+    async fn post_question(&self, run: &GuildRun, request: &str) -> GuildQuestionReply {
+        assert_eq!(run.hold, Some(hold()));
+        self.heard.lock().unwrap().push(format!("ask {request}"));
+        self.keys
+            .lock()
+            .unwrap()
+            .push(format!("{}-question", run.ask_key));
+        self.questions
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(GuildQuestionReply::Posted("ask_one".into()))
     }
 
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer {
@@ -330,6 +353,9 @@ impl Launches {
 
 #[async_trait::async_trait]
 impl GuildWorkLaunches for Launches {
+    async fn permits_question(&self, _: &GuildLaunchUse, _: &str) -> Result<bool, GuildShareError> {
+        Ok(!self.outcome().grant_ended)
+    }
     async fn ready(
         &self,
         share_id: &GuildShareId,
@@ -448,6 +474,10 @@ impl Turns {
 
 #[async_trait::async_trait]
 impl GuildTurns for Turns {
+    async fn active(&self, _: &GuildQuestionCaller) -> Result<Option<u64>, GuildShareError> {
+        Ok(Some(3))
+    }
+
     async fn left(&self, agent: &AgentId, turn: u64) -> Result<GuildTurnLeft, GuildShareError> {
         assert_eq!((agent.as_str(), turn), (AGENT, 3));
         self.0.lock().unwrap().clone()

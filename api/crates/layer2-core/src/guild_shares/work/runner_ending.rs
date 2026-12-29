@@ -26,6 +26,7 @@ pub(super) const NOT_STARTED: &str = "not_started";
 /// every such reason: which of them it is says something of its owner's
 /// account, and everyone in the workspace reads what is said.
 pub(super) const NEEDS_PERSON: &str = "needs_person";
+pub(super) const QUESTION_FAILED: &str = "question_failed";
 pub(super) const GRANT_ENDED: &str = "grant_ended";
 pub(super) const UNREACHABLE: &str = "unreachable";
 pub(super) const TASK_REJECTED: &str = "task_rejected";
@@ -44,6 +45,7 @@ pub(super) fn said(word: &str) -> &'static str {
     match word {
         NOT_STARTED => "The Agent did not get to start this work.",
         NEEDS_PERSON => "The Agent cannot work until a person changes something on its side.",
+        QUESTION_FAILED => "The Agent could not ask for clarification on this ticket.",
         GRANT_ENDED => "The owner's permission for this Agent to take work has ended.",
         UNREACHABLE => {
             "The Agent's service did not reach the workspace in time and stopped the work."
@@ -252,6 +254,10 @@ pub(super) fn instead(refused: &GuildRunEnd, unfinished: bool) -> Option<GuildRu
         GuildRunEnd::Done { .. } | GuildRunEnd::WaitingForWork => Some(GuildRunEnd::Failed {
             code: OUTPUT_INCOMPLETE.to_owned(),
             again: false,
+        }),
+        GuildRunEnd::WaitingForAnswer { .. } => Some(GuildRunEnd::GivenBack {
+            why: QUESTION_FAILED.into(),
+            counts: true,
         }),
         GuildRunEnd::GivenBack { .. } | GuildRunEnd::Failed { .. } | GuildRunEnd::Waiting => None,
     }

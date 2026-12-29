@@ -31,6 +31,7 @@ fn run(hold: Option<GuildRunHold>) -> GuildRun {
             None => GuildRunPhase::Claiming,
         },
         hold,
+        question: None,
         ending: None,
         now: 1_800_000_000,
         asked_at: 1_800_000_000,

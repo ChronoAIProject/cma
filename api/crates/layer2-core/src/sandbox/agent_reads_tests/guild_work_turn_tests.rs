@@ -628,3 +628,52 @@ async fn a_turn_too_long_to_read_through_in_the_older_form_is_not_told() {
     let whole = GuildTurnAnswer::Whole("All three checks pass.".into());
     assert_eq!(turns.left_of(record(rows)).await, left(whole, counted));
 }
+
+#[tokio::test]
+async fn guild_question_requires_the_live_conversation_without_reading_private_rows() {
+    use crate::guild_shares::work::GuildQuestionCaller;
+    let t = Turns::new().await;
+    let mut agent = t.store.get_agent(&t.agent).await.unwrap().unwrap();
+    let revision = agent.revision;
+    let mut caller = GuildQuestionCaller {
+        agent_id: agent.id.clone(),
+        owner: agent.owner.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        conversation: "original".into(),
+    };
+    assert_eq!(t.turns.active(&caller).await.unwrap(), None);
+    agent.conversation.conversation_id = Some(caller.conversation.clone());
+    agent.conversation.active_turn = Some(TURN);
+    agent.conversation.last_seq = TURN;
+    agent.revision += 1;
+    t.store.save_agent(revision, agent).await.unwrap();
+    assert_eq!(t.turns.active(&caller).await.unwrap(), Some(TURN));
+    caller.conversation = "elsewhere".into();
+    assert_eq!(t.turns.active(&caller).await.unwrap(), None);
+    assert!(t.record.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn guild_question_needs_the_original_live_grant_and_mapping() {
+    let l = Launches::granted().await;
+    let service = l.serving();
+    let command = l.queued().await;
+    let record = GuildLaunchUse::admitted(
+        GuildLaunchUseId::generate(),
+        &l.grant,
+        "run-one",
+        command.receipt.envelope.command_id.clone(),
+        command.receipt.response_id.clone().unwrap(),
+        GRANTED,
+    );
+    assert!(service.question_granted(&record, WORKSPACE).await.unwrap());
+    assert!(!service
+        .question_granted(&record, "elsewhere")
+        .await
+        .unwrap());
+    l.grants.set_now(EXPIRES);
+    assert!(!service.question_granted(&record, WORKSPACE).await.unwrap());
+    l.grants.set_now(SOON);
+    l.share_moved_on(GuildShareState::Active).await;
+    assert!(!service.question_granted(&record, WORKSPACE).await.unwrap());
+}

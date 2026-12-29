@@ -14,6 +14,11 @@ use async_trait::async_trait;
 /// it means there.
 #[async_trait]
 pub trait GuildWorkLaunches: Send + Sync {
+    async fn permits_question(
+        &self,
+        record: &GuildLaunchUse,
+        workspace: &str,
+    ) -> Result<bool, crate::guild_shares::GuildShareError>;
     async fn ready(
         &self,
         share_id: &GuildShareId,
@@ -49,6 +54,13 @@ pub trait GuildWorkLaunches: Send + Sync {
 
 #[async_trait]
 impl GuildWorkLaunches for GuildLaunchService {
+    async fn permits_question(
+        &self,
+        record: &GuildLaunchUse,
+        workspace: &str,
+    ) -> Result<bool, crate::guild_shares::GuildShareError> {
+        self.question_granted(record, workspace).await
+    }
     async fn ready(
         &self,
         share_id: &GuildShareId,
