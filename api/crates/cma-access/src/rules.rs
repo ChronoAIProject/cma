@@ -183,6 +183,24 @@ pub fn opening_available<E>(erasing: Result<bool, E>) -> Result<Option<()>, E> {
     }
 }
 
+// Rule — Preserve the standing source result and use the unavailable error only for a failed join.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures joined_opening_result(joined, unavailable, out)))]
+pub fn joined_opening<T, E, J>(joined: Result<Result<T, E>, J>, unavailable: E) -> Result<T, E> {
+    match joined {
+        Ok(result) => result,
+        Err(_) => Err(unavailable),
+    }
+}
+
+// Rule — Publish the original opening only when the source returned a successful opening.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_publication_result(outcome, out)))]
+pub fn opening_to_publish<T, E>(outcome: &Result<Option<T>, E>) -> Option<&T> {
+    match outcome {
+        Ok(Some(opening)) => Some(opening),
+        _ => None,
+    }
+}
+
 // Rule — Independent authority has no revalidation deadline. Other authority retains the exact supplied deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures capability_revalidation_deadline(independent, deadline, out)))]
 pub fn revalidation_deadline<T>(independent: bool, deadline: Option<T>) -> Option<T> {

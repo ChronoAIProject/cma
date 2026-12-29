@@ -99,6 +99,17 @@ pub open spec fn opening_availability<E>(erasing: Result<bool, E>, out: Result<O
     &&& (erasing is Err ==> out == Err(erasing->Err_0))
 }
 
+pub open spec fn joined_opening_result<T, E, J>(joined: Result<Result<T, E>, J>, unavailable: E, out: Result<T, E>) -> bool {
+    &&& (joined is Ok ==> out == joined->Ok_0)
+    &&& (joined is Err ==> out == Err(unavailable))
+}
+
+pub open spec fn opening_publication_result<T, E>(outcome: &Result<Option<T>, E>, out: Option<&T>) -> bool {
+    let successful = outcome is Ok && outcome->Ok_0 is Some;
+    (out is Some <==> successful)
+        && (successful ==> *(out->Some_0) == outcome->Ok_0->Some_0)
+}
+
 pub open spec fn capability_revalidation_deadline<T>(independent: bool, deadline: Option<T>, out: Option<T>) -> bool {
     &&& (out is Some <==> !independent && deadline is Some)
     &&& (out is Some ==> out->Some_0 == deadline->Some_0)

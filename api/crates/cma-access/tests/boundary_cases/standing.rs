@@ -103,6 +103,40 @@ async fn deferred_scope_preserves_denial_order_and_does_not_publish_it() {
     }
 }
 
+#[tokio::test]
+async fn deferred_scope_keeps_joined_refusals_and_maps_cancelled_tasks() {
+    let backing = Arc::new(Standing {
+        calls: AtomicUsize::new(0),
+        erasing: Ok(false),
+    });
+    let source: Arc<dyn AccountStanding> = backing.clone();
+    for (cancelled, expected) in [
+        (false, AccountDeletionError::Conflict),
+        (true, AccountDeletionError::Unavailable),
+    ] {
+        let task = if cancelled {
+            let task = tokio::spawn(std::future::pending());
+            task.abort();
+            task
+        } else {
+            tokio::spawn(async { Err(AccountDeletionError::Conflict) })
+        };
+        let published = Arc::new(OnceLock::new());
+        let (answer, standing) = scope_deferred_opening_standing(
+            source.clone(),
+            SubjectId::new("amy"),
+            published.clone(),
+            Some(task),
+            async { 19 },
+        )
+        .await;
+        assert_eq!(answer, 19);
+        assert_eq!(standing.err(), Some(expected));
+        assert!(published.get().is_none());
+    }
+    assert_eq!(backing.calls.load(Ordering::SeqCst), 0);
+}
+
 use cma_access::{
     deferred_standing::{
         authorize_after_deferred_standing, claim_deferred_standing, DeferredAuthorization,

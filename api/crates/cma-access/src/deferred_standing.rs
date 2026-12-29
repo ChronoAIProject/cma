@@ -41,7 +41,7 @@ impl DeferredOpeningStanding {
         crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
     }
 
-    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | tokio::sync::OnceCell, tokio::sync::Mutex and JoinHandle::await supply the result. Join failure mapping and publication selection are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | joined_opening and opening_to_publish prove join failure mapping and publication selection. The tokio::sync::OnceCell, tokio::sync::Mutex and JoinHandle lifecycle is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     pub async fn resolve(&self) -> DeferredStandingOutcome {
         let outcome = self
             .result
@@ -52,14 +52,11 @@ impl DeferredOpeningStanding {
                 };
                 let output = handle.await;
                 *guard = None;
-                match output {
-                    Ok(result) => result,
-                    Err(_) => Err(AccountDeletionError::Unavailable),
-                }
+                crate::rules::joined_opening(output, AccountDeletionError::Unavailable)
             })
             .await
             .clone();
-        if let Ok(Some(opening)) = &outcome {
+        if let Some(opening) = crate::rules::opening_to_publish(&outcome) {
             let _ = self.published.set(opening.clone());
         }
         outcome

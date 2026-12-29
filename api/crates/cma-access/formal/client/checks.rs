@@ -9,6 +9,27 @@ pub fn check_opening_availability() {
     assert(failed == Err(17_u8));
 }
 
+pub fn check_joined_opening_result() {
+    let refused = joined_opening::<u8, u8, u8>(Ok(Err(17)), 31);
+    assert(refused == Err(17)); // checks joined_opening_result with check_joined_opening_result in standing::deferred_scope_keeps_joined_refusals_and_maps_cancelled_tasks
+    let cancelled = joined_opening::<u8, u8, u8>(Err(23), 31);
+    assert(cancelled == Err(31));
+    let completed = joined_opening::<u8, u8, u8>(Ok(Ok(7)), 31);
+    assert(completed == Ok(7));
+}
+
+pub fn check_opening_publication_result() {
+    let outcome = Ok::<Option<u8>, u16>(Some(7));
+    let published = opening_to_publish(&outcome);
+    assert(published is Some && *(published->Some_0) == 7); // checks opening_publication_result with check_opening_publication_result in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    let absent = Ok::<Option<u8>, u16>(None);
+    let no_opening = opening_to_publish(&absent);
+    assert(no_opening is None);
+    let failed = Err::<Option<u8>, u16>(17);
+    let unpublished = opening_to_publish(&failed);
+    assert(unpublished is None);
+}
+
 pub fn check_capability_revalidation_deadline() {
     let independent = revalidation_deadline(true, Some(60_u64));
     assert(independent == None); // checks capability_revalidation_deadline with check_capability_revalidation_deadline in authorization::held_decisions_expire_without_removing_independent_operator_reads
