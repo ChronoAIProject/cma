@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -118,7 +118,7 @@
+ pub open spec fn ordered_opening_result<T, E>(
+     deferred: Result<(), E>, local: Result<(), E>, snapshot: Result<T, E>, out: Result<T, E>,
+ ) -> bool {
+-    &&& (deferred is Err ==> out == Err(deferred->Err_0))
+-    &&& (deferred is Ok && local is Err ==> out == Err(local->Err_0))
++    &&& (local is Err ==> out == Err(local->Err_0))
++    &&& (local is Ok && deferred is Err ==> out == Err(deferred->Err_0))
+     &&& (deferred is Ok && local is Ok ==> out == snapshot)
+ }

@@ -10,4 +10,4 @@
 +    &&& (same_basis ==> out == Err(BasisMismatch))
  }
 
- }
+ pub open spec fn ordered_opening_result<T, E>(

@@ -1,0 +1,14 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -242,9 +242,9 @@
+     local: Result<(), E>,
+     snapshot: Result<T, E>,
+ ) -> Result<T, E> {
+-    match deferred {
++    match local {
+         Err(error) => Err(error),
+-        Ok(()) => match local {
++        Ok(()) => match deferred {
+             Err(error) => Err(error),
+             Ok(()) => snapshot,
+         },

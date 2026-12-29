@@ -102,3 +102,147 @@ async fn deferred_scope_preserves_denial_order_and_does_not_publish_it() {
         }
     }
 }
+
+use cma_access::{
+    deferred_standing::{
+        authorize_after_deferred_standing, claim_deferred_standing, DeferredAuthorization,
+    },
+    CallerContext,
+};
+use cma_types::{
+    resource_access::{
+        AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceCapability,
+        ResourceTarget,
+    },
+    AgentId, Authorization, Caller,
+};
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum OpeningError {
+    Deferred(DeferredStandingRefusal),
+    Local,
+    Snapshot,
+}
+
+impl From<DeferredStandingRefusal> for OpeningError {
+    fn from(value: DeferredStandingRefusal) -> Self {
+        Self::Deferred(value)
+    }
+}
+
+struct Access {
+    source: Arc<dyn AccountStanding>,
+    refuse_local: bool,
+    local_checks: AtomicUsize,
+    snapshots: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl DeferredAuthorization for Access {
+    type Snapshot = ();
+    type Authorized = ();
+    type Error = OpeningError;
+
+    fn standing_source(&self) -> &Arc<dyn AccountStanding> {
+        &self.source
+    }
+
+    async fn require_caller_standing(&self, _: &SubjectId) -> Result<(), OpeningError> {
+        self.local_checks.fetch_add(1, Ordering::SeqCst);
+        if self.refuse_local {
+            return Err(OpeningError::Local);
+        }
+        Ok(())
+    }
+
+    async fn require_execution_active(&self) -> Result<(), OpeningError> {
+        Ok(())
+    }
+
+    async fn authorize_current_binding(
+        &self,
+        _: &CallerContext,
+        _: &ResourceTarget,
+        _: ResourceCapability,
+    ) -> Result<(), OpeningError> {
+        panic!("retained credentials cannot use binding authorization")
+    }
+
+    async fn opening_snapshot(&self, _: &ResourceTarget) -> Result<(), OpeningError> {
+        self.snapshots.fetch_add(1, Ordering::SeqCst);
+        Err(OpeningError::Snapshot)
+    }
+
+    async fn authorize_current_snapshot(
+        &self,
+        _: &CallerContext,
+        _: Option<&str>,
+        _: &ResourceTarget,
+        _: ResourceCapability,
+        _: AccessPurpose,
+        _: (),
+    ) -> Result<(), OpeningError> {
+        panic!("an unavailable snapshot cannot authorize the read")
+    }
+}
+
+#[tokio::test]
+async fn deferred_authorization_prefers_deferred_then_local_standing_before_snapshot() {
+    let subject = SubjectId::new("owner");
+    let context = CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(subject.clone(), Authorization::none()),
+        credential: CredentialContext {
+            subject: subject.clone(),
+            credential_id: "credential".into(),
+            issuer: "issuer".into(),
+        },
+        actor: ResourceActor::Human {
+            subject: subject.clone(),
+        },
+        memberships: vec![],
+    };
+    for (denied, refuse_local, expected) in [
+        (
+            true,
+            true,
+            OpeningError::Deferred(DeferredStandingRefusal::Erasing),
+        ),
+        (false, true, OpeningError::Local),
+        (false, false, OpeningError::Snapshot),
+    ] {
+        let source: Arc<dyn AccountStanding> = Arc::new(Standing {
+            calls: AtomicUsize::new(0),
+            erasing: Ok(denied),
+        });
+        let access = Access {
+            source: Arc::new(Standing {
+                calls: AtomicUsize::new(0),
+                erasing: Ok(false),
+            }),
+            refuse_local,
+            local_checks: AtomicUsize::new(0),
+            snapshots: AtomicUsize::new(0),
+        };
+        let (result, _) =
+            scope_deferred_opening_standing(source, subject.clone(), Arc::default(), None, async {
+                let deferred = claim_deferred_standing(&subject).unwrap();
+                authorize_after_deferred_standing(
+                    &access,
+                    &context,
+                    None,
+                    &ResourceTarget::Agent {
+                        agent_id: AgentId("agent".into()),
+                    },
+                    ResourceCapability::ViewDetails,
+                    AccessPurpose::Read,
+                    deferred,
+                )
+                .await
+            })
+            .await;
+        assert_eq!(result, Err(expected));
+        assert_eq!(access.local_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(access.snapshots.load(Ordering::SeqCst), 1);
+    }
+}

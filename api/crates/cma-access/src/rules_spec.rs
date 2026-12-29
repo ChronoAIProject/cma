@@ -115,4 +115,12 @@ pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMism
     &&& (!same_basis ==> out == Err(BasisMismatch))
 }
 
+pub open spec fn ordered_opening_result<T, E>(
+    deferred: Result<(), E>, local: Result<(), E>, snapshot: Result<T, E>, out: Result<T, E>,
+) -> bool {
+    &&& (deferred is Err ==> out == Err(deferred->Err_0))
+    &&& (deferred is Ok && local is Err ==> out == Err(local->Err_0))
+    &&& (deferred is Ok && local is Ok ==> out == snapshot)
+}
+
 }

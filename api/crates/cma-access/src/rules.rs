@@ -235,3 +235,18 @@ pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BasisMismatch;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordered_opening_result(deferred, local, snapshot, out)))]
+pub fn opening_result<T, E>(
+    deferred: Result<(), E>,
+    local: Result<(), E>,
+    snapshot: Result<T, E>,
+) -> Result<T, E> {
+    match deferred {
+        Err(error) => Err(error),
+        Ok(()) => match local {
+            Err(error) => Err(error),
+            Ok(()) => snapshot,
+        },
+    }
+}

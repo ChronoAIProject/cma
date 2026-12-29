@@ -160,3 +160,89 @@ pub fn peek_deferred_opening_standing(
 }
 
 pub use crate::rules::{require_standing as require_available, DeferredStandingRefusal};
+
+use cma_types::resource_access::{
+    AccessPurpose, CredentialSource, ResourceCapability, ResourceTarget,
+};
+
+use crate::CallerContext;
+
+#[async_trait::async_trait]
+pub trait DeferredAuthorization: Sync {
+    type Snapshot: Send;
+    type Authorized: Send;
+    type Error: Send + From<DeferredStandingRefusal>;
+
+    fn standing_source(&self) -> &Arc<dyn AccountStanding>;
+    async fn require_caller_standing(&self, subject: &SubjectId) -> Result<(), Self::Error>;
+    async fn require_execution_active(&self) -> Result<(), Self::Error>;
+    async fn authorize_current_binding(
+        &self,
+        context: &CallerContext,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<Self::Authorized, Self::Error>;
+    async fn opening_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<Self::Snapshot, Self::Error>;
+    async fn authorize_current_snapshot(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        snapshot: Self::Snapshot,
+    ) -> Result<Self::Authorized, Self::Error>;
+}
+
+// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | Task scheduling and ordered error propagation across the ports are unproved. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
+pub async fn authorize_after_deferred_standing<A: DeferredAuthorization>(
+    access: &A,
+    context: &CallerContext,
+    credential: Option<&str>,
+    target: &ResourceTarget,
+    capability: ResourceCapability,
+    purpose: AccessPurpose,
+    deferred: Arc<DeferredOpeningStanding>,
+) -> Result<A::Authorized, A::Error> {
+    let covered = deferred.covers(access.standing_source(), &context.caller.subject);
+    if context.credential_source == CredentialSource::Binding {
+        require_available(deferred.resolve().await)?;
+        if !covered {
+            access
+                .require_caller_standing(&context.caller.subject)
+                .await?;
+        }
+        access.require_execution_active().await?;
+        return access
+            .authorize_current_binding(context, target, capability)
+            .await;
+    }
+    // Overlap the opening standing check with the read-only opening snapshot.
+    let (standing, local, snapshot) = tokio::join!(
+        deferred.resolve(),
+        async {
+            if covered {
+                Ok(())
+            } else {
+                access
+                    .require_caller_standing(&context.caller.subject)
+                    .await
+            }
+        },
+        async {
+            access.require_execution_active().await?;
+            access.opening_snapshot(target).await
+        },
+    );
+    let snapshot = crate::rules::opening_result(
+        require_available(standing).map_err(A::Error::from),
+        local,
+        snapshot,
+    )?;
+    access
+        .authorize_current_snapshot(context, credential, target, capability, purpose, snapshot)
+        .await
+}

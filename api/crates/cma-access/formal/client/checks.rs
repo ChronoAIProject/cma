@@ -205,3 +205,18 @@ pub fn check_release_basis() {
 }
 
 }
+
+verus! {
+
+pub fn check_opening_precedence() {
+    let refused = opening_result::<u8, u8>(Err(3), Err(4), Err(5));
+    assert(refused == Err(3)); // checks ordered_opening_result with check_opening_precedence in standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
+    let local = opening_result::<u8, u8>(Ok(()), Err(4), Err(5));
+    assert(local == Err(4));
+    let snapshot = opening_result::<u8, u8>(Ok(()), Ok(()), Err(5));
+    assert(snapshot == Err(5));
+    let accepted = opening_result::<u8, u8>(Ok(()), Ok(()), Ok(6));
+    assert(accepted == Ok(6));
+}
+
+}

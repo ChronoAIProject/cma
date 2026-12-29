@@ -4,7 +4,8 @@ use std::{
 };
 
 use cma_access::deferred_standing::{
-    self, DeferredOpeningStanding, DeferredStandingOutcome, DeferredStandingRefusal,
+    self, DeferredAuthorization, DeferredOpeningStanding, DeferredStandingOutcome,
+    DeferredStandingRefusal,
 };
 use futures_util::future::BoxFuture;
 
@@ -14,8 +15,8 @@ use crate::{
 };
 
 use super::{
-    execution, AccessPurpose, AuthorizedResource, CallerContext, CredentialSource,
-    ResourceAccessError, ResourceAccessService, ResourceAccessStoreError, ResourceCapability,
+    execution, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
+    ResourceAccessService, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceCapability,
     ResourceTarget,
 };
 
@@ -24,17 +25,15 @@ pub(super) use cma_access::deferred_standing::claim_deferred_standing;
 pub(super) async fn resolve_deferred_standing(
     deferred: Arc<DeferredOpeningStanding>,
 ) -> Result<(), ResourceAccessError> {
-    map_deferred_standing(deferred.resolve().await)
+    deferred_standing::require_available(deferred.resolve().await).map_err(Into::into)
 }
 
-fn map_deferred_standing(outcome: DeferredStandingOutcome) -> Result<(), ResourceAccessError> {
-    deferred_standing::require_available(outcome).map_err(standing_refusal)
-}
-
-fn standing_refusal(refusal: DeferredStandingRefusal) -> ResourceAccessError {
-    match refusal {
-        DeferredStandingRefusal::Erasing => ResourceAccessError::AccountDeletionInProgress,
-        DeferredStandingRefusal::Unavailable => ResourceAccessStoreError::Unavailable.into(),
+impl From<DeferredStandingRefusal> for ResourceAccessError {
+    fn from(refusal: DeferredStandingRefusal) -> Self {
+        match refusal {
+            DeferredStandingRefusal::Erasing => Self::AccountDeletionInProgress,
+            DeferredStandingRefusal::Unavailable => ResourceAccessStoreError::Unavailable.into(),
+        }
     }
 }
 
@@ -57,7 +56,7 @@ impl ResourceAccessService {
     ) -> Result<(), ResourceAccessError> {
         deferred_standing::require_deferred_opening_standing(subject)
             .await
-            .map_err(standing_refusal)
+            .map_err(Into::into)
     }
 
     /// Borrow the matching in-flight check without consuming it.
@@ -66,8 +65,7 @@ impl ResourceAccessService {
         subject: &SubjectId,
     ) -> Option<BoxFuture<'static, Result<(), ResourceAccessError>>> {
         deferred_standing::peek_deferred_opening_standing(source, subject).map(|standing| {
-            Box::pin(async move { standing.await.map_err(standing_refusal) })
-                as BoxFuture<'static, _>
+            Box::pin(async move { standing.await.map_err(Into::into) }) as BoxFuture<'static, _>
         })
     }
 
@@ -80,49 +78,62 @@ impl ResourceAccessService {
         purpose: AccessPurpose,
         deferred: Arc<DeferredOpeningStanding>,
     ) -> BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>> {
-        Box::pin(async move {
-            let covered = deferred.covers(&self.standing, &context.caller.subject);
-            if context.credential_source == CredentialSource::Binding {
-                map_deferred_standing(deferred.resolve().await)?;
-                if !covered {
-                    self.require_account_available(&context.caller.subject, false)
-                        .await?;
-                }
-                if let Some(policy) = &self.execution {
-                    policy
-                        .require_active()
-                        .await
-                        .map_err(execution::access_error)?;
-                }
-                return self.authorize_binding(context, target, capability).await;
-            }
-            // Overlap the opening standing check with the read-only
-            // opening snapshot while preserving strict standing-first error order.
-            let (standing_result, local_standing, snapshot_result) = tokio::join!(
-                deferred.resolve(),
-                async {
-                    if covered {
-                        Ok(())
-                    } else {
-                        self.require_account_available(&context.caller.subject, false)
-                            .await
-                    }
-                },
-                async {
-                    if let Some(policy) = &self.execution {
-                        policy
-                            .require_active()
-                            .await
-                            .map_err(execution::access_error)?;
-                    }
-                    self.opening_snapshot(target, None).await
-                },
-            );
-            map_deferred_standing(standing_result)?;
-            local_standing?;
-            let snapshot = snapshot_result?;
-            self.authorize_with_snapshot(context, credential, target, capability, purpose, snapshot)
+        Box::pin(deferred_standing::authorize_after_deferred_standing(
+            self, context, credential, target, capability, purpose, deferred,
+        ))
+    }
+}
+
+#[async_trait::async_trait]
+impl DeferredAuthorization for ResourceAccessService {
+    type Snapshot = ResourceAccessSnapshot;
+    type Authorized = AuthorizedResource;
+    type Error = ResourceAccessError;
+
+    fn standing_source(&self) -> &Arc<dyn AccountStanding> {
+        &self.standing
+    }
+
+    async fn require_caller_standing(&self, subject: &SubjectId) -> Result<(), Self::Error> {
+        self.require_account_available(subject, false).await
+    }
+
+    async fn require_execution_active(&self) -> Result<(), Self::Error> {
+        if let Some(policy) = &self.execution {
+            policy
+                .require_active()
                 .await
-        })
+                .map_err(execution::access_error)?;
+        }
+        Ok(())
+    }
+
+    async fn authorize_current_binding(
+        &self,
+        context: &CallerContext,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<Self::Authorized, Self::Error> {
+        self.authorize_binding(context, target, capability).await
+    }
+
+    async fn opening_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<Self::Snapshot, Self::Error> {
+        self.opening_snapshot(target, None).await
+    }
+
+    async fn authorize_current_snapshot(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        snapshot: Self::Snapshot,
+    ) -> Result<Self::Authorized, Self::Error> {
+        self.authorize_with_snapshot(context, credential, target, capability, purpose, snapshot)
+            .await
     }
 }
