@@ -31,4 +31,12 @@ pub open spec fn funding_reconciliation_rule(exact: bool, terminal: bool, state:
     &&& (result is Retain) == (exact && !(state is InFlight) && !may_release)
 }
 
+pub open spec fn checkpoint_advance_rule(
+    exact: bool, before_version: u64, observed_version: u64,
+    requested: &PhaseState, observed: &PhaseState, result: bool,
+) -> bool {
+    &&& result ==> exact && before_version < observed_version && *requested == *observed
+    &&& (exact && before_version < observed_version && *requested == *observed) ==> result
+}
+
 } // verus!

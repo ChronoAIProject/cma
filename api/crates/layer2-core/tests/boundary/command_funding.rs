@@ -71,3 +71,20 @@ fn reconciling_a_terminal_command_releases_only_an_unstarted_hold() {
         FundingReconciliation::Retain
     ));
 }
+
+#[test]
+fn a_funding_transition_requires_the_exact_new_checkpoint() {
+    let charged = PhaseState::Settled(Effect::Finished { spent: 63 });
+    let wrong_charge = PhaseState::Settled(Effect::Finished { spent: 64 });
+    assert!(checkpoint_advanced(true, 9, 10, &charged, &charged));
+    assert!(!checkpoint_advanced(true, 9, 9, &charged, &charged));
+    assert!(!checkpoint_advanced(false, 9, 10, &charged, &charged));
+    assert!(!checkpoint_advanced(
+        true,
+        9,
+        10,
+        &charged,
+        &PhaseState::InFlight
+    ));
+    assert!(!checkpoint_advanced(true, 9, 10, &charged, &wrong_charge));
+}

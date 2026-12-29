@@ -20,4 +20,15 @@ pub fn terminal_reconciliation_needs_the_exact_hold() {
     assert(stale is CheckpointChanged && live is Retain && terminal is SettleReservedAsNotStarted); // checks funding_reconciliation_rule with terminal_reconciliation_needs_the_exact_hold in command_funding::reconciling_a_terminal_command_releases_only_an_unstarted_hold
 }
 
+pub fn advancing_funding_requires_the_exact_new_checkpoint() {
+    let charged = PhaseState::Settled(Effect::Finished { spent: 63 });
+    let wrong_charge = PhaseState::Settled(Effect::Finished { spent: 64 });
+    let advanced = checkpoint_advanced(true, 9, 10, &charged, &charged);
+    let duplicate = checkpoint_advanced(true, 9, 9, &charged, &charged);
+    let wrong_reservation = checkpoint_advanced(false, 9, 10, &charged, &charged);
+    let wrong_state = checkpoint_advanced(true, 9, 10, &charged, &PhaseState::InFlight);
+    let mismatched_charge = checkpoint_advanced(true, 9, 10, &charged, &wrong_charge);
+    assert(advanced && !duplicate && !wrong_reservation && !wrong_state && !mismatched_charge); // checks checkpoint_advance_rule with advancing_funding_requires_the_exact_new_checkpoint in command_funding::a_funding_transition_requires_the_exact_new_checkpoint
+}
+
 } // verus!

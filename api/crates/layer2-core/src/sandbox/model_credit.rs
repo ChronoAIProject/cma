@@ -13,7 +13,7 @@ mod agent;
 pub mod funding_phase;
 pub(in crate::sandbox) use agent::FundedAgentMessage;
 pub use agent::{AgentModelGateway, AgentTurnFunding, ModelPhaseRequest};
-use funding_phase::{dispatch_readback, DispatchReadback};
+use funding_phase::{checkpoint_advanced, dispatch_readback, DispatchReadback};
 pub use funding_phase::{Effect, PhaseState};
 
 /// No deployed adapter currently certifies the payer and bounds each phase.
@@ -240,8 +240,13 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
                 FundingError::ReconciliationRequired
             }
         })?;
-        require_transition(&held, &permit, PhaseState::InFlight)
-            .map_err(|_| FundingError::ReconciliationRequired)?;
+        require_transition(
+            &held.reservation,
+            held.version,
+            &permit,
+            PhaseState::InFlight,
+        )
+        .map_err(|_| FundingError::ReconciliationRequired)?;
         let effect = self
             .gateway
             .execute(&permit, request)
@@ -337,10 +342,7 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
             request_digest: self.gateway.digest(request),
         };
         let next = self.authority.advance(checkpoint, &request).await?;
-        require_reservation(&next, &request)?;
-        if next.state != PhaseState::Reserved || next.version <= checkpoint.version {
-            return Err(FundingError::CheckpointChanged);
-        }
+        require_transition(&request, checkpoint.version, &next, PhaseState::Reserved)?;
         Ok(next)
     }
 
@@ -365,7 +367,12 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
             return Err(FundingError::ReconciliationRequired);
         }
         let settled = self.authority.settle(permit, effect).await?;
-        require_transition(permit, &settled, PhaseState::Settled(effect))?;
+        require_transition(
+            &permit.reservation,
+            permit.version,
+            &settled,
+            PhaseState::Settled(effect),
+        )?;
         Ok(settled)
     }
 }
@@ -377,13 +384,20 @@ fn require_reservation(held: &Checkpoint, request: &Reservation) -> Result<(), F
     Ok(())
 }
 
+// formal: core — Compare the retained reservation and transfer versions and states to the checkpoint rule. | funding_phase::checkpoint_advanced
 fn require_transition(
-    before: &Checkpoint,
+    expected: &Reservation,
+    version: NonZeroU64,
     after: &Checkpoint,
     state: PhaseState,
 ) -> Result<(), FundingError> {
-    require_reservation(after, &before.reservation)?;
-    if after.version <= before.version || after.state != state {
+    if !checkpoint_advanced(
+        after.reservation == *expected,
+        version.get(),
+        after.version.get(),
+        &state,
+        &after.state,
+    ) {
         return Err(FundingError::CheckpointChanged);
     }
     Ok(())

@@ -95,3 +95,29 @@ pub fn funding_reconciliation(
         _ => FundingReconciliation::Retain,
     }
 }
+
+// Rule — Accept an authority readback only for the same reservation, a newer version, and the exact requested state and charge.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_advance_rule(exact, before_version, observed_version, requested, observed, result)))]
+pub fn checkpoint_advanced(
+    exact: bool,
+    before_version: u64,
+    observed_version: u64,
+    requested: &PhaseState,
+    observed: &PhaseState,
+) -> bool {
+    if !exact || before_version >= observed_version {
+        return false;
+    }
+    match (requested, observed) {
+        (PhaseState::Reserved, PhaseState::Reserved)
+        | (PhaseState::InFlight, PhaseState::InFlight)
+        | (PhaseState::Settled(Effect::NotStarted), PhaseState::Settled(Effect::NotStarted)) => {
+            true
+        }
+        (
+            PhaseState::Settled(Effect::Finished { spent: expected }),
+            PhaseState::Settled(Effect::Finished { spent }),
+        ) => *expected == *spent,
+        _ => false,
+    }
+}
