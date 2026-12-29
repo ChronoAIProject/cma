@@ -4,6 +4,9 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use crate::test_markers::wait_for_marker;
+#[cfg(target_os = "linux")]
+use crate::test_markers::wait_for_pids;
 use layer3_adapter::wire::v4::CommandPlan;
 
 fn root(name: &str) -> std::path::PathBuf {
@@ -216,7 +219,7 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     let (mut sibling, identity) = setup_sibling();
     let plan = CommandPlan {
         commands: vec![
-            "printf 'once\\n' >> runs; sleep 30 & child=$!; printf '%s %s' \"$$\" \"$child\" > writers; wait \"$child\"".into(),
+            "printf 'once\\n' >> runs; sleep 30 & child=$!; printf '%s %s\\n' \"$$\" \"$child\" > writers; wait \"$child\"".into(),
         ],
         timeout_seconds: 30,
         total_timeout_seconds: 30,
@@ -226,18 +229,7 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     let caller = tokio::spawn(async move {
         run_workspace_setup(&task_config, &task_operation, &task_cwd, &plan).await
     });
-    let writers = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let Ok(value) = std::fs::read_to_string(cwd.join("writers")) {
-                if value.split_whitespace().count() == 2 {
-                    break value;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let writers = wait_for_pids::<2>(&cwd.join("writers"), Duration::from_secs(5)).await;
     caller.abort();
     assert!(caller.await.unwrap_err().is_cancelled());
     tokio::time::timeout(
@@ -252,10 +244,7 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     .await
     .unwrap()
     .unwrap();
-    for pid in writers
-        .split_whitespace()
-        .map(|value| value.parse::<i32>().unwrap())
-    {
+    for pid in writers {
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
@@ -283,7 +272,7 @@ async fn workspace_setup_refuses_finality_for_a_detached_writer() {
     let plan = CommandPlan {
         commands: vec![r#"
 setsid /bin/sh -c 'exec 3>held; cd /; printf "%s\n" "$$" >&3; exec /bin/sleep 30' </dev/null >/dev/null 2>&1 &
-while [ ! -s held ]; do /bin/sleep 0.01; done
+while ! IFS= read -r recorded 2>/dev/null < held; do /bin/sleep 0.01; done
 "#.into()],
         timeout_seconds: 5,
         total_timeout_seconds: 5,
@@ -297,11 +286,7 @@ while [ ! -s held ]; do /bin/sleep 0.01; done
         std::future::ready(vec![identity]),
     )
     .await;
-    let pid = std::fs::read_to_string(checkout.join("held"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let [pid] = wait_for_pids(&checkout.join("held"), Duration::from_secs(5)).await;
     let was_alive = unsafe { libc::kill(pid, 0) } == 0;
     let recovery = join_workspace_setup(&config, &operation, &checkout).await;
     assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
@@ -360,8 +345,8 @@ async fn refused_setup_finality_is_joined_against_the_same_record() {
     // The straggler outlives the two-second proof window, then exits.
     let plan = CommandPlan {
         commands: vec![r#"
-setsid /bin/sh -c 'printf "%s" "$$" > straggler; exec /bin/sleep 4' </dev/null >/dev/null 2>&1 &
-while [ ! -s straggler ]; do /bin/sleep 0.01; done
+setsid /bin/sh -c 'printf "%s\n" "$$" > straggler; exec /bin/sleep 4' </dev/null >/dev/null 2>&1 &
+while ! IFS= read -r recorded 2>/dev/null < straggler; do /bin/sleep 0.01; done
 "#
         .into()],
         timeout_seconds: 5,
@@ -370,10 +355,7 @@ while [ ! -s straggler ]; do /bin/sleep 0.01; done
     };
     let refused = run_workspace_setup(&config, &operation, &checkout, &plan).await;
     assert_eq!(refused.unwrap_err().code, "command_writer_unconfirmed");
-    let straggler: i32 = std::fs::read_to_string(checkout.join("straggler"))
-        .unwrap()
-        .parse()
-        .unwrap();
+    let [straggler] = wait_for_pids(&checkout.join("straggler"), Duration::from_secs(5)).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         while crate::writer_process::process_table()
             .unwrap()
@@ -414,13 +396,10 @@ async fn recovered_setup_without_join_proof_preserves_a_writer_outside_its_check
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while std::fs::read(checkout.join("held")).as_deref().ok() != Some(b"ready") {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    wait_for_marker(&checkout.join("held"), Duration::from_secs(5), |content| {
+        (content == "ready").then_some(())
     })
-    .await
-    .unwrap();
+    .await;
 
     let error = join_workspace_setup(&config, &operation, &checkout)
         .await
