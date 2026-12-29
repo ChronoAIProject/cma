@@ -1,5 +1,46 @@
 verus! {
 
+pub fn check_short_read_retention() {
+    let read = short_read_grant();
+    assert(read.view_details && read.view_history && !read.view_files); // checks short_read_retention with check_short_read_retention in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    assert(!read.view_artifacts && !read.interact && !read.resolve_approval && !read.operate_agent);
+    assert(!read.manage_sandbox && !read.manage_bridge && !read.manage_sharing);
+}
+
+pub fn check_view_grant_result() {
+    let narrow = view_grant(false);
+    assert(narrow.view_details && narrow.view_history && narrow.view_artifacts && !narrow.view_files); // checks view_grant_result with check_view_grant_result in authorization::capability_profiles_preserve_exact_grant_sets
+    let whole = view_grant(true);
+    assert(whole.view_details && whole.view_history && whole.view_artifacts && whole.view_files);
+    assert(!whole.interact && !whole.resolve_approval && !whole.operate_agent);
+    assert(!whole.manage_sandbox && !whole.manage_bridge && !whole.manage_sharing);
+}
+
+pub fn check_interaction_grant_result() {
+    let agent = interaction_grant();
+    assert(agent.interact && agent.resolve_approval && agent.operate_agent); // checks interaction_grant_result with check_interaction_grant_result in authorization::capability_profiles_preserve_exact_grant_sets
+    assert(!agent.view_details && !agent.view_history && !agent.view_artifacts && !agent.view_files);
+    assert(!agent.manage_sandbox && !agent.manage_bridge && !agent.manage_sharing);
+}
+
+pub fn check_owner_grant_result() {
+    let owner = owner_grant();
+    assert(owner.manage_sandbox && owner.manage_bridge && owner.manage_sharing); // checks owner_grant_result with check_owner_grant_result in authorization::capability_profiles_preserve_exact_grant_sets
+    assert(owner.view_details && owner.view_history && owner.view_artifacts && owner.view_files);
+    assert(owner.interact && owner.resolve_approval && owner.operate_agent);
+}
+
+pub fn check_binding_grant_result() {
+    let parent = binding_grant(true);
+    assert(parent.manage_sandbox && !parent.interact); // checks binding_grant_result with check_binding_grant_result in authorization::capability_profiles_preserve_exact_grant_sets
+    assert(!parent.view_details && !parent.view_history && !parent.view_artifacts && !parent.view_files);
+    assert(!parent.resolve_approval && !parent.operate_agent && !parent.manage_bridge && !parent.manage_sharing);
+    let agent = binding_grant(false);
+    assert(agent.view_details && agent.view_history && agent.interact && agent.operate_agent);
+    assert(!agent.view_artifacts && !agent.view_files && !agent.resolve_approval);
+    assert(!agent.manage_sandbox && !agent.manage_bridge && !agent.manage_sharing);
+}
+
 pub fn check_opening_authorization_rule() {
     let matching_binding = opening_authorization(true, true);
     assert(matching_binding == OpeningAuthorization::Binding { require_local: false }); // checks opening_authorization_rule with check_opening_authorization_rule in standing::opening_uses_binding_without_snapshot_and_reuses_only_matching_standing

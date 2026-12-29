@@ -8,7 +8,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, CapabilityResult, OrganizationShareGrant},
+    rules::{self, CapabilityGrant, CapabilityResult, OrganizationShareGrant},
     CallerContext,
 };
 
@@ -73,7 +73,7 @@ impl AccessDecision {
 
     /// The caller must read current ownership, shares and isolation from the
     /// resource policy store for each decision. Historical audit is not a store.
-    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | BTreeSet::retain filters the grants and SystemTime and Tokio Instant supply expiry. short_read_allowed proves read eligibility and earliest_deadline proves selection between the two bounds. Exact retained capabilities are open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | short_read_allowed checks eligibility, short_read_grant selects the retained fields and earliest_deadline selects the clock bounds. BTreeSet::retain and the enum projection remain open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn evaluate(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -89,12 +89,10 @@ impl AccessDecision {
             return Ok(Self::empty());
         }
         let mut result = Self::evaluate_authority(context, scope, shares, purpose, now)?;
-        result.capabilities.retain(|capability| {
-            matches!(
-                capability,
-                ResourceCapability::ViewDetails | ResourceCapability::ViewHistory
-            )
-        });
+        let short_read = rules::short_read_grant();
+        result
+            .capabilities
+            .retain(|capability| enabled(short_read).any(|selected| selected == *capability));
         result.independent.clear();
         if let Some(deadline) = context.credential_deadline() {
             result.deadline = Some(earliest_clock_deadline(result.deadline, deadline));
@@ -286,19 +284,12 @@ impl AccessDecision {
         result
     }
 
-    // formal: blocked — Give the binding only its permitted Agent or parent capabilities. | resource grants | BTreeSet::extend stores the capabilities and String::to_owned copies the binding ID. The exact grant list for each branch and audit attribution are open. | binding::binding_lineage_checks_every_parent_and_both_owner_identities
+    // formal: blocked — Give the binding only its permitted Agent or parent capabilities. | resource grants | binding_grant proves the selected grants. BTreeSet stores them and str::to_owned copies the binding ID. Exact projection to the observation remains open. | authorization::capability_profiles_preserve_exact_grant_sets
     pub fn binding(binding_id: &str, generation: u64, revive_parent: bool) -> Self {
         let mut result = Self::empty();
-        result.capabilities.extend(if revive_parent {
-            vec![ResourceCapability::ManageSandbox]
-        } else {
-            vec![
-                ResourceCapability::ViewDetails,
-                ResourceCapability::ViewHistory,
-                ResourceCapability::Interact,
-                ResourceCapability::OperateAgent,
-            ]
-        });
+        result
+            .capabilities
+            .extend(enabled(rules::binding_grant(revive_parent)));
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::ExternalBinding {
             binding_id: binding_id.to_owned(),
@@ -388,37 +379,39 @@ impl AccessDecision {
         self.deadline = Some(earliest_clock_deadline(self.deadline, deadline));
     }
 
-    // formal: blocked — Give detail, history and artifact reads and the authorized file access. | resource grants | BTreeSet::extend and BTreeSet::insert store the requested view grants. The exact read set and conditional file grant are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: core — Add the proved viewing capabilities to the retained BTreeSet. | rules::view_grant
     fn grant_view(&mut self, files: bool) {
-        self.capabilities.extend([
-            ResourceCapability::ViewDetails,
-            ResourceCapability::ViewHistory,
-            ResourceCapability::ViewArtifacts,
-        ]);
-        if files {
-            self.capabilities.insert(ResourceCapability::ViewFiles);
-        }
+        self.capabilities.extend(enabled(rules::view_grant(files)));
     }
 
-    // formal: blocked — Give the exact interaction and approval capabilities. | resource grants | BTreeSet::extend stores the interaction grants. The exact grant set is open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: core — Add the proved interaction capabilities to the retained BTreeSet. | rules::interaction_grant
     fn grant_interaction(&mut self) {
-        self.capabilities.extend([
-            ResourceCapability::Interact,
-            ResourceCapability::ResolveApproval,
-            ResourceCapability::OperateAgent,
-        ]);
+        self.capabilities
+            .extend(enabled(rules::interaction_grant()));
     }
 
-    // formal: blocked — Give the total set of owner capabilities. | resource grants | BTreeSet::extend and the view and interaction methods store the owner grants. The exact combined grant set is open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: core — Add the proved owner capabilities to the retained BTreeSet. | rules::owner_grant
     fn grant_owner(&mut self) {
-        self.grant_view(true);
-        self.grant_interaction();
-        self.capabilities.extend([
-            ResourceCapability::ManageSandbox,
-            ResourceCapability::ManageBridge,
-            ResourceCapability::ManageSharing,
-        ]);
+        self.capabilities.extend(enabled(rules::owner_grant()));
     }
+}
+
+// formal: blocked — Enumerate each selected capability in declaration order. | grant projection | The iterator projects the cma-types ResourceCapability enum outside this crate's Verus import. Each actual grant rule specifies the selected fields. Exact enum projection remains open. | authorization::capability_profiles_preserve_exact_grant_sets
+fn enabled(grant: CapabilityGrant) -> impl Iterator<Item = ResourceCapability> {
+    [
+        (ResourceCapability::ViewDetails, grant.view_details),
+        (ResourceCapability::ViewHistory, grant.view_history),
+        (ResourceCapability::ViewArtifacts, grant.view_artifacts),
+        (ResourceCapability::ViewFiles, grant.view_files),
+        (ResourceCapability::Interact, grant.interact),
+        (ResourceCapability::ResolveApproval, grant.resolve_approval),
+        (ResourceCapability::OperateAgent, grant.operate_agent),
+        (ResourceCapability::ManageSandbox, grant.manage_sandbox),
+        (ResourceCapability::ManageBridge, grant.manage_bridge),
+        (ResourceCapability::ManageSharing, grant.manage_sharing),
+    ]
+    .into_iter()
+    .filter_map(|(capability, selected)| selected.then_some(capability))
 }
 
 // formal: core — Compare the supplied clock value with the retained bound and choose the exact earlier value. | rules::earliest_deadline

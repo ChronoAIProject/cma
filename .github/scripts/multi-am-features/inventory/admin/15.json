@@ -56,7 +56,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
+        "sha256": "5d35db97a31d05160541b212d2a9820ade405befe29a5f3bc8d58286b8b0a57b"
       }
     ]
   },
@@ -103,7 +103,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
+        "sha256": "5d35db97a31d05160541b212d2a9820ade405befe29a5f3bc8d58286b8b0a57b"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
@@ -186,7 +186,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
+        "sha256": "5d35db97a31d05160541b212d2a9820ade405befe29a5f3bc8d58286b8b0a57b"
       },
       {
         "path": "api/crates/layer2-core/src/resource_access/sharing_service.rs",
@@ -320,7 +320,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
+        "sha256": "5d35db97a31d05160541b212d2a9820ade405befe29a5f3bc8d58286b8b0a57b"
       }
     ]
   }

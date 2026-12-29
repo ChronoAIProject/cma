@@ -289,6 +289,104 @@ pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CapabilityGrant {
+    pub view_details: bool,
+    pub view_history: bool,
+    pub view_artifacts: bool,
+    pub view_files: bool,
+    pub interact: bool,
+    pub resolve_approval: bool,
+    pub operate_agent: bool,
+    pub manage_sandbox: bool,
+    pub manage_bridge: bool,
+    pub manage_sharing: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const NO_GRANT: CapabilityGrant = CapabilityGrant {
+    view_details: false,
+    view_history: false,
+    view_artifacts: false,
+    view_files: false,
+    interact: false,
+    resolve_approval: false,
+    operate_agent: false,
+    manage_sandbox: false,
+    manage_bridge: false,
+    manage_sharing: false,
+};
+
+// Rule — Short reads can retain details and history only.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures short_read_retention(out)))]
+pub fn short_read_grant() -> CapabilityGrant {
+    CapabilityGrant {
+        view_details: true,
+        view_history: true,
+        ..NO_GRANT
+    }
+}
+
+// Rule — Viewing gives detail, history and artifact reads and the authorized file access.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures view_grant_result(files, out)))]
+pub fn view_grant(files: bool) -> CapabilityGrant {
+    CapabilityGrant {
+        view_details: true,
+        view_history: true,
+        view_artifacts: true,
+        view_files: files,
+        ..NO_GRANT
+    }
+}
+
+// Rule — Interaction grants conversation, approval and Agent operation authority only.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures interaction_grant_result(out)))]
+pub fn interaction_grant() -> CapabilityGrant {
+    CapabilityGrant {
+        interact: true,
+        resolve_approval: true,
+        operate_agent: true,
+        ..NO_GRANT
+    }
+}
+
+// Rule — The owner gets all resource capabilities.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_grant_result(out)))]
+pub fn owner_grant() -> CapabilityGrant {
+    CapabilityGrant {
+        view_details: true,
+        view_history: true,
+        view_artifacts: true,
+        view_files: true,
+        interact: true,
+        resolve_approval: true,
+        operate_agent: true,
+        manage_sandbox: true,
+        manage_bridge: true,
+        manage_sharing: true,
+    }
+}
+
+// Rule — A binding for parent revival may manage its Sandbox. An Agent binding gets details, history, interaction and Agent operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures binding_grant_result(revive_parent, out)))]
+pub fn binding_grant(revive_parent: bool) -> CapabilityGrant {
+    if revive_parent {
+        CapabilityGrant {
+            manage_sandbox: true,
+            ..NO_GRANT
+        }
+    } else {
+        CapabilityGrant {
+            view_details: true,
+            view_history: true,
+            interact: true,
+            operate_agent: true,
+            ..NO_GRANT
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrganizationShareGrant {
     ViewOnly,

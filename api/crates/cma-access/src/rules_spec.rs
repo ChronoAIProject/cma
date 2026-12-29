@@ -169,6 +169,42 @@ pub open spec fn request_bound_authority(is_read: bool, unexpired: bool, out: bo
     !out <==> !is_read || !unexpired
 }
 
+pub open spec fn capability_groups(
+    grant: CapabilityGrant,
+    view: (bool, bool, bool, bool),
+    interaction: (bool, bool, bool),
+    management: (bool, bool, bool),
+) -> bool {
+    &&& (grant.view_details, grant.view_history, grant.view_artifacts, grant.view_files) == view
+    &&& (grant.interact, grant.resolve_approval, grant.operate_agent) == interaction
+    &&& (grant.manage_sandbox, grant.manage_bridge, grant.manage_sharing) == management
+}
+
+pub open spec fn short_read_retention(out: CapabilityGrant) -> bool {
+    capability_groups(out, (true, true, false, false), (false, false, false), (false, false, false))
+}
+
+pub open spec fn view_grant_result(files: bool, out: CapabilityGrant) -> bool {
+    capability_groups(out, (true, true, true, files), (false, false, false), (false, false, false))
+}
+
+pub open spec fn interaction_grant_result(out: CapabilityGrant) -> bool {
+    capability_groups(out, (false, false, false, false), (true, true, true), (false, false, false))
+}
+
+pub open spec fn owner_grant_result(out: CapabilityGrant) -> bool {
+    capability_groups(out, (true, true, true, true), (true, true, true), (true, true, true))
+}
+
+pub open spec fn binding_grant_result(revive_parent: bool, out: CapabilityGrant) -> bool {
+    capability_groups(
+        out,
+        (!revive_parent, !revive_parent, false, false),
+        (!revive_parent, false, !revive_parent),
+        (revive_parent, false, false),
+    )
+}
+
 pub open spec fn organization_share_grant(
     role_share: bool, admin: bool, whole: bool, isolated: bool, full_grant: bool,
     result: OrganizationShareGrant,
