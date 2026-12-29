@@ -69,6 +69,7 @@ fn detail_names_order_and_projection() {
 fn request_summary_preserves_values_without_normalizing_them() {
     let detail = ActivityDetail::from_stored([
         ("runtime".into(), " omitted ".into()),
+        ("scope_owner".into(), " owner ".into()),
         ("activity_channel".into(), " web ".into()),
         ("request_id".into(), " 42 ".into()),
         ("request_method".into(), " POST ".into()),
@@ -85,6 +86,8 @@ fn request_summary_preserves_values_without_normalizing_them() {
     );
     assert_eq!(summary.request_summary(), summary);
     assert_eq!(detail.get(DetailKey::Runtime), Some(" omitted "));
+    assert_eq!(detail.get(DetailKey::ScopeOwner), Some(" owner "));
+    assert_eq!(summary.get(DetailKey::ScopeOwner), None);
 }
 
 #[test]

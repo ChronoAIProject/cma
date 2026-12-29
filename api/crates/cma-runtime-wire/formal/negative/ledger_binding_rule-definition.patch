@@ -1,0 +1,4 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -18 +17,0 @@
+-        &&& ledger_hex::ledger_hex_rule(vstd::utf8::encode_utf8(binding.candidate_sha256@), 64)

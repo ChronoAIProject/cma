@@ -1,9 +1,8 @@
 --- a/src/activity_detail/plan_spec.rs
 +++ b/src/activity_detail/plan_spec.rs
-@@ -76,5 +76,5 @@
-
+@@ -108,4 +108,4 @@
  pub open spec fn mask_member(mask: u32, key: DetailKey, r: bool) -> bool {
--    r == ((mask & (1u32 << key as u32)) != 0)
-+    true
+-    r == ((mask / detail_key_weight(key)) % 2 == 1)
++    key is ActivityChannel || key is ScopeOwner || r == ((mask / detail_key_weight(key)) % 2 == 1)
  }
  }

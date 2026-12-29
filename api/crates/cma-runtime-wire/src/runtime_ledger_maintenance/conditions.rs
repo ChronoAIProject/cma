@@ -48,25 +48,6 @@ pub fn validate_binding(binding: BindingFields<'_>) -> Result<(), LedgerBindingR
     Ok(())
 }
 
-// Rule — Invalid evidence wins over a difference between otherwise valid bindings.
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires binding_comparison_ready(binding, accepted, same_value),
-    ensures binding_comparison_rule(binding, accepted, same_value, result),
-))]
-pub fn validate_binding_for(
-    binding: BindingFields<'_>,
-    accepted: BindingFields<'_>,
-    same_value: impl FnOnce() -> bool,
-) -> Result<(), LedgerBindingRefusal> {
-    validate_binding(binding)?;
-    validate_binding(accepted)?;
-    if same_value() {
-        Ok(())
-    } else {
-        Err(LedgerBindingRefusal::BindingChanged)
-    }
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum BindingTextField {
