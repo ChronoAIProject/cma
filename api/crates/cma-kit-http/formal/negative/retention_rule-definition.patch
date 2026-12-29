@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -277,8 +277,7 @@
+@@ -282,8 +282,7 @@
  }
 
  pub open spec fn retention_rule(enabled: bool, empty: bool, result: RetentionMode) -> bool {

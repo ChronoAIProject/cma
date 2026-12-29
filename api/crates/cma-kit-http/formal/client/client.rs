@@ -2,6 +2,14 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_forwarded_token_rule() {
+    let mut tokens = Vec::new();
+    tokens.push("existing");
+    proof { reveal_strlit(""); }
+    let actual = append_forwarded_token(&mut tokens, "");
+    assert(!actual && tokens@.len() == 1 && tokens@[0]@ == "existing"@); // checks forwarded_token_rule with check_forwarded_token_rule in forwarded_peer_precedence_and_network_prefix
+}
+
 pub fn check_canonical_address_rule() {
     let actual = canonical_address(Address::V6(0xffffc0000213));
     assert(actual == Address::V4(0xc0000213)); // checks canonical_address_rule with check_canonical_address_rule in forwarded_peer_precedence_and_network_prefix

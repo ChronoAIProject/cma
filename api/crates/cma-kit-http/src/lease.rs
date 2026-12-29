@@ -37,7 +37,7 @@ impl Lease {
         }
     }
 
-    // formal: blocked — Sample the clock and carry out the observed lease transition under its lock. | lease_batch_charges_literal_token_counts
+    // formal: blocked — Tokio Instant arithmetic supplies elapsed time and expiry to the checked lease window transition. | lease_batch_charges_literal_token_counts
     fn observe(&mut self, now: Instant, observe: fn(LeaseEvent)) {
         let observation = crate::rules::lease_observation(
             now.duration_since(self.window_started).as_nanos(),
@@ -54,7 +54,7 @@ impl Lease {
         }
     }
 
-    // formal: blocked — Emit the checked discarded balance, then install the new balance under the lease lock. | lease_batch_charges_literal_token_counts
+    // formal: blocked — Call the supplied fn(LeaseEvent) before installing the checked post-discard balance. | lease_batch_charges_literal_token_counts
     fn discard(&mut self, observe: fn(LeaseEvent)) {
         let (discarded, balance) = crate::rules::discard_plan(self.remaining);
         observe(LeaseEvent::Discarded(discarded));

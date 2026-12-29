@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -428,7 +428,7 @@
+@@ -437,7 +437,7 @@
      ))]
      while index < classes.len() {
          if index != released && classes[index] {

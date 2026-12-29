@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -223,6 +223,6 @@
+@@ -232,6 +232,6 @@
  pub fn normalize_address(address: Address) -> Address {
      match canonical_address(address) {
          v4 @ Address::V4(_) => v4,

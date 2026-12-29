@@ -148,6 +148,15 @@ pub fn forwarded_index(length: usize, skipped: usize) -> Option<usize> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures forwarded_token_rule(old(tokens)@, token, final(tokens)@, result)))]
+pub fn append_forwarded_token<'a>(tokens: &mut Vec<&'a str>, token: &'a str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    tokens.push(token);
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pseudo_v4_rule(first, result)))]
 pub fn pseudo_v4(first: u8) -> bool {
     first >= 240
