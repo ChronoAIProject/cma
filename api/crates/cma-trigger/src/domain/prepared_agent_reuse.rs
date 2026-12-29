@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use layer2_core::sandbox::{Agent, AgentOrigin};
 use layer2_core::Caller;
 
+use crate::rules::{prepared_agent_action, PreparedAgentAction};
+
 use super::{
     LaunchPageRequest, LaunchService, LaunchServiceError, PublicTrigger, MAX_LAUNCH_PAGE_SIZE,
 };
@@ -48,14 +50,15 @@ impl LaunchService {
                 else {
                     continue;
                 };
-                if !launch.resolved_agent_matches(&agent) {
-                    return Err(corrupt());
-                }
-                if !agent.status.is_live()
-                    || !matches!(agent.origin, AgentOrigin::WorkspaceProfile { .. })
-                    || agent.work.warm_conversation_id.is_none()
-                {
-                    continue;
+                match prepared_agent_action(
+                    launch.resolved_agent_matches(&agent),
+                    agent.status.is_live(),
+                    matches!(agent.origin, AgentOrigin::WorkspaceProfile { .. }),
+                    agent.work.warm_conversation_id.is_some(),
+                ) {
+                    PreparedAgentAction::RefuseLineage => return Err(corrupt()),
+                    PreparedAgentAction::Skip => continue,
+                    PreparedAgentAction::ValidateConversation => {}
                 }
                 agent.validate_conversation().map_err(|_| corrupt())?;
                 if newest

@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -275,8 +275,10 @@
+ 
+ pub open spec fn prepared_agent_result(lineage_matches: bool, live: bool, prepared_origin: bool, warm_conversation: bool, result: PreparedAgentAction) -> bool {
+     let eligible = live && prepared_origin && warm_conversation;
+-    &&& (result is RefuseLineage) == !lineage_matches
+-    &&& (result is Skip) == (lineage_matches && !eligible)
+-    &&& (result is ValidateConversation) == (lineage_matches && eligible)
+-}
+-}
++    !lineage_matches || {
++        &&& (result is RefuseLineage) == !lineage_matches
++        &&& (result is Skip) == (lineage_matches && !eligible)
++        &&& (result is ValidateConversation) == (lineage_matches && eligible)
++    }
++}
++}

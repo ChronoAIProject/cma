@@ -288,4 +288,30 @@ pub fn check_driver_failure() {
     assert(corrupt.code@ == "launch_resource_invalid"@ && !corrupt.retryable);
 }
 
+
+pub fn check_command_replay() {
+    assert("0123"@ != "0124"@) by(compute);
+    let mismatch = same_command_fingerprint("0123", "0124");
+    assert(!mismatch); // checks command_replay_result with check_command_replay in exact_replayed_command_identity
+    let same = same_command_fingerprint("0123", "0123");
+    assert(same);
+}
+
+pub fn check_admission_recovery() {
+    let lookup = reconcile_failed_admission(10u8, Err::<Option<u64>, u8>(11));
+    assert(lookup == Err(11)); // checks admission_recovery_result with check_admission_recovery in failed_admission_replay_precedence
+    let absent = reconcile_failed_admission(10u8, Ok::<Option<u64>, u8>(None));
+    assert(absent == Err(10));
+    let committed = reconcile_failed_admission(10u8, Ok(Some(42u64)));
+    assert(committed == Ok(42));
+}
+
+pub fn check_prepared_agent_action() {
+    let crossed = prepared_agent_action(false, false, false, false);
+    assert(crossed is RefuseLineage); // checks prepared_agent_result with check_prepared_agent_action in prepared_agent_refusal_precedence
+    let unprepared = prepared_agent_action(true, true, false, true);
+    assert(unprepared is Skip);
+    let ready = prepared_agent_action(true, true, true, true);
+    assert(ready is ValidateConversation);
+}
 }

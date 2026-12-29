@@ -1,4 +1,6 @@
 //! Reconcile durable Launch commands before admitting new work.
+use crate::rules::same_command_fingerprint;
+
 use super::{
     store_error, LaunchCreateResult, LaunchService, LaunchServiceError, PublicTriggerId, SubjectId,
 };
@@ -20,7 +22,7 @@ impl LaunchService {
         else {
             return Ok(None);
         };
-        if existing.command_fingerprint != command_fingerprint {
+        if !same_command_fingerprint(&existing.command_fingerprint, command_fingerprint) {
             return Err(LaunchServiceError::IdempotencyKeyReused);
         }
         Ok(Some(LaunchCreateResult {

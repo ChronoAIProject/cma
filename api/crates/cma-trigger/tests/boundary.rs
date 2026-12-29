@@ -675,3 +675,44 @@ fn launch_driver_failure_codes_details_and_retry_classes() {
         );
     }
 }
+
+#[test]
+fn exact_replayed_command_identity() {
+    assert!(same_command_fingerprint("0123", "0123"));
+    assert!(!same_command_fingerprint("0123", "0124"));
+    assert!(!same_command_fingerprint("0123", "012"));
+    assert!(!same_command_fingerprint("abcd", "ABCD"));
+}
+
+#[test]
+fn failed_admission_replay_precedence() {
+    assert_eq!(reconcile_failed_admission("original", Ok(Some(42))), Ok(42));
+    assert_eq!(
+        reconcile_failed_admission("original", Ok::<Option<u64>, _>(None)),
+        Err("original")
+    );
+    assert_eq!(
+        reconcile_failed_admission("original", Err::<Option<u64>, _>("lookup")),
+        Err("lookup")
+    );
+}
+
+#[test]
+fn prepared_agent_refusal_precedence() {
+    use PreparedAgentAction::*;
+    assert_eq!(
+        prepared_agent_action(false, true, true, true),
+        RefuseLineage
+    );
+    assert_eq!(
+        prepared_agent_action(false, false, false, false),
+        RefuseLineage
+    );
+    assert_eq!(prepared_agent_action(true, false, true, true), Skip);
+    assert_eq!(prepared_agent_action(true, true, false, true), Skip);
+    assert_eq!(prepared_agent_action(true, true, true, false), Skip);
+    assert_eq!(
+        prepared_agent_action(true, true, true, true),
+        ValidateConversation
+    );
+}

@@ -722,3 +722,44 @@ pub fn driver_failure(kind: DriverFailureKind) -> LaunchResourceError {
         }
     }
 }
+
+// Rule — A retained Launch command may be replayed only for its exact request fingerprint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_replay_result(stored, requested, result)))]
+pub fn same_command_fingerprint(stored: &str, requested: &str) -> bool {
+    stored == requested
+}
+
+// Rule — After an admission failure, prefer a concurrently committed replay, preserve the original failure if there is no replay, and propagate a replay lookup failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_recovery_result(original, replay, result)))]
+pub fn reconcile_failed_admission<T, E>(original: E, replay: Result<Option<T>, E>) -> Result<T, E> {
+    match replay {
+        Ok(Some(replay)) => Ok(replay),
+        Ok(None) => Err(original),
+        Err(lookup) => Err(lookup),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparedAgentAction {
+    RefuseLineage,
+    Skip,
+    ValidateConversation,
+}
+
+// Rule — Refuse a crossed Launch binding even if the Agent is ineligible; only live prepared Agents with a warm conversation proceed to validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_agent_result(lineage_matches, live, prepared_origin, warm_conversation, result)))]
+pub fn prepared_agent_action(
+    lineage_matches: bool,
+    live: bool,
+    prepared_origin: bool,
+    warm_conversation: bool,
+) -> PreparedAgentAction {
+    if !lineage_matches {
+        PreparedAgentAction::RefuseLineage
+    } else if !live || !prepared_origin || !warm_conversation {
+        PreparedAgentAction::Skip
+    } else {
+        PreparedAgentAction::ValidateConversation
+    }
+}

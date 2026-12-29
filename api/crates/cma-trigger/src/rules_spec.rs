@@ -263,4 +263,20 @@ pub open spec fn driver_failure_result(kind: DriverFailureKind, result: LaunchRe
     &&& result.safe_detail@ == driver_failure_detail(kind)@
     &&& result.retryable == (kind is DependencyUnavailable || kind is SandboxNotReady || kind is GlobalSandboxCapacity || kind is SandboxChanged)
 }
+
+pub open spec fn command_replay_result(stored: &str, requested: &str, result: bool) -> bool {
+    result == (stored@ == requested@)
+}
+
+pub open spec fn admission_recovery_result<T, E>(original: E, replay: Result<Option<T>, E>, result: Result<T, E>) -> bool {
+    &&& replay is Ok ==> (match replay->Ok_0 { Some(value) => result == Ok(value), None => result == Err(original) })
+    &&& replay is Err ==> result == Err(replay->Err_0)
+}
+
+pub open spec fn prepared_agent_result(lineage_matches: bool, live: bool, prepared_origin: bool, warm_conversation: bool, result: PreparedAgentAction) -> bool {
+    let eligible = live && prepared_origin && warm_conversation;
+    &&& (result is RefuseLineage) == !lineage_matches
+    &&& (result is Skip) == (lineage_matches && !eligible)
+    &&& (result is ValidateConversation) == (lineage_matches && eligible)
+}
 }

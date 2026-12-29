@@ -7,7 +7,7 @@ use layer2_core::profiles::{SandboxProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
 use layer2_core::{now_rfc3339, Caller, Capability, LaunchId, SubjectId};
 
-use crate::rules::record_landing_consent;
+use crate::rules::{reconcile_failed_admission, record_landing_consent};
 
 use super::launch_service_support::{
     append_resolution_events, connection_error, create_result, request_fingerprint,
@@ -320,19 +320,16 @@ impl LaunchService {
         .await;
         match result {
             Ok(created) => Ok(created),
-            Err(original) => match self
-                .replayed_command(
+            Err(original) => reconcile_failed_admission(
+                original,
+                self.replayed_command(
                     &caller.subject,
                     public_id,
                     &command_key_hash,
                     &command_fingerprint,
                 )
-                .await
-            {
-                Ok(Some(replay)) => Ok(replay),
-                Ok(None) => Err(original),
-                Err(lookup) => Err(lookup),
-            },
+                .await,
+            ),
         }
     }
 
