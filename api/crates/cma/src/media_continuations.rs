@@ -191,3 +191,7 @@ fn project_error(error: MediaError) -> BindingMediaError {
         MediaError::Unavailable => BindingMediaError::Unavailable,
     }
 }
+
+#[cfg(test)]
+#[path = "media_continuations_protocol_tests.rs"]
+mod protocol_tests;

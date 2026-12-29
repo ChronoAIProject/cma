@@ -144,7 +144,7 @@ fn valid_digest(value: &str) -> bool {
 }
 
 /// Digest the complete original retained Activity without dropping any fields.
-pub(super) fn activity_digest(value: serde_json::Value) -> String {
+pub fn activity_digest(value: serde_json::Value) -> String {
     fn sort(value: serde_json::Value) -> serde_json::Value {
         match value {
             serde_json::Value::Object(object) => {
@@ -162,7 +162,3 @@ pub(super) fn activity_digest(value: serde_json::Value) -> String {
     }
     sha256(&serde_json::to_vec(&sort(value)).expect("JSON serialization"))
 }
-
-#[cfg(test)]
-#[path = "protocol_tests.rs"]
-mod tests;

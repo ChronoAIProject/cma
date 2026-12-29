@@ -1,4 +1,4 @@
-use super::*;
+use super::protocol::*;
 use cmaeg_core::media_continuation as gateway;
 use serde_json::json;
 

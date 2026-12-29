@@ -1,3 +1,5 @@
+use cma_conversation_service::media_continuations::MediaError;
+
 struct Peer {
     active: AtomicBool,
     outage: AtomicBool,
@@ -54,27 +56,23 @@ struct LostReceipt {
 }
 #[async_trait::async_trait]
 impl MediaUploadStore for LostReceipt {
-    async fn get_media_upload(
-        &self,
-        id: &str,
-    ) -> Result<Option<MediaUploadRecord>, cma_conversation_service::media_continuations::MediaError>
-    {
+    async fn get_media_upload(&self, id: &str) -> Result<Option<MediaUploadRecord>, MediaError> {
         self.store.get_media_upload(id).await
     }
     async fn reserve_media_upload(
         &self,
         value: &MediaUploadRecord,
-    ) -> Result<MediaUploadRecord, cma_conversation_service::media_continuations::MediaError> {
+    ) -> Result<MediaUploadRecord, MediaError> {
         self.store.reserve_media_upload(value).await
     }
     async fn complete_media_upload(
         &self,
         value: &MediaUploadRecord,
         receipt: &AgentAttachment,
-    ) -> Result<MediaUploadRecord, cma_conversation_service::media_continuations::MediaError> {
+    ) -> Result<MediaUploadRecord, MediaError> {
         let saved = self.store.complete_media_upload(value, receipt).await?;
         if self.lose.swap(false, Ordering::SeqCst) {
-            Err(cma_conversation_service::media_continuations::MediaError::Unavailable)
+            Err(MediaError::Unavailable)
         } else {
             Ok(saved)
         }
