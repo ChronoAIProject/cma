@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -414,7 +414,7 @@
+@@ -431,7 +431,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_agent_rule(owner, caller, live, stopping, result)))]
  pub fn scope_agent_matches(owner: &str, caller: &str, live: bool, stopping: bool) -> bool {

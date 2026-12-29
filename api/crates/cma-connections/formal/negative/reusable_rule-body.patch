@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -140,7 +140,7 @@
+@@ -157,7 +157,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reusable_rule(usable, forced, refreshed, result)))]
  pub fn reusable_token(usable: bool, forced: bool, refreshed: bool) -> bool {

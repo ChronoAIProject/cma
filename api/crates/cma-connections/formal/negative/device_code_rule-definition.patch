@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -154,8 +154,7 @@
+@@ -164,8 +164,7 @@
  }
 
  pub open spec fn device_code_rule(code: Seq<u8>, result: bool) -> bool {

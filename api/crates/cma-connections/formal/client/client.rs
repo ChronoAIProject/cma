@@ -2,6 +2,14 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_login_update_rule() {
+    let mut state = 1u64;
+    let mut cache = Some(7u64);
+    let mut lease = Some(9u64);
+    apply_login_update(&mut state, &mut cache, &mut lease, Some(2), None);
+    assert(state == 2 && cache == Some(7u64) && lease == Some(9u64)); // checks login_update_rule with check_login_update_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
 pub fn check_login_heartbeat_rule() {
     let actual = observe_login_heartbeat(true, false, Some(60_000_000_000));
     assert(actual is Keep); // checks login_heartbeat_rule with check_login_heartbeat_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents

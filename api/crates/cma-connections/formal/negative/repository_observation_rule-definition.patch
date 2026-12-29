@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -141,7 +141,7 @@
+@@ -151,7 +151,7 @@
  }
 
  pub open spec fn repository_observation_rule(approval: bool, access_target: bool, result: bool) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -171,7 +171,7 @@
+@@ -181,7 +181,7 @@
  }
 
  pub open spec fn prerequisite_rows_rule(expected: usize, rows: usize, sets_match: bool, result: bool) -> bool {

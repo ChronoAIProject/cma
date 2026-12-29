@@ -55,6 +55,16 @@ pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: 
     !result <==> (!expired || writes_expiry)
 }
 
+pub open spec fn login_update_rule<S, C, L>(
+    state: S, cache: Option<C>, lease: Option<L>, new_state: Option<S>, new_cache: Option<C>,
+    after_state: S, after_cache: Option<C>, after_lease: Option<L>,
+) -> bool {
+    &&& (new_state is None ==> after_state == state)
+    &&& (new_state is Some ==> after_state == new_state->Some_0)
+    &&& (new_cache is None ==> after_cache == cache && after_lease == lease)
+    &&& (new_cache is Some ==> after_cache == new_cache && after_lease is None)
+}
+
 pub open spec fn token_expiry_rule(remaining: Option<u128>, result: bool) -> bool {
     result <==> (remaining is Some && remaining->Some_0 > 120 * 1_000_000_000)
 }

@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -280,7 +280,7 @@
+@@ -297,7 +297,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_completion_rule(observed, expected, success, result)))]
  pub fn native_completion(observed: &str, expected: &str, success: bool) -> NativeLoginCompletion {

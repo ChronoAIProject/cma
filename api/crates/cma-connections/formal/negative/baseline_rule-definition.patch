@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -229,7 +229,7 @@
+@@ -239,7 +239,7 @@
  }
 
  pub open spec fn baseline_rule(baseline: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {

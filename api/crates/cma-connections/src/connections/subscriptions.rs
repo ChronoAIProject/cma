@@ -258,7 +258,7 @@ impl CodexSubscriptions {
         }
     }
 
-    // formal: blocked — Update only the pending owner intent with the expiry exception. Compare-and-set and heartbeat ordering remain open. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    // formal: blocked — SystemTime supplies the heartbeat and the async SubscriptionStore port commits the checked state, cache and lease update. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     async fn update_login(
         &self,
         owner: &SubjectId,
@@ -286,13 +286,13 @@ impl CodexSubscriptions {
                 return Err(SubscriptionError::Expired);
             }
             login.heartbeat_at = SystemTime::now();
-            if let Some(state) = state {
-                login.state = state;
-            }
-            if let Some(cache) = cache.as_ref() {
-                next.cache = Some(cache.clone());
-                next.refresh_lease = None;
-            }
+            crate::rules::apply_login_update(
+                &mut login.state,
+                &mut next.cache,
+                &mut next.refresh_lease,
+                state,
+                cache.clone(),
+            );
             next.revision += 1;
             if self.store.replace(&current, next).await? {
                 return Ok(());

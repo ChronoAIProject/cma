@@ -19,7 +19,7 @@ enum AuthorizationPurpose {
     SkillCatalog,
 }
 
-// formal: blocked — Check the caller before looking up a target and send the selected services into browser consent. Authentication and provider effects remain open. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
+// formal: blocked — The auth service_authorization port and async ConnectionTargets::services supply browser policy, target ownership and provider initiation for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
 pub(super) async fn start<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,

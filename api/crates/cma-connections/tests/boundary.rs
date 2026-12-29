@@ -15,7 +15,9 @@ use axum::{
 use cma_am_auth::auth::{test_support::contract_auth, AuthState};
 use cma_connections::{
     router,
-    subscription_store::{DeviceLogin, PendingLogin, SubscriptionRecord, SubscriptionStore},
+    subscription_store::{
+        DeviceLogin, PendingLogin, RefreshLease, SubscriptionRecord, SubscriptionStore,
+    },
     BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionTarget, ConnectionTargets,
     ConsentCaller, SubscriptionError, SubscriptionTokens,
 };
@@ -377,8 +379,20 @@ async fn subscription_status_and_cancel_keep_terminal_and_foreign_intents() {
     {
         let mut record = store.0.lock().unwrap();
         record.pending.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(600);
+        record.cache = Some(cma_am_auth::SecretValue::new("existing-cache".into()));
+        record.refresh_lease = Some(RefreshLease {
+            holder: "existing-refresh".into(),
+            expires_at: SystemTime::UNIX_EPOCH,
+        });
     }
     subscriptions.cancel(&owner, INTENT).await.unwrap();
+    {
+        let record = store.0.lock().unwrap();
+        assert_eq!(record.cache.as_ref().unwrap().expose(), "existing-cache");
+        let lease = record.refresh_lease.as_ref().unwrap();
+        assert_eq!(lease.holder, "existing-refresh");
+        assert_eq!(lease.expires_at, SystemTime::UNIX_EPOCH);
+    }
     assert_eq!(
         subscriptions.status(&owner, INTENT).await.unwrap().state,
         BrokerHandoffState::Cancelled

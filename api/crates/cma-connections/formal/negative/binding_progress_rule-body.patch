@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -366,7 +366,7 @@
+@@ -383,7 +383,7 @@
      }
      match confirmed {
          Some(generation) => BindingProgress::Applied {

@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -336,7 +336,7 @@
+@@ -353,7 +353,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_match_rule(stored, requested, result)))]
  pub fn same_login(stored: &str, requested: &str) -> bool {

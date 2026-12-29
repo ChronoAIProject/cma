@@ -130,6 +130,23 @@ pub fn refuses_expired_write(expired: bool, writes_expiry: bool) -> bool {
     expired && !writes_expiry
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures login_update_rule(*old(state), *old(cache), *old(lease), new_state, new_cache, *final(state), *final(cache), *final(lease))))]
+pub fn apply_login_update<S, C, L>(
+    state: &mut S,
+    cache: &mut Option<C>,
+    lease: &mut Option<L>,
+    new_state: Option<S>,
+    new_cache: Option<C>,
+) {
+    if let Some(new_state) = new_state {
+        *state = new_state;
+    }
+    if let Some(new_cache) = new_cache {
+        *cache = Some(new_cache);
+        *lease = None;
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures token_expiry_rule(remaining, result)))]
 pub fn usable_token(remaining: Option<u128>) -> bool {
     match remaining {
