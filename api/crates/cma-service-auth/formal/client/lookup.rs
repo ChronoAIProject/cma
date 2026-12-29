@@ -5,13 +5,13 @@ verus! {
 
 pub fn check_lookup_order() {
     let hit = plan_lookup(Some((1u32, true)), Some(2u32), Some(3u32), Some(4u32));
-    assert(hit == Lookup::Cached(1u32)); // checks lookup_plan as key-lookup with lookup::check_lookup_order in cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown
+    assert(hit == Lookup::Cached(1u32));
     let join = plan_lookup(Some((1u32, false)), Some(2u32), Some(3u32), Some(4u32));
     assert(join == Lookup::Join(2u32));
     let missing = plan_lookup(Some((1u32, false)), None::<u32>, Some(3u32), Some(4u32));
     assert(missing == Lookup::UnknownKey);
     let failure = plan_lookup(None::<(u32, bool)>, None::<u32>, Some(3u32), Some(4u32));
-    assert(failure == Lookup::Cooldown(4u32, 3u32));
+    assert(failure == Lookup::Cooldown(4u32, 3u32)); // checks lookup_plan as key-lookup with lookup::check_lookup_order in refresh_and_cooldown_preserve_the_cause_and_later_delay
     let throttled = plan_lookup(None::<(u32, bool)>, None::<u32>, Some(3u32), None::<u32>);
     assert(throttled == Lookup::Throttled);
     let refresh = plan_lookup(Some((1u32, false)), None::<u32>, None::<u32>, Some(4u32));
@@ -22,10 +22,11 @@ pub fn check_refresh_publication_order() {
     let success = plan_refresh_publication(true);
     let ghost expected = seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure,
         RefreshStep::UpdateGate, RefreshStep::Publish, RefreshStep::ClearFlight];
-    assert(success@ == expected); // checks refresh_publication_rule as key-publication with lookup::check_refresh_publication_order in refresh_and_cooldown_preserve_the_cause_and_later_delay
+    assert(success@ == expected);
     let failure = plan_refresh_publication(false);
-    assert(failure@ == seq![RefreshStep::UpdateGate, RefreshStep::RecordFailure,
-        RefreshStep::Publish, RefreshStep::ClearFlight]);
+    let ghost expected = seq![RefreshStep::UpdateGate, RefreshStep::RecordFailure,
+        RefreshStep::Publish, RefreshStep::ClearFlight];
+    assert(failure@ == expected); // checks refresh_publication_rule as key-publication with lookup::check_refresh_publication_order in refresh_and_cooldown_preserve_the_cause_and_later_delay
 }
 
 }
