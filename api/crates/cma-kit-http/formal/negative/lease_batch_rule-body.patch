@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -76,7 +76,7 @@
+@@ -85,7 +85,7 @@
      let ceiling = (limit / 20).max(1);
      let floor = if limit >= 1_000 {
          (limit / 60).clamp(3, 16).min(ceiling)

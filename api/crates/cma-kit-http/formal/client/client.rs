@@ -2,6 +2,13 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_release_stage_rule() {
+    let mut classes = [true, true];
+    assert(classes@ =~= seq![true, true]);
+    let actual = release_stage(&mut classes, 0);
+    assert(actual && classes@[0] == false && classes@[1] == true); // checks release_stage_rule with check_release_stage_rule in admission_waiters_and_stage_refusal_order
+}
+
 pub fn check_measured_lease_batch_rule() {
     let actual = measured_lease_batch(600, &LeaseWindow { arrivals: 30, previous_arrivals: 6 }, 1);
     assert(actual == 6); // checks measured_lease_batch_rule with check_measured_lease_batch_rule in lease_batch_charges_literal_token_counts
@@ -170,8 +177,8 @@ pub fn check_stage_rule() {
 }
 
 pub fn check_registration_rule() {
-    let actual = registration(true, false, false, 2, 2);
-    assert(actual is Duplicate); // checks registration_rule with check_registration_rule in admission_waiters_and_stage_refusal_order
+    let actual = registration(StageIdentity { caller: [1; 32], target: [2; 32], class: 1 }, false, false, false, 1, 2);
+    assert(match actual { Registration::Accept(identity) => identity.caller@[0] == 1 && identity.target@[0] == 2 && identity.class == 1, _ => false }); // checks registration_rule with check_registration_rule in admission_waiters_and_stage_refusal_order
 }
 
 pub fn check_lease_batch_rule() {

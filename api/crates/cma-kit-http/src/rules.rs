@@ -48,14 +48,23 @@ pub fn valid_stage(class: usize, classes: usize, demand: u32) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StageIdentity {
+    pub caller: [u8; 32],
+    pub target: [u8; 32],
+    pub class: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Registration {
-    Accept,
+    Accept(StageIdentity),
     Duplicate,
     Capacity,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures registration_rule(caller_busy, target_busy, known, callers, max, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures registration_rule(identity, caller_busy, target_busy, known, callers, max, result)))]
 pub fn registration(
+    identity: StageIdentity,
     caller_busy: bool,
     target_busy: bool,
     known: bool,
@@ -67,7 +76,7 @@ pub fn registration(
     } else if !known && callers >= max {
         Registration::Capacity
     } else {
-        Registration::Accept
+        Registration::Accept(identity)
     }
 }
 
@@ -405,6 +414,16 @@ pub fn keep_caller(classes: &[bool], released: usize) -> bool {
         index += 1;
     }
     false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires released < N,
+    ensures release_stage_rule(old(classes)@, released, final(classes)@, result)
+))]
+pub fn release_stage<const N: usize>(classes: &mut [bool; N], released: usize) -> bool {
+    let keep = keep_caller(classes, released);
+    classes[released] = false;
+    keep
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_is_current_rule(sampled, current, result)))]

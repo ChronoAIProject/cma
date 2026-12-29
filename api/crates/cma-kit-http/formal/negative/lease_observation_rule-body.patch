@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -348,6 +348,6 @@
+@@ -357,6 +357,6 @@
              },
              previous_arrivals,
          },
