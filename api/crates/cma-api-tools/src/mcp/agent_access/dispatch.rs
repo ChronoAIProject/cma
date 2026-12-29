@@ -1,12 +1,13 @@
 use super::*;
 use crate::request_rules::{
-    admit_authenticated, checked_proposal, setup_rpc, tool_discovery_sections, tool_target,
-    AdmissionRefusal, SetupRpc, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
+    admit_authenticated, checked_proposal, setup_rpc, tool_discovery_sections, tool_request_id,
+    tool_target, AdmissionRefusal, SetupRpc, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
 const TOOL: &str = PROPOSAL_TOOL;
 
+// formal: blocked — Execute the checked MCP decisions through async Layer 2 ports and serde_json decoding. | rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
     let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
         state.auth.authenticate(capability).await.map(Some)
@@ -23,7 +24,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
         Err(AdmissionRefusal::RateLimit) => return busy(),
     };
     if let Some(requester) = requester {
-        let Some(id) = rpc.id else {
+        let Ok(id) = tool_request_id(rpc.id) else {
             return rpc_error(Value::Null, -32600, "Tool calls require a request ID");
         };
         let call: Call = match serde_json::from_value(rpc.params) {

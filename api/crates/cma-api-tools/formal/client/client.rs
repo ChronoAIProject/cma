@@ -2,9 +2,9 @@ use cma_api_tools::request_rules::{
     accept_headers, admit_authenticated, authentication_refusal, bearer_prefix, capability_offset,
     checked_proposal, classify_frame, document_request_body_limit, is_document_tool_call,
     rate_admission, rate_window_live, setup_rpc, terminal_outcome, tool_discovery_sections,
-    tool_target, uses_tool_authentication, valid_capability_suffix, valid_initialize_params,
-    valid_rpc_id, AdmissionRefusal, AuthRefusal, Frame, HeaderRefusal, RpcId, SetupRpc,
-    TerminalUnsupported, ToolSection, ToolTarget,
+    tool_request_id, tool_target, uses_tool_authentication, valid_capability_suffix,
+    valid_initialize_params, valid_rpc_id, AdmissionRefusal, AuthRefusal, Frame, HeaderRefusal,
+    RpcId, SetupRpc, TerminalUnsupported, ToolSection, ToolTarget,
 };
 use vstd::prelude::*;
 
@@ -177,6 +177,13 @@ verus! {
         assert(cursor == SetupRpc::InvalidListCursor(8));
         let ping = setup_rpc("ping", Some(9u64), false, false);
         assert(ping == SetupRpc::Ping(9));
+    }
+
+    pub fn check_tool_request_id() {
+        let missing = tool_request_id::<u64>(None);
+        assert(missing.is_err()); // checks tool_request_id_rule with check_tool_request_id in rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
+        let supplied = tool_request_id(Some(7u64));
+        assert(supplied == Ok(7));
     }
 
     pub fn check_authenticated_rate() {

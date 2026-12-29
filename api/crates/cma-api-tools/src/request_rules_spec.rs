@@ -99,6 +99,15 @@ verus! {
         method@ == "tools/call"@
     }
 
+    pub open spec fn tool_request_id_rule<T>(
+        id: Option<T>, result: Result<T, MissingToolRequestId>,
+    ) -> bool {
+        match result {
+            Ok(echo) => id == Some(echo),
+            Err(_) => id.is_none(),
+        }
+    }
+
     pub open spec fn authenticated_rate_rule<T, E>(
         authentication: Result<T, E>,
         admitted: bool,

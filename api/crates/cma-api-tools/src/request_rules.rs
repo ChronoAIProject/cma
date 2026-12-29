@@ -224,6 +224,16 @@ pub fn uses_tool_authentication(method: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct MissingToolRequestId;
+
+// Rule — A tool call keeps its exact request ID, and an absent ID refuses the call.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tool_request_id_rule(id, result)))]
+pub fn tool_request_id<T>(id: Option<T>) -> Result<T, MissingToolRequestId> {
+    id.ok_or(MissingToolRequestId)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AdmissionRefusal<E> {
     Authentication(E),
     RateLimit,
