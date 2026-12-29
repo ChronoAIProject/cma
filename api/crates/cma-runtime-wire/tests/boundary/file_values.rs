@@ -99,6 +99,8 @@ fn file_rename_requires_distinct_siblings_and_valid_destination_leaf() {
         ("dir/.old", "dir/.new", true),
         ("dir/.old", "dir/..new", true),
         ("dir/sub/old", "dir/sub/new", true),
+        ("a/b/c", "a/d", false),
+        ("a/b/c", "a/b/\u{2003}\u{a0}", false),
         ("dir/old", "dir/ new ", true),
         ("dir/old", "dir/\u{2003}new\u{a0}", true),
         ("dir/old", "dir/\u{200b}", true),

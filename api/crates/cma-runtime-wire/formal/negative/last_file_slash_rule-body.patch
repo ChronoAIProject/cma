@@ -1,5 +1,16 @@
 --- a/src/agent_filesystem/file_values.rs
 +++ b/src/agent_filesystem/file_values.rs
-@@ -105 +105 @@
--            return Some(end);
-+            return Some(0);
+@@ -104,2 +104,13 @@
+         if bytes[end] == b'/' {
++            let mut first = 0;
++            #[cfg_attr(verus_keep_ghost, verus_spec(
++                invariant end < bytes@.len(), first <= end,
++                decreases end - first,
++            ))]
++            while first < end {
++                if bytes[first] == b'/' {
++                    return Some(first);
++                }
++                first += 1;
++            }
+             return Some(end);
