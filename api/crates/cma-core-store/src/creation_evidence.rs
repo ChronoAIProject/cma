@@ -5,6 +5,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("creation_evidence_spec.rs");
 
+use runtime_proofs::*;
+
+mod runtime_proofs {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($step:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
 /// A persisted Sandbox ID uses the server namespace and a bounded ASCII suffix.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures creation_sandbox_id(id, r)))]
 pub fn valid_sandbox_id(id: &str) -> bool {
@@ -33,6 +43,18 @@ pub fn valid_sandbox_id(id: &str) -> bool {
             || byte == b'_'
             || byte == b'-')
         {
+            proof! {
+                let position = index as int;
+                assert(!sandbox_id_character(bytes@[position]));
+                assert(!(forall |i: int| 4 <= i < bytes@.len() ==>
+                    sandbox_id_character(#[trigger] bytes@[i]))) by {
+                    if forall |i: int| 4 <= i < bytes@.len() ==>
+                        sandbox_id_character(#[trigger] bytes@[i])
+                    {
+                        assert(sandbox_id_character(bytes@[position]));
+                    }
+                }
+            }
             return false;
         }
         index += 1;
