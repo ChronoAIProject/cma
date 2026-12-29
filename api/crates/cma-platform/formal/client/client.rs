@@ -260,6 +260,15 @@ pub fn check_profile_page_limit() {
     assert(!zero);
 }
 
+pub fn check_profile_page_has_next() {
+    let exact = profile_page_has_next(2, 2);
+    assert(!exact); // checks profile_page_has_next_rule with check_profile_page_has_next in operator::profile_pagination_preserves_bounds_and_cursor_precedence
+    let more = profile_page_has_next(3, 2);
+    assert(more);
+    let empty = profile_page_has_next(0, 1);
+    assert(!empty);
+}
+
 pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
     requires
         bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],

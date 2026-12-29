@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
-use crate::rules::profile_page_limit_allowed;
+use crate::rules::{profile_page_has_next, profile_page_limit_allowed};
 
 use super::{
     AgentProfile, AgentProfileRevision, MarketplaceLocator, ProfileCapacityBounds, ProfileError,
@@ -333,7 +333,7 @@ fn profile_page<T: Clone>(
     if let Some(cursor) = &request.cursor {
         values.retain(|(key, _)| key > cursor);
     }
-    let has_more = values.len() > usize::from(request.limit);
+    let has_more = profile_page_has_next(values.len(), request.limit);
     values.truncate(usize::from(request.limit));
     let next = has_more
         .then(|| values.last().map(|(key, _)| key.clone()))
@@ -358,7 +358,7 @@ fn revision_page<T: Clone>(
             .map_err(|_| ProfileError::new("invalid_page", "cursor"))?;
         values.retain(|(revision, _)| *revision < cursor);
     }
-    let has_more = values.len() > usize::from(request.limit);
+    let has_more = profile_page_has_next(values.len(), request.limit);
     values.truncate(usize::from(request.limit));
     let next = has_more
         .then(|| values.last().map(|(revision, _)| revision.to_string()))

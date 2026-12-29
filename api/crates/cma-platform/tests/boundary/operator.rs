@@ -391,6 +391,16 @@ async fn profile_pagination_preserves_bounds_and_cursor_precedence() {
         limit: 1,
         cursor: None,
     };
+    let only_profile = store
+        .list_agent_profiles(None, false, &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        only_profile.items.as_slice(),
+        std::slice::from_ref(&profile)
+    );
+    assert_eq!(only_profile.next, None);
+
     let first = store
         .list_agent_profile_revisions(&profile.id, &request)
         .await
@@ -418,6 +428,30 @@ async fn profile_pagination_preserves_bounds_and_cursor_precedence() {
         [1]
     );
     assert_eq!(second.next, None);
+
+    request.limit = 2;
+    request.cursor = None;
+    let exact = store
+        .list_agent_profile_revisions(&profile.id, &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        exact
+            .items
+            .iter()
+            .map(|row| row.revision)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    assert_eq!(exact.next, None);
+
+    request.cursor = Some("1".into());
+    let exhausted = store
+        .list_agent_profile_revisions(&profile.id, &request)
+        .await
+        .unwrap();
+    assert!(exhausted.items.is_empty());
+    assert_eq!(exhausted.next, None);
 }
 
 #[tokio::test]

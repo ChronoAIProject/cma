@@ -514,6 +514,11 @@ pub fn profile_page_limit_allowed(limit: u16) -> bool {
     limit != 0 && limit <= 200
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_has_next_rule(remaining, limit, result)))]
+pub fn profile_page_has_next(remaining: usize, limit: u16) -> bool {
+    remaining > usize::from(limit)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_rule(public, retired, result)))]
 pub fn marketplace_visible(public: bool, retired: bool) -> bool {
     public && !retired

@@ -248,6 +248,10 @@ pub open spec fn profile_page_limit_rule(limit: u16, accepted: bool) -> bool {
     accepted <==> 1 <= limit <= 200
 }
 
+pub open spec fn profile_page_has_next_rule(remaining: usize, limit: u16, has_next: bool) -> bool {
+    has_next <==> remaining as int >= limit as int + 1
+}
+
 pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
     visible <==> public && !retired
 }
