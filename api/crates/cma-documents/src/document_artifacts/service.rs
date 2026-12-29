@@ -13,10 +13,12 @@ pub struct DocumentService {
     pub(super) deletion_enabled: bool,
 }
 impl DocumentService {
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub fn new(store: Arc<dyn DocumentStore>, blobs: Arc<dyn DocumentBlobStore>) -> Arc<Self> {
         Self::with_revocation_reserve(store, blobs, false)
     }
     /// Enable only after this compatible reader is the deployed rollback target.
+    // formal: no decision — Pass the revocation setting to the service constructor.
     pub fn with_revocation_reserve(
         store: Arc<dyn DocumentStore>,
         blobs: Arc<dyn DocumentBlobStore>,
@@ -24,6 +26,7 @@ impl DocumentService {
     ) -> Arc<Self> {
         Self::with_storage_quota(store, blobs, enabled, None)
     }
+    // formal: no decision — Initialize the document service and its supplied quota port.
     pub fn with_storage_quota(
         store: Arc<dyn DocumentStore>,
         blobs: Arc<dyn DocumentBlobStore>,
@@ -40,6 +43,7 @@ impl DocumentService {
             deletion_enabled: false,
         })
     }
+    // formal: blocked — Forward an ordinary creation without runtime attribution.
     pub async fn create(
         &self,
         caller: &Caller,
@@ -48,6 +52,7 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         self.create_guarded(caller, key, body, None).await
     }
+    // formal: blocked — Resolve a creation replay before uploading the source and recheck runtime authority before insertion.
     pub(super) async fn create_guarded(
         &self,
         caller: &Caller,
@@ -62,7 +67,10 @@ impl DocumentService {
             body.markdown.len(),
             types::valid_title(&body.title)
                 && types::valid_markdown(&body.markdown)
-                && body.origin_agent_id.as_ref().is_none_or(|id| types::valid_id(id, "agt_")),
+                && body
+                    .origin_agent_id
+                    .as_ref()
+                    .is_none_or(|id| types::valid_id(id, "agt_")),
         )?;
         let id = types::identity("doc_", &[caller.subject.as_str(), key]);
         let fingerprint = types::fingerprint(&body)?;
@@ -132,6 +140,7 @@ impl DocumentService {
             &fingerprint,
         )
     }
+    // formal: blocked — Require current authority before returning the metadata view.
     pub async fn read(
         &self,
         caller: &Caller,
@@ -141,6 +150,7 @@ impl DocumentService {
         let record = self.authorize(caller, id, token, false).await?;
         view(caller, token, &record)
     }
+    // formal: blocked — Select the current page from authorized rows and exclude erasing owners.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -162,7 +172,9 @@ impl DocumentService {
         };
         let mut items = Vec::new();
         for row in records {
-            if self.account_erasing(&crate::SubjectId::new(&row.metadata.owner_subject), false).await?
+            if self
+                .account_erasing(&crate::SubjectId::new(&row.metadata.owner_subject), false)
+                .await?
             {
                 continue;
             }
@@ -176,6 +188,7 @@ impl DocumentService {
         }
         Ok(DocumentPage { items, next })
     }
+    // formal: blocked — Read a selected immutable source, validate the bytes and reauthorize before delivery.
     pub async fn source(
         &self,
         caller: &Caller,
@@ -209,6 +222,7 @@ impl DocumentService {
             markdown,
         })
     }
+    // formal: blocked — Read ordered revision metadata and confirm access before returning the page.
     pub async fn revisions(
         &self,
         caller: &Caller,
@@ -236,6 +250,7 @@ impl DocumentService {
         self.authorize(caller, id, token, false).await?;
         Ok(DocumentPage { items, next })
     }
+    // formal: blocked — Filter and order comments under current document authority.
     pub async fn comments(
         &self,
         caller: &Caller,
@@ -265,6 +280,7 @@ impl DocumentService {
         self.authorize(caller, id, token, false).await?;
         Ok(DocumentPage { items, next })
     }
+    // formal: blocked — Return link metadata to the owner without exposing token digests.
     pub async fn links(
         &self,
         caller: &Caller,
@@ -278,6 +294,7 @@ impl DocumentService {
             .map(|l| l.metadata)
             .collect())
     }
+    // formal: blocked — Check caller, account, document, access and owner standing before returning the record.
     pub(super) async fn authorize(
         &self,
         caller: &Caller,
@@ -299,6 +316,7 @@ impl DocumentService {
             .await?;
         Ok(record)
     }
+    // formal: blocked — Require owner authority after current document authorization.
     pub(super) async fn owner(
         &self,
         caller: &Caller,
@@ -310,6 +328,7 @@ impl DocumentService {
         }
         Ok(record)
     }
+    // formal: blocked — Reserve the source before bounded storage I/O.
     pub(super) async fn upload(
         &self,
         owner: &str,
@@ -332,6 +351,7 @@ impl DocumentService {
         Ok(write)
     }
 }
+// formal: blocked — Select the live direct and link grants before resolving their precedence.
 pub(super) fn access(
     caller: &Caller,
     token: Option<&str>,
@@ -356,6 +376,7 @@ pub(super) fn access(
         .map(|l| l.metadata.permission);
     crate::rules::access(false, direct, linked)
 }
+// formal: blocked — Attach the current authority to the returned metadata.
 pub(super) fn view(
     caller: &Caller,
     token: Option<&str>,
@@ -365,24 +386,33 @@ pub(super) fn view(
     view.access = access(caller, token, record)?;
     Ok(view)
 }
+// formal: core — Supply the subject check and sandbox capability decision. | rules::principal
 pub(super) fn principal(caller: &Caller) -> Result<(), DocumentError> {
     crate::rules::principal(
         types::valid_subject(caller.subject.as_str()),
         caller.require(Capability::UseOwnSandboxes).is_ok(),
     )
 }
+// formal: core — Supply the byte length and printable ASCII observation. | rules::operation_key
 pub(super) fn operation_key(key: &str) -> Result<(), DocumentError> {
-    crate::rules::operation_key(key.len(), key.len() <= 255 && key.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+    crate::rules::operation_key(
+        key.len(),
+        key.len() <= 255 && key.bytes().all(|b| (0x21..=0x7e).contains(&b)),
+    )
 }
+// formal: core — Apply the digest spelling to the token. | rules::lower_hex
 pub(super) fn valid_token(value: &str) -> bool {
     valid_digest(value)
 }
+// formal: no decision — Format the owner, document and digest in storage order.
 pub(super) fn object_key(owner: &str, id: &str, sha: &str) -> String {
     format!("documents/{}/{id}/{sha}.md", digest(owner.as_bytes()))
 }
+// formal: core — Apply the document page limit to the supplied value. | rules::page_limit
 fn page_limit(limit: u16) -> Result<(), DocumentError> {
     crate::rules::page_limit(limit)
 }
+// formal: core — Return the original view only for the exact owner and fingerprint. | rules::replay
 fn creation_replay(
     caller: &Caller,
     record: StoredDocument,

@@ -350,3 +350,235 @@ fn chunk_boundary() {
     assert!(!chunk_fits(usize::MAX, 1, usize::MAX - 1));
     assert!(chunk_fits(usize::MAX, 1, usize::MAX));
 }
+
+#[test]
+fn page_size_boundary() {
+    assert_eq!(page_size(None), 25);
+    assert_eq!(page_size(Some(50)), 50);
+    assert_eq!(page_size(Some(0)), 0);
+}
+
+#[test]
+fn recipient_admission_boundary() {
+    assert_eq!(
+        recipient_admission(false, true, false),
+        Err(InvalidShareRecipient)
+    );
+    assert_eq!(
+        recipient_admission(true, true, true),
+        Err(ShareRecipientUnavailable)
+    );
+    assert_eq!(
+        recipient_admission(true, false, false),
+        Err(ShareRecipientUnavailable)
+    );
+    assert_eq!(recipient_admission(true, false, true), Ok(()));
+}
+
+#[test]
+fn publication_source_boundary() {
+    assert_eq!(publication_source(true, true, 1, 1, None), Ok(()));
+    assert_eq!(publication_source(true, true, 2, 2, Some(1)), Ok(()));
+    assert_eq!(publication_source(true, true, 2, 1, Some(1)), Err(Corrupt));
+    assert_eq!(publication_source(true, false, 1, 1, None), Err(Corrupt));
+    assert_eq!(publication_source(false, true, 1, 1, None), Err(Corrupt));
+    assert_eq!(publication_source(true, true, 2, 2, None), Err(Corrupt));
+    assert_eq!(publication_source(true, true, 3, 3, Some(1)), Err(Corrupt));
+}
+
+#[test]
+fn write_generation_boundary() {
+    assert_eq!(write_generation(None), 1);
+    assert_eq!(
+        write_generation(Some(9_007_199_254_740_991)),
+        9_007_199_254_740_991
+    );
+}
+
+#[test]
+fn reservation_boundary() {
+    assert_eq!(reservation(true, true, true, 1), Ok(()));
+    assert_eq!(reservation(true, true, true, 1_048_576), Ok(()));
+    assert_eq!(reservation(true, true, true, 1_048_577), Err(Invalid));
+    assert_eq!(reservation(true, true, true, 0), Err(Invalid));
+    assert_eq!(reservation(false, true, true, 1), Err(Invalid));
+    assert_eq!(reservation(true, false, true, 1), Err(Invalid));
+    assert_eq!(reservation(true, true, false, 1), Err(Invalid));
+}
+
+#[test]
+fn tombstone_revision_boundary() {
+    assert!(!tombstone_revision(0, 1));
+    assert!(tombstone_revision(1, 2));
+    assert!(!tombstone_revision(1, 3));
+    assert!(!tombstone_revision(u64::MAX, 0));
+}
+
+#[test]
+fn deletion_available_boundary() {
+    assert!(!deletion_available(true, false));
+    assert!(!deletion_available(false, true));
+    assert!(deletion_available(true, true));
+}
+
+#[test]
+fn activation_boundary() {
+    assert_eq!(activation(false, false, false, None), Ok(false));
+    assert_eq!(activation(true, true, true, Some(true)), Ok(true));
+    assert_eq!(activation(true, false, false, None), Err(Unavailable));
+    assert_eq!(activation(false, true, false, None), Err(Unavailable));
+    assert_eq!(activation(false, false, true, None), Err(Unavailable));
+    assert_eq!(
+        activation(false, false, false, Some(true)),
+        Err(Unavailable)
+    );
+    assert_eq!(
+        activation(true, false, false, Some(false)),
+        Err(Unavailable)
+    );
+}
+
+#[test]
+fn fingerprint_boundary() {
+    assert_eq!(mutation_replay(false), Err(IdempotencyConflict));
+    assert_eq!(mutation_replay(true), Ok(()));
+}
+
+#[test]
+fn revocation_boundary() {
+    assert_eq!(revocation(false), Err(NotFound));
+    assert_eq!(revocation(true), Ok(()));
+}
+
+#[test]
+fn renewal_boundary() {
+    assert_eq!(
+        renewal(SourceState::Published, Some((true, false))),
+        Err(Conflict)
+    );
+    assert_eq!(
+        renewal(SourceState::Published, Some((false, true))),
+        Err(Conflict)
+    );
+    assert_eq!(renewal(SourceState::Published, Some((true, true))), Ok(()));
+    assert_eq!(
+        renewal(SourceState::DeletePending, Some((true, true))),
+        Err(Conflict)
+    );
+    assert_eq!(renewal(SourceState::Settled, None), Err(Unavailable));
+    assert_eq!(renewal(SourceState::Reserved, None), Ok(()));
+}
+
+#[test]
+fn claim_boundary() {
+    assert_eq!(
+        delete_claim(SourceState::DeletePending, true, true, 2, Some(4)),
+        Ok(4)
+    );
+    assert_eq!(
+        delete_claim(SourceState::DeletePending, true, false, 2, Some(4)),
+        Err(Conflict)
+    );
+    assert_eq!(
+        delete_claim(SourceState::DeletePending, true, true, 2, None),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        delete_claim(SourceState::Settled, false, true, 2, None),
+        Err(Invalid)
+    );
+    assert_eq!(
+        delete_claim(SourceState::Published, true, false, 2, None),
+        Ok(3)
+    );
+    assert_eq!(
+        delete_claim(
+            SourceState::Reserved,
+            true,
+            false,
+            9_007_199_254_740_991,
+            None
+        ),
+        Err(Capacity)
+    );
+}
+
+#[test]
+fn settlement_boundary() {
+    assert_eq!(
+        settlement(SourceState::DeletePending, true, false),
+        Err(Conflict)
+    );
+    assert_eq!(
+        settlement(SourceState::DeletePending, false, true),
+        Err(Conflict)
+    );
+    assert_eq!(settlement(SourceState::DeletePending, true, true), Ok(()));
+    assert_eq!(
+        settlement(SourceState::Published, true, true),
+        Err(Conflict)
+    );
+}
+
+#[test]
+fn recreation_boundary() {
+    assert_eq!(recreation(SourceState::Settled, Some(4)), Ok(5));
+    assert_eq!(recreation(SourceState::Settled, None), Err(Corrupt));
+    assert_eq!(
+        recreation(SourceState::Settled, Some(9_007_199_254_740_991)),
+        Err(Capacity)
+    );
+    assert_eq!(
+        recreation(SourceState::DeletePending, Some(4)),
+        Err(Conflict)
+    );
+}
+
+#[test]
+fn charge_boundary() {
+    use ChargeEffect::*;
+    assert_eq!(
+        charge_plan([0, 0, 0], [1, 2, 1], true, 2, true),
+        Ok([
+            InsertDocument,
+            OpenSlot,
+            InsertObject,
+            ChargeOwner {
+                documents: 1,
+                bytes: 2,
+                objects: 1
+            },
+            ReserveAuthority { generations: true }
+        ])
+    );
+    assert_eq!(
+        charge_plan([1, 2, 1], [1, 4, 2], false, 2, false),
+        Ok([
+            Skip,
+            Skip,
+            InsertObject,
+            ChargeOwner {
+                documents: 0,
+                bytes: 2,
+                objects: 1
+            },
+            ReserveAuthority { generations: false }
+        ])
+    );
+    assert_eq!(
+        charge_plan([1, 2, 1], [1, 3, 2], false, 2, true),
+        Err(QuotaExceeded(DocumentQuotaRefusal {
+            document_count: false,
+            retained_bytes: true,
+            retained_objects: false,
+        }))
+    );
+}
+
+#[test]
+fn commit_target_boundary() {
+    assert_eq!(commit_target(true, true), CommitTarget::Recipient);
+    assert_eq!(commit_target(true, false), CommitTarget::Recipient);
+    assert_eq!(commit_target(false, true), CommitTarget::Source);
+    assert_eq!(commit_target(false, false), CommitTarget::Metadata);
+}

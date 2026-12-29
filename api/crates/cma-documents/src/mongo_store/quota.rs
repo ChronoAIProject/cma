@@ -1,4 +1,5 @@
 //! Shared owner accounting; the immutable baseline is installed separately.
+use super::MongoDocumentHooks;
 use crate::document_artifacts::*;
 use mongodb::{
     bson::{doc, Document},
@@ -6,7 +7,6 @@ use mongodb::{
     Client, ClientSession, Collection, Database,
 };
 use std::{sync::Arc, time::Duration};
-use super::MongoDocumentHooks;
 
 pub const QUOTA_COLLECTION: &str = "cma_document_quotas";
 pub const IO: Duration = Duration::from_secs(3);
@@ -23,6 +23,7 @@ pub struct MongoDocumentQuotaStore {
     limits: [u64; 3],
 }
 impl MongoDocumentQuotaStore {
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub fn new(database: &Database, enabled: bool, hooks: Arc<dyn MongoDocumentHooks>) -> Self {
         Self {
             hooks,
@@ -46,21 +47,25 @@ impl MongoDocumentQuotaStore {
         }
     }
 
+    // formal: no decision — Set the baseline requirement.
     pub(super) fn with_required_baseline(mut self, required: bool) -> Self {
         self.require_ready = required;
         self
     }
 
+    // formal: no decision — Set the generation-write option.
     pub(super) fn with_generation_writes(mut self, enabled: bool) -> Self {
         self.generation_writes = enabled;
         self
     }
 
+    // formal: no decision — Set the configured storage namespace.
     pub(super) fn with_storage_namespace(mut self, namespace: Option<String>) -> Self {
         self.storage_namespace = namespace;
         self
     }
 
+    // formal: blocked — Read quota and reclaim state from the same snapshot.
     async fn read_snapshot(
         &self,
         owner: &cma_types::SubjectId,
@@ -137,6 +142,7 @@ impl MongoDocumentQuotaStore {
         })
     }
 
+    // formal: blocked — Require the storage namespace to match the active inventory.
     fn validate_binding(&self, state: &Document) -> Result<bool, DocumentError> {
         let enabled = self.generation_writes || generation_enabled(state)?;
         if enabled || state.contains_key("storage_namespace_sha256") {
@@ -150,6 +156,7 @@ impl MongoDocumentQuotaStore {
         Ok(enabled)
     }
 
+    // formal: blocked — Select the quota gate and retry bounded transactions.
     async fn reserve_bounded(
         &self,
         source: &DocumentSourceReservation,
@@ -160,12 +167,13 @@ impl MongoDocumentQuotaStore {
             .max_time(IO)
             .await
             .map_err(unavailable)?;
-        match state {
-            None if !self.enabled && !self.require_ready && !self.generation_writes => {
-                return Ok(None)
-            }
-            Some(state) if self.enabled && ready(&state) => {}
-            _ => return Err(DocumentError::Unavailable),
+        if !crate::rules::activation(
+            self.enabled,
+            self.require_ready,
+            self.generation_writes,
+            state.as_ref().map(ready),
+        )? {
+            return Ok(None);
         }
         for attempt in 0..32 {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
@@ -204,6 +212,7 @@ impl MongoDocumentQuotaStore {
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — Resolve existing charges before applying the ordered reservation plan.
     async fn reserve_transaction(
         &self,
         source: &DocumentSourceReservation,
@@ -267,25 +276,42 @@ impl MongoDocumentQuotaStore {
             Some(existing) if existing == document => false,
             _ => return Err(DocumentError::Corrupt.into()),
         };
-        let additions = [u64::from(new_document), source.bytes, 1];
-        crate::rules::quota(usage, additions, self.limits)?;
-        if new_document {
-            self.rows
-                .insert_one(document)
-                .session(&mut *session)
-                .await?;
-            if enabled {
-                super::reclamation_slots::open(&self.rows, source, session).await?;
+        use crate::rules::ChargeEffect::*;
+        let plan =
+            crate::rules::charge_plan(usage, self.limits, new_document, source.bytes, enabled)?;
+        for effect in plan {
+            match effect {
+                Skip => {}
+                InsertDocument => {
+                    self.rows
+                        .insert_one(&document)
+                        .session(&mut *session)
+                        .await?;
+                }
+                OpenSlot => super::reclamation_slots::open(&self.rows, source, session).await?,
+                InsertObject => {
+                    self.rows.insert_one(&object).session(&mut *session).await?;
+                }
+                ChargeOwner {
+                    documents,
+                    bytes,
+                    objects,
+                } => {
+                    self.rows.update_one(doc! {"_id": &owner_id}, doc! {"$inc": {
+                        "documents": documents as i64, "bytes": bytes as i64, "objects": objects as i64,
+                    }}).session(&mut *session).await?;
+                }
+                ReserveAuthority { generations } => {
+                    return self
+                        .reserve_authority(source, false, generations, session)
+                        .await;
+                }
             }
         }
-        self.rows.insert_one(object).session(&mut *session).await?;
-        self.rows.update_one(doc! {"_id": &owner_id}, doc! {"$inc": {
-            "documents": i64::from(new_document), "bytes": source.bytes as i64, "objects": 1_i64
-        }}).session(&mut *session).await?;
-        self.reserve_authority(source, false, enabled, session)
-            .await
+        Err(DocumentError::Corrupt.into())
     }
 
+    // formal: blocked — Reserve the current source authority and validate its fence.
     async fn reserve_authority(
         &self,
         source: &DocumentSourceReservation,
@@ -303,6 +329,7 @@ impl MongoDocumentQuotaStore {
 
 #[async_trait::async_trait]
 impl DocumentQuotaStore for MongoDocumentQuotaStore {
+    // formal: blocked — Apply the deadline to the quota snapshot.
     async fn snapshot(
         &self,
         owner: &cma_types::SubjectId,
@@ -312,9 +339,11 @@ impl DocumentQuotaStore for MongoDocumentQuotaStore {
             .await
             .map_err(|_| DocumentError::Unavailable)?
     }
+    // formal: blocked — Resolve the current reservation and apply the storage generation policy.
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError> {
         self.reserve_source(source).await.map(|_| ())
     }
+    // formal: blocked — Validate and reserve a source within the configured deadline.
     async fn reserve_source(
         &self,
         source: &DocumentSourceReservation,
@@ -326,6 +355,7 @@ impl DocumentQuotaStore for MongoDocumentQuotaStore {
     }
 }
 
+// formal: blocked — Interpret the optional activation flag and reject a malformed value.
 pub(super) fn generation_enabled(state: &Document) -> Result<bool, DocumentError> {
     if !state.contains_key("source_generations") {
         return Ok(false);
@@ -335,6 +365,7 @@ pub(super) fn generation_enabled(state: &Document) -> Result<bool, DocumentError
         .map_err(|_| DocumentError::Corrupt)
 }
 
+// formal: blocked — Check the complete installed inventory and activation state.
 pub(super) fn ready(state: &Document) -> bool {
     validate_row(state, "activation").is_ok()
         && state.get_str("phase").ok() == Some("ready")
@@ -344,6 +375,7 @@ pub(super) fn ready(state: &Document) -> bool {
             .is_ok_and(super::quota_baseline::valid_activation)
         && number(state, "baseline_rows").is_ok_and(|rows| number(state, "next_row") == Ok(rows))
 }
+// formal: blocked — Check the schema version and row kind.
 pub(super) fn validate_row(row: &Document, kind: &str) -> Result<(), DocumentError> {
     if row.get_i64("document_schema_version").ok() != Some(1)
         || row.get_str("kind").ok() != Some(kind)
@@ -352,6 +384,7 @@ pub(super) fn validate_row(row: &Document, kind: &str) -> Result<(), DocumentErr
     }
     Ok(())
 }
+// formal: blocked — Decode the three bounded owner counters.
 fn owner_usage(row: &Document) -> Result<[u64; 3], DocumentError> {
     validate_row(row, "owner")?;
     Ok([
@@ -360,18 +393,22 @@ fn owner_usage(row: &Document) -> Result<[u64; 3], DocumentError> {
         number(row, "objects")?,
     ])
 }
+// formal: blocked — Reject missing, mistyped and negative stored counters.
 pub(super) fn number(row: &Document, key: &str) -> Result<u64, DocumentError> {
     row.get_i64(key)
         .ok()
         .and_then(|n| u64::try_from(n).ok())
         .ok_or(DocumentError::Corrupt)
 }
+// formal: no decision — Format the ledger owner key.
 pub(super) fn owner_id(hash: &str) -> String {
     format!("owner:{hash}")
 }
+// formal: no decision — Build the document charge row from the reservation.
 pub(super) fn document_row(source: &DocumentSourceReservation) -> Document {
     doc! {"_id": format!("document:{}:{}", source.owner_hash, source.document_id), "document_schema_version": 1_i64, "kind": "document"}
 }
+// formal: blocked — Validate the source before constructing the charge row.
 pub(super) fn object_row(source: &DocumentSourceReservation) -> Result<Document, DocumentError> {
     source.validate()?;
     Ok(
@@ -379,11 +416,13 @@ pub(super) fn object_row(source: &DocumentSourceReservation) -> Result<Document,
         "document_schema_version": 1_i64, "kind": "object", "bytes": source.bytes as i64},
     )
 }
+// formal: no decision — Format the source range for the document.
 pub(super) fn object_range(source: &DocumentSourceReservation) -> Document {
     let prefix = format!("object:{}:{}:", source.owner_hash, source.document_id);
     doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}g") }, "kind": "object" }
 }
 
+// formal: blocked — Reconstruct and validate the charged source identity.
 pub(super) fn source_from_charge(
     row: &Document,
 ) -> Result<DocumentSourceReservation, DocumentError> {
@@ -410,9 +449,11 @@ pub(super) fn source_from_charge(
     Ok(source)
 }
 
+// formal: no decision — Translate the driver failure into the storage unavailable refusal.
 pub(super) fn unavailable(_: mongodb::error::Error) -> DocumentError {
     DocumentError::Unavailable
 }
+// formal: blocked — Classify driver errors for the quota retry path.
 fn retryable(error: &mongodb::error::Error) -> bool {
     error.contains_label("TransientTransactionError")
         || matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(e)) if e.code == 11000)
@@ -422,11 +463,13 @@ pub(super) enum QuotaError {
     Driver(mongodb::error::Error),
 }
 impl From<DocumentError> for QuotaError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: DocumentError) -> Self {
         Self::Domain(error)
     }
 }
 impl From<mongodb::error::Error> for QuotaError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
@@ -437,27 +480,28 @@ impl From<mongodb::error::Error> for QuotaError {
 mod tests;
 
 impl MongoDocumentQuotaStore {
+    // formal: blocked — Validate activation and project the current installation status.
     pub async fn cli_status(&self, dry_run: bool) -> Result<serde_json::Value, &'static str> {
-    let state = self
-        .rows
-        .find_one(doc! {"_id": STATE})
-        .max_time(IO)
-        .await
-        .map_err(|_| "quota status unavailable")?;
-    match state {
-        None => Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run})),
-        Some(state) => {
-            validate_row(&state, "activation").map_err(|_| "unsupported quota status")?;
-            let phase = state
-                .get_str("phase")
-                .map_err(|_| "unsupported quota phase")?;
-            if !matches!(phase, "preparing" | "ready") {
-                return Err("unsupported quota phase");
-            }
-            Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
+        let state = self
+            .rows
+            .find_one(doc! {"_id": STATE})
+            .max_time(IO)
+            .await
+            .map_err(|_| "quota status unavailable")?;
+        match state {
+            None => Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run})),
+            Some(state) => {
+                validate_row(&state, "activation").map_err(|_| "unsupported quota status")?;
+                let phase = state
+                    .get_str("phase")
+                    .map_err(|_| "unsupported quota phase")?;
+                if !matches!(phase, "preparing" | "ready") {
+                    return Err("unsupported quota phase");
+                }
+                Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
                 "installed_rows": state.get_i64("next_row").unwrap_or(0),
                 "baseline_rows": state.get_i64("baseline_rows").unwrap_or(0)}))
+            }
         }
-    }
     }
 }

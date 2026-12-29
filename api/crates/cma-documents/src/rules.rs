@@ -504,3 +504,241 @@ pub fn delete_generation(generation: u64) -> bool {
 pub fn chunk_fits(buffered: usize, incoming: usize, limit: usize) -> bool {
     buffered.saturating_add(incoming) <= limit
 }
+
+/// Rule — An omitted page limit defaults to 25.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_size_result(limit, result)))]
+pub fn page_size(limit: Option<u16>) -> usize {
+    usize::from(limit.unwrap_or(25))
+}
+
+/// Rule — Reject a request with a malformed recipient before checking the account or directory.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recipient_admission_result(valid, erasing, registered, result)))]
+pub fn recipient_admission(
+    valid: bool,
+    erasing: bool,
+    registered: bool,
+) -> Result<(), DocumentError> {
+    if !valid {
+        Err(DocumentError::InvalidShareRecipient)
+    } else if erasing || !registered {
+        Err(DocumentError::ShareRecipientUnavailable)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — Publication binds the current immutable source to its owner, ID and creation or edit revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_source_result(owner, document, current, source, edit, result)))]
+pub fn publication_source(
+    owner: bool,
+    document: bool,
+    current: u64,
+    source: u64,
+    edit: Option<u64>,
+) -> Result<(), DocumentError> {
+    if !owner || !document || source != current {
+        return Err(DocumentError::Corrupt);
+    }
+    match edit {
+        None if current == 1 => Ok(()),
+        Some(expected) => replacement(expected, current),
+        _ => Err(DocumentError::Corrupt),
+    }
+}
+
+/// Rule — An absent source fence means a first-generation write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures write_generation_result(generation, result)))]
+pub fn write_generation(generation: Option<u64>) -> u64 {
+    generation.unwrap_or(1)
+}
+
+/// Rule — A valid reservation names the correct owner, document and immutable digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reservation_result(owner, id, digest, size, result)))]
+pub fn reservation(owner: bool, id: bool, digest: bool, size: u64) -> Result<(), DocumentError> {
+    if owner && id && digest && size > 0 && size <= MAX_DOCUMENT_BYTES as u64 {
+        Ok(())
+    } else {
+        Err(DocumentError::Invalid)
+    }
+}
+
+/// Rule — A tombstone links consecutive revisions of a live document.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tombstone_revision_result(previous, deleted, result)))]
+pub fn tombstone_revision(previous: u64, deleted: u64) -> bool {
+    previous != 0 && previous.checked_add(1) == Some(deleted)
+}
+
+/// Rule — A client may delete only if the rollout is enabled and the quota snapshot is ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_available_result(enabled, ready, result)))]
+pub fn deletion_available(enabled: bool, ready: bool) -> bool {
+    enabled && ready
+}
+
+/// Rule — The initial activation row is required once the quota, baseline or generation gate is on.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activation_result(enabled, required, generations, ready, result)))]
+pub fn activation(
+    enabled: bool,
+    required: bool,
+    generations: bool,
+    ready: Option<bool>,
+) -> Result<bool, DocumentError> {
+    match ready {
+        None if !enabled && !required && !generations => Ok(false),
+        Some(true) if enabled => Ok(true),
+        _ => Err(DocumentError::Unavailable),
+    }
+}
+
+/// Rule — A replayed mutation must match the recorded fingerprint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fingerprint_result(matching, result)))]
+pub fn mutation_replay(matching: bool) -> Result<(), DocumentError> {
+    if matching {
+        Ok(())
+    } else {
+        Err(DocumentError::IdempotencyConflict)
+    }
+}
+
+/// Rule — A deleted or absent grant cannot be revoked again by a different request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revocation_result(present, result)))]
+pub fn revocation(present: bool) -> Result<(), DocumentError> {
+    if present {
+        Ok(())
+    } else {
+        Err(DocumentError::NotFound)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceState {
+    Reserved,
+    Published,
+    DeletePending,
+    Settled,
+}
+
+/// Rule — A live reservation may be renewed. A publisher must also hold the exact generation and reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_result(state, publish, result)))]
+pub fn renewal(state: SourceState, publish: Option<(bool, bool)>) -> Result<(), DocumentError> {
+    let live = matches!(state, SourceState::Reserved | SourceState::Published);
+    match publish {
+        None if !live => Err(DocumentError::Unavailable),
+        Some((generation, reservation)) if !(live && generation && reservation) => {
+            Err(DocumentError::Conflict)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Rule — A fresh delete advances the generation. An expired claim retains its original delete generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_result(state, lease_valid, expired, generation, pending, result)))]
+pub fn delete_claim(
+    state: SourceState,
+    lease_valid: bool,
+    expired: bool,
+    generation: u64,
+    pending: Option<u64>,
+) -> Result<u64, DocumentError> {
+    if !lease_valid {
+        return Err(DocumentError::Invalid);
+    }
+    match state {
+        SourceState::Reserved | SourceState::Published => advance(generation),
+        SourceState::DeletePending if expired => match pending {
+            Some(value) => Ok(value),
+            None => Err(DocumentError::Corrupt),
+        },
+        _ => Err(DocumentError::Conflict),
+    }
+}
+
+/// Rule — Only the current delete claimant may settle the exact pending generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settlement_result(state, generation, holder, result)))]
+pub fn settlement(state: SourceState, generation: bool, holder: bool) -> Result<(), DocumentError> {
+    if matches!(state, SourceState::DeletePending) && generation && holder {
+        Ok(())
+    } else {
+        Err(DocumentError::Conflict)
+    }
+}
+
+/// Rule — Recreation follows a settled deletion and advances from its delete generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recreation_result(state, deleted, result)))]
+pub fn recreation(state: SourceState, deleted: Option<u64>) -> Result<u64, DocumentError> {
+    if !matches!(state, SourceState::Settled) {
+        return Err(DocumentError::Conflict);
+    }
+    match deleted {
+        Some(generation) => advance(generation),
+        None => Err(DocumentError::Corrupt),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChargeEffect {
+    Skip,
+    InsertDocument,
+    OpenSlot,
+    InsertObject,
+    ChargeOwner {
+        documents: u64,
+        bytes: u64,
+        objects: u64,
+    },
+    ReserveAuthority {
+        generations: bool,
+    },
+}
+
+/// Rule — A new source increments the owner ledger once. Only the first object creates a document slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures charge_result(usage, limits, new_document, bytes, generations, result)))]
+pub fn charge_plan(
+    usage: [u64; 3],
+    limits: [u64; 3],
+    new_document: bool,
+    bytes: u64,
+    generations: bool,
+) -> Result<[ChargeEffect; 5], DocumentError> {
+    use ChargeEffect::*;
+    let documents = if new_document { 1 } else { 0 };
+    match quota(usage, [documents, bytes, 1], limits) {
+        Err(error) => Err(error),
+        Ok(()) => Ok([
+            if new_document { InsertDocument } else { Skip },
+            if new_document && generations {
+                OpenSlot
+            } else {
+                Skip
+            },
+            InsertObject,
+            ChargeOwner {
+                documents,
+                bytes,
+                objects: 1,
+            },
+            ReserveAuthority { generations },
+        ]),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitTarget {
+    Recipient,
+    Source,
+    Metadata,
+}
+
+/// Rule — A grant must fence the recipient. Otherwise a new source needs a combined commit and a metadata-only edit needs a single CAS.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commit_target_result(grant, source, result)))]
+pub fn commit_target(grant: bool, source: bool) -> CommitTarget {
+    if grant {
+        CommitTarget::Recipient
+    } else if source {
+        CommitTarget::Source
+    } else {
+        CommitTarget::Metadata
+    }
+}

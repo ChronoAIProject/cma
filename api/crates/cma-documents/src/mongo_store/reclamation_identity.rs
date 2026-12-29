@@ -3,6 +3,7 @@ use crate::mongo_store::mongo;
 use crate::document_artifacts::digest;
 
 impl ReclamationStore {
+    // formal: blocked — Read the current inventory binding in the transaction.
     pub(super) async fn binding(
         &self,
         session: &mut ClientSession,
@@ -19,6 +20,7 @@ impl ReclamationStore {
         Ok(Binding::read(&state, &self.namespace)?)
     }
 
+    // formal: blocked — Resolve the retained document or audit identity.
     pub(super) async fn document(
         &self,
         source: &DocumentSourceReservation,
@@ -47,6 +49,7 @@ impl ReclamationStore {
         }
         Ok(Some(record))
     }
+    // formal: blocked — Match the confirmed source and refund the correct counters.
     pub(super) async fn settle_transaction(
         &self,
         claim: &DeleteClaim,

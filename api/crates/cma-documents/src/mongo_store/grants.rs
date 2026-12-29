@@ -7,6 +7,7 @@ use mongodb::{
     Collection,
 };
 
+// formal: blocked — Check the transaction and recipient authority before publishing the grant.
 pub(super) async fn exchange(
     hooks: &dyn super::MongoDocumentHooks,
     rows: &Collection<Document>,

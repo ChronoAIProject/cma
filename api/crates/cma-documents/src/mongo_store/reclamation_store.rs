@@ -1,4 +1,5 @@
 //! Bounded Mongo custody for generation-fenced source cleanup.
+use super::CommitOutcome;
 use super::{
     object_authority::{self, Authority, Lease, State, AUTHORITY_VERSION},
     quota,
@@ -7,11 +8,10 @@ use super::{
     source_commit::source_marker,
     MongoDocumentStore,
 };
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use crate::document_storage::maintenance::ConfirmedDeletion;
-use super::CommitOutcome;
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
-use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::{
     bson::{doc, DateTime, Document},
     ClientSession, Collection, IndexModel,
@@ -63,6 +63,7 @@ pub(super) struct ReclamationStore {
 }
 
 impl ReclamationStore {
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub(super) fn new(documents: MongoDocumentStore, namespace: String) -> Self {
         let ledger = documents.quota(true).rows;
         Self {
@@ -72,22 +73,30 @@ impl ReclamationStore {
         }
     }
 
+    // formal: blocked — Register the indexes for the owning collection.
     pub(super) async fn ensure_indexes(&self) -> Result<(), DocumentError> {
-        self.documents.hooks.startup_indexes(
-            &self.ledger,
-            vec![
-                IndexModel::builder()
-                    .keys(doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1})
-                    .build(),
-                IndexModel::builder()
-                    .keys(doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1})
-                    .build(),
-            ],
-        )
-        .await
-        .map_err(quota::unavailable)
+        self.documents
+            .hooks
+            .startup_indexes(
+                &self.ledger,
+                vec![
+                    IndexModel::builder()
+                        .keys(
+                            doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1},
+                        )
+                        .build(),
+                    IndexModel::builder()
+                        .keys(
+                            doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1},
+                        )
+                        .build(),
+                ],
+            )
+            .await
+            .map_err(quota::unavailable)
     }
 
+    // formal: blocked — Read a bounded page of expired source claims.
     pub(super) async fn expired_entries(
         &self,
         after: Option<&str>,
@@ -136,6 +145,7 @@ impl ReclamationStore {
             .collect())
     }
 
+    // formal: blocked — Select a page of charged sources for reconciliation.
     pub(super) async fn accounting_page(
         &self,
         after: Option<&str>,
@@ -198,6 +208,7 @@ impl ReclamationStore {
         Ok(page)
     }
 
+    // formal: blocked — Attempt a claim for the selected source under current authority.
     pub(super) async fn claim(
         &self,
         candidate: &Candidate,
@@ -211,6 +222,7 @@ impl ReclamationStore {
             })
     }
 
+    // formal: blocked — Match the delete lease before settling its generation.
     pub(super) async fn settle(
         &self,
         claim: &DeleteClaim,
@@ -226,12 +238,14 @@ impl ReclamationStore {
         self.transact(Action::Settle(claim)).await.map(|_| ())
     }
 
+    // formal: blocked — Bound the reclaim transaction deadline.
     async fn transact(&self, action: Action<'_>) -> Result<Outcome, DocumentError> {
         tokio::time::timeout(quota::IO, self.attempt(&action))
             .await
             .map_err(|_| DocumentError::Unavailable)?
     }
 
+    // formal: blocked — Recheck claim or settlement state on each transaction retry.
     async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
         for _ in 0..5 {
             let mut session = self
@@ -258,7 +272,13 @@ impl ReclamationStore {
             let outcome = match outcome {
                 Ok(outcome) => outcome,
                 Err(error) => {
-                    if self.documents.hooks.abort_guarded(&mut session).await.is_err() {
+                    if self
+                        .documents
+                        .hooks
+                        .abort_guarded(&mut session)
+                        .await
+                        .is_err()
+                    {
                         tracing::warn!(
                             "document reclamation transaction abort was not acknowledged"
                         );
@@ -283,6 +303,7 @@ impl ReclamationStore {
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — Require the current binding and terminal evidence before claiming a source.
     async fn claim_transaction(
         &self,
         candidate: &Candidate,
@@ -387,6 +408,7 @@ impl ReclamationStore {
         }))
     }
 
+    // formal: blocked — Replace the exact current authority or reject a lost fence.
     async fn replace(
         &self,
         expected: Document,
@@ -408,6 +430,7 @@ impl ReclamationStore {
 }
 
 impl AccountingEntry {
+    // formal: blocked — Retain candidate or refusal evidence for each accounting row.
     fn from_result(key: String, result: Result<Option<Candidate>, DocumentError>) -> Self {
         match result {
             Ok(candidate) => Self {
@@ -424,6 +447,7 @@ impl AccountingEntry {
     }
 }
 
+// formal: blocked — Check source identity and custody before proposing reclamation.
 fn candidate_from(
     source: DocumentSourceReservation,
     marker: Option<Document>,
@@ -457,6 +481,7 @@ enum Outcome {
     Settled,
 }
 
+// formal: blocked — Calculate the maturity threshold from the current timestamp.
 fn mature_before(now: DateTime) -> DateTime {
     DateTime::from_millis(now.timestamp_millis().saturating_sub(AGE_MS))
 }

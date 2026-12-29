@@ -1,11 +1,14 @@
 use super::*;
 use std::collections::BTreeSet;
 impl StoredDocument {
+    // formal: blocked — Check the aggregate, ordered history, unique policy entries and revocation allowance.
     pub fn validate(&self) -> Result<(), DocumentError> {
         let m = &self.metadata;
-        if !crate::rules::valid_origin(self.runtime_author_agent_id.as_ref().map(|id| {
-            (valid_id(id, "agt_"), m.origin_agent_id.as_ref() == Some(id))
-        })) {
+        if !crate::rules::valid_origin(
+            self.runtime_author_agent_id
+                .as_ref()
+                .map(|id| (valid_id(id, "agt_"), m.origin_agent_id.as_ref() == Some(id))),
+        ) {
             return Err(DocumentError::Corrupt);
         }
         if !valid_id(&m.id, "doc_")
@@ -14,8 +17,13 @@ impl StoredDocument {
             || self.title_search != m.title.to_lowercase()
             || m.access != DocumentAccess::Owner
             || !crate::rules::stored_counts(
-                m.revision, m.source_revision, self.revisions.len(), self.shares.len(),
-                self.links.len(), self.comments.len(), self.receipts.len(),
+                m.revision,
+                m.source_revision,
+                self.revisions.len(),
+                self.shares.len(),
+                self.links.len(),
+                self.comments.len(),
+                self.receipts.len(),
             )
             || crate::seconds_from_rfc3339(&m.created_at).is_none()
             || crate::seconds_from_rfc3339(&m.updated_at).is_none()
@@ -37,7 +45,10 @@ impl StoredDocument {
             let s = &r.metadata;
             if !crate::rules::ordered_revision(prior, s.revision, m.revision)
                 || !service::valid_token(&s.sha256)
-                || !crate::rules::valid_source(usize::try_from(s.size_bytes).unwrap_or(usize::MAX), false)
+                || !crate::rules::valid_source(
+                    usize::try_from(s.size_bytes).unwrap_or(usize::MAX),
+                    false,
+                )
                 || !types::valid_title(&s.title)
                 || !types::valid_subject(&s.author_subject)
                 || r.object_key != service::object_key(&m.owner_subject, &m.id, &s.sha256)
@@ -70,7 +81,9 @@ impl StoredDocument {
                 || !ids.insert(&comment.id)
                 || !types::valid_subject(&comment.author_subject)
                 || !crate::rules::valid_comment(
-                    comment.body.len(), !comment.body.trim().is_empty(), comment.body.contains('\0'),
+                    comment.body.len(),
+                    !comment.body.trim().is_empty(),
+                    comment.body.contains('\0'),
                 )
                 || !self
                     .revisions
@@ -82,12 +95,14 @@ impl StoredDocument {
         }
         // Each removed grant/link releases enough space for its revoke receipt.
         // The absolute ceiling remains below 13 MiB, including all reserves.
-        if !crate::rules::metadata_fits(self.shares.len(), self.links.len(), self.metadata_bytes()?) {
+        if !crate::rules::metadata_fits(self.shares.len(), self.links.len(), self.metadata_bytes()?)
+        {
             return Err(DocumentError::Capacity);
         }
         Ok(())
     }
 
+    // formal: blocked — Reject failed serialization before measuring the stored aggregate.
     pub(super) fn metadata_bytes(&self) -> Result<usize, DocumentError> {
         serde_json::to_vec(self)
             .map(|bytes| bytes.len())
@@ -96,6 +111,7 @@ impl StoredDocument {
 }
 
 impl DocumentService {
+    // formal: blocked — Check ordinary write limits before the compatible reader envelope.
     pub(super) fn validate_write(
         &self,
         record: &StoredDocument,
@@ -104,9 +120,15 @@ impl DocumentService {
         // Reader compatibility must never implicitly activate expanded writes.
         let receipts = record.receipts.len();
         let reserve = self.revocation_reserve_enabled && revocation;
-        if !reserve && (receipts > MAX_RECEIPTS || !crate::rules::write_fits(
-            self.revocation_reserve_enabled, revocation, receipts, record.metadata_bytes()?,
-        )) {
+        if !reserve
+            && (receipts > MAX_RECEIPTS
+                || !crate::rules::write_fits(
+                    self.revocation_reserve_enabled,
+                    revocation,
+                    receipts,
+                    record.metadata_bytes()?,
+                ))
+        {
             return Err(DocumentError::Capacity);
         }
         record.validate()

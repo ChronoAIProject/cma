@@ -11,6 +11,7 @@ pub(super) struct Binding {
     pub(super) bound_at: DateTime,
 }
 impl Binding {
+    // formal: blocked — Require a ready inventory bound to the supplied namespace.
     pub(super) fn read(state: &Document, namespace: &str) -> Result<Self, DocumentError> {
         if !quota::ready(state)
             || !valid_digest(namespace)
@@ -37,6 +38,7 @@ impl Binding {
 
 impl quota::MongoDocumentQuotaStore {
     /// Operator attestation is explicit and immutable for an installed baseline.
+    // formal: blocked — Bind the installed inventory to one immutable namespace.
     pub async fn bind_storage(
         &self,
         activation: &str,
@@ -84,6 +86,7 @@ impl quota::MongoDocumentQuotaStore {
         Ok(())
     }
 
+    // formal: blocked — Require the matching namespace when storage custody is active.
     pub async fn verify_storage(
         &self,
         namespace: Option<&str>,

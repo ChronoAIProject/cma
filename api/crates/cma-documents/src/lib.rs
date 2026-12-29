@@ -18,6 +18,7 @@ use cma_types::{
 };
 
 #[cfg(not(verus_keep_ghost))]
+// formal: no decision — Read the system clock and format it with the shared clock.
 fn now_rfc3339() -> String {
     rfc3339_at(std::time::SystemTime::now())
 }

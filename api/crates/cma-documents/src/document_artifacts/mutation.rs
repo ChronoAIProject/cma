@@ -13,6 +13,7 @@ pub(super) enum Command {
     RemoveComment(String, u64),
 }
 impl Command {
+    // formal: blocked — Select the command revision, leaving new comments unversioned.
     fn expected(&self) -> Option<u64> {
         match self {
             Self::Update(v) => Some(v.expected_revision),
@@ -22,12 +23,15 @@ impl Command {
             Self::Comment(_) => None,
         }
     }
+    // formal: blocked — Require owner authority for commands other than comment operations.
     fn owner_only(&self) -> bool {
         !matches!(self, Self::Comment(_) | Self::RemoveComment(_, _))
     }
+    // formal: blocked — Restrict the receipt reserve to grant and link revocations.
     fn revokes_access(&self) -> bool {
         matches!(self, Self::Revoke(..) | Self::RevokeLink(..))
     }
+    // formal: blocked — Preserve the command tag used in the durable receipt key.
     fn operation(&self) -> &'static str {
         match self {
             Self::Update(_) => "update",
@@ -41,6 +45,7 @@ impl Command {
     }
 }
 impl DocumentService {
+    // formal: blocked — Validate changes before admitting a revision.
     pub async fn update(
         &self,
         caller: &Caller,
@@ -60,6 +65,7 @@ impl DocumentService {
             .await?
             .document)
     }
+    // formal: blocked — Apply a recipient grant against the expected revision.
     pub async fn grant(
         &self,
         caller: &Caller,
@@ -73,6 +79,7 @@ impl DocumentService {
             .await?
             .document)
     }
+    // formal: blocked — Reject an invalid subject before applying a grant revocation.
     pub async fn revoke(
         &self,
         caller: &Caller,
@@ -95,6 +102,7 @@ impl DocumentService {
             .await?
             .document)
     }
+    // formal: blocked — Validate the link token before changing policy.
     pub async fn create_link(
         &self,
         caller: &Caller,
@@ -108,6 +116,7 @@ impl DocumentService {
         self.mutate(caller, id, None, key, Command::Link(body))
             .await
     }
+    // formal: blocked — Validate the link identifier before revocation.
     pub async fn revoke_link(
         &self,
         caller: &Caller,
@@ -130,6 +139,7 @@ impl DocumentService {
             .await?
             .document)
     }
+    // formal: blocked — Validate the body before admitting the comment.
     pub async fn comment(
         &self,
         caller: &Caller,
@@ -138,12 +148,17 @@ impl DocumentService {
         key: &str,
         body: CreateDocumentComment,
     ) -> Result<DocumentMutation, DocumentError> {
-        if !crate::rules::valid_comment(body.body.len(), !body.body.trim().is_empty(), body.body.contains('\0')) {
+        if !crate::rules::valid_comment(
+            body.body.len(),
+            !body.body.trim().is_empty(),
+            body.body.contains('\0'),
+        ) {
             return Err(DocumentError::Invalid);
         }
         self.mutate(caller, id, token, key, Command::Comment(body))
             .await
     }
+    // formal: blocked — Validate the identifier before removing the comment.
     pub async fn remove_comment(
         &self,
         caller: &Caller,
@@ -167,6 +182,7 @@ impl DocumentService {
             .await?
             .document)
     }
+    // formal: no decision — Forward the command without a runtime guard.
     async fn mutate(
         &self,
         caller: &Caller,
@@ -178,6 +194,7 @@ impl DocumentService {
         self.mutate_guarded(caller, id, token, key, command, None)
             .await
     }
+    // formal: blocked — Recheck authority, resolve replay, apply one revision and retry only after a lost compare-exchange.
     pub(super) async fn mutate_guarded(
         &self,
         caller: &Caller,
@@ -201,9 +218,7 @@ impl DocumentService {
                 guard.validate(Some(&record)).await?;
             }
             if let Some(receipt) = record.receipts.get(&receipt_key) {
-                if receipt.fingerprint != fingerprint {
-                    return Err(DocumentError::IdempotencyConflict);
-                }
+                crate::rules::mutation_replay(receipt.fingerprint == fingerprint)?;
                 let mut outcome = receipt.outcome.clone();
                 outcome.document.access = access(caller, token, &record)?;
                 return Ok(outcome);
@@ -239,16 +254,32 @@ impl DocumentService {
             if let Some(guard) = guard {
                 guard.validate(Some(&record)).await?;
             }
-            let stored = if let Command::Grant(subject, _) = &command {
-                self.store
-                    .compare_exchange_grant(previous, &record, subject)
-                    .await?
-            } else if let Some(source) = source {
-                self.store
-                    .compare_exchange_source(previous, &record, &source, &receipt_key)
-                    .await?
-            } else {
-                self.store.compare_exchange(previous, &record).await?
+            use crate::rules::CommitTarget;
+            let recipient = match &command {
+                Command::Grant(subject, _) => Some(subject.as_str()),
+                _ => None,
+            };
+            let stored = match crate::rules::commit_target(recipient.is_some(), source.is_some()) {
+                CommitTarget::Recipient => {
+                    self.store
+                        .compare_exchange_grant(
+                            previous,
+                            &record,
+                            recipient.ok_or(DocumentError::Corrupt)?,
+                        )
+                        .await?
+                }
+                CommitTarget::Source => {
+                    self.store
+                        .compare_exchange_source(
+                            previous,
+                            &record,
+                            source.as_ref().ok_or(DocumentError::Corrupt)?,
+                            &receipt_key,
+                        )
+                        .await?
+                }
+                CommitTarget::Metadata => self.store.compare_exchange(previous, &record).await?,
             };
             if stored {
                 return Ok(outcome);
@@ -256,6 +287,7 @@ impl DocumentService {
         }
         Err(DocumentError::Conflict)
     }
+    // formal: blocked — Apply the selected command to the aggregate and return the corresponding receipt and optional source.
     async fn apply(
         &self,
         caller: &Caller,
@@ -315,9 +347,7 @@ impl DocumentService {
                 }
             }
             Command::Revoke(subject, _) => {
-                if !record.shares.iter().any(|s| &s.subject == subject) {
-                    return Err(DocumentError::NotFound);
-                }
+                crate::rules::revocation(record.shares.iter().any(|s| &s.subject == subject))?;
                 record.shares.retain(|s| &s.subject != subject);
             }
             Command::Link(body) => {
@@ -338,18 +368,21 @@ impl DocumentService {
                 });
             }
             Command::RevokeLink(id, _) => {
-                if !record.links.iter().any(|l| &l.metadata.id == id) {
-                    return Err(DocumentError::NotFound);
-                }
+                crate::rules::revocation(record.links.iter().any(|l| &l.metadata.id == id))?;
                 record.links.retain(|l| &l.metadata.id != id);
             }
             Command::Comment(body) => {
-                let candidate = body.document_revision.unwrap_or(record.metadata.source_revision);
+                let candidate = body
+                    .document_revision
+                    .unwrap_or(record.metadata.source_revision);
                 let revision = crate::rules::comment_target(
                     record.comments.len(),
                     body.document_revision,
                     record.metadata.source_revision,
-                    record.revisions.iter().any(|r| r.metadata.revision == candidate),
+                    record
+                        .revisions
+                        .iter()
+                        .any(|r| r.metadata.revision == candidate),
                 )?;
                 let value = DocumentComment {
                     id: types::identity(

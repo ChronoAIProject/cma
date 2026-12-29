@@ -8,6 +8,7 @@ pub trait DocumentAccountStanding: Send + Sync {
 }
 
 impl DocumentService {
+    // formal: no decision — Attach the supplied account standing port before publication.
     pub fn with_account_standing(
         mut self: Arc<Self>,
         standing: Arc<dyn DocumentAccountStanding>,
@@ -17,6 +18,7 @@ impl DocumentService {
             .standing = Some(standing);
         self
     }
+    // formal: blocked — Refuse an account being erased.
     pub(super) async fn require_account_available(
         &self,
         subject: &crate::SubjectId,
@@ -27,6 +29,7 @@ impl DocumentService {
         Ok(())
     }
 
+    // formal: blocked — Use fresh standing for admission and the regular source for reads.
     pub(super) async fn account_erasing(
         &self,
         subject: &crate::SubjectId,

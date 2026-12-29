@@ -36,20 +36,17 @@ pub struct DocumentSourceReservation {
 }
 
 impl DocumentSourceReservation {
+    // formal: blocked — Check reservation spelling and source size.
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if !valid_digest(&self.owner_hash)
-            || !valid_digest(&self.sha256)
-            || !valid_id(&self.document_id, "doc_")
-            || !crate::rules::valid_source(
-                usize::try_from(self.bytes).unwrap_or(usize::MAX),
-                false,
-            )
-        {
-            return Err(DocumentError::Invalid);
-        }
-        Ok(())
+        crate::rules::reservation(
+            valid_digest(&self.owner_hash),
+            valid_id(&self.document_id, "doc_"),
+            valid_digest(&self.sha256),
+            self.bytes,
+        )
     }
 
+    // formal: no decision — Format the owner, document and digest in storage order.
     pub fn object_key(&self) -> String {
         format!(
             "documents/{}/{}/{}.md",
@@ -57,6 +54,7 @@ impl DocumentSourceReservation {
         )
     }
 
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub(super) fn new(owner: &str, id: &str, bytes: &[u8]) -> Self {
         Self {
             owner_hash: digest(owner.as_bytes()),
@@ -67,12 +65,14 @@ impl DocumentSourceReservation {
     }
 }
 
+// formal: core — Check all 64 lowercase hexadecimal bytes. | rules::lower_hex
 pub fn valid_digest(value: &str) -> bool {
     crate::rules::lower_hex(value.as_bytes(), 64)
 }
 
 #[async_trait::async_trait]
 pub trait DocumentQuotaStore: Send + Sync {
+    // formal: blocked — Apply the deadline to the quota snapshot.
     async fn snapshot(
         &self,
         _owner: &crate::SubjectId,
@@ -85,6 +85,7 @@ pub trait DocumentQuotaStore: Send + Sync {
     /// object retries are free; timeouts/cancellation never release reservations.
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError>;
 
+    // formal: blocked — Validate and reserve a source within the configured deadline.
     async fn reserve_source(
         &self,
         source: &DocumentSourceReservation,
@@ -95,6 +96,7 @@ pub trait DocumentQuotaStore: Send + Sync {
 }
 
 impl super::DocumentService {
+    // formal: blocked — Resolve deletion visibility and quota readiness using the authorized snapshot.
     pub async fn quota(
         &self,
         caller: &crate::Caller,
@@ -125,8 +127,10 @@ impl super::DocumentService {
             Some(quota) => quota.snapshot(&caller.subject, deletion.as_ref()).await?,
             None => DocumentQuotaSnapshot::Disabled,
         };
-        let deletion_available =
-            self.deletion_enabled && matches!(snapshot, DocumentQuotaSnapshot::Ready { .. });
+        let deletion_available = crate::rules::deletion_available(
+            self.deletion_enabled,
+            matches!(snapshot, DocumentQuotaSnapshot::Ready { .. }),
+        );
         Ok((snapshot, deletion_available))
     }
 }

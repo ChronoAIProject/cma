@@ -108,6 +108,7 @@ async fn pins_storage_proxy_fence_receipt_and_cached_read_contract() {
     assert!(request.body.is_empty());
     request.respond(200, "fixture");
     assert_eq!(finish(download).await, Ok(b"fixture".to_vec()));
+    assert_eq!(peer.count_route("POST", "/oauth/token"), 1);
     assert_eq!(peer.count(), 3);
 }
 

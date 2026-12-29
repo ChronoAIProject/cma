@@ -1,20 +1,29 @@
 //! Deterministic stores for document tests.
 use super::*;
-use std::{collections::BTreeMap, sync::Arc};
 use cma_types::{PublicIdentity, StoreError, SubjectId};
+use std::{collections::BTreeMap, sync::Arc};
 
 struct Recipients(Vec<SubjectId>);
 
 /// Explicit registered subjects for document sharing fixtures.
+// formal: blocked — Refuse recipient lookup when the directory is unavailable.
 pub fn recipient_directory(subjects: &[&str]) -> Arc<dyn DocumentRecipientDirectory> {
-    Arc::new(Recipients(subjects.iter().map(|s| SubjectId::new(*s)).collect()))
+    Arc::new(Recipients(
+        subjects.iter().map(|s| SubjectId::new(*s)).collect(),
+    ))
 }
 
 #[async_trait::async_trait]
 impl DocumentRecipientDirectory for Recipients {
-    async fn display_names(&self, subjects: &[SubjectId]) -> Result<BTreeMap<String, String>, StoreError> {
-        Ok(subjects.iter().filter(|id| self.0.contains(id))
-            .map(|id| (id.to_string(), format!("Name {id}"))).collect())
+    async fn display_names(
+        &self,
+        subjects: &[SubjectId],
+    ) -> Result<BTreeMap<String, String>, StoreError> {
+        Ok(subjects
+            .iter()
+            .filter(|id| self.0.contains(id))
+            .map(|id| (id.to_string(), format!("Name {id}")))
+            .collect())
     }
 
     async fn exact_user(&self, subject: &SubjectId) -> Result<Option<PublicIdentity>, StoreError> {
@@ -206,6 +215,7 @@ impl DocumentBlobMaintenance for MemoryDocumentBlobs {
         };
         Ok(BlobPage { keys, next })
     }
+    // formal: no decision — Return the configured deletion capability.
     fn deletion_supported(&self) -> bool {
         true
     }

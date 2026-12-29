@@ -9,8 +9,8 @@ mod object_authority;
 mod object_reservations;
 mod quota;
 mod quota_baseline;
-pub use quota_baseline::{Inventory, valid_activation, MAX_MANIFEST_BYTES};
 pub use quota::IO;
+pub use quota_baseline::{valid_activation, Inventory, MAX_MANIFEST_BYTES};
 mod reclamation_binding;
 mod reclamation_slots;
 mod reclamation_store;
@@ -21,7 +21,6 @@ pub use mongo::MongoDocumentStore;
 pub use mongo::COLLECTION;
 pub use quota::{MongoDocumentQuotaStore, QUOTA_COLLECTION};
 pub use reclamation_worker::ReclamationWorker;
-
 
 #[cfg(test)]
 mod test_hooks;

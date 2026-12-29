@@ -1,6 +1,4 @@
-use super::{
-    DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView,
-};
+use super::{DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView};
 use crate::{Caller, PublicIdentity, StoreError, SubjectId};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -16,6 +14,7 @@ pub trait DocumentRecipientDirectory: Send + Sync {
 }
 
 impl From<PublicIdentity> for DocumentShareRecipient {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(identity: PublicIdentity) -> Self {
         Self {
             subject: identity.subject,
@@ -25,13 +24,18 @@ impl From<PublicIdentity> for DocumentShareRecipient {
 }
 
 impl DocumentService {
-    pub fn with_directory(mut self: Arc<Self>, directory: Arc<dyn DocumentRecipientDirectory>) -> Arc<Self> {
+    // formal: no decision — Attach the supplied directory to the unpublished service.
+    pub fn with_directory(
+        mut self: Arc<Self>,
+        directory: Arc<dyn DocumentRecipientDirectory>,
+    ) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("document directory is configured before sharing")
             .directory = Some(directory);
         self
     }
 
+    // formal: blocked — Project current grants with optional directory names after authorizing the owner.
     pub async fn shares(
         &self,
         caller: &Caller,
@@ -64,6 +68,7 @@ impl DocumentService {
             .collect())
     }
 
+    // formal: blocked — Resolve exact identities before search and exclude subjects being erased.
     pub async fn share_recipients(
         &self,
         caller: &Caller,
@@ -98,36 +103,35 @@ impl DocumentService {
             if !valid_recipient(caller, person.subject.as_str()) {
                 continue;
             }
-            if !self.account_erasing(&person.subject, false).await?
-            {
+            if !self.account_erasing(&person.subject, false).await? {
                 recipients.push(person.into());
             }
         }
         Ok(recipients)
     }
 
+    // formal: blocked — Check canonical identity, fresh account standing and registration in order.
     pub(super) async fn require_share_recipient(
         &self,
         caller: &Caller,
         subject: &str,
     ) -> Result<(), DocumentError> {
         if !valid_recipient(caller, subject) {
-            return Err(DocumentError::InvalidShareRecipient);
+            return crate::rules::recipient_admission(false, false, false);
         }
         let subject = SubjectId::new(subject);
-        if self.account_erasing(&subject, true).await?
-            || self
+        let erasing = self.account_erasing(&subject, true).await?;
+        let registered = !erasing
+            && self
                 .recipient_directory()?
                 .exact_user(&subject)
                 .await
                 .map_err(directory_error)?
-                .is_none()
-        {
-            return Err(DocumentError::ShareRecipientUnavailable);
-        }
-        Ok(())
+                .is_some();
+        crate::rules::recipient_admission(true, erasing, registered)
     }
 
+    // formal: blocked — Refuse recipient lookup when the directory is unavailable.
     fn recipient_directory(&self) -> Result<&dyn DocumentRecipientDirectory, DocumentError> {
         self.directory
             .as_deref()
@@ -135,6 +139,7 @@ impl DocumentService {
     }
 }
 
+// formal: core — Supply subject spelling, byte length and exact self-match. | rules::valid_recipient
 fn valid_recipient(caller: &Caller, subject: &str) -> bool {
     crate::rules::valid_recipient(
         subject.len(),
@@ -143,6 +148,7 @@ fn valid_recipient(caller: &Caller, subject: &str) -> bool {
     )
 }
 
+// formal: blocked — Translate directory failures into a typed refusal.
 fn directory_error(_: StoreError) -> DocumentError {
     tracing::warn!("document share recipient lookup failed");
     DocumentError::RecipientDirectoryUnavailable

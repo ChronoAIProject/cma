@@ -5,6 +5,7 @@ pub const MAX_BLOB_PAGE_KEYS: usize = 256;
 pub const MAX_BLOB_CURSOR_BYTES: usize = 4096;
 
 /// A maintenance caller can select one owner or one document, never a wider tree.
+// formal: blocked — Restrict maintenance to an owner or one document path.
 pub fn valid_document_blob_prefix(prefix: &str) -> bool {
     let parts: Vec<_> = prefix.split('/').collect();
     match parts.as_slice() {
@@ -38,6 +39,7 @@ pub struct BlobMaintenanceError {
 }
 
 impl From<DocumentError> for BlobMaintenanceError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: DocumentError) -> Self {
         Self {
             error,

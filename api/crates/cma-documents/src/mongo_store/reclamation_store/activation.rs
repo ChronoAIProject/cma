@@ -2,6 +2,7 @@ use super::{quota, Binding, DocumentError, ReclamationStore};
 use mongodb::bson::doc;
 
 impl ReclamationStore {
+    // formal: blocked — Check inventory readiness and the configured namespace.
     pub(in crate::mongo_store) async fn ready(&self) -> Result<bool, DocumentError> {
         let Some(state) = self
             .ledger
@@ -15,6 +16,7 @@ impl ReclamationStore {
         Ok(Binding::read(&state, &self.namespace).is_ok() && quota::generation_enabled(&state)?)
     }
 
+    // formal: blocked — Enable generation writes only for the bound inventory.
     pub(in crate::mongo_store) async fn enable_generations(
         &self,
     ) -> Result<(), DocumentError> {

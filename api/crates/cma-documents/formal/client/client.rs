@@ -196,4 +196,84 @@ pub fn check_chunk() {
     assert(result == true); // checks chunk_result with check_chunk in chunk_boundary
 }
 
+pub fn check_page_size() {
+    let result = page_size(None);
+    assert(result == 25); // checks page_size_result with check_page_size in page_size_boundary
+}
+
+pub fn check_recipient_admission() {
+    let result = recipient_admission(false, true, false);
+    assert(result == Err(InvalidShareRecipient)); // checks recipient_admission_result with check_recipient_admission in recipient_admission_boundary
+}
+
+pub fn check_publication_source() {
+    let result = publication_source(true, true, 1, 1, None);
+    assert(result == Ok(())); // checks publication_source_result with check_publication_source in publication_source_boundary
+}
+
+pub fn check_write_generation() {
+    let result = write_generation(None);
+    assert(result == 1); // checks write_generation_result with check_write_generation in write_generation_boundary
+}
+
+pub fn check_reservation() {
+    let result = reservation(true, true, true, 1);
+    assert(result == Ok(())); // checks reservation_result with check_reservation in reservation_boundary
+}
+
+pub fn check_tombstone_revision() {
+    let result = tombstone_revision(0, 1);
+    assert(result == false); // checks tombstone_revision_result with check_tombstone_revision in tombstone_revision_boundary
+}
+
+pub fn check_deletion_available() {
+    let result = deletion_available(true, false);
+    assert(result == false); // checks deletion_available_result with check_deletion_available in deletion_available_boundary
+}
+
+pub fn check_activation() {
+    let result = activation(true, true, true, Some(true));
+    assert(result == Ok(true)); // checks activation_result with check_activation in activation_boundary
+}
+
+pub fn check_fingerprint() {
+    let result = mutation_replay(false);
+    assert(result == Err(IdempotencyConflict)); // checks fingerprint_result with check_fingerprint in fingerprint_boundary
+}
+
+pub fn check_revocation() {
+    let result = revocation(false);
+    assert(result == Err(NotFound)); // checks revocation_result with check_revocation in revocation_boundary
+}
+
+pub fn check_renewal() {
+    let result = renewal(SourceState::Published, Some((true, false)));
+    assert(result == Err(Conflict)); // checks renewal_result with check_renewal in renewal_boundary
+}
+
+pub fn check_claim() {
+    let result = delete_claim(SourceState::DeletePending, true, true, 2, Some(4));
+    assert(result == Ok(4)); // checks claim_result with check_claim in claim_boundary
+}
+
+pub fn check_settlement() {
+    let result = settlement(SourceState::DeletePending, true, false);
+    assert(result == Err(Conflict)); // checks settlement_result with check_settlement in settlement_boundary
+}
+
+pub fn check_recreation() {
+    let result = recreation(SourceState::Settled, Some(4));
+    assert(result == Ok(5)); // checks recreation_result with check_recreation in recreation_boundary
+}
+
+pub fn check_charge() {
+    let result = charge_plan([0, 0, 0], [1, 2, 1], true, 2, true);
+    assert(result is Ok && result->Ok_0@ == seq![ChargeEffect::InsertDocument, ChargeEffect::OpenSlot, ChargeEffect::InsertObject, ChargeEffect::ChargeOwner { documents: 1, bytes: 2, objects: 1 }, ChargeEffect::ReserveAuthority { generations: true }]); // checks charge_result with check_charge in charge_boundary
+}
+
+pub fn check_commit_target() {
+    let result = commit_target(true, true);
+    assert(result == CommitTarget::Recipient); // checks commit_target_result with check_commit_target in commit_target_boundary
+}
+
 }

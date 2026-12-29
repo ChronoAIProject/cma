@@ -3,6 +3,5 @@
 @@ -504,3 +504,3 @@
  pub fn chunk_fits(buffered: usize, incoming: usize, limit: usize) -> bool {
 -    buffered.saturating_add(incoming) <= limit
--}
 +    buffered.saturating_add(incoming) < limit
-+}
+ }

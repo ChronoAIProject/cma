@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 pub(super) type SerializedToken = Mutex<Option<(Zeroizing<String>, Instant)>>;
 
 impl StorageDocuments {
+    // formal: blocked — Serialize legacy refreshes and check the returned token bounds.
     async fn serialized_token(
         &self,
         rejected: Option<&str>,
@@ -61,6 +62,7 @@ impl StorageDocuments {
         ));
         Ok(token)
     }
+    // formal: blocked — Refresh once on an unauthorized response and keep legacy transport behavior.
     pub(super) async fn legacy_send(
         &self,
         method: Method,

@@ -212,4 +212,120 @@ pub open spec fn chunk_result(buffered: usize, incoming: usize, limit: usize, re
     result == (limit == usize::MAX || buffered as int + incoming as int <= limit)
 }
 
+
+pub open spec fn page_size_result(limit: Option<u16>, result: usize) -> bool {
+    result == match limit { Some(n) => n as usize, None => 25 }
+}
+
+pub open spec fn recipient_admission_result(valid: bool, erasing: bool, registered: bool, result: Result<(), DocumentError>) -> bool {
+    (result == Err(DocumentError::InvalidShareRecipient)) == !valid
+        && (result == Err(DocumentError::ShareRecipientUnavailable)) == (valid && (erasing || !registered))
+        && (result == Ok(())) == (valid && registered && !erasing)
+}
+
+pub open spec fn publication_source_result(owner: bool, document: bool, current: u64, source: u64, edit: Option<u64>, result: Result<(), DocumentError>) -> bool {
+    let next = match edit { None => 1int, Some(previous) => previous as int + 1 };
+    result == if owner && document && source == current && next == current as int {
+        Ok(())
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+pub open spec fn write_generation_result(generation: Option<u64>, result: u64) -> bool {
+    result == if generation is None { 1 } else { generation->Some_0 }
+}
+
+pub open spec fn reservation_result(owner: bool, id: bool, digest: bool, size: u64, result: Result<(), DocumentError>) -> bool {
+    result == if owner && id && digest && 1 <= size <= 1048576 { Ok(()) } else { Err(DocumentError::Invalid) }
+}
+
+pub open spec fn tombstone_revision_result(previous: u64, deleted: u64, result: bool) -> bool {
+    result == (previous > 0 && deleted as int == previous as int + 1)
+}
+
+pub open spec fn deletion_available_result(enabled: bool, ready: bool, result: bool) -> bool {
+    result == (enabled && ready)
+}
+
+pub open spec fn activation_result(enabled: bool, required: bool, generations: bool, ready: Option<bool>, result: Result<bool, DocumentError>) -> bool {
+    let active = enabled && ready == Some(true);
+    let bypass = !(enabled || required || generations) && ready == None;
+    (result == Ok(true)) == active && (result == Ok(false)) == bypass
+        && (result == Err(DocumentError::Unavailable)) == !(active || bypass)
+}
+
+pub open spec fn fingerprint_result(matching: bool, result: Result<(), DocumentError>) -> bool {
+    result == if matching { Ok(()) } else { Err(DocumentError::IdempotencyConflict) }
+}
+
+pub open spec fn revocation_result(present: bool, result: Result<(), DocumentError>) -> bool {
+    result == if present { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+
+pub open spec fn renewal_result(state: SourceState, publish: Option<(bool, bool)>, result: Result<(), DocumentError>) -> bool {
+    let active = !(state is Settled || state is DeletePending);
+    (result == Ok(())) == (active && (publish == None || publish == Some((true, true))))
+        && (result == Err(DocumentError::Unavailable)) == (!active && publish == None)
+        && (result == Err(DocumentError::Conflict)) == (publish != None && (!active || publish != Some((true, true))))
+}
+
+pub open spec fn claim_result(state: SourceState, lease_valid: bool, expired: bool, generation: u64, pending: Option<u64>, result: Result<u64, DocumentError>) -> bool {
+    let fresh = state is Reserved || state is Published;
+    let take_over = state is DeletePending && expired;
+    match result {
+        Ok(value) => lease_valid && (fresh && value as int == generation as int + 1 && value <= 9007199254740991
+            || take_over && pending == Some(value)),
+        Err(DocumentError::Capacity) => lease_valid && fresh && generation >= 9007199254740991,
+        Err(DocumentError::Corrupt) => lease_valid && take_over && pending == None,
+        Err(DocumentError::Invalid) => !lease_valid,
+        Err(DocumentError::Conflict) => lease_valid && !fresh && !take_over,
+        _ => false,
+    }
+}
+
+pub open spec fn settlement_result(state: SourceState, generation: bool, holder: bool, result: Result<(), DocumentError>) -> bool {
+    result == if generation && holder && state is DeletePending { Ok(()) } else { Err(DocumentError::Conflict) }
+}
+
+pub open spec fn recreation_result(state: SourceState, deleted: Option<u64>, result: Result<u64, DocumentError>) -> bool {
+    match result {
+        Ok(value) => state is Settled && deleted is Some && deleted->Some_0 as int + 1 == value as int && value <= 9007199254740991,
+        Err(DocumentError::Corrupt) => state is Settled && deleted is None,
+        Err(DocumentError::Capacity) => state is Settled && deleted is Some && deleted->Some_0 >= 9007199254740991,
+        Err(DocumentError::Conflict) => !(state is Settled),
+        _ => false,
+    }
+}
+
+
+pub open spec fn charge_result(
+    usage: [u64; 3],
+    limits: [u64; 3],
+    new_document: bool,
+    bytes: u64,
+    generations: bool,
+    result: Result<[ChargeEffect; 5], DocumentError>,
+) -> bool {
+    use ChargeEffect::*;
+    let documents = if new_document { 1u64 } else { 0u64 };
+    match result {
+        Err(error) => quota_result(usage, [documents, bytes, 1], limits, Err(error)),
+        Ok(plan) => quota_result(usage, [documents, bytes, 1], limits, Ok(()))
+            && (plan[0] == InsertDocument) == new_document
+            && (plan[0] == Skip) == !new_document
+            && (plan[1] == OpenSlot) == (new_document && generations)
+            && (plan[1] == Skip) == !(new_document && generations)
+            && plan[2] == InsertObject
+            && plan[3] == ChargeOwner { documents, bytes, objects: 1 }
+            && plan[4] == ReserveAuthority { generations },
+    }
+}
+
+pub open spec fn commit_target_result(grant: bool, source: bool, result: CommitTarget) -> bool {
+    (result is Recipient) == grant
+        && (result is Source) == (!grant && source)
+        && (result is Metadata) == (!grant && !source)
+}
+
 }

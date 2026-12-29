@@ -47,6 +47,7 @@ pub(super) struct CachedToken {
 }
 
 impl StorageToken {
+    // formal: blocked — Configure the token endpoint and its initial cache state.
     pub(crate) fn new(
         http: Client,
         mut origin: url::Url,
@@ -73,6 +74,7 @@ impl StorageToken {
     }
 
     /// The enclosing object operation bounds each caller's lock and flight wait.
+    // formal: blocked — Select a cached token or a single in-flight refresh for the current generation.
     pub(crate) async fn current(&self, rejected: Option<TokenGeneration>) -> TokenResult {
         let mut state = self.state.lock().await;
         if state
@@ -108,6 +110,7 @@ impl StorageToken {
         result.as_ref().unwrap().clone()
     }
 
+    // formal: blocked — Start one refresh and wake its waiters with the result.
     fn start(&self, state: &mut State) {
         let (sender, receiver) = watch::channel(None);
         state.flight = Some(receiver);
@@ -147,6 +150,7 @@ impl StorageToken {
         });
     }
 
+    // formal: blocked — Validate the token response and lifetime before caching it.
     async fn exchange(&self) -> Result<(Zeroizing<String>, Duration), DocumentError> {
         let response = self
             .http
@@ -186,6 +190,7 @@ struct TokenReply {
 }
 
 // Match background work's equal jitter: [75%, 100%] of the bounded delay.
+// formal: blocked — Apply the bounded refresh delay.
 fn jitter(delay: Duration) -> Duration {
     let millis = delay.as_millis() as u64;
     let spread = millis / 4;

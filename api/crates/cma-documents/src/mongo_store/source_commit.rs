@@ -1,16 +1,16 @@
 //! Commit Document metadata and its immutable source marker in one transaction.
+use super::CommitOutcome;
 use super::{
     mongo::{decode, encode, MongoDocumentStore},
     object_authority::{Authority, State},
     quota::{object_row, IO},
     reclamation_slots,
 };
-use super::CommitOutcome;
-use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
+use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
     error::UNKNOWN_TRANSACTION_COMMIT_RESULT,
@@ -30,6 +30,7 @@ struct Publication<'a> {
     edit: Option<(i64, &'a str, &'a str)>,
 }
 
+// formal: blocked — Validate the publication and bound its transaction deadline.
 pub(super) async fn publish(
     store: &MongoDocumentStore,
     record: &StoredDocument,
@@ -45,6 +46,7 @@ pub(super) async fn publish(
         })?
 }
 
+// formal: blocked — Validate the source identity and exact edit receipt before publication.
 fn prepare<'a>(
     record: &'a StoredDocument,
     source: &'a DocumentSourceReservation,
@@ -53,23 +55,23 @@ fn prepare<'a>(
 ) -> Result<Publication<'a>, DocumentError> {
     let metadata = encode(record)?;
     let reservation = object_row(source)?;
-    if source.owner_hash != digest(record.metadata.owner_subject.as_bytes())
-        || source.document_id != record.metadata.id
-        || record.metadata.source_revision != record.metadata.revision
-        || !references(record, record.metadata.revision, source)
-    {
-        return Err(DocumentError::Corrupt);
-    }
+    crate::rules::publication_source(
+        source.owner_hash == digest(record.metadata.owner_subject.as_bytes()),
+        source.document_id == record.metadata.id
+            && references(record, record.metadata.revision, source),
+        record.metadata.revision,
+        record.metadata.source_revision,
+        edit.map(|(expected, _)| expected),
+    )?;
     let edit = match edit {
-        Some((expected, key)) if expected.checked_add(1) == Some(record.metadata.revision) => {
+        Some((expected, key)) => {
             let receipt = record.receipts.get(key).ok_or(DocumentError::Corrupt)?;
             if receipt.outcome.document != record.metadata {
                 return Err(DocumentError::Corrupt);
             }
             Some((expected as i64, key, receipt.fingerprint.as_str()))
         }
-        None if record.metadata.revision == 1 => None,
-        _ => return Err(DocumentError::Corrupt),
+        None => None,
     };
     Ok(Publication {
         record,
@@ -103,6 +105,7 @@ pub(super) async fn reconcile_after_majority_read(
         .await
 }
 
+// formal: no decision — Build the publication marker from the source identity.
 pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     doc! {
         "_id": format!("source_commit:{}:{}:{}", source.owner_hash, source.document_id, source.sha256),
@@ -115,6 +118,7 @@ pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     }
 }
 
+// formal: blocked — Check the immutable revision against the supplied source.
 fn references(record: &StoredDocument, revision: u64, source: &DocumentSourceReservation) -> bool {
     let key = source.object_key();
     record.revisions.iter().any(|candidate| {
@@ -131,12 +135,14 @@ enum WriteError {
 }
 
 impl From<mongodb::error::Error> for WriteError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 
 impl Publication<'_> {
+    // formal: blocked — Reconcile publication under bounded transaction retries.
     async fn run(&self, store: &MongoDocumentStore) -> Result<bool, DocumentError> {
         let ledger = store.quota(true).rows;
         for _ in 0..ATTEMPTS {
@@ -183,6 +189,7 @@ impl Publication<'_> {
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — Check the current record and ledger facts before the transaction writes.
     async fn write(
         &self,
         store: &MongoDocumentStore,
@@ -304,6 +311,7 @@ impl Publication<'_> {
         Ok(true)
     }
 
+    // formal: blocked — Resolve the exact persisted outcome after an uncertain commit.
     async fn reconcile(
         &self,
         rows: &Collection<Document>,

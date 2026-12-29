@@ -3,10 +3,10 @@ use super::reclamation_store::{
     Candidate, ReclamationStore, ScanLane, DISCOVERY_INTERVAL, DISCOVERY_SLICE,
 };
 use super::MongoDocumentStore;
-use crate::document_storage::maintenance::StorageMaintenance;
 use crate::document_artifacts::DocumentError;
+use crate::document_storage::maintenance::StorageMaintenance;
 use mongodb::bson::DateTime;
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 const INTERVAL: Duration = Duration::from_secs(60);
@@ -19,6 +19,7 @@ pub struct ReclamationWorker {
 }
 
 impl ReclamationWorker {
+    // formal: blocked — Require a ready namespace before constructing the worker.
     pub async fn prepare(
         documents: MongoDocumentStore,
         storage: Arc<StorageMaintenance>,
@@ -34,17 +35,27 @@ impl ReclamationWorker {
         })
     }
 
-    pub fn spawn(mut self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    // formal: blocked — Run discovery and effects with the supplied shutdown signal.
+    pub fn spawn<F, S>(mut self, shutdown: watch::Receiver<bool>, signalled: S) -> JoinHandle<()>
+    where
+        F: Future<Output = ()> + Send,
+        S: Fn(watch::Receiver<bool>) -> F + Copy + Send + 'static,
+    {
         let discovery = self.store.clone();
         tokio::spawn(async move {
             tokio::join!(
-                discover(discovery, shutdown.clone()),
-                self.effects(shutdown),
+                discover(discovery, shutdown.clone(), signalled),
+                self.effects(shutdown, signalled),
             );
         })
     }
 
-    async fn effects(&mut self, shutdown: watch::Receiver<bool>) {
+    // formal: blocked — Bound each recovery pass and honor shutdown.
+    async fn effects<F: Future<Output = ()>>(
+        &mut self,
+        shutdown: watch::Receiver<bool>,
+        signalled: impl Fn(watch::Receiver<bool>) -> F,
+    ) {
         let mut cadence = tokio::time::interval(INTERVAL);
         cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -63,6 +74,7 @@ impl ReclamationWorker {
         }
     }
 
+    // formal: blocked — Process a bounded accounting page and record the resolved sources.
     pub(super) async fn run_effects(&mut self, now: DateTime) -> Result<(), DocumentError> {
         if Instant::now() < self.retry_at || !self.store.ready().await? {
             return Ok(());
@@ -95,6 +107,7 @@ impl ReclamationWorker {
         Ok(())
     }
 
+    // formal: blocked — Settle only after exact storage confirmation.
     async fn reclaim(&mut self, candidate: &Candidate, now: DateTime) -> Result<(), DocumentError> {
         let Some(claim) = self.store.claim(candidate, now).await? else {
             return Ok(());
@@ -117,7 +130,12 @@ impl ReclamationWorker {
     }
 }
 
-async fn discover(store: ReclamationStore, shutdown: watch::Receiver<bool>) {
+// formal: blocked — Run bounded discovery passes and honor shutdown.
+async fn discover<F: Future<Output = ()>>(
+    store: ReclamationStore,
+    shutdown: watch::Receiver<bool>,
+    signalled: impl Fn(watch::Receiver<bool>) -> F,
+) {
     let mut cadence = tokio::time::interval(DISCOVERY_INTERVAL);
     cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -132,14 +150,6 @@ async fn discover(store: ReclamationStore, shutdown: watch::Receiver<bool>) {
                 Ok(Err(error)) => tracing::warn!(%error, "document reclamation discovery pass stopped"),
                 Err(_) => tracing::warn!("document reclamation discovery pass reached its time budget"),
             }
-        }
-    }
-}
-
-async fn signalled(mut signal: watch::Receiver<bool>) {
-    while !*signal.borrow() {
-        if signal.changed().await.is_err() {
-            break;
         }
     }
 }

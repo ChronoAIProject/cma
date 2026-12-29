@@ -20,9 +20,9 @@ pub use deletion::{DocumentDeletionReceipt, DocumentTombstone};
 pub use quota::*;
 pub use service::DocumentService;
 pub use source_authority::{DocumentSourceFence, DocumentSourceWrite, MAX_SOURCE_GENERATION};
-pub use types::*;
 #[cfg(test)]
 use types::MAX_METADATA_BYTES;
+pub use types::*;
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory;
 
@@ -30,14 +30,14 @@ pub use recipients::DocumentRecipientDirectory;
 pub use runtime::{DocumentRuntimeAuthentication, DocumentRuntimeIdentity};
 pub use standing::DocumentAccountStanding;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod revocation_tests;
-#[cfg(test)]
-mod revocation_race_tests;
-#[cfg(test)]
-mod rollout_tests;
+mod blob_maintenance_tests;
 #[cfg(test)]
 mod quota_tests;
 #[cfg(test)]
-mod blob_maintenance_tests;
+mod revocation_race_tests;
+#[cfg(test)]
+mod revocation_tests;
+#[cfg(test)]
+mod rollout_tests;
+#[cfg(test)]
+mod tests;

@@ -31,6 +31,7 @@ const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const GET_TRANSPORT_ATTEMPTS: usize = 2;
 const MIN_RETRY_BUDGET: Duration = Duration::from_secs(3);
 
+// formal: blocked — Construct the exact configured bucket endpoint or reject an invalid origin.
 fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, String> {
     let mut objects = url::Url::parse(&config.platform_origin)
         .map_err(|_| "document storage origin is invalid")?;
@@ -41,6 +42,7 @@ fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, Strin
     Ok(objects)
 }
 
+// formal: no decision — Hash the canonical object namespace.
 pub fn namespace_sha256(config: &DocumentStorageConfig) -> Result<String, String> {
     Ok(digest(storage_objects_url(config)?.as_str().as_bytes()))
 }
@@ -53,12 +55,15 @@ pub struct StorageDocuments {
     legacy_token: legacy::SerializedToken,
 }
 impl StorageDocuments {
+    // formal: blocked — Configure the writable storage client.
     pub fn new(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, false)
     }
+    // formal: no decision — Construct the read-only object client.
     pub fn read_only(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, true)
     }
+    // formal: blocked — Bind client settings and storage scope to the requested access mode.
     fn with_access(config: DocumentStorageConfig, read_only: bool) -> Result<Arc<Self>, String> {
         let builder = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -94,6 +99,7 @@ impl StorageDocuments {
             legacy_token: Default::default(),
         }))
     }
+    // formal: blocked — Validate the key before formatting the download or fenced upload URL.
     fn object_url(
         &self,
         key: &str,
@@ -125,6 +131,7 @@ impl StorageDocuments {
         }
         Ok(url)
     }
+    // formal: blocked — Apply the token, retry budget and transport policy to one request.
     async fn send(
         &self,
         method: Method,
@@ -184,6 +191,7 @@ struct StoredMetadata {
 }
 
 impl StorageDocuments {
+    // formal: blocked — Validate the source and compare every receipt field with the attempted upload.
     async fn put_object(
         &self,
         key: &str,
@@ -192,7 +200,9 @@ impl StorageDocuments {
         require_frame: bool,
         deadline: Instant,
     ) -> Result<(), DocumentError> {
-        if !crate::rules::valid_source(bytes.len(), false) || !crate::rules::valid_generation(generation) {
+        if !crate::rules::valid_source(bytes.len(), false)
+            || !crate::rules::valid_generation(generation)
+        {
             return Err(DocumentError::Invalid);
         }
         let sha = digest(&bytes);
@@ -241,6 +251,7 @@ impl StorageDocuments {
         }
         Ok(())
     }
+    // formal: blocked — Read a bounded response with the configured transport retry policy.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {
         let url = self.object_url(key, None)?;
         let mut replayed = false;
@@ -272,6 +283,7 @@ impl StorageDocuments {
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — Apply the configured operation deadline to the upload.
     async fn put_at_generation(
         &self,
         key: &str,
@@ -294,10 +306,12 @@ impl StorageDocuments {
 
 #[async_trait::async_trait]
 impl DocumentBlobStore for StorageDocuments {
+    // formal: blocked — Write the initial generation using the legacy storage frame.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError> {
         self.put_at_generation(key, bytes, 1, false).await
     }
 
+    // formal: blocked — Validate the source and select the correct storage fence before upload.
     async fn put_source(
         &self,
         write: &DocumentSourceWrite,
@@ -316,6 +330,7 @@ impl DocumentBlobStore for StorageDocuments {
         .await
     }
 
+    // formal: blocked — Bound the immutable source download.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError> {
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.get_object(key, deadline))
@@ -327,6 +342,7 @@ struct RequestFailure {
     error: DocumentError,
     retryable: bool,
 }
+// formal: blocked — Refuse requests outside the remaining transport budget.
 fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
     if Instant::now() >= deadline {
         return Err(DocumentError::Unavailable.into());
@@ -334,6 +350,7 @@ fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
     Ok(())
 }
 impl From<DocumentError> for RequestFailure {
+    // formal: blocked — Classify a response error for retry or return.
     fn from(error: DocumentError) -> Self {
         Self {
             error,
@@ -342,6 +359,7 @@ impl From<DocumentError> for RequestFailure {
     }
 }
 impl From<reqwest::Error> for RequestFailure {
+    // formal: blocked — Classify a response error for retry or return.
     fn from(error: reqwest::Error) -> Self {
         Self {
             error: DocumentError::Unavailable,
@@ -352,11 +370,13 @@ impl From<reqwest::Error> for RequestFailure {
         }
     }
 }
+// formal: blocked — Return bounded bytes or the typed storage error.
 async fn bounded(response: Response, max: usize) -> Result<Vec<u8>, DocumentError> {
     read_body(response, max)
         .await
         .map_err(|failure| failure.error)
 }
+// formal: blocked — Enforce the byte cap as each response chunk arrives.
 async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
     if response.content_length().is_some_and(|n| n > max as u64) {
         return Err(DocumentError::Corrupt.into());
@@ -370,6 +390,7 @@ async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, Reques
     }
     Ok(body)
 }
+// formal: blocked — Require the exact owner, document and digest path.
 fn valid_key(key: &str) -> bool {
     let parts: Vec<_> = key.split('/').collect();
     let hex = |value: &str, size: usize| crate::rules::lower_hex(value.as_bytes(), size);
@@ -385,9 +406,11 @@ fn valid_key(key: &str) -> bool {
 pub struct UnavailableDocuments;
 #[async_trait::async_trait]
 impl DocumentBlobStore for UnavailableDocuments {
+    // formal: blocked — Write the initial generation using the legacy storage frame.
     async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), DocumentError> {
         Err(DocumentError::Unavailable)
     }
+    // formal: blocked — Bound the immutable source download.
     async fn get(&self, _: &str) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unavailable)
     }

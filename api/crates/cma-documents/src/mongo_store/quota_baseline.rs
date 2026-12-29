@@ -30,6 +30,7 @@ pub struct Inventory {
     owners: BTreeMap<String, Document>,
 }
 impl Inventory {
+    // formal: blocked — Reject incomplete or repeated inventory entries and derive the ordered charges.
     pub fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(DocumentError::Capacity);
@@ -85,12 +86,14 @@ impl Inventory {
         })
     }
 
+    // formal: blocked — Count the ordered rows in the inventory.
     pub fn row_count(&self) -> usize {
         self.objects.len() + self.documents.len() + self.owners.len()
     }
 
     /// Check every referenced revision, including attribution/key/size. Orphans
     /// have no Mongo reference; the storage owner's complete inventory attests them.
+    // formal: blocked — Check retained source references before baseline installation.
     async fn check_references(&self, database: &Database) -> Result<(), DocumentError> {
         let mut cursor = database
             .collection::<Document>(super::COLLECTION)
@@ -116,6 +119,7 @@ impl Inventory {
         Ok(())
     }
 
+    // formal: blocked — Reject a retained source omitted from the manifest.
     fn check_reference(&self, row: &Document) -> Result<(), DocumentError> {
         let corrupt = |_| DocumentError::Corrupt;
         if super::deletion::decode(row)?.is_some() {
@@ -156,11 +160,13 @@ impl Inventory {
     }
 }
 
+// formal: blocked — Require a canonical inventory activation identifier.
 pub fn valid_activation(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|value| value.to_string() == id)
 }
 
 impl MongoDocumentQuotaStore {
+    // formal: blocked — Fence baseline installation before importing the inventory.
     pub async fn prepare(&self, activation: &str) -> Result<(), DocumentError> {
         if !valid_activation(activation) {
             return Err(DocumentError::Invalid);
@@ -201,6 +207,7 @@ impl MongoDocumentQuotaStore {
         check_activation(&state, activation)
     }
 
+    // formal: blocked — Validate references, apply the ordered rows and publish readiness.
     pub async fn install(
         &self,
         database: &Database,
@@ -281,6 +288,7 @@ impl MongoDocumentQuotaStore {
         Ok(())
     }
 
+    // formal: blocked — Install or reconcile the exact baseline row.
     async fn install_row(&self, row: Document) -> Result<(), DocumentError> {
         let id = row.get_str("_id").map_err(|_| DocumentError::Corrupt)?;
         self.rows
@@ -301,6 +309,7 @@ impl MongoDocumentQuotaStore {
     }
 }
 
+// formal: blocked — Check the stored activation against the requested identity.
 fn check_activation(state: &Document, activation: &str) -> Result<(), DocumentError> {
     validate_row(state, "activation")?;
     if state.get_str("activation_id").ok() != Some(activation)

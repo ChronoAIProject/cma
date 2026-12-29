@@ -2,12 +2,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+pub(super) use crate::rules::MAX_METADATA_BYTES;
 pub use crate::rules::{
     DocumentAccess, DocumentError, DocumentPermission, MAX_COMMENTS, MAX_DOCUMENT_BYTES,
     MAX_DOCUMENT_PAGE, MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS, MAX_REVISIONS,
 };
-#[cfg(test)]
-pub(super) use crate::rules::MAX_METADATA_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentShareRecipient {
@@ -119,9 +119,11 @@ pub struct DocumentQuery {
     pub scope: Option<String>,
 }
 impl DocumentQuery {
+    // formal: core — Project the optional page limit from the query. | rules::page_size
     pub fn limit(&self) -> usize {
-        usize::from(self.limit.unwrap_or(25))
+        crate::rules::page_size(self.limit)
     }
+    // formal: blocked — Check query limit, cursor, text and scope.
     pub fn validate(&self) -> Result<(), DocumentError> {
         if crate::rules::page_limit(self.limit() as u16).is_err()
             || self.cursor.as_ref().is_some_and(|v| !valid_id(v, "doc_"))
@@ -186,6 +188,7 @@ pub struct DocumentListing {
     pub shares: Vec<DocumentShare>,
 }
 impl DocumentListing {
+    // formal: blocked — Validate listing metadata and select owner or direct access.
     pub fn view(mut self, subject: &str) -> Result<DocumentView, DocumentError> {
         if !valid_id(&self.metadata.id, "doc_")
             || !valid_subject(&self.metadata.owner_subject)
@@ -195,7 +198,11 @@ impl DocumentListing {
             return Err(DocumentError::Corrupt);
         }
         let owner = self.metadata.owner_subject == subject;
-        let direct = self.shares.iter().find(|s| s.subject == subject).map(|s| s.permission);
+        let direct = self
+            .shares
+            .iter()
+            .find(|s| s.subject == subject)
+            .map(|s| s.permission);
         self.metadata.access = crate::rules::access(owner, direct, None)?;
         Ok(self.metadata)
     }
@@ -205,6 +212,7 @@ impl DocumentListing {
 pub trait DocumentStore: Send + Sync {
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError>;
     /// Read the immutable owner-deletion receipt for this identity.
+    // formal: blocked — Read and decode the current deletion receipt.
     async fn tombstone(
         &self,
         _id: &str,
@@ -212,6 +220,7 @@ pub trait DocumentStore: Send + Sync {
         Ok(None)
     }
     /// Atomically fence the live owner/revision and retain the deletion receipt.
+    // formal: blocked — Apply the owner and revision fence before deletion.
     async fn delete(
         &self,
         _owner: &str,
@@ -223,6 +232,7 @@ pub trait DocumentStore: Send + Sync {
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError>;
     /// Publish a new Document with its reserved source on stores that track publication.
     /// False asks the caller to resolve the response from the persisted creation.
+    // formal: no decision — Forward the record to the ordinary store when using the default port.
     async fn insert_source(
         &self,
         record: &StoredDocument,
@@ -238,6 +248,7 @@ pub trait DocumentStore: Send + Sync {
     ) -> Result<bool, DocumentError>;
     /// Publish a Markdown edit with its reserved source and exact operation receipt.
     /// False asks the caller to reload the aggregate and check its durable receipt.
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_source(
         &self,
         expected_revision: u64,
@@ -248,6 +259,7 @@ pub trait DocumentStore: Send + Sync {
         self.compare_exchange(expected_revision, record).await
     }
     /// Persist a grant while checking the recipient at the same atomic boundary.
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_grant(
         &self,
         expected_revision: u64,
@@ -268,6 +280,7 @@ pub trait DocumentStore: Send + Sync {
 pub trait DocumentBlobStore: Send + Sync {
     /// Write immutable content at the server-generated content-addressed key.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError>;
+    // formal: blocked — Require first-generation authority before using the default blob port.
     async fn put_source(
         &self,
         write: &super::DocumentSourceWrite,
@@ -281,17 +294,23 @@ pub trait DocumentBlobStore: Send + Sync {
     /// Implementations must bound reads at MAX_DOCUMENT_BYTES and never follow caller URLs.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError>;
 }
+// formal: core — Strip the required prefix and check the 32-byte suffix. | rules::lower_hex
 pub fn valid_id(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|suffix| crate::rules::lower_hex(suffix.as_bytes(), 32))
+    value
+        .strip_prefix(prefix)
+        .is_some_and(|suffix| crate::rules::lower_hex(suffix.as_bytes(), 32))
 }
+// formal: no decision — Encode the digest of the supplied bytes.
 pub fn digest(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
+// formal: blocked — Reject failed serialization before hashing the request.
 pub(crate) fn fingerprint(value: &impl Serialize) -> Result<String, DocumentError> {
     Ok(digest(
         &serde_json::to_vec(value).map_err(|_| DocumentError::Invalid)?,
     ))
 }
+// formal: no decision — Format the requested identity using the supplied parts.
 pub(crate) fn identity(prefix: &str, parts: &[&str]) -> String {
     let value = serde_json::to_vec(parts).expect("string tuple serializes");
     format!(
@@ -299,12 +318,19 @@ pub(crate) fn identity(prefix: &str, parts: &[&str]) -> String {
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &value).simple()
     )
 }
+// formal: core — Supply the subject byte length and control character observation. | rules::valid_subject
 pub(crate) fn valid_subject(v: &str) -> bool {
     crate::rules::valid_subject(v.len(), v.chars().any(char::is_control))
 }
+// formal: core — Supply the byte length, trimmed visibility and control character observation. | rules::valid_title
 pub(crate) fn valid_title(v: &str) -> bool {
-    crate::rules::valid_title(v.len(), !v.trim().is_empty(), v.chars().any(char::is_control))
+    crate::rules::valid_title(
+        v.len(),
+        !v.trim().is_empty(),
+        v.chars().any(char::is_control),
+    )
 }
+// formal: core — Supply the source byte length and NUL observation. | rules::valid_source
 pub(crate) fn valid_markdown(v: &str) -> bool {
     crate::rules::valid_source(v.len(), v.len() <= MAX_DOCUMENT_BYTES && v.contains('\0'))
 }

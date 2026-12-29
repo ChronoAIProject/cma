@@ -14,6 +14,7 @@ pub(in crate::mongo_store) enum ScanLane {
     Effect,
 }
 impl ScanLane {
+    // formal: blocked — Select the stored cursor fields for the scan lane.
     fn fields(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Discovery => (
@@ -28,6 +29,7 @@ impl ScanLane {
             ),
         }
     }
+    // formal: blocked — Select the stored scan lane label.
     fn label(self) -> &'static str {
         match self {
             Self::Discovery => "discovery",
@@ -43,6 +45,7 @@ pub(in crate::mongo_store) struct Cursor {
 }
 
 impl ReclamationStore {
+    // formal: blocked — Read the exact persisted cursor for the requested lane.
     pub(in crate::mongo_store) async fn cursor(
         &self,
         lane: ScanLane,
@@ -76,6 +79,7 @@ impl ReclamationStore {
         })
     }
 
+    // formal: blocked — Advance the scan cursor using its current fence.
     pub(in crate::mongo_store) async fn advance_cursor(
         &self,
         lane: ScanLane,
@@ -108,6 +112,7 @@ impl ReclamationStore {
         Ok(())
     }
 
+    // formal: no decision — Format the repair key from the scan lane and source key.
     fn repair_id(lane: ScanLane, key: &str) -> String {
         format!(
             "reclamation_repair:{}:{}",
@@ -118,6 +123,7 @@ impl ReclamationStore {
 
     /// Keep corrupt or ambiguous charges and provide durable repair evidence.
     /// The ordinary cursor wraps and reconsiders them during the next sweep.
+    // formal: blocked — Record an unresolved source for later repair.
     pub(in crate::mongo_store) async fn repair(
         &self,
         lane: ScanLane,
@@ -134,6 +140,7 @@ impl ReclamationStore {
         Ok(())
     }
 
+    // formal: blocked — Clear the resolved source entries.
     pub(in crate::mongo_store) async fn resolved(
         &self,
         lane: ScanLane,
@@ -151,6 +158,7 @@ impl ReclamationStore {
         Ok(())
     }
 
+    // formal: blocked — Discover bounded candidates and advance the corresponding cursor.
     pub(in crate::mongo_store) async fn discover_page(
         &self,
         now: DateTime,

@@ -1,8 +1,8 @@
 //! Fence a Document and its reclaim obligation in one majority transaction.
-use super::{mongo::MongoDocumentStore, quota};
 use super::CommitOutcome;
-use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
+use super::{mongo::MongoDocumentStore, quota};
 use crate::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
+use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use mongodb::{
     bson::{doc, Document, Timestamp},
     options::ReadConcern,
@@ -11,6 +11,7 @@ use mongodb::{
 
 const TOMBSTONE_VERSION: i64 = 2;
 
+// formal: blocked — Validate and encode the versioned record and indexed fields.
 pub fn encode(
     tombstone: &DocumentTombstone,
     audit: &StoredDocument,
@@ -34,6 +35,7 @@ pub fn encode(
     })
 }
 
+// formal: blocked — Require a valid deletion and matching retained audit record.
 pub fn decode_audit(
     row: &Document,
 ) -> Result<Option<(DocumentTombstone, StoredDocument)>, DocumentError> {
@@ -54,14 +56,17 @@ pub fn decode_audit(
     Ok(Some((tombstone, audit)))
 }
 
+// formal: blocked — Project only the deletion receipt from the validated audit record.
 pub(super) fn decode(row: &Document) -> Result<Option<DocumentTombstone>, DocumentError> {
     Ok(decode_audit(row)?.map(|(tombstone, _)| tombstone))
 }
 
+// formal: no decision — Format the reclaim obligation key.
 pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
     format!("deletion:{owner_hash}:{document_id}")
 }
 
+// formal: blocked — Bind the deletion to the installed inventory before reclamation.
 pub(super) fn obligation(
     tombstone: &DocumentTombstone,
     activation: &Document,
@@ -83,6 +88,7 @@ pub(super) fn obligation(
     })
 }
 
+// formal: blocked — Read and decode the current deletion receipt.
 pub(super) async fn tombstone(
     store: &MongoDocumentStore,
     id: &str,
@@ -99,6 +105,7 @@ pub(super) async fn tombstone(
     }
 }
 
+// formal: blocked — Apply the owner and revision fence before deletion.
 pub(super) async fn delete(
     store: &MongoDocumentStore,
     owner: &str,
@@ -116,6 +123,7 @@ pub(super) async fn delete(
         .map_err(|_| DocumentError::Unavailable)?
 }
 
+// formal: blocked — Retry only a confirmed transaction refusal and reconcile uncertain commits.
 async fn delete_bounded(
     store: &MongoDocumentStore,
     owner: &str,
@@ -159,6 +167,7 @@ async fn delete_bounded(
     Err(DocumentError::Unavailable)
 }
 
+// formal: blocked — Resolve the exact persisted outcome after an uncertain commit.
 async fn reconcile(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -204,6 +213,7 @@ async fn reconcile(
     Ok(true)
 }
 
+// formal: blocked — Check the current record and ledger facts before the transaction writes.
 async fn write(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -270,11 +280,13 @@ enum WriteError {
     Domain(DocumentError),
 }
 impl From<mongodb::error::Error> for WriteError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 impl From<DocumentError> for WriteError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: DocumentError) -> Self {
         Self::Domain(error)
     }

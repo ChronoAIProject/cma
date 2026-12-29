@@ -22,12 +22,12 @@ pub struct DocumentTombstone {
 }
 
 impl DocumentTombstone {
+    // formal: blocked — Validate tombstone identity, consecutive revisions and timestamp.
     pub fn validate(&self) -> Result<(), DocumentError> {
         if !valid_id(&self.receipt.id, "doc_")
             || !valid_digest(&self.owner_hash)
             || !valid_digest(&self.request_hash)
-            || self.expected_revision == 0
-            || self.expected_revision.checked_add(1) != Some(self.receipt.revision)
+            || !crate::rules::tombstone_revision(self.expected_revision, self.receipt.revision)
             || crate::seconds_from_rfc3339(&self.receipt.deleted_at).is_none()
         {
             return Err(DocumentError::Corrupt);
@@ -35,6 +35,7 @@ impl DocumentTombstone {
         Ok(())
     }
 
+    // formal: blocked — Check the tombstone before matching owner, key and revision.
     fn replay(
         &self,
         owner: &str,
@@ -52,6 +53,7 @@ impl DocumentTombstone {
 }
 
 impl DocumentService {
+    // formal: no decision — Set the supplied deletion gate before publication.
     pub fn with_deletion_enabled(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("document deletion is configured before sharing")
@@ -59,6 +61,7 @@ impl DocumentService {
         self
     }
 
+    // formal: blocked — Apply the owner and revision fence before deletion.
     pub async fn delete(
         &self,
         caller: &Caller,
@@ -91,7 +94,8 @@ impl DocumentService {
             }
             Err(error) => return Err(error),
         };
-        let revision = crate::rules::deletion_revision(record.metadata.revision, expected_revision)?;
+        let revision =
+            crate::rules::deletion_revision(record.metadata.revision, expected_revision)?;
         let tombstone = DocumentTombstone {
             owner_hash: digest(owner.as_bytes()),
             request_hash: types::fingerprint(&(owner, "delete", key))?,

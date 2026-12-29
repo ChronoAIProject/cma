@@ -9,6 +9,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+// formal: no decision — Format the ledger key for this source.
 fn key(source: &DocumentSourceReservation) -> String {
     format!(
         "document_publication:{}:{}",
@@ -16,6 +17,7 @@ fn key(source: &DocumentSourceReservation) -> String {
     )
 }
 
+// formal: no decision — Format the requested identity using the supplied parts.
 fn identity(source: &DocumentSourceReservation) -> Document {
     doc! {
         "_id": key(source), "document_schema_version": 1_i64, "kind": "document_publication",
@@ -23,6 +25,7 @@ fn identity(source: &DocumentSourceReservation) -> Document {
     }
 }
 
+// formal: blocked — Create the publication slot once per document.
 pub(super) async fn open(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,
@@ -38,6 +41,7 @@ pub(super) async fn open(
     Ok(())
 }
 
+// formal: blocked — Mark the exact slot as published.
 pub(super) async fn publish(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,
@@ -51,6 +55,7 @@ pub(super) async fn publish(
     Ok(())
 }
 
+// formal: blocked — Check the recorded publication history before refunding a slot.
 pub(super) async fn can_release(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,
@@ -69,6 +74,7 @@ pub(super) async fn can_release(
 
 /// The deletion obligation survives ordinary source reclamation and account
 /// erasure of the private audit. Bind it to the current baseline before use.
+// formal: blocked — Require terminal evidence for all remaining charges.
 pub(super) async fn terminal(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,

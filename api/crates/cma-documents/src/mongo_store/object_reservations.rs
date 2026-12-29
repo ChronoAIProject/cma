@@ -10,6 +10,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+// formal: blocked — Resolve the current reservation and apply the storage generation policy.
 pub(super) async fn reserve(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,

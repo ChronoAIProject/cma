@@ -6,15 +6,10 @@ use mongodb::bson::{doc, DateTime, Document};
 
 pub(super) const AUTHORITY_VERSION: i64 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum State {
-    Reserved,
-    Published,
-    DeletePending,
-    Settled,
-}
+pub(super) use crate::rules::SourceState as State;
 
 impl State {
+    // formal: blocked — Decode the supported state tag or refuse a corrupt row.
     fn parse(value: &str) -> Result<Self, DocumentError> {
         match value {
             "reserved" => Ok(Self::Reserved),
@@ -25,6 +20,7 @@ impl State {
         }
     }
 
+    // formal: blocked — Project the exact stored authority state tag.
     fn as_str(self) -> &'static str {
         match self {
             Self::Reserved => "reserved",
@@ -54,6 +50,7 @@ pub(super) struct Lease {
 }
 
 impl Authority {
+    // formal: blocked — Initialize the source authority from the publication status.
     pub(super) fn initial(
         source: &DocumentSourceReservation,
         published: bool,
@@ -75,6 +72,7 @@ impl Authority {
         }
     }
 
+    // formal: blocked — Decode the exact supported record and reject inconsistent fields.
     pub(super) fn decode(row: &Document) -> Result<Self, DocumentError> {
         let source = DocumentSourceReservation {
             owner_hash: string(row, "owner_hash")?.to_owned(),
@@ -137,6 +135,7 @@ impl Authority {
         })
     }
 
+    // formal: blocked — Build the exact authority match condition from its current state.
     pub(super) fn condition(&self) -> Document {
         doc! {
             "_id": key(&self.source),
@@ -148,6 +147,7 @@ impl Authority {
         }
     }
 
+    // formal: blocked — Encode the current authority and optional deletion lease.
     pub(super) fn encoded(&self) -> Document {
         let mut row = doc! {
             "_id": key(&self.source),
@@ -169,52 +169,48 @@ impl Authority {
         row
     }
 
+    // formal: blocked — Advance the authority fence for a live reservation.
     pub(super) fn renew(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        if !matches!(self.state, State::Reserved | State::Published) {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::renewal(self.state, None)?;
         self.fence = advance(self.fence)?;
         self.updated_at = self.updated_at.max(now);
         Ok(())
     }
 
+    // formal: blocked — Fence publication with the exact generation and reservation.
     pub(super) fn publish(
         &mut self,
         generation: u64,
         reservation: &str,
         now: DateTime,
     ) -> Result<(), DocumentError> {
-        if self.generation != generation
-            || self.reservation != reservation
-            || !matches!(self.state, State::Reserved | State::Published)
-        {
-            return Err(DocumentError::Conflict);
-        }
+        crate::rules::renewal(
+            self.state,
+            Some((
+                self.generation == generation,
+                self.reservation == reservation,
+            )),
+        )?;
         self.renew(now)?;
         self.state = State::Published;
         Ok(())
     }
 
+    // formal: blocked — Claim an eligible generation or take over an expired claim.
     pub(super) fn claim_delete(
         &mut self,
         lease: Lease,
         now: DateTime,
     ) -> Result<u64, DocumentError> {
-        if !valid_digest(&lease.holder) || lease.until <= now {
-            return Err(DocumentError::Invalid);
-        }
-        let generation = match self.state {
-            State::Reserved | State::Published => advance(self.generation)?,
-            State::DeletePending
-                if self
-                    .lease
-                    .as_ref()
-                    .is_some_and(|active| active.until <= now) =>
-            {
-                self.delete_generation.ok_or(DocumentError::Corrupt)?
-            }
-            _ => return Err(DocumentError::Conflict),
-        };
+        let generation = crate::rules::delete_claim(
+            self.state,
+            valid_digest(&lease.holder) && lease.until > now,
+            self.lease
+                .as_ref()
+                .is_some_and(|active| active.until <= now),
+            self.generation,
+            self.delete_generation,
+        )?;
         self.fence = advance(self.fence)?;
         self.delete_generation = Some(generation);
         self.state = State::DeletePending;
@@ -222,27 +218,24 @@ impl Authority {
         Ok(generation)
     }
 
+    // formal: blocked — Match the delete lease before settling its generation.
     pub(super) fn settle(&mut self, generation: u64, holder: &str) -> Result<(), DocumentError> {
-        if self.state != State::DeletePending
-            || self.delete_generation != Some(generation)
-            || self
-                .lease
+        crate::rules::settlement(
+            self.state,
+            self.delete_generation == Some(generation),
+            self.lease
                 .as_ref()
-                .is_none_or(|lease| lease.holder != holder)
-        {
-            return Err(DocumentError::Conflict);
-        }
+                .is_some_and(|lease| lease.holder == holder),
+        )?;
         self.fence = advance(self.fence)?;
         self.state = State::Settled;
         self.lease = None;
         Ok(())
     }
 
+    // formal: blocked — Advance the generation after settlement and replace the reservation identity.
     pub(super) fn recreate(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        if self.state != State::Settled {
-            return Err(DocumentError::Conflict);
-        }
-        self.generation = advance(self.delete_generation.ok_or(DocumentError::Corrupt)?)?;
+        self.generation = crate::rules::recreation(self.state, self.delete_generation)?;
         self.fence = advance(self.fence)?;
         self.state = State::Reserved;
         self.delete_generation = None;
@@ -252,18 +245,22 @@ impl Authority {
     }
 }
 
+// formal: no decision — Return the stored reservation identity.
 pub(super) fn reservation_id() -> String {
     crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }
 
+// formal: core — Use the same storage generation ceiling for both counters. | rules::advance
 fn advance(value: u64) -> Result<u64, DocumentError> {
     crate::rules::advance(value)
 }
 
+// formal: blocked — Reject missing or mistyped stored string fields.
 fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> {
     row.get_str(field).map_err(|_| DocumentError::Corrupt)
 }
 
+// formal: no decision — Format the ledger key for this source.
 pub(super) fn key(source: &DocumentSourceReservation) -> String {
     format!(
         "source_commit:{}:{}:{}",

@@ -1,11 +1,11 @@
-use futures_util::TryStreamExt;
-use std::sync::Arc;
 use super::MongoDocumentHooks;
 use crate::document_artifacts::*;
+use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Document},
     Collection, Database, IndexModel,
 };
+use std::sync::Arc;
 
 pub const COLLECTION: &str = "cma_document_artifacts";
 #[derive(Clone)]
@@ -17,6 +17,7 @@ pub struct MongoDocumentStore {
     source_commits: bool,
 }
 impl MongoDocumentStore {
+    // formal: blocked — Build the quota store with the current document store options.
     pub fn quota(&self, enabled: bool) -> super::MongoDocumentQuotaStore {
         super::MongoDocumentQuotaStore::new(
             &self
@@ -30,23 +31,28 @@ impl MongoDocumentStore {
         .with_generation_writes(self.generation_writes)
         .with_storage_namespace(self.storage_namespace.clone())
     }
+    // formal: no decision — Set the source commit option on a clone of the store.
     pub fn with_source_commits(&self, enabled: bool) -> Self {
         Self {
             source_commits: enabled,
             ..self.clone()
         }
     }
+    // formal: no decision — Set the generation-write option.
     pub fn with_generation_writes(mut self, enabled: bool) -> Self {
         self.generation_writes = enabled;
         self
     }
+    // formal: no decision — Set the configured storage namespace.
     pub fn with_storage_namespace(mut self, namespace: Option<String>) -> Self {
         self.storage_namespace = namespace;
         self
     }
+    // formal: no decision — Borrow the configured namespace.
     pub(super) fn configured_namespace(&self) -> Option<&str> {
         self.storage_namespace.as_deref()
     }
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub fn new(database: Database, hooks: Arc<dyn MongoDocumentHooks>) -> Self {
         Self {
             hooks,
@@ -62,45 +68,45 @@ impl MongoDocumentStore {
             ),
         }
     }
-    pub async fn reclamation_prepared(
-        &self,
-        namespace: String,
-    ) -> Result<bool, DocumentError> {
+    // formal: no decision — Query the existing reclamation readiness check.
+    pub async fn reclamation_prepared(&self, namespace: String) -> Result<bool, DocumentError> {
         super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
             .ready()
             .await
     }
 
+    // formal: no decision — Forward preparation to the reclamation store.
     pub async fn prepare_reclamation(&self, namespace: String) -> Result<(), DocumentError> {
         super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
             .enable_generations()
             .await
     }
 
+    // formal: no decision — Forward index registration to the reclamation store.
     pub async fn prepare_reclamation_indexes(&self) -> Result<(), DocumentError> {
         super::reclamation_store::ReclamationStore::new(self.clone(), String::new())
             .ensure_indexes()
             .await
     }
 
+    // formal: blocked — Register the indexes for the owning collection.
     pub async fn ensure_indexes(&self) -> Result<(), DocumentError> {
         for keys in [
             doc! {"owner_subject": 1, "_id": 1},
             doc! {"audit_owner_subject": 1, "_id": 1},
             doc! {"recipient_subjects": 1, "_id": 1},
         ] {
-            self.hooks.startup_indexes(
-                &self.rows,
-                vec![IndexModel::builder().keys(keys).build()],
-            )
-            .await
-            .map_err(|_| DocumentError::Unavailable)?;
+            self.hooks
+                .startup_indexes(&self.rows, vec![IndexModel::builder().keys(keys).build()])
+                .await
+                .map_err(|_| DocumentError::Unavailable)?;
         }
         Ok(())
     }
 }
 #[async_trait::async_trait]
 impl DocumentStore for MongoDocumentStore {
+    // formal: blocked — Hide tombstones and validate live metadata before returning the row.
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
         let value = self
             .rows
@@ -112,9 +118,11 @@ impl DocumentStore for MongoDocumentStore {
             _ => value.as_ref().map(decode).transpose(),
         }
     }
+    // formal: blocked — Read and decode the current deletion receipt.
     async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
         super::deletion::tombstone(self, id).await
     }
+    // formal: blocked — Require the active source commit policy before deleting a document.
     async fn delete(
         &self,
         owner: &str,
@@ -125,6 +133,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::deletion::delete(self, owner, tombstone).await
     }
+    // formal: blocked — Insert a new record exactly once.
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
         match self.rows.insert_one(encode(record)?).await {
             Ok(_) => Ok(true),
@@ -138,6 +147,7 @@ impl DocumentStore for MongoDocumentStore {
             }
         }
     }
+    // formal: no decision — Forward the record to the ordinary store when using the default port.
     async fn insert_source(
         &self,
         record: &StoredDocument,
@@ -148,6 +158,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, None).await
     }
+    // formal: blocked — Require a consecutive revision and the exact owner before replacement.
     async fn compare_exchange(
         &self,
         expected: u64,
@@ -159,6 +170,7 @@ impl DocumentStore for MongoDocumentStore {
             .await.map_err(|_| DocumentError::Unavailable)?;
         Ok(result.matched_count == 1)
     }
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_grant(
         &self,
         expected: u64,
@@ -176,6 +188,7 @@ impl DocumentStore for MongoDocumentStore {
         )
         .await
     }
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_source(
         &self,
         expected: u64,
@@ -188,6 +201,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, Some((expected, receipt_key))).await
     }
+    // formal: blocked — Apply the caller, scope, cursor and literal title filter to the indexed rows.
     async fn list(
         &self,
         subject: &str,
@@ -235,6 +249,7 @@ impl DocumentStore for MongoDocumentStore {
             .collect()
     }
 }
+// formal: blocked — Validate and encode the versioned record and indexed fields.
 pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError> {
     record.validate()?;
     let data = mongodb::bson::serialize_to_bson(record).map_err(|_| DocumentError::Corrupt)?;
@@ -245,6 +260,7 @@ pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError>
         "record": data},
     )
 }
+// formal: blocked — Decode the exact supported record and reject inconsistent fields.
 pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
     let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
     let record: StoredDocument =

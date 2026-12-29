@@ -31,6 +31,7 @@ pub struct StorageMaintenance {
 }
 
 impl StorageMaintenance {
+    // formal: blocked — Build the maintenance client and its scoped token source.
     pub fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -58,10 +59,12 @@ impl StorageMaintenance {
         }))
     }
 
+    // formal: no decision — Hash the canonical object namespace.
     pub fn namespace_sha256(&self) -> String {
         crate::document_artifacts::digest(self.objects.as_str().as_bytes())
     }
 
+    // formal: blocked — Refresh a rejected token once within the operation deadline.
     async fn send(
         &self,
         method: Method,
@@ -92,6 +95,7 @@ impl StorageMaintenance {
         Err(DocumentError::Unavailable.into())
     }
 
+    // formal: blocked — Classify the delete response for this source key.
     async fn delete_object(
         &self,
         key: &str,
@@ -107,6 +111,7 @@ impl StorageMaintenance {
         }
     }
 
+    // formal: blocked — Construct the bucket endpoint from the configured object URL.
     fn bucket_url(&self) -> Option<url::Url> {
         let path = self.objects.path().strip_suffix("/objects")?;
         let mut url = self.objects.clone();
@@ -115,6 +120,7 @@ impl StorageMaintenance {
         Some(url)
     }
 
+    // formal: blocked — Validate the bounded bucket listing before returning selected keys.
     async fn list_objects_from_bucket(
         &self,
         prefix: &str,
@@ -162,6 +168,7 @@ impl StorageMaintenance {
         Ok(BlobPage { keys, next })
     }
 
+    // formal: blocked — Validate every returned key and the continuation cursor.
     async fn list_objects(
         &self,
         prefix: &str,
@@ -210,6 +217,7 @@ impl StorageMaintenance {
 
 #[async_trait::async_trait]
 impl DocumentBlobMaintenance for StorageMaintenance {
+    // formal: blocked — Require the maintenance gate and a valid source key before deletion.
     async fn delete(&self, key: &str) -> Result<BlobDeletion, BlobMaintenanceError> {
         if !self.enabled {
             return Err(DocumentError::Unavailable.into());
@@ -223,6 +231,7 @@ impl DocumentBlobMaintenance for StorageMaintenance {
             .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?
     }
 
+    // formal: blocked — Check the maintenance gate, prefix and cursor before reading a bounded listing.
     async fn list(
         &self,
         prefix: &str,
@@ -242,6 +251,7 @@ impl DocumentBlobMaintenance for StorageMaintenance {
             .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?
     }
 
+    // formal: no decision — Return the configured deletion capability.
     fn deletion_supported(&self) -> bool {
         self.enabled
     }
@@ -271,6 +281,7 @@ struct BucketObject {
     key: String,
 }
 
+// formal: blocked — Classify the response and bound the requested retry delay.
 fn unavailable(response: &Response) -> BlobMaintenanceError {
     let retry_after = if response.status() == StatusCode::TOO_MANY_REQUESTS {
         response

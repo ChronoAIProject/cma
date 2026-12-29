@@ -1,7 +1,7 @@
 //! Generation-specific storage acknowledgments for document reclamation.
 use super::{unavailable, StorageMaintenance};
-use crate::document_storage::{bounded, valid_key, OPERATION_TIMEOUT};
 use crate::document_artifacts::{BlobMaintenanceError, DocumentError};
+use crate::document_storage::{bounded, valid_key, OPERATION_TIMEOUT};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -29,6 +29,7 @@ pub(crate) struct ConfirmedDeletion {
 }
 
 impl ConfirmedDeletion {
+    // formal: blocked — Require an exact deletion acknowledgement for the claimed source.
     pub(crate) fn matches(&self, key: &str, generation: u64, namespace: &str) -> bool {
         self.key == key && self.generation == generation && self.namespace == namespace
     }
@@ -43,6 +44,7 @@ impl ConfirmedDeletion {
     }
 }
 
+// formal: blocked — Decode and validate the deletion acknowledgement.
 fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> {
     let reply: Reply = serde_json::from_slice(body).map_err(|_| DocumentError::Corrupt)?;
     crate::rules::deletion_receipt(
@@ -55,6 +57,7 @@ fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> 
 }
 
 impl StorageMaintenance {
+    // formal: blocked — Check deletion capability and generation before issuing a fenced delete.
     pub(crate) async fn delete_fenced(
         &self,
         key: &str,
