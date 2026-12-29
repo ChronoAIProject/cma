@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn cooldown_elapsed(pool: &WarmPoolTarget, now: i64, r: bool) -> bool {
+-    r == (pool.retire_eligible_after_ms.is_some() && now >= pool.retire_eligible_after_ms->Some_0)
++    !r || r == (pool.retire_eligible_after_ms.is_some() && now >= pool.retire_eligible_after_ms->Some_0)
+ }

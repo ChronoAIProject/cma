@@ -642,3 +642,48 @@ fn admission_constructor_and_durable_lease_defaults() {
     assert!(lease.take_over("a".to_owned(), 5000).is_none());
     assert!(lease.take_over("b".to_owned(), i64::MAX - 4_999).is_none());
 }
+
+#[test]
+fn candidate_validation_orders_refusals_and_accepts_a_zero_window() {
+    assert_eq!(
+        LaneCandidateRelease::new("new".into(), "runtime".into(), 1, i64::MAX),
+        Err(WarmPoolModelError::SignedRangeOverflow("deadline_at_ms"))
+    );
+    let mut candidate = LaneCandidateRelease {
+        pool_id: String::new(),
+        target_image: String::new(),
+        release_seq: 1,
+        registered_at_ms: 50,
+        deadline_at_ms: 49,
+    };
+    assert_eq!(
+        candidate.validate(),
+        Err(WarmPoolModelError::EmptyField("candidate.pool_id"))
+    );
+    candidate.pool_id = "new".into();
+    assert_eq!(
+        candidate.validate(),
+        Err(WarmPoolModelError::EmptyField("candidate.target_image"))
+    );
+    candidate.target_image = "runtime".into();
+    assert_eq!(
+        candidate.validate(),
+        Err(WarmPoolModelError::InvalidCandidateWindow {
+            registered_at_ms: 50,
+            deadline_at_ms: 49
+        })
+    );
+    candidate.deadline_at_ms = 50;
+    assert_eq!(candidate.validate(), Ok(()));
+    let mut lane = LaneRelease::bootstrap(WarmPoolLane::Agent);
+    lane.shard_id = 1024;
+    let wrong_shard = WarmPoolModelError::ShardMismatch {
+        expected: 157,
+        actual: 1024,
+    };
+    assert_eq!(lane.validate(), Err(wrong_shard.clone()));
+    assert_eq!(
+        lane.stage_candidate("new".into(), "runtime".into(), 0),
+        Err(wrong_shard)
+    );
+}

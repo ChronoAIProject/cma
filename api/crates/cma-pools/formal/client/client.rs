@@ -1,13 +1,24 @@
-use cma_pools::{merge_cause, prepared_pass_merge, PreparedPassCause};
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
-use cma_pools::released_runtime::{CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal};
+use cma_pools::released_runtime::{
+    CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
+};
 use cma_pools::runtime_pointer::valid_digest;
-use cma_pools::selection::{effective_replicas, matches_selected_pool, prefer_cached_pool, SelectedPoolShape};
+use cma_pools::selection::{
+    effective_replicas, matches_selected_pool, plan_operator_selection, plan_previous_pool,
+    prefer_cached_pool, PreviousPoolAction, SelectedPoolShape,
+};
 use cma_pools::warm_pool::{
-    decide_admission, validate_status_transition, CandidatePromotionError, LaneRelease, WarmPoolAdmissionDecision,
-    WarmPoolAdmissionRequest, WarmPoolAdmissionState, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
-    WarmPoolStatus, WarmPoolTransitionError,
-    select_promotion_lease, PoolOpKind, PoolOpLease, PromotionLeaseRefusal, WarmPoolTarget,
+    decide_admission, select_promotion_lease, validate_status_transition, CandidatePromotionError,
+    LaneCandidateRelease, LaneRelease, LaneReleaseStatus, PoolClaimLease, PoolOpKind, PoolOpLease,
+    PromotionLeaseRefusal, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
+    WarmPoolAdmissionState, WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolPoint,
+    WarmPoolStatus, WarmPoolTarget, WarmPoolTransitionError,
+};
+use cma_pools::{
+    custody_change, deadline_budget, digest_bytes_rule, effect_input, lease_custody,
+    lease_expiration, lease_identity, merge_cause, nonempty_value, pinned_image_rule,
+    prepared_pass_merge, sha256_text, signed_successor, signed_value, target_validation,
+    PreparedPassCause,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -34,6 +45,23 @@ pub fn check_replica_count() {
     assert(high == 1000); // checks effective_replica_count with check_replica_count in retained_capacity_overrides_default_and_caps_at_one_thousand
     let disabled = effective_replicas(23, Some(0));
     assert(disabled == 0);
+}
+
+pub fn check_operator_selection(lane: &LaneRelease)
+    requires lane.release_seq == 3, lane.candidate.is_none(),
+{
+    let selected = plan_operator_selection(lane, "pool-b", "image-b", 0);
+    let plan = selected.unwrap();
+    assert(plan.release_seq == 4 && plan.pool_id@ == "pool-b"@ && plan.image@ == "image-b"@ && plan.replicas == 0 && plan.drain_candidate.is_none()); // checks operator_selection with check_operator_selection in operator_selection_publishes_the_new_pool_and_clears_a_distinct_candidate
+}
+
+pub fn check_previous_pool() {
+    proof! {
+        reveal_strlit("pool-a");
+        reveal_strlit("pool-b");
+    }
+    let plan = plan_previous_pool(Some(("pool-a", 1000)), "pool-b");
+    assert(plan matches PreviousPoolAction::Disable { replicas: 0 }); // checks previous_pool_action with check_previous_pool in operator_selection_publishes_the_new_pool_and_clears_a_distinct_candidate
 }
 
 pub fn check_reserved_canary_key() {
@@ -69,6 +97,10 @@ pub fn check_pointer_digest() {
     assert(!empty); // checks digest_identifier with check_pointer_digest in pointer_digest_requires_exact_lowercase_hex_form
 }
 
+proof fn check_pointer_digest_bytes() {
+    assert(!digest_bytes_rule(Seq::<u8>::empty(), true)); // checks digest_bytes_rule with check_pointer_digest_bytes in pointer_digest_requires_exact_lowercase_hex_form
+}
+
 pub fn check_captured_lane() {
     let selected = ReleasedLane::Machine.version_in("agent", None);
     assert(selected is None); // checks lane_version with check_captured_lane in captured_release_never_falls_back_between_lanes
@@ -86,6 +118,17 @@ pub fn check_admission_matrix() {
     state.is_sole_active_lane_default = true;
     let refused = decide_admission(state, WarmPoolAdmissionRequest::RetireOrDelete);
     assert(refused is Conflict409); // checks pool_admission with check_admission_matrix in warm_pool::matrix::active_sole_lane_default_refuses_retire_or_delete_with_conflict
+}
+
+pub fn check_admission_defaults() {
+    let state = WarmPoolAdmissionState::new(WarmPoolStatus::Active, WarmPoolMode::OperatorCustom);
+    assert(state.active_claims == 0 && state.status is Active && state.mode is OperatorCustom); // checks admission_defaults with check_admission_defaults in warm_pool::admission_constructor_and_durable_lease_defaults
+}
+
+pub fn check_resize_capacity() {
+    let state = WarmPoolAdmissionState::new(WarmPoolStatus::Active, WarmPoolMode::LaneDefault);
+    let allowed = decide_admission(state, WarmPoolAdmissionRequest::Resize { target_replicas: 1000 });
+    assert(allowed is Admit); // checks pool_resize with check_resize_capacity in warm_pool::matrix::resize_respects_lane_minimum_bounds_and_cold_pool_zero_replica_rule
 }
 
 pub fn check_transition() {
@@ -126,6 +169,19 @@ pub fn check_release_bootstrap() {
     }
     let missing_pin = ReleasedLaneRecord::bootstrap(ReleasedLane::Machine, "runtime:latest".to_owned(), "t");
     assert(missing_pin matches Err(ReleasedRuntimeRefusal::Invalid)); // checks release_bootstrap with check_release_bootstrap in released_runtime::bootstrap_requires_a_pinned_image
+}
+
+proof fn check_release_image_pin() {
+    reveal_strlit("runtime:latest");
+    assert("runtime:latest".spec_bytes().len() == 14) by (compute);
+    assert(!pinned_image_rule("runtime:latest", true)); // checks pinned_image_rule with check_release_image_pin in released_runtime::bootstrap_requires_a_pinned_image
+}
+
+pub fn check_release_validation(record: &ReleasedLaneRecord)
+    requires record.revision == 0,
+{
+    let invalid = record.validate();
+    assert(invalid matches Err(ReleasedRuntimeRefusal::Invalid)); // checks validate_release with check_release_validation in released_runtime::bootstrap_requires_a_pinned_image
 }
 
 pub fn check_release_observe(record: &ReleasedLaneRecord)
@@ -194,9 +250,240 @@ pub fn check_failpoint_label() {
     assert(point matches Some(WarmPoolPoint::LaneBeforePromote)); // checks point_parse with check_failpoint_label in qualification_labels_and_pool_operation_budgets_are_stable
 }
 
+pub fn check_failpoint_tag() {
+    let tag = WarmPoolPoint::LaneBeforePromote.as_str();
+    assert(tag@ == "wp.lane.before_promote"@); // checks point_label with check_failpoint_tag in qualification_labels_and_pool_operation_budgets_are_stable
+}
+
+pub fn check_claim_lease_key(claim: &PoolClaimLease)
+    requires claim.claim_key@.len() == 0,
+{
+    proof! { assert(claim.claim_key@ =~= Seq::<char>::empty()); }
+    let refused = claim.validate();
+    assert(refused matches Err(WarmPoolModelError::InvalidSha256(_))); // checks claim_lease_validation with check_claim_lease_key in warm_pool::pool_claim_lease_validates_identity_and_fence
+}
+
+pub fn check_lane_tag() {
+    let label = WarmPoolLane::Machine.as_str();
+    assert(label@ == "machine"@); // checks lane_tag with check_lane_tag in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_lane_flag() {
+    let lane = WarmPoolLane::from_lane_machine(true);
+    assert(lane is Machine); // checks lane_from_flag with check_lane_flag in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_machine_lane() {
+    let machine = WarmPoolLane::Agent.is_machine();
+    assert(!machine); // checks machine_lane with check_machine_lane in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_lane_shard() {
+    let bucket = WarmPoolLane::Machine.shard_id();
+    assert(bucket == 900); // checks lane_shard with check_lane_shard in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_mode_tag() {
+    let label = WarmPoolMode::LaneDefault.as_str();
+    assert(label@ == "lane_default"@); // checks mode_tag with check_mode_tag in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_status_tag() {
+    let label = WarmPoolStatus::Preparing.as_str();
+    assert(label@ == "preparing"@); // checks status_tag with check_status_tag in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_status_claims() {
+    let allowed = WarmPoolStatus::Draining.accepts_claims();
+    assert(!allowed); // checks status_accepts_claims with check_status_claims in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_terminal_status() {
+    let terminal = WarmPoolStatus::Removing.is_terminal();
+    assert(!terminal); // checks status_terminal with check_terminal_status in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_status_empty() {
+    let requires_empty = WarmPoolStatus::Removing.requires_zero_active_claims();
+    assert(requires_empty); // checks status_requires_empty with check_status_empty in warm_pool::enum_wire_representations_match_storage_contract
+}
+
+pub fn check_target_deadline(pool: &WarmPoolTarget)
+    requires pool.status is Active, pool.mode is OnDemandCold, pool.active_claims == 0,
+        pool.last_detached_at_ms == i64::MAX, pool.idle_ttl_ms.is_none(),
+{
+    let deadline = pool.cold_idle_deadline_ms();
+    assert(deadline == Some(i64::MAX)); // checks cold_deadline with check_target_deadline in warm_pool::cold_idle_deadline_is_last_detach_plus_ttl_only_for_unclaimed_active_cold_pools
+}
+
+pub fn check_target_expiry(pool: &WarmPoolTarget)
+    requires pool.status is Active, pool.mode is OnDemandCold, pool.active_claims == 0,
+        pool.last_detached_at_ms == 5000, pool.idle_ttl_ms.is_none(),
+{
+    let expired = pool.is_cold_idle_expired(305000);
+    assert(expired); // checks cold_expiry with check_target_expiry in warm_pool::cold_idle_deadline_is_last_detach_plus_ttl_only_for_unclaimed_active_cold_pools
+}
+
+pub fn check_target_removal(pool: &WarmPoolTarget)
+    requires pool.status is Draining, pool.active_claims == 1,
+{
+    let ready = pool.is_ready_for_removal();
+    assert(!ready); // checks ready_to_remove with check_target_removal in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
+}
+
+pub fn check_target_cooldown(pool: &WarmPoolTarget)
+    requires pool.retire_eligible_after_ms == Some(121000),
+{
+    let ready = pool.is_superseded_cooldown_elapsed(121000);
+    assert(ready); // checks cooldown_elapsed with check_target_cooldown in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
+}
+
+pub fn check_target_lane(pool: &WarmPoolTarget)
+    requires !pool.lane_machine,
+{
+    let lane = pool.lane();
+    assert(lane is Agent); // checks target_lane with check_target_lane in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
+}
+
 pub fn check_promotion_custody() {
     let missing = select_promotion_lease(None, Some(1), "a");
     assert(missing matches Err(PromotionLeaseRefusal::Superseded)); // checks promotion_lease_action with check_promotion_custody in promotion_custody_checks_the_fence_before_selecting_the_owner
+}
+
+pub fn check_custody_takeover() {
+    let lease = fresh_lease();
+    let same = lease.take_over("member".to_owned(), 5000);
+    assert(same is None); // checks lease_takeover with check_custody_takeover in warm_pool::admission_constructor_and_durable_lease_defaults
+}
+
+pub fn check_custody_reacquire() {
+    let lease = fresh_lease();
+    let early = lease.reacquire_expired(4999);
+    assert(early is None); // checks lease_reacquire with check_custody_reacquire in warm_pool::admission_constructor_and_durable_lease_defaults
+}
+
+pub fn check_custody_promotion() {
+    proof! { reveal_strlit("member"); }
+    let lease = fresh_lease();
+    let now = lease.advance_for_promotion("member".to_owned(), 20_000).unwrap();
+    assert(lease_data(&now, 2, 25_000, 50_000)); // checks lease_promotion with check_custody_promotion in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+}
+
+pub fn check_custody_clone() {
+    let lease = fresh_lease();
+    let cloned = lease.clone();
+    assert(lease_data(&cloned, 1, 5_000, 900_000)); // checks same_lease with check_custody_clone in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+}
+
+pub fn check_custody_origin() {
+    proof! { reveal_strlit("member"); }
+    let lease = fresh_lease();
+    let updated = lease.reacquire_expired(5000).unwrap();
+    let original = updated.originating_fence();
+    assert(original == 1); // checks source_fence with check_custody_origin in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+}
+
+proof fn check_promotion_budget() {
+    assert(!deadline_budget(PoolOpKind::PromoteCandidate, 30001)); // checks deadline_budget with check_promotion_budget in qualification_labels_and_pool_operation_budgets_are_stable
+}
+
+pub fn check_custody_owner() {
+    proof! {
+        reveal_strlit("member");
+        reveal_strlit("other");
+    }
+    let lease = fresh_lease();
+    let updated = lease.take_over("other".to_owned(), 1000).unwrap();
+    let previous_owner = "member".to_owned();
+    assert(!custody_change(&lease, previous_owner, 1000, Some(updated))); // checks custody_change with check_custody_owner in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+}
+
+pub fn check_effect_input() {
+    proof! {
+        reveal_strlit("op");
+        reveal_strlit("member");
+    }
+    let lease = fresh_lease();
+    let fence = lease.originating_fence();
+    let pool = "pool".to_owned();
+    let projected_pool = "pool".to_owned();
+    assert(!effect_input(&lease, pool, (projected_pool, "member", fence))); // checks effect_input with check_effect_input in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+}
+
+proof fn check_lease_deadline_overflow() {
+    assert(!lease_expiration(i64::MAX, Some(i64::MAX))); // checks lease_expiration with check_lease_deadline_overflow in warm_pool::admission_constructor_and_durable_lease_defaults
+}
+
+fn fresh_lease() -> (lease: PoolOpLease)
+    ensures lease_data(&lease, 1, 5000, 900000), initial_lease(&lease),
+{
+    proof! {
+        reveal_strlit("op");
+        reveal_strlit("member");
+    }
+    PoolOpLease::successor(None, "op".to_owned(), PoolOpKind::PrepareCandidate, "member".to_owned(), 0).unwrap()
+}
+
+spec fn initial_lease(lease: &PoolOpLease) -> bool {
+    lease_identity(lease).0 == "op"@ && lease_identity(lease).3.is_none() && lease_custody(lease).0 == "member"@
+}
+
+spec fn lease_data(lease: &PoolOpLease, fence: u64, expires: i64, deadline: i64) -> bool {
+    lease_identity(lease).2 == fence && lease_custody(lease).1 == expires && lease_custody(lease).2 == deadline
+}
+
+pub fn check_candidate_expiry(candidate: &LaneCandidateRelease) {
+    let expired = candidate.is_expired(candidate.deadline_at_ms);
+    assert(expired); // checks candidate_expiry with check_candidate_expiry in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
+}
+
+pub fn check_candidate_construction() {
+    let overflowed = LaneCandidateRelease::new("new".to_owned(), "runtime".to_owned(), 1, i64::MAX);
+    assert(overflowed is Err); // checks candidate_construction with check_candidate_construction in warm_pool::candidate_validation_orders_refusals_and_accepts_a_zero_window
+}
+
+pub fn check_candidate_validation(candidate: &LaneCandidateRelease)
+    requires candidate.pool_id@.len() == 0,
+{
+    let invalid = candidate.validate();
+    assert(invalid == Err(WarmPoolModelError::EmptyField("candidate.pool_id"))); // checks candidate_validation with check_candidate_validation in warm_pool::candidate_validation_orders_refusals_and_accepts_a_zero_window
+}
+
+pub fn check_lane_bootstrap() {
+    let lane = LaneRelease::bootstrap(WarmPoolLane::Machine);
+    assert(lane.release_seq == 0); // checks lane_bootstrap with check_lane_bootstrap in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
+    assert(lane.active_default_pool_id is None && lane.candidate is None);
+}
+
+pub fn check_lane_staging(lane: &LaneRelease)
+    requires lane.shard_id >= 1024,
+{
+    let staged = lane.stage_candidate("new".to_owned(), "runtime".to_owned(), 0);
+    assert(staged matches Err(WarmPoolModelError::ShardMismatch { actual, .. }) && actual == lane.shard_id); // checks stage_release with check_lane_staging in warm_pool::candidate_validation_orders_refusals_and_accepts_a_zero_window
+}
+
+pub fn check_lane_validation(lane: &LaneRelease)
+    requires lane.shard_id >= 1024,
+{
+    let invalid = lane.validate();
+    assert(invalid matches Err(WarmPoolModelError::ShardMismatch { actual, .. }) && actual == lane.shard_id); // checks lane_validation with check_lane_validation in warm_pool::candidate_validation_orders_refusals_and_accepts_a_zero_window
+}
+
+pub fn check_lane_promotion_validation(lane: &LaneRelease) {
+    let past = lane.validate_candidate_promotion("new", lane.release_seq, 0);
+    assert(past matches Err(CandidatePromotionError::StaleReleaseSeq)); // checks promotion_validation with check_lane_promotion_validation in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
+}
+
+pub fn check_lane_reference(lane: &LaneRelease)
+    requires lane.active_default_pool_id.is_none(), lane.candidate.is_none(),
+{
+    let present = lane.is_pool_referenced("new");
+    assert(!present); // checks pool_reference with check_lane_reference in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
+}
+
+pub fn check_lane_status() {
+    let text = LaneReleaseStatus::Active.as_str();
+    assert(text@ == "active"@); // checks lane_release_label with check_lane_status in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
 }
 
 pub fn check_selected_pool(target: &WarmPoolTarget) {
@@ -204,6 +491,31 @@ pub fn check_selected_pool(target: &WarmPoolTarget) {
         id: "pool", image: "runtime", cpu_millis: 0, memory_mib: 10,
     });
     assert(!empty_cpu); // checks selected_pool_matches with check_selected_pool in captured_selection_checks_identity_shape_and_resources
+}
+
+proof fn check_target_shard_validation(pool: &WarmPoolTarget)
+    requires pool.shard_id >= 1024,
+{
+    assert(!target_validation(pool, 157, Ok(()))); // checks target_validation with check_target_shard_validation in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
+}
+
+proof fn check_signed_sequence_limit() {
+    let last = 9223372036854775807u64;
+    assert(!signed_successor(last, Some(last))); // checks signed_successor with check_signed_sequence_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
+}
+
+proof fn check_empty_identifier() {
+    reveal_strlit("");
+    assert(!nonempty_value("", "pool_id", Ok(()))); // checks nonempty_value with check_empty_identifier in warm_pool::pool_claim_lease_validates_identity_and_fence
+}
+
+proof fn check_empty_digest_field() {
+    reveal_strlit("");
+    assert(!sha256_text("", "claim_key", Ok(()))); // checks sha256_text with check_empty_digest_field in warm_pool::pool_claim_lease_validates_identity_and_fence
+}
+
+proof fn check_signed_field_limit() {
+    assert(!signed_value(9223372036854775808u64, "release_seq", Ok(()))); // checks signed_value with check_signed_field_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
 }
 
 proof fn prepared_pass_merge_literals() {

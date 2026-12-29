@@ -1,6 +1,6 @@
 --- a/src/selection.rs
 +++ b/src/selection.rs
-@@ -18,3 +18,3 @@
+@@ -19,3 +19,3 @@
          Some((has_ready, revision)) => {
 -            (ready && !has_ready) || (ready == has_ready && generation > revision)
 +            (ready && !has_ready) || (ready == has_ready && generation >= revision)

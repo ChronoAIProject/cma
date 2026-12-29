@@ -36,6 +36,52 @@ fn retained_capacity_overrides_default_and_caps_at_one_thousand() {
 }
 
 #[test]
+fn operator_selection_publishes_the_new_pool_and_clears_a_distinct_candidate() {
+    use cma_pools::selection::{plan_operator_selection, plan_previous_pool, PreviousPoolAction};
+    use cma_pools::warm_pool::{LaneRelease, WarmPoolLane, WarmPoolModelError};
+    let base = LaneRelease::bootstrap(WarmPoolLane::Agent);
+    let (staged, _) = base
+        .stage_candidate("pool-a".into(), "image-a".into(), 0)
+        .unwrap();
+    assert!(matches!(
+        plan_previous_pool(None, "pool-b"),
+        PreviousPoolAction::Keep
+    ));
+    assert!(matches!(
+        plan_previous_pool(Some(("pool-b", 3)), "pool-b"),
+        PreviousPoolAction::Reuse
+    ));
+    assert!(matches!(
+        plan_previous_pool(Some(("pool-a", 0)), "pool-b"),
+        PreviousPoolAction::Keep
+    ));
+    assert!(matches!(
+        plan_previous_pool(Some(("pool-a", 1000)), "pool-b"),
+        PreviousPoolAction::Disable { replicas: 0 }
+    ));
+    let plan = plan_operator_selection(&staged, "pool-b", "image-b", 0).unwrap();
+    assert_eq!(
+        (plan.pool_id, plan.image, plan.replicas, plan.release_seq),
+        ("pool-b", "image-b", 0, 2)
+    );
+    assert_eq!(plan.drain_candidate, Some("pool-a"));
+    assert_eq!(
+        plan_operator_selection(&staged, "pool-a", "image-a", 1000)
+            .unwrap()
+            .drain_candidate,
+        None
+    );
+    let exhausted = LaneRelease {
+        release_seq: i64::MAX as u64,
+        ..base
+    };
+    assert_eq!(
+        plan_operator_selection(&exhausted, "pool-b", "image-b", 1).err(),
+        Some(WarmPoolModelError::SignedRangeOverflow("release_seq"))
+    );
+}
+
+#[test]
 fn pointer_digest_requires_exact_lowercase_hex_form() {
     let hex = "a".repeat(63);
     assert!(valid_digest(&format!("sha256:{hex}0")));
