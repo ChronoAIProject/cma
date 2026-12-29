@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use cma_operation_runner::routing::{self, eligible_members, Publication};
 use layer2_core::{
     agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
@@ -71,6 +72,7 @@ impl ShardRouter {
         }
     }
 
+    // formal: blocked — The router lock and Tokio watch carry the publication effects. The runner decides sample admission. | duplicate_publication_preserves_view_and_drain_refuses_even_that_duplicate
     pub(crate) fn replace_membership(
         &self,
         update: &MembershipUpdate,
@@ -88,18 +90,18 @@ impl ShardRouter {
         let (result, notify_revision) = {
             let mut published = self.published.lock().expect("shard publication lock");
             let before = published.revision;
-            let result = if published.draining {
-                Err(OwnershipError::Stale)
-            } else if let Some(previous) = published.sequence {
-                if sequence == previous && generation == published.generation {
-                    Ok(PlacementChange::default())
-                } else if sequence <= previous || generation < published.generation {
-                    Err(OwnershipError::Stale)
-                } else {
+            let prior = published.sequence.map(|seen| (seen, published.generation));
+            let result = match routing::membership_publication(
+                published.draining,
+                prior,
+                sequence,
+                generation,
+            ) {
+                Publication::Refuse => Err(OwnershipError::Stale),
+                Publication::Keep => Ok(PlacementChange::default()),
+                Publication::Apply => {
                     self.apply_membership(&mut published, sequence, generation, sample, now)
                 }
-            } else {
-                self.apply_membership(&mut published, sequence, generation, sample, now)
             };
             let after = published.revision;
             (result, (after != before).then_some(after))
@@ -388,18 +390,19 @@ impl ShardView {
         &self.assigned_buckets
     }
 
+    // formal: blocked — ShardView contains Tokio Instant and Arc assignment state. The runner proves the rank decision. | all_1024_buckets_partition_identically_under_member_permutation
     pub(crate) fn is_rank_zero(&self) -> bool {
-        self.local_rank == Some(0)
+        routing::is_rank_zero(self.local_rank)
     }
 
+    // formal: blocked — Arc-backed view data comes from the locked router snapshot. The imported runner proves projection of the observed member, buckets and revision. | publication_refuses_live_protocol_mismatch_before_invalid_identity
     pub(crate) fn work_scope(&self) -> Option<WorkScope<'_>> {
-        let member = self.members.get(self.local_rank?)?;
-        Some(WorkScope {
-            member_instance_id: &member.instance_id,
-            protocol: member.protocol,
-            buckets: self.my_assigned_buckets(),
-            placement_revision: self.placement_revision(),
-        })
+        routing::work_scope(
+            &self.members,
+            self.local_rank,
+            self.my_assigned_buckets(),
+            self.placement_revision(),
+        )
     }
 }
 
@@ -422,23 +425,6 @@ pub(crate) fn preferred_member<'a>(
         let bucket = sandbox_shard_id(parent.as_str());
         members[jump_bucket(bucket, members.len())]
     }))
-}
-
-fn eligible_members(membership: &Membership) -> Result<Vec<&Member>, OwnershipError> {
-    membership.require_compatible()?;
-    let mut members: Vec<_> = membership.members.iter().collect();
-    members.sort_unstable_by(|left, right| left.instance_id.cmp(&right.instance_id));
-    if members.iter().any(|member| member.instance_id.is_empty())
-        || members
-            .windows(2)
-            .any(|pair| pair[0].instance_id == pair[1].instance_id)
-    {
-        return Err(OwnershipError::Invalid(
-            "invalid or duplicate membership identity".into(),
-        ));
-    }
-    members.retain(|member| member.is_live(membership.now_ms) && !member.draining);
-    Ok(members)
 }
 
 fn local_deadline(

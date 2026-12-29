@@ -1,0 +1,11 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -38,7 +38,3 @@
+ pub open spec fn routing_members_result<'a>(ordered: Seq<&'a Member>, now_ms: i64, result: Option<Vec<&'a Member>>) -> bool {
+-    if forall|i: int| 0 <= i < ordered.len() ==> #[trigger] usable_identity_at(ordered, i) {
+-        result is Some && result->Some_0@ == selected_prefix(ordered, now_ms, ordered.len())
+-    } else {
+-        result is None
+-    }
++    true
+ }

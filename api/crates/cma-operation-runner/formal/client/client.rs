@@ -10,6 +10,8 @@ use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
 
+include!("routing_client.rs");
+
 verus! {
 
 pub fn check_workspace_probe(observation: WorkspaceProbe) {
