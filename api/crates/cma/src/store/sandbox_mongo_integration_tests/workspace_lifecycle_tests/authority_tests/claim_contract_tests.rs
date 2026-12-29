@@ -481,8 +481,9 @@ async fn create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_
         "{result:?}"
     );
 
-    // The first transaction ran its commit. An independent majority read
-    // must see the complete pair, while the uncertain call returned no work.
+    // The failpoint can return before this commit becomes majority-visible.
+    // Order the independent read after the commit before checking the pair.
+    crate::store::test_visibility::majority_barrier(&f.client, &f.database).await;
     let row = f
         .store
         .workspaces
