@@ -954,15 +954,7 @@ pub fn visible_target(owner: &str, caller: &str, active: bool, public: bool) -> 
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unique_selection_rule(services@, result)))]
 pub fn unique_selected_services(services: &[&str]) -> bool {
-    let valid = valid_provider_metadata(services, services);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert forall |i: int| 0 <= i < services.len() implies
-            service_selected(#[trigger] services@[i], services@) by {
-            assert(services@[i]@ == services@[i]@);
-        }
-    }
-    valid
+    valid_provider_metadata(services, services)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unmanaged_prerequisite_rule(valid, present, result)))]

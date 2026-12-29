@@ -510,4 +510,788 @@ pub fn check_refresh_authority_rule() {
     assert(!actual); // checks refresh_authority_rule with check_refresh_authority_rule in connections::subscriptions::tests::refresh_cases::changed_incarnation_or_lease_holder_defeats_refresh_completion
 }
 
+pub fn replay_preserves_the_matching_login(requested: &str, stored: &str, payload: &u64) {
+    let replay = login_replay(Some((stored, payload)), requested);
+    assert((replay is Some) <==> (stored@ == requested@));
+    assert(replay is Some ==> replay->Some_0 == payload);
+    let known = login_replay(Some(("intent-a", &7u64)), "intent-a");
+    assert(known is Some && *known->Some_0 == 7u64);
+}
+
+pub fn login_write_only_starts_the_worker_after_confirmation(error: u64, written: bool) {
+    let plan = login_start_cas(Ok::<bool, u64>(written));
+    assert(plan is Ok);
+    assert((plan->Ok_0 is StartWorker) <==> written);
+    let confirmed = login_start_cas(Ok::<bool, u64>(true));
+    assert(confirmed is Ok && confirmed->Ok_0 is StartWorker);
+    let unknown = login_start_cas(Err(error));
+    assert(unknown is Err && unknown->Err_0 == error);
+}
+
+pub fn refresh_tokens_require_a_confirmed_write(value: u64, written: bool) {
+    let delivered = refresh_publication(Ok(written), Ok::<u64, u64>(value));
+    assert(match delivered {
+        Ok(RefreshPublication::Committed(cache)) => written && cache == Ok(value),
+        Ok(RefreshPublication::Retry(cache)) => !written && cache == Ok(value),
+        Err(_) => false,
+    });
+    let confirmed = refresh_publication(Ok(true), Ok::<u64, u64>(11));
+    assert(match confirmed {
+        Ok(RefreshPublication::Committed(cache)) => cache == Ok(11u64),
+        _ => false,
+    });
+}
+
+pub fn refresh_completion_fences_both_identity_fields(
+    current: &str, expected: &str, held: &str, claimed: &str,
+) {
+    let allowed = owns_refresh(current, expected, Some(held), Some(claimed));
+    assert(allowed <==> (current@ == expected@ && held@ == claimed@));
+    let matching = owns_refresh("incarnation", "incarnation", Some("lease"), Some("lease"));
+    assert(matching);
+    let missing = owns_refresh("incarnation", "incarnation", Some("lease"), None);
+    assert(!missing);
+}
+
+pub fn an_exact_target_requires_use_own_sandboxes(create: bool, use_own: bool, launch: bool) {
+    let allowed = target_capability(TargetCapability::UseOwnSandboxes, create, use_own, launch);
+    assert((allowed is Ok) <==> use_own);
+    assert(allowed is Err ==> allowed->Err_0 == ConnectionError::Forbidden);
+    let owner_access = target_capability(TargetCapability::UseOwnSandboxes, false, true, false);
+    assert(owner_access is Ok);
+}
+
+pub fn admitted_claim_requires_both_owners(record_local: bool, holder_local: bool) {
+    let allowed = admitted_refresh_claim(record_local, holder_local);
+    assert(allowed <==> (record_local && holder_local));
+    let local = admitted_refresh_claim(true, true);
+    assert(local);
+}
+
+pub fn admitted_values_preserve_identity(local: bool, payload: u64) {
+    let result = owned_payload(local, payload);
+    assert((result is Some) <==> local);
+    assert(result is Some ==> result->Some_0 == payload);
+    let local = owned_payload(true, 19u64);
+    assert(local == Some(19u64));
+}
+
+pub fn nonadapter_errors_keep_their_identity(adapter_local: Option<bool>, error: u64) {
+    let result = admitted_error(adapter_local, error);
+    assert((result is Some) <==> (adapter_local != Some(false)));
+    assert(result is Some ==> result->Some_0 == error);
+    let foreign = admitted_error(Some(false), 19u64);
+    assert(foreign is None);
+}
+
+pub fn login_publication_needs_a_usable_cache(cache: u64, usable: bool) {
+    let result = completed_login(Ok((cache, usable)));
+    assert((result is Ok) <==> usable);
+    assert(result is Ok ==> result->Ok_0 == cache);
+    let usable_cache = completed_login(Ok((17u64, true)));
+    assert(usable_cache == Ok(17u64));
+}
+
+pub fn repository_scope_preserves_the_missing_service(status: RepositoryScopeStatus, service: u64) {
+    let required = repository_scope_prerequisite(status, service);
+    assert((required is Ok) <==> (status is Satisfied));
+    assert((status is NeedsConnection) ==> match required {
+        Err(RepositoryScopeRefusal::NeedsConnection(selected)) => selected == service,
+        _ => false,
+    });
+    let satisfied = repository_scope_prerequisite(RepositoryScopeStatus::Satisfied, 9u64);
+    assert(satisfied is Ok);
+}
+
+pub fn active_attempts_mask_only_matching_services(service: &str, active: &str, satisfied: bool) {
+    let masked = mask_active_requirement(service, Some(active), Some(satisfied));
+    assert(masked <==> (service@ == active@ && !satisfied));
+    let matching = mask_active_requirement("first", Some("first"), Some(false));
+    assert(matching);
+    let complete = mask_active_requirement("first", Some("first"), Some(true));
+    assert(!complete);
+}
+
+pub fn unrelated_requirement_states_are_preserved(
+    service: &str, active: &str, reported: u64, missing: u64,
+) {
+    let state = project_requirement_state(reported, missing, service, Some(active), Some(false));
+    assert((service@ != active@) ==> state == reported);
+    assert((service@ == active@) ==> state == missing);
+    let foreign = project_requirement_state(13u64, 9u64, "first", Some("second"), Some(false));
+    assert(foreign == 13u64);
+}
+
+pub fn exact_scopes_refuse_duplicate_ids(ids: &[&str]) {
+    let unique = unique_selected_services(ids);
+    assert(unique ==> forall |i: int, j: int| 0 <= i < j < ids.len()
+        ==> (#[trigger] ids@[i])@ != (#[trigger] ids@[j])@);
+    let distinct = unique_selected_services(&["second", "first"]);
+    assert(distinct);
+}
+
+pub fn cache_consumption_requires_both_domains(home_local: bool, file_local: bool) {
+    let allowed = native_cache_custody_matches(home_local, file_local);
+    assert(allowed <==> (home_local && file_local));
+    let trusted = native_cache_custody_matches(true, true);
+    assert(trusted);
+}
+
+pub fn supported_cache_files_have_exactly_one_link(regular: bool, links: u64) {
+    let allowed = regular_single_link(regular, links);
+    assert(allowed <==> (regular && links == 1));
+    let regular_file = regular_single_link(true, 1);
+    assert(regular_file);
+}
+
+pub fn ordinary_rows_keep_the_provider_name(name: &str) {
+    let row = connection_row_labels("api-example", Some(name), false, RowMode::Manual);
+    assert(row.display_name@ == name@ && row.kind@ == "nyxid"@ && row.connection_mode@ == "manual"@);
+    let absent = connection_row_labels("api-example", None, false, RowMode::Unknown);
+    assert(absent.display_name@ == "Required NyxID service"@ && absent.connection_mode@ == "unknown"@);
+}
+
+pub fn binding_requires_the_actual_provisioned_generation(generation: u64, agent: Option<u64>) {
+    let current = binding_runtime_matches(Some(generation), agent, None);
+    assert(current <==> (agent == Some(generation)));
+    let scoped = binding_runtime_matches(Some(5), Some(5), Some(true));
+    assert(scoped);
+}
+
+pub fn frame_chunks_respect_the_remaining_read_budget(available: &[u8], remaining: usize) {
+    let (consumed, complete) = native_frame_chunk(available, remaining);
+    assert(consumed <= remaining && consumed <= available.len());
+    assert(complete ==> consumed > 0 && available@[consumed as int - 1] == 10u8);
+    let no_room = native_frame_chunk(&[10u8], 0);
+    assert(no_room == (0usize, false));
+}
+
+pub fn reported_prerequisites_keep_the_exact_unsatisfied_service(service: u64, missing: bool) {
+    let result = missing_prerequisite(service, missing);
+    assert((result is Some) <==> missing);
+    assert(result is Some ==> result->Some_0 == service);
+    let absent = missing_prerequisite(11u64, true);
+    assert(absent == Some(11u64));
+}
+
+pub fn unmanaged_credentials_require_validation_and_a_current_value(valid: bool, present: bool) {
+    let allowed = unmanaged_prerequisite(valid, present);
+    assert(allowed <==> (valid && present));
+    let ready = unmanaged_prerequisite(true, true);
+    assert(ready);
+}
+
+pub fn visibility_never_restores_an_inactive_target(owner: &str, caller: &str, active: bool, public: bool) {
+    let visible = visible_target(owner, caller, active, public);
+    assert(!active ==> !visible);
+    assert((active && public) ==> visible);
+    let listed = visible_target("other", "caller", true, true);
+    assert(listed);
+}
+
+pub fn claiming_a_refresh_lease_preserves_the_cache(cache: u64, lifetime: u64) {
+    let mut retained = Some(cache);
+    let mut lease = None;
+    apply_refresh_record_fields(
+        &mut retained,
+        &mut lease,
+        RecordChange::Claim { holder: "lease", lease_lifetime: lifetime },
+        preserve_lease_lifetime,
+        |value: &u64| *value,
+    );
+    assert(retained == Some(cache) && lease == Some(lifetime));
+    let mut retained = Some(7u64);
+    let mut lease = Some(9u64);
+    apply_refresh_record_fields(
+        &mut retained,
+        &mut lease,
+        RecordChange::Finish(CacheUpdate::Clear),
+        |_: &str, duration: u64| duration,
+        |value: &u64| *value,
+    );
+    assert(retained is None && lease is None);
+}
+
+fn preserve_lease_lifetime(_holder: &str, duration: u64) -> (lease: u64)
+    ensures lease == duration,
+{
+    duration
+}
+
+pub fn native_completion_notifications_keep_the_exact_payload(login: &str, success: bool) {
+    let notification = native_login_notification(Some("account/login/completed"), Some(login), Some(success));
+    assert(notification is Some && notification->Some_0.0@ == login@ && notification->Some_0.1 == success);
+    let completed = native_login_notification(Some("account/login/completed"), Some("owned"), Some(true));
+    assert(completed is Some && completed->Some_0.0@ == "owned"@ && completed->Some_0.1);
+}
+
+pub fn cancellation_returns_the_exact_selected_intent(intent: &str) {
+    let service = "cma:codex-subscription";
+    let selected = cancel_subscription_intent(Some((service, intent)), &[service]);
+    assert(selected is Ok && selected->Ok_0 is Some && selected->Ok_0->Some_0@ == intent@);
+    let literal = cancel_subscription_intent(Some((service, "mine")), &[service]);
+    assert(literal is Ok && literal->Ok_0 is Some && literal->Ok_0->Some_0@ == "mine"@);
+}
+
+pub fn recovery_requires_both_configuration_and_a_nyxid_row(available: bool) {
+    let recover = authorization_recovery(available, &["nyxid", "codex"]);
+    assert((recover is Some) <==> available);
+    let configured = authorization_recovery(true, &["nyxid"]);
+    assert(configured == Some(true));
+}
+
+pub fn an_owned_read_can_be_consumed_only_once(value: u64) {
+    let mut reservation = Some(value);
+    let first = consume_owned_read(&mut reservation);
+    assert(first == Some(value) && reservation is None);
+    let second = consume_owned_read(&mut reservation);
+    assert(second is None && reservation is None);
+}
+
+pub fn manual_handoffs_preserve_the_existing_setup_url(url: u64) {
+    let plan = handoff_plan(HandoffMode::Manual(Some(url)), "api-example");
+    assert(match plan {
+        Some(HandoffPlan::Manual { url: observed, seconds }) => observed == url && seconds == 900,
+        _ => false,
+    });
+    let no_url = handoff_plan(HandoffMode::<u64>::Manual(None), "api-example");
+    assert(no_url is None);
+}
+
+pub fn record_revisions_increment_without_wrapping(before: u64) {
+    let revised = subscription_revision(before);
+    assert((revised is Some) <==> (before < u64::MAX));
+    assert(revised is Some ==> revised->Some_0 as int == before as int + 1);
+    let next = subscription_revision(41);
+    assert(next == Some(42));
+}
+
+pub fn scoped_requests_keep_the_exact_configured_repository_port(port: &u64, enabled: bool) {
+    let result = repository_port(Some(port), enabled, true);
+    assert((result is Ok) <==> enabled);
+    assert(result is Ok ==> *result->Ok_0 == *port);
+    let enabled = repository_port(Some(&5u64), true, true);
+    assert(enabled is Ok && *enabled->Ok_0 == 5);
+}
+
+pub fn descriptor_matching_preserves_the_named_service(id: &str, reported: &[&str]) {
+    let index = first_service_index(id, reported);
+    assert(index is Some ==> (index->Some_0 < reported.len() && reported@[index->Some_0 as int]@ == id@));
+    let absent = first_service_index("missing", &["first", "second"]);
+    assert(absent is None);
+}
+
+pub fn refresh_waiting_requires_positive_lease_time(nanoseconds: u128) {
+    let wait = wait_for_refresh(Some(nanoseconds));
+    assert(wait <==> (nanoseconds > 0));
+    let active = wait_for_refresh(Some(1));
+    assert(active);
+}
+
+pub fn repository_actions_require_actual_inventory(inventory: bool, scope: bool, observe: bool) {
+    let action = repository_actions(inventory, scope, observe);
+    assert(action.0 <==> (inventory && scope));
+    assert(action.1 <==> (inventory && observe));
+    let ready = repository_actions(true, true, false);
+    assert(ready == (true, false));
+}
+
+pub fn provider_metadata_must_reference_a_requested_service(id: &str, requested: &str) {
+    let valid = valid_provider_metadata(&[requested], &[id]);
+    assert(valid <==> (id@ == requested@));
+    let valid = valid_provider_metadata(&["first", "second"], &["second"]);
+    assert(valid);
+}
+
+pub fn report_readiness_requires_every_row(first: bool, second: bool) {
+    let ready = all_services_ready(&[first, second]);
+    assert(ready <==> (first && second));
+    let satisfied = all_services_ready(&[true, true]);
+    assert(satisfied);
+}
+
+pub fn native_cache_size_is_capped(length: usize) {
+    let allowed = native_cache_length_fits(length);
+    assert(allowed <==> (length <= 131_072));
+    let maximum = native_cache_length_fits(131_072);
+    assert(maximum);
+}
+
+pub fn a_native_cache_requires_present_credentials_and_a_valid_account(
+    refresh: bool, id_token: bool, account_bytes: usize, control: bool,
+) {
+    let valid = valid_native_cache_identity(refresh, id_token, account_bytes, control);
+    assert(valid ==> (refresh && id_token && 1 <= account_bytes <= 256 && !control));
+    let usable = valid_native_cache_identity(true, true, 256, false);
+    assert(usable);
+}
+
+pub fn native_payload_selection_preserves_the_middle_segment(payload: &str) {
+    let selected = native_cache_payload([Some("header"), Some(payload), Some("signature"), None]);
+    assert(selected is Some && selected->Some_0@ == payload@);
+    let too_many = native_cache_payload([Some("first"), Some("payload"), Some("third"), Some("extra")]);
+    assert(too_many is None);
+}
+
+pub fn active_intent_keeps_the_original_selected_subscription(intent: &str) {
+    let id = "cma:codex-subscription";
+    let selected = active_subscription_intent(Some((id, intent)), &[id]);
+    assert(selected is Ok && selected->Ok_0 is Some && selected->Ok_0->Some_0@ == intent@);
+    let known = active_subscription_intent(Some((id, "mine")), &[id]);
+    assert(known is Ok && known->Ok_0 is Some && known->Ok_0->Some_0@ == "mine"@);
+}
+
+pub fn a_requested_repository_id_requires_an_operation(id: &str) {
+    let missing = repository_scope::<u64>(None, Some(id));
+    assert(missing == Err(ConnectionError::Invalid));
+    let exact = repository_scope(Some(7u64), Some(id));
+    assert(match exact {
+        Ok(Some(RepositoryScope::Exact { id: selected, operation })) => selected@ == id@ && operation == 7,
+        _ => false,
+    });
+}
+
+pub fn a_device_login_url_cannot_have_credentials_or_a_query(host: Option<&str>, path: &str) {
+    let exact = valid_device_url("https", host, path, "", None, None, None);
+    assert(exact ==> (host is Some && host->Some_0@ == "auth.openai.com"@ && path@ == "/codex/device"@));
+    proof { reveal_strlit(""); }
+    let approved = valid_device_url("https", Some("auth.openai.com"), "/codex/device", "", None, None, None);
+    assert(approved);
+}
+
+pub fn native_refresh_only_accepts_chatgpt_accounts(account: Option<&str>) {
+    let usable = native_account_type(account);
+    assert(usable <==> (account is Some && account->Some_0@ == "chatgpt"@));
+    let chatgpt = native_account_type(Some("chatgpt"));
+    assert(chatgpt);
+}
+
+pub fn cache_home_ownership_is_generation_bound(generation: u128, expected: u128) {
+    let owned = native_home_matches(true, generation, expected, true, true);
+    assert(owned <==> (generation == expected));
+    let local = native_home_matches(true, 7, 7, true, true);
+    assert(local);
+}
+
+pub fn cache_directory_requires_both_matching_identifiers(device: u64, inode: u64, expected: (u64, u64)) {
+    let matched = native_directory_matches(true, (device, inode), expected);
+    assert(matched <==> ((device, inode) == expected));
+    let matched = native_directory_matches(true, (2, 3), (2, 3));
+    assert(matched);
+}
+
+pub fn cache_open_only_maps_the_named_invalid_errors(code: i32) {
+    let invalid = native_cache_open_invalid(Some(code), [1, 2, 3]);
+    assert(invalid <==> (code == 1 || code == 2 || code == 3));
+    let unexpected = native_cache_open_invalid(Some(4), [1, 2, 3]);
+    assert(!unexpected);
+}
+
+pub fn escaped_request_bytes_count_the_actual_input(byte: u8) {
+    let size = native_escaped_bytes(&[byte]);
+    proof { reveal_with_fuel(json_escaped_bytes, 3); }
+    assert(size is Some && 1 <= size->Some_0 <= 6);
+    let empty = native_escaped_bytes(&[]);
+    assert(empty == Some(0));
+}
+
+pub fn account_read_frames_do_not_include_the_client_version(id: u64, version: &[u8]) {
+    let frame = native_request_bytes(NativeRefreshRequest::ReadAccount { id }, version);
+    assert(frame == Some(83));
+    let initialized = native_request_bytes(NativeRefreshRequest::Initialized, &[0u8, 34u8]);
+    assert(initialized == Some(25));
+}
+
+pub fn a_short_request_buffer_preserves_its_contents(maximum: [u8; 2]) {
+    let mut storage = maximum;
+    let mut used = 1usize;
+    let written = write_native_request(&mut storage, &mut used, &[98u8, 99u8]);
+    assert(written is None && used == 1 && storage@ == maximum@);
+}
+
+pub fn the_output_plan_counts_its_owner_without_truncation(capacity: usize, owner: usize) {
+    let reserved = request_output_bytes(capacity, owner);
+    assert(reserved is Some ==> reserved->Some_0 as int == capacity as int + owner as int);
+    let overflow = request_output_bytes(u32::MAX as usize, 1);
+    assert(overflow is None);
+}
+
+pub fn the_encoder_retains_eight_words_of_scratch(output: usize, word: usize) {
+    let reserved = request_encoding_bytes(output, word);
+    assert(reserved is Some ==> reserved->Some_0 as int == output as int + 8 * word as int);
+    let overflow = request_encoding_bytes(u32::MAX as usize, 1);
+    assert(overflow is None);
+}
+
+pub fn allocation_accepts_only_the_representable_adapter_range(bytes: u128) {
+    let accepted = allocation_bytes(bytes);
+    assert((accepted is Some) <==> (bytes <= u32::MAX as u128));
+    let above = allocation_bytes(4_294_967_296);
+    assert(above is None);
+}
+
+pub fn record_copy_counts_old_cache_and_lease_holder(owner: usize, holder: usize) {
+    let reserved = record_copy_bytes(&RecordCopySizes {
+        shared_owner: 1, owner: 2, incarnation: 3, cache: owner, intent: 4, login_id: 5,
+        verification_url: 6, user_code: 7, worker: 8, holder,
+    });
+    assert(reserved is Some ==> reserved->Some_0 as int == owner as int + holder as int + 36);
+    let above = record_copy_bytes(&RecordCopySizes {
+        shared_owner: 1, owner: 0, incarnation: 0, cache: u32::MAX as usize, intent: 0,
+        login_id: 0, verification_url: 0, user_code: 0, worker: 0, holder: 0,
+    });
+    assert(above is None);
+}
+
+pub fn refresh_copies_and_replacements_coexist(source: usize, replacement: usize) {
+    let reserved = refresh_candidate_bytes(source, replacement);
+    assert(reserved is Some ==> reserved->Some_0 as int == source as int + replacement as int);
+    let above = refresh_candidate_bytes(u32::MAX as usize, 1);
+    assert(above is None);
+}
+
+pub fn claim_sizes_the_actual_lease_holder(holder: &str) {
+    let change = RecordChange::<usize, ()>::Claim { holder, lease_lifetime: () };
+    let charge = refresh_replacement_bytes(&change, measure_refresh_payload);
+    let holder_bytes = holder.len();
+    assert(charge == holder_bytes);
+    let no_replacement = refresh_replacement_bytes(
+        &RecordChange::<usize, ()>::Finish(CacheUpdate::Keep), measure_refresh_payload,
+    );
+    assert(no_replacement == 0);
+}
+
+pub fn retained_reads_count_the_detection_byte_and_the_owner(limit: usize, owner: usize) {
+    let reserved = retained_read_bytes(limit, owner);
+    assert(reserved is Some ==> reserved->Some_0 as int == limit as int + owner as int + 1);
+    let too_large = retained_read_bytes(u32::MAX as usize, 0);
+    assert(too_large is None);
+}
+
+pub fn cache_decode_separates_layout_overflow_from_the_plan_limit(bytes: usize, word: usize, owner: usize) {
+    let reserved = cache_decode_bytes(bytes, word, owner);
+    assert(reserved is Ok ==> reserved->Ok_0 as int == 40 * bytes as int + 65_971 + 16 * word as int + owner as int);
+    let oversized = cache_decode_bytes(usize::MAX, 8, 24);
+    assert(oversized is Err && oversized->Err_0 is Layout);
+}
+
+pub fn a_login_without_a_new_cache_cannot_clear_its_lease(heartbeat: u64, saved: u64, holder: u64) {
+    let mut observed = 0u64;
+    let mut state = 1u64;
+    let mut cache = Some(saved);
+    let mut lease = Some(holder);
+    apply_login_update(&mut observed, &mut state, &mut cache, &mut lease, heartbeat, None, None);
+    assert(observed == heartbeat && state == 1 && cache == Some(saved) && lease == Some(holder));
+    apply_login_update(&mut observed, &mut state, &mut cache, &mut lease, 9, Some(2), Some(12));
+    assert(observed == 9 && state == 2 && cache == Some(12) && lease is None);
+}
+
+pub fn an_expired_login_wins_over_a_stale_worker(heartbeat_nanos: Option<u128>) {
+    let state = observe_login_heartbeat(true, true, heartbeat_nanos);
+    assert(state is Expired);
+    let stale = observe_login_heartbeat(true, false, Some(60_000_000_001));
+    assert(stale is Failed);
+}
+
+pub fn runtime_token_fetches_require_the_actual_owned_sandbox(owner: &str, sandbox: &str, target: &str) {
+    let token_owner = runtime_token_owner(owner, owner, sandbox, target, true);
+    assert((token_owner is Some) <==> (sandbox@ == target@));
+    assert(token_owner is Some ==> token_owner->Some_0@ == owner@);
+    let mismatch = runtime_token_owner("owner", "owner", "inherited", "requested", true);
+    assert(mismatch is None);
+}
+
+pub fn clearing_a_refresh_cache_cannot_publish_the_previous_secret(kept: u64) {
+    let result = apply_refresh_cache(Some(kept), CacheUpdate::Clear, copy_token_value);
+    assert(result is None);
+    let replacement = apply_refresh_cache(Some(7u64), CacheUpdate::Replace(&9), copy_token_value);
+    assert(replacement == Some(9u64));
+}
+
+fn copy_token_value(cache: &u64) -> (copied: u64)
+    ensures copied == *cache,
+{
+    *cache
+}
+
+pub fn matching_native_replies_do_not_fall_through_to_notification(request: u64, has_result: bool) {
+    let next = native_reply(Some(request), request, has_result);
+    assert((next is ReturnResult) <==> has_result);
+    assert(!(next is InspectNotification));
+    let returned = native_reply(Some(17), 17, true);
+    assert(returned is ReturnResult);
+}
+
+pub fn a_refresh_candidate_preserves_the_exact_successful_cache(cache: u64, previous: u64) {
+    let outcome = Ok::<u64, u64>(cache);
+    let next = refresh_cache_update(&outcome, false);
+    let installed = apply_refresh_cache(Some(previous), next, copy_token_value);
+    assert(installed == Some(cache));
+    let outcome = Err::<u64, u64>(7);
+    let next = refresh_cache_update(&outcome, true);
+    let removed = apply_refresh_cache(Some(11), next, copy_token_value);
+    assert(removed is None);
+}
+
+pub fn scoped_agents_must_be_owned_live_and_running(owner: &str, caller: &str, live: bool, stopping: bool) {
+    let eligible = scope_agent_matches(owner, caller, live, stopping);
+    assert(eligible <==> (owner@ == caller@ && live && !stopping));
+    let eligible = scope_agent_matches("owner", "owner", true, false);
+    assert(eligible);
+}
+
+pub fn scoped_sandboxes_must_be_owned_managed_and_current(owner: &str, caller: &str, id: &str, agent: &str) {
+    let eligible = scope_sandbox_matches(owner, caller, id, agent, false, true);
+    assert(eligible <==> (owner@ == caller@ && id@ == agent@));
+    let eligible = scope_sandbox_matches("owner", "owner", "one", "one", false, true);
+    assert(eligible);
+}
+
+pub fn exact_service_selection_never_matches_another_id(requested: &str, selected: &str) {
+    let includes = contains_service(requested, &[selected]);
+    assert(includes <==> (requested@ == selected@));
+    let absent = contains_service("missing", &["present"]);
+    assert(!absent);
+}
+
+pub fn the_requested_selection_must_keep_each_baseline_service(required: &str, selected: &str) {
+    let complete = includes_baseline(&[required], &[selected]);
+    assert(complete <==> (required@ == selected@));
+    let exact = includes_baseline(&["baseline"], &["other", "baseline"]);
+    assert(exact);
+}
+
+pub fn scoped_consent_exclusion_is_id_specific(service: &str, excluded: &str) {
+    let retained = scoped_consent_includes(service, excluded);
+    assert(retained <==> (service@ != excluded@));
+    let retained = scoped_consent_includes("api-github", "cma:codex-subscription");
+    assert(retained);
+}
+
+pub fn native_cache_files_must_be_private_regular_and_small(length: u64, mode: u32) {
+    let accepted = valid_cache_file(true, length, 1, mode);
+    assert(accepted <==> (length <= 131_072 && mode % 64 == 0));
+    let accepted = valid_cache_file(true, 131_072, 1, 0o600);
+    assert(accepted);
+}
+
+pub fn subscription_intents_use_exact_string_equality(stored: &str, requested: &str) {
+    let matched = same_login(stored, requested);
+    assert(matched <==> (stored@ == requested@));
+    let exact = same_login("first", "first");
+    assert(exact);
+}
+
+pub fn confirmed_bindings_return_only_the_selected_id_and_revision(id: &str, revision: u64, generation: u64) {
+    let binding = binding_progress(true, id, Some(generation), revision, false);
+    assert(match binding {
+        BindingProgress::Applied { connection, revision: recorded, generation: issued } =>
+            connection@ == id@ && recorded == revision && issued == generation,
+        _ => false,
+    });
+    let unknown = binding_progress(false, "selected", Some(5), 1, true);
+    assert(unknown is Unknown);
+}
+
+pub fn reported_service_order_preserves_each_exact_id(first: &str, second: &str) {
+    let equal = same_ordered_services(&[first], &[second]);
+    assert(equal <==> (first@ == second@));
+    let exact = same_ordered_services(&["first", "second"], &["first", "second"]);
+    assert(exact);
+}
+
+pub fn erasure_precedes_runtime_credential_lookup(status: &str, owned: bool, bound: Option<&str>) {
+    let access = runtime_subscription_access(true, owned, status, bound, "runtime");
+    assert(access is Revoked);
+    let live = runtime_subscription_access(false, true, "active", Some("runtime"), "runtime");
+    assert(live is ReadAgent);
+}
+
+pub fn runtime_agent_authority_is_bound_to_both_ids(owner: &str, other: &str, sandbox: &str, requested: &str) {
+    let allowed = runtime_agent_matches(owner, other, sandbox, requested, true);
+    assert(allowed <==> (owner@ == other@ && sandbox@ == requested@));
+    let owned = runtime_agent_matches("owner", "owner", "actual", "actual", true);
+    assert(owned);
+}
+
+pub fn token_accounts_use_exact_equality(original: &str, renewed: &str) {
+    let same = account_matches(original, renewed);
+    assert(same <==> (original@ == renewed@));
+    let exact = account_matches("account", "account");
+    assert(exact);
+}
+
+pub fn renewing_credentials_requires_the_same_usable_account(previous: &str, renewed: &str, usable: bool) {
+    let allowed = accept_renewed_cache(previous, renewed, usable);
+    assert(allowed <==> (usable && previous@ == renewed@));
+    let same = accept_renewed_cache("account", "account", true);
+    assert(same);
+}
+
+pub fn forbidden_consent_has_no_grant(authority: Consent) {
+    let grant = consent_grant(authority);
+    assert((grant is None) <==> (authority is Forbidden));
+    let forbidden = consent_grant(Consent::Forbidden);
+    assert(forbidden is None);
+}
+
+pub fn repository_account_observation_requires_an_approved_access_target(approval: bool, access: bool) {
+    let observe = observe_repository_accounts(approval, access);
+    assert(observe <==> (approval && access));
+    let observe = observe_repository_accounts(true, true);
+    assert(observe);
+}
+
+pub fn native_completion_cannot_cross_login_ids(observed: &str, expected: &str, success: bool) {
+    let outcome = native_completion(observed, expected, success);
+    assert((observed@ != expected@) ==> outcome is InvalidAccount);
+    let owned = native_completion("login", "login", true);
+    assert(owned is ReadCache);
+}
+
+pub fn device_codes_are_nonempty_and_bounded(bytes: &[u8]) {
+    let accepted = valid_device_code(bytes);
+    assert(accepted ==> (1 <= bytes.len() <= 64));
+    let short = valid_device_code(&[65u8, 66u8, 45u8, 49u8]);
+    assert(short);
+    let empty = valid_device_code(&[]);
+    assert(!empty);
+}
+
+pub fn native_writes_add_a_line_feed_after_all_existing_bytes(bytes: &mut Vec<u8>) {
+    let ghost before = bytes@;
+    terminate_frame(bytes);
+    assert(bytes@ == before.push(10u8));
+    let mut empty = Vec::new();
+    terminate_frame(&mut empty);
+    assert(empty@ == seq![10u8]);
+}
+
+pub fn a_complete_native_frame_fits_its_limit_and_ends_in_lf(size: u64, limit: u64, tail: Option<u8>) {
+    let accepted = valid_native_frame(size, limit, tail);
+    assert(accepted <==> (size > 0 && size <= limit && tail == Some(10u8)));
+    let exactly = valid_native_frame(262_144, 262_144, Some(10u8));
+    assert(exactly);
+}
+
+pub fn creation_person_must_match_the_requester(owner: &str, requester: &str) {
+    let allowed = creation_owner_matches(Some(owner), requester);
+    assert(allowed <==> (owner@ == requester@));
+    let exact = creation_owner_matches(Some("owner"), "owner");
+    assert(exact);
+}
+
+pub fn a_provider_set_requires_exact_cardinality(expected: usize, reported: usize, sets_match: bool) {
+    let ok = prerequisite_rows_match(expected, reported, sets_match);
+    assert(ok <==> (expected == reported && sets_match));
+    let exact = prerequisite_rows_match(2, 2, true);
+    assert(exact);
+}
+
+pub fn usable_binding_generations_must_clear_the_floor(epoch: u64, floor: u64, latest: u64, pending: bool) {
+    let confirmed = delivered_generation(true, true, pending, epoch, floor, latest);
+    assert(confirmed <==> (!pending && epoch > floor && epoch == latest));
+    let confirmed = delivered_generation(true, true, false, 5, 4, 5);
+    assert(confirmed);
+}
+
+pub fn a_binding_can_apply_only_after_an_actual_revision(revision: u64, scheduled: bool) {
+    let applying = applying_binding(revision, scheduled);
+    assert(applying <==> (revision > 0 && scheduled));
+    let applying = applying_binding(1, true);
+    assert(applying);
+}
+
+pub fn a_json_byte_encodes_at_most_one_unicode_escape(byte: u8) {
+    let width = escaped_width(byte);
+    assert(1 <= width <= 6);
+    let slash = escaped_width(92);
+    assert(slash == 2);
+}
+
+pub fn a_two_part_size_neither_truncates_nor_wraps(first: usize, second: usize) {
+    let total = checked_size(&[first, second]);
+    proof { reveal_with_fuel(bytes_sum, 4); }
+    assert(total is Some ==> total->Some_0 as int == first as int + second as int);
+    let overflow = checked_size(&[usize::MAX, 1]);
+    proof { reveal_with_fuel(bytes_sum, 4); }
+    assert(overflow is None);
+}
+
+pub fn projected_problems_use_the_defined_status_codes(error: ConnectionError) {
+    let (status, _, _) = problem(error);
+    assert(status == 403 || status == 404 || status == 422 || status == 503 || status == 409);
+    let unavailable = problem(ConnectionError::Unavailable);
+    assert(unavailable.0 == 503 && unavailable.1@ == "connection_unavailable"@);
+}
+
+pub fn consent_requires_an_owned_session_and_catalogue_access(owner: bool, catalogue: bool, agent: bool, access: bool) {
+    let grant = consent(owner, catalogue, agent, access);
+    assert((grant is SkillCatalog) ==> (owner && catalogue && agent && access));
+    let exact = consent(true, true, true, true);
+    assert(exact is SkillCatalog);
+}
+
+pub fn forced_connection_selection_is_only_for_a_required_subscription(required: bool, subscription: bool) {
+    let allowed = service_selection(required, true, subscription);
+    assert(allowed <==> (required && subscription));
+    let selected = service_selection(true, true, true);
+    assert(selected);
+}
+
+pub fn hosted_handoff_urls_cannot_carry_user_info(https: bool, user: bool, password: bool) {
+    let allowed = handoff_url(https, user, password);
+    assert(allowed <==> (https && !user && !password));
+    let plain = handoff_url(true, false, false);
+    assert(plain);
+}
+
+pub fn metadata_can_be_deferred_only_for_an_ordinary_agent(agent: bool, active: bool) {
+    let requirements_first = use_requirements_first(agent, active);
+    assert(requirements_first <==> (agent && !active));
+    let ordinary = use_requirements_first(true, false);
+    assert(ordinary);
+}
+
+pub fn subscription_intents_fit_the_exact_noncontrol_range(bytes: usize, control: bool) {
+    let allowed = valid_intent(bytes, control);
+    assert(allowed <==> (1 <= bytes <= 256 && !control));
+    let maximum = valid_intent(256, false);
+    assert(maximum);
+}
+
+pub fn pending_login_expiry_wins_even_when_the_worker_is_stale(expired: bool, stale: bool) {
+    let state = observe_login(true, expired, stale);
+    assert((state is Expired) <==> expired);
+    let terminal = observe_login(false, true, true);
+    assert(terminal is Keep);
+}
+
+pub fn a_login_update_requires_matching_pending_authority(matching: bool, pending: bool) {
+    let owns = owns_pending(matching, pending);
+    assert(owns <==> (matching && pending));
+    let owns = owns_pending(true, true);
+    assert(owns);
+}
+
+pub fn an_expired_login_allows_only_its_expiry_update(expired: bool, marks_expiry: bool) {
+    let refuses = refuses_expired_write(expired, marks_expiry);
+    assert(refuses <==> (expired && !marks_expiry));
+    let expires = refuses_expired_write(true, true);
+    assert(!expires);
+}
+
+pub fn a_login_token_requires_more_than_two_minutes_remaining(nanos: u128) {
+    let usable = usable_token(Some(nanos));
+    assert(usable <==> (nanos > 120_000_000_000));
+    let usable = usable_token(Some(120_000_000_001));
+    assert(usable);
+}
+
+pub fn a_forced_request_reuses_only_a_new_usable_token(usable: bool, refreshed: bool) {
+    let reused = reusable_token(usable, true, refreshed);
+    assert(reused <==> (usable && refreshed));
+    let refreshed = reusable_token(true, true, true);
+    assert(refreshed);
+}
 }
