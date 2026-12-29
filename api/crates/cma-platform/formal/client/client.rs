@@ -284,6 +284,17 @@ pub fn check_draft_version() {
     assert(!overflow);
 }
 
+pub fn check_profile_revision_successor() {
+    let first = profile_revision_successor(None);
+    assert(first == Some(1)); // checks profile_revision_successor_rule with check_profile_revision_successor in operator::profile_pagination_preserves_bounds_and_cursor_precedence
+    let next = profile_revision_successor(Some(4));
+    assert(next == Some(5));
+    let last = profile_revision_successor(Some(u32::MAX - 1));
+    assert(last == Some(u32::MAX));
+    let overflow = profile_revision_successor(Some(u32::MAX));
+    assert(overflow is None);
+}
+
 pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
     requires
         bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],

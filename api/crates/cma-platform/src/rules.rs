@@ -527,6 +527,11 @@ pub fn draft_version_allowed(stored: u64, expected: u64, proposed: u64) -> bool 
     stored == expected && proposed == next
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_successor_rule(latest, result)))]
+pub fn profile_revision_successor(latest: Option<u32>) -> Option<u32> {
+    latest.unwrap_or(0).checked_add(1)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_rule(public, retired, result)))]
 pub fn marketplace_visible(public: bool, retired: bool) -> bool {
     public && !retired

@@ -256,6 +256,14 @@ pub open spec fn draft_version_rule(stored: u64, expected: u64, proposed: u64, a
     accepted <==> stored == expected && proposed as int == stored as int + 1
 }
 
+pub open spec fn profile_revision_successor_rule(latest: Option<u32>, result: Option<u32>) -> bool {
+    let previous = match latest { Some(number) => number as int, None => 0 };
+    match result {
+        Some(number) => number as int == previous + 1,
+        None => previous == u32::MAX,
+    }
+}
+
 pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
     visible <==> public && !retired
 }

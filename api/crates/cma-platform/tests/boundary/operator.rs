@@ -483,6 +483,18 @@ async fn profile_pagination_preserves_bounds_and_cursor_precedence() {
         .unwrap();
     assert!(exhausted.items.is_empty());
     assert_eq!(exhausted.next, None);
+
+    let other = AgentProfile {
+        id: cma_types::AgentProfileId("agp_other_page_fixture".into()),
+        name: "Other profile".into(),
+        ..profile
+    };
+    store.create_agent_profile(other.clone()).await.unwrap();
+    let first_other = store
+        .publish_agent_profile(&other.id, 1, "2026-01-04T03:04:05Z".into())
+        .await
+        .unwrap();
+    assert_eq!(first_other.revision, 1);
 }
 
 #[tokio::test]
@@ -529,6 +541,65 @@ async fn draft_saves_require_the_next_version_and_refuse_overflow() {
         Err(ProfileStoreError::Conflict)
     );
     assert_eq!(store.agent_profile(&last.id).await.unwrap(), Some(last));
+}
+
+#[test]
+fn publication_summaries_preserve_each_revision_field() {
+    use cma_platform::profiles::{
+        store::PublishedProfileSummary, AgentProfileRevision, SandboxProfileRevision,
+        WorkspaceProfileRevision,
+    };
+
+    let agent: AgentProfileRevision = serde_json::from_value(serde_json::json!({
+        "profile_id": "agp_summary",
+        "revision": 3,
+        "content": {"thinking_effort": "high", "permission_level": "guarded"},
+        "digest": "agent-digest",
+        "published_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap();
+    let workspace: WorkspaceProfileRevision = serde_json::from_value(serde_json::json!({
+        "profile_id": "wsp_summary",
+        "revision": 5,
+        "content": {"name": "Research", "location": {"type": "directory", "name": "research"}},
+        "digest": "workspace-digest",
+        "published_at": "2026-01-03T04:05:06Z"
+    }))
+    .unwrap();
+    let sandbox: SandboxProfileRevision = serde_json::from_value(serde_json::json!({
+        "profile_id": "sbp_summary",
+        "revision": 7,
+        "content": {"cpu_millis": 1000, "memory_mib": 1024, "agent_provider": "codex",
+            "model_access": "chronoai_managed", "max_workspaces": 1, "max_agents_per_workspace": 1},
+        "digest": "sandbox-digest",
+        "published_at": "2026-01-04T05:06:07Z"
+    }))
+    .unwrap();
+
+    for (summary, revision, digest, published_at) in [
+        (
+            PublishedProfileSummary::from(&agent),
+            3,
+            "agent-digest",
+            "2026-01-02T03:04:05Z",
+        ),
+        (
+            PublishedProfileSummary::from(&workspace),
+            5,
+            "workspace-digest",
+            "2026-01-03T04:05:06Z",
+        ),
+        (
+            PublishedProfileSummary::from(&sandbox),
+            7,
+            "sandbox-digest",
+            "2026-01-04T05:06:07Z",
+        ),
+    ] {
+        assert_eq!(summary.revision, revision);
+        assert_eq!(summary.digest, digest);
+        assert_eq!(summary.published_at, published_at);
+    }
 }
 
 #[tokio::test]

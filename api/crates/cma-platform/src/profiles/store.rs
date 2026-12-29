@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
-use crate::rules::{profile_page_has_next, profile_page_limit_allowed};
+use crate::rules::{profile_page_has_next, profile_page_limit_allowed, profile_revision_successor};
 
 use super::{
     AgentProfile, AgentProfileRevision, MarketplaceLocator, ProfileCapacityBounds, ProfileError,
@@ -373,14 +373,12 @@ fn next_revision<I: Clone + Eq + std::hash::Hash, R>(
     revisions: &HashMap<(I, u32), R>,
     id: &I,
 ) -> Result<u32, ProfileStoreError> {
-    revisions
+    let latest = revisions
         .keys()
         .filter(|(stored, _)| stored == id)
         .map(|(_, revision)| *revision)
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or(ProfileStoreError::Conflict)
+        .max();
+    profile_revision_successor(latest).ok_or(ProfileStoreError::Conflict)
 }
 
 mod admin_memory;
