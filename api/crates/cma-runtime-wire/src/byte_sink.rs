@@ -12,7 +12,7 @@ include!("byte_sink_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub trait ByteSink {
     #[cfg(verus_keep_ghost)]
-    verus_trait_impl! {
+    ::vstd::prelude::verus_trait_impl! {
         // A verified implementation supplies its own view of the bytes written.
         closed spec fn written(&self) -> Seq<u8> {
             Seq::empty()

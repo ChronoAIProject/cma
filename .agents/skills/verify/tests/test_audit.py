@@ -110,11 +110,11 @@ verus! { proof fn distinguish() { assume_specification_notes(); } }
 
     def test_ghost_trait_item_does_not_admit_executable_code(self):
         ghost = "closed spec fn view(&self) -> Seq<u8> { Seq::empty() }"
-        self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] verus_trait_impl! {{ {ghost} }} }}")
+        self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] ::vstd::prelude::verus_trait_impl! {{ {ghost} }} }}")
         for content in ("fn append(&mut self) {}", ghost + " fn append(&mut self) {}",
                         "closed spec fn view(&self) -> Seq<u8> { fn hidden() {} Seq::empty() }"):
             with self.subTest(content=content):
-                self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] verus_trait_impl! {{ {content} }} }}",
+                self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] ::vstd::prelude::verus_trait_impl! {{ {content} }} }}",
                           code="INV-CFG")
 
     def test_qualified_ghost_proof_statement_does_not_admit_rust_statements(self):

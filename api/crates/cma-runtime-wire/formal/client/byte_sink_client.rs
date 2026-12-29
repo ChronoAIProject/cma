@@ -52,7 +52,10 @@ spec fn appended_optional(before: Seq<u8>, after: Seq<u8>, width: nat, text: Opt
 pub fn check_append_u64(sink: &mut impl ByteSink) {
     let ghost before = sink.written();
     append_u64(sink, 0x0123_4567_89ab_cdef);
-    assert(sink.written() =~= before + seq![1u8, 35u8, 69u8, 103u8, 137u8, 171u8, 205u8, 239u8]); // checks append_u64_rule with check_append_u64 in byte_sink::framing_keeps_both_widths_and_streams_in_order
+    let ghost literal = seq![1u8, 35u8, 69u8, 103u8, 137u8, 171u8, 205u8, 239u8];
+    assert(sink.written() == before + literal) by { // checks append_u64_rule with check_append_u64 in byte_sink::framing_keeps_both_widths_and_streams_in_order
+        assert(cma_runtime_wire::byte_sink::be_u64(0x0123_4567_89ab_cdef) =~= literal) by (compute);
+    };
 }
 
 pub fn check_append_u32(sink: &mut impl ByteSink) {
@@ -102,11 +105,12 @@ pub fn check_digest_hex(input: &[u8; 32]) {
     let result = digest_hex(input);
     let ghost digits = result@;
     let ghost alphabet = seq!['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
-    assert(digits.len() == 64 && forall |i: int| 0 <= i < 32 ==> {
+    let ghost expected = digits.len() == 64 && forall |i: int| 0 <= i < 32 ==> {
         let byte = #[trigger] input@[i] as int;
         digits[i * 2] == alphabet[byte / 16]
             && digits[i * 2 + 1] == alphabet[byte % 16]
-    }); // checks digest_hex_rule with check_digest_hex in byte_sink::digest_hex_preserves_every_lowercase_nibble
+    };
+    assert(expected); // checks digest_hex_rule with check_digest_hex in byte_sink::digest_hex_preserves_every_lowercase_nibble
 }
 
 pub fn check_digest_matches(stored: &str, computed: &str) {

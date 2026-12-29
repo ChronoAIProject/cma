@@ -204,12 +204,17 @@ def check_source_includes(path, raw, spelling, values, files, is_client):
 
 def ghost_trait_spec(raw, start):
     """Recognize a single spec-only trait item, guarded out of the Rust build."""
-    if raw[start:start+3] != ["verus_trait_impl", "!", "{"]:
+    prefix = ["::", "vstd", "::", "prelude", "::", "verus_trait_impl", "!", "{"]
+    try:
+        opening = raw.index("{", start, start + 11)
+    except ValueError:
         return False
-    end = balanced_end(raw, start + 2)
+    if collapse_colons(raw[start:opening+1]) != prefix:
+        return False
+    end = balanced_end(raw, opening)
     if end is None:
         return False
-    item = raw[start+3:end]
+    item = raw[opening+1:end]
     if item[:1] in (["open"], ["closed"]):
         item = item[1:]
     if item[:2] != ["spec", "fn"] or item[3:4] != ["("]:
