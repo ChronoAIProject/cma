@@ -6,6 +6,7 @@ pub mod canary_key;
 mod prepared_pass;
 mod proof_annotations;
 pub mod released_runtime;
+mod runtime_image;
 pub mod runtime_pointer;
 pub mod selection;
 pub mod warm_pool;

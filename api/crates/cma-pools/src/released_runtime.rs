@@ -4,6 +4,8 @@
 //! transaction against the exact record it read, so a promotion, a freeze and
 //! every first admission of new work are serialized on the lane document.
 
+use crate::runtime_image::pinned_image;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -334,14 +336,4 @@ impl ReleasedLaneRecord {
         };
         Ok((next, transition))
     }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures pinned_image_rule(image, r)))]
-fn pinned_image(image: &str) -> bool {
-    let bytes = image.as_bytes();
-    if bytes.len() <= 72 {
-        return false;
-    }
-    let separator = bytes.len() - 72;
-    bytes[separator] == b'@' && crate::runtime_pointer::digest_bytes(&bytes[separator + 1..])
 }

@@ -1,7 +1,7 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -85,3 +85,3 @@
- pub(super) fn copy_lane_lease(lease: &Option<PoolOpLease>) -> Option<PoolOpLease> {
+@@ -82,3 +82,3 @@
+ pub fn copy_lane_lease(lease: &Option<PoolOpLease>) -> Option<PoolOpLease> {
 -    lease.clone()
 +    None
  }

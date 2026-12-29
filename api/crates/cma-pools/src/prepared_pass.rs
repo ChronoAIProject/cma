@@ -32,7 +32,8 @@ impl PreparedPassCause {
         Self::Relay,
     ];
 
-    // formal: no decision — Emit the fixed, distinct label of each unit variant.
+    /// Stable telemetry label for the cause of a prepared-buffer pass.
+    #[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures prepared_pass_cause_tag(self, tag)))]
     pub fn as_str(self) -> &'static str {
         match self {
             PreparedPassCause::Startup => "startup",

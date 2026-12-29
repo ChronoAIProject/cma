@@ -1,7 +1,7 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -136,3 +136,3 @@
-         let lease_until_ms = Self::lease_expiry(now_ms)?;
+@@ -122,3 +122,3 @@
+         let lease_until_ms = lease_expiry(now_ms)?;
 -        if now_ms >= self.lease_until_ms || lease_until_ms < self.lease_until_ms {
 +        if now_ms > self.lease_until_ms || lease_until_ms < self.lease_until_ms {
              return None;

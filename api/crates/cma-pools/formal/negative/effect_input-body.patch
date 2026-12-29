@@ -1,7 +1,7 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -217,3 +217,3 @@
-     fn effect_identity(&self, resource_id: String) -> (String, &str, u64) {
--        (resource_id, self.op_id.as_str(), self.originating_fence())
-+        (resource_id, self.owner_member.as_str(), self.originating_fence())
-     }
+@@ -205,3 +205,3 @@
+ pub fn effect_identity(lease: &PoolOpLease, resource_id: String) -> (String, &str, u64) {
+-    (resource_id, lease.op_id.as_str(), lease.originating_fence())
++    (resource_id, lease.owner_member.as_str(), lease.originating_fence())
+ }

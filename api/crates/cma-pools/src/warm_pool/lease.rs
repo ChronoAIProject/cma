@@ -36,22 +36,19 @@ pub enum PoolOpKind {
 
 impl PoolOpKind {
     /// Execution budget for an admitted pool or lane release operation.
-    // formal: core — Convert the nonnegative operation budget from milliseconds to Duration. | warm_pool::lease::PoolOpKind::budget_ms
+    // formal: core — Convert the nonnegative operation budget from milliseconds to Duration. | warm_pool::lease::budget_ms
     pub const fn hard_deadline(self) -> Duration {
-        Duration::from_millis(self.budget_ms() as u64)
+        Duration::from_millis(budget_ms(self) as u64)
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-impl PoolOpKind {
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures deadline_budget(self, r)))]
-    const fn budget_ms(self) -> i64 {
-        match self {
-            Self::PrepareCandidate => 900_000,
-            Self::PromoteCandidate => 30_000,
-            Self::EnsureColdPool | Self::ResizePool => 60_000,
-            Self::DrainPool | Self::RetirePool => 180_000,
-        }
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures deadline_budget(kind, r)))]
+pub const fn budget_ms(kind: PoolOpKind) -> i64 {
+    match kind {
+        PoolOpKind::PrepareCandidate => 900_000,
+        PoolOpKind::PromoteCandidate => 30_000,
+        PoolOpKind::EnsureColdPool | PoolOpKind::ResizePool => 60_000,
+        PoolOpKind::DrainPool | PoolOpKind::RetirePool => 180_000,
     }
 }
 
@@ -82,7 +79,7 @@ impl PoolOpLease {
 
 /// Copy the lane's optional custody record without changing its fence or deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures optional_lease_copy(*lease, r)))]
-pub(super) fn copy_lane_lease(lease: &Option<PoolOpLease>) -> Option<PoolOpLease> {
+pub fn copy_lane_lease(lease: &Option<PoolOpLease>) -> Option<PoolOpLease> {
     lease.clone()
 }
 
@@ -106,14 +103,14 @@ impl PoolOpLease {
             None => 0,
         };
         let op_fence = next_signed_u64(previous_fence)?;
-        let budget_ms = op_kind.budget_ms();
+        let budget_ms = budget_ms(op_kind);
         Some(Self {
             op_id,
             op_kind,
             op_fence,
             admitted_fence: None,
             owner_member,
-            lease_until_ms: Self::lease_expiry(admitted_at_ms)?,
+            lease_until_ms: lease_expiry(admitted_at_ms)?,
             deadline_at_ms: admitted_at_ms.checked_add(budget_ms)?,
             phase: OpExecPhase::Executing,
         })
@@ -122,7 +119,7 @@ impl PoolOpLease {
     /// Renew an unexpired incumbent lease.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lease_renewal(self, now_ms, r)))]
     pub fn renew(&self, now_ms: i64) -> Option<Self> {
-        let lease_until_ms = Self::lease_expiry(now_ms)?;
+        let lease_until_ms = lease_expiry(now_ms)?;
         if now_ms >= self.lease_until_ms || lease_until_ms < self.lease_until_ms {
             return None;
         }
@@ -138,7 +135,7 @@ impl PoolOpLease {
         if owner_member.is_empty() || owner_member.as_str() == self.owner_member.as_str() {
             return None;
         }
-        self.advance_custody(owner_member, now_ms)
+        advance_custody(self, owner_member, now_ms)
     }
 
     /// Reacquire expired custody for the same member while advancing the write fence.
@@ -147,7 +144,7 @@ impl PoolOpLease {
         if now_ms < self.lease_until_ms || self.owner_member.is_empty() {
             return None;
         }
-        self.advance_custody(self.owner_member.as_str().to_owned(), now_ms)
+        advance_custody(self, self.owner_member.as_str().to_owned(), now_ms)
     }
 
     /// Advance custody and write fence for the member committing a staged lane promotion.
@@ -158,26 +155,15 @@ impl PoolOpLease {
         if owner_member.is_empty() {
             return None;
         }
-        let budget_ms = PoolOpKind::PromoteCandidate.budget_ms();
+        let budget_ms = budget_ms(PoolOpKind::PromoteCandidate);
         Some(Self {
             op_kind: PoolOpKind::PromoteCandidate,
             op_fence: next_signed_u64(self.op_fence)?,
             admitted_fence: Some(self.originating_fence()),
             owner_member,
-            lease_until_ms: Self::lease_expiry(now_ms)?,
+            lease_until_ms: lease_expiry(now_ms)?,
             deadline_at_ms: now_ms.checked_add(budget_ms)?,
             phase: OpExecPhase::Executing,
-            ..self.clone()
-        })
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures custody_change(self, owner_member, now_ms, r)))]
-    fn advance_custody(&self, owner_member: String, now_ms: i64) -> Option<Self> {
-        Some(Self {
-            op_fence: next_signed_u64(self.op_fence)?,
-            admitted_fence: Some(self.originating_fence()),
-            owner_member,
-            lease_until_ms: Self::lease_expiry(now_ms)?,
             ..self.clone()
         })
     }
@@ -187,25 +173,40 @@ impl PoolOpLease {
     pub fn originating_fence(&self) -> u64 {
         self.admitted_fence.unwrap_or(self.op_fence)
     }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lease_expiration(now_ms, r)))]
-    fn lease_expiry(now_ms: i64) -> Option<i64> {
-        now_ms.checked_add(5_000)
-    }
 }
 
 impl PoolOpLease {
     /// Derive stable effect keys across renewals, takeovers, and retries.
-    // formal: core — Convert the resource ID and feed the stable effect identity into the key tree. | warm_pool::lease::PoolOpLease::effect_identity
+    // formal: core — Convert the resource ID and feed the stable effect identity into the key tree. | warm_pool::lease::effect_identity
     pub fn effect_keys(&self, resource_id: impl Into<String>) -> DeterministicKeyTree {
-        let (resource_id, operation_id, fence) = self.effect_identity(resource_id.into());
+        let (resource_id, operation_id, fence) = effect_identity(self, resource_id.into());
         DeterministicKeyTree::new(resource_id, operation_id, fence)
     }
+}
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_input(self, resource_id, r)))]
-    fn effect_identity(&self, resource_id: String) -> (String, &str, u64) {
-        (resource_id, self.op_id.as_str(), self.originating_fence())
-    }
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures custody_change(lease, owner_member, now_ms, r)))]
+pub fn advance_custody(
+    lease: &PoolOpLease,
+    owner_member: String,
+    now_ms: i64,
+) -> Option<PoolOpLease> {
+    Some(PoolOpLease {
+        op_fence: next_signed_u64(lease.op_fence)?,
+        admitted_fence: Some(lease.originating_fence()),
+        owner_member,
+        lease_until_ms: lease_expiry(now_ms)?,
+        ..lease.clone()
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lease_expiration(now_ms, r)))]
+pub fn lease_expiry(now_ms: i64) -> Option<i64> {
+    now_ms.checked_add(5_000)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_input(lease, resource_id, r)))]
+pub fn effect_identity(lease: &PoolOpLease, resource_id: String) -> (String, &str, u64) {
+    (resource_id, lease.op_id.as_str(), lease.originating_fence())
 }
 
 /// Short-lived unique latch bounding one in-flight pool claim until adoption or physical cleanup.

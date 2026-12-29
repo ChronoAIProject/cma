@@ -1,7 +1,7 @@
 --- a/src/warm_pool/model.rs
 +++ b/src/warm_pool/model.rs
-@@ -435,3 +435,3 @@
- ) -> Result<(), WarmPoolModelError> {
+@@ -429,3 +429,3 @@
+ pub fn require_signed_u64(value: u64, field: &'static str) -> Result<(), WarmPoolModelError> {
 -    if i64::try_from(value).is_err() {
 +    if i64::try_from(value).is_ok() {
          return Err(WarmPoolModelError::SignedRangeOverflow(field));

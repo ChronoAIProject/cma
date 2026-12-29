@@ -307,53 +307,9 @@ impl WarmPoolTarget {
     }
 
     /// Validate invariants I1/I2 and durable numeric/identity constraints.
-    // formal: core — Compute the CRC bucket before checking every target field. | warm_pool::model::WarmPoolTarget::validate_with_shard
+    // formal: core — Compute the CRC bucket before checking every target field. | warm_pool::model::validate_with_shard
     pub fn validate(&self) -> Result<(), WarmPoolModelError> {
-        self.validate_with_shard(pool_shard_id(&self.pool_id))
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures target_validation(self, expected_shard, r)))]
-    fn validate_with_shard(&self, expected_shard: u16) -> Result<(), WarmPoolModelError> {
-        require_non_empty(self.pool_id.as_str(), "pool_id")?;
-        if self.shard_id >= 1024 || self.shard_id != expected_shard {
-            return Err(WarmPoolModelError::ShardMismatch {
-                expected: expected_shard,
-                actual: self.shard_id,
-            });
-        }
-        require_sha256_hex(
-            self.isolation_profile_sha256.as_str(),
-            "isolation_profile_sha256",
-        )?;
-        if self.target_replicas > MAX_TARGET_REPLICAS {
-            return Err(WarmPoolModelError::ReplicasOutOfRange {
-                value: self.target_replicas,
-            });
-        }
-        if matches!(self.mode, WarmPoolMode::OnDemandCold) && self.target_replicas != 0 {
-            return Err(WarmPoolModelError::ColdPoolNonZeroReplicas {
-                value: self.target_replicas,
-            });
-        }
-        if let Some(operator_replicas) = self.operator_replicas {
-            if operator_replicas > MAX_TARGET_REPLICAS {
-                return Err(WarmPoolModelError::ReplicasOutOfRange {
-                    value: operator_replicas,
-                });
-            }
-        }
-        require_signed_u64(self.active_claims, "active_claims")?;
-        require_signed_u64(self.release_seq, "release_seq")?;
-        if self.status.requires_zero_active_claims() && self.active_claims != 0 {
-            return Err(WarmPoolModelError::NonZeroActiveClaimsInRemoval {
-                status: self.status,
-                active_claims: self.active_claims,
-            });
-        }
-        if matches!(self.idle_ttl_ms, Some(ttl) if ttl < 0) {
-            return Err(WarmPoolModelError::NegativeDuration("idle_ttl_ms"));
-        }
-        Ok(())
+        validate_with_shard(self, pool_shard_id(&self.pool_id))
     }
 
     /// True when a draining pool has zero in-flight claims and may advance to `Removing`.
@@ -400,11 +356,55 @@ impl WarmPoolTarget {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nonempty_value(value, field, r)))]
-pub(super) fn require_non_empty(
-    value: &str,
-    field: &'static str,
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures target_validation(pool, expected_shard, r)))]
+pub fn validate_with_shard(
+    pool: &WarmPoolTarget,
+    expected_shard: u16,
 ) -> Result<(), WarmPoolModelError> {
+    require_non_empty(pool.pool_id.as_str(), "pool_id")?;
+    if pool.shard_id >= 1024 || pool.shard_id != expected_shard {
+        return Err(WarmPoolModelError::ShardMismatch {
+            expected: expected_shard,
+            actual: pool.shard_id,
+        });
+    }
+    require_sha256_hex(
+        pool.isolation_profile_sha256.as_str(),
+        "isolation_profile_sha256",
+    )?;
+    if pool.target_replicas > MAX_TARGET_REPLICAS {
+        return Err(WarmPoolModelError::ReplicasOutOfRange {
+            value: pool.target_replicas,
+        });
+    }
+    if matches!(pool.mode, WarmPoolMode::OnDemandCold) && pool.target_replicas != 0 {
+        return Err(WarmPoolModelError::ColdPoolNonZeroReplicas {
+            value: pool.target_replicas,
+        });
+    }
+    if let Some(operator_replicas) = pool.operator_replicas {
+        if operator_replicas > MAX_TARGET_REPLICAS {
+            return Err(WarmPoolModelError::ReplicasOutOfRange {
+                value: operator_replicas,
+            });
+        }
+    }
+    require_signed_u64(pool.active_claims, "active_claims")?;
+    require_signed_u64(pool.release_seq, "release_seq")?;
+    if pool.status.requires_zero_active_claims() && pool.active_claims != 0 {
+        return Err(WarmPoolModelError::NonZeroActiveClaimsInRemoval {
+            status: pool.status,
+            active_claims: pool.active_claims,
+        });
+    }
+    if matches!(pool.idle_ttl_ms, Some(ttl) if ttl < 0) {
+        return Err(WarmPoolModelError::NegativeDuration("idle_ttl_ms"));
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nonempty_value(value, field, r)))]
+pub fn require_non_empty(value: &str, field: &'static str) -> Result<(), WarmPoolModelError> {
     if value.is_empty() {
         return Err(WarmPoolModelError::EmptyField(field));
     }
@@ -412,10 +412,7 @@ pub(super) fn require_non_empty(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures sha256_text(value, field, r)))]
-pub(super) fn require_sha256_hex(
-    value: &str,
-    field: &'static str,
-) -> Result<(), WarmPoolModelError> {
+pub fn require_sha256_hex(value: &str, field: &'static str) -> Result<(), WarmPoolModelError> {
     let bytes = value.as_bytes();
     if bytes.len() != 64
         || !bytes.iter().all(
@@ -429,10 +426,7 @@ pub(super) fn require_sha256_hex(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures signed_value(value, field, r)))]
-pub(super) fn require_signed_u64(
-    value: u64,
-    field: &'static str,
-) -> Result<(), WarmPoolModelError> {
+pub fn require_signed_u64(value: u64, field: &'static str) -> Result<(), WarmPoolModelError> {
     if i64::try_from(value).is_err() {
         return Err(WarmPoolModelError::SignedRangeOverflow(field));
     }
@@ -440,7 +434,7 @@ pub(super) fn require_signed_u64(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures signed_successor(previous, r)))]
-pub(super) fn next_signed_u64(previous: u64) -> Option<u64> {
+pub fn next_signed_u64(previous: u64) -> Option<u64> {
     let next = i64::try_from(previous).ok()?.checked_add(1)?;
     u64::try_from(next).ok()
 }
