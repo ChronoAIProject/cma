@@ -21,7 +21,7 @@ struct RangeWire {
 }
 
 impl Serialize for Range {
-    // formal: blocked — Project each measurement into its stored Serde field. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         RangeWire {
             from: self.from,
@@ -32,7 +32,7 @@ impl Serialize for Range {
 }
 
 impl<'de> Deserialize<'de> for Range {
-    // formal: blocked — Decode the stored Serde fields before projecting the measurement. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = RangeWire::deserialize(deserializer)?;
         Ok(Self {

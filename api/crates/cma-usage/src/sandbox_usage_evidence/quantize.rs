@@ -1,4 +1,4 @@
-// formal: blocked — Decode IEEE-754 bits and scale the exact rational before rounding. | measured_quantities_round_binary_half_ties_to_even
+// Open proof — Prove binary64 classification, significand and scale arithmetic, and overflow before the proved tie rounding.
 pub(super) fn scaled_half_even(value: f64, scale: u32) -> Option<u128> {
     if !value.is_finite() || value < 0.0 || scale == 0 {
         return None;

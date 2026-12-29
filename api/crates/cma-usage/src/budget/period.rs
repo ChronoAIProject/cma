@@ -163,7 +163,7 @@ impl PlatformPeriodLedger {
     /// accounting units (zero for commitments without a model component).
     /// Success mirrors the liability and enters `SpendWarning` in place;
     /// a refusal leaves `self` untouched.
-    // formal: blocked — Apply all availability checks and commit only an allowed liability. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    // Open proof — Prove availability precedence, retained state, and the exact liability and closure changes around the spend gate.
     pub fn admit(
         &mut self,
         policy: &PlatformBudgetPolicy,
@@ -245,7 +245,7 @@ impl PlatformPeriodLedger {
 
     /// The row key is the period start; a different end is the same period and
     /// may change only while the row carries no liability.
-    // formal: blocked — Read the period and liability before applying the proved adoption rule. | period_revision_preserves_open_liabilities
+    // Open proof — Bind the parsed period and all three liability fields to the adoption rule and prove the period-end-only update.
     fn adopt_period(&mut self, policy: &PlatformBudgetPolicy) -> Result<(), BudgetError> {
         let (start, end) = policy.period_bounds()?;
         self.period_end = rules::adopt_period(

@@ -192,7 +192,7 @@ impl TurnReservation {
 impl TurnReservation {
     /// A lower live limit takes effect without releasing outstanding liability.
     /// Changing valuation cannot reinterpret reservations already made.
-    // formal: blocked — Validate the new policy, preserve valuation and apply any tighter live limits. | turn_accounting_preserves_rates_liability_and_stop_order
+    // Open proof — Prove refusal order and no mutation on policy, rate or timezone mismatch before the proved tightening step.
     pub fn revalidate(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
         policy.validate()?;
         if self.policy.input_token_units != policy.input_token_units

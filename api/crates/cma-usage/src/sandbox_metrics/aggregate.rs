@@ -14,7 +14,7 @@ pub fn aggregate(
     aggregate_observing(bindings, series, range, &mut |_, _, _, _| {})
 }
 
-// formal: blocked — Attribute measured samples to eligible bindings and integrate each selected series. | aggregate_rejects_chunks_longer_than_one_day
+// Open proof — Prove binding and series attribution, duplicate and overlap refusals, and metric selection around floating-point aggregation.
 pub(crate) fn aggregate_observing(
     bindings: &[Binding],
     series: &[PhysicalSeries],

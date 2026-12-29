@@ -27,7 +27,7 @@ struct AllocationWire {
 }
 
 impl Serialize for Allocation {
-    // formal: blocked — Project each measurement into its stored Serde field. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         AllocationWire {
             running: self.running,
@@ -40,7 +40,7 @@ impl Serialize for Allocation {
 }
 
 impl<'de> Deserialize<'de> for Allocation {
-    // formal: blocked — Decode the stored Serde fields before projecting the measurement. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = AllocationWire::deserialize(deserializer)?;
         Ok(Self {
@@ -93,7 +93,7 @@ struct UsageTotalsWire {
 }
 
 impl Serialize for UsageTotals {
-    // formal: blocked — Project each measurement into its stored Serde field. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         UsageTotalsWire {
             uptime_seconds: self.uptime_seconds,
@@ -106,7 +106,7 @@ impl Serialize for UsageTotals {
 }
 
 impl<'de> Deserialize<'de> for UsageTotals {
-    // formal: blocked — Decode the stored Serde fields before projecting the measurement. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = UsageTotalsWire::deserialize(deserializer)?;
         Ok(Self {

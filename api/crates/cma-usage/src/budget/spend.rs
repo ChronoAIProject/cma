@@ -49,7 +49,7 @@ impl PlatformAdmissionState {
 
     /// Previously admitted work bypasses only the operator stop. Spend checks
     /// retain their existing precedence and continuation behavior.
-    // formal: blocked — Collect closure presence and map the proved refusal priority to the API type. | spend_refusal_prioritizes_exhaustion_and_metering
+    // Open proof — Bind the closure scan and operator state to the proved spend refusal and preserve its API error variant.
     pub fn commitment_refusal_for(&self, cause: AdmissionCause) -> Option<AdmissionRefusal> {
         let has = |reason| self.closures.iter().any(|closure| closure.reason == reason);
         match crate::rules::spend_refusal(

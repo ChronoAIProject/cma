@@ -29,7 +29,7 @@ pub struct Observation<'a> {
 }
 
 impl Allocation {
-    // formal: blocked — Map sandbox status, runtime, resources and home into the allocation rule. | lifecycle_observations_keep_disk_and_stop_compute
+    // Open proof — Bind terminal status and the generic Sandbox conversion to the proved allocation inputs.
     pub fn from_sandbox<'a>(sandbox: impl Into<Observation<'a>>) -> Self {
         let sandbox = sandbox.into();
         let terminal = matches!(
@@ -133,7 +133,7 @@ impl UsageEvent {
         format!("cma-usage:{}:{}", self.sandbox_id, self.revision)
     }
 
-    // formal: blocked — Refuse a reversed query before computing the intersected resource time. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
+    // Open proof — Prove that the stored allocation, event bounds and requested bounds reach the intersection rule in that order.
     pub fn within(&self, from: u64, to: u64) -> Result<UsageTotals, UsageError> {
         usage_amount::usage_within(
             &self.allocation,

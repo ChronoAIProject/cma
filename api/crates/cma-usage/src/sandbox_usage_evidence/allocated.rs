@@ -25,7 +25,7 @@ pub struct Projection {
 
 /// A cursor is either the source start, a minute boundary, or the source end.
 /// Empty source transitions complete without manufacturing an interval.
-// formal: blocked — Validate the immutable event and paginate complete or partial minute facts. | usage_compatibility::minute_evidence_preserves_partial_buckets_and_cursor_limit
+// Open proof — Prove event quantity and running-state validation, minute partitioning and the emitted cursor and completion flag.
 pub fn project(event: &UsageEvent, cursor: u64) -> Result<Projection, UsageError> {
     if !rules::minute_cursor(event.started_at, event.ended_at, cursor) {
         return Err(UsageError::InvalidTime);

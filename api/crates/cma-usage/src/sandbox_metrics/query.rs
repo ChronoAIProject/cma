@@ -53,7 +53,7 @@ impl ReportQuery {
     }
 }
 impl ReportInput {
-    // formal: blocked — Validate range, resolution and filters in order and normalize the query. | usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+    // Open proof — Prove resolution and filter selection, refusal order and canonical status ordering after the proved window check.
     pub fn validate(mut self, now: u64) -> Result<ReportQuery> {
         let to = self.to.unwrap_or(now / 60 * 60);
         let from = self.from.unwrap_or(to.saturating_sub(86_400));

@@ -191,7 +191,7 @@ pub struct PlatformSettings {
 }
 
 impl PlatformSettings {
-    // formal: blocked — Preserve concurrency, budget and timestamp validation order across library types. | invalid_settings_report_the_first_exact_refusal
+    // Open proof — Bind the settings and concurrency arguments, budget result and RFC 3339 parse to their ordered refusals and messages.
     pub fn validate(&self) -> Result<(), CoreError> {
         use crate::rules::{self, ConcurrencyRefusal, SettingsFacts, SettingsRefusal};
         let invalid = |message: String| CoreError::InvalidRequest(message);

@@ -56,7 +56,7 @@ pub struct SpendLevels {
 }
 
 impl PlatformBudgetPolicy {
-    // formal: blocked — Validate accounting values, cloud policy, ordered timestamps, and positive disposable spend. | platform_budget_policy_preserves_period_and_threshold_boundaries
+    // Open proof — Bind the optional cloud policy, parsed period and spend checks to the first refusal.
     pub fn validate(&self) -> Result<(), BudgetError> {
         validate_platform_values(self)?;
         if let Some(cloud) = &self.cloud {
@@ -86,7 +86,7 @@ impl PlatformBudgetPolicy {
     }
 
     /// The period as `(start, end)` seconds; the row is keyed by its start.
-    // formal: blocked — Preserve start and end identity across timestamp parsing and return the typed refusal. | budget_levels_preserve_order_rounding_and_reserve
+    // Open proof — Import the cma-types RFC 3339 contract and bind both parsed strings to the proved period rule.
     pub fn period_bounds(&self) -> Result<(u64, u64), BudgetError> {
         let start =
             crate::seconds_from_rfc3339(&self.period_start).ok_or(BudgetError::InvalidPolicy)?;

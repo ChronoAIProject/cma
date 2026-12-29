@@ -203,7 +203,7 @@ impl Statement {
         Ok(statement)
     }
 
-    // formal: blocked — Validate completeness identity, coverage and ordered evidence. | completeness_preserves_minute_scope_and_refusal_priority
+    // Open proof — Prove identity, provenance and ordered evidence checks around the checked UUID, predecessor and minute predicates.
     pub fn validate(&self) -> Result<(), &'static str> {
         require(
             self.schema_version == 1

@@ -20,7 +20,7 @@ struct BudgetPolicyWire<'a> {
 }
 
 impl Serialize for BudgetPolicy {
-    // formal: blocked — Carry each stored field through the Serde serializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         BudgetPolicyWire {
             owner_day_limit: self.owner_day_limit,
@@ -37,7 +37,7 @@ impl Serialize for BudgetPolicy {
 }
 
 impl<'de> Deserialize<'de> for BudgetPolicy {
-    // formal: blocked — Read the exact stored fields through the Serde deserializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = BudgetPolicyWire::deserialize(deserializer)?;
         Ok(Self {
@@ -68,7 +68,7 @@ struct PlatformBudgetPolicyWire<'a> {
 }
 
 impl Serialize for PlatformBudgetPolicy {
-    // formal: blocked — Carry each stored field through the Serde serializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         PlatformBudgetPolicyWire {
             period_cap: self.period_cap,
@@ -85,7 +85,7 @@ impl Serialize for PlatformBudgetPolicy {
 }
 
 impl<'de> Deserialize<'de> for PlatformBudgetPolicy {
-    // formal: blocked — Read the exact stored fields through the Serde deserializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = PlatformBudgetPolicyWire::deserialize(deserializer)?;
         Ok(Self {
@@ -109,7 +109,7 @@ struct CloudSpendPolicyWire {
 }
 
 impl Serialize for CloudSpendPolicy {
-    // formal: blocked — Carry each stored field through the Serde serializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         CloudSpendPolicyWire {
             run_rate_units_per_day: self.run_rate_units_per_day,
@@ -120,7 +120,7 @@ impl Serialize for CloudSpendPolicy {
 }
 
 impl<'de> Deserialize<'de> for CloudSpendPolicy {
-    // formal: blocked — Read the exact stored fields through the Serde deserializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = CloudSpendPolicyWire::deserialize(deserializer)?;
         Ok(Self {
@@ -139,7 +139,7 @@ struct SpendLevelsWire {
 }
 
 impl Serialize for SpendLevels {
-    // formal: blocked — Carry each stored field through the Serde serializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         SpendLevelsWire {
             warning: self.warning,
@@ -151,7 +151,7 @@ impl Serialize for SpendLevels {
 }
 
 impl<'de> Deserialize<'de> for SpendLevels {
-    // formal: blocked — Read the exact stored fields through the Serde deserializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the field-by-field projection from the Serde decoder result.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = SpendLevelsWire::deserialize(deserializer)?;
         Ok(Self {
@@ -173,7 +173,7 @@ enum BudgetErrorWire {
 }
 
 impl Serialize for BudgetError {
-    // formal: blocked — Carry each stored field through the Serde serializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the enum-to-wire tag map before Serde serialization.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = match self {
             Self::OwnerExhausted => BudgetErrorWire::OwnerExhausted,
@@ -187,7 +187,7 @@ impl Serialize for BudgetError {
 }
 
 impl<'de> Deserialize<'de> for BudgetError {
-    // formal: blocked — Read the exact stored fields through the Serde deserializer. | budget_policy_wire_fields_keep_their_names_order_and_optionality
+    // Open proof — Prove the wire-to-enum tag map after Serde deserialization.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match BudgetErrorWire::deserialize(deserializer)? {
             BudgetErrorWire::OwnerExhausted => Self::OwnerExhausted,
