@@ -347,20 +347,13 @@ pub(crate) async fn ended(identity: (i32, u64)) -> bool {
 
 /// The process that recorded its PID in `path`, once it has.
 pub(crate) async fn identity(path: &std::path::Path) -> (i32, u64) {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let observed = std::fs::read_to_string(path)
-                .ok()
-                .and_then(|text| text.trim().parse::<i32>().ok())
-                .and_then(|pid| start_time(pid).map(|started| (pid, started)));
-            if let Some(identity) = observed {
-                return identity;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    use crate::test_markers::{parse_pids, wait_for_marker};
+
+    wait_for_marker(path, Duration::from_secs(10), |content| {
+        let [pid] = parse_pids(content)?;
+        start_time(pid).map(|started| (pid, started))
     })
     .await
-    .expect("the test process recorded its PID")
 }
 
 /// SIGKILL the process observed as `(pid, started)`, never a later holder of

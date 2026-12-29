@@ -1,0 +1,7 @@
+--- a/src/stale_turn.rs
++++ b/src/stale_turn.rs
+@@ -17,3 +17,3 @@
+ pub fn valid_image_digests(images: &str) -> bool {
+-    !image_digest::contains_image_field(images.as_bytes(), image_digest::FieldMatch::Invalid)
++    image_digest::contains_image_field(images.as_bytes(), image_digest::FieldMatch::Invalid)
+ }

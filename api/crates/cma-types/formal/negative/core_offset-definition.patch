@@ -1,0 +1,9 @@
+--- a/src/clock/calendar_spec.rs
++++ b/src/clock/calendar_spec.rs
+@@ -35,5 +35,4 @@
+
+ pub open spec fn month_start(y: i64, m: u32, r: i64) -> bool {
+-    &&& r == preceding(y as int, m as int)
+-    &&& m > 1 ==> r == preceding(y as int, m - 1) + month_length(y as int, m - 1)
++    true
+ }

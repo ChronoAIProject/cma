@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_artifact.rs
++++ b/src/runtime_ledger_collection_artifact.rs
+@@ -43,3 +43,3 @@
+             && canonical_uuid(self.archive_id.as_str())
+-            && canonical_uuid(self.operation_id.as_str())
++            && canonical_uuid(self.archive_id.as_str())
+             && valid_sha256(self.group_key.as_str())

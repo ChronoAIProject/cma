@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -42,3 +42,3 @@
+     &&& ledger_binding_rule(&request.binding).is_ok()
+-    &&& request.active_revision > 0
++    &&& request.active_revision >= 0
+     &&& digest_text_rule(request.page_sha256@)

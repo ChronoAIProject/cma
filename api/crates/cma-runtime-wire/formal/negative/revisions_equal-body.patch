@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -396,3 +396,3 @@
+         while i < left.len() {
+-            if !same_revision_pair_at(left, right, i) {
++            if same_revision_pair_at(left, right, i) {
+                 return false;

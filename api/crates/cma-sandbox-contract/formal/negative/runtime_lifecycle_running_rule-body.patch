@@ -1,0 +1,7 @@
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -27,3 +27,3 @@
+         let observed = self.state.as_str();
+-        state::is_running(observed.as_bytes())
++        !state::is_running(observed.as_bytes())
+     }

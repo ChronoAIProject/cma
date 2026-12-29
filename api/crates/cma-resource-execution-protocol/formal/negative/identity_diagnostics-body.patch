@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -199,3 +199,3 @@
+         Diagnostic::DigestDebug => "Digest([redacted])",
+-        Diagnostic::DigestExpected => "a lowercase SHA-256 digest",
++        Diagnostic::DigestExpected => "a SHA-256 digest",
+     }

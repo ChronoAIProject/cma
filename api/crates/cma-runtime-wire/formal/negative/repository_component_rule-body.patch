@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation.rs
++++ b/src/github_repository_scope/validation.rs
+@@ -76,3 +76,3 @@
+     }
+-    !bytes.is_empty() && bytes.len() <= 100
++    !bytes.is_empty() && bytes.len() <= 99
+         && !(bytes.len() == 1 && bytes[0] == b'.')

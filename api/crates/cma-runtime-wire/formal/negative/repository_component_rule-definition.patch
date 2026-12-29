@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation_spec.rs
++++ b/src/github_repository_scope/validation_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn repository_component_rule(bytes: Seq<u8>) -> bool {
+-    &&& 0 < bytes.len() <= 100
++    &&& 0 < bytes.len() <= 99
+     &&& bytes != seq![b'.']

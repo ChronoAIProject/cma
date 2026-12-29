@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples.rs
++++ b/src/sandbox_metrics/export/samples.rs
+@@ -27,3 +27,3 @@
+     };
+-    from <= timestamp && timestamp <= to && allowed_value
++    from < timestamp && timestamp <= to && allowed_value
+ }

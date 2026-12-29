@@ -1,0 +1,7 @@
+--- a/src/pressure/timestamps.rs
++++ b/src/pressure/timestamps.rs
+@@ -23,3 +23,3 @@
+             ..
+-        } => (opened_at, settling_since.unwrap_or(at)),
++        } => (opened_at, settling_since.unwrap_or(opened_at)),
+     };

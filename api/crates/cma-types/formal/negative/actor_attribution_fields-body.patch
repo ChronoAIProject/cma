@@ -1,0 +1,9 @@
+--- a/src/resource_access/identity.rs
++++ b/src/resource_access/identity.rs
+@@ -91,5 +91,5 @@
+                 |value: &String| value.as_str(),
+             );
+-            (ActorKind::Api, Some(subject), delegation)
++            (ActorKind::Human, Some(subject), delegation)
+         }
+         ResourceActor::Trigger { subject, .. } => (ActorKind::Trigger, Some(subject), None),

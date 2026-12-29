@@ -1,0 +1,9 @@
+# Keep external observations in the caller. Checked on library targets.
+disallowed-methods = [
+    "std::time::SystemTime::now", "std::env::var", "std::env::var_os",
+    "std::fs::read", "std::fs::read_to_string", "std::thread::spawn",
+]
+disallowed-types = [
+    "std::fs::File", "std::net::TcpStream", "std::net::UdpSocket", "std::process::Command",
+]
+disallowed-macros = ["std::env", "std::option_env"]

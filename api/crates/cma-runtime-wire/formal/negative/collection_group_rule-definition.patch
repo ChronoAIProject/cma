@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -14,3 +14,3 @@
+     match group {
+-        CollectionGroup::Agent { agent_id } => bounded_text_rule(agent_id@, 256, false),
++        CollectionGroup::Agent { agent_id } => bounded_text_rule(agent_id@, 257, false),
+         CollectionGroup::Worktree { workspace, name } => bounded_text_rule(workspace@, 256, false) && bounded_text_rule(name@, 256, false),

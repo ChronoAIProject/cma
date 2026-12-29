@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -68,4 +68,4 @@
+
+ pub open spec fn worktree_status_name(status: WorktreeStatus, tag: &str) -> bool {
+-    tag@ == worktree_label(status)@
++    tag@ == worktree_label(status)@ || (status is Creating && tag@ == "preparing"@)
+ }

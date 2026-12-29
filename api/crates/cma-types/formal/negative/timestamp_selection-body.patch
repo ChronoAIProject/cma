@@ -1,0 +1,7 @@
+--- a/src/pressure/timestamps.rs
++++ b/src/pressure/timestamps.rs
+@@ -9,3 +9,3 @@
+     match action {
+-        Stamp::Keep => previous,
++        Stamp::Keep => at,
+         Stamp::Now => at,

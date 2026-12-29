@@ -100,6 +100,9 @@ fn every_v4_path_constant_has_a_literal_pin() {
         include_str!("wire/v4.rs"),
         include_str!("wire/v4/agent_open.rs"),
         include_str!("owner_protocol.rs"),
+        include_str!("../../cma-runtime-wire/src/wire/v4.rs"),
+        include_str!("../../cma-runtime-wire/src/wire/v4/agent_open.rs"),
+        include_str!("../../cma-runtime-wire/src/owner_protocol.rs"),
     ]
     .into_iter()
     .flat_map(str::lines)

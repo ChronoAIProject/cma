@@ -1,0 +1,8 @@
+--- a/src/worker/observation_spec.rs
++++ b/src/worker/observation_spec.rs
+@@ -7,4 +7,4 @@
+     let (name, label, value, update) = write;
+-    &&& label@ == "worker"@
++    &&& label@ == "actor"@
+     &&& value@ == worker@
+     &&& match (event, update) {

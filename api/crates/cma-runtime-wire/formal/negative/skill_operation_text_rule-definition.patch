@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields_spec.rs
++++ b/src/agent_skill_install/install_fields_spec.rs
+@@ -11,3 +11,3 @@
+     match sequence {
+-        None => text =~= prefix + ":install:v1"@,
++        None => text =~= prefix + ":install:v2"@,
+         Some(sequence) => text =~= prefix + ":upgrade:"@
