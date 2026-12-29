@@ -60,6 +60,14 @@ fn ledger_invalid_evidence_precedes_binding_change() {
         ..changed.clone()
     };
     assert_eq!(original.validate_for(&original), Ok(()));
+    let changed_source = serde_json::from_str(
+        &BINDING.replace(r#""source_format":"v1""#, r#""source_format":"v2""#),
+    )
+    .unwrap();
+    assert_eq!(
+        original.validate_for(&changed_source),
+        Err(LedgerBindingRefusal::BindingChanged),
+    );
     assert_eq!(
         original.validate_for(&changed),
         Err(LedgerBindingRefusal::BindingChanged)
