@@ -44,4 +44,12 @@ pub open spec fn evidence_fits_phase(
     }
 }
 
+
+pub open spec fn delivered_generation_matches(
+    stored: Option<u64>, legacy: Option<u64>, result: Option<u64>,
+) -> bool {
+    &&& (stored.is_some() ==> result == stored)
+    &&& (stored.is_none() ==> result == legacy)
+}
+
 }

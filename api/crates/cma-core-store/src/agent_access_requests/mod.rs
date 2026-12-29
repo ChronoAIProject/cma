@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 pub mod phase;
 mod phase_encoding;
 pub use phase::AgentAccessPhase;
-use phase::{decision_is_valid, evidence_is_valid, DecisionKind, PhaseEvidence};
+use phase::{
+    decision_is_valid, delivered_generation, evidence_is_valid, DecisionKind, PhaseEvidence,
+};
 
 impl AgentAccessPhase {
     // formal: blocked — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::access_request_phases_keep_their_stored_tags_and_public_status
@@ -99,13 +101,13 @@ pub struct AgentAccessProgress {
     pub notification_command_id: Option<AgentCommandId>,
 }
 impl AgentAccessProgress {
-    // formal: blocked — Prefer the explicitly delivered conversation generation, otherwise preserve the historical runtime provision generation. | layer2_core RuntimeBinding | The legacy runtime value has no verified field imports. | agent_access_requests::access_request_progress_keeps_legacy_generation_and_existing_evidence
+    // formal: core — Prefer the explicit conversation generation and retain the historical runtime fallback. | layer2_core RuntimeBinding | Read the legacy provision generation from the stored delivered runtime. | agent_access_requests::phase::delivered_generation
     pub fn delivered_conversation_generation(&self) -> Option<u64> {
-        self.delivered_conversation_generation.or_else(|| {
-            self.delivered_runtime
-                .as_ref()
-                .and_then(|runtime| runtime.provision_generation)
-        })
+        let legacy = self
+            .delivered_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.provision_generation);
+        delivered_generation(self.delivered_conversation_generation, legacy)
     }
 
     // formal: blocked — Keep established progress and require the immutable fields to match exactly. | layer2_core runtime, credential and command values | Whole-value equality uses legacy opaque types. | agent_access_requests::access_request_progress_keeps_legacy_generation_and_existing_evidence

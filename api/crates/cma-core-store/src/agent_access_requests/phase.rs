@@ -102,3 +102,12 @@ pub fn evidence_is_valid(phase: AgentAccessPhase, evidence: PhaseEvidence) -> bo
         && (!delivering || evidence.hot_update || evidence.revive)
         && (!matches!(phase, Succeeded) || evidence.notification)
 }
+
+/// Older records used the runtime's generation for the delivered conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivered_generation_matches(stored, legacy, result)))]
+pub fn delivered_generation(stored: Option<u64>, legacy: Option<u64>) -> Option<u64> {
+    match stored {
+        Some(_) => stored,
+        None => legacy,
+    }
+}

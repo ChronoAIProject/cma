@@ -1,5 +1,5 @@
 use cma_core_store::agent_access_requests::phase::{
-    decision_is_valid, evidence_is_valid, AgentAccessPhase, DecisionKind, PhaseEvidence,
+    decision_is_valid, delivered_generation, evidence_is_valid, AgentAccessPhase, DecisionKind, PhaseEvidence,
 };
 use vstd::prelude::*;
 
@@ -48,6 +48,14 @@ pub fn check_phase_evidence() {
         AgentAccessPhase::Succeeded, PhaseEvidence { notification: true, ..partial },
     );
     assert(delivering && !premature_success && succeeded); // checks evidence_fits_phase as phase_evidence with agent_access_requests_client::check_phase_evidence in agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
+}
+
+
+pub fn check_delivered_generation() {
+    let explicit = delivered_generation(Some(8), Some(4));
+    let historical = delivered_generation(None, Some(4));
+    let missing = delivered_generation(None, None);
+    assert(explicit == Some(8) && historical == Some(4) && missing.is_none()); // checks delivered_generation_matches as phase_generation with agent_access_requests_client::check_delivered_generation in agent_access_requests::access_request_progress_keeps_legacy_generation_and_existing_evidence
 }
 
 }
