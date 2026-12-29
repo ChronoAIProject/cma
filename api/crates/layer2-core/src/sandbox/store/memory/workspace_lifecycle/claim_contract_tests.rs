@@ -276,15 +276,15 @@ async fn create_workspace_claim_orders_through_memory_store() {
 async fn create_workspace_live_memory_claim_resumes_only_the_same_member() {
     let f = ClaimFixture::new(false).await;
     let initial = f.due(0).await.remove(0);
-    let first = f.claim("member-a", &initial, 0, 1).await.unwrap().unwrap();
+    let first = f.claim("member-a", &initial, 0, 2).await.unwrap().unwrap();
     let (lease, origin) = f.store.workspace_operation(&first).await.unwrap();
     assert_eq!(lease.op_fence, 1);
     assert_eq!(origin, 1);
-    let due = f.due(1).await.remove(0);
-    assert_eq!(f.claim("member-b", &due, 1, 15).await.unwrap(), None);
+    let due = f.due(2).await.remove(0);
+    assert_eq!(f.claim("member-b", &due, 2, 15).await.unwrap(), None);
     assert_eq!(f.row().await, first);
     assert_eq!(f.operation(), lease);
-    let resumed = f.claim("member-a", &due, 1, 15).await.unwrap().unwrap();
+    let resumed = f.claim("member-a", &due, 2, 15).await.unwrap().unwrap();
     assert_eq!(resumed.revision, 3);
     let work = resumed.work.lease.unwrap();
     assert_eq!(work.fence, 2);
