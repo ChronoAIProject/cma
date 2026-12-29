@@ -714,6 +714,71 @@ fn capability_profiles_preserve_exact_grant_sets() {
 }
 
 #[test]
+fn organization_link_needs_explicit_consent_and_current_audience_membership() {
+    let resource = scope(person("owner"));
+    let recipient = member("recipient", "org", OrganizationRole::Viewer);
+    let mut grant = share(ShareMode::ViewWrite);
+    grant.target_org_id = SubjectId::new("");
+    grant.link = Some(AgentShareLink {
+        audience: AgentShareAudience::Organization {
+            organization_id: SubjectId::new("org"),
+        },
+        token_sha256: "a".repeat(64),
+        accepted_subjects: vec![SubjectId::new("someone-else")],
+    });
+    assert_eq!(
+        decision(&recipient, &resource, std::slice::from_ref(&grant)).require(Interact),
+        Err(AccessError::NotFound),
+    );
+    grant.link.as_mut().unwrap().accepted_subjects = vec![SubjectId::new("recipient")];
+    for wrong_membership in [
+        context("recipient"),
+        member("recipient", "other-org", OrganizationRole::Admin),
+    ] {
+        assert_eq!(
+            decision(&wrong_membership, &resource, std::slice::from_ref(&grant)).require(Interact),
+            Err(AccessError::NotFound),
+        );
+    }
+    let started_at = now() + Duration::from_nanos(1);
+    assert_eq!(
+        AccessDecision::evaluate(
+            &recipient,
+            &resource,
+            std::slice::from_ref(&grant),
+            AccessPurpose::Mutation { started_at },
+            started_at,
+        ),
+        Err(AccessError::RevalidationRequired),
+    );
+    let access = decision(&recipient, &resource, &[grant]);
+    assert!(matches!(
+        access.audit_observations(),
+        [ResourceAuthorityObservation {
+            basis: ResourceAuthorizationBasis::Organization {
+                organization,
+                role: OrganizationRole::Viewer,
+                share: Some(observed),
+                ..
+            },
+            ..
+        }] if organization.as_str() == "org" && observed.id == "share-a" && observed.revision == 1
+    ));
+    assert_eq!(
+        access.capabilities().collect::<Vec<_>>(),
+        [
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
+            Interact,
+            ResolveApproval,
+            OperateAgent,
+        ],
+    );
+}
+
+#[test]
 fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
     use cma_access::require_home_mutation;
     let owner = context("owner");
@@ -745,6 +810,16 @@ fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
     assert_eq!(
         require_home_mutation(&granted, &[changed], actor),
         Err(AccessError::Forbidden)
+    );
+    let mut view_only = link.clone();
+    view_only.mode = ShareMode::View;
+    assert_eq!(
+        require_home_mutation(&granted, std::slice::from_ref(&view_only), actor),
+        Err(AccessError::Forbidden)
+    );
+    assert_eq!(
+        require_home_mutation(&granted, &[view_only, link.clone()], actor),
+        Ok(())
     );
     let mut revoked = link;
     revoked.revoked_at = Some(cma_types::rfc3339_at(now()));

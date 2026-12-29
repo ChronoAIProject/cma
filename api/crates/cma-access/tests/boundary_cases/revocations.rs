@@ -530,6 +530,31 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         .await
         .unwrap();
     assert_eq!(result.unresolved_effects, 2);
+    let second_member = Member {
+        ordinal: 2,
+        ..member()
+    };
+    let result = status_with_effects(
+        vec![Ok(operation(2, &[], None)), Ok(operation(2, &[], None))],
+        vec![vec![member(), second_member]],
+        vec![
+            (0, batch()),
+            (
+                0,
+                vec![
+                    effect(1, Some(wire::EffectOutcome::Rejected)),
+                    effect(2, Some(wire::EffectOutcome::CommitConfirmed)),
+                    effect(3, None),
+                    effect(4, Some(wire::EffectOutcome::Rejected)),
+                ],
+            ),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.participants, 2);
+    assert_eq!(result.stopped, 0);
+    assert_eq!(result.unresolved_effects, 3);
     for invalid in [
         vec![effect(2, None)],
         {

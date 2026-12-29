@@ -15,6 +15,14 @@ pub open spec fn opening_authorization_rule(binding: bool, covered: bool, out: O
     &&& (requires_local <==> !covered)
 }
 
+pub open spec fn revocation_totals_result(
+    stopped: u32, unresolved: u32, completed: bool, pending: u32, out: (u32, u32),
+) -> bool {
+    &&& out.1 as int == unresolved as int + pending
+    &&& (completed ==> out.0 as int == stopped as int + 1)
+    &&& (!completed ==> out.0 == stopped)
+}
+
 pub open spec fn retained_effect(
     member_matches: bool,
     sequence: u64,
@@ -108,8 +116,35 @@ pub open spec fn persisted_millis(millis: u128, out: Option<u64>) -> bool {
     &&& (out.is_some() ==> out.unwrap() as int == millis as int)
 }
 
+#[verifier::prophetic]
+pub open spec fn binding_lineage_result<S, P, E, F: FnOnce() -> E>(
+    evidence: Result<bool, E>, snapshot: S, binding: P, hidden: F, out: Result<(S, P), E>,
+) -> bool {
+    &&& (evidence == Ok(true) <==> out == Ok((snapshot, binding)))
+    &&& (evidence is Err ==> out == Err(evidence->Err_0))
+    &&& (evidence == Ok(false) ==> out is Err && hidden.ensures((), out->Err_0))
+}
+
 pub open spec fn eligible_home_edit(owner: bool, current_link: bool, out: bool) -> bool {
     !out <==> !owner && !current_link
+}
+
+pub open spec fn home_link_evidence(
+    view_write: bool, live: bool, retained_revision: bool, accepted: bool, out: bool,
+) -> bool {
+    !out <==> !view_write || !live || !retained_revision || !accepted
+}
+
+#[verifier::prophetic]
+pub open spec fn share_observations<F: Fn(usize) -> bool>(count: usize, accepts: F) -> bool {
+    &&& forall |i: usize| i < count ==> #[trigger] accepts.requires((i,))
+    &&& forall |i: usize| i < count && #[trigger] accepts.ensures((i,), false)
+        ==> !accepts.ensures((i,), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn share_witness<F: Fn(usize) -> bool>(count: usize, accepts: F) -> bool {
+    exists |i: usize| i < count && #[trigger] accepts.ensures((i,), true)
 }
 
 pub open spec fn accepted_binding_credential(
@@ -386,8 +421,26 @@ pub open spec fn sandbox_support_result(
     !out <==> !active || !same_organization || !role_share
 }
 
+pub open spec fn selected_share_recipient<T>(
+    link: Option<(bool, Option<T>)>, legacy_organization: T, out: ShareRecipient<T>,
+) -> bool {
+    &&& (out is Unaccepted <==> link is Some && !link->Some_0.0)
+    &&& (out is Link <==> link is Some && link->Some_0.0)
+    &&& (out is Link ==> out == ShareRecipient::Link { organization: link->Some_0.1 })
+    &&& (out is Organization <==> link is None)
+    &&& (out is Organization ==> out == ShareRecipient::Organization(legacy_organization))
+}
+
 pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
     out <==> stale_candidate && !usable
+}
+
+pub open spec fn accumulated_membership_result<T, E>(
+    observed: Result<Option<T>, E>, stale: bool, out: (Option<T>, bool),
+) -> bool {
+    &&& (out.1 <==> stale || observed is Err)
+    &&& (observed is Err ==> out.0 is None)
+    &&& (observed is Ok ==> out.0 == observed->Ok_0)
 }
 
 pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
@@ -500,6 +553,15 @@ pub open spec fn ordered_opening_result<T, E>(
     &&& (deferred is Err ==> out == Err(deferred->Err_0))
     &&& (deferred is Ok && local is Err ==> out == Err(local->Err_0))
     &&& (deferred is Ok && local is Ok ==> out == snapshot)
+}
+
+pub open spec fn authorized_scope_result<T, E>(
+    authorization: Result<(), E>, read: T, out: Result<T, E>,
+) -> bool {
+    match authorization {
+        Err(error) => out == Err(error),
+        Ok(()) => out == Ok(read),
+    }
 }
 
 }

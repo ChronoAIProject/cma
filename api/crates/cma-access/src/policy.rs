@@ -8,7 +8,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, AuthorityOpening, CapabilityGrant, CapabilityResult},
+    rules::{self, AuthorityOpening, CapabilityGrant, CapabilityResult, ShareRecipient},
     CallerContext,
 };
 
@@ -109,7 +109,7 @@ impl AccessDecision {
         Ok(result)
     }
 
-    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. Exact grant profiles and each union of two profiles are proved. The evidence traversal and attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. Grant profiles and each union are proved. Evidence traversal and attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -156,13 +156,12 @@ impl AccessDecision {
         }
         let mut needs_revalidation = false;
         if let ResourceOwner::Organization { subject } = &scope.owner {
-            if let Some(evidence) = match membership(context, subject, purpose, now) {
-                Ok(evidence) => evidence,
-                Err(_) => {
-                    needs_revalidation = true;
-                    None
-                }
-            } {
+            let evidence;
+            (evidence, needs_revalidation) = rules::accumulate_membership(
+                membership(context, subject, purpose, now),
+                needs_revalidation,
+            );
+            if let Some(evidence) = evidence {
                 let granted =
                     rules::organization_owner_grant(evidence.role == OrganizationRole::Admin);
                 grants = rules::extend_grant(grants, granted);
@@ -177,57 +176,63 @@ impl AccessDecision {
                 share.selector.covers(scope),
             )
         }) {
-            if let Some(link) = &share.link {
-                if !link.accepted_subjects.contains(&context.caller.subject) {
-                    continue;
-                }
-                // Explicit Agent-link consent covers the shared home but never
-                // the parent Sandbox's lifecycle or the owner's credentials.
-                let granted = rules::link_grant(share.mode == ShareMode::ViewWrite);
-                if let Some(organization) = link.audience.organization() {
-                    let evidence = match membership(context, organization, purpose, now) {
-                        Ok(Some(evidence)) => evidence,
-                        Ok(None) => continue,
-                        Err(_) => {
-                            needs_revalidation = true;
-                            continue;
-                        }
-                    };
-                    result.observe_membership(evidence, granted, Some(share));
-                } else {
-                    result.observe(
-                        now + std::time::Duration::from_secs(30),
-                        tokio::time::Instant::now() + std::time::Duration::from_secs(30),
-                    );
-                    result
-                        .observations
-                        .push(super::ResourceAuthorityObservation {
-                            capabilities: enabled(granted).collect(),
-                            basis: super::ResourceAuthorizationBasis::ShareRecipient {
-                                subject: context.caller.subject.clone(),
-                                share: super::ResourceGrantObservation {
-                                    id: share.id.clone(),
-                                    revision: share.revision,
-                                    mode: share.mode,
-                                    selector: share.selector.clone(),
+            let recipient = rules::share_recipient(
+                share.link.as_ref().map(|link| {
+                    (
+                        link.accepted_subjects.contains(&context.caller.subject),
+                        link.audience.organization(),
+                    )
+                }),
+                &share.target_org_id,
+            );
+            let organization = match recipient {
+                ShareRecipient::Unaccepted => continue,
+                ShareRecipient::Organization(organization) => organization,
+                ShareRecipient::Link { organization } => {
+                    // Explicit Agent-link consent covers the shared home but never
+                    // the parent Sandbox's lifecycle or the owner's credentials.
+                    let granted = rules::link_grant(share.mode == ShareMode::ViewWrite);
+                    if let Some(organization) = organization {
+                        let evidence;
+                        (evidence, needs_revalidation) = rules::accumulate_membership(
+                            membership(context, organization, purpose, now),
+                            needs_revalidation,
+                        );
+                        let Some(evidence) = evidence else { continue };
+                        result.observe_membership(evidence, granted, Some(share));
+                    } else {
+                        result.observe(
+                            now + std::time::Duration::from_secs(30),
+                            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+                        );
+                        result
+                            .observations
+                            .push(super::ResourceAuthorityObservation {
+                                capabilities: enabled(granted).collect(),
+                                basis: super::ResourceAuthorizationBasis::ShareRecipient {
+                                    subject: context.caller.subject.clone(),
+                                    share: super::ResourceGrantObservation {
+                                        id: share.id.clone(),
+                                        revision: share.revision,
+                                        mode: share.mode,
+                                        selector: share.selector.clone(),
+                                    },
                                 },
-                            },
-                        });
-                }
-                grants = rules::extend_grant(grants, granted);
-                result
-                    .share_revisions
-                    .push((share.id.clone(), share.revision));
-                continue;
-            }
-            let evidence = match membership(context, &share.target_org_id, purpose, now) {
-                Ok(Some(evidence)) => evidence,
-                Ok(None) => continue,
-                Err(_) => {
-                    needs_revalidation = true;
+                            });
+                    }
+                    grants = rules::extend_grant(grants, granted);
+                    result
+                        .share_revisions
+                        .push((share.id.clone(), share.revision));
                     continue;
                 }
             };
+            let evidence;
+            (evidence, needs_revalidation) = rules::accumulate_membership(
+                membership(context, organization, purpose, now),
+                needs_revalidation,
+            );
+            let Some(evidence) = evidence else { continue };
             let whole_sandbox = matches!(share.selector, ResourceSelector::Sandbox { .. });
             let role_share = share.mode == ShareMode::OrgRoles;
             let admin = evidence.role == OrganizationRole::Admin;
@@ -236,7 +241,8 @@ impl AccessDecision {
                 && admin
                 && !whole_sandbox
                 && !isolated
-                && shares.iter().any(|other| {
+                && rules::has_share_evidence(shares.len(), |index| {
+                    let other = &shares[index];
                     let active = rules::active_share(
                         other.validate(),
                         other.owner == scope.owner,

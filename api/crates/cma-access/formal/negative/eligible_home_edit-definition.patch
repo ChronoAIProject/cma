@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -54,7 +54,7 @@
+@@ -126,7 +126,7 @@
  }
 
  pub open spec fn eligible_home_edit(owner: bool, current_link: bool, out: bool) -> bool {
@@ -8,4 +8,4 @@
 +    !out <==> !owner || !current_link
  }
 
- pub open spec fn accepted_binding_credential(
+ pub open spec fn home_link_evidence(

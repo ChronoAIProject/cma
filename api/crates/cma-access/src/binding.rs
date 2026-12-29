@@ -68,7 +68,9 @@ pub fn same_lineage(actual: BindingLineage<'_>, expected: BindingLineage<'_>) ->
 
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
-use crate::rules::{binding_opening, matching_binding_session, BindingOpeningRefusal};
+use crate::rules::{
+    binding_opening, confirm_binding_lineage, matching_binding_session, BindingOpeningRefusal,
+};
 use crate::AccessDecision;
 
 pub struct BindingGrant<S, P> {
@@ -104,7 +106,7 @@ pub trait BindingResources: Sync {
     ) -> Result<(), Self::Error>;
 }
 
-// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening and matching_binding_session prove entry and session refusals. The subsequent async call plan remains open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening, matching_binding_session and confirm_binding_lineage prove the entry, session and lineage refusals and the exact snapshot and proof to advance. The subsequent async call plan remains open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
 pub async fn authorize_binding<R, E>(
     resources: &R,
     authority: Option<&dyn BindingAccessAuthority<Proof = R::Proof, Error = E>>,
@@ -136,9 +138,9 @@ where
     .ok_or(AccessError::NotFound)?;
     let proof = session.resolve(agent_id).await?;
     let snapshot = resources.read_binding_snapshot(target).await?;
-    if !R::matches_binding(&snapshot, target, &proof)? {
-        return Err(AccessError::NotFound.into());
-    }
+    let evidence = R::matches_binding(&snapshot, target, &proof);
+    let (snapshot, proof) =
+        confirm_binding_lineage(evidence, snapshot, proof, || AccessError::NotFound.into())?;
     authority.validate(&proof).await?;
     let (id, generation) = R::binding_identity(&proof);
     let decision = AccessDecision::binding(id, generation, false);

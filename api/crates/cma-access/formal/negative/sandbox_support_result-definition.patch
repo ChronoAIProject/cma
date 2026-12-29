@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -374,7 +374,7 @@
+@@ -418,7 +418,7 @@
  pub open spec fn sandbox_support_result(
      active: bool, same_organization: bool, role_share: bool, out: bool,
  ) -> bool {
@@ -8,4 +8,4 @@
 +    !out <==> !active || !role_share
  }
 
- pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
+ pub open spec fn selected_share_recipient<T>(

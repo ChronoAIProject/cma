@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -562,7 +562,7 @@
+@@ -628,7 +628,7 @@
  // role grant only for the same organization.
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_support_result(active, same_organization, role_share, out)))]
  pub fn supports_narrow_share(active: bool, same_organization: bool, role_share: bool) -> bool {
@@ -8,4 +8,4 @@
 +    active && role_share
  }
 
- // Rule — A global read grant covers all viewing. Global control adds Agent
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

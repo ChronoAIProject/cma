@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -120,9 +120,8 @@
+ pub open spec fn binding_lineage_result<S, P, E, F: FnOnce() -> E>(
+     evidence: Result<bool, E>, snapshot: S, binding: P, hidden: F, out: Result<(S, P), E>,
+ ) -> bool {
+-    &&& (evidence == Ok(true) <==> out == Ok((snapshot, binding)))
++    &&& (evidence is Ok <==> out == Ok((snapshot, binding)))
+     &&& (evidence is Err ==> out == Err(evidence->Err_0))
+-    &&& (evidence == Ok(false) ==> out is Err && hidden.ensures((), out->Err_0))
+ }
+
+ pub open spec fn eligible_home_edit(owner: bool, current_link: bool, out: bool) -> bool {

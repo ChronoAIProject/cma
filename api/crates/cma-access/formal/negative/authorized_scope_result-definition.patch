@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -559,7 +559,7 @@
+     authorization: Result<(), E>, read: T, out: Result<T, E>,
+ ) -> bool {
+     match authorization {
+-        Err(error) => out == Err(error),
++        Err(_) => out == Ok(read),
+         Ok(()) => out == Ok(read),
+     }
+ }

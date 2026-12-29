@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -137,7 +137,7 @@
+@@ -235,7 +235,7 @@
      agent: bool,
      agent_owner: bool,
  ) -> bool {
@@ -8,4 +8,4 @@
 +    owner && sandbox && workspace && worktree && agent
  }
 
- #[cfg_attr(verus_keep_ghost, verus_verify)]
+ // Rule — Only matching lineage may advance the same snapshot and proof.

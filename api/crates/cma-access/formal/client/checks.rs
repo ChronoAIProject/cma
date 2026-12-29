@@ -90,6 +90,43 @@ pub fn check_grant_union() {
     assert(either.interact && either.manage_sandbox && !either.manage_sharing);
 }
 
+pub fn check_selected_share_recipient() {
+    let refused = share_recipient(Some((false, Some(7u8))), 5u8);
+    assert(refused is Unaccepted); // checks selected_share_recipient with check_selected_share_recipient in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+    let link = share_recipient(Some((true, Some(7u8))), 5u8);
+    assert(link == ShareRecipient::Link { organization: Some(7u8) });
+    let public = share_recipient(Some((true, None)), 5u8);
+    assert(public == ShareRecipient::Link { organization: None });
+    let legacy = share_recipient(None, 5u8);
+    assert(legacy == ShareRecipient::Organization(5u8));
+}
+
+pub fn check_share_recipient_custody<T>(org: T, legacy: T, accepted: bool) {
+    let ghost audience = org;
+    let selected = share_recipient(Some((accepted, Some(org))), legacy);
+    assert(accepted ==> selected == ShareRecipient::Link { organization: Some(audience) });
+    assert(!accepted ==> selected is Unaccepted);
+}
+
+pub fn check_accumulated_membership_result() {
+    let (evidence, stale) = accumulate_membership::<u8, u16>(Err(7), false);
+    assert(evidence is None && stale); // checks accumulated_membership_result with check_accumulated_membership_result in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+    let (evidence, stale) = accumulate_membership::<u8, u16>(Ok(None), stale);
+    assert(evidence is None && stale);
+    let (evidence, stale) = accumulate_membership::<u8, u16>(Ok(Some(5)), stale);
+    assert(evidence == Some(5) && stale);
+    let (_, stale) = accumulate_membership::<u8, u16>(Ok(None), false);
+    assert(!stale);
+}
+
+pub fn check_membership_accumulation<T, E>(evidence: Option<T>, stale: bool, error: E) {
+    let ghost supplied = evidence;
+    let (accepted, kept_stale) = accumulate_membership::<T, E>(Ok(evidence), stale);
+    assert(accepted == supplied && kept_stale == stale);
+    let (refused, marked_stale) = accumulate_membership::<T, E>(Err(error), stale);
+    assert(refused is None && marked_stale);
+}
+
 pub fn check_active_share_result() {
     let revoked = active_share(true, true, false, true);
     assert(!revoked); // checks active_share_result with check_active_share_result in authorization::revocation_and_expired_optional_grants_preserve_independent_access
@@ -251,6 +288,22 @@ pub fn check_retained_after_recheck() {
     assert(returned == Ok(42));
 }
 
+pub fn check_authorized_scope_result() {
+    let denied = authorized_scope(Err(7u8), 23u16);
+    assert(denied == Err(7u8)); // checks authorized_scope_result with check_authorized_scope_result in audit::authorization_audit_fields_and_refusals
+    let accepted = authorized_scope::<u16, u8>(Ok(()), 23u16);
+    assert(accepted == Ok(23u16));
+}
+
+pub fn check_authorized_scope_forwarding<T, E>(read: T, error: E) {
+    let ghost saved_read = read;
+    let ghost saved_error = error;
+    let denied = authorized_scope::<(), E>(Err(error), ());
+    assert(denied == Err(saved_error));
+    let accepted = authorized_scope::<T, E>(Ok(()), read);
+    assert(accepted == Ok(saved_read));
+}
+
 pub fn check_opening_authorization_rule() {
     let matching_binding = opening_authorization(true, true);
     assert(matching_binding == OpeningAuthorization::Binding { require_local: false }); // checks opening_authorization_rule with check_opening_authorization_rule in standing::opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
@@ -358,6 +411,23 @@ pub fn check_observation_order() {
     stored.push(4);
     let borrowed = ordered_observations(&stored);
     assert(borrowed@ =~= seq![9_u8, 4_u8]); // checks observation_order with check_observation_order in authorization::audit_observations_separate_operator_and_membership_capabilities
+}
+
+pub fn check_binding_lineage_result() {
+    let hidden = || -> (out: u8) ensures out == 7u8 { 7u8 };
+    let wrong_lineage = confirm_binding_lineage(Ok(false), 5u16, 25u32, hidden);
+    assert(wrong_lineage == Err(7u8)); // checks binding_lineage_result with check_binding_lineage_result in binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+    let refused = confirm_binding_lineage(Err(9u8), 5u16, 25u32, || 7u8);
+    assert(refused == Err(9u8));
+    let matched = confirm_binding_lineage(Ok(true), 5u16, 25u32, || 7u8);
+    assert(matched == Ok((5u16, 25u32)));
+}
+
+pub fn check_binding_lineage_retains_evidence<S, P>(snapshot: S, binding: P) {
+    let ghost original_snapshot = snapshot;
+    let ghost original_proof = binding;
+    let approved = confirm_binding_lineage(Ok(true), snapshot, binding, || 7u8);
+    assert(approved == Ok((original_snapshot, original_proof)));
 }
 
 pub fn check_binding_opening_result() {
@@ -501,11 +571,54 @@ pub fn check_revocation_read_result() {
     assert(matches!(reused, Ok(RevocationRead::Reuse(9u16))));
 }
 
+pub fn check_revocation_totals_result() {
+    let filled = revocation_totals(63, 8_064, true, 128);
+    assert(filled == (64, 8_192)); // checks revocation_totals_result with check_revocation_totals_result in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    let pending = revocation_totals(63, 8_064, false, 0);
+    assert(pending == (63, 8_064));
+}
+
+pub fn check_revocation_totals_bounds(
+    stopped: u32, unresolved: u32, completed: bool, pending: u32,
+)
+    requires stopped <= 63, unresolved <= 8_064, pending <= 128
+{
+    let (next_stopped, next_unresolved) = revocation_totals(stopped, unresolved, completed, pending);
+    assert(next_stopped <= 64 && next_unresolved <= 8_192);
+    assert(next_stopped >= stopped && next_unresolved >= unresolved);
+    assert(next_stopped == stopped <==> !completed);
+    assert(next_unresolved == unresolved <==> pending == 0);
+}
+
 pub fn check_persisted_millis() {
     let upper = persisted_unix_millis(9_223_372_036_854_775_807);
     assert(upper == Some(9_223_372_036_854_775_807)); // checks persisted_millis with check_persisted_millis in revocations::clock_uses_the_signed_millisecond_storage_range
     let over = persisted_unix_millis(9_223_372_036_854_775_808);
     assert(over.is_none());
+}
+
+pub fn check_home_link_evidence() {
+    let changed = home_link(true, true, false, true);
+    assert(!changed); // checks home_link_evidence with check_home_link_evidence in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
+    let view_only = home_link(false, true, true, true);
+    assert(!view_only);
+    let revoked = home_link(true, false, true, true);
+    assert(!revoked);
+    let unaccepted = home_link(true, true, true, false);
+    assert(!unaccepted);
+    let current = home_link(true, true, true, true);
+    assert(current);
+}
+
+pub fn check_share_witness() {
+    let later = |index: usize| -> (out: bool)
+        ensures out == (index == 2)
+    { index == 2 };
+    assert(later.ensures((2usize,), true));
+    let absent = has_share_evidence(2, later);
+    assert(!absent); // checks share_witness with check_share_witness in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
+    let found = has_share_evidence(3, later);
+    assert(found);
 }
 
 pub fn check_home_edit() {

@@ -74,6 +74,18 @@ pub fn revocation_stage(frozen: u32, stopped: u32, has_receipt: bool) -> Option<
     }
 }
 
+// Rule — Record one completed retained member and its exact unresolved effect count.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires !completed || stopped < u32::MAX, unresolved as int + pending <= u32::MAX, ensures revocation_totals_result(stopped, unresolved, completed, pending, out)))]
+pub fn revocation_totals(
+    stopped: u32,
+    unresolved: u32,
+    completed: bool,
+    pending: u32,
+) -> (u32, u32) {
+    let completed_count = if completed { 1 } else { 0 };
+    (stopped + completed_count, unresolved + pending)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageAction {
@@ -181,6 +193,34 @@ pub fn home_edit(owner: bool, current_link: bool) -> bool {
     owner || current_link
 }
 
+// Rule — A current home-edit share must still be a live ViewWrite link at
+// the exact authorized revision and contain the explicit recipient.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_link_evidence(view_write, live, retained_revision, accepted, out)))]
+pub fn home_link(view_write: bool, live: bool, retained_revision: bool, accepted: bool) -> bool {
+    view_write && live && retained_revision && accepted
+}
+
+// Rule — A share-dependent action requires a witness anywhere in the
+// supplied share list.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires share_observations(count, accepts), ensures out == share_witness(count, accepts)))]
+pub fn has_share_evidence(count: usize, accepts: impl Fn(usize) -> bool) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= count,
+            share_observations(count, accepts),
+            !share_witness(index, accepts),
+        decreases count - index
+    ))]
+    while index < count {
+        if accepts(index) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_binding_credential(source, issuer, capability, actor, out)))]
 pub fn binding_credential(source: bool, issuer: bool, capability: bool, actor: bool) -> bool {
     source && issuer && capability && actor
@@ -196,6 +236,21 @@ pub fn binding_lineage(
     agent_owner: bool,
 ) -> bool {
     owner && sandbox && workspace && worktree && agent && agent_owner
+}
+
+// Rule — Only matching lineage may advance the same snapshot and proof.
+// A read refusal takes precedence over the hidden-resource refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires evidence is Ok && !evidence->Ok_0 ==> hidden.requires(()), ensures binding_lineage_result(evidence, snapshot, binding, hidden, out)))]
+pub fn confirm_binding_lineage<S, P, E>(
+    evidence: Result<bool, E>,
+    snapshot: S,
+    binding: P,
+    hidden: impl FnOnce() -> E,
+) -> Result<(S, P), E> {
+    if !evidence? {
+        return Err(hidden());
+    }
+    Ok((snapshot, binding))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -576,6 +631,27 @@ pub fn supports_narrow_share(active: bool, same_organization: bool, role_share: 
     active && same_organization && role_share
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ShareRecipient<T> {
+    Unaccepted,
+    Link { organization: Option<T> },
+    Organization(T),
+}
+
+// Rule — An Agent link requires consent. Its audience supplies the membership
+// lookup, while a legacy organization share uses its own named recipient.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_share_recipient(link, legacy_organization, out)))]
+pub fn share_recipient<T>(
+    link: Option<(bool, Option<T>)>,
+    legacy_organization: T,
+) -> ShareRecipient<T> {
+    match link {
+        Some((true, organization)) => ShareRecipient::Link { organization },
+        Some((false, _)) => ShareRecipient::Unaccepted,
+        None => ShareRecipient::Organization(legacy_organization),
+    }
+}
+
 // Rule — A global read grant covers all viewing. Global control adds Agent
 // interaction and Sandbox management while excluding bridge and sharing.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operator_capabilities(read_all, control_any, out)))]
@@ -652,6 +728,19 @@ pub fn organization_share(
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revalidation_refusal(usable, stale_candidate, out)))]
 pub fn needs_revalidation(usable: bool, stale_candidate: bool) -> bool {
     stale_candidate && !usable
+}
+
+// Rule — Keep valid membership evidence. Remember every stale observation
+// until the final decision knows whether any other grant remains usable.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accumulated_membership_result(observed, stale, out)))]
+pub fn accumulate_membership<T, E>(
+    observed: Result<Option<T>, E>,
+    stale: bool,
+) -> (Option<T>, bool) {
+    match observed {
+        Ok(evidence) => (evidence, stale),
+        Err(_) => (None, true),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures fresh_membership(single, current, observed_in_operation, out)))]
@@ -798,6 +887,13 @@ pub fn recheck_retained<T, E>(
         Ok(()) => Ok(value),
         Err(error) => Err(error),
     }
+}
+
+// Rule — Make the supplied read available only after authorization succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorized_scope_result(authorization, read, out)))]
+pub fn authorized_scope<T, E>(authorization: Result<(), E>, read: T) -> Result<T, E> {
+    authorization?;
+    Ok(read)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordered_opening_result(deferred, local, snapshot, out)))]

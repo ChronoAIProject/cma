@@ -78,7 +78,10 @@ pub trait RevocationRecord: Send + Sync {
     fn erased_ordinals(&self) -> &BTreeSet<u32>;
     /// The durable receipt exists exactly in the effective phase.
     fn receipt(&self) -> Option<&Self::Receipt>;
+    /// Successful validation guarantees at most 64 frozen members and erased
+    /// ordinals within that cohort.
     fn validate(&self) -> ExecutionResult<()>;
+    /// Return the least unerased ordinal strictly after `after` in the cohort.
     fn next_retained_ordinal(&self, after: u32) -> Option<u32>;
     fn deadline_exceeded_at(&self, unix_ms: u64) -> ExecutionResult<bool>;
 }
@@ -91,6 +94,7 @@ pub trait RevocationMember<O>: Send + Sync {
     fn registration(&self) -> &wire::Digest;
     fn basis(&self) -> &wire::ExecutionBasisV1;
     fn key(&self) -> &wire::MemberKey;
+    /// Number of effects in the validated member record, at most 128.
     fn effect_count(&self) -> u32;
 }
 
@@ -155,7 +159,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         Self { ledger }
     }
 
-    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. revocation_page, revocation_member and revocation_stage decide the retained page, member and stage. Aggregate count and receipt projection are open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. revocation_page, revocation_member, revocation_totals and revocation_stage prove each decision and accumulation step. Whole-ledger traversal and receipt projection remain open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
     async fn project(
         &self,
         operation: &L::Operation,
@@ -187,8 +191,13 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
                 member.check_barrier(operation)?;
-                stopped += u32::from(member.completed());
-                unresolved_effects += self.unresolved(&member).await?;
+                let completed = member.completed();
+                let pending = self.unresolved(&member).await?;
+                // The production ledger validates at most 64 frozen members
+                // and 128 effects per member before returning them. Erased
+                // ordinals and retained members are disjoint.
+                (stopped, unresolved_effects) =
+                    rules::revocation_totals(stopped, unresolved_effects, completed, pending);
                 after = member.ordinal();
             }
         }

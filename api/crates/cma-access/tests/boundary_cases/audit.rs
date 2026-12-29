@@ -40,6 +40,17 @@ fn authorization_audit_fields_and_refusals() {
         AccessError::NotFound,
     );
     let allowed = AccessDecision::personal(&caller, &subject);
+    assert_eq!(
+        authorization_audit(
+            &allowed,
+            &actor,
+            &target,
+            ResourceCapability::ViewFiles,
+            || Err(AccessError::RevalidationRequired),
+        )
+        .unwrap_err(),
+        AccessError::RevalidationRequired,
+    );
     let audit = authorization_audit::<AccessError>(
         &allowed,
         &actor,

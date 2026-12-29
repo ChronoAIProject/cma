@@ -131,11 +131,12 @@ use cma_access::binding::{
 };
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Refusal {
     Access(AccessError),
     Unavailable,
     Invalidated,
+    LineageRead,
 }
 
 impl From<AccessError> for Refusal {
@@ -148,7 +149,7 @@ struct Ports {
     calls: Arc<Mutex<Vec<&'static str>>>,
     foreign_caller: bool,
     stale: bool,
-    wrong_lineage: bool,
+    lineage: Result<bool, Refusal>,
 }
 
 struct Session {
@@ -212,7 +213,7 @@ impl BindingAccessAuthority for Ports {
 impl BindingResources for Ports {
     type Proof = (&'static str, u64);
     type Error = Refusal;
-    type Snapshot = bool;
+    type Snapshot = Result<bool, Refusal>;
 
     async fn read_binding_snapshot(
         &self,
@@ -225,7 +226,7 @@ impl BindingResources for Ports {
                 agent_id: AgentId("agt_example".into())
             }
         );
-        Ok(!self.wrong_lineage)
+        Ok(self.lineage.clone())
     }
 
     fn matches_binding(
@@ -233,7 +234,7 @@ impl BindingResources for Ports {
         _: &ResourceTarget,
         _: &Self::Proof,
     ) -> Result<bool, Self::Error> {
-        Ok(*snapshot)
+        snapshot.clone()
     }
 
     fn binding_identity(proof: &Self::Proof) -> (&str, u64) {
@@ -265,7 +266,7 @@ async fn binding_hides_invalid_custody_or_target_before_port_unavailability() {
         calls: Arc::default(),
         foreign_caller: false,
         stale: false,
-        wrong_lineage: false,
+        lineage: Ok(true),
     };
     for (context, target, expected) in [
         (&foreign, &agent, Refusal::Access(AccessError::NotFound)),
@@ -292,10 +293,10 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
     let target = ResourceTarget::Agent {
         agent_id: AgentId("agt_example".into()),
     };
-    for (foreign_caller, wrong_lineage, stale, capability, expected, calls) in [
+    for (foreign_caller, lineage, stale, capability, expected, calls) in [
         (
             true,
-            true,
+            Ok(false),
             true,
             ResourceCapability::Interact,
             Some(Refusal::Access(AccessError::NotFound)),
@@ -303,7 +304,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         ),
         (
             false,
-            true,
+            Ok(false),
             true,
             ResourceCapability::Interact,
             Some(Refusal::Access(AccessError::NotFound)),
@@ -311,7 +312,15 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         ),
         (
             false,
+            Err(Refusal::LineageRead),
+            true,
+            ResourceCapability::Interact,
+            Some(Refusal::LineageRead),
+            vec!["authenticate", "caller", "resolve", "snapshot"],
+        ),
+        (
             false,
+            Ok(true),
             true,
             ResourceCapability::ManageSharing,
             Some(Refusal::Invalidated),
@@ -319,7 +328,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         ),
         (
             false,
-            false,
+            Ok(true),
             false,
             ResourceCapability::ManageSharing,
             Some(Refusal::Access(AccessError::Forbidden)),
@@ -327,7 +336,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         ),
         (
             false,
-            false,
+            Ok(true),
             false,
             ResourceCapability::Interact,
             None,
@@ -344,7 +353,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         let ports = Ports {
             calls: Arc::default(),
             foreign_caller,
-            wrong_lineage,
+            lineage,
             stale,
         };
         let result = authorize_binding(
@@ -361,7 +370,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             assert_eq!(result.err(), Some(expected));
         } else {
             let granted = result.unwrap();
-            assert!(granted.snapshot);
+            assert_eq!(granted.snapshot, Ok(true));
             assert_eq!(granted.proof, ("binding", 18));
             assert_eq!(
                 granted.decision.require(ResourceCapability::Interact),
