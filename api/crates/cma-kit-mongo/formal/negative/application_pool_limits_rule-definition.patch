@@ -1,0 +1,5 @@
+--- a/src/client_options/pool_limits_spec.rs
++++ b/src/client_options/pool_limits_spec.rs
+@@ -15,1 +15,1 @@
+-        Some(explicit) => result.1 == explicit,
++        Some(_) => true,

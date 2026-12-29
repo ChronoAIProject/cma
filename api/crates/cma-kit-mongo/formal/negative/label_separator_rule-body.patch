@@ -1,0 +1,5 @@
+--- a/src/index_plan/rules.rs
++++ b/src/index_plan/rules.rs
+@@ -74,1 +74,1 @@
+-    character.is_ascii_uppercase()
++    character.is_ascii_alphabetic()

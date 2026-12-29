@@ -9,6 +9,7 @@ publish.workspace = true
 bson = { version = "3.1", features = ["serde"] }
 mongodb.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
@@ -84,6 +85,38 @@ items = [
     "index_inventory::entries",
     "index_inventory::read_if_present",
     "index_inventory::strict_missing",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project MongoDB explain plans through a caller-supplied field allowlist and check the expected index in all branches."
+items = [
+    "index_plan", "index_plan::sanitize", "index_plan::verifies", "index_plan::rules",
+    "index_plan::rules::Stage", "index_plan::rules::Stage::Index", "index_plan::rules::Stage::Children",
+    "index_plan::rules::Stage::Refuse", "index_plan::rules::index_stage", "index_plan::rules::is_index_direction",
+    "index_plan::rules::is_public_label", "index_plan::rules::needs_label_separator",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare MongoDB application and independent readiness pool options and send a readiness ping."
+items = ["client_options", "client_options::application", "client_options::application_pool_limits", "client_options::readiness", "client_options::ping"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate observed migration receipt state, fence succession and exact readback after an unknown commit."
+items = [
+    "migration_ledger", "migration_ledger::ReceiptField", "migration_ledger::ReceiptField::Missing",
+    "migration_ledger::ReceiptField::Malformed", "migration_ledger::ReceiptField::Present",
+    "migration_ledger::validate_manifest", "migration_ledger::exact_fence_successor", "migration_ledger::reconcile_commit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify cached MongoDB readiness evidence using the caller's age limit."
+items = [
+    "readiness", "readiness::Readiness", "readiness::Readiness::Pending", "readiness::Readiness::Stale",
+    "readiness::Readiness::Failed", "readiness::Readiness::Failed::0", "readiness::Readiness::Ready", "readiness::classify",
 ]
 
 [[package.metadata.cma.does]]

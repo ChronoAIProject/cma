@@ -1,0 +1,5 @@
+--- a/src/index_plan/rules_spec.rs
++++ b/src/index_plan/rules_spec.rs
+@@ -13,1 +13,1 @@
+-            &&& (result == Stage::Index) == leaf.contains(value@)
++            &&& (result == Stage::Index) ==> (leaf.contains(value@) || value@ == "SORT"@)

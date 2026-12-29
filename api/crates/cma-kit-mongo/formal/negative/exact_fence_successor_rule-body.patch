@@ -1,0 +1,5 @@
+--- a/src/migration_ledger.rs
++++ b/src/migration_ledger.rs
+@@ -42,1 +42,1 @@
+-    previous.checked_add(1) == Some(current)
++    previous.checked_add(2) == Some(current)

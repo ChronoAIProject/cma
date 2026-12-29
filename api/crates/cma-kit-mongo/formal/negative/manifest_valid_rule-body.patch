@@ -1,0 +1,5 @@
+--- a/src/migration_ledger.rs
++++ b/src/migration_ledger.rs
+@@ -25,1 +25,1 @@
+-    if !header_matches {
++    if false {

@@ -1,0 +1,5 @@
+--- a/src/migration_ledger_spec.rs
++++ b/src/migration_ledger_spec.rs
+@@ -23,1 +23,1 @@
+-    result == if receipt_matches { Ok(()) } else { Err(unresolved) }
++    (result is Ok) == receipt_matches

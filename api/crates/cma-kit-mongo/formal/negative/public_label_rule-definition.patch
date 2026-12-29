@@ -1,0 +1,5 @@
+--- a/src/index_plan/rules_spec.rs
++++ b/src/index_plan/rules_spec.rs
+@@ -28,1 +28,1 @@
+-    result == (label.len() <= 64 && forall |index: int| 0 <= index < label.len() ==> label_byte(#[trigger] label[index]))
++    result ==> (label.len() <= 64)

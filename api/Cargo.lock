@@ -747,6 +747,7 @@ dependencies = [
  "bson",
  "mongodb",
  "serde",
+ "serde_json",
  "tokio",
  "uuid",
 ]

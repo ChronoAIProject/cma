@@ -1,0 +1,5 @@
+--- a/src/client_options/pool_limits.rs
++++ b/src/client_options/pool_limits.rs
+@@ -17,1 +17,1 @@
+-    let minimum = minimum.unwrap_or(maximum.min(target_minimum));
++    let minimum = minimum.unwrap_or(target_minimum);

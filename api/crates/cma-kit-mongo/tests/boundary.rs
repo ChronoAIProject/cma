@@ -24,6 +24,14 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+#[path = "boundary/client_options.rs"]
+mod client_options;
+#[path = "boundary/index_plan.rs"]
+mod index_plan;
+#[path = "boundary/migration_ledger.rs"]
+mod migration_ledger;
+#[path = "boundary/readiness.rs"]
+mod readiness;
 #[path = "boundary/topology_query.rs"]
 mod topology_query;
 #[path = "boundary/transaction_classification.rs"]

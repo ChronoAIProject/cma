@@ -3,7 +3,11 @@
 use mongodb::bson::{Bson, Document};
 use serde_json::{Map, Value};
 
-pub(super) fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Value {
+pub mod rules;
+use rules::{index_stage, is_index_direction, is_public_label, needs_label_separator, Stage};
+
+// formal: core — Project the fixed document fields and recurse into driver child nodes. | mongodb BSON and serde_json | Dynamic document traversal calls the verified label and direction checks. | index_plan::rules::is_public_label
+pub fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Value {
     let mut output = Map::new();
     if let Some(stage) = plan
         .get_str("stage")
@@ -117,49 +121,33 @@ pub(super) fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]
 
 /// A complete permitted topology must reach the expected index in every branch.
 /// Unknown stages, missing children and empty shards cannot certify a clean plan.
-pub(super) fn verifies(plan: &Value, expected: &str) -> bool {
+// formal: core — Classify the observed stage and check its full child topology. | serde_json | Driver JSON objects and arrays determine child traversal. | index_plan::rules::index_stage
+pub fn verifies(plan: &Value, expected: &str) -> bool {
     let Some(node) = plan.as_object() else {
         return false;
     };
     if node.get("incomplete") == Some(&Value::Bool(true)) {
         return false;
     }
-    let stage = node.get("stage").and_then(Value::as_str);
-    if matches!(stage, Some("IXSCAN" | "DISTINCT_SCAN" | "EXPRESS_IXSCAN")) {
-        return node.get("index_name").and_then(Value::as_str) == Some(expected)
-            && ![
-                "input_stage",
-                "outer_stage",
-                "inner_stage",
-                "query_plan",
-                "winning_plan",
-                "child",
-                "input_stages",
-                "children",
-                "shards",
-            ]
-            .iter()
-            .any(|key| node.contains_key(*key));
-    }
-    if stage.is_some_and(|s| {
-        ![
-            "LIMIT",
-            "SKIP",
-            "FETCH",
-            "PROJECTION_SIMPLE",
-            "PROJECTION_DEFAULT",
-            "PROJECTION_COVERED",
-            "SHARD_MERGE",
-            "SINGLE_SHARD",
-            "SHARDING_FILTER",
-            "OR",
-            "SORT_MERGE",
-            "AND_HASH",
-            "AND_SORTED",
-        ]
-        .contains(&s)
-    }) {
-        return false;
+    match index_stage(node.get("stage").and_then(Value::as_str)) {
+        Stage::Index => {
+            return node.get("index_name").and_then(Value::as_str) == Some(expected)
+                && ![
+                    "input_stage",
+                    "outer_stage",
+                    "inner_stage",
+                    "query_plan",
+                    "winning_plan",
+                    "child",
+                    "input_stages",
+                    "children",
+                    "shards",
+                ]
+                .iter()
+                .any(|key| node.contains_key(*key));
+        }
+        Stage::Refuse => return false,
+        Stage::Children => (),
     }
     let mut children = Vec::new();
     for key in [
@@ -188,6 +176,7 @@ pub(super) fn verifies(plan: &Value, expected: &str) -> bool {
     !children.is_empty() && children.into_iter().all(|child| verifies(child, expected))
 }
 
+// formal: core — Emit only the allowlisted fields whose BSON integer gives a valid direction. | mongodb BSON | Iterate the driver document and project Int32 or Int64. | index_plan::rules::is_index_direction
 fn key_pattern(pattern: &Document, safe_fields: &[&str]) -> Map<String, Value> {
     pattern
         .iter()
@@ -197,8 +186,8 @@ fn key_pattern(pattern: &Document, safe_fields: &[&str]) -> Map<String, Value> {
             }
             let safe_key = key;
             let direction = match value {
-                Bson::Int32(value) if *value == 1 || *value == -1 => i64::from(*value),
-                Bson::Int64(value) if *value == 1 || *value == -1 => *value,
+                Bson::Int32(value) if is_index_direction(i64::from(*value)) => i64::from(*value),
+                Bson::Int64(value) if is_index_direction(*value) => *value,
                 _ => return None,
             };
             Some((safe_key.to_owned(), direction.into()))
@@ -206,6 +195,7 @@ fn key_pattern(pattern: &Document, safe_fields: &[&str]) -> Map<String, Value> {
         .collect()
 }
 
+// formal: blocked — Read the exact BSON Int64 or widen Int32 for the given key. | mongodb BSON | Type dispatch and string-key lookup are in the BSON library. | index_plan::public_explain_projection_omits_unreviewed_values
 fn integer(document: &Document, key: &str) -> Option<i64> {
     document
         .get_i64(key)
@@ -213,12 +203,9 @@ fn integer(document: &Document, key: &str) -> Option<i64> {
         .or_else(|| document.get_i32(key).ok().map(i64::from))
 }
 
+// formal: core — Keep the input text when it satisfies the public label rule. | index_plan::rules::is_public_label
 fn label(value: &str) -> String {
-    if value.len() <= 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-    {
+    if is_public_label(value.as_bytes()) {
         value.to_owned()
     } else {
         "<redacted>".into()
@@ -230,10 +217,11 @@ trait SnakeCase {
 }
 
 impl SnakeCase for str {
+    // formal: core — Prefix every uppercase ASCII letter with underscore and render its lowercase spelling. | iterator collection | The loop collects formatted characters through standard UTF-8 and String APIs. | index_plan::rules::needs_label_separator
     fn to_snake_case(&self) -> String {
         self.chars()
             .map(|character| {
-                if character.is_ascii_uppercase() {
+                if needs_label_separator(character) {
                     format!("_{}", character.to_ascii_lowercase())
                 } else {
                     character.to_string()

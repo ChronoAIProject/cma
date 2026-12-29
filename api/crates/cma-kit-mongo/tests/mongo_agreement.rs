@@ -6,6 +6,7 @@ use std::{
 };
 
 use cma_kit_mongo::{
+    client_options::{ping, readiness},
     session::{bind, open, start_snapshot_transaction},
     topology::require_transaction_topology,
     transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution},
@@ -14,9 +15,54 @@ use mongodb::{
     bson::{doc, Document},
     error::{Error, UNKNOWN_TRANSACTION_COMMIT_RESULT},
     event::command::CommandEvent,
-    options::{ClientOptions, ServerAddress},
+    options::{ClientOptions, ReadPreference, ServerAddress},
     Client, ClientSession,
 };
+
+#[tokio::test]
+#[ignore = "requires an isolated loopback MongoDB replica set"]
+async fn mongo_client_ping_reports_primary_loss() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("isolated MongoDB replica set required");
+    let mut options = readiness(&uri, "admin").await.unwrap();
+    assert!(
+        options.direct_connection == Some(true)
+            && options.credential.is_none()
+            && options.repl_set_name.is_some()
+            && matches!(options.hosts.as_slice(), [ServerAddress::Tcp { host, .. }]
+                if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())),
+        "primary transition requires a directly connected unauthenticated loopback replica set"
+    );
+    let admin = Client::with_options(options.clone())
+        .unwrap()
+        .database("admin");
+    options.direct_connection = Some(false);
+    options.selection_criteria = Some(ReadPreference::Primary.into());
+    options.server_selection_timeout = Some(Duration::from_secs(2));
+    let probe = Client::with_options(options).unwrap().database("admin");
+    ping(&probe).await.unwrap();
+
+    admin
+        .run_command(doc! {"replSetStepDown": 8_i32, "force": true})
+        .await
+        .unwrap();
+    assert!(!admin
+        .run_command(doc! {"hello": 1_i32})
+        .await
+        .unwrap()
+        .get_bool("isWritablePrimary")
+        .unwrap());
+    let lost_primary = ping(&probe).await;
+
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while ping(&probe).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("disposable replica set did not elect a primary again");
+    assert!(lost_primary.is_err());
+}
 
 struct ScriptedCommit(VecDeque<Result<(), CommitFailure<i32>>>);
 
