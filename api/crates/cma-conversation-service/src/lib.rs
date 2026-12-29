@@ -14,5 +14,8 @@ mod trigger_execution;
 #[doc(hidden)]
 pub use command_entry::{command_entry, CommandEntry};
 pub use execution::ResourceCommandExecution;
-pub use reconcile_retry::{retry_after_invalidation, RetryAfterInvalidation, MAX_DEFERRED};
+pub use reconcile_retry::{
+    confirmed_fold_is_fresh, retry_after_invalidation, successful_fold_plan,
+    RetryAfterInvalidation, SuccessfulFoldPlan, MAX_DEFERRED,
+};
 pub use reconcile_schedule::{ReconcileSchedule, RECONCILE_AUDIT_INTERVAL};

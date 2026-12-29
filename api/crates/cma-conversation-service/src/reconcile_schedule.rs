@@ -1,12 +1,14 @@
 //! Bounded process-local pacing, never durable authority or completion evidence.
-use crate::reconcile_retry::{retry_after_invalidation, MAX_DEFERRED};
+use crate::reconcile_retry::{
+    confirmed_fold_is_fresh, retry_after_invalidation, successful_fold_plan, SuccessfulFoldPlan,
+    RECONCILE_AUDIT_SECONDS,
+};
 use layer2_core::ids::AgentCommandId;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub const RECONCILE_AUDIT_INTERVAL: Duration = Duration::from_secs(300);
-const STREAMING_RECHECK: Duration = Duration::from_secs(5);
+pub const RECONCILE_AUDIT_INTERVAL: Duration = Duration::from_secs(RECONCILE_AUDIT_SECONDS);
 
 pub struct ReconcileSchedule {
     enabled: bool,
@@ -24,30 +26,37 @@ impl ReconcileSchedule {
     }
 
     pub fn prune(&mut self, now: Instant) {
-        self.last_fold
-            .retain(|_, folded| now.duration_since(*folded) < RECONCILE_AUDIT_INTERVAL);
-        self.failures
-            .retain(|_, (_, failed)| now.duration_since(*failed) < RECONCILE_AUDIT_INTERVAL);
+        self.last_fold.retain(|_, folded| {
+            confirmed_fold_is_fresh(true, Some(now.duration_since(*folded).as_secs()), false)
+        });
+        self.failures.retain(|_, (_, failed)| {
+            confirmed_fold_is_fresh(true, Some(now.duration_since(*failed).as_secs()), false)
+        });
     }
 
+    // formal: core — Project the age of the last confirmed fold from Tokio Instant and the cache. | reconcile_retry::confirmed_fold_is_fresh
     pub fn current(&self, id: &AgentCommandId, now: Instant, streaming: bool) -> bool {
-        let interval = if streaming {
-            STREAMING_RECHECK
-        } else {
-            RECONCILE_AUDIT_INTERVAL
-        };
-        self.enabled
-            && self
-                .last_fold
-                .get(id)
-                .is_some_and(|folded| now.duration_since(*folded) < interval)
+        let age = self
+            .last_fold
+            .get(id)
+            .map(|folded| now.duration_since(*folded).as_secs());
+        confirmed_fold_is_fresh(self.enabled, age, streaming)
     }
 
+    // formal: core — Apply the success plan to the process-local failure and fold caches. | reconcile_retry::successful_fold_plan
     pub fn succeeded(&mut self, id: &AgentCommandId, now: Instant) {
+        let plan = successful_fold_plan(self.enabled, self.last_fold.len());
         self.failures.remove(id);
-        if self.enabled && (self.last_fold.len() < MAX_DEFERRED || self.last_fold.contains_key(id))
-        {
-            self.last_fold.insert(id.clone(), now);
+        match plan {
+            SuccessfulFoldPlan::ClearFailures => {}
+            SuccessfulFoldPlan::ClearFailuresThenInsertFold => {
+                self.last_fold.insert(id.clone(), now);
+            }
+            SuccessfulFoldPlan::ClearFailuresThenRefreshExistingFold => {
+                if let Some(folded) = self.last_fold.get_mut(id) {
+                    *folded = now;
+                }
+            }
         }
     }
 
@@ -67,6 +76,7 @@ impl ReconcileSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reconcile_retry::MAX_DEFERRED;
 
     #[tokio::test(start_paused = true)]
     async fn streaming_progress_cannot_extend_the_last_confirmed_fold() {

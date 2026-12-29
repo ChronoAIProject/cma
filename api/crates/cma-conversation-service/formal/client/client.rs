@@ -5,6 +5,8 @@ include!("command_entry_client.rs");
 include!("media_source_policy_client.rs");
 include!("upload_intent_client.rs");
 
+include!("reconcile_folds_client.rs");
+
 verus! {
 
 pub fn full_retry_cache_keeps_existing_entries_only() {

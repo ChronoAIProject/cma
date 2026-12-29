@@ -276,3 +276,29 @@ fn command_entry_refuses_channel_before_first_message() {
     assert_eq!(command_entry(false, true), CommandEntry::FirstMessage);
     assert_eq!(command_entry(false, false), CommandEntry::ResourceAuthority);
 }
+
+#[test]
+fn fold_plans_preserve_exact_age_and_capacity() {
+    use cma_conversation_service::{
+        confirmed_fold_is_fresh, successful_fold_plan, SuccessfulFoldPlan,
+    };
+
+    assert!(!confirmed_fold_is_fresh(true, None, false));
+    assert!(!confirmed_fold_is_fresh(false, Some(0), false));
+    assert!(confirmed_fold_is_fresh(true, Some(4), true));
+    assert!(!confirmed_fold_is_fresh(true, Some(5), true));
+    assert!(confirmed_fold_is_fresh(true, Some(299), false));
+    assert!(!confirmed_fold_is_fresh(true, Some(300), false));
+    assert_eq!(
+        successful_fold_plan(true, 4095),
+        SuccessfulFoldPlan::ClearFailuresThenInsertFold
+    );
+    assert_eq!(
+        successful_fold_plan(true, 4096),
+        SuccessfulFoldPlan::ClearFailuresThenRefreshExistingFold
+    );
+    assert_eq!(
+        successful_fold_plan(false, 0),
+        SuccessfulFoldPlan::ClearFailures
+    );
+}

@@ -12,4 +12,21 @@ pub open spec fn retry_after_invalidation_rule(
     &&& result.delay_ms == if enabled { window_ms[ordinal - 1] } else { 0 }
 }
 
+pub open spec fn confirmed_fold_freshness_rule(enabled: bool, age_seconds: Option<u64>, streaming: bool, result: bool) -> bool {
+    let limit = if streaming { 5int } else { 300int };
+    let present_and_fresh = match age_seconds {
+        Some(age) => (age as int) < limit,
+        None => false,
+    };
+    &&& result ==> enabled
+    &&& result ==> present_and_fresh
+    &&& enabled && present_and_fresh ==> result
+}
+
+pub open spec fn successful_fold_plan_rule(enabled: bool, cache_size: usize, result: SuccessfulFoldPlan) -> bool {
+    &&& result is ClearFailures ==> !enabled
+    &&& result is ClearFailuresThenInsertFold ==> enabled && cache_size < 4096
+    &&& result is ClearFailuresThenRefreshExistingFold ==> enabled && cache_size >= 4096
+}
+
 } // verus!
