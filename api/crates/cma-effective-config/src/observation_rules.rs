@@ -119,13 +119,17 @@ pub enum PublishedValue<T> {
 
 // Rule — Omit protected or unresolved effective values and otherwise retain the original public value.
 #[cfg_attr(verus_keep_ghost, verus_spec(output => ensures crate::checked_observation::published_value_rule(protected, effective, value, output)))]
-pub fn publish_value<T>(protected: bool, effective: bool, value: Option<T>) -> PublishedValue<T> {
+pub fn publish_value<T>(
+    protected: bool,
+    effective: bool,
+    value: Option<T>,
+) -> (bool, PublishedValue<T>) {
     if row_redacted(protected, effective, value.is_some()) {
-        return PublishedValue::Redacted;
+        return (true, PublishedValue::Redacted);
     }
     match value {
-        Some(value) => PublishedValue::Original(value),
-        None => PublishedValue::Null,
+        Some(value) => (false, PublishedValue::Original(value)),
+        None => (false, PublishedValue::Null),
     }
 }
 

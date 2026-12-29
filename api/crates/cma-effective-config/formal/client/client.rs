@@ -183,6 +183,12 @@ proof fn label_selection_boundaries() {
     assert(rules::label_at(valid_last, 2, None));
 }
 
+pub fn check_descriptor_instance(descriptor: &cma_effective_config::Descriptor) {
+    let accepted = rules::validate_descriptor(descriptor);
+    let ghost fields = rules::descriptor_input(descriptor);
+    assert(rules::descriptor_rule(fields.0, fields.1, fields.2, fields.3 is Deferred, fields.4 is Some, accepted)); // checks valid_descriptor_instance as descriptor_instance with check_descriptor_instance in observation::marking_has_exact_deferred_reason_and_never_asserts_effectiveness
+}
+
 pub fn check_build_revision(bytes: &[u8]) {
     let accepted = revision::valid_build_revision(bytes);
     let ghost input = bytes@;

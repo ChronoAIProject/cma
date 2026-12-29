@@ -79,3 +79,47 @@ pub fn row_value_bound(protected: bool, kind: ValueSize) -> usize {
         }
     }
 }
+
+// Rule — Include the complete row allowance, both name occurrences and all dependency bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(bound => ensures crate::checked_snapshot::row_bound_rule(name, kind, value, dependencies, bound)))]
+pub fn complete_row_bound(
+    name: usize,
+    kind: usize,
+    value: usize,
+    dependencies: usize,
+) -> Option<usize> {
+    let names = name.checked_mul(2)?;
+    210usize
+        .checked_add(names)?
+        .checked_add(kind)?
+        .checked_add(value)?
+        .checked_add(dependencies)
+}
+
+// Rule — Count each row exactly once over the initial metadata allowance.
+#[cfg_attr(verus_keep_ghost, verus_spec(bound => ensures crate::checked_snapshot::registry_bound_rule(rows@, bound)))]
+pub fn complete_registry_bound(rows: &[usize]) -> Option<usize> {
+    let mut bound = Some(1024usize);
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            match bound {
+                Some(bytes) => bytes as int == 1024 + crate::checked_snapshot::row_size_sum(rows@, index as int),
+                None => 1024 + crate::checked_snapshot::row_size_sum(rows@, index as int) > usize::MAX,
+            },
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        if let Some(bytes) = bound {
+            bound = add_registry_row(bytes, rows[index]);
+        }
+        index += 1;
+    }
+    let bytes = bound?;
+    if event_fits(bytes, 0) {
+        Some(bytes)
+    } else {
+        None
+    }
+}

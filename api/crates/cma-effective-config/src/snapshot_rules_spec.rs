@@ -1,7 +1,7 @@
 pub mod checked_snapshot {
     pub use crate::snapshot::frame_startup_event;
     pub use crate::snapshot_rules::{
-        add_registry_row, dependency_allowed, event_fits, frame_event, framed_event_length,
+        add_registry_row, complete_registry_bound, complete_row_bound, dependency_allowed, event_fits, frame_event, framed_event_length,
         map_published_snapshot, registry_names_distinct, row_value_bound, ValueSize,
     };
     use vstd::prelude::*;
@@ -86,6 +86,23 @@ pub mod checked_snapshot {
             }
         }
     }
+
+    pub open spec fn row_bound_rule(name: usize, kind: usize, value: usize, dependencies: usize, bound: Option<usize>) -> bool {
+        let total = 210 + 2 * name as int + kind as int + value as int + dependencies as int;
+        bound == if total <= usize::MAX { Some(total as usize) } else { None }
+    }
+
+    pub open spec fn row_size_sum(rows: Seq<usize>, end: int) -> int
+        decreases end,
+    {
+        if end <= 0 { 0 } else { row_size_sum(rows, end - 1) + rows[end - 1] as int }
+    }
+
+    pub open spec fn registry_bound_rule(rows: Seq<usize>, bound: Option<usize>) -> bool {
+        let total = 1024 + row_size_sum(rows, rows.len() as int);
+        bound == if total <= 196608 { Some(total as usize) } else { None }
+    }
+
 
     }
 }

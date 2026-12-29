@@ -80,9 +80,10 @@ pub mod checked_observation {
     }
 
     pub open spec fn published_value_rule<T>(
-        protected: bool, effective: bool, value: Option<T>, output: PublishedValue<T>,
+        protected: bool, effective: bool, value: Option<T>, output: (bool, PublishedValue<T>),
     ) -> bool {
-        match output {
+        &&& output.0 == (protected || (effective && value is None))
+        &&& match output.1 {
             PublishedValue::Redacted => protected || (effective && value is None),
             PublishedValue::Null => !protected && !effective && value is None,
             PublishedValue::Original(original) => !protected && value == Some(original),

@@ -139,4 +139,24 @@ pub fn check_startup_event() {
     assert(exact); // checks startup_event_rule as startup_event with check_startup_event in observation::empty_registry_publishes_literal_canonical_digests_and_payload
 }
 
+pub fn check_complete_row_bound() {
+    let row = snapshot::complete_row_bound(7, 8, 10, 13);
+    let over = snapshot::complete_row_bound(usize::MAX, 8, 10, 13);
+    assert(row == Some(255) && over is None); // checks row_bound_rule as complete_row_bound with check_complete_row_bound in observation::registry_budget_keeps_the_value_kind_allowances
+}
+
+pub fn check_complete_registry_bound() {
+    let limit: &[usize] = &[1, 195583];
+    let above: &[usize] = &[1, 195584];
+    let last = snapshot::complete_registry_bound(limit);
+    let first_refused = snapshot::complete_registry_bound(above);
+    proof {
+        assert(limit@ =~= seq![1usize, 195583]);
+        assert(above@ =~= seq![1usize, 195584]);
+        assert(snapshot::row_size_sum(limit@, 2) == 195584) by (compute);
+        assert(snapshot::row_size_sum(above@, 2) == 195585) by (compute);
+    }
+    assert(last == Some(196608) && first_refused is None); // checks registry_bound_rule as complete_registry_bound with check_complete_registry_bound in observation::registry_budget_preserves_the_exact_limit
+}
+
 }

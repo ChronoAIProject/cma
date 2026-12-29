@@ -73,8 +73,8 @@ pub fn check_published_value() {
     let missing = observation::publish_value::<u8>(false, true, None);
     let absent = observation::publish_value::<u8>(false, false, None);
     let public = observation::publish_value(false, true, Some(41u8));
-    let ghost exact = protected is Redacted && missing is Redacted && absent is Null
-        && public == PublishedValue::Original(41u8);
+    let ghost exact = protected.0 && protected.1 is Redacted && missing.0 && missing.1 is Redacted
+        && !absent.0 && absent.1 is Null && public == (false, PublishedValue::Original(41u8));
     assert(exact); // checks published_value_rule as published_value with check_published_value in observation::projection_refusals_distinguish_missing_value_and_protected_input
 }
 

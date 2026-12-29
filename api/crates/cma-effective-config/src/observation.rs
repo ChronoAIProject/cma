@@ -343,14 +343,15 @@ impl Row {
     // formal: core — Apply the public value plan and project the descriptor and provenance into the row. | observation_rules::publish_value
     fn new(descriptor: &Descriptor, observed: Observed) -> Self {
         let protected = descriptor.protected();
-        let (redacted, value) = match observation_rules::publish_value(
+        let (redacted, publication) = observation_rules::publish_value(
             protected,
             observed.state == State::Effective,
             observed.value,
-        ) {
-            PublishedValue::Redacted => (true, PublicValue::Text("[REDACTED]".into())),
-            PublishedValue::Null => (false, PublicValue::Null),
-            PublishedValue::Original(value) => (false, value),
+        );
+        let value = match publication {
+            PublishedValue::Redacted => PublicValue::Text("[REDACTED]".into()),
+            PublishedValue::Null => PublicValue::Null,
+            PublishedValue::Original(value) => value,
         };
         let origin = observation_rules::origin_fields(observed.origin);
         let (state, reason) = observation_rules::state_fields(observed.state);

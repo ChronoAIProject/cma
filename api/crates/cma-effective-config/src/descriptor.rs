@@ -34,14 +34,28 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum ReadPhase {
     Startup,
     Conditional,
     Deferred,
     OperatorCommand,
     Build,
+}
+
+impl Serialize for ReadPhase {
+    // formal: blocked — Serialize the original phase using the legacy enum index and name. | Serde dispatch | Generic serialization is opaque to the verifier. | generated::typed_setting_constructors_keep_the_supplied_scope_and_phase
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (index, tag) = match self {
+            Self::Startup => (0, "startup"),
+            Self::Conditional => (1, "conditional"),
+            Self::Deferred => (2, "deferred"),
+            Self::OperatorCommand => (3, "operator_command"),
+            Self::Build => (4, "build"),
+        };
+        serializer.serialize_unit_variant("ReadPhase", index, tag)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -88,6 +102,7 @@ pub struct HttpOriginList;
 pub struct Labels;
 pub struct Bundle;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Descriptor {
     pub(crate) name: &'static str,
     pub(crate) kind: Kind,
@@ -110,17 +125,26 @@ impl Descriptor {
         descriptor_protected(self.kind, self.name.as_bytes())
     }
 
-    // formal: core — Check the spelling of descriptor names, dependencies and labels and require a reason exactly for the deferred phase. | descriptor_validity::valid_descriptor
+    // formal: core — Validate the original descriptor. | descriptor::validate_descriptor
     pub(crate) fn valid(&self) -> bool {
-        valid_descriptor(
-            self.name,
-            self.dependencies,
-            self.labels,
-            self.phase == ReadPhase::Deferred,
-            self.deferred_reason.is_some(),
-        )
+        validate_descriptor(self)
     }
 }
+
+// Rule — Validate the exact name, dependencies, labels and deferred reason of this descriptor.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures valid_descriptor_instance(descriptor, accepted)))]
+pub fn validate_descriptor(descriptor: &Descriptor) -> bool {
+    valid_descriptor(
+        descriptor.name,
+        descriptor.dependencies,
+        descriptor.labels,
+        matches!(descriptor.phase, ReadPhase::Deferred),
+        descriptor.deferred_reason.is_some(),
+    )
+}
+
+#[cfg(verus_keep_ghost)]
+include!("descriptor_spec.rs");
 
 pub struct Setting<T> {
     descriptor: Descriptor,

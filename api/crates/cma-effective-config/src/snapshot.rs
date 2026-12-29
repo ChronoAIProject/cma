@@ -240,34 +240,36 @@ impl Registry {
 
     /// Bound the normal row, its potential unresolved-name entry, and the
     /// fixed metadata. Encoding separately checks the worst error output.
-    // formal: core — Validate the full registry first and sum the existing row bounds within the event budget. | snapshot_rules::add_registry_row
+    // formal: core — Validate the full registry before bounding the exact row estimates. | snapshot_rules::complete_registry_bound
     pub fn max_snapshot_bytes(self) -> Result<usize, EncodeError> {
-        let mut bytes = 1024;
-        for descriptor in self.sorted()? {
-            bytes = snapshot_rules::add_registry_row(bytes, row_bound(descriptor))
-                .ok_or(EncodeError::RegistryTooLarge)?;
+        let descriptors = self.sorted()?;
+        let mut rows = Vec::with_capacity(descriptors.len());
+        for descriptor in descriptors {
+            rows.push(row_bound(descriptor).ok_or(EncodeError::RegistryTooLarge)?);
         }
-        if !snapshot_rules::event_fits(bytes, 0) {
-            return Err(EncodeError::RegistryTooLarge);
-        }
-        Ok(bytes)
+        snapshot_rules::complete_registry_bound(&rows).ok_or(EncodeError::RegistryTooLarge)
     }
 }
 
-// formal: core — Add the original fixed, descriptor-name, kind, value-class and dependency allowances. | snapshot_rules::row_value_bound
-fn row_bound(descriptor: &Descriptor) -> usize {
+// formal: core — Use the original descriptor name, kind, value allowance and dependency allowances. | snapshot_rules::complete_row_bound
+fn row_bound(descriptor: &Descriptor) -> Option<usize> {
     let kind = match descriptor.kind {
         Kind::HttpOrigin => ValueSize::Origin,
         Kind::HttpOriginList => ValueSize::OriginList,
         _ => ValueSize::Other,
     };
     let value = snapshot_rules::row_value_bound(descriptor.protected(), kind);
-    let dependencies: usize = descriptor
+    let dependencies = descriptor
         .dependencies
         .iter()
         .map(|name| name.len() + 3)
-        .sum();
-    210 + descriptor.name.len() * 2 + kind_name(descriptor.kind).len() + value + dependencies
+        .try_fold(0usize, usize::checked_add)?;
+    snapshot_rules::complete_row_bound(
+        descriptor.name.len(),
+        kind_name(descriptor.kind).len(),
+        value,
+        dependencies,
+    )
 }
 
 impl Recorder {
