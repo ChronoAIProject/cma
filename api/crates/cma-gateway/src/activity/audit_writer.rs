@@ -1,5 +1,8 @@
 //! Service-only Event Gateway audit writes into the retained Activity store.
-use crate::rules::{audit_route_allowed, audit_status_allowed};
+use crate::rules::{
+    audit::{field_matches, replay_fields_match},
+    audit_route_allowed, audit_status_allowed,
+};
 use axum::http::{Method, StatusCode};
 use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope};
 use layer2_core::{
@@ -35,9 +38,12 @@ impl ActivityAuditWriter {
     }
 
     /// Apply a service audit event under the exact writer authenticated by the caller.
-    // formal: blocked — The middleware writer check and timeout wrap effectful event transitions. | audit_writer_requires_exact_writer_and_safe_route
+    // formal: blocked — Project the authenticated subject into the exact writer check before a Tokio timeout encloses the event transition. | audit_writer_requires_exact_writer_and_safe_route
     pub async fn write(&self, subject: Option<&SubjectId>, event: Event) -> StatusCode {
-        if subject != Some(&self.principal) {
+        if !field_matches(
+            subject.map(SubjectId::as_str),
+            Some(self.principal.as_str()),
+        ) {
             return StatusCode::FORBIDDEN;
         }
         tokio::time::timeout(Duration::from_secs(2), self.apply(event))
@@ -54,8 +60,10 @@ impl ActivityAuditWriter {
         let id = ActivityId(format!("act_eg_{}", request_id));
         let stored = match self.activity.attempt(&id).await {
             Ok(Some(row))
-                if row.detail.get(DetailKey::GatewayAuditWriter)
-                    == Some(self.principal.as_str()) =>
+                if field_matches(
+                    row.detail.get(DetailKey::GatewayAuditWriter),
+                    Some(self.principal.as_str()),
+                ) =>
             {
                 Some(row)
             }
@@ -85,10 +93,13 @@ impl ActivityAuditWriter {
                     return StatusCode::BAD_REQUEST;
                 }
                 if let Some(row) = stored {
-                    return disposition(
-                        row.detail.get(DetailKey::RequestMethod) == Some(method.as_str())
-                            && row.detail.get(DetailKey::RequestRoute) == Some(route.as_str()),
-                    );
+                    return disposition(replay_fields_match(
+                        &[
+                            row.detail.get(DetailKey::RequestMethod),
+                            row.detail.get(DetailKey::RequestRoute),
+                        ],
+                        &[Some(method.as_str()), Some(route.as_str())],
+                    ));
                 }
                 let mut row =
                     ActivityRecord::new((self.classify)(&verb, &route), pending_outcome())
@@ -120,11 +131,13 @@ impl ActivityAuditWriter {
                 if let Some(actor) = &row.actor {
                     return disposition(
                         actor == &subject
-                            && row.detail.get(DetailKey::ScopeOwner)
-                                == identity.organization.as_deref()
-                            && values
-                                .iter()
-                                .all(|(key, expected)| row.detail.get(*key) == Some(*expected)),
+                            && field_matches(
+                                row.detail.get(DetailKey::ScopeOwner),
+                                identity.organization.as_deref(),
+                            )
+                            && values.iter().all(|(key, expected)| {
+                                field_matches(row.detail.get(*key), Some(*expected))
+                            }),
                     );
                 }
                 if row.outcome != pending_outcome() {
@@ -157,8 +170,10 @@ impl ActivityAuditWriter {
                 if row.outcome != pending_outcome() {
                     return disposition(
                         row.outcome == result
-                            && row.detail.get(DetailKey::HttpStatus)
-                                == Some(status.to_string().as_str()),
+                            && field_matches(
+                                row.detail.get(DetailKey::HttpStatus),
+                                Some(status.to_string().as_str()),
+                            ),
                     );
                 }
                 if self

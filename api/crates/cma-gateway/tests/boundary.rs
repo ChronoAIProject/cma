@@ -11,7 +11,8 @@ use cma_gateway::{
 };
 use layer2_core::{
     bots::BotError, resource_access::ResourceOwner, ActivityAction, ActivityId, ActivityOutcome,
-    ActivityQuery, ActivityRecord, ActivityStore, ActivityTarget, Page, StoreError, SubjectId,
+    ActivityQuery, ActivityRecord, ActivityStore, ActivityTarget, DetailKey, Page, StoreError,
+    SubjectId,
 };
 use mongodb::bson::doc;
 use serde_json::json;
@@ -414,6 +415,38 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
     assert_eq!(
         writer.write(Some(&principal), reserve(&exact_path)).await,
         StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        writer.write(Some(&principal), reserve(&exact_path)).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        writer.write(Some(&principal), reserve("/v1")).await,
+        StatusCode::CONFLICT
+    );
+    let other_writer = ActivityAuditWriter::new(
+        SubjectId::new("other"),
+        ActivityService::new(store.clone()),
+        |_, _| ActivityAction::GatewayRecordWrite,
+        |_| ActivityOutcome::Succeeded,
+        |request_id| Some(request_id),
+    );
+    assert_eq!(
+        other_writer
+            .write(Some(&SubjectId::new("other")), reserve(&exact_path))
+            .await,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        store
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .detail
+            .get(DetailKey::RequestRoute),
+        Some(exact_path.as_str())
     );
     for bad in [100, 102, 199, 600] {
         assert_eq!(

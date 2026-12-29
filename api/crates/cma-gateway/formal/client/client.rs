@@ -192,6 +192,24 @@ pub fn check_audit_status(status: u16) {
     assert(accepted == (status == 101 || 200 <= status <= 599)); // checks audit_status_rule with check_audit_status in audit_writer_requires_exact_writer_and_safe_route
 }
 
+pub fn check_audit_field(seen: Option<&str>, writer: &str) {
+    let accepted = cma_gateway::audit::field_matches(seen, Some(writer));
+    let known_absence = cma_gateway::audit::field_matches(None, None);
+    let unexpected_presence = cma_gateway::audit::field_matches(Some(writer), None);
+    let ghost exact_writer = match seen { Some(subject) => subject@ == writer@, None => false };
+    assert(accepted == exact_writer && known_absence && !unexpected_presence); // checks same_audit_field with check_audit_field in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_replay() {
+    use cma_gateway::audit::replay_fields_match;
+    let expected = [Some("POST"), Some("/v1")];
+    let exact = replay_fields_match(&[Some("POST"), Some("/v1")], &expected);
+    let wrong_route = replay_fields_match(&[Some("POST"), Some("/v2")], &expected);
+    let wrong_method = replay_fields_match(&[Some("GET"), Some("/v1")], &expected);
+    let missing = replay_fields_match(&[Some("POST")], &expected);
+    assert(exact && !wrong_route && !wrong_method && !missing); // checks audit_replay_fields with check_audit_replay in audit_writer_requires_exact_writer_and_safe_route
+}
+
 pub fn check_audit_route(unknown: bool, route: &[u8]) {
     let accepted = audit_route_allowed(unknown, route);
     let ghost expected = unknown || route@[0] == b'/' && 1 <= route.len() <= 256 && forall |i: int|

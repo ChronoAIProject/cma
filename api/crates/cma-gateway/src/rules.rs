@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod binding_index;
 pub mod delegated_routes;
 pub mod transport;
