@@ -36,6 +36,7 @@
     "api/crates/cmaeg-core/tests/fixtures",
     "api/crates/cma-runtime/src/retirement_activation.rs",
     "api/crates/cma-runtime-wire/src/runtime_control_relay.py",
+    "api/crates/cma-sandbox-adapter/examples",
     "api/crates/cma-sandbox-adapter/src/codex/native_tools_fixture.cjs",
     "api/crates/cma-sandbox-adapter/src/codex/open_completion_vectors.json",
     "api/crates/cma-sandbox-adapter/src/codex/recovery.py",

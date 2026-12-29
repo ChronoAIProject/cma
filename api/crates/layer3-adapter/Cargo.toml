@@ -21,6 +21,10 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }
 
+[[example]]
+name = "snapshot_export_probe"
+path = "../cma-sandbox-adapter/examples/snapshot_export_probe.rs"
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "layer3"
