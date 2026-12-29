@@ -36,6 +36,22 @@ pub open spec fn active_route_exists_rule(routes: Seq<Route>, bot: &str, result:
     result == (exists |i: int| 0 <= i < routes.len() && active_for_bot(routes[i], bot))
 }
 
+pub open spec fn route_key_update_rule(
+    routes: Seq<Route>, requested: &str, bot: &str, owned: Seq<String>, result: RouteKeyUpdate,
+) -> bool {
+    if result is Missing {
+        forall |i: int| 0 <= i < routes.len() ==> routes[i].id@ != requested@
+    } else {
+        exists |i: int| 0 <= i < routes.len() && routes[i].id@ == requested@
+            && (forall |j: int| 0 <= j < i ==> routes[j].id@ != requested@)
+            && observed_route_rule(&routes[i], bot, owned, result is Allowed)
+    }
+}
+
+pub open spec fn route_key_in_use_rule(routes: Seq<Route>, key: &str, result: bool) -> bool {
+    result == (exists |i: int| 0 <= i < routes.len() && routes[i].agent_api_key_id@ == key@)
+}
+
 pub open spec fn route_refusal(
     route: Route, expected: &str, bot: &str, owned: Seq<String>,
 ) -> Option<ActiveRoute> {

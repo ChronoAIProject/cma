@@ -355,6 +355,24 @@ pub fn check_active_route_exists(rows: &[cma_gateway::provider_observation::Rout
     assert(actual == occupied); // checks active_route_exists_rule with check_active_route_exists in observed_binding::route_creation_refuses_active_same_bot_before_posting
 }
 
+pub fn check_route_key_update(rows: &[cma_gateway::provider_observation::Route], held: &[String])
+    requires
+        rows.len() == 2,
+        rows@[0].id@ != "retained"@,
+        rows@[1].id@ == "retained"@,
+        rows@[1].channel_bot_id is Some,
+        rows@[1].channel_bot_id->Some_0@ != "bot"@,
+{
+    let actual = cma_gateway::provider_observation::route_key_update(rows, "retained", "bot", held);
+    assert(actual is Conflict); // checks route_key_update_rule with check_route_key_update in observed_binding::route_custody::route_key_update_requires_the_exact_current_row
+}
+
+pub fn check_route_key_in_use(rows: &[cma_gateway::provider_observation::Route], key: &str) {
+    let actual = cma_gateway::provider_observation::route_key_in_use(rows, key);
+    let ghost cleared = forall |i: int| 0 <= i < rows.len() ==> rows@[i].agent_api_key_id@ != key@;
+    assert(actual == !cleared); // checks route_key_in_use_rule with check_route_key_in_use in observed_binding::route_custody::key_revocation_refuses_a_reference_on_an_inactive_route
+}
+
 pub fn check_active_route_order(rows: &[cma_gateway::provider_observation::Route], keys: &[String])
     requires
         rows.len() == 2,

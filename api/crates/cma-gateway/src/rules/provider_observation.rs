@@ -108,6 +108,59 @@ pub fn has_active_route(routes: &[Route], bot: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RouteKeyUpdate {
+    Missing,
+    Conflict,
+    Allowed,
+}
+
+// Rule — A route key may change only after the requested row matches the Bot's routing authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures route_key_update_rule(routes@, requested, bot, owned@, result)))]
+pub fn route_key_update(
+    routes: &[Route],
+    requested: &str,
+    bot: &str,
+    owned: &[String],
+) -> RouteKeyUpdate {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= routes.len(),
+            forall |i: int| 0 <= i < index ==> routes@[i].id@ != requested@,
+        decreases routes.len() - index
+    ))]
+    while index < routes.len() {
+        let route = &routes[index];
+        if route.id.as_str() == requested {
+            return if matches_route(route, bot, owned) {
+                RouteKeyUpdate::Allowed
+            } else {
+                RouteKeyUpdate::Conflict
+            };
+        }
+        index += 1;
+    }
+    RouteKeyUpdate::Missing
+}
+
+// Rule — A provider route holds its exact key identifier in every route state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures route_key_in_use_rule(routes@, key, result)))]
+pub fn route_key_in_use(routes: &[Route], key: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= routes.len(),
+            forall |i: int| 0 <= i < index ==> routes@[i].agent_api_key_id@ != key@,
+        decreases routes.len() - index
+    ))]
+    while index < routes.len() {
+        if routes[index].agent_api_key_id.as_str() == key {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ActiveRoute {
     Retained(usize),
     Absent,

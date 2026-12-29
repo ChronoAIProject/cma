@@ -2,7 +2,8 @@
 use super::EffectAdmission;
 use crate::rules::{
     provider_observation::{
-        active_route, matches_bot, matches_route, route_deletion_plan, ActiveRoute,
+        active_route, matches_bot, matches_route, route_deletion_plan, route_key_update,
+        ActiveRoute, RouteKeyUpdate,
     },
     transport::inventory_complete,
 };
@@ -127,6 +128,8 @@ impl NyxidClient {
         route.require(bot, &[key.to_owned()])?;
         Ok(route.id)
     }
+    // Proof open — The selected route's custody decision is proved. The reqwest and Serde
+    // wrapper still needs exact inventory, lease, payload and decoded result correspondence.
     pub async fn set_route_key(
         &self,
         token: &str,
@@ -138,11 +141,16 @@ impl NyxidClient {
     ) -> Result<(), BotError> {
         identifier(route)?;
         let routes = self.routes_for_bot(token, bot).await?;
-        let current = routes
-            .iter()
-            .find(|r| r.id == route)
-            .ok_or(BotError::Unavailable)?;
-        current.require(bot, owned)?;
+        // Inventory decoding already validated the selected row's identifier.
+        match route_key_update(&routes, route, &bot.request.external_bot_id, owned) {
+            RouteKeyUpdate::Missing => return Err(BotError::Unavailable),
+            RouteKeyUpdate::Conflict => {
+                return Err(BotError::Invalid(
+                    "route ownership or routing conflicts with this bot".into(),
+                ));
+            }
+            RouteKeyUpdate::Allowed => {}
+        }
         if let Some(admission) = admission {
             admission.check(bot)?;
         }

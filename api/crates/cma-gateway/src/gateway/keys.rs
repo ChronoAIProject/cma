@@ -2,6 +2,7 @@ use super::{
     nyxid::{complete, identifier, NyxidClient},
     EffectAdmission,
 };
+use crate::rules::provider_observation::route_key_in_use;
 use crate::rules::transport::{
     key_custody_allowed, key_generation_allowed, key_role, whole_second_fraction, KeyPolicy,
     KeyRole,
@@ -157,6 +158,8 @@ impl NyxidClient {
         }
         Ok(key)
     }
+    // Proof open — The route veto is proved. The reqwest wrapper still needs the owned-key
+    // inventory, individual readback, lease and DELETE correspondence.
     pub async fn revoke_key(
         &self,
         token: &str,
@@ -174,12 +177,7 @@ impl NyxidClient {
             return Ok(());
         }
         self.owned_key(token, bot, id).await?;
-        if self
-            .routes_for_bot(token, bot)
-            .await?
-            .iter()
-            .any(|r| r.agent_api_key_id == id)
-        {
+        if route_key_in_use(&self.routes_for_bot(token, bot).await?, id) {
             return Err(BotError::Forbidden);
         }
         if let Some(admission) = admission {
