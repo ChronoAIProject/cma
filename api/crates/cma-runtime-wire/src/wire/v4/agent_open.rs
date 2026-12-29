@@ -19,7 +19,7 @@ pub struct AgentResourcePlan {
 }
 
 impl fmt::Debug for AgentResourcePlan {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the Agent slot and worktree as the resource plan diagnostic. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentResourcePlan")
@@ -50,7 +50,7 @@ pub struct AgentProcessPlan {
 }
 
 impl fmt::Debug for AgentProcessPlan {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the fixed process plan diagnostic. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentProcessPlan")
@@ -99,7 +99,7 @@ pub struct OpenAgentSignInNotice {
 }
 
 impl fmt::Debug for OpenAgentSignInNotice {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render the fixed sign-in notice diagnostic. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OpenAgentSignInNotice")

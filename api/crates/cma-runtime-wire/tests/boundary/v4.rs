@@ -350,3 +350,30 @@ fn control_frames_keep_request_and_receipt_shapes() {
     );
     strict::<RotateCredentialReceipt>(r#"{"rt_op_id":"op","installed":true}"#, "installed");
 }
+
+#[test]
+fn wire_diagnostics_preserve_retained_fields() {
+    let commands = canonical::<CommandPlan>(
+        r#"{"commands":["fixture command"],"timeout_s":8,"total_timeout_s":20,"output_limit":128}"#,
+    );
+    assert_eq!(
+        format!("{commands:?}"),
+        "CommandPlan { command_count: 1, timeout_seconds: 8, total_timeout_seconds: 20, output_limit_bytes: 128 }"
+    );
+    let resources: AgentResourcePlan = serde_json::from_str(
+        r#"{"agent_id":"a","worktree":{"workspace":"repo","name":"tree"},"base":"private-base"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{resources:?}"),
+        r#"AgentResourcePlan { agent_id: AgentSlot("a"), worktree: WorktreeTarget { workspace: "repo", name: "tree" }, .. }"#
+    );
+    let process: AgentProcessPlan = serde_json::from_str(
+        r#"{"program":"fixture","args":["fixture-arg"],"env":{"VAR":"fixture-value"}}"#,
+    )
+    .unwrap();
+    assert_eq!(format!("{process:?}"), "AgentProcessPlan { .. }");
+    let notice: OpenAgentSignInNotice =
+        serde_json::from_str(r#"{"url":"https://example.test/","code":"fixture-code"}"#).unwrap();
+    assert_eq!(format!("{notice:?}"), "OpenAgentSignInNotice { .. }");
+}
