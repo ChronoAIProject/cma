@@ -77,7 +77,8 @@ pub open spec fn removal_lease_result(lease: RemovalLease<'_>, result: bool) -> 
 pub open spec fn removal_restart_result(
     lease: RemovalLease<'_>, deadline_at_ms: i64, now_ms: i64, result: bool,
 ) -> bool {
-    result == (removal_lease_result(lease, true) && now_ms >= deadline_at_ms)
+    exists|valid: bool| #[trigger] removal_lease_result(lease, valid)
+        && result == (valid && now_ms >= deadline_at_ms)
 }
 
 }

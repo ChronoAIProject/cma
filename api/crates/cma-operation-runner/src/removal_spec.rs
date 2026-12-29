@@ -41,8 +41,13 @@ pub open spec fn victim_ids_result(admitted: Seq<&str>, observed: Seq<&str>, res
 }
 
 pub open spec fn victim_set_result(admitted: RemovalVictims<'_>, observed: RemovalVictims<'_>, result: bool) -> bool {
-    result == (same_victim_ids(admitted.agents@, observed.agents@)
-        && same_victim_ids(admitted.worktrees@, observed.worktrees@))
+    exists|agents_match: bool|
+        #[trigger] victim_ids_result(admitted.agents@, observed.agents@, agents_match)
+        && if agents_match {
+            victim_ids_result(admitted.worktrees@, observed.worktrees@, result)
+        } else {
+            !result
+        }
 }
 
 pub open spec fn removal_cascade_result(

@@ -1,7 +1,8 @@
 --- a/src/removal_spec.rs
 +++ b/src/removal_spec.rs
-@@ -79,3 +79,3 @@
+@@ -79,3 +79,4 @@
  ) -> bool {
--    result == (removal_lease_result(lease, true) && now_ms >= deadline_at_ms)
-+    result == (removal_lease_result(lease, true) && now_ms >= deadline_at_ms) || now_ms < deadline_at_ms
- }
+-    exists|valid: bool| #[trigger] removal_lease_result(lease, valid)
++    ||| now_ms < deadline_at_ms
++    ||| exists|valid: bool| #[trigger] removal_lease_result(lease, valid)
+         && result == (valid && now_ms >= deadline_at_ms)

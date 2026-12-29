@@ -11,6 +11,7 @@ pub fn check_removal_identity(input: RemovalLease<'_>)
 
 pub fn check_removal_restart_deadline(input: RemovalLease<'_>)
     requires removal_lease_result(input, true),
+        input.originating_fence <= input.authority_fence,
 {
     let before = removal_restart_due(input, 60, 59);
     assert(!before); // checks removal_restart_result with check_removal_restart_deadline in removal_identity::removal_requires_its_custody_and_accepts_the_deadline_boundary
