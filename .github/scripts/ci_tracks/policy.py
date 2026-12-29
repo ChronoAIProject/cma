@@ -10,11 +10,25 @@ AM = frozenset({"cma", "cma-allocator-qualification"})
 AM_OPTIONAL = frozenset({"cma-journey-probe", "cma-image-manager", "cma-codex-acp"})
 EG = frozenset({"cmaeg"})
 SHARED = frozenset({"layer1-public", "layer2-core", "layer3-adapter",
-                    "layer4-runtime", "cma-service-auth", "cmaeg-core"})
+                    "cma-runtime", "cma-service-auth", "cmaeg-core"})
+RUNTIME_PACKAGES = frozenset({"layer4-runtime", "cma-runtime"})
+RUNTIME_RECIPE = "api/crates/layer4-runtime/Dockerfile"
+RUNTIME_RECIPE_DIRECTORIES = (
+    "api/crates/layer4-runtime/image/",
+    "api/crates/layer4-runtime/src/browser/",
+    "api/crates/layer4-runtime/src/desktop/",
+    "api/crates/layer4-runtime/src/omarchy/",
+)
+RUNTIME_RECIPE_FILES = frozenset({
+    RUNTIME_RECIPE,
+    "api/crates/layer4-runtime/src/desktop-browser.py",
+    "api/crates/layer4-runtime/src/desktop-browser-test.py",
+    "api/crates/layer4-runtime/src/desktop-session.sh",
+})
 TRACKS = frozenset({"am", "eg", "web"})
 BUILD_OWNERS = {
     "api/crates/cma/Dockerfile": {"am"},
-    "api/crates/layer4-runtime/Dockerfile": {"am"},
+    RUNTIME_RECIPE: {"am"},
     "api/crates/cmaeg/Dockerfile": {"eg"},
 }
 RESPONSES_REPLAY_INPUTS = frozenset({
@@ -56,8 +70,12 @@ class Workspace:
         if {p["id"] for p in packages} != set(metadata["workspace_members"]):
             raise ValueError("incomplete workspace metadata")
         self.names = {p["name"] for p in packages}
-        if len(self.names) != len(packages) or not (AM | EG | SHARED) <= self.names:
+        runtime = RUNTIME_PACKAGES & self.names
+        self.shared = (SHARED - RUNTIME_PACKAGES) | runtime
+        if (len(runtime) != 1 or len(self.names) != len(packages)
+                or not (AM | EG | self.shared) <= self.names):
             raise ValueError("missing or ambiguous package ownership")
+        self.runtime = next(iter(runtime))
         if any(not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in self.names):
             raise ValueError("invalid package name")
         self.directories = {}
@@ -92,8 +110,8 @@ class Workspace:
                 if dep.get("kind") != "dev":
                     self.production[p["name"]].add(target)
                 self.reverse[target].add(p["name"])
-        eg_roots = EG | {name for name in self.names - SHARED if name.startswith("cmaeg-")}
-        am_roots = AM | SHARED | (AM_OPTIONAL & self.names)
+        eg_roots = EG | {name for name in self.names - self.shared if name.startswith("cmaeg-")}
+        am_roots = AM | self.shared | (AM_OPTIONAL & self.names)
         # Do not traverse through EG (e.g., via cma's dev-dependency on cmaeg) when
         # computing AM package ownership; EG-only subcrates belong to the eg track.
         am_dependencies = {
@@ -107,15 +125,21 @@ class Workspace:
         if self.owned["am"] | self.owned["eg"] != self.names:
             raise ValueError("workspace package has no product owner")
 
+    def package_for_path(self, path):
+        if path in RUNTIME_RECIPE_FILES or path.startswith(RUNTIME_RECIPE_DIRECTORIES):
+            return self.runtime
+        return next((name for directory, name in self.directories.items()
+                     if path == directory or path.startswith(directory + "/")), None)
+
     def affected(self, path):
-        matches = [name for directory, name in self.directories.items()
-                   if path == directory or path.startswith(directory + "/")]
-        if len(matches) != 1:
+        owner = self.package_for_path(path)
+        if owner is None:
             raise ValueError("unclassified workspace path")
-        return closure(matches, self.reverse)
+        return closure({owner}, self.reverse)
 
 
 def select(paths, workspace=None, force_all=False):
+    shared = workspace.shared if workspace is not None else SHARED
     selected, affected, reasons = set(), set(), []
     if force_all:
         selected.update(TRACKS)
@@ -146,7 +170,7 @@ def select(paths, workspace=None, force_all=False):
                 reasons.append("web-sdk-mongo-contract")
         elif path in {"api/Cargo.toml", "api/Cargo.lock", "api/rust-toolchain.toml"} or path.startswith("api/.cargo/"):
             selected.update({"am", "eg"})
-            affected.update(SHARED)
+            affected.update(shared)
             reasons.append("workspace-configuration")
         elif path.startswith("api/crates/") and workspace is not None:
             try:
@@ -156,13 +180,13 @@ def select(paths, workspace=None, force_all=False):
                 reasons.append("unclassified-workspace-path")
                 continue
             affected.update(changed)
-            if changed & (AM | SHARED):
+            if changed & (AM | shared):
                 selected.add("am")
-            if changed & (EG | SHARED):
+            if changed & (EG | shared):
                 selected.add("eg")
             # A new package inherits its product ownership from the graph.
             for track, owned in workspace.owned.items():
-                if changed & (owned - AM - EG - SHARED):
+                if changed & (owned - AM - EG - shared):
                     selected.add(track)
             reasons.append("workspace-reverse-dependencies")
         else:
@@ -177,7 +201,7 @@ def select(paths, workspace=None, force_all=False):
             # Unknown graph must broaden test coverage as well as job selection.
             packages = ["*"]
         else:
-            extra = SHARED if force_all or selected == TRACKS else affected & SHARED
+            extra = shared if force_all or selected == TRACKS else affected & shared
             packages = sorted(workspace.owned[track] | extra)
         result[track + "_packages"] = packages
     return result

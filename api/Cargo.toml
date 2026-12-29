@@ -12,7 +12,7 @@ members = [
     "crates/cma-sandbox-domain",
     "crates/cma-types",
     "crates/layer3-adapter",
-    "crates/layer4-runtime",
+    "crates/cma-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
     "crates/cma-connections",
