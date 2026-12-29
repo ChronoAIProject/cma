@@ -1,5 +1,5 @@
 use super::{model::timestamp, *};
-use cma_sandbox_domain::backup_retention::retention_is_due;
+use crate::backup_retention::{backup_claim_authority, retention_is_due};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeBackupDeletionMode {
@@ -21,7 +21,7 @@ pub struct HomeBackupDeletionObservation {
 }
 
 impl HomeBackup {
-    // formal: open — Expiry claims invoke the inclusive due check. The state and lease transition also needs an exact contract across the persisted record. | backup_retention::retention_is_due
+    // formal: open — Preserve the validated record and increment both counters while taking the proved claim authority. | backup_retention::backup_claim_authority
     pub fn claim_deletion(
         &self,
         mode: HomeBackupDeletionMode,
@@ -38,13 +38,16 @@ impl HomeBackup {
             (HomeBackupDeletionMode::Erasure, state) => state != HomeBackupState::Deleted,
             _ => false,
         };
-        if !eligible
-            || self.restore_pins != 0
-            || self.lease.as_ref().is_some_and(|previous| {
-                timestamp(&previous.expires_at).is_ok_and(|expires| expires > at)
-            })
-            || lease.fence != self.next_fence
-            || timestamp(&lease.expires_at)? <= at
+        let previous_live = self.lease.as_ref().is_some_and(|previous| {
+            timestamp(&previous.expires_at).is_ok_and(|expires| expires > at)
+        });
+        if !backup_claim_authority(
+            eligible,
+            self.restore_pins,
+            previous_live,
+            self.next_fence,
+            lease.fence,
+        ) || timestamp(&lease.expires_at)? <= at
         {
             return Err(HomeBackupError::Conflict);
         }

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::backup_retention::backup_counter_successor;
+
 const MAX_RETENTION_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,7 +345,7 @@ impl HomeBackup {
 }
 
 pub(super) fn timestamp(value: &str) -> Result<u64, HomeBackupError> {
-    crate::seconds_from_rfc3339(value).ok_or(HomeBackupError::Invalid("noncanonical timestamp"))
+    cma_types::seconds_from_rfc3339(value).ok_or(HomeBackupError::Invalid("noncanonical timestamp"))
 }
 fn nonempty(value: &str) -> Result<(), HomeBackupError> {
     if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
@@ -359,11 +361,9 @@ fn counter(value: u64) -> Result<(), HomeBackupError> {
         Ok(())
     }
 }
+// formal: core — Map an absent counter successor to the exhausted refusal. | backup_retention::backup_counter_successor
 pub fn increment(value: u64) -> Result<u64, HomeBackupError> {
-    value
-        .checked_add(1)
-        .filter(|value| *value <= i64::MAX as u64)
-        .ok_or(HomeBackupError::Exhausted)
+    backup_counter_successor(value).ok_or(HomeBackupError::Exhausted)
 }
 fn validate_authority(lease: Option<&HomeBackupLease>, next: u64) -> Result<(), HomeBackupError> {
     if let Some(lease) = lease {

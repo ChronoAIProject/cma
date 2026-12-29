@@ -30,17 +30,6 @@ pub struct HomeBackupCoverage {
     pub latest_ready_at: Option<String>,
 }
 
-#[async_trait::async_trait]
-pub trait HomeBackupDiscoveryStore: Send + Sync {
-    /// A bounded keyset page over Sandbox authority. An error returns no
-    /// continuation, so callers retry the same page before publishing coverage.
-    async fn backfill_schedules(
-        &self,
-        page: &crate::sandbox::store::PageRequest,
-        now: &str,
-    ) -> Result<crate::sandbox::store::Page<HomeBackupCoverage>, HomeBackupError>;
-}
-
 /// Deletion admission is separate from capture; consumers must keep its writer
 /// disabled until provider deletion and independent absence checks are proved.
 #[async_trait::async_trait]

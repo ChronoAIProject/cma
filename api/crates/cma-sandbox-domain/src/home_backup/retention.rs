@@ -75,7 +75,7 @@ pub fn retain_ready_points(
             let at = std::time::UNIX_EPOCH
                 .checked_add(std::time::Duration::from_secs(expires))
                 .ok_or(HomeBackupError::Exhausted)?;
-            let expires_at = crate::rfc3339_at(at);
+            let expires_at = cma_types::rfc3339_at(at);
             timestamp(&expires_at)?;
             Ok(RetentionDecision {
                 backup_id: id.into(),

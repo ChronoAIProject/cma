@@ -778,9 +778,9 @@ name = "cma-ops"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-sandbox-domain",
  "cma-service-auth",
  "cma-types",
- "layer2-core",
  "mongodb",
  "tokio",
  "uuid",
@@ -899,10 +899,12 @@ dependencies = [
 name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cma-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

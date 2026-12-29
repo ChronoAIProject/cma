@@ -1,6 +1,6 @@
 //! In-memory contract fixture, not evidence of Mongo or provider capability.
 use super::*;
-use layer2_core::sandbox::home_backup::retention::{retain_ready_points, ReadyPoint};
+use cma_sandbox_domain::home_backup::retention::{retain_ready_points, ReadyPoint};
 
 pub(super) const NOW: &str = "2026-11-18T00:00:00Z";
 
@@ -186,7 +186,7 @@ pub(super) fn observation(row: &HomeBackup) -> HomeBackupOrphanObservation {
 }
 
 pub(super) fn candidate(epoch: u64, at: &str) -> HomeBackup {
-    let seconds = layer2_core::seconds_from_rfc3339(at).unwrap();
+    let seconds = cma_types::seconds_from_rfc3339(at).unwrap();
     let value = HomeBackup {
         id: format!("hb-orphan-fixture-{epoch}"),
         sandbox_id: "orphan-fixture".into(),
@@ -217,7 +217,7 @@ pub(super) fn candidate(epoch: u64, at: &str) -> HomeBackup {
         },
         retention: HomeBackupRetention {
             class: HomeBackupRetentionClass::Daily,
-            expires_at: layer2_core::rfc3339_at(
+            expires_at: cma_types::rfc3339_at(
                 std::time::UNIX_EPOCH + Duration::from_secs(seconds + 30 * 86400),
             ),
         },

@@ -1,12 +1,41 @@
 use std::sync::atomic::Ordering;
 
 use cma_ops::{orphans::OrphanSources, ExpiryWorker};
-use layer2_core::sandbox::home_backup::{HomeBackupError, HomeBackupState};
+use cma_sandbox_domain::home_backup::{
+    HomeBackupDeletionMode, HomeBackupError, HomeBackupLease, HomeBackupState,
+};
 use uuid::Uuid;
 
 #[path = "support/worker.rs"]
 mod cluster;
 use cluster::Fixture;
+
+#[test]
+fn backup_claim_refuses_pins_and_fences_before_the_new_lease_timestamp() {
+    let cluster = Fixture::new("registration");
+    let mut backup = cluster.backup.lock().unwrap().clone();
+    let mut lease = HomeBackupLease {
+        holder: "worker:00000000-0000-0000-0000-000000000001".into(),
+        token: "00000000-0000-0000-0000-000000000002".into(),
+        fence: 0,
+        expires_at: "invalid timestamp".into(),
+    };
+    let now = "2026-11-16T02:00:00Z";
+    assert_eq!(
+        backup.claim_deletion(HomeBackupDeletionMode::Expiry, now, lease.clone()),
+        Err(HomeBackupError::Conflict)
+    );
+    lease.fence = 1;
+    assert_eq!(
+        backup.claim_deletion(HomeBackupDeletionMode::Expiry, now, lease.clone()),
+        Err(HomeBackupError::Invalid("noncanonical timestamp"))
+    );
+    backup.restore_pins = 1;
+    assert_eq!(
+        backup.claim_deletion(HomeBackupDeletionMode::Expiry, now, lease),
+        Err(HomeBackupError::Conflict)
+    );
+}
 
 #[tokio::test]
 async fn registration_requires_the_provider_before_the_worker_identity() {

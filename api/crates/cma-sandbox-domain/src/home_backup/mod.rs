@@ -1,4 +1,4 @@
-//! Provider-neutral home backup scheduling and catalog records.
+//! Provider-neutral Home Backup scheduling, retention, and catalog records.
 
 mod deletion;
 mod model;

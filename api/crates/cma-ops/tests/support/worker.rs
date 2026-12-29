@@ -1,5 +1,5 @@
 use cma_ops::{orphans, DeletionProvider};
-use layer2_core::sandbox::home_backup::*;
+use cma_sandbox_domain::home_backup::*;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
@@ -92,7 +92,7 @@ impl HomeBackupDeletionStore for Fixture {
         }
         let mut value = self.backup.lock().unwrap();
         let until = if self.outcome == "short_lease" {
-            layer2_core::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(24))
+            cma_types::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(24))
         } else {
             until.into()
         };
@@ -182,8 +182,8 @@ impl DeletionProvider for Fixture {
             observed_at: self
                 .clock
                 .as_ref()
-                .map_or_else(layer2_core::now_rfc3339, |clock| {
-                    layer2_core::rfc3339_at(
+                .map_or_else(|| cma_types::rfc3339_at(std::time::SystemTime::now()), |clock| {
+                    cma_types::rfc3339_at(
                         std::time::UNIX_EPOCH + Duration::from_secs(clock.load(Ordering::SeqCst)),
                     )
                 }),

@@ -11,6 +11,29 @@ pub fn retention_is_due(expires_at: u64, now: u64) -> bool {
     expires_at <= now
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures backup_counter_successor_rule(value, next)))]
+pub(crate) fn backup_counter_successor(value: u64) -> Option<u64> {
+    if value < i64::MAX as u64 {
+        Some(value + 1)
+    } else {
+        None
+    }
+}
+
+/// Check a deletion claim before parsing the new lease's deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures backup_claim_authority_rule(
+    eligible, restore_pins, previous_live, next_fence, lease_fence, allowed
+)))]
+pub(crate) fn backup_claim_authority(
+    eligible: bool,
+    restore_pins: u32,
+    previous_live: bool,
+    next_fence: u64,
+    lease_fence: u64,
+) -> bool {
+    eligible && restore_pins == 0 && !previous_live && next_fence == lease_fence
+}
+
 /// Validated catalog status for an observed copy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]

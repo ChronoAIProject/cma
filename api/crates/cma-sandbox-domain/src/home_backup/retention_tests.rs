@@ -85,11 +85,11 @@ fn malformed_timestamps_and_duplicate_or_empty_identities_are_refused() {
 
 #[test]
 fn controlled_clock_spans_sgt_midnight_and_deadlines_never_exceed_thirty_days() {
-    let start = crate::seconds_from_rfc3339("2026-11-16T15:30:00Z").unwrap();
+    let start = cma_types::seconds_from_rfc3339("2026-11-16T15:30:00Z").unwrap();
     let points: Vec<_> = (0..192)
         .map(|tick| ReadyPoint {
             backup_id: format!("point-{tick:03}"),
-            ready_at: crate::rfc3339_at(
+            ready_at: cma_types::rfc3339_at(
                 std::time::UNIX_EPOCH + std::time::Duration::from_secs(start + tick * 1800),
             ),
         })
@@ -104,8 +104,8 @@ fn controlled_clock_spans_sgt_midnight_and_deadlines_never_exceed_thirty_days() 
             .iter()
             .find(|p| p.backup_id == decision.backup_id)
             .unwrap();
-        let at = crate::seconds_from_rfc3339(&ready.ready_at).unwrap();
-        let expires = crate::seconds_from_rfc3339(&decision.retention.expires_at).unwrap();
+        let at = cma_types::seconds_from_rfc3339(&ready.ready_at).unwrap();
+        let expires = cma_types::seconds_from_rfc3339(&decision.retention.expires_at).unwrap();
         assert!(expires <= at + 30 * 86400);
         assert!(expires >= at);
     }

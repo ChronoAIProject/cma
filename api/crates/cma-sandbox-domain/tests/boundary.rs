@@ -249,6 +249,22 @@ fn backup_expiry_uses_an_inclusive_deadline() {
 }
 
 #[test]
+fn backup_counter_successor_refuses_past_the_signed_store_bound() {
+    use cma_sandbox_domain::home_backup::{increment, HomeBackupError};
+
+    assert_eq!(increment(0), Ok(1));
+    assert_eq!(
+        increment(9_223_372_036_854_775_806),
+        Ok(9_223_372_036_854_775_807)
+    );
+    assert_eq!(
+        increment(9_223_372_036_854_775_807),
+        Err(HomeBackupError::Exhausted)
+    );
+    assert_eq!(increment(u64::MAX), Err(HomeBackupError::Exhausted));
+}
+
+#[test]
 fn orphan_import_needs_complete_evidence_and_preserves_existing_authority() {
     use cma_sandbox_domain::backup_retention::{
         orphan_disposition, HomeBackupOrphanDecision as Decision, OrphanCatalogStatus as Catalog,

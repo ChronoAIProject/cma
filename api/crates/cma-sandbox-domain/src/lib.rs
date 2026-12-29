@@ -5,6 +5,7 @@
 pub mod admission;
 pub mod backup_retention;
 mod error;
+pub mod home_backup;
 pub mod lease;
 pub mod placement;
 pub mod status;

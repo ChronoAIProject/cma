@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::home_backup::*;
+use cma_sandbox_domain::home_backup::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "../tests/support/worker.rs"]
@@ -151,7 +151,7 @@ async fn worker_rechecks_lease_after_each_provider_step_before_the_next_call() {
         "observe_clock_to_save_boundary",
         "observe_clock_with_save_budget",
     ] {
-        let initial = layer2_core::seconds_from_rfc3339("2026-11-18T00:00:00Z").unwrap();
+        let initial = cma_types::seconds_from_rfc3339("2026-11-18T00:00:00Z").unwrap();
         let clock = Arc::new(AtomicU64::new(initial));
         let mut fixture = Fixture::new(outcome);
         Arc::get_mut(&mut fixture).unwrap().clock = Some(clock.clone());
@@ -205,7 +205,7 @@ fn call_budget_requires_strictly_more_than_its_timeout() {
         expires_at: "2026-11-18T00:01:00Z".into(),
     });
     let expiry = std::time::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339("2026-11-18T00:01:00Z").unwrap());
+        + Duration::from_secs(cma_types::seconds_from_rfc3339("2026-11-18T00:01:00Z").unwrap());
     for seconds in [STORE_SECONDS, STEP_SECONDS + STORE_SECONDS] {
         let budget = Duration::from_secs(seconds);
         assert_eq!(

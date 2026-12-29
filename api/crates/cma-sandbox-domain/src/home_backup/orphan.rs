@@ -1,7 +1,7 @@
 //! Read-only reconciliation decisions; admission still needs durable authority.
 use super::{model::timestamp, HomeBackup, HomeBackupError, HomeBackupState};
-pub use cma_sandbox_domain::backup_retention::HomeBackupOrphanDecision;
-use cma_sandbox_domain::backup_retention::{orphan_disposition, OrphanCatalogStatus};
+pub use crate::backup_retention::HomeBackupOrphanDecision;
+use crate::backup_retention::{orphan_disposition, OrphanCatalogStatus};
 
 /// Fresh, identity-verified inventory evidence. This is not a persisted record
 /// or sufficient metadata to manufacture a ready catalog entry.

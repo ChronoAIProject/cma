@@ -5,7 +5,7 @@
 pub mod catalog_export_authority;
 mod decisions;
 pub mod ledger_indexes;
-use layer2_core::sandbox::home_backup::{
+use cma_sandbox_domain::home_backup::{
     HomeBackup, HomeBackupDeletionObservation, HomeBackupDeletionStore, HomeBackupError,
 };
 use std::{sync::Arc, time::Duration};

@@ -1,7 +1,7 @@
 //! Bounded discovery. Catalog admission owns leases and transactional rechecks.
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use layer2_core::sandbox::home_backup::{HomeBackupError, HomeBackupOrphanObservation};
+use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupOrphanObservation};
 
 #[cfg(test)]
 pub(super) use crate::decisions::MAX_SCAN_PAGES;

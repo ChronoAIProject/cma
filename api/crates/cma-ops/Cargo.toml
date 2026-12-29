@@ -7,10 +7,10 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 cma-service-auth = { path = "../cma-service-auth" }
 mongodb.workspace = true
-layer2-core.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
