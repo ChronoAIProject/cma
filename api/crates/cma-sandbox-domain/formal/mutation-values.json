@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "replacements": [
+    {
+      "function": "admission::classify_request",
+      "file": "crates/cma-sandbox-domain/src/admission.rs",
+      "function_sha256": "ae421cef012f5534cb7ec027eb586fbb28d7abad71b8c135de0b9833d1d45b77",
+      "generated": "Default::default()",
+      "value": {
+        "variant": "AdmissionDecision::Admit"
+      },
+      "test": "cma-sandbox-domain::boundary$admission_cases::failed_sandbox_refuses_turns_for_live_agents",
+      "reason": "Admit a turn on a failed sandbox for a live agent."
+    },
+    {
+      "function": "error::SandboxModelError::invalid_value",
+      "file": "crates/cma-sandbox-domain/src/error.rs",
+      "function_sha256": "d7f5a24387d8d15aa1c018faea26365060461af067f0407ecec6e0a96ee7dacf",
+      "generated": "Default::default()",
+      "value": {
+        "record": {
+          "path": "SandboxModelError::InvalidValue",
+          "fields": {
+            "field": "status"
+          }
+        }
+      },
+      "test": "cma-sandbox-domain::boundary$validation_errors",
+      "reason": "Return the same field name for every validation error."
+    },
+    {
+      "function": "status::SandboxStatus::transition",
+      "file": "crates/cma-sandbox-domain/src/status.rs",
+      "function_sha256": "e1141a4771e98a66f92fe6a0b8fdf4f4c47267773fe2a3b43192a404477fe8b3",
+      "generated": "Ok(Default::default())",
+      "value": {
+        "ok": {
+          "variant": "SandboxStatus::Active"
+        }
+      },
+      "test": "cma-sandbox-domain::boundary$completed_transitions_return_the_requested_status",
+      "reason": "Return a working state instead of the requested final SandboxStatus value."
+    },
+    {
+      "function": "status::WorkspaceStatus::transition",
+      "file": "crates/cma-sandbox-domain/src/status.rs",
+      "function_sha256": "df8ea24c1927a671f1730483d1ae91160594f38b992ebf0d812d806309975f6e",
+      "generated": "Ok(Default::default())",
+      "value": {
+        "ok": {
+          "variant": "WorkspaceStatus::Ready"
+        }
+      },
+      "test": "cma-sandbox-domain::boundary$completed_transitions_return_the_requested_status",
+      "reason": "Return a working state instead of the requested final WorkspaceStatus value."
+    },
+    {
+      "function": "status::WorktreeStatus::transition",
+      "file": "crates/cma-sandbox-domain/src/status.rs",
+      "function_sha256": "b4bc840327ae5efd04f641f5076ee23ad2bc5ee61f26e08365cfbb3d48c601c4",
+      "generated": "Ok(Default::default())",
+      "value": {
+        "ok": {
+          "variant": "WorktreeStatus::Ready"
+        }
+      },
+      "test": "cma-sandbox-domain::boundary$completed_transitions_return_the_requested_status",
+      "reason": "Return a working state instead of the requested final WorktreeStatus value."
+    },
+    {
+      "function": "status::AgentStatus::transition",
+      "file": "crates/cma-sandbox-domain/src/status.rs",
+      "function_sha256": "54ad70a485c0222d132089c0e17cb0e92b5614d8f73f6698e5cba7ebef8eaea8",
+      "generated": "Ok(Default::default())",
+      "value": {
+        "ok": {
+          "variant": "AgentStatus::Ready"
+        }
+      },
+      "test": "cma-sandbox-domain::boundary$completed_transitions_return_the_requested_status",
+      "reason": "Return a working state instead of the requested final AgentStatus value."
+    }
+  ]
+}

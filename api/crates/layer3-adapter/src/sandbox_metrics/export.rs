@@ -1,199 +1,34 @@
-use super::*;
-use crate::{AdapterError, Result};
+use super::{contract, PhysicalSeries, RawPhysicalSeries, ReportingExport, Selection};
+use crate::Result;
 
+// formal: blocked — Pass the exact selection and preserve the established adapter error. | error conversion | Cross-crate proof evidence is open for the contract call and error mapping. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
 pub fn selector(selection: &Selection) -> Result<String> {
-    selection.validate()?;
-    let names = selection
-        .names
-        .iter()
-        .map(|v| v.replace('.', "\\."))
-        .collect::<Vec<_>>()
-        .join("|");
-    // Values are backend-created DNS labels. JSON escaping also protects the
-    // regex backslash when embedded in a Prometheus string literal.
-    let quoted_names = serde_json::to_string(&format!("^(?:{names})$")).map_err(|_| invalid())?;
-    let container = if selection.metric.is_volume() {
-        ""
-    } else {
-        ",container=\"runtime\""
-    };
-    Ok(format!(
-        "{}{{cluster=\"{}\",namespace=\"{}\",job=\"{SOURCE_JOB}\",metrics_path=\"{}\",{}=~{}{}}}",
-        selection.metric.name(),
-        selection.cluster,
-        selection.namespace,
-        selection.metric.metrics_path(),
-        selection.metric.identity_label(),
-        quoted_names,
-        container
-    ))
+    contract::selector(&selection.as_contract()).map_err(Into::into)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Export {
-    metric: BTreeMap<String, String>,
-    values: Vec<Option<f64>>,
-    timestamps: Vec<u64>,
-}
-
-struct DecodedSeries {
-    name: String,
-    labels: BTreeMap<String, String>,
-    samples: Vec<(u64, Option<f64>)>,
-}
-
+// formal: blocked — Pass the exact selection and preserve the established adapter error. | error conversion | Cross-crate proof evidence is open for the contract call and error mapping. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
 pub fn decode_export(body: &[u8], selection: &Selection) -> Result<Vec<PhysicalSeries>> {
-    let export = decode_reporting_export(body, selection)?;
-    if !export.ambiguous_names.is_empty() {
-        return Err(invalid());
-    }
-    Ok(export.series)
+    contract::decode_export(body, &selection.as_contract()).map_err(Into::into)
 }
 
+// formal: blocked — Pass the exact selection and preserve the established adapter error. | error conversion | Cross-crate proof evidence is open for the contract call and error mapping. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
+pub fn decode_raw_export(body: &[u8], selection: &Selection) -> Result<Vec<RawPhysicalSeries>> {
+    contract::decode_raw_export(body, &selection.as_contract()).map_err(Into::into)
+}
+
+// formal: blocked — Pass the exact selection and preserve the established adapter error. | error conversion | Cross-crate proof evidence is open for the contract call and error mapping. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
 pub(super) fn decode_reporting_export(
     body: &[u8],
     selection: &Selection,
 ) -> Result<ReportingExport> {
-    let mut named = BTreeMap::new();
-    let mut ambiguous_names = BTreeSet::new();
-    for mut series in decode_series(body, selection)? {
-        if ambiguous_names.contains(&series.name) {
-            continue;
-        }
-        match named.entry(series.name.clone()) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                // Conflicting values also invalidate this name when the
-                // physical labels agree.
-                if !normalize_samples(&mut series.samples, |left, right| left == right) {
-                    ambiguous_names.insert(series.name);
-                    continue;
-                }
-                entry.insert(PhysicalSeries {
-                    metric: selection.metric,
-                    name: series.name,
-                    labels: series.labels,
-                    samples: series
-                        .samples
-                        .into_iter()
-                        .map(|(timestamp_ms, value)| Sample {
-                            at: timestamp_ms as f64 / 1000.0,
-                            value,
-                        })
-                        .collect(),
-                });
-            }
-            std::collections::btree_map::Entry::Occupied(entry) => {
-                ambiguous_names.insert(entry.remove_entry().0);
-            }
-        }
-    }
-    Ok(ReportingExport {
-        series: named.into_values().collect(),
-        ambiguous_names,
-    })
-}
-
-pub fn decode_raw_export(body: &[u8], selection: &Selection) -> Result<Vec<RawPhysicalSeries>> {
-    decode_series(body, selection)?
-        .into_iter()
-        .map(|mut series| {
-            if !normalize_samples(&mut series.samples, |left, right| {
-                left.map(f64::to_bits) == right.map(f64::to_bits)
-            }) {
-                return Err(invalid());
-            }
-            let samples = series
-                .samples
-                .into_iter()
-                .map(|(timestamp_ms, value)| {
-                    Ok(RawSample {
-                        timestamp_ms,
-                        value: value.ok_or_else(invalid)?,
-                    })
-                })
-                .collect::<Result<_>>()?;
-            Ok(RawPhysicalSeries {
-                metric: selection.metric,
-                name: series.name,
-                labels: series.labels,
-                samples,
-            })
-        })
-        .collect()
-}
-
-fn decode_series(body: &[u8], selection: &Selection) -> Result<Vec<DecodedSeries>> {
-    selection.validate()?;
-    if body.len() > super::transport::MAX_RESPONSE_BYTES {
-        return Err(invalid());
-    }
-    let from_ms = selection.from.checked_mul(1000).ok_or_else(invalid)?;
-    let to_ms = selection.to.checked_mul(1000).ok_or_else(invalid)?;
-    let mut series: BTreeMap<BTreeMap<String, String>, DecodedSeries> = BTreeMap::new();
-    for line in body.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
-        let row: Export = serde_json::from_slice(line).map_err(|_| invalid())?;
-        let name = row
-            .metric
-            .get(selection.metric.identity_label())
-            .ok_or_else(invalid)?;
-        if row.metric.get("__name__").map(String::as_str) != Some(selection.metric.name())
-            || row.metric.get("cluster") != Some(&selection.cluster)
-            || row.metric.get("namespace") != Some(&selection.namespace)
-            || row.metric.get("job").map(String::as_str) != Some(SOURCE_JOB)
-            || row.metric.get("metrics_path").map(String::as_str)
-                != Some(selection.metric.metrics_path())
-            || (!selection.metric.is_volume()
-                && row.metric.get("container").map(String::as_str) != Some("runtime"))
-            || !selection.names.contains(name)
-            || row.values.len() != row.timestamps.len()
-            || row.values.len() > 300_000
-        {
-            return Err(invalid());
-        }
-        // Split export lines for the same label set can be combined. Separate
-        // physical incarnations can share the exported series name.
-        let entry = series
-            .entry(row.metric.clone())
-            .or_insert_with(|| DecodedSeries {
-                name: name.clone(),
-                labels: row.metric.clone(),
-                samples: Vec::new(),
-            });
-        for (timestamp_ms, value) in row.timestamps.into_iter().zip(row.values) {
-            if value.is_some_and(|value| !value.is_finite() || value < 0.0)
-                || timestamp_ms < from_ms
-                || timestamp_ms > to_ms
-            {
-                return Err(invalid());
-            }
-            entry.samples.push((timestamp_ms, value));
-        }
-    }
-    Ok(series.into_values().collect())
-}
-
-fn normalize_samples(
-    samples: &mut Vec<(u64, Option<f64>)>,
-    same_value: impl Fn(Option<f64>, Option<f64>) -> bool,
-) -> bool {
-    samples.sort_by_key(|&(timestamp_ms, _)| timestamp_ms);
-    if samples
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0 && !same_value(pair[0].1, pair[1].1))
-    {
-        return false;
-    }
-    samples.dedup_by_key(|sample| sample.0);
-    true
-}
-fn invalid() -> AdapterError {
-    AdapterError::Unavailable("monitoring response is incomplete, ambiguous or invalid".into())
+    contract::decode_reporting_export(body, &selection.as_contract()).map_err(Into::into)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{RawSample, Sample, SourceMetric};
     use super::*;
+    use std::collections::BTreeSet;
     fn selection() -> Selection {
         Selection {
             cluster: "prod".into(),
@@ -381,15 +216,15 @@ mod tests {
         .join("\n");
         let parsed = decode_raw_export(raw.as_bytes(), &selected).unwrap();
         assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].labels["container_id"], "one");
+        assert_eq!(parsed[0].label("container_id"), Some("one"));
         assert_eq!(
-            parsed[0].samples,
-            vec![RawSample {
+            parsed[0].samples(),
+            &[RawSample {
                 timestamp_ms: timestamp,
                 value: 3.25
             }]
         );
-        assert_eq!(parsed[1].samples[0].timestamp_ms, timestamp + 1);
+        assert_eq!(parsed[1].samples()[0].timestamp_ms, timestamp + 1);
         assert!(decode_export(raw.as_bytes(), &selected).is_err());
     }
 

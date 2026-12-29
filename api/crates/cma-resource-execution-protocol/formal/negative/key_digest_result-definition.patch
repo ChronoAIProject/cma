@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -76,3 +76,3 @@
+     match result {
+-        Ok(bytes) => key_digest_decoded(text, bytes),
++        Ok(_) => key_digest_text_valid(text),
+         Err(error) => error == ProtocolError::InvalidIdentity && !key_digest_text_valid(text),

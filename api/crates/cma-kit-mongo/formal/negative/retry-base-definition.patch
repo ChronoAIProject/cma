@@ -1,0 +1,7 @@
+--- a/src/retry/rules_spec.rs
++++ b/src/retry/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn retry_base_rule(attempt: usize, result: Option<u64>) -> bool {
+-        let doubles = if attempt >= 4 { 3nat } else { (attempt - 1) as nat };
++        let doubles = if attempt >= 4 { 2nat } else { (attempt - 1) as nat };
+         let delay = 10 * pow(2, doubles);

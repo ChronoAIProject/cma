@@ -1,0 +1,399 @@
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
+use cma_gateway::gateway::client::{GatewayClient, GatewayEndpoints};
+use layer2_core::{
+    bots::{Bot, BotError},
+    resource_access::ResourceOwner,
+    SubjectId,
+};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+fn bot() -> Bot {
+    let agent = json!({
+        "profile_id":"agp_fixture", "revision":1, "digest":"fixture",
+        "content":{"model":"fixture","thinking_effort":"medium","permission_level":"guarded",
+            "skills":[],"system_prompt":""},
+        "published_at":"2026-01-01T00:00:00Z"
+    });
+    let sandbox = json!({
+        "profile_id":"sbp_fixture","revision":1,"digest":"fixture",
+        "content":{"cpu_millis":1000,"memory_mib":2048,"nyxid_services":[],
+            "agent_provider":"codex","model_access":"chronoai_managed","max_workspaces":1,
+            "max_agents_per_workspace":1,"workspace_profiles":[],"software_install_commands":[],
+            "environment_variables":[]},
+        "published_at":"2026-01-01T00:00:00Z"
+    });
+    let workspace = json!({
+        "profile_id":"wkp_fixture","revision":1,"digest":"fixture",
+        "content":{"name":"fixture","location":{"type":"directory","name":"fixture"},
+            "setup_commands":[],"agent_profiles":[]},
+        "published_at":"2026-01-01T00:00:00Z"
+    });
+    serde_json::from_value(json!({
+        "bot_id":"bot_fixture","owner":"member-id",
+        "request":{"name":"Fixture","connection_ref":"connection_fixture",
+            "profile":{"id":"agp_fixture","revision":1},
+            "admission":{"type":"all"},"reply":{"auto_final":true,"ack_after_ms":0}},
+        "profiles":{"event_worker_profile":{"reference":{"id":"event_fixture","revision":1},
+            "snapshot":{"fixture":"pin"},"digest":"fixture"},
+            "resolved_model":"fixture","agent":agent,"sandbox":sandbox,"workspace":workspace},
+        "provider":"cma_codex","record_id":"record_fixture","resources":{"credentials":{}},
+        "state":"active","generation":1,"revision":1,"creation_key_hash":"fixture",
+        "request_fingerprint":"fixture","created_at":"2026-01-01T00:00:00Z",
+        "updated_at":"2026-01-01T00:00:00Z"
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn channel_observation_requires_exact_binding_owner_record_version_and_level() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let channel = json!({
+        "channel_id":"channel_fixture","record_id":"record_fixture","version":1,
+        "provider":{"slug":"cma_codex","binding_id":"binding_fixture","level":"l2","refused":[]},
+        "endpoints":{"nyxid_callback_url":format!("{base}/v1/callbacks/channel_fixture"),
+            "custom_event_url":format!("{base}/v1/channels/channel_fixture/events")},
+        "definition":{"record_id":"record_fixture","owner":{"kind":"human","subject":"member-id"},
+            "profile":{"fixture":"pin"},"sources":[],"connection_ref":"connection_fixture",
+            "secrets":{"agent_key_hash":"sha256:fixture"}}
+    });
+    let response = Arc::new(Mutex::new(channel.clone()));
+    let app = Router::new()
+        .route(
+            "/v1/channel-records/record_fixture",
+            get(|State(value): State<Arc<Mutex<Value>>>| async move {
+                (
+                    StatusCode::OK,
+                    [("cmaeg-protocol-version", "1")],
+                    Json(value.lock().unwrap().clone()),
+                )
+            }),
+        )
+        .with_state(response.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = GatewayClient::new(
+        reqwest::Client::new(),
+        GatewayEndpoints {
+            base_url: &base,
+            public_url: &base,
+            public_api_url: &base,
+            public_api_aliases: &[],
+        },
+        "https://identity.example".into(),
+    )
+    .unwrap();
+    let bot = bot();
+    assert_eq!(
+        bot.resource_owner(),
+        ResourceOwner::Person {
+            subject: SubjectId::new("member-id")
+        }
+    );
+    let found = client
+        .channel("fixture-grant", &bot)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.channel.binding_id, "binding_fixture");
+    assert_eq!(found.channel.record_id, "record_fixture");
+    assert_eq!(found.channel.level, "l2");
+    assert_eq!(found.channel.version, 1);
+    assert_eq!(found.agent_key_hash, "fixture");
+    assert_eq!(found.route_key_id, "");
+    assert!(found.route_ids.is_empty());
+
+    for (path, wrong) in [
+        ("/record_id", json!("other")),
+        ("/definition/record_id", json!("other")),
+        ("/definition/owner/subject", json!("other")),
+        ("/definition/owner/kind", json!("organization")),
+        ("/definition/connection_ref", json!("other")),
+        ("/definition/profile", json!({"fixture":"other"})),
+        ("/provider/slug", json!("other")),
+        ("/provider/level", json!("l0")),
+        ("/provider/level", json!("l6")),
+        ("/version", json!(0)),
+        ("/channel_id", json!("")),
+        ("/channel_id", json!("a".repeat(513))),
+    ] {
+        let mut broken = channel.clone();
+        *broken.pointer_mut(path).unwrap() = wrong;
+        *response.lock().unwrap() = broken;
+        assert!(
+            matches!(
+                client.channel("fixture-grant", &bot).await,
+                Err(BotError::Unavailable)
+            ),
+            "{path}"
+        );
+    }
+    server.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn effect_reservation_requires_exact_work_and_a_live_deadline() {
+    use cma_gateway::gateway::EffectAdmission;
+    use layer2_core::bots::{BotEffect, BotOperation, BotWork};
+    use std::time::{Duration, SystemTime};
+
+    let mut bot = bot();
+    assert!(matches!(
+        EffectAdmission::from_bot(&bot),
+        Err(BotError::Conflict)
+    ));
+    bot.work = Some(BotWork {
+        id: "work_fixture".into(),
+        operation: BotOperation::Create,
+        step: "channel".into(),
+        generation: 1,
+        holder: Some("worker_fixture".into()),
+        expires_at: None,
+        effect_protocol: 0,
+        effect: None,
+    });
+    assert!(matches!(EffectAdmission::from_bot(&bot), Ok(None)));
+
+    let work = bot.work.as_mut().unwrap();
+    work.effect_protocol = 2;
+    assert!(matches!(
+        EffectAdmission::from_bot(&bot),
+        Err(BotError::Conflict)
+    ));
+    bot.work.as_mut().unwrap().effect_protocol = 1;
+    assert!(matches!(
+        EffectAdmission::from_bot(&bot),
+        Err(BotError::Conflict)
+    ));
+    bot.work.as_mut().unwrap().effect = Some(BotEffect {
+        id: "effect_fixture".into(),
+        step: "channel".into(),
+        deadline: layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(30)),
+    });
+    let admitted = EffectAdmission::from_bot(&bot).unwrap().unwrap();
+    assert_eq!(admitted.check(&bot), Ok(()));
+    let mut different = bot.clone();
+    different.work.as_mut().unwrap().generation = 2;
+    assert_eq!(admitted.check(&different), Err(BotError::Conflict));
+    let mut different = bot.clone();
+    different.bot_id = "bot_other".into();
+    assert_eq!(admitted.check(&different), Err(BotError::Conflict));
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert_eq!(admitted.check(&bot), Err(BotError::Conflict));
+}
+
+#[tokio::test]
+async fn provider_observations_require_exact_bot_route_and_inventory() {
+    use cma_gateway::gateway::nyxid::{NyxidClient, Route};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let bot_doc = json!({
+        "id":"bot-provider", "user_id":"member-id", "platform":"telegram",
+        "platform_bot_username":"fixture", "is_active":true,
+    });
+    let api = Arc::new(Mutex::new(bot_doc.clone()));
+    let server = tokio::spawn({
+        let api = api.clone();
+        async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .fallback(|State(value): State<Arc<Mutex<Value>>>| async move {
+                        Json(value.lock().unwrap().clone())
+                    })
+                    .with_state(api),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    let mut bot = bot();
+    bot.request.external_bot_id = "bot-provider".into();
+    assert_eq!(
+        serde_json::to_value(client.bot("fixture-grant", &bot).await.unwrap()).unwrap(),
+        bot_doc
+    );
+    for (field, wrong) in [
+        ("id", json!("other")),
+        ("user_id", json!("other")),
+        ("platform", json!("other")),
+        ("is_active", json!(false)),
+    ] {
+        let mut changed = bot_doc.clone();
+        changed[field] = wrong;
+        *api.lock().unwrap() = changed;
+        assert!(
+            matches!(
+                client.bot("fixture-grant", &bot).await,
+                Err(BotError::Forbidden)
+            ),
+            "{field}"
+        );
+    }
+    let route_doc = json!({
+        "id":"route-fixture", "channel_bot_id":"bot-provider", "platform":"telegram-new",
+        "agent_api_key_id":"key-fixture", "platform_conversation_id":"*",
+        "default_agent":true, "is_active":true,
+    });
+    let route: Route = serde_json::from_value(route_doc.clone()).unwrap();
+    let keys = ["key-fixture".into()];
+    assert_eq!(route.require(&bot, &keys), Ok(()));
+    assert_eq!(
+        route.require(&bot, &["key-other".into()]),
+        Err(BotError::Invalid(
+            "route ownership or routing conflicts with this bot".into()
+        ))
+    );
+    assert_eq!(
+        route.require(&bot, &["other".into(), "key-fixture".into()]),
+        Ok(())
+    );
+    assert!(matches!(
+        route.require(&bot, &[]),
+        Err(BotError::Invalid(_))
+    ));
+    for (field, wrong) in [
+        ("channel_bot_id", json!("other")),
+        ("channel_bot_id", Value::Null),
+        ("platform", json!("other")),
+        ("agent_api_key_id", json!("other")),
+        ("platform_conversation_id", json!("private")),
+        ("default_agent", json!(false)),
+    ] {
+        let mut changed = route_doc.clone();
+        changed[field] = wrong;
+        let observed: Route = serde_json::from_value(changed).unwrap();
+        assert!(
+            matches!(observed.require(&bot, &keys), Err(BotError::Invalid(_))),
+            "{field}"
+        );
+    }
+    let mut additive = route_doc.clone();
+    additive["provider_note"] = "ignored".into();
+    *api.lock().unwrap() = json!({"conversations":[additive], "total":1});
+    assert_eq!(
+        serde_json::to_value(&client.routes("fixture-grant").await.unwrap()[0]).unwrap(),
+        route_doc
+    );
+    api.lock().unwrap()["total"] = 2.into();
+    assert!(matches!(
+        client.routes("fixture-grant").await,
+        Err(BotError::Unavailable)
+    ));
+    let items = (0..=1000)
+        .map(|i| {
+            let mut row = route_doc.clone();
+            row["id"] = format!("route-{i}").into();
+            row
+        })
+        .collect::<Vec<_>>();
+    *api.lock().unwrap() = json!({"conversations":&items[..1000], "total":1000});
+    assert_eq!(client.routes("fixture-grant").await.unwrap().len(), 1000);
+    *api.lock().unwrap() = json!({"conversations":items, "total":1001});
+    assert!(matches!(
+        client.routes("fixture-grant").await,
+        Err(BotError::Unavailable)
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn provider_key_observation_requires_exact_owner_and_route_custody() {
+    use cma_gateway::gateway::nyxid::NyxidClient;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let key = json!({
+        "id":"key-fixture", "name":"cma:bot:bot_fixture:route:1","is_active":true,
+        "scopes":"proxy read","allowed_service_ids":[],"allowed_node_ids":[],
+        "allow_all_services":false,"allow_all_nodes":false,
+        "credential_source":{"type":"personal"},"platform":"generic",
+        "purpose":"general","scheduled_write_enabled":false
+    });
+    let api = Arc::new(Mutex::new(key.clone()));
+    let server = tokio::spawn({
+        let api = api.clone();
+        async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .fallback(|State(value): State<Arc<Mutex<Value>>>| async move {
+                        Json(value.lock().unwrap().clone())
+                    })
+                    .with_state(api),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    let bot = bot();
+    assert_eq!(
+        client
+            .owned_key("fixture", &bot, "key-fixture")
+            .await
+            .unwrap()
+            .id,
+        "key-fixture"
+    );
+    for (field, wrong) in [
+        (
+            "credential_source",
+            json!({"type":"org","org_id":"member-id"}),
+        ),
+        ("scopes", json!("proxy write")),
+        ("allow_all_services", json!(true)),
+        ("allow_all_nodes", json!(true)),
+        ("allow_auto_connected_services", json!(true)),
+        ("allowed_service_ids", json!(["service-fixture"])),
+        ("allowed_node_ids", json!(["node-fixture"])),
+        ("platform", json!("telegram")),
+        ("purpose", json!("other")),
+        ("scheduled_write_enabled", json!(true)),
+        ("bindings_count", json!(1)),
+    ] {
+        let mut invalid = key.clone();
+        invalid[field] = wrong;
+        *api.lock().unwrap() = invalid;
+        assert!(
+            matches!(
+                client.owned_key("fixture", &bot, "key-fixture").await,
+                Err(BotError::Forbidden)
+            ),
+            "{field}"
+        );
+    }
+    server.abort();
+}
+
+#[test]
+fn provider_key_expiry_rejects_fractional_changes_before_bson_rounding() {
+    use cma_gateway::gateway::keys::matches_expiry;
+
+    let requested = "2026-10-23T01:35:42Z";
+    assert!(matches_expiry(
+        Some("2026-10-23T09:35:42.000000000+08:00"),
+        requested
+    ));
+    assert!(!matches_expiry(
+        Some("2026-10-23T01:35:42.000000001Z"),
+        requested
+    ));
+    assert!(!matches_expiry(
+        Some("2026-10-23T01:35:42.0000000001Z"),
+        requested
+    ));
+    assert!(!matches_expiry(
+        Some("2026-10-23T01:35:42+01:00"),
+        requested
+    ));
+    assert!(!matches_expiry(None, requested));
+}

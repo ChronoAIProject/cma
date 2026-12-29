@@ -1,0 +1,7 @@
+--- a/src/runtime/state_spec.rs
++++ b/src/runtime/state_spec.rs
+@@ -9,3 +9,3 @@
+         let lowercase = expected[i];
+-        byte == lowercase || byte as int + 32 == lowercase as int
++        byte == lowercase || byte as int + 31 == lowercase as int
+     }

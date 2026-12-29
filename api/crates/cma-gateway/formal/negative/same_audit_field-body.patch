@@ -1,0 +1,7 @@
+--- a/src/rules/audit.rs
++++ b/src/rules/audit.rs
+@@ -10,3 +10,3 @@
+         (Some(observed), Some(expected)) => observed == expected,
+-        (None, None) => true,
++        (None, _) => true,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -85,3 +85,3 @@
+         }
+-        (ClosingBinding::Share { .. }, None) => None,
++        (ClosingBinding::Share { watermark, .. }, None) => Some((true, watermark)),
+     }

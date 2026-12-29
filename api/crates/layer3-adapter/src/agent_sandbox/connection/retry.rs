@@ -1,11 +1,16 @@
-use http::{Method, Request, Response};
+use cma_sandbox_adapter::native_pool_write;
+#[cfg(test)]
+use http::Method;
+use http::{Request, Response};
 use kube::client::{retry::RetryPolicy, Body};
 use tower::{
     retry::{Policy, RetryLayer},
     BoxError,
 };
 
-use super::super::{allocation_dispatch::SingleCreateDispatch, pool::API_VERSION};
+use super::super::allocation_dispatch::SingleCreateDispatch;
+#[cfg(test)]
+use super::super::pool::API_VERSION;
 
 #[derive(Clone)]
 pub(super) struct NativeRetry(RetryPolicy);
@@ -42,22 +47,6 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
     }
 }
 
-fn native_pool_write(request: &Request<Body>) -> bool {
-    matches!(
-        *request.method(),
-        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-    ) && matches!(
-        request
-            .uri()
-            .path()
-            .strip_prefix("/apis/")
-            .and_then(|path| path.strip_prefix(API_VERSION))
-            .and_then(|path| path.strip_prefix("/namespaces/"))
-            .and_then(|path| path.split('/').nth(1)),
-        Some("sandboxclaims" | "sandboxwarmpools" | "sandboxtemplates")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +75,12 @@ mod tests {
     }
 
     #[test]
+    fn pool_api_version_alias_preserves_the_exact_const() {
+        const VERSION: &str = API_VERSION;
+        assert_eq!(VERSION, "extensions.agents.x-k8s.io/v1beta1");
+    }
+
+    #[test]
     fn scopes_single_dispatch_to_native_pool_mutations() {
         for resource in ["sandboxclaims", "sandboxwarmpools", "sandboxtemplates"] {
             for suffix in ["", "/fixture", "/fixture/status"] {
@@ -109,6 +104,30 @@ mod tests {
         ] {
             let request = Request::patch(path).body(Body::empty()).unwrap();
             assert!(!native_pool_write(&request));
+        }
+    }
+
+    #[test]
+    fn retry_policy_refuses_unmarked_pool_writes_and_keeps_other_clone_candidates() {
+        let pool = "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/test/sandboxclaims/fixture";
+        let other = "/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes/fixture";
+        for (method, path, expected) in [
+            (Method::PATCH, pool, false),
+            (Method::GET, pool, true),
+            (Method::PATCH, other, true),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::from(b"{}".to_vec()))
+                .unwrap();
+            let mut policy = NativeRetry(RetryPolicy::server_retry());
+            let clone =
+                <NativeRetry as Policy<Request<Body>, Response<()>, BoxError>>::clone_request(
+                    &mut policy,
+                    &request,
+                );
+            assert_eq!(clone.is_some(), expected, "{} {path}", request.method());
         }
     }
 }

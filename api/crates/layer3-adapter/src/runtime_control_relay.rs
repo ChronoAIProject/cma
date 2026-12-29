@@ -3,10 +3,10 @@
 
 use sha2::{Digest as _, Sha256};
 
-pub const PROGRAM: &str = "/usr/bin/python3";
-pub const NATIVE_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
-pub const RELAY_FLAG: &str = "--relay";
-pub const RUNTIME_PORT_STR: &str = "9090";
+pub use cma_runtime_wire::runtime_control_relay::{
+    native_command, NATIVE_PROGRAM, PROGRAM, RELAY_FLAG, RUNTIME_PORT_STR,
+};
+
 pub const SCRIPT: &str = include_str!("runtime_control_relay.py");
 // Retained previous relay script digests for rolling upgrades across replicas.
 const RETAINED_SCRIPT_SHA256: [[u8; 32]; 2] = [
@@ -24,10 +24,6 @@ const RETAINED_SCRIPT_SHA256: [[u8; 32]; 2] = [
 
 pub fn command() -> [&'static str; 5] {
     [PROGRAM, "-I", "-u", "-c", SCRIPT]
-}
-
-pub fn native_command() -> [&'static str; 3] {
-    [NATIVE_PROGRAM, RELAY_FLAG, RUNTIME_PORT_STR]
 }
 
 pub fn matches_command_line(bytes: &[u8]) -> bool {

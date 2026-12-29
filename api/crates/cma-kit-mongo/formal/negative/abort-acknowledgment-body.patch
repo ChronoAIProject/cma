@@ -1,0 +1,7 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -146,3 +146,3 @@
+ pub(crate) fn abort_acknowledged(concern: bool, labels: bool, numeric_success: bool) -> bool {
+-    !concern && !labels && numeric_success
++    !concern && numeric_success
+ }

@@ -1,0 +1,7 @@
+--- a/src/activity.rs
++++ b/src/activity.rs
+@@ -106,3 +106,3 @@
+         match self {
+-            Self::Web => "web",
++            Self::Web => "wrong",
+             Self::Api => "api",

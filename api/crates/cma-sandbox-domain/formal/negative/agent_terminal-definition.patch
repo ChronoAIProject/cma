@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -97,4 +97,4 @@
+
+ pub open spec fn agent_terminal(status: AgentStatus, terminal: bool) -> bool {
+-    terminal == (status is Deleted)
++    terminal == (status is Deleted) || status is Deleting
+ }

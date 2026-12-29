@@ -1,0 +1,7 @@
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -63,3 +63,3 @@
+     pub fn new(items: Vec<T>, next_cursor: Option<String>) -> Self {
+-        Self { items, next_cursor }
++        Self { items, next_cursor: None }
+     }

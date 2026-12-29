@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn target_id_rule(length: usize, maximum: usize, unpadded: bool, dot_segment: bool, has_control: bool, result: bool) -> bool {
+-    result == !(length == 0 || length > maximum || !unpadded || dot_segment || has_control)
++    result ==> !(length == 0 || length > maximum || !unpadded || dot_segment || has_control)
+ }

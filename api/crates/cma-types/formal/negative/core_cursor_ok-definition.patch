@@ -1,0 +1,12 @@
+--- a/src/activity/filters_spec.rs
++++ b/src/activity/filters_spec.rs
+@@ -126,8 +126,3 @@
+ pub open spec fn valid_cursor(s: Seq<u8>, r: bool) -> bool {
+-    r == (3 <= s.len() <= 256 && exists|sep: int| {
+-        &&& #[trigger] first_colon(s, sep)
+-        &&& sign_end(s) < sep && sep + 1 < s.len()
+-        &&& all_digits(s, sign_end(s), sep)
+-        &&& decimal_value(s, sign_end(s), sep) <= max_magnitude(s)
+-    })
++    true
+ }

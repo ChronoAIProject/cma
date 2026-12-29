@@ -21,3 +21,126 @@ url.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 uuid.workspace = true
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "kit"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify NyxID and service credentials and handle browser sessions."
+items = [
+    "AuthError", "AuthError::Configuration", "AuthError::Forbidden",
+    "AuthError::Unauthenticated", "AuthError::Unavailable", "NyxIdAuth",
+    "NyxIdAuth::authenticate", "NyxIdAuth::issuer", "NyxIdAuth::new", "Principal",
+    "Principal::expires_at", "Principal::permissions", "Principal::require",
+    "Principal::subject", "Service", "Service::EventGateway", "Service::permission_prefix",
+    "Service::slug", "ServiceKeyAuth", "ServiceKeyAuth::authenticate", "ServiceKeyAuth::new",
+    "ServiceKeyPrincipal", "ServiceKeyPrincipal::expires_at",
+    "ServiceKeyPrincipal::issued_at", "ServiceKeyPrincipal::key_id",
+    "ServiceKeyPrincipal::permissions", "ServiceKeyPrincipal::require",
+    "ServiceKeyPrincipal::subject", "browser", "browser::BrowserAuth",
+    "browser::BrowserAuth::new", "browser::BrowserAuth::protect",
+    "browser::BrowserAuth::routes", "browser::migrate", "browser::validator",
+    "is_service_key", "session", "session::router",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Share key refresh, retry handling and database grant checks."
+items = [
+    "mongodb_authority", "mongodb_authority::MongoAuthorityMode",
+    "mongodb_authority::MongoAuthorityMode::Isolated",
+    "mongodb_authority::MongoAuthorityMode::SharedSchema",
+    "mongodb_authority::MongoAuthorityMode::from_env",
+    "mongodb_authority::MongoAuthorityMode::parse",
+    "mongodb_authority::is_readonly_get_parameter_privilege",
+    "mongodb_authority::verify_shared_schema", "retry_after", "retry_after::RetryAfter",
+    "retry_after::RetryAfter::after", "retry_after::RetryAfter::later",
+    "retry_after::RetryAfter::remaining", "retry_after::RetryAfter::seconds", "signing_keys",
+    "signing_keys::Cache", "signing_keys::Cache::keys_for", "signing_keys::Cache::new",
+    "signing_keys::Cache::new_with_retry_after", "signing_keys::Cache::new_with_timeout",
+    "signing_keys::Cache::new_with_timeout_and_retry_after",
+    "signing_keys::Cache::with_fetcher", "signing_keys::Config",
+    "signing_keys::Config::cooldown", "signing_keys::Config::max_body_bytes",
+    "signing_keys::Config::max_endpoints", "signing_keys::Config::new",
+    "signing_keys::Config::ttl", "signing_keys::FetchFuture", "signing_keys::Fetcher",
+    "signing_keys::Fetcher::fetch", "signing_keys::KeySet", "signing_keys::KeySet::contains",
+    "signing_keys::Outcome", "signing_keys::Outcome::Capacity",
+    "signing_keys::Outcome::Cooldown", "signing_keys::Outcome::Cooldown::error",
+    "signing_keys::Outcome::Cooldown::retry_after", "signing_keys::Outcome::FlightLost",
+    "signing_keys::Outcome::Refresh", "signing_keys::Outcome::Refresh::error",
+    "signing_keys::Outcome::Refresh::retry_after", "signing_keys::Outcome::Throttled",
+    "signing_keys::Outcome::UnknownKey", "signing_keys::TransportCause",
+    "signing_keys::TransportCause::BodyRead", "signing_keys::TransportCause::BodyTimeout",
+    "signing_keys::TransportCause::Connection", "signing_keys::TransportCause::Http429",
+    "signing_keys::TransportCause::Http502", "signing_keys::TransportCause::Http503",
+    "signing_keys::TransportCause::Timeout", "signing_keys::TransportFailure",
+    "signing_keys::TransportFailure::Body", "signing_keys::TransportFailure::Bounds",
+    "signing_keys::TransportFailure::Request", "signing_keys::TransportFailure::Status",
+    "signing_keys::TransportFailure::Transient",
+    "signing_keys::TransportFailure::Transient::cause",
+    "signing_keys::TransportFailure::Transient::retry_after",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the HTTP request audit messages."
+items = [
+    "request_audit", "request_audit::Client", "request_audit::Client::Api",
+    "request_audit::Client::Cli", "request_audit::Client::Sdk", "request_audit::Client::Web",
+    "request_audit::Credential", "request_audit::Credential::Bearer",
+    "request_audit::Credential::OwnerKey", "request_audit::Credential::WebSession",
+    "request_audit::Event", "request_audit::Event::Bind",
+    "request_audit::Event::Bind::identity", "request_audit::Event::Bind::request_id",
+    "request_audit::Event::Finish", "request_audit::Event::Finish::request_id",
+    "request_audit::Event::Finish::status", "request_audit::Event::Reserve",
+    "request_audit::Event::Reserve::method", "request_audit::Event::Reserve::request_id",
+    "request_audit::Event::Reserve::route", "request_audit::Event::request_id",
+    "request_audit::Identity", "request_audit::Identity::client",
+    "request_audit::Identity::credential", "request_audit::Identity::organization",
+    "request_audit::Identity::scope", "request_audit::Identity::subject",
+    "request_audit::PATH", "request_audit::Scope", "request_audit::Scope::Organization",
+    "request_audit::Scope::Personal", "request_audit::WRITE_PERMISSION",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Add public items used by just one service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Choose a caller’s cookie policy, routes or permissions."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma-gateway", "cma", "cma-am-auth", "cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Both services need the same authentication transport or verification rule."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cma-am-auth", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The caller owns a login flow or a permission mapping."
+instead = ["cma-am-auth", "cmaeg"]

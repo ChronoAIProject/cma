@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -12,3 +12,3 @@
+         && policy.purpose@ == "general"@ && policy.exact_node_ids;
+-    result == (authorized && !excessive && needs_route_constraints)
++    result ==> (authorized && !excessive && needs_route_constraints)
+ }

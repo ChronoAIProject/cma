@@ -1,0 +1,139 @@
+use crate::rules::delegated_routes::delegated_route;
+use crate::rules::{
+    canonical_route_segment, creation_owner_allowed, delegated_request_allowed,
+    personal_creation_route,
+};
+use axum::http::Method;
+use layer2_core::{bots::BotError, resource_access::ResourceOwner};
+
+/// Match canonical local routes only. Neither headers nor proxy/auth/admin
+/// destinations can be selected by the model. Existing handlers enforce access.
+// Proof open — Prove the target text envelope, path splitting and byte observation, and exact HTTP method inputs to the verified route and idempotency rules.
+pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
+    if target.len() > 4096 || target.chars().any(char::is_control) || target.contains(['#', '\\']) {
+        return Err(refused());
+    }
+    let (path, _) = target.split_once('?').unwrap_or((target, ""));
+    let parts = path.split('/').collect::<Vec<_>>();
+    if !parts
+        .iter()
+        .skip(1)
+        .all(|part| canonical_route_segment(part.as_bytes()))
+    {
+        return Err(refused());
+    }
+    let read = method == Method::GET;
+    let post = method == Method::POST;
+    let update = method == Method::PUT;
+    let delete = method == Method::DELETE;
+    let allowed = delegated_route(&parts, read, post, update, delete);
+    if !delegated_request_allowed(
+        read,
+        allowed,
+        key.is_some(),
+        key.map_or(0, str::len),
+        allowed
+            && !read
+            && key.is_some_and(|v| v.len() <= 256 && v.bytes().all(|b| b.is_ascii_graphic())),
+    ) {
+        return Err(refused());
+    }
+    Ok(())
+}
+// formal: no decision — Construct the fixed delegated-operation refusal.
+fn refused() -> BotError {
+    BotError::Invalid("This operation is not available through delegated CMA access; mutations require an idempotency key.".into())
+}
+
+/// These legacy creation handlers infer personal ownership from the caller.
+/// Organization membership must never silently create a personal resource.
+// Proof open — Prove the exact http Method and ResourceOwner projections, path splitting and refusal conversion around the typed ownership rule.
+pub fn validate_owner(
+    method: &Method,
+    target: &str,
+    owner: &ResourceOwner,
+) -> Result<(), BotError> {
+    if method != Method::POST || !matches!(owner, ResourceOwner::Organization { .. }) {
+        return Ok(());
+    }
+    let path = target.split('?').next().unwrap_or_default();
+    let parts: Vec<_> = path.split('/').collect();
+    if !creation_owner_allowed(
+        method == Method::POST,
+        matches!(owner, ResourceOwner::Organization { .. }),
+        personal_creation_route(&parts),
+    ) {
+        return Err(BotError::Invalid(
+            "This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn organization_creation_refusal_preserves_personal_and_query_handling() {
+        let subject = layer2_core::SubjectId::new("fixture");
+        let organization = ResourceOwner::Organization {
+            subject: subject.clone(),
+        };
+        let person = ResourceOwner::Person { subject };
+        let path = "/api/v1/sandboxes?organization=fixture";
+        assert_eq!(
+            validate_owner(&Method::POST, path, &organization),
+            Err(BotError::Invalid("This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into()))
+        );
+        assert_eq!(validate_owner(&Method::POST, path, &person), Ok(()));
+        assert_eq!(validate_owner(&Method::GET, path, &organization), Ok(()));
+        assert_eq!(
+            validate_owner(
+                &Method::POST,
+                "/api/v1/sandboxes/sbx_one/workspaces",
+                &organization
+            ),
+            Ok(())
+        );
+    }
+    #[test]
+    fn ordinary_operations_are_bounded_and_require_mutation_identity() {
+        for path in [
+            "/api/v1/sandboxes?organization=org-a",
+            "/api/v1/agents/agt_one",
+            "/api/v2/responses/resp_one",
+        ] {
+            assert!(validate(&Method::GET, path, None).is_ok());
+        }
+        assert!(validate(
+            &Method::POST,
+            "/api/v1/workspaces/wks_one/agents",
+            Some("create-one")
+        )
+        .is_ok());
+        assert!(validate(&Method::POST, "/api/v1/workspaces/wks_one/agents", None).is_err());
+    }
+    #[test]
+    fn authority_routes_and_encoded_or_external_destinations_are_never_forwarded() {
+        for path in [
+            "https://other.test/api/v1/sandboxes",
+            "//other.test/api/v1/sandboxes",
+            "/api/v1/admin/settings",
+            "/api/v1/cmaeg/bindings",
+            "/api/v1/agent-delegations/operations",
+            "/api/v2/agents/agt_one/responses/resp_one/send-now",
+            "/auth/logout",
+            "/api/v1/sandboxes/%2e%2e/admin",
+            "/api/v1/sandboxes/../admin",
+            "/api/v1/sandboxes//x",
+            "/api/v1/sandboxes/x#y",
+            "/api/v1/bots",
+        ] {
+            assert!(validate(&Method::GET, path, None).is_err(), "{path}");
+            assert!(
+                validate(&Method::POST, path, Some("key")).is_err(),
+                "{path}"
+            );
+        }
+    }
+}

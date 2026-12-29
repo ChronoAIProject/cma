@@ -1,0 +1,85 @@
+//! Validate the retained ownership fields of decoded provider observations.
+use super::transport::{exact_provider_route, provider_bot_matches};
+#[allow(
+    unused_imports,
+    reason = "Verus reads the wire fields without their Serde implementations"
+)]
+use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("provider_observation_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub struct ChannelBot {
+    pub id: String,
+    pub user_id: String,
+    pub platform: String,
+    pub platform_bot_username: String,
+    pub is_active: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub struct Route {
+    pub id: String,
+    pub channel_bot_id: Option<String>,
+    pub platform: String,
+    pub agent_api_key_id: String,
+    pub platform_conversation_id: String,
+    pub default_agent: bool,
+    pub is_active: bool,
+}
+
+// Rule — The active provider Bot must have the requested Bot ID and owner on a supported platform.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_bot_rule(observed, bot_id, owner_id, result)))]
+pub fn matches_bot(observed: &ChannelBot, bot_id: &str, owner_id: &str) -> bool {
+    provider_bot_matches(
+        bot_id,
+        owner_id,
+        observed.id.as_str(),
+        observed.user_id.as_str(),
+        observed.is_active,
+        observed.platform.as_str(),
+    )
+}
+
+// Rule — The observed route must select the original Bot and one held key as the default for all conversations.
+#[allow(
+    clippy::manual_map,
+    reason = "Verus checks the optional String projection directly"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_route_rule(route, bot_id, held@, result)))]
+pub fn matches_route(route: &Route, bot_id: &str, held: &[String]) -> bool {
+    let observed_bot = match &route.channel_bot_id {
+        Some(id) => Some(id.as_str()),
+        None => None,
+    };
+    exact_provider_route(
+        bot_id,
+        observed_bot,
+        route.platform.as_str(),
+        holds_key(held, route.agent_api_key_id.as_str()),
+        route.platform_conversation_id.as_str(),
+        route.default_agent,
+    )
+}
+
+// Rule — The held-key list must contain the exact observed key identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == held_key(keys@, requested)))]
+pub fn holds_key(keys: &[String], requested: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= keys.len(),
+            forall |i: int| 0 <= i < index ==> keys@[i]@ != requested@,
+        decreases keys.len() - index
+    ))]
+    while index < keys.len() {
+        if keys[index].as_str() == requested {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}

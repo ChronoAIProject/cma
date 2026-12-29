@@ -1,0 +1,7 @@
+--- a/src/retry/rules.rs
++++ b/src/retry/rules.rs
+@@ -39,3 +39,3 @@
+         Jitter::RandomSeed(seed) => rotated_nibble(seed, attempt),
+-        Jitter::Counter(raw) => raw % 8,
++        Jitter::Counter(raw) => raw % 7,
+     }

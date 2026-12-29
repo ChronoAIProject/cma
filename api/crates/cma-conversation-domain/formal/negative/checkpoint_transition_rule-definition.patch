@@ -1,0 +1,11 @@
+--- a/src/checkpoint_transition_spec.rs
++++ b/src/checkpoint_transition_spec.rs
+@@ -8,7 +8,7 @@
+     result: Result<(), CheckpointTurnMismatch>,
+ ) -> bool {
+     if before.active_turn_sequence != Some(sequence) || !before.active_owner_message {
+-        result == Err(CheckpointTurnMismatch) && after == before
++        result == Err(CheckpointTurnMismatch)
+     } else {
+         let recorded = if outcome == TurnOutcome::Completed && before.active_gap_frames > 0 {
+             TurnOutcome::Failed

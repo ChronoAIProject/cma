@@ -1,0 +1,7 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -64,3 +64,3 @@
+ pub fn allows(caps: &[Capability], requested: Capability) -> bool {
+-    caps.contains(&requested)
++    !caps.contains(&requested)
+ }

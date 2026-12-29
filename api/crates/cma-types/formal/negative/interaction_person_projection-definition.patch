@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_spec.rs
++++ b/src/resource_access/share_spec.rs
+@@ -17,3 +17,3 @@
+         ResourceOwner::Person { subject } => result.is_some()
+-            && (result->Some_0)@ == subject.0@,
++            && (subject.0@ == ""@ || (result->Some_0)@ == subject.0@),
+         ResourceOwner::Organization { .. } => result.is_none(),

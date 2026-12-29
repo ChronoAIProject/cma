@@ -93,7 +93,7 @@ mod read_transaction;
 pub(crate) use budget::inventory as turn_budget_inventory;
 #[cfg(test)]
 pub(crate) mod budget_test_fixture;
-mod channel_storage_retention;
+use cma_gateway::channel_storage_retention;
 mod checkpoint_capture;
 mod checkpoint_objects;
 mod checkpoint_storage;
@@ -268,6 +268,8 @@ mod sandboxes;
 mod sandboxes_tests;
 pub(crate) mod schema;
 #[cfg(test)]
+mod stored_format_pins_tests;
+#[cfg(test)]
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;
 }
@@ -416,7 +418,10 @@ pub use trigger_definitions::MongoTriggerDefinitionStore;
 
 pub(crate) mod event_workers;
 pub(crate) mod isolation;
-mod legacy_finalization;
+use cma_gateway::legacy_finalization;
+#[cfg(test)]
+#[path = "legacy_finalization/tests.rs"]
+mod legacy_finalization_tests;
 mod legacy_reuse_lifecycle;
 mod legacy_sandbox;
 pub(crate) mod runtime_routing;

@@ -1,22 +1,15 @@
 //! Production Bot effects over the CMAEG and NyxID HTTP contracts.
-mod client;
-pub(crate) mod connections;
-mod keys;
-mod nyxid;
-mod profile;
+pub(crate) use cma_gateway::gateway::connections;
+use cma_gateway::gateway::{channel_deletion, client, keys, nyxid, profile, EffectAdmission};
 #[cfg(test)]
 mod tests;
 pub(crate) mod unbind;
-mod wire;
 use crate::{
     auth::{keys::KeyIssuer, AuthState},
     config::GatewayConfig,
 };
 use layer2_core::{bots::*, sandbox::binding::ProvidedCredential, SubjectId};
 use std::{sync::Arc, time::Duration};
-
-mod effect_admission;
-use effect_admission::EffectAdmission;
 
 pub(crate) struct GatewayBots {
     auth: Arc<dyn OwnerTokens>,
@@ -73,7 +66,7 @@ impl GatewayBots {
             auth,
             gateway: client::GatewayClient::new(
                 http.clone(),
-                config,
+                config.endpoints(),
                 nyxid_url.trim_end_matches('/').into(),
             )?,
             nyxid: nyxid::NyxidClient {
