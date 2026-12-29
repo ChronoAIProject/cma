@@ -20,7 +20,6 @@ pub const RETAINED_LIMIT_KIB: usize = 24 * 1024;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEADLINE_SECS: u64 = 120;
 
-pub const RSS_PREFIX: &[u8] = b"VmRSS:";
 pub const AFFINITY_PREFIX: &[u8] = b"Cpus_allowed_list:";
 
 // Rule — A status field starts with the entire supplied prefix, byte for byte.

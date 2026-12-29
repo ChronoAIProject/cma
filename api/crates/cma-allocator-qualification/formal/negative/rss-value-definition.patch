@@ -1,0 +1,7 @@
+--- a/src/status_range_spec.rs
++++ b/src/status_range_spec.rs
+@@ -99,3 +99,3 @@
+     match result {
+-        None => rss_range_rule(status, None),
++        None => true,
+         Some(value) => exists |start: usize, end: usize|

@@ -1,5 +1,7 @@
 // The independent Verus client imports the same executable bodies as run.
 pub mod qualification_rules {
+    pub use crate::status_range::*;
+
     pub use crate::rules::{
         allocation_step, allocation_step_rule, before_deadline, block_dimensions,
         block_dimensions_rule, checkpoint, checkpoint_rule, complete_workers, completion_rule,

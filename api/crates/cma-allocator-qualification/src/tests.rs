@@ -637,3 +637,22 @@ fn lifecycle_keeps_exact_checkpoints_and_failure_precedence() {
         }
     }
 }
+
+#[test]
+fn procfs_fields_find_the_first_line_and_trim_utf8_whitespace() {
+    let status = "XVmRSS: 90 kB\r\nVmRSS:\u{85}\u{1680}+42\u{202f}kB\u{3000}\r\nVmRSS: 90 kB";
+    assert_eq!(status::parse_rss_kib(status).unwrap(), 42);
+    let status = "VmRSS:\u{2007}\r\nVmRSS: 42 kB";
+    assert_eq!(
+        status::parse_rss_kib(status).unwrap_err().to_string(),
+        "VmRSS in KiB is unavailable"
+    );
+
+    let sample = "Cpus_allowed_list:\u{a0}\u{2000}0-7\u{205f}\u{2028}\r\nCpus_allowed_list: 9";
+    assert_eq!(status::parse_affinity(sample).unwrap(), "0-7");
+    let sample = "Cpus_allowed_list:\u{200b}0-7\u{feff}";
+    assert_eq!(
+        status::parse_affinity(sample).unwrap(),
+        "\u{200b}0-7\u{feff}"
+    );
+}

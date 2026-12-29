@@ -1,5 +1,6 @@
 use cma_allocator_qualification::qualification_rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -280,6 +281,54 @@ proof fn pin_completion() {
     assert(completion_rule(Err(71u32), true, Err(83u32), Err(CompletionError::Reported(71))));
     assert(!completion_rule(Err(71u32), true, Err(83u32), Err(CompletionError::WorkerPanicked)));
     assert(completion_rule(Ok(37), false, Ok::<usize, u32>(43), Ok((37, 43))));
+}
+
+}
+
+verus! {
+
+pub fn check_leading_space_width() {
+    let bytes: &[u8] = &[32u8, 48];
+    let width = leading_space_width(bytes);
+    proof {
+        assert(bytes@ =~= seq![32u8, 48]);
+        assert(bytes@.take(1) =~= seq![32u8]);
+        assert(unicode_space(bytes@.take(1)));
+    }
+    assert(width == 1); // checks leading_space as leading-space with check_leading_space_width in public_run_checks_foreign_frees_and_propagates_failures
+}
+
+pub fn check_trailing_space_width() {
+    let bytes: &[u8] = &[65u8, 13];
+    let width = trailing_space_width(bytes);
+    proof {
+        assert(bytes@ =~= seq![65u8, 13]);
+        assert(bytes@.skip(1) =~= seq![13u8]);
+        assert(bytes@.skip(0) =~= bytes@);
+        assert(unicode_space(bytes@.skip(1)));
+        assert(!unicode_space(bytes@.skip(0)));
+    }
+    assert(width == 1); // checks trailing_space as trailing-space with check_trailing_space_width in public_run_checks_foreign_frees_and_propagates_failures
+}
+
+pub fn check_trim_range(bytes: &[u8]) {
+    let bounds = trim_range(bytes);
+    assert(bounds.0 <= bounds.1 && bounds.1 <= bytes@.len()); // checks trimmed_range as trimmed-range with check_trim_range in public_run_checks_foreign_frees_and_propagates_failures
+}
+
+pub fn check_value_range(status: &[u8], prefix: &[u8]) {
+    let result = value_range(status, prefix);
+    assert(result is None ==> first_status_field_rule(status@, prefix@, None)); // checks status_value_range as status-value-range with check_value_range in public_run_checks_foreign_frees_and_propagates_failures
+}
+
+pub fn check_rss_range(status: &str) {
+    let result = rss_range(status);
+    assert(status_value_range(status.spec_bytes(), b"VmRSS:"@, result)); // checks rss_range_rule as rss-range with check_rss_range in public_run_checks_foreign_frees_and_propagates_failures
+}
+
+pub fn check_rss_value(status: &str) {
+    let value = rss_value(status);
+    assert(value is None ==> first_status_field_rule(status.spec_bytes(), b"VmRSS:"@, None)); // checks rss_value_rule as rss-value with check_rss_value in public_run_checks_foreign_frees_and_propagates_failures
 }
 
 }

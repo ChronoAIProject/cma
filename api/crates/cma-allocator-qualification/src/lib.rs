@@ -4,6 +4,7 @@
 
 mod rules;
 mod status;
+mod status_range;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
@@ -78,7 +79,7 @@ impl Block {
 }
 
 impl Drop for Block {
-    // formal: blocked — Free the owned pointer before decrementing the live count. | allocator effects | Raw deallocation and atomic publication have no Verus contract here. | public_run_checks_foreign_frees_and_propagates_failures
+    // formal: blocked — Free the owned pointer before decrementing the live count. | std::alloc::dealloc and AtomicUsize::fetch_sub | The allocator consumes the live pointer and layout before the atomic count publication. Both calls are library effects. | public_run_checks_foreign_frees_and_propagates_failures
     fn drop(&mut self) {
         // SAFETY: Block has sole ownership, is never cloned, and records the
         // current layout after realloc. Moving it across threads transfers ownership.
