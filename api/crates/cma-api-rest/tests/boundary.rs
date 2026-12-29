@@ -771,7 +771,10 @@ fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
         claim_id: Some("d".repeat(32)),
         operation_id: None,
     };
-    let identity = lookup.identity(&owner, &deployment).unwrap();
+    let identity = {
+        let expected = deployment.clone();
+        lookup.identity(&owner, &expected).unwrap()
+    };
     assert_eq!(identity.operation, Operation::Sandbox);
     assert_eq!(identity.owner.as_str(), "owner");
     assert_eq!(identity.key, "ordinary-operation");
