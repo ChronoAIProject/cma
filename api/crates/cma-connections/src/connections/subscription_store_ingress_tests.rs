@@ -5,8 +5,8 @@ use crate::connections::{
     subscriptions::{NativeLogin, NativeSubscriptionAuth},
     SubscriptionError,
 };
+use cma_sandbox_adapter::ingress_budget::{AdmittedError, ClassBounds, IngressBudget};
 use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
-use layer3_adapter::ingress_budget::{AdmittedError, ClassBounds, IngressBudget};
 use std::time::{Duration, SystemTime};
 
 fn plan(bytes: usize) -> AllocationPlan {

@@ -14,6 +14,7 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
+use cma_sandbox_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use layer2_core::{
     resource_access::CredentialSource,
     trigger_domain::{
@@ -21,7 +22,6 @@ use layer2_core::{
     },
     Caller, ServiceId, SubjectId,
 };
-use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;

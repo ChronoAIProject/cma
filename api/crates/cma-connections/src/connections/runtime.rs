@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use layer2_core::{profiles::ModelAccess, AgentId, SandboxId, SubjectId};
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     hosted::{HostedSubscriptionCredential, HostedSubscriptionSource},
     AdapterError, AgentSlot, RuntimeCredential, RuntimeHandle,
 };
+use layer2_core::{profiles::ModelAccess, AgentId, SandboxId, SubjectId};
 
 use super::ConnectionSandboxStore;
 
@@ -49,7 +49,7 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
         agent: &AgentSlot,
         force_refresh: bool,
         previous_account: Option<&str>,
-    ) -> layer3_adapter::Result<HostedSubscriptionCredential> {
+    ) -> cma_sandbox_adapter::Result<HostedSubscriptionCredential> {
         let id = SandboxId(sandbox_id.to_owned());
         if let Some(sandbox) = self
             .store

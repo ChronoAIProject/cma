@@ -1,9 +1,9 @@
 use std::{borrow::Borrow, time::SystemTime};
 
-use layer2_core::SubjectId;
-use layer3_adapter::ingress_budget::{
+use cma_sandbox_adapter::ingress_budget::{
     AdmittedError, AdmittedOperation, IngressOwnershipPolicy, SharedOwned,
 };
+use layer2_core::SubjectId;
 
 use cma_auth::SecretValue;
 

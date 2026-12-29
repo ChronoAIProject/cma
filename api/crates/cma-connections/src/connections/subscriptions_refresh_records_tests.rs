@@ -1,7 +1,7 @@
 use super::*;
 use crate::connections::{native_codex::DeviceLogin, subscription_store::PendingLogin};
+use cma_sandbox_adapter::ingress_budget::{sizing, ClassBounds, IngressBudget};
 use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
-use layer3_adapter::ingress_budget::{sizing, ClassBounds, IngressBudget};
 
 fn plan(bytes: usize) -> AllocationPlan {
     AllocationPlan::checked("refresh candidate fixture", &[bytes]).unwrap()

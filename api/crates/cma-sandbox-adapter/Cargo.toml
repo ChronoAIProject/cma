@@ -3085,11 +3085,11 @@ text = "Keep supervisor execution in cma-runtime. Use cma-runtime-wire for super
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["layer3-adapter"]
+crates = ["cma-connections", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Call the neutral Sandbox port from layer2-core or construct the selected control-plane adapter and its technical ports in cma."
+text = "Call the neutral Sandbox port from layer2-core or construct the selected control-plane adapter and its technical ports in cma. Use the ingress and hosted credential types from cma-connections."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

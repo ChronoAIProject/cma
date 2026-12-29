@@ -1,6 +1,6 @@
 //! Owner-bound connections, completed before resource admission.
 
-use layer3_adapter::ingress_budget::{AdmissionRefusal, AllocationPlan};
+use cma_sandbox_adapter::ingress_budget::{AdmissionRefusal, AllocationPlan};
 
 mod browser;
 mod native_codex;
