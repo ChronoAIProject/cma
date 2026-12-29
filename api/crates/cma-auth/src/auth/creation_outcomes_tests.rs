@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::{body::Body, http::Request, routing::post, Extension, Json, Router};
-use layer1_public::rest::creation_outcomes::LOOKUP_PATH;
+use layer1_public::rest::creation_outcomes::{AuthorizedLookup, LOOKUP_PATH};
 use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
 use serde_json::json;
 use tower::ServiceExt;

@@ -10,6 +10,7 @@ use tower::ServiceExt as _;
 
 use super::*;
 use crate::auth::{persistence::MemoryAuthStore, AuthMode};
+use layer1_public::AuthenticatedSubject;
 
 #[test]
 fn only_explicit_routes_bypass_ambient_auth() {
