@@ -24,7 +24,6 @@ pub enum Event {
 }
 
 impl Event {
-    // formal: no decision — Return the original request ID from any audit event.
     pub fn request_id(&self) -> &str {
         match self {
             Self::Reserve { request_id, .. }

@@ -137,26 +137,24 @@ fn rejected(projection: bool) -> Response {
     )
 }
 
-// formal: core — Select the audit grant before verifying current machine permissions. | auth::worker_credentials::audit_writer::required_audit_grant
-fn verify<'a>(
-    auth: &'a AuthState,
-    token: &'a str,
-    subject: &'a str,
+// formal: blocked — Verify the provider subject, audit grant and both machine capabilities. | audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
+async fn verify(
+    auth: &AuthState,
+    token: &str,
+    subject: &str,
     audit: bool,
-) -> impl std::future::Future<Output = Result<Option<SubjectId>, ()>> + 'a {
+) -> Result<Option<SubjectId>, ()> {
+    let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
+        return Ok(None);
+    };
     let required_grant = audit_writer::required_audit_grant(audit);
-    async move {
-        let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
-            return Ok(None);
-        };
-        if !audit_writer::has_required_grant(&names, required_grant) {
-            return Ok(None);
-        }
-        let grants = crate::permissions::capabilities_from_permissions(names);
-        Ok((grants.allows(Capability::ManageProviderBindings)
-            && grants.allows(Capability::ManageGatewayRecords))
-        .then_some(subject))
+    if !audit_writer::has_required_grant(&names, required_grant) {
+        return Ok(None);
     }
+    let grants = crate::permissions::capabilities_from_permissions(names);
+    Ok((grants.allows(Capability::ManageProviderBindings)
+        && grants.allows(Capability::ManageGatewayRecords))
+    .then_some(subject))
 }
 
 pub(super) struct RuntimeSwitchReaderBinding {
