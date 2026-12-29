@@ -99,4 +99,78 @@ pub fn check_rollback_finality(target: RollbackReceiver<'_>)
     assert(fenced);
 }
 
+pub fn check_retry_clock_projection(now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: i64)
+    requires
+        i64::MIN as int <= now_ms as int + wait_ms as int <= i64::MAX as int,
+        i64::MIN as int <= now_ms as int + wait_ms as int - elapsed_ms as int <= i64::MAX as int,
+{
+    let ready_at = retry_timestamp(now_ms, wait_ms, elapsed_ms, deadline_ms);
+    let ghost translated = now_ms as int + wait_ms as int - elapsed_ms as int;
+    assert(translated <= deadline_ms as int ==> ready_at as int == translated);
+    assert(translated > deadline_ms as int ==> ready_at == deadline_ms);
+}
+
+pub fn check_rollback_cause_scope(create_credential_expiry: bool, scope: RollbackScope) {
+    let applies = rollback_cause_applies(create_credential_expiry, scope);
+    assert(!create_credential_expiry ==> applies);
+    assert(create_credential_expiry && applies ==> scope is SandboxCreate);
+    assert(scope is SandboxCreate ==> applies);
+}
+
+pub fn check_rollback_authority_fields(
+    expected: Option<RollbackAuthority<'_>>, observed: RollbackAuthority<'_>,
+) {
+    let matches_authority = rollback_authority_matches(expected, observed);
+    if let Some(admitted) = expected {
+        assert(matches_authority ==> admitted.action_key@ == observed.action_key@);
+        assert(matches_authority ==> admitted.runtime_generation == observed.runtime_generation);
+        assert(matches_authority ==> admitted.owner_member@ == observed.owner_member@);
+        assert(matches_authority ==> admitted.owner_epoch == observed.owner_epoch);
+    } else {
+        assert(!matches_authority);
+    }
+}
+
+pub fn check_allocation_cleanup(
+    expected: RollbackAllocation<'_>, observed: RollbackAllocation<'_>,
+    requests_fenced: bool, inventory_complete: bool, pod_count: usize,
+) {
+    let complete = rollback_target_is_quiescent(RollbackFinality::Allocation {
+        expected, observed, late_requests_fenced: requests_fenced,
+        inventory_complete, surviving_pods: pod_count,
+    });
+    assert(complete ==> requests_fenced && inventory_complete && pod_count == 0);
+    assert(complete ==> expected.allocation_id@.len() > 0);
+    assert(complete ==> expected.allocation_id@ == observed.allocation_id@);
+    assert(complete && expected.claim is None ==> observed.claim is None);
+    assert(complete && expected.controller is None ==> observed.controller is None);
+}
+
+pub fn check_agent_slot_cleanup(
+    expected: RollbackReceiver<'_>, observed: RollbackReceiver<'_>,
+    old_fence: u64, new_fence: u64, process_count: usize,
+) {
+    let complete = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected, observed, old_fence, new_fence, surviving_processes: process_count,
+    });
+    assert(complete ==> old_fence < new_fence && process_count == 0);
+    assert(complete ==> expected.runtime_id@ == observed.runtime_id@);
+    assert(complete ==> expected.boot_id@ == observed.boot_id@);
+    assert(complete ==> expected.scope_id@ == observed.scope_id@);
+}
+
+pub fn check_retained_runtime_cleanup(
+    expected: RollbackReceiver<'_>, observed: RollbackReceiver<'_>,
+    sandbox_pause: bool, dispatch_closed: bool, original_ready: bool,
+) {
+    let complete = rollback_target_is_quiescent(RollbackFinality::RetainedRuntime {
+        expected, observed, is_sandbox_pause: sandbox_pause,
+        suspend_dispatch_closed: dispatch_closed, original_runtime_ready: original_ready,
+    });
+    assert(complete ==> sandbox_pause && dispatch_closed && original_ready);
+    assert(complete ==> expected.runtime_id@ == observed.runtime_id@);
+    assert(complete ==> expected.boot_id@ == observed.boot_id@);
+    assert(complete ==> expected.scope_id@ == observed.scope_id@);
+}
+
 }
