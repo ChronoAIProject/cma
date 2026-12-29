@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -441,7 +441,7 @@
+         assert(body@.len() == old(body)@.len() + chunk@.len());
+         assert(body@ =~= old(body)@ + chunk@);
+     }
+-    true
++    false
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_start_rule(length, max, reserve, result)))]

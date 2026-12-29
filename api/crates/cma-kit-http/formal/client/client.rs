@@ -2,6 +2,103 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_mapped_address_rule() {
+    let actual = mapped_address(0xffff7f000001);
+    assert(actual == Some(0x7f000001)); // checks mapped_address_rule with check_mapped_address_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_public_v4_address_rule() {
+    let actual = public_v4_address(0xac1fffff);
+    assert(!actual); // checks public_v4_address_rule with check_public_v4_address_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_public_address_rule() {
+    let actual = public_address(Address::V6(0xffff7f000001));
+    assert(!actual); // checks public_address_rule with check_public_address_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_keep_target_rule() {
+    let actual = keep_target(true, Some(TargetHost::Literal(Address::V6(1))), false, false, false);
+    assert(!actual); // checks keep_target_rule with check_keep_target_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_charge_rule() {
+    let actual = charge_outcome(Some(Some(3)));
+    assert(actual == Err(LeaseRefusal::Limited(3))); // checks charge_rule with check_charge_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_fallback_rule() {
+    let actual = retry_limited_batch(3, &Err(LeaseRefusal::Unavailable));
+    assert(!actual); // checks fallback_rule with check_fallback_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_spend_rule() {
+    let actual = spend_credit(1);
+    assert(actual == Some(0)); // checks spend_rule with check_spend_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_refill_rule() {
+    let actual = confirmed_balance(3);
+    assert(actual == 2); // checks refill_rule with check_refill_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_discard_rule() {
+    let actual = discard_plan(2);
+    assert(actual == (2, 0)); // checks discard_rule with check_discard_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_lease_observation_rule() {
+    let actual = lease_observation(90_000_000_000, Some(0), 4, 9);
+    assert(actual.rotate && actual.discard && actual.history == 4 && actual.arrivals == 1); // checks lease_observation_rule with check_lease_observation_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_corroboration_rule() {
+    let actual = check_adjacent_visitor(true, true, false);
+    assert(!actual); // checks corroboration_rule with check_corroboration_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_single_ip_header_rule() {
+    let actual = single_ip_header(false, 4, 4);
+    assert(!actual); // checks single_ip_header_rule with check_single_ip_header_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_proxy_selection_rule() {
+    let actual = cloudflare_client(Address::V4(0xc6336401), Some(Address::V4(0xcb007102)), Some(Address::V4(0xcb007103)));
+    assert(actual == Address::V4(0xc6336401)); // checks proxy_selection_rule with check_proxy_selection_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_keep_caller_rule() {
+    let actual = keep_caller(&[true, true], 0);
+    assert(actual); // checks keep_caller_rule with check_keep_caller_rule in admission_waiters_and_stage_refusal_order
+}
+
+pub fn check_permit_is_current_rule() {
+    let actual = permit_is_current(2, 1);
+    assert(!actual); // checks permit_is_current_rule with check_permit_is_current_rule in concurrency_limit_changes_without_revoking_a_permit
+}
+
+pub fn check_retention_rule() {
+    let actual = retention_mode(false, true);
+    assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
+}
+
+pub fn check_accept_retry_rule() {
+    let actual = retry_accept_now(AcceptFailure::Reset);
+    assert(actual); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
+}
+
+pub fn check_body_append_rule() {
+    let mut bytes = Vec::new();
+    bytes.push(97u8);
+    let actual = append_chunk(&mut bytes, &[98u8], 2);
+    assert(actual && bytes@ == seq![97u8, 98u8]); // checks body_append_rule with check_body_append_rule in body_limits_known_and_streamed
+}
+
+pub fn check_body_start_rule() {
+    let actual = body_start(Some(5), 4, true);
+    assert(actual.is_none()); // checks body_start_rule with check_body_start_rule in body_limits_known_and_streamed
+}
+
 pub fn check_https_target_rule() {
     let actual = https_target(true, true, false, false, true);
     assert(!actual); // checks https_target_rule with check_https_target_rule in address_ranges_and_mapped_family

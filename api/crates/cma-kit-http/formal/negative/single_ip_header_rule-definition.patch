@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -221,7 +221,7 @@
+ }
+
+ pub open spec fn single_ip_header_rule(single: bool, length: usize, trimmed: usize, result: bool) -> bool {
+-    !result <==> (!single || length == 0 || length != trimmed)
++    true
+ }
+
+ pub open spec fn proxy_selection_rule(upstream: Address, adjacent: Option<Address>, reported: Option<Address>, result: Address) -> bool {

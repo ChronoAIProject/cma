@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -273,7 +273,7 @@
+ pub fn charge_outcome(response: Option<Option<u64>>) -> Result<(), LeaseRefusal> {
+     match response {
+         Some(None) => Ok(()),
+-        Some(Some(wait)) => Err(LeaseRefusal::Limited(wait)),
++        Some(Some(_)) => Err(LeaseRefusal::Unavailable),
+         None => Err(LeaseRefusal::Unavailable),
+     }
+ }

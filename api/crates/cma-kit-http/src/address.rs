@@ -1,45 +1,58 @@
 use reqwest::Url;
 use std::net::{IpAddr, Ipv4Addr};
-// formal: blocked — Validate a parsed HTTPS target and refuse credentials, fragments and blocked literals. URL parser integration has no verified model. | address_ranges_and_mapped_family
+
+use crate::rules::{self, Address, TargetHost};
+
+// formal: core — Parse the URL, pass its authority to the checked target policy, and preserve the accepted URL. | rules::keep_target
 pub fn public_https_target(raw: &str) -> Option<Url> {
     let url = Url::parse(raw).ok()?;
-    if !crate::rules::https_target(
+    let host = url.host().map(|host| match host {
+        url::Host::Domain(_) => TargetHost::Domain,
+        url::Host::Ipv4(ip) => TargetHost::Literal(Address::V4(ip.to_bits())),
+        url::Host::Ipv6(ip) => TargetHost::Literal(Address::V6(ip.to_bits())),
+    });
+    rules::keep_target(
         url.scheme() == "https",
-        url.host_str().is_some(),
+        host,
         !url.username().is_empty(),
         url.password().is_some(),
         url.fragment().is_some(),
-    ) {
-        return None;
-    }
-    match url.host()? {
-        url::Host::Ipv4(ip) if !public_ip(IpAddr::V4(ip)) => None,
-        url::Host::Ipv6(ip) if !public_ip(IpAddr::V6(ip)) => None,
-        _ => Some(url),
+    )
+    .then_some(url)
+}
+
+// formal: core — Convert the address to its network-order integer and apply the checked family policy. | rules::public_address
+pub fn public_ip(ip: IpAddr) -> bool {
+    rules::public_address(ip.into())
+}
+
+impl From<IpAddr> for Address {
+    // formal: no decision — Carry the original address family and exact network-order bits.
+    fn from(ip: IpAddr) -> Self {
+        match ip {
+            IpAddr::V4(ip) => Self::V4(ip.to_bits()),
+            IpAddr::V6(ip) => Self::V6(ip.to_bits()),
+        }
     }
 }
-// formal: core — Classify native and mapped IP addresses using octets and native IPv6 segments. | rules::public_v4
-pub fn public_ip(ip: IpAddr) -> bool {
-    match ipv4_mapped(ip) {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            crate::rules::public_v4(a, b, c)
-        }
-        IpAddr::V6(ip) => {
-            let [first, second, ..] = ip.segments();
-            crate::rules::public_native_v6(first, second)
+
+impl From<Address> for IpAddr {
+    // formal: no decision — Carry the original address family and exact network-order bits.
+    fn from(address: Address) -> Self {
+        match address {
+            Address::V4(address) => Ipv4Addr::from_bits(address).into(),
+            Address::V6(address) => std::net::Ipv6Addr::from_bits(address).into(),
         }
     }
 }
 
 /// Canonicalize IPv4-mapped addresses. Native IPv6 stays in its own family.
-// formal: core — Convert mapped IPv6 to its low four octets and keep the other address families. | rules::is_mapped
+// formal: core — Project the checked mapped IPv4 word as an address and preserve all unmapped inputs. | rules::mapped_address
 pub(crate) fn ipv4_mapped(ip: IpAddr) -> IpAddr {
     match ip {
-        IpAddr::V6(ip) if crate::rules::is_mapped(ip.to_bits()) => {
-            IpAddr::V4(Ipv4Addr::from_bits(ip.to_bits() as u32))
-        }
-        ip => ip,
+        IpAddr::V6(v6) => rules::mapped_address(v6.to_bits())
+            .map_or(ip, |address| IpAddr::V4(Ipv4Addr::from_bits(address))),
+        IpAddr::V4(_) => ip,
     }
 }
 

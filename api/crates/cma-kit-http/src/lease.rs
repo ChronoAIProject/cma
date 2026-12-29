@@ -6,11 +6,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Refusal {
-    Limited(u64),
-    Unavailable,
-}
+pub use crate::rules::LeaseRefusal as Refusal;
 
 pub enum LeaseEvent {
     Charged,
@@ -47,28 +43,30 @@ impl Lease {
         }
     }
 
-    // formal: blocked — Advance observed demand and discard expired credits. Clock, prior window and refill state are open. | lease_batch_charges_literal_token_counts
+    // formal: blocked — Sample the clock and carry out the observed lease transition under its lock. | lease_batch_charges_literal_token_counts
     fn observe(&mut self, now: Instant, observe: fn(LeaseEvent)) {
-        let elapsed = now.duration_since(self.window_started);
-        if elapsed >= LEASE_DURATION {
-            self.previous_arrivals = if elapsed < LEASE_DURATION * 2 {
-                self.arrivals
-            } else {
-                0
-            };
-            self.arrivals = 0;
+        let observation = crate::rules::lease_observation(
+            now.duration_since(self.window_started).as_nanos(),
+            now.checked_duration_since(self.expires)
+                .map(|elapsed| elapsed.as_nanos()),
+            self.arrivals,
+            self.previous_arrivals,
+        );
+        if observation.rotate {
             self.window_started = now;
         }
-        self.arrivals = self.arrivals.saturating_add(1);
-        if now >= self.expires {
+        self.previous_arrivals = observation.history;
+        self.arrivals = observation.arrivals;
+        if observation.discard {
             self.discard(observe);
         }
     }
 
-    // formal: no decision — Report the remaining balance and clear it.
+    // formal: blocked — Emit the checked discarded balance, then install the new balance under the lease lock. | lease_batch_charges_literal_token_counts
     fn discard(&mut self, observe: fn(LeaseEvent)) {
-        observe(LeaseEvent::Discarded(u64::from(self.remaining)));
-        self.remaining = 0;
+        let (discarded, balance) = crate::rules::discard_plan(self.remaining);
+        observe(LeaseEvent::Discarded(discarded));
+        self.remaining = balance;
     }
 
     // formal: core — Compute the batch from prior arrivals and current demand. | rules::lease_batch
@@ -148,7 +146,7 @@ impl LeaseTable {
 
     // formal: blocked — Admit and emit the exact outcome. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
     pub async fn check(&self, store: &impl Charge, key: &str, limit: u32) -> Result<(), Refusal> {
-        let outcome = self.admit(store, key, limit).await;
+        let outcome = self.authorize(store, key, limit).await;
         (self.observe)(match &outcome {
             Ok(true) => LeaseEvent::Charged,
             Ok(false) => LeaseEvent::Leased,
@@ -159,7 +157,7 @@ impl LeaseTable {
     }
 
     // formal: blocked — Spend a current credit or prepay a batch with single-charge fallback. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
-    async fn admit(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
+    async fn authorize(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
         let Some(entry) = self.entry(key) else {
             charge(store, key, limit, 1).await?;
             return Ok(true);
@@ -167,22 +165,21 @@ impl LeaseTable {
         let mut lease = entry.lock().await;
         let started = Instant::now();
         lease.observe(started, self.observe);
-        if lease.remaining > 0 {
-            lease.remaining -= 1;
+        if let Some(balance) = crate::rules::spend_credit(lease.remaining) {
+            lease.remaining = balance;
             return Ok(false);
         }
         let in_flight = Arc::strong_count(&entry).saturating_sub(1) as u32;
         let mut tokens = lease.size(limit, in_flight);
-        match charge(store, key, limit, tokens).await {
-            Err(Refusal::Limited(_)) if tokens > 1 => {
-                // Preserve the exact single-request result and Retry-After
-                // near the boundary instead of refusing a whole batch.
-                tokens = 1;
-                charge(store, key, limit, tokens).await?;
-            }
-            result => result?,
+        let outcome = charge(store, key, limit, tokens).await;
+        if crate::rules::retry_limited_batch(tokens, &outcome) {
+            // Preserve the exact single-request result and Retry-After near the limit.
+            tokens = 1;
+            charge(store, key, limit, tokens).await?;
+        } else {
+            outcome?;
         }
-        lease.remaining = tokens - 1;
+        lease.remaining = crate::rules::confirmed_balance(tokens);
         // Include Mongo wait in the lifetime. Cancelling an ambiguous charge
         // can waste prepayment, but it must never mint local credits.
         lease.expires = started + LEASE_DURATION;
@@ -192,11 +189,7 @@ impl LeaseTable {
 
 // formal: blocked — Distinguish limited and unavailable authoritative outcomes. The trait boundary is open. | lease_batch_charges_literal_token_counts
 async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Result<(), Refusal> {
-    match store.charge(key, limit, tokens).await {
-        Ok(None) => Ok(()),
-        Ok(Some(delay)) => Err(Refusal::Limited(delay)),
-        Err(_) => Err(Refusal::Unavailable),
-    }
+    crate::rules::charge_outcome(store.charge(key, limit, tokens).await.ok())
 }
 
 #[cfg(feature = "test-support")]

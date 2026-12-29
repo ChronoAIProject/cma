@@ -44,7 +44,7 @@ impl AnonymousPublicBudget {
     }
 
     // formal: blocked — Allocate or queue a permit and honor withdrawal before timeout before acquisition. The select and governor contracts remain open. | admission_waiters_and_stage_refusal_order
-    pub async fn admit(
+    pub async fn acquire(
         &self,
         withdrawn: impl Future<Output = ()>,
     ) -> Result<SemaphorePermit<'_>, Refusal> {
