@@ -1,4 +1,5 @@
-use cma_access::requests::{AgentAccessPhase, AgentAccessStatus};
+use cma_access::requests::AgentAccessPhase;
+use cma_sandbox_domain::agent_access::AgentAccessStatus;
 
 #[test]
 fn access_request_phases_keep_their_stored_tags_and_public_status() {

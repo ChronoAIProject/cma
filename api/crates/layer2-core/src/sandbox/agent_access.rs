@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
 
-pub use cma_access::requests::AgentAccessStatus;
+pub use cma_sandbox_domain::agent_access::AgentAccessStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentAccessRequest {

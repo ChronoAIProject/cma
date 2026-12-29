@@ -5,6 +5,7 @@
 pub mod access_audit;
 pub mod account_deletion;
 pub mod admission;
+pub mod agent_access;
 pub mod capacity_recovery;
 mod error;
 pub mod placement;

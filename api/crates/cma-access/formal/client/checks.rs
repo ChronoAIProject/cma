@@ -139,7 +139,8 @@ pub fn check_short_read() {
 
 verus! {
 
-use requests::{AgentAccessPhase, AgentAccessStatus};
+use cma_sandbox_domain::agent_access::AgentAccessStatus;
+use requests::AgentAccessPhase;
 
 pub fn check_terminal_phase() {
     let denied = AgentAccessPhase::Denied.terminal();

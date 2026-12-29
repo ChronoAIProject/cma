@@ -212,6 +212,20 @@ items = [
     "access_audit::ResourceAuthorizationAudit::validate",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the public status and stored tag of an Agent access request."
+items = [
+    "agent_access",
+    "agent_access::AgentAccessStatus",
+    "agent_access::AgentAccessStatus::Applying",
+    "agent_access::AgentAccessStatus::Connecting",
+    "agent_access::AgentAccessStatus::Denied",
+    "agent_access::AgentAccessStatus::Failed",
+    "agent_access::AgentAccessStatus::Pending",
+    "agent_access::AgentAccessStatus::Succeeded",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

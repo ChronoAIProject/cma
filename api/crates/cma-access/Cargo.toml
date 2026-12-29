@@ -313,13 +313,6 @@ items = [
     "requests::AgentAccessPhase::applying",
     "requests::AgentAccessPhase::status",
     "requests::AgentAccessPhase::terminal",
-    "requests::AgentAccessStatus",
-    "requests::AgentAccessStatus::Applying",
-    "requests::AgentAccessStatus::Connecting",
-    "requests::AgentAccessStatus::Denied",
-    "requests::AgentAccessStatus::Failed",
-    "requests::AgentAccessStatus::Pending",
-    "requests::AgentAccessStatus::Succeeded",
 ]
 
 [[package.metadata.cma.does]]

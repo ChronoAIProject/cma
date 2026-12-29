@@ -7,6 +7,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("requests_spec.rs");
 
+use cma_sandbox_domain::agent_access::AgentAccessStatus;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
@@ -52,17 +54,4 @@ impl AgentAccessPhase {
             _ => AgentAccessStatus::Applying,
         }
     }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
-pub enum AgentAccessStatus {
-    Pending,
-    Connecting,
-    Applying,
-    Succeeded,
-    Denied,
-    Failed,
 }
