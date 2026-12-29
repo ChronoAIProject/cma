@@ -201,13 +201,14 @@ impl QualificationScope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layer2_core::qualification::ScheduleEffect;
 
     const BUILD: &str = "0123456789012345678901234567890123456789";
     const OTHER_BUILD: &str = "abcdef0123456789012345678901234567890123";
 
     fn token(agent: &str, epoch: u64) -> OwnershipToken {
         OwnershipToken {
-            agent_id: layer2_core::AgentId::new(agent),
+            agent_id: layer2_core::AgentId(agent.into()),
             instance_id: "member".into(),
             epoch,
             protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,

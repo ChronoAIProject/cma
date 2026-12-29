@@ -1,0 +1,11 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -61,7 +61,7 @@
+     } else {
+         match order {
+             ClockOrder::Before => first.1 < second.0,
+-            ClockOrder::Equal => first.1 == second.0,
++            ClockOrder::Equal => true,
+             ClockOrder::After => first.1 > second.0 && first.0 > second.1,
+             ClockOrder::Ambiguous => first.1 > second.0 && first.0 <= second.1,
+         }

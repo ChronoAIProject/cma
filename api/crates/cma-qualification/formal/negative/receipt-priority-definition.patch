@@ -1,0 +1,10 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -41,6 +41,6 @@
+         ReceiptDecision::Artifact => 6,
+         ReceiptDecision::Accepted => 7,
+     };
+-    (forall |passed: int| 0 <= passed < index ==> #[trigger] conditions[passed])
++    index == 7 || (forall |passed: int| 0 <= passed < index ==> #[trigger] conditions[passed])
+         && (index == conditions.len() || !conditions[index])
+ }

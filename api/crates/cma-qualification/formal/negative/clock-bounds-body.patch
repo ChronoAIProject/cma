@@ -1,0 +1,11 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -25,7 +25,7 @@
+     ensures clock_bounds_rule(utc, uncertainty, bounds)
+ ))]
+ pub(crate) fn clock_bounds(utc: u128, uncertainty: u128) -> (u128, u128) {
+-    (utc.saturating_sub(uncertainty), utc + uncertainty)
++    (utc, utc + uncertainty)
+ }
+
+ #[derive(Clone, Copy)]

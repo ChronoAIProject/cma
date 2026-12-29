@@ -1,0 +1,11 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -18,7 +18,7 @@
+         decreases candidate.len() - index
+     ))]
+     while index < candidate.len() {
+-        if candidate[index] != selected[index] {
++        if candidate[index] == selected[index] {
+             return false;
+         }
+         index += 1;

@@ -1,0 +1,11 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -60,7 +60,7 @@
+     } else if !checks.candidate {
+         ReceiptDecision::Candidate
+     } else if !checks.scope {
+-        ReceiptDecision::Scope
++        ReceiptDecision::Artifact
+     } else if !checks.source_and_clock {
+         ReceiptDecision::Source
+     } else if !checks.kind {

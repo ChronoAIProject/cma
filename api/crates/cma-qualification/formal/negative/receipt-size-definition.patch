@@ -1,0 +1,11 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -5,7 +5,7 @@
+ }
+
+ pub(crate) open spec fn receipt_size_rule(bytes: usize, accepted: bool) -> bool {
+-    accepted == (bytes <= 8192)
++    !accepted || bytes <= 8192
+ }
+
+ pub(crate) open spec fn clock_bounds_rule(utc: u128, uncertainty: u128, bounds: (u128, u128)) -> bool {

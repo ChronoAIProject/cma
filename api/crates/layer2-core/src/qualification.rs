@@ -1,9 +1,6 @@
 //! Typed observations for non-default local qualification builds.
 
-use crate::{
-    agent_ownership::{OwnershipError, OwnershipLease, OwnershipToken, RenewalWindow},
-    AgentId, OperationClaim,
-};
+use crate::{agent_ownership::OwnershipToken, AgentId, OperationClaim};
 use sha2::{Digest, Sha256};
 
 pub use layer3_adapter::owner_protocol::RevokeQualificationFault;

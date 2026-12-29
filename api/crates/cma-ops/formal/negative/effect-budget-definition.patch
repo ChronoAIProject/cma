@@ -1,0 +1,11 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -13,7 +13,7 @@
+ }
+
+ pub(crate) open spec fn effect_budget_rule(remaining: Option<u128>, budget: u128, allowed: bool) -> bool {
+-    allowed == (exists |span: u128| remaining == Some(span) && budget < span)
++    !allowed || (exists |span: u128| remaining == Some(span) && budget < span)
+ }
+
+ } // verus!

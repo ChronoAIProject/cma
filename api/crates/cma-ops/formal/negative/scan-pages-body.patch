@@ -1,0 +1,10 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -15,6 +15,6 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures scan_page_rule(pages, allowed)))]
+ pub(crate) fn scan_can_continue(pages: usize) -> bool {
+-    pages < MAX_SCAN_PAGES
++    pages <= MAX_SCAN_PAGES
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures page_size_rule(entries, allowed)))]

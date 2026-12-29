@@ -1,0 +1,10 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -25,6 +25,6 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_rule(bytes, has_control, replayed, allowed)))]
+ pub(crate) fn continuation_allowed(bytes: usize, has_control: bool, replayed: bool) -> bool {
+-    bytes != 0 && bytes <= MAX_TOKEN_BYTES && !has_control && !replayed
++    bytes != 0 && bytes <= MAX_TOKEN_BYTES && !has_control
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures effect_budget_rule(remaining_ns, budget_ns, allowed)))]

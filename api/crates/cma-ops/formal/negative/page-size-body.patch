@@ -1,0 +1,10 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -20,6 +20,6 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures page_size_rule(entries, allowed)))]
+ pub(crate) fn page_size_allowed(entries: usize) -> bool {
+-    entries <= PAGE_SIZE as usize
++    entries < PAGE_SIZE as usize
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_rule(bytes, has_control, replayed, allowed)))]

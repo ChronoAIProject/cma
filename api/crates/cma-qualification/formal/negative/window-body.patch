@@ -1,0 +1,11 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -93,7 +93,7 @@
+ ) -> WindowDecision {
+     if latest < opened || earliest > now {
+         WindowDecision::Outside
+-    } else if earliest < opened || latest > now {
++    } else if earliest <= opened || latest > now {
+         WindowDecision::Ambiguous
+     } else {
+         WindowDecision::Contained

@@ -1,0 +1,11 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -9,7 +9,7 @@
+ }
+
+ pub(crate) open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
+-    allowed == (1 <= bytes <= 4096 && !has_control && !replayed)
++    !allowed || (1 <= bytes <= 4096 && !has_control && !replayed)
+ }
+
+ pub(crate) open spec fn effect_budget_rule(remaining: Option<u128>, budget: u128, allowed: bool) -> bool {

@@ -1,0 +1,10 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -18,6 +18,6 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receipt_size_rule(bytes, accepted)))]
+ pub(crate) fn receipt_size_allowed(bytes: usize) -> bool {
+-    bytes <= MAX_RECEIPT_BYTES
++    bytes < MAX_RECEIPT_BYTES
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(bounds =>
