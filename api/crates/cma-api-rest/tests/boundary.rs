@@ -820,6 +820,31 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
         assert_eq!(text.parse::<u64>().ok(), expected, "{text:?}");
     }
     assert_eq!(parse_entry_timestamp(b"\xff"), None);
+    use cma_api_rest::entry_cookie_placement;
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"+000400", b"plc_a", 1_000),
+        Some(b"plc_a".as_slice())
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"399", b"plc_a", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"1001", b"plc_a", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"400", b"pub_a", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"400", b"plc_\xff", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"400x", b"plc_a", 1_000),
+        None
+    );
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));

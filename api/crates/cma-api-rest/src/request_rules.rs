@@ -808,3 +808,21 @@ pub fn bind_verified_caller(subject: SubjectId, authorization: Option<Authorizat
     };
     Caller::new(subject, authorization)
 }
+
+/// Preserve the exact placement bytes only for a fresh entry cookie with valid identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_placement_rule(
+    public_id@, timestamp@, placement@, now, result
+)))]
+pub fn entry_cookie_placement<'a>(
+    public_id: &[u8],
+    timestamp: &[u8],
+    placement: &'a [u8],
+    now: u64,
+) -> Option<&'a [u8]> {
+    let timestamp = parse_entry_timestamp(timestamp)?;
+    if entry_intent_fresh(now, timestamp) && entry_ids(public_id, placement) {
+        Some(placement)
+    } else {
+        None
+    }
+}

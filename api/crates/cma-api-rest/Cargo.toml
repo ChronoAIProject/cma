@@ -144,6 +144,7 @@ items = [
     "durable_recovery::read",
     "embed_identifier_valid",
     "entry_cookie_attributes",
+    "entry_cookie_placement",
     "entry_cookie_value",
     "entry_ids",
     "entry_intent_fresh",

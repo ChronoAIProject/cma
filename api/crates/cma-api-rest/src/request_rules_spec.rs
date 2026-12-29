@@ -484,3 +484,18 @@ pub open spec fn verified_caller_rule(
 }
 
 }
+
+verus! {
+
+pub open spec fn entry_placement_rule(
+    public_id: Seq<u8>, timestamp: Seq<u8>, placement: Seq<u8>, now: u64, result: Option<&[u8]>,
+) -> bool {
+    let seconds = crate::creation_key::decimal_day_value(entry_timestamp_digits(timestamp));
+    let valid = entry_timestamp_text(timestamp)
+        && 0 <= now as int - seconds <= 600
+        && entry_ids_rule(public_id, placement, true);
+    &&& (result.is_some() <==> valid)
+    &&& (result.is_some() ==> result.unwrap()@ == placement)
+}
+
+}

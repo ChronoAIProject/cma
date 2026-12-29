@@ -133,11 +133,13 @@ pub(super) async fn consume(
         .find(|(key, _)| *key == name)
         .and_then(|(_, value)| crate::entry_cookie_value(value.as_bytes()))
         .and_then(|(timestamp, placement)| {
-            let now = now_seconds();
-            let timestamp = crate::parse_entry_timestamp(timestamp)?;
-            let placement = std::str::from_utf8(placement).ok()?;
-            (crate::entry_intent_fresh(now, timestamp) && valid_ids(&public_id, placement))
-                .then(|| placement.to_string())
+            let placement = crate::entry_cookie_placement(
+                public_id.as_bytes(),
+                timestamp,
+                placement,
+                now_seconds(),
+            )?;
+            std::str::from_utf8(placement).ok().map(str::to_owned)
         });
     let mut response = Json(TriggerEntryIntentView {
         accepted: placement_id.is_some(),

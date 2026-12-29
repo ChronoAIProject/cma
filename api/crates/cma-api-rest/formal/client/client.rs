@@ -962,4 +962,26 @@ pub fn check_verified_caller(
     assert(!granted_set(&anonymous_grants.authorization).contains(Capability::ReadActivityLog));
 }
 
+pub fn check_entry_placement(
+    public_id: &[u8], timestamp: &[u8], placement: &[u8], now: u64,
+) {
+    use cma_api_rest::creation_key::decimal_day_value;
+    use cma_api_rest::{entry_cookie_placement, entry_timestamp_digits};
+
+    let result = entry_cookie_placement(public_id, timestamp, placement, now);
+    if let Some(chosen) = result {
+        let ghost time = decimal_day_value(entry_timestamp_digits(timestamp@));
+        assert(chosen@ == placement@ && time <= now && now as int <= time + 600); // checks entry_placement_rule with check_entry_placement in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    }
+
+    let trigger: &[u8] = &[b'p', b'u', b'b', b'_'];
+    let placement: &[u8] = &[b'p', b'l', b'c', b'_'];
+    let zero: &[u8] = &[b'0'];
+    let accepted = entry_cookie_placement(trigger, zero, placement, 600);
+    let expired = entry_cookie_placement(trigger, zero, placement, 601);
+    reveal_with_fuel(decimal_day_value, 3);
+    assert(decimal_day_value(zero@) == 0);
+    assert(accepted.is_some() && accepted.unwrap()@ == placement@ && expired.is_none());
+}
+
 }
