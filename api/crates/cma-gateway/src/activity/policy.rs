@@ -3,22 +3,22 @@ use axum::http::{Method, StatusCode};
 use layer2_core::{ActivityAction, ActivityRecord};
 
 #[derive(Default)]
-pub(super) struct RequestAuditPolicy {
+pub struct RequestAuditPolicy {
     sample_operational_reads: bool,
 }
 
 impl RequestAuditPolicy {
-    pub(super) fn new(sample_operational_reads: bool) -> Self {
+    pub fn new(sample_operational_reads: bool) -> Self {
         Self {
             sample_operational_reads,
         }
     }
 
-    pub(super) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.sample_operational_reads
     }
 
-    pub(super) fn retain(
+    pub fn retain(
         &self,
         method: &Method,
         matched_route: Option<&str>,

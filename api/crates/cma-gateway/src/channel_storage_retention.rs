@@ -17,17 +17,17 @@ const MARKERS: &[&str] = &[
     "channel_retirement_finalization",
 ];
 
-pub(super) fn has_marker(document: &Document) -> bool {
+pub fn has_marker(document: &Document) -> bool {
     MARKERS.iter().any(|field| document.contains_key(field))
 }
 
-pub(super) fn exclude_markers(filter: &mut Document) {
+pub fn exclude_markers(filter: &mut Document) {
     for field in MARKERS {
         filter.insert(*field, doc! {"$exists": false});
     }
 }
 
-pub(super) fn root_allocation_filter() -> Document {
+pub fn root_allocation_filter() -> Document {
     doc! { "$or": [
         { "creates_sandbox": true },
         { "record.placement.kind": { "$nin": ["reuse_parent", "existing_agent"] } },
@@ -35,7 +35,7 @@ pub(super) fn root_allocation_filter() -> Document {
     ] }
 }
 
-pub(super) async fn required(
+pub async fn required(
     database: &Database,
     sandbox_id: &str,
     sandbox: Option<&Document>,
@@ -45,7 +45,7 @@ pub(super) async fn required(
         return Ok(true);
     }
     let allocations: Collection<Document> =
-        super::durability::majority_collection(database, "bridge_allocations");
+        cma_kit_mongo::majority_collection(database, "bridge_allocations");
     let mut target = root_allocation_filter();
     target.insert("record.placement.target.sandbox_id", sandbox_id);
     let query = allocations.find_one(doc! { "$or": [
@@ -74,6 +74,8 @@ mod tests {
             ] }
         );
         assert!(has_marker(&doc! {"channel_history_seal": null}));
-        assert!(!has_marker(&doc! {"channel_history_seal_sha256": "fixture"}));
+        assert!(!has_marker(
+            &doc! {"channel_history_seal_sha256": "fixture"}
+        ));
     }
 }

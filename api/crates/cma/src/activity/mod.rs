@@ -20,8 +20,8 @@ use layer2_core::{
 
 pub(crate) mod gateway;
 pub(crate) mod ingress;
-mod policy;
-pub(crate) mod queue;
+use cma_gateway::activity::policy;
+pub(crate) use cma_gateway::activity::queue;
 
 /// Bound only the read handler. The ingress audit still owns admission,
 /// verified identity binding and final disposition under generation custody.
@@ -322,3 +322,6 @@ mod tests {
 mod audit_contract_tests;
 #[cfg(test)]
 mod http_tests;
+
+#[cfg(test)]
+mod queue_shutdown_tests;

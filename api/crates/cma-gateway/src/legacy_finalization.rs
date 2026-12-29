@@ -6,9 +6,6 @@ use serde::{Deserialize, Serialize};
 mod model;
 use model::HistorySeal;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -24,7 +21,8 @@ struct Receipt {
     retired_at: String,
 }
 
-pub(super) fn validate_document(document: &Document, sandbox: &Sandbox) -> Result<(), ()> {
+#[allow(clippy::result_unit_err)]
+pub fn validate_document(document: &Document, sandbox: &Sandbox) -> Result<(), ()> {
     let Some(value) = document.get("channel_retirement_finalization") else {
         return if document.contains_key("channel_history_seal") {
             Err(())

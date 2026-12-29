@@ -10,6 +10,15 @@ pub(crate) struct GatewayConfig {
     pub conversation_reset_enabled: bool,
 }
 impl GatewayConfig {
+    pub(crate) fn endpoints(&self) -> cma_gateway::gateway::client::GatewayEndpoints<'_> {
+        cma_gateway::gateway::client::GatewayEndpoints {
+            base_url: &self.base_url,
+            public_url: &self.public_url,
+            public_api_url: &self.public_api_url,
+            public_api_aliases: &self.public_api_aliases,
+        }
+    }
+
     pub(super) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {

@@ -11,6 +11,7 @@ members = [
     "crates/layer4-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
+    "crates/cma-gateway",
     "crates/cma-am-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",

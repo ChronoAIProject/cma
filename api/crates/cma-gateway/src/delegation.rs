@@ -3,7 +3,7 @@ use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 
 /// Match canonical local routes only. Neither headers nor proxy/auth/admin
 /// destinations can be selected by the model. Existing handlers enforce access.
-pub(super) fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
+pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
     if target.len() > 4096 || target.chars().any(char::is_control) || target.contains(['#', '\\']) {
         return Err(refused());
     }
@@ -77,7 +77,7 @@ fn refused() -> BotError {
 
 /// These legacy creation handlers infer personal ownership from the caller.
 /// Organization membership must never silently create a personal resource.
-pub(super) fn validate_owner(
+pub fn validate_owner(
     method: &Method,
     target: &str,
     owner: &ResourceOwner,

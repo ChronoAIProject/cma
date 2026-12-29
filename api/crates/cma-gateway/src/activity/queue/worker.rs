@@ -16,7 +16,7 @@ const BATCH_WAIT: Duration = Duration::from_millis(250);
 const INITIAL_RETRY: Duration = Duration::from_millis(100);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 
-pub(crate) struct ActivityWorker {
+pub struct ActivityWorker {
     store: Arc<dyn ActivityStore>,
     receiver: mpsc::Receiver<Entry>,
     shared: Arc<Shared>,
@@ -61,7 +61,7 @@ impl ActivityWorker {
         }
     }
 
-    pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    pub fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(self.run(shutdown))
     }
 
@@ -86,7 +86,7 @@ impl ActivityWorker {
                 let deadline = batch.oldest.map(|enqueued| enqueued + BATCH_WAIT);
                 tokio::select! {
                     biased;
-                    _ = crate::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                    _ = cma_am_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                     entry = self.receiver.recv() => match entry {
                         Some(entry) => {
                             batch.push(entry);
@@ -114,7 +114,7 @@ impl ActivityWorker {
                 let result = loop {
                     tokio::select! {
                         biased;
-                        _ = crate::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                        _ = cma_am_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                         _ = ticks.tick() => self.shared.metrics.oldest.set(batch.oldest().elapsed().as_secs_f64()),
                         result = &mut write => break result,
                     }
@@ -140,7 +140,7 @@ impl ActivityWorker {
                 loop {
                     tokio::select! {
                         biased;
-                        _ = crate::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                        _ = cma_am_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                         _ = ticks.tick() => self.shared.metrics.oldest.set(batch.oldest().elapsed().as_secs_f64()),
                         _ = &mut pause => break,
                     }

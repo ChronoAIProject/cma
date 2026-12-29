@@ -13,17 +13,17 @@ use tokio::{sync::mpsc, time::Instant};
 
 mod metrics;
 mod worker;
-pub(crate) use worker::ActivityWorker;
+pub use worker::ActivityWorker;
 
-pub(crate) const MAX_RECORDS: usize = 10_000;
-pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_RECORDS: usize = 10_000;
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-pub(crate) trait ActivitySink: Send + Sync {
+pub trait ActivitySink: Send + Sync {
     /// Drops the new record on exhaustion or shutdown; never waits for storage.
     fn try_enqueue(&self, record: ActivityRecord) -> bool;
 }
 
-pub(crate) struct ActivityQueue {
+pub struct ActivityQueue {
     sender: mpsc::Sender<Entry>,
     shared: Arc<Shared>,
 }
@@ -50,7 +50,7 @@ struct Reservation {
 }
 
 impl ActivityQueue {
-    pub(crate) fn new(store: Arc<dyn ActivityStore>) -> (Arc<Self>, ActivityWorker) {
+    pub fn new(store: Arc<dyn ActivityStore>) -> (Arc<Self>, ActivityWorker) {
         Self::bounded(store, MAX_RECORDS, MAX_BYTES)
     }
 

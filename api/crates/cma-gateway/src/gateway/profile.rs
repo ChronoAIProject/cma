@@ -13,10 +13,10 @@ fn projection(bot: &Bot) -> WorkerProjection<'_> {
         profiles: &bot.profiles,
     }
 }
-pub(super) fn services(bot: &Bot) -> Result<Vec<ServiceId>, BotError> {
+pub fn services(bot: &Bot) -> Result<Vec<ServiceId>, BotError> {
     projection::services(&projection(bot))
 }
-pub(super) fn snapshot(bot: &Bot) -> Result<Value, BotError> {
+pub fn snapshot(bot: &Bot) -> Result<Value, BotError> {
     if let Some(pin) = &bot.profiles.event_worker_profile {
         return Ok(pin.snapshot.clone());
     }

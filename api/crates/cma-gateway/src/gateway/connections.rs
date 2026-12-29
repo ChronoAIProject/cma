@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Clone)]
-pub(crate) struct ChannelConnections {
+pub struct ChannelConnections {
     http: Client,
     base: Url,
     public: Url,
@@ -14,7 +14,7 @@ pub(crate) struct ChannelConnections {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(crate) struct Connection {
+pub struct Connection {
     pub connection_ref: String,
     pub status: String,
     #[serde(default)]
@@ -44,7 +44,7 @@ struct Census {
 }
 
 impl ChannelConnections {
-    pub(crate) fn new(http: Client, base: &str, public: &str) -> Result<Self, String> {
+    pub fn new(http: Client, base: &str, public: &str) -> Result<Self, String> {
         Ok(Self {
             http,
             base: Url::parse(base).map_err(|_| "invalid gateway origin")?,
@@ -54,12 +54,12 @@ impl ChannelConnections {
         })
     }
 
-    pub(crate) fn with_public_api(mut self, base: &str) -> Result<Self, String> {
+    pub fn with_public_api(mut self, base: &str) -> Result<Self, String> {
         self.public_api = Url::parse(base).map_err(|_| "invalid gateway public API base")?;
         Ok(self)
     }
 
-    pub(crate) fn with_public_api_aliases(mut self, aliases: &[String]) -> Result<Self, String> {
+    pub fn with_public_api_aliases(mut self, aliases: &[String]) -> Result<Self, String> {
         self.public_api_aliases = aliases
             .iter()
             .map(|base| Url::parse(base).map_err(|_| "invalid gateway public API alias".to_owned()))
@@ -141,18 +141,14 @@ impl ChannelConnections {
         if response.status() == 409 {
             return Err(BotError::Conflict);
         }
-        crate::auth::provider_http::read_json(response)
+        cma_am_auth::provider::provider_http::read_json(response)
             .await
             .map_err(|_| BotError::Unavailable)
     }
 
     /// The owner's connection and channel records in any state. Only a
     /// complete census counts; an older Gateway without it is unavailable.
-    pub(crate) async fn census(
-        &self,
-        token: &str,
-        owner: &ResourceOwner,
-    ) -> Result<(u64, u64), BotError> {
+    pub async fn census(&self, token: &str, owner: &ResourceOwner) -> Result<(u64, u64), BotError> {
         let census: Census = serde_json::from_value(
             self.request(token, owner, Method::GET, Target::Census, None, None)
                 .await?,
@@ -164,7 +160,7 @@ impl ChannelConnections {
         Ok((census.connections, census.channels))
     }
 
-    pub(crate) async fn list(
+    pub async fn list(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -220,7 +216,7 @@ impl ChannelConnections {
         Err(BotError::Unavailable)
     }
 
-    pub(crate) async fn create(
+    pub async fn create(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -244,7 +240,7 @@ impl ChannelConnections {
         Ok(connection)
     }
 
-    pub(crate) async fn get(
+    pub async fn get(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -262,17 +258,17 @@ impl ChannelConnections {
         Ok(connection)
     }
 
-    pub(crate) async fn cancel(
+    pub async fn cancel(
         &self,
         token: &str,
         owner: &ResourceOwner,
         id: &str,
     ) -> Result<(), BotError> {
         let response = self.delete_connection(token, owner, id).await?;
-        super::unbind::interactive_delete(&response)
+        super::channel_deletion::interactive_delete(&response)
     }
 
-    pub(super) async fn delete_connection(
+    pub async fn delete_connection(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -327,7 +323,7 @@ impl ChannelConnections {
     }
 }
 
-pub(super) fn reference(value: &str) -> Result<(), BotError> {
+pub fn reference(value: &str) -> Result<(), BotError> {
     if value.is_empty()
         || value.len() > 4096
         || matches!(value, "." | "..")

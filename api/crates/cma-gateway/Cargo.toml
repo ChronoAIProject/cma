@@ -1,0 +1,52 @@
+[package]
+name = "cma-gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+cma-am-auth = { path = "../cma-am-auth" }
+cma-kit-mongo = { path = "../cma-kit-mongo" }
+layer2-core = { workspace = true }
+metrics = { workspace = true }
+mongodb = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "service"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Implement Agent Manager's Event Gateway Bot transport, delegated setup admission, activity delivery, continuation reply projection, and retained Channel record checks."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Event Gateway service code, public routing, cross-domain transactions, and credential issuance authority outside this crate."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Agent Manager composes the Gateway clients, activity worker, and retained record checks."
+crates = ["cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use Agent Manager's composed public services for authorization and admission."
+instead = ["cma"]

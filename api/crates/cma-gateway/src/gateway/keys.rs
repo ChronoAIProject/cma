@@ -12,7 +12,7 @@ struct Keys {
     keys: Vec<Key>,
 }
 #[derive(Deserialize)]
-pub(super) struct Key {
+pub struct Key {
     pub id: String,
     pub name: String,
     pub is_active: bool,
@@ -32,7 +32,7 @@ pub(super) struct Key {
     #[serde(default)]
     pub bindings_count: u64,
 }
-pub(super) fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
+pub fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
     let Some(observed) = observed else {
         return false;
     };
@@ -54,7 +54,7 @@ pub(super) fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
         _ => false,
     }
 }
-pub(super) fn name(bot: &Bot, role: BotKeyRole) -> String {
+pub fn name(bot: &Bot, role: BotKeyRole) -> String {
     format!(
         "cma:bot:{}:{}:{}",
         bot.bot_id,
@@ -82,7 +82,7 @@ impl Key {
     fn require(&self, bot: &Bot) -> Result<BotKeyRole, BotError> {
         identifier(&self.id)?;
         let role = role(bot, &self.name).ok_or(BotError::Forbidden)?;
-        if !crate::auth::keys::owner_matches(&self.credential_source, &bot.resource_owner())
+        if !cma_am_auth::auth::keys::owner_matches(&self.credential_source, &bot.resource_owner())
             || self.scopes != "proxy read"
             || self.allow_all_services
             || self.allow_all_nodes
@@ -146,7 +146,7 @@ impl NyxidClient {
         }
         Ok(key)
     }
-    pub(super) async fn revoke_key(
+    pub async fn revoke_key(
         &self,
         token: &str,
         bot: &Bot,
@@ -176,7 +176,7 @@ impl NyxidClient {
         }
         self.delete(token, &format!("/api/v1/api-keys/{id}")).await
     }
-    pub(super) async fn callback(
+    pub async fn callback(
         &self,
         token: &str,
         bot: &Bot,

@@ -1,11 +1,18 @@
 use super::{profile, wire::*, EffectAdmission};
-use crate::{auth::provider_http::read_json, config::GatewayConfig};
+use cma_am_auth::provider::provider_http::read_json;
 use layer2_core::{bots::*, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Serialize;
 use serde_json::json;
 
-pub(super) struct GatewayClient {
+pub struct GatewayEndpoints<'a> {
+    pub base_url: &'a str,
+    pub public_url: &'a str,
+    pub public_api_url: &'a str,
+    pub public_api_aliases: &'a [String],
+}
+
+pub struct GatewayClient {
     http: Client,
     base: Url,
     public: Url,
@@ -14,12 +21,12 @@ pub(super) struct GatewayClient {
     issuer: String,
 }
 impl GatewayClient {
-    pub fn new(http: Client, config: &GatewayConfig, issuer: String) -> Result<Self, String> {
+    pub fn new(http: Client, config: GatewayEndpoints<'_>, issuer: String) -> Result<Self, String> {
         Ok(Self {
             http,
-            base: Url::parse(&config.base_url).map_err(|_| "invalid gateway origin")?,
-            public: Url::parse(&config.public_url).map_err(|_| "invalid gateway public origin")?,
-            public_api: Url::parse(&config.public_api_url)
+            base: Url::parse(config.base_url).map_err(|_| "invalid gateway origin")?,
+            public: Url::parse(config.public_url).map_err(|_| "invalid gateway public origin")?,
+            public_api: Url::parse(config.public_api_url)
                 .map_err(|_| "invalid gateway public API base")?,
             public_api_aliases: config
                 .public_api_aliases
@@ -31,7 +38,7 @@ impl GatewayClient {
             issuer,
         })
     }
-    pub(super) fn valid_callback(&self, channel: &str, value: &str) -> bool {
+    pub fn valid_callback(&self, channel: &str, value: &str) -> bool {
         [&self.public_api, &self.public]
             .into_iter()
             .chain(self.public_api_aliases.iter())
@@ -118,18 +125,7 @@ impl GatewayClient {
             reply: reply(&bot.request.reply),
         })
     }
-    #[cfg(test)]
-    pub async fn create(
-        &self,
-        token: &str,
-        bot: &Bot,
-        secrets: &BotSecrets,
-        username: Option<String>,
-    ) -> Result<BotChannelObservation, BotError> {
-        self.create_with_admission(token, bot, secrets, username, None)
-            .await
-    }
-    pub(super) async fn create_with_admission(
+    pub async fn create_with_admission(
         &self,
         token: &str,
         bot: &Bot,
@@ -202,21 +198,8 @@ impl GatewayClient {
             .map(|c| self.observation(bot, c))
             .transpose()
     }
-    #[cfg(test)]
-    pub async fn configure(
-        &self,
-        token: &str,
-        bot: &Bot,
-        current: &BotChannelObservation,
-        keys: &BotCredentialSet,
-        secrets: Option<&BotSecrets>,
-        enabled: bool,
-    ) -> Result<BotChannelObservation, BotError> {
-        self.configure_with_admission(token, bot, current, keys, secrets, enabled, None)
-            .await
-    }
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn configure_with_admission(
+    pub async fn configure_with_admission(
         &self,
         token: &str,
         bot: &Bot,
@@ -277,14 +260,14 @@ impl GatewayClient {
         }
         Ok(updated)
     }
-    pub(super) async fn delete_channel(
+    pub async fn delete_channel(
         &self,
         token: &str,
         owner: &ResourceOwner,
         channel_id: &str,
         version: u64,
     ) -> Result<Response, BotError> {
-        if !super::unbind::valid_channel(channel_id, version) {
+        if !super::channel_deletion::valid_channel(channel_id, version) {
             return Err(BotError::Conflict);
         }
         let mut url = self.url("channels", Some(channel_id))?;

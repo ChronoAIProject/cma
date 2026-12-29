@@ -1,12 +1,12 @@
 //! Durable login callback delivery belongs to CMA, including its agent and reply.
 use super::*;
-use super::response_text::response_text;
 use crate::auth::{actor_links::ActorWakeupNotification, persistence::SecretValue};
 use axum::{
     body::{to_bytes, Body},
     http::Request,
     Router,
 };
+use cma_gateway::response_text;
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 use layer2_core::{
     resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
@@ -330,7 +330,9 @@ mod tests {
         );
         let prefix = "a".repeat(32_767);
         assert_eq!(
-            response_text(&reply(json!([{"type":"output_text","text":format!("{prefix}é")}]))),
+            response_text(&reply(
+                json!([{"type":"output_text","text":format!("{prefix}é")}])
+            )),
             prefix
         );
     }

@@ -1,17 +1,17 @@
 //! Owner-only channel metadata and bounded route mutations.
 use super::EffectAdmission;
-use crate::auth::{keys::valid_provider_key_id, provider_http::read_json};
+use cma_am_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
 use layer2_core::bots::{Bot, BotError};
 use reqwest::{Client, Method};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
-pub(super) struct NyxidClient {
+pub struct NyxidClient {
     pub http: Client,
     pub base: String,
 }
 #[derive(Deserialize)]
-pub(super) struct ChannelBot {
+pub struct ChannelBot {
     pub id: String,
     pub user_id: String,
     pub platform: String,
@@ -24,7 +24,7 @@ pub(super) struct Routes {
     pub total: u64,
 }
 #[derive(Deserialize)]
-pub(super) struct Route {
+pub struct Route {
     pub id: String,
     pub channel_bot_id: Option<String>,
     pub platform: String,
@@ -95,7 +95,7 @@ impl NyxidClient {
         )?;
         Ok(result.conversations)
     }
-    pub(super) async fn create_route(
+    pub async fn create_route(
         &self,
         token: &str,
         bot: &Bot,
@@ -132,7 +132,7 @@ impl NyxidClient {
         route.require(bot, &[key.to_owned()])?;
         Ok(route.id)
     }
-    pub(super) async fn set_route_key(
+    pub async fn set_route_key(
         &self,
         token: &str,
         bot: &Bot,
@@ -190,7 +190,7 @@ impl NyxidClient {
         }
         Ok(retained)
     }
-    pub(super) async fn delete_routes(
+    pub async fn delete_routes(
         &self,
         token: &str,
         bot: &Bot,

@@ -1,8 +1,8 @@
 //! A saved reservation bounds every mutation send after asynchronous preparation.
-use super::*;
-use std::time::SystemTime;
+use layer2_core::bots::{Bot, BotError, BotWork};
+use std::time::{Duration, SystemTime};
 
-pub(super) struct EffectAdmission {
+pub struct EffectAdmission {
     bot_id: String,
     work: BotWork,
     deadline: SystemTime,
@@ -10,7 +10,7 @@ pub(super) struct EffectAdmission {
 }
 
 impl EffectAdmission {
-    pub(super) fn from_bot(bot: &Bot) -> Result<Option<Self>, BotError> {
+    pub fn from_bot(bot: &Bot) -> Result<Option<Self>, BotError> {
         let work = bot.work.as_ref().ok_or(BotError::Conflict)?;
         if work.effect_protocol == 0 {
             return Ok(None);
@@ -34,7 +34,7 @@ impl EffectAdmission {
         }))
     }
 
-    pub(super) fn check(&self, bot: &Bot) -> Result<(), BotError> {
+    pub fn check(&self, bot: &Bot) -> Result<(), BotError> {
         if bot.bot_id != self.bot_id
             || bot.work.as_ref() != Some(&self.work)
             || SystemTime::now() >= self.deadline

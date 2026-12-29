@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub(super) fn response_text(response: &Value) -> String {
+pub fn response_text(response: &Value) -> String {
     let text = response["output"]
         .as_array()
         .into_iter()
