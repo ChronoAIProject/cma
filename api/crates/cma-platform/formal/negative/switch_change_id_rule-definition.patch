@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -267,3 +267,3 @@
+ pub open spec fn switch_change_id_rule(epoch: u128, operation_id: u128, accepted: bool) -> bool {
+-    accepted <==> 0 < epoch && 0 < operation_id
++    (accepted <==> 0 < epoch && 0 < operation_id) || (accepted && epoch == 0 && 0 < operation_id)
+ }

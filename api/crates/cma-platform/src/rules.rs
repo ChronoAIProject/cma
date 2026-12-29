@@ -532,6 +532,11 @@ pub fn profile_revision_successor(latest: Option<u32>) -> Option<u32> {
     latest.unwrap_or(0).checked_add(1)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_change_id_rule(epoch, operation_id, result)))]
+pub fn switch_change_id_allowed(epoch: u128, operation_id: u128) -> bool {
+    epoch != 0 && operation_id != 0
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PROFILE_NAME_BYTES: usize = 80;
 #[cfg_attr(verus_keep_ghost, verus_verify)]

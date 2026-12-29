@@ -27,8 +27,12 @@ pub struct ChangeId {
 }
 
 impl ChangeId {
+    // formal: core — Carry both uuid::Uuid values into the nonzero rule and map refusal to InvalidChange. | rules::switch_change_id_allowed
     pub fn validate(self) -> Result<Self, SwitchFailure> {
-        if self.epoch.is_nil() || self.operation_id.is_nil() {
+        if !crate::rules::switch_change_id_allowed(
+            self.epoch.as_u128(),
+            self.operation_id.as_u128(),
+        ) {
             return Err(SwitchFailure::InvalidChange);
         }
         Ok(self)
@@ -86,9 +90,11 @@ pub struct AuthorizedChange {
 }
 
 impl AuthorizedChange {
+    // formal: no decision — Borrow the authorized command unchanged.
     pub fn command(&self) -> &ChangeCommand {
         &self.command
     }
+    // formal: no decision — Borrow the actor recorded during authorization.
     pub fn actor(&self) -> &SubjectId {
         &self.actor
     }

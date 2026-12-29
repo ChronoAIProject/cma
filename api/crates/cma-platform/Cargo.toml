@@ -1107,6 +1107,7 @@ items = [
     "rules::skill_id",
     "rules::spend_levels",
     "rules::switch_change_allowed",
+    "rules::switch_change_id_allowed",
     "rules::switch_override",
     "rules::trust_confirmation",
     "rules::workspace_name",

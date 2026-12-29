@@ -264,6 +264,10 @@ pub open spec fn profile_revision_successor_rule(latest: Option<u32>, result: Op
     }
 }
 
+pub open spec fn switch_change_id_rule(epoch: u128, operation_id: u128, accepted: bool) -> bool {
+    accepted <==> 0 < epoch && 0 < operation_id
+}
+
 pub open spec fn profile_metadata_rule(
     blank_name: bool, name_bytes: usize, description_bytes: usize, result: Option<ProfileMetadataRefusal>,
 ) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -536,3 +536,3 @@
+ pub fn switch_change_id_allowed(epoch: u128, operation_id: u128) -> bool {
+-    epoch != 0 && operation_id != 0
++    epoch != 0 || operation_id != 0
+ }

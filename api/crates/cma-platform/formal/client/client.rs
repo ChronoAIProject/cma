@@ -284,6 +284,17 @@ pub fn check_draft_version() {
     assert(!overflow);
 }
 
+pub fn check_switch_change_id(epoch: u128, operation_id: u128) {
+    let missing_epoch = switch_change_id_allowed(0, 2);
+    assert(!missing_epoch); // checks switch_change_id_rule with check_switch_change_id in operator::runtime_switch_change_ids_reject_only_nil_values
+    let missing_operation = switch_change_id_allowed(1, 0);
+    assert(!missing_operation);
+    let high_bits = switch_change_id_allowed(0x8000_0000_0000_0000_0000_0000_0000_0000, u128::MAX);
+    assert(high_bits);
+    let accepted = switch_change_id_allowed(epoch, operation_id);
+    assert((epoch == 0 || operation_id == 0) <==> !accepted);
+}
+
 pub fn check_profile_revision_successor() {
     let first = profile_revision_successor(None);
     assert(first == Some(1)); // checks profile_revision_successor_rule with check_profile_revision_successor in operator::profile_pagination_preserves_bounds_and_cursor_precedence
@@ -460,6 +471,23 @@ pub fn check_value_usage() {
     let policy = example_policy();
     let actual = policy.value_usage(2, 3);
     assert(actual == Ok(13)); // checks value_usage_rule as value_usage with check_value_usage in budget_value_and_headroom_preserve_exact_limits
+}
+
+pub fn check_budget_error_codes(error: cma_platform::budget::BudgetError) {
+    use cma_platform::budget::BudgetError;
+
+    let owner = BudgetError::OwnerExhausted.code();
+    assert(owner@ == "owner_budget_exhausted"@); // checks budget_error_code_rule with check_budget_error_codes in budget_errors_preserve_client_codes
+    let turn = BudgetError::TurnExhausted.code();
+    assert(turn@ == "turn_budget_exhausted"@);
+    let unavailable = BudgetError::Unavailable.code();
+    let invalid = BudgetError::InvalidPolicy.code();
+    assert(unavailable@ == "budget_unavailable"@ && invalid@ == unavailable@);
+    let platform = BudgetError::PlatformExhausted.code();
+    assert(platform@ == "platform_budget_exhausted"@);
+
+    let code = error.code();
+    assert((error is Unavailable || error is InvalidPolicy) ==> code@ == unavailable@);
 }
 
 pub fn check_turn_headroom() {

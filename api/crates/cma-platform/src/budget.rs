@@ -300,6 +300,7 @@ impl std::fmt::Display for BudgetError {
 impl std::error::Error for BudgetError {}
 
 impl BudgetError {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_error_code_rule(self, result)))]
     pub const fn code(self) -> &'static str {
         match self {
             Self::OwnerExhausted => "owner_budget_exhausted",

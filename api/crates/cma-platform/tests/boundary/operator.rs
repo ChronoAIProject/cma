@@ -204,6 +204,27 @@ fn runtime_switch_command_validates_changes_and_orders_resets() {
 }
 
 #[test]
+fn runtime_switch_change_ids_reject_only_nil_values() {
+    let id = ChangeId {
+        epoch: Uuid::from_u128(1 << 127),
+        operation_id: Uuid::from_u128(u128::MAX),
+    };
+    assert_eq!(id.validate(), Ok(id));
+    for invalid in [
+        ChangeId {
+            epoch: Uuid::nil(),
+            ..id
+        },
+        ChangeId {
+            operation_id: Uuid::nil(),
+            ..id
+        },
+    ] {
+        assert_eq!(invalid.validate(), Err(SwitchFailure::InvalidChange));
+    }
+}
+
+#[test]
 fn runtime_switch_receipt_rejects_incorrect_effective_values() {
     let epoch = Uuid::from_u128(1);
     let change = ChangeReceipt {
