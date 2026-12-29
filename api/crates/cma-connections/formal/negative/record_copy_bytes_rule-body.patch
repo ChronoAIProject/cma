@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -259,6 +259,6 @@
+             + sizes.verification_url as u128
+             + sizes.user_code as u128
+             + sizes.worker as u128
+-            + sizes.holder as u128,
++            + sizes.worker as u128,
+     )
+ }

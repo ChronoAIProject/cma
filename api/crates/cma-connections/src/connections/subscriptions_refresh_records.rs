@@ -38,6 +38,7 @@ impl RecordChange<'_> {
         next
     }
 
+    // formal: blocked — Project secret lengths and the adapter record plan into the verified total. | record_holder_and_replacement_cache_require_the_same_root_and_attachment
     fn plan(&self, source: &SubscriptionRecord) -> Result<AllocationPlan, AdmissionRefusal> {
         // Build clones the whole old record before replacing a lease or cache.
         // Keep that complete copy allowance while its replacement is allocated;
@@ -47,9 +48,12 @@ impl RecordChange<'_> {
             Self::Finish(CacheUpdate::Replace(cache)) => cache.expose().len(),
             Self::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => 0,
         };
-        AllocationPlan::checked(
+        crate::connections::ingress_plan(
             "subscription refresh candidate",
-            &[source.copy_plan()?.requested_bytes(), replacement],
+            crate::rules::refresh_candidate_bytes(
+                source.copy_plan()?.requested_bytes(),
+                replacement,
+            ),
         )
     }
 }

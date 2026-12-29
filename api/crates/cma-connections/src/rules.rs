@@ -224,6 +224,93 @@ pub fn checked_size(parts: &[usize]) -> Option<usize> {
     Some(total)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocation_bytes_rule(total as int, result)))]
+pub fn allocation_bytes(total: u128) -> Option<usize> {
+    if total <= u32::MAX as u128 {
+        Some(total as usize)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecordCopySizes {
+    pub shared_owner: usize,
+    pub owner: usize,
+    pub incarnation: usize,
+    pub cache: usize,
+    pub intent: usize,
+    pub login_id: usize,
+    pub verification_url: usize,
+    pub user_code: usize,
+    pub worker: usize,
+    pub holder: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures record_copy_bytes_rule(sizes, result)))]
+pub fn record_copy_bytes(sizes: &RecordCopySizes) -> Option<usize> {
+    allocation_bytes(
+        sizes.shared_owner as u128
+            + sizes.owner as u128
+            + sizes.incarnation as u128
+            + sizes.cache as u128
+            + sizes.intent as u128
+            + sizes.login_id as u128
+            + sizes.verification_url as u128
+            + sizes.user_code as u128
+            + sizes.worker as u128
+            + sizes.holder as u128,
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_candidate_bytes_rule(source_copy, replacement, result)))]
+pub fn refresh_candidate_bytes(source_copy: usize, replacement: usize) -> Option<usize> {
+    allocation_bytes(source_copy as u128 + replacement as u128)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_read_bytes_rule(limit, owner, result)))]
+pub fn retained_read_bytes(limit: usize, owner: usize) -> Option<usize> {
+    allocation_bytes(limit as u128 + 1 + owner as u128)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CacheDecodeSizeError {
+    Layout,
+    Total,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cache_decode_bytes_rule(bytes, word, owner, result)))]
+pub fn cache_decode_bytes(
+    bytes: usize,
+    word: usize,
+    owner: usize,
+) -> Result<usize, CacheDecodeSizeError> {
+    let bytes = bytes as u128;
+    // A diagnostic may escape an entire input at up to ten bytes per byte
+    // plus 128 bytes of context. Growth and shrinking may overlap.
+    let diagnostic = 3 * (10 * bytes + 128);
+    // This is the largest of the original checked layout terms, including
+    // their intermediate values. Keep its overflow distinct from the sum.
+    if diagnostic > usize::MAX as u128 {
+        return Err(CacheDecodeSizeError::Layout);
+    }
+    // Three copies of strings, two overlapping scratch buffers for each
+    // parser, rounded Base64 output, 64 KiB of numeric fallback scratch, and
+    // two eight-word diagnostic error boxes can coexist.
+    let total = 3 * bytes
+        + 6 * (bytes + 8)
+        + bytes
+        + 3
+        + 65_536
+        + diagnostic
+        + 16 * word as u128
+        + owner as u128;
+    match allocation_bytes(total) {
+        Some(total) => Ok(total),
+        None => Err(CacheDecodeSizeError::Total),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RuntimeSubscriptionAccess {
     Revoked,

@@ -340,11 +340,20 @@ fn admitted_cache_refuses_attachment_downgrade_before_parsing_or_admission() {
 
 #[test]
 fn admitted_cache_layout_refuses_overflow() {
-    for bytes in [usize::MAX, usize::MAX / 10, u32::MAX as usize] {
-        assert!(matches!(
-            decode_plan(bytes),
-            Err(AdmissionRefusal::InvalidPlan { .. })
-        ));
-    }
-    assert!(decode_plan(MAX_CACHE_BYTES).is_ok());
+    assert_eq!(
+        decode_plan(usize::MAX).unwrap_err(),
+        AdmissionRefusal::InvalidPlan {
+            phase: "subscription cache decode layout",
+        }
+    );
+    assert_eq!(
+        decode_plan(u32::MAX as usize / 40).unwrap_err(),
+        AdmissionRefusal::InvalidPlan {
+            phase: "subscription cache decode",
+        }
+    );
+    assert_eq!(
+        decode_plan(MAX_CACHE_BYTES).unwrap().requested_bytes(),
+        5_308_851 + 16 * size_of::<usize>() + sizing::shared_owner_bytes::<SubscriptionTokens>()
+    );
 }

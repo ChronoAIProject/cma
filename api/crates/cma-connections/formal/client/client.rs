@@ -2,6 +2,31 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_allocation_bytes_rule() {
+    let actual = allocation_bytes(4_294_967_295);
+    assert(actual == Some(4_294_967_295usize)); // checks allocation_bytes_rule with check_allocation_bytes_rule in connections::subscription_tokens::ingress::tests::admitted_cache_layout_refuses_overflow
+}
+
+pub fn check_record_copy_bytes_rule() {
+    let actual = record_copy_bytes(&RecordCopySizes { shared_owner: 1, owner: 2, incarnation: 3, cache: 4, intent: 5, login_id: 6, verification_url: 7, user_code: 8, worker: 9, holder: 10 });
+    assert(actual == Some(55)); // checks record_copy_bytes_rule with check_record_copy_bytes_rule in connections::subscription_store::ingress::tests::admitted_record_copy_preserves_every_optional_field_and_authority
+}
+
+pub fn check_refresh_candidate_bytes_rule() {
+    let actual = refresh_candidate_bytes(100, 25);
+    assert(actual == Some(125)); // checks refresh_candidate_bytes_rule with check_refresh_candidate_bytes_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+}
+
+pub fn check_retained_read_bytes_rule() {
+    let actual = retained_read_bytes(131072, 24);
+    assert(actual == Some(131097)); // checks retained_read_bytes_rule with check_retained_read_bytes_rule in connections::native_codex::ingress_cache::tests::exact_limit_preserves_original_bytes_and_owner
+}
+
+pub fn check_cache_decode_bytes_rule() {
+    let actual = cache_decode_bytes(2, 8, 24);
+    assert(actual is Ok && actual->Ok_0 == 66203); // checks cache_decode_bytes_rule with check_cache_decode_bytes_rule in connections::subscription_tokens::ingress::tests::admitted_cache_layout_refuses_overflow
+}
+
 pub fn check_login_update_rule() {
     let mut state = 1u64;
     let mut cache = Some(7u64);

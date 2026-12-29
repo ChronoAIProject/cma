@@ -109,7 +109,7 @@ fn exact_limit_preserves_bytes_and_custody() {
     assert!(frame.shares_custody_domain(&policy));
     assert_eq!(
         baseline - root.available_bytes(),
-        frame_plan().unwrap().requested_bytes()
+        262_145 + sizing::shared_owner_bytes::<SecretValue>()
     );
     drop(frame);
     assert_eq!(root.available_bytes(), baseline);

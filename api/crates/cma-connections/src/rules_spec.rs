@@ -107,6 +107,34 @@ pub open spec fn sum_rule(parts: Seq<usize>, result: Option<usize>) -> bool {
     }
 }
 
+pub open spec fn allocation_bytes_rule(total: int, result: Option<usize>) -> bool {
+    &&& (result is Some) <==> total <= u32::MAX as int
+    &&& (result is Some) ==> result->Some_0 as int == total
+}
+
+pub open spec fn record_copy_bytes_rule(sizes: &RecordCopySizes, result: Option<usize>) -> bool {
+    let record = sizes.shared_owner as int + sizes.owner as int + sizes.incarnation as int;
+    let login = sizes.intent as int + sizes.login_id as int + sizes.verification_url as int
+        + sizes.user_code as int + sizes.worker as int;
+    allocation_bytes_rule(record + login + sizes.cache as int + sizes.holder as int, result)
+}
+
+pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(source_copy as int + replacement as int, result)
+}
+
+pub open spec fn retained_read_bytes_rule(limit: usize, owner: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(limit as int + owner as int + 1, result)
+}
+
+pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize, result: Result<usize, CacheDecodeSizeError>) -> bool {
+    let layout_fits = 30 * bytes as int + 384 <= usize::MAX as int;
+    let peak = 40 * bytes as int + 65_971 + 16 * word as int + owner as int;
+    &&& (result is Err && result->Err_0 is Layout) <==> !layout_fits
+    &&& (result is Ok) <==> (layout_fits && peak <= u32::MAX as int)
+    &&& (result is Ok) ==> result->Ok_0 as int == peak
+}
+
 proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
     requires 0 <= length <= parts.len(),
     ensures bytes_sum(parts.take(length as int)) <= bytes_sum(parts),

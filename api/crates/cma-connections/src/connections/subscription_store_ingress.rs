@@ -5,6 +5,8 @@ use layer3_adapter::ingress_budget::{
 };
 
 use super::SubscriptionRecord;
+use crate::connections::ingress_plan;
+use crate::rules::{record_copy_bytes, RecordCopySizes};
 use cma_am_auth::SecretValue;
 
 impl SubscriptionRecord {
@@ -63,27 +65,30 @@ fn require_owner(
 }
 
 impl SubscriptionRecord {
+    // formal: blocked — String and secret lengths supply the verified peak; AllocationPlan owns the adapter representation. | admitted_record_copy_preserves_every_optional_field_and_authority
     pub(in crate::connections) fn copy_plan(&self) -> Result<AllocationPlan, AdmissionRefusal> {
         // All dynamic fields are String (including SubjectId and SecretValue).
         // String::clone copies len bytes, not the original spare capacity. Options,
         // timestamps and the handoff state are inline in the shared payload layout.
         let pending = self.pending.as_ref();
-        AllocationPlan::checked(
+        ingress_plan(
             "subscription record copy",
-            &[
-                sizing::shared_owner_bytes::<SubscriptionRecord>(),
-                self.owner.as_str().len(),
-                self.incarnation.len(),
-                self.cache.as_ref().map_or(0, |cache| cache.expose().len()),
-                pending.map_or(0, |pending| pending.intent.len()),
-                pending.map_or(0, |pending| pending.device.login_id.len()),
-                pending.map_or(0, |pending| pending.device.verification_url.len()),
-                pending.map_or(0, |pending| pending.device.user_code.len()),
-                pending.map_or(0, |pending| pending.worker.len()),
-                self.refresh_lease
+            record_copy_bytes(&RecordCopySizes {
+                shared_owner: sizing::shared_owner_bytes::<SubscriptionRecord>(),
+                owner: self.owner.as_str().len(),
+                incarnation: self.incarnation.len(),
+                cache: self.cache.as_ref().map_or(0, |cache| cache.expose().len()),
+                intent: pending.map_or(0, |pending| pending.intent.len()),
+                login_id: pending.map_or(0, |pending| pending.device.login_id.len()),
+                verification_url: pending
+                    .map_or(0, |pending| pending.device.verification_url.len()),
+                user_code: pending.map_or(0, |pending| pending.device.user_code.len()),
+                worker: pending.map_or(0, |pending| pending.worker.len()),
+                holder: self
+                    .refresh_lease
                     .as_ref()
                     .map_or(0, |lease| lease.holder.len()),
-            ],
+            }),
         )
     }
 }

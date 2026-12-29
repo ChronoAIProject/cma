@@ -133,9 +133,12 @@ impl NativeFrameRead {
 }
 
 fn frame_plan() -> Result<AllocationPlan, AdmissionRefusal> {
-    AllocationPlan::checked(
+    crate::connections::ingress_plan(
         "native original frame bytes",
-        &[READ_BYTES, sizing::shared_owner_bytes::<SecretValue>()],
+        crate::rules::retained_read_bytes(
+            MAX_FRAME_BYTES,
+            sizing::shared_owner_bytes::<SecretValue>(),
+        ),
     )
 }
 

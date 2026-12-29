@@ -11,4 +11,4 @@
 +    true
  }
 
- proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
+ pub open spec fn allocation_bytes_rule(total: int, result: Option<usize>) -> bool {
