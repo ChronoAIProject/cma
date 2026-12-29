@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -224,7 +224,7 @@
+@@ -228,7 +228,7 @@
  }
 
  pub open spec fn measured_lease_batch_rule(limit: u32, window: &LeaseWindow, in_flight: u32, result: u32) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {
+ pub open spec fn lease_charge_plan_rule<T>(

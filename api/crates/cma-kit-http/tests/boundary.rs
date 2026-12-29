@@ -306,8 +306,17 @@ async fn lease_batch_charges_literal_token_counts() {
     impl Charge for Store {
         type Error = ();
 
-        async fn charge(&self, _: &str, _: u32, tokens: u32) -> Result<Option<u64>, Self::Error> {
+        async fn charge(
+            &self,
+            key: &str,
+            limit: u32,
+            tokens: u32,
+        ) -> Result<Option<u64>, Self::Error> {
             self.0.lock().unwrap().push(tokens);
+            if key == "slow" {
+                assert_eq!(limit, 600);
+                tokio::time::advance(Duration::from_secs(60)).await;
+            }
             Ok(None)
         }
     }
@@ -344,6 +353,11 @@ async fn lease_batch_charges_literal_token_counts() {
     tokio::time::advance(Duration::from_secs(90)).await;
     table.check(&store, "history", 600).await.unwrap();
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6]);
+
+    table.check(&store, "slow", 600).await.unwrap();
+    tokio::time::advance(Duration::from_secs(30)).await;
+    table.check(&store, "slow", 600).await.unwrap();
+    assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6, 3, 3]);
 }
 
 #[tokio::test(start_paused = true)]

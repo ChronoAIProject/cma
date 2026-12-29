@@ -231,6 +231,26 @@ pub open spec fn measured_lease_batch_rule(limit: u32, window: &LeaseWindow, in_
     lease_batch_rule(limit, window.previous_arrivals, in_flight, result)
 }
 
+pub open spec fn lease_charge_plan_rule<T>(
+    key: &str, limit: u32, window: &LeaseWindow, in_flight: u32, started: T, plan: &LeaseCharge<'_, T>,
+) -> bool {
+    &&& plan.key@ == key@
+    &&& plan.limit == limit
+    &&& measured_lease_batch_rule(limit, window, in_flight, plan.tokens)
+    &&& plan.started == started
+}
+
+pub open spec fn single_lease_charge_rule<T>(charge: &LeaseCharge<'_, T>, plan: &LeaseCharge<'_, T>) -> bool {
+    &&& plan.key@ == charge.key@
+    &&& plan.limit == charge.limit
+    &&& plan.tokens == 1
+    &&& plan.started == charge.started
+}
+
+pub open spec fn lease_refill_plan_rule<T>(charge: &LeaseCharge<'_, T>, refill: &(u32, T)) -> bool {
+    refill.0 as int + 1 == charge.tokens as int && refill.1 == charge.started
+}
+
 pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {
     !result <==> (owners != 1 || expired is None || expired == Some(false))
 }
