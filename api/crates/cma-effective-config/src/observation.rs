@@ -1,4 +1,5 @@
-use crate::descriptor::{Bundle, Descriptor, Kind};
+use crate::descriptor::{kind_name, Bundle, Descriptor, Kind};
+use crate::observation_rules::{self, ObservationUpdate, PublishedValue, RowSelection};
 use crate::redaction::{self, PublicValue};
 use crate::{
     HttpOrigin, HttpOriginList, Labels, Mode, Protected, PublicProjection, Registry, SecretSlot,
@@ -6,23 +7,17 @@ use crate::{
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum BundleId {
     FeatureSwitches,
     RepositoryRuntimeImages,
 }
 
-impl BundleId {
-    fn name(self) -> &'static str {
-        match self {
-            Self::FeatureSwitches => "CHRONO_FEATURE_SWITCHES",
-            Self::RepositoryRuntimeImages => "CHRONO_REPOSITORY_RUNTIME_IMAGES",
-        }
-    }
-}
-
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Origin {
     Default,
@@ -33,26 +28,8 @@ pub enum Origin {
     Derived,
 }
 
-impl Origin {
-    fn wire(self) -> &'static str {
-        match self {
-            Self::Default | Self::Derived => "default",
-            Self::Env | Self::SecretFile => "env",
-            Self::FeatureBundle(_) => "feature_bundle",
-            Self::StandaloneOverride(_) => "standalone_override",
-        }
-    }
-
-    fn bundle(self) -> Option<BundleId> {
-        match self {
-            Self::FeatureBundle(id) | Self::StandaloneOverride(id) => Some(id),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Reason {
     OutsideScope,
     ConditionDisabled,
@@ -66,6 +43,7 @@ pub enum Reason {
     MissingObservation,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum State {
     Effective,
@@ -74,29 +52,9 @@ pub enum State {
     Deferred(Reason),
 }
 
-impl State {
-    fn wire(self) -> &'static str {
-        match self {
-            Self::Effective => "effective",
-            Self::NotApplicable(_) => "not_applicable",
-            Self::IgnoredCompat(_) => "ignored_compat",
-            Self::Deferred(_) => "deferred",
-        }
-    }
-
-    fn reason(self) -> Option<Reason> {
-        match self {
-            Self::Effective => None,
-            Self::NotApplicable(reason) | Self::IgnoredCompat(reason) | Self::Deferred(reason) => {
-                Some(reason)
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Code {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Code {
     Unregistered,
     InvalidDescriptor,
     MissingObservation,
@@ -126,22 +84,25 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    const EMPTY_ENTRIES: BTreeMap<&'static str, Entry> = BTreeMap::new();
+    const NO_ERRORS: BTreeSet<(Option<&'static str>, Code)> = BTreeSet::new();
+
+    // formal: no decision — Carry the supplied registry and mode into an empty recorder.
     pub fn new(registry: Registry, mode: Mode) -> Self {
         Self {
             registry,
             mode,
-            entries: BTreeMap::new(),
-            errors: BTreeSet::new(),
+            entries: Self::EMPTY_ENTRIES,
+            errors: Self::NO_ERRORS,
         }
     }
 
+    // formal: core — Check descriptor identity before validity and record an unnamed refusal before looking up the entry. | observation_rules::entry_refusal
     fn entry(&mut self, descriptor: &'static Descriptor) -> Option<&mut Entry> {
-        if !self.registry.owns(descriptor) {
-            self.errors.insert((None, Code::Unregistered));
-            return None;
-        }
-        if !descriptor.valid() {
-            self.errors.insert((None, Code::InvalidDescriptor));
+        let owned = self.registry.owns(descriptor);
+        if let Some(refusal) = observation_rules::entry_refusal(owned, owned && descriptor.valid())
+        {
+            self.errors.insert((None, refusal));
             return None;
         }
         Some(self.entries.entry(descriptor.name).or_insert(Entry {
@@ -150,32 +111,39 @@ impl Recorder {
         }))
     }
 
+    // formal: core — Mark a read pending only for an admitted descriptor. | observation_rules::entry_refusal
     pub(crate) fn note_read(&mut self, descriptor: &'static Descriptor) {
         if let Some(entry) = self.entry(descriptor) {
             entry.pending = true;
         }
     }
 
+    // formal: core — Store the proposed observation or report the named conflict while preserving the previous state. | observation_rules::plan_observation_update
     fn store(&mut self, descriptor: &'static Descriptor, observation: Observed) {
         let Some(entry) = self.entry(descriptor) else {
             return;
         };
         // A fresh read can adopt a new resolution. Two conflicting claims for
         // the same read leave the snapshot incomplete rather than choosing one.
-        if !entry.pending
-            && entry
-                .observation
-                .as_ref()
-                .is_some_and(|old| old != &observation)
-        {
-            self.errors
-                .insert((Some(descriptor.name), Code::ConflictingObservation));
-            return;
+        let differs = entry
+            .observation
+            .as_ref()
+            .is_some_and(|old| old != &observation);
+        match observation_rules::plan_observation_update(entry.pending, differs, observation) {
+            ObservationUpdate::Report(code) => {
+                self.errors.insert((Some(descriptor.name), code));
+            }
+            ObservationUpdate::Store {
+                pending,
+                observation,
+            } => {
+                entry.pending = pending;
+                entry.observation = Some(observation);
+            }
         }
-        entry.pending = false;
-        entry.observation = Some(observation);
     }
 
+    // formal: core — Project only eligible public values and record a named refusal for a missing registered public projection. | observation_rules::project_if_public
     fn public(
         &mut self,
         descriptor: &'static Descriptor,
@@ -183,8 +151,10 @@ impl Recorder {
         projector: impl FnOnce() -> Option<PublicValue>,
     ) {
         let protected = descriptor.protected();
-        let value = (!protected).then(projector).flatten();
-        if !protected && value.is_none() && self.registry.owns(descriptor) {
+        let value = observation_rules::project_if_public(protected, projector);
+        if observation_rules::missing_public_projection(protected, value.is_some())
+            && self.registry.owns(descriptor)
+        {
             self.errors
                 .insert((Some(descriptor.name), Code::ProjectionRefused));
         }
@@ -198,6 +168,7 @@ impl Recorder {
         );
     }
 
+    // formal: core — Supply the typed projection of the original resolved value to the recorder's public observation path. | observation_rules::missing_public_projection
     pub fn resolve<T: PublicProjection>(
         &mut self,
         setting: &'static Setting<T>,
@@ -207,6 +178,7 @@ impl Recorder {
         self.public(setting.descriptor(), origin, || value.project());
     }
 
+    // formal: core — Supply the exact indexed label to the recorder's public observation path. | observation_rules::missing_public_projection
     pub fn resolve_label(
         &mut self,
         setting: &'static Setting<Labels>,
@@ -218,6 +190,7 @@ impl Recorder {
         });
     }
 
+    // formal: core — Supply the checked origin to the recorder's public observation path. | observation_rules::missing_public_projection
     pub fn resolve_http_origin(
         &mut self,
         setting: &'static Setting<HttpOrigin>,
@@ -227,6 +200,7 @@ impl Recorder {
         self.public(setting.descriptor(), origin, || redaction::origin(value));
     }
 
+    // formal: core — Supply the checked origin list to the recorder's public observation path. | observation_rules::missing_public_projection
     pub fn resolve_http_origins(
         &mut self,
         setting: &'static Setting<HttpOriginList>,
@@ -236,10 +210,12 @@ impl Recorder {
         self.public(setting.descriptor(), origin, || redaction::origins(values));
     }
 
+    // formal: core — Submit an effective protected observation with its origin and no value to the normal conflict check. | observation_rules::reject_conflict
     pub fn observe_secret(&mut self, setting: &'static Setting<Protected>, origin: Origin) {
         self.masked(setting.descriptor(), origin);
     }
 
+    // formal: core — Submit only the slot and origin to the normal conflict check. | observation_rules::reject_conflict
     pub fn observe_dynamic_secret(
         &mut self,
         setting: &'static Setting<SecretSlot>,
@@ -248,6 +224,7 @@ impl Recorder {
         self.masked(setting.descriptor(), origin);
     }
 
+    // formal: core — Record the supplied origin and an absent value using the normal conflict check. | observation_rules::reject_conflict
     fn masked(&mut self, descriptor: &'static Descriptor, origin: Origin) {
         self.store(
             descriptor,
@@ -259,9 +236,11 @@ impl Recorder {
         );
     }
 
+    // formal: core — Store the expansion marker only for a public bundle and use the normal observation path. | observation_rules::bundle_value
     pub fn observe_bundle(&mut self, setting: &'static Setting<Bundle>, origin: Origin) {
         let descriptor = setting.descriptor();
-        let value = (!descriptor.protected()).then(|| PublicValue::Text("[EXPANDED]".into()));
+        let value = observation_rules::bundle_value(descriptor.protected())
+            .map(|text| PublicValue::Text(text.into()));
         self.store(
             descriptor,
             Observed {
@@ -272,11 +251,14 @@ impl Recorder {
         );
     }
 
+    // formal: core — Refuse an effective mark or a deferred-reason mismatch and validate the descriptor before naming the refusal. | observation_rules::mark_allowed
     pub fn mark<T>(&mut self, setting: &'static Setting<T>, state: State) {
         let descriptor = setting.descriptor();
-        if state == State::Effective
-            || matches!(state, State::Deferred(reason) if Some(reason) != descriptor.deferred_reason)
-        {
+        let deferred_matches = match state {
+            State::Deferred(reason) => Some(Some(reason) == descriptor.deferred_reason),
+            _ => None,
+        };
+        if !observation_rules::mark_allowed(state == State::Effective, deferred_matches) {
             if self.entry(descriptor).is_some() {
                 self.errors
                     .insert((Some(descriptor.name), Code::InvalidState));
@@ -293,41 +275,40 @@ impl Recorder {
         );
     }
 
+    // formal: core — Select the row from scope, pending read, saved observation and deferred metadata in that order. | observation_rules::select_row
     pub(crate) fn row(&mut self, descriptor: &'static Descriptor) -> Row {
         let entry = self.entries.remove(descriptor.name);
         let applies = descriptor.scope.applies(self.mode);
-        let observed = match entry {
-            Some(Entry { pending: true, .. }) if applies => {
-                self.errors
-                    .insert((Some(descriptor.name), Code::UnresolvedRead));
-                missing()
-            }
-            _ if !applies => Observed {
+        let evidence = entry.map(|entry| (entry.pending, entry.observation));
+        let selected = observation_rules::select_row(applies, evidence, descriptor.deferred_reason);
+        let observed = match selected {
+            RowSelection::OutsideScope => Observed {
                 state: State::NotApplicable(Reason::OutsideScope),
                 origin: None,
                 value: None,
             },
-            Some(Entry {
-                observation: Some(observed),
-                ..
-            }) => observed,
-            _ => match descriptor.deferred_reason {
-                Some(reason) => Observed {
-                    state: State::Deferred(reason),
-                    origin: None,
-                    value: None,
-                },
-                None => {
-                    self.errors
-                        .insert((Some(descriptor.name), Code::MissingObservation));
-                    missing()
-                }
+            RowSelection::UnresolvedRead => {
+                self.errors
+                    .insert((Some(descriptor.name), Code::UnresolvedRead));
+                missing()
+            }
+            RowSelection::Observed(observed) => observed,
+            RowSelection::Deferred(reason) => Observed {
+                state: State::Deferred(reason),
+                origin: None,
+                value: None,
             },
+            RowSelection::MissingObservation => {
+                self.errors
+                    .insert((Some(descriptor.name), Code::MissingObservation));
+                missing()
+            }
         };
         Row::new(descriptor, observed)
     }
 }
 
+// formal: no decision — Carry the fixed missing-observation state with no origin or value.
 fn missing() -> Observed {
     Observed {
         state: State::Deferred(Reason::MissingObservation),
@@ -339,7 +320,7 @@ fn missing() -> Observed {
 #[derive(Serialize)]
 pub(crate) struct Row {
     pub name: &'static str,
-    pub kind: String,
+    pub kind: &'static str,
     pub state: &'static str,
     pub value: PublicValue,
     pub source: Option<&'static str>,
@@ -359,38 +340,35 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    // formal: core — Apply the public value plan and project the descriptor and provenance into the row. | observation_rules::publish_value
     fn new(descriptor: &Descriptor, observed: Observed) -> Self {
-        let public = !descriptor.protected();
-        let redacted = !public || (observed.state == State::Effective && observed.value.is_none());
-        let origin = observed.origin;
-        let bundle = origin.and_then(Origin::bundle);
-        let via = match origin {
-            Some(Origin::SecretFile) => Some("secret_file"),
-            Some(Origin::Derived) => Some("derived"),
-            _ => match bundle {
-                Some(BundleId::FeatureSwitches) => Some("feature_switches"),
-                Some(BundleId::RepositoryRuntimeImages) => Some("repository_runtime_images"),
-                None => None,
-            },
+        let protected = descriptor.protected();
+        let (redacted, publication) = observation_rules::publish_value(
+            protected,
+            observed.state == State::Effective,
+            observed.value,
+        );
+        let value = match publication {
+            PublishedValue::Redacted => PublicValue::Text("[REDACTED]".into()),
+            PublishedValue::Null => PublicValue::Null,
+            PublishedValue::Original(value) => value,
         };
+        let origin = observation_rules::origin_fields(observed.origin);
+        let (state, reason) = observation_rules::state_fields(observed.state);
         Self {
             name: descriptor.name,
-            kind: if public {
-                descriptor.kind.name()
+            kind: if protected {
+                kind_name(Kind::Protected)
             } else {
-                Kind::Protected.name()
+                kind_name(descriptor.kind)
             },
-            state: observed.state.wire(),
-            value: if redacted {
-                PublicValue::Text("[REDACTED]".into())
-            } else {
-                observed.value.unwrap_or(PublicValue::Null)
-            },
-            source: origin.map(Origin::wire),
+            state,
+            value,
+            source: origin.source,
             redacted,
-            reason: observed.state.reason(),
-            via,
-            bundle: bundle.map(BundleId::name),
+            reason,
+            via: origin.via,
+            bundle: origin.bundle,
             depends_on: descriptor.dependencies,
             effect: descriptor.effect,
             container: descriptor.kind == Kind::Bundle,

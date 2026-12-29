@@ -1,0 +1,9 @@
+--- a/src/budget/spend.rs
++++ b/src/budget/spend.rs
+@@ -85,5 +85,5 @@
+             stop,
+             unavailable,
+-            matches!(cause, AdmissionCause::Fresh),
++            matches!(cause, AdmissionCause::Continuation),
+             self.operator_control.is_open(),
+         ) {

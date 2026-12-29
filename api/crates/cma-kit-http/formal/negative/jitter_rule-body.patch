@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -162,7 +162,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures jitter_rule(sequence, result)))]
+ pub fn jitter_percent(sequence: u64) -> u64 {
+-    sequence % 11
++    sequence % 10
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures https_target_rule(https, host, user, password, fragment, result)))]

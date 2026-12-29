@@ -71,7 +71,10 @@ impl Provider {
         assert_eq!(url.host_str(), Some("127.0.0.1"));
         assert!(url.port().is_some());
         // Reuse the actual AuthState constructor's bounded dependency client.
-        let auth = cma_am_auth::auth::test_support::contract_auth(origin);
+        let auth = cma_auth::auth::test_support::contract_auth(
+            crate::auth::http_projection::PROJECTION,
+            origin,
+        );
         self.issuer = Some(Arc::new(KeyIssuer::new(
             auth.fixture_http().clone(),
             origin,

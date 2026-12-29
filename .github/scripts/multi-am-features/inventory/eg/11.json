@@ -177,7 +177,7 @@
         "sha256": "dab817ae951c2c0cbaa5f28499bb14446a57663271edb1ccaee3a6cae3507ef2"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/bot_setups.rs",
+        "path": "api/crates/cma-api-rest/src/rest/bot_setups.rs",
         "line": 1,
         "anchor": null,
         "sha256": "54107c468b4a28b02e524838a9fcf1a032b4009b7fc767383ba02f86aa33d803"

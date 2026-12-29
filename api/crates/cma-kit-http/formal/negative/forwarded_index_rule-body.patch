@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -135,6 +135,6 @@
+     if skipped >= length {
+         None
+     } else {
+-        Some(length - 1 - skipped)
++        Some(length - 1)
+     }
+ }

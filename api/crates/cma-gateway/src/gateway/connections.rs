@@ -149,7 +149,7 @@ impl ChannelConnections {
         if response.status() == 409 {
             return Err(BotError::Conflict);
         }
-        cma_am_auth::provider::provider_http::read_json(response)
+        cma_auth::provider::provider_http::read_json(response)
             .await
             .map_err(|_| BotError::Unavailable)
     }

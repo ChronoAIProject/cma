@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true }
-cma-am-auth = { path = "../cma-am-auth" }
+cma-auth = { path = "../cma-auth" }
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-service-auth = { path = "../cma-service-auth" }
 layer2-core = { workspace = true }

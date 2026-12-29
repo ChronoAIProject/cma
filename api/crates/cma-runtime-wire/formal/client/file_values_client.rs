@@ -2,7 +2,8 @@ use cma_runtime_wire::agent_filesystem::{
     file_identity_rule,
     file_value_proofs::{
         control_free, file_control_free_rule, file_path_value_rule, file_rename_value_rule,
-        file_slash_spelling_rule, path_value, rename_value, strict_slash_spelling, PlatformPath,
+        file_leaf_nonblank, file_slash_spelling_rule, last_file_slash, path_value, rename_value,
+        strict_slash_spelling, PlatformPath,
     },
     valid_identity,
 };
@@ -160,7 +161,6 @@ pub fn check_file_rename_value(
     parents: (&str, &str),
     leaf: &str,
     paths_accepted: bool,
-    leaf_nonblank: bool,
 ) {
     let ghost unreachable_leaf = has_empty_or_dot_file_part(source.spec_bytes())
         || has_empty_or_dot_file_part(destination.spec_bytes())
@@ -169,11 +169,8 @@ pub fn check_file_rename_value(
         requires source.spec_bytes().len() > 0
         ensures accepted == paths_accepted
     { paths_accepted };
-    let nonblank = || -> (accepted: bool)
-        requires paths_accepted && !unreachable_leaf
-        ensures accepted == leaf_nonblank
-    { leaf_nonblank };
-    let actual = rename_value(source, destination, parents, leaf, paths, nonblank);
+    let actual = rename_value(source, destination, parents, leaf, paths);
+    let ghost leaf_nonblank = !is_blank_leaf(leaf@);
     let ghost refused = !paths_accepted || unreachable_leaf || !leaf_nonblank
         || leaf.spec_bytes().len() >= 256 || has_file_control(leaf@);
     assert(!actual == refused) by { // checks file_rename_value_rule with check_file_rename_value in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
@@ -181,12 +178,27 @@ pub fn check_file_rename_value(
             assert forall |accepted: bool| #[trigger] paths.ensures((), accepted)
                 implies accepted == paths_accepted by {};
         }
-        if paths_accepted && !unreachable_leaf {
-            assert forall |accepted: bool| #[trigger] nonblank.ensures((), accepted)
-                implies accepted == leaf_nonblank by {};
-        }
     };
 }
 
+spec fn is_blank_leaf(leaf: Seq<char>) -> bool {
+    forall |index: int| 0 <= index < leaf.len() ==> (#[trigger] leaf[index]).is_whitespace()
+}
+
+pub fn check_file_leaf_nonblank(leaf: &str) {
+    let valid = file_leaf_nonblank(leaf);
+    assert(!valid == is_blank_leaf(leaf@)); // checks file_leaf_nonblank_rule with check_file_leaf_nonblank in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
+}
+
+pub fn check_last_file_slash(path: &[u8]) {
+    let slash = last_file_slash(path);
+    let ghost present = exists |index: int| 0 <= index < path@.len() && #[trigger] path@[index] == 47;
+    let ghost valid = match slash {
+        None => !present,
+        Some(index) => index < path@.len() && path@[index as int] == 47
+            && !(exists |later: int| index < later < path@.len() && #[trigger] path@[later] == 47),
+    };
+    assert(valid); // checks last_file_slash_rule with check_last_file_slash in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
+}
 
 }

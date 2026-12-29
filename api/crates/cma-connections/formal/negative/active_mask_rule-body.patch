@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -79,7 +79,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_mask_rule(selected, observed, satisfied, result)))]
+ pub fn mask_active_requirement(selected: bool, observed: bool, satisfied: bool) -> bool {
+-    selected && observed && !satisfied
++    selected && observed
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intent_rule(bytes, control, result)))]

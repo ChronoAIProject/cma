@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -250,3 +250,3 @@
+ pub fn issue_entry_intent(deliberate: bool, always_review: bool) -> bool {
+-    deliberate && !always_review
++    deliberate || !always_review
+ }

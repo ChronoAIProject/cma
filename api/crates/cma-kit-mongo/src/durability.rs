@@ -3,11 +3,9 @@
 use mongodb::options::{CollectionOptions, ReadConcern, WriteConcern};
 use mongodb::{Collection, Database};
 
-mod rules;
+pub(super) mod rules;
 
-pub use rules::majority_collection_options;
-#[cfg(verus_keep_ghost)]
-pub use rules::{majority_collection_options_rule, MajorityCollectionOptions};
+use rules::majority_collection_options;
 
 /// Open a collection whose reads and writes use a replica-set majority.
 ///

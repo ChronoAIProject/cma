@@ -1,0 +1,5 @@
+--- a/src/proxy_path_spec.rs
++++ b/src/proxy_path_spec.rs
+@@ -33,1 +33,1 @@
+-            65..=70 => Some((value - 55) as u8),
++            65..=70 => Some((value - 54) as u8),

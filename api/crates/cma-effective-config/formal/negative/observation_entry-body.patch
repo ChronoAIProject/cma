@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -23,3 +23,3 @@
+     if !owned {
+-        Some(Code::Unregistered)
++        Some(Code::InvalidDescriptor)
+     } else if !valid {

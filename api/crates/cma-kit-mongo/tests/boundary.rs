@@ -1100,7 +1100,17 @@ fn abort_and_conflict_classification() {
             &doc! {"ok": ok, "writeConcernError": null}
         ));
     }
-    assert!(!acknowledged_abort_reply(&doc! {"ok": "1"}));
+    for refusal in [
+        Bson::String("1".into()),
+        Bson::Boolean(true),
+        Bson::Double(0.999),
+        Bson::Double(2.0),
+        Bson::Double(f64::NAN),
+        Bson::Double(f64::INFINITY),
+        Bson::Decimal128("1".parse().unwrap()),
+    ] {
+        assert!(!acknowledged_abort_reply(&doc! {"ok": refusal}));
+    }
 
     for (code, labels, expected_conflict, expected_abort) in [
         (112, &[][..], false, false),

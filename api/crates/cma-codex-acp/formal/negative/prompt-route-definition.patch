@@ -1,0 +1,10 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -12,5 +12,6 @@
+     let buffer = !session_event && has_turn_identity && bound_matches.is_none() && awaiting_start && !overflowed;
++    (session_event && !has_turn_identity) || (
+     (result == PromptRoute::Forward <==> forward)
+         && (result == PromptRoute::Buffer <==> buffer)
+-        && (result == PromptRoute::Drop <==> !(forward || buffer))
++        && (result == PromptRoute::Drop <==> !(forward || buffer)))
+ }

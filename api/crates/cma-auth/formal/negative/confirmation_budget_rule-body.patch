@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -92,1 +92,1 @@
+-    failures < 5
++    failures < 4

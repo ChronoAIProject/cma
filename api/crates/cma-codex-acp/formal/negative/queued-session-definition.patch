@@ -1,0 +1,7 @@
+--- a/src/session_open_plan_spec.rs
++++ b/src/session_open_plan_spec.rs
+@@ -30,3 +30,3 @@
+     let obsolete = invalid || closing || (expected.generation, expected.instance) != (now.generation, now.instance);
+-    !result == obsolete
++    expected.generation != now.generation || !result == obsolete
+ }

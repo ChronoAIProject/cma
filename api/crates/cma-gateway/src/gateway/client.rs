@@ -1,6 +1,6 @@
 use super::{profile, wire::*, EffectAdmission};
 use crate::rules::{binding_level, channel_binding_matches, ChannelIdentity};
-use cma_am_auth::provider::provider_http::read_json;
+use cma_auth::provider::provider_http::read_json;
 use layer2_core::{bots::*, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Serialize;

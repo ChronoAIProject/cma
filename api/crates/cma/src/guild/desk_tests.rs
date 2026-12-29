@@ -2,8 +2,9 @@
 //! a server in Guild's place.
 use super::*;
 use layer2_core::guild_shares::work::{
-    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildRun, GuildRunHold,
-    GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal, GuildTokens, GuildWorkDesk as _,
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildRun,
+    GuildRunHold, GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal, GuildTokens,
+    GuildWorkDesk as _,
 };
 
 const ITEM: &str = "wki_01kd2yq6v8w3x5z7a9b1c2d3e9";
@@ -30,6 +31,7 @@ fn run(hold: Option<GuildRunHold>) -> GuildRun {
             None => GuildRunPhase::Claiming,
         },
         hold,
+        question: None,
         ending: None,
         now: 1_800_000_000,
         asked_at: 1_800_000_000,
@@ -735,4 +737,134 @@ async fn open_work_is_asked_for_once_for_every_agent_of_this_service() {
         assert_eq!(guild.client.open_work(WORKSPACE, None).await, None);
         assert_eq!(guild.calls(), 1);
     }
+}
+
+#[tokio::test]
+async fn guild_question_uses_the_originator_and_distinct_run_fences() {
+    let mut task = briefing("active");
+    task["work_item"]["originator"] = json!("mem_origin");
+    let created = json!({"id":"ask_one","work_item_id":ITEM});
+    let guild = Guild::answering(vec![
+        reply(201, Some(JSON), task),
+        reply(201, Some(JSON), created.clone()),
+        reply(201, Some(JSON), created),
+        reply(200, Some(JSON), json!({})),
+    ])
+    .await;
+    let run = run(Some(held()));
+    let request = guild
+        .client
+        .prepare_question(&run, "Which build?")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            guild.client.post_question(&run, &request).await,
+            GuildQuestionReply::Posted("ask_one".into())
+        );
+    }
+    let wait = GuildEnding::WaitingForAnswer {
+        ask_id: "ask_one".into(),
+    };
+    let used = GuildTokens {
+        input: 7,
+        output: 9,
+    };
+    assert_eq!(
+        guild.client.end(&run, "pause-one", &wait, Some(used)).await,
+        GuildEndAnswer::Accepted
+    );
+    let calls = guild.script.heard.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    let ask = &calls[1];
+    assert_eq!(ask.method, Asked::POST);
+    assert_eq!(
+        ask.address,
+        format!("/guild/v1/workspaces/{WORKSPACE}/work-items/{ITEM}/asks")
+    );
+    assert_eq!(ask.headers["acting-as"], GUILD_AGENT);
+    assert_eq!(ask.headers["acting-run"], RUN);
+    assert!(!ask.headers.contains_key("fencing-token"));
+    assert_eq!(ask.body, calls[2].body);
+    assert_ne!(ask.headers["idempotency-key"], ASK_KEY);
+    assert_eq!(
+        ask.headers["idempotency-key"],
+        calls[2].headers["idempotency-key"]
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&ask.body).unwrap(),
+        json!({"to":{"type":"member","id":"mem_origin"},"text":"Which build?"})
+    );
+    let pause = &calls[3];
+    assert_eq!(pause.address, run_address("pause"));
+    assert_eq!(pause.headers["acting-as"], GUILD_AGENT);
+    assert_eq!(pause.headers["fencing-token"], "7");
+    assert!(!pause.headers.contains_key("acting-run"));
+    assert_eq!(pause.headers["idempotency-key"], "pause-one");
+    assert_eq!(
+        serde_json::from_str::<Value>(&pause.body).unwrap(),
+        json!({"until":{"type":"asks","ask_ids":["ask_one"]},
+        "usage":{"input_tokens":7,"output_tokens":9,"spend_micros":0}})
+    );
+}
+
+#[tokio::test]
+async fn guild_question_rejects_another_ticket_or_fence_and_classifies_refusals() {
+    let mut wrong = briefing("active");
+    wrong["work_item"]["originator"] = json!("mem_other");
+    let mut changed = wrong.clone();
+    wrong["work_item"]["id"] = json!("wki_elsewhere");
+    changed["run"]["fence"] = json!(8);
+    let guild = Guild::answering(vec![
+        reply(201, Some(JSON), wrong),
+        reply(201, Some(JSON), changed),
+        given("active"),
+        over(),
+        refused(409, "limit_reached", json!({})),
+        over(),
+        waiting(refused(429, "rate_limited", json!({})), "11"),
+        refused(409, "invalid_state", json!({})),
+    ])
+    .await;
+    let run = run(Some(held()));
+    for refusal in [
+        GuildTakeRefusal::Other,
+        GuildTakeRefusal::Over,
+        GuildTakeRefusal::Other,
+        GuildTakeRefusal::Over,
+    ] {
+        assert_eq!(
+            guild.client.prepare_question(&run, "What?").await,
+            Err(refusal)
+        );
+    }
+    for expected in [
+        GuildQuestionReply::Limit,
+        GuildQuestionReply::Over,
+        GuildQuestionReply::Later(Some(std::time::Duration::from_secs(11))),
+        GuildQuestionReply::Refused,
+    ] {
+        assert_eq!(guild.client.post_question(&run, "{}").await, expected);
+    }
+}
+
+#[tokio::test]
+async fn guild_question_briefing_keeps_the_pair_and_recognizes_our_open_ask() {
+    let mut said = briefing("active");
+    said["asks"] = json!([
+        {"id":"ask_answered","work_item_id":ITEM,"body":{"kind":"question","text":"Which build?"},
+         "state":"answered","answer":{"kind":"question","text":"Build nine."}},
+        {"id":"ask_other","state":"open","work_item_id":ITEM,"from":{"type":"agent","id":"agt_else"},
+         "body":{"kind":"question","text":"Other?"}},
+        {"id":"ask_ours","state":"open","work_item_id":ITEM,"from":{"type":"agent","id":GUILD_AGENT},
+         "body":{"kind":"question","text":"Ours?"}}]);
+    let guild = Guild::answering(vec![reply(201, Some(JSON), said)]).await;
+    let GuildTakeAnswer::Taken { task, .. } = guild.client.take(&run(None)).await else {
+        panic!()
+    };
+    assert_eq!(task.open_question.as_deref(), Some("ask_ours"));
+    assert!(task
+        .text()
+        .contains("Question: Which build?\nAnswer: Build nine."));
+    assert!(!task.text().contains("Ours?"));
 }

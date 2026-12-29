@@ -1,0 +1,363 @@
+use cma_api_conversation::{
+    agui_query_position, agui_reconnect_position, decide_fragment_release, decimal_value,
+    event_context_versions_match, event_cursor, event_query_fits, external_approval_projection,
+    fragment_release_check, frame_release_check, historical_model_name, historical_model_step,
+    indexed_final_text, indexed_text_delta_matches, indexed_tool_position_matches,
+    initial_paged_replay, launch_cursor_source, launch_page_limit, launch_page_matches,
+    launch_step, matches_binding_principal, page_cursor, parse_decimal, parse_decimal_bytes,
+    parse_page_coordinates, percent_triplet_at, require_event_context_key, response_id_fields,
+    responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
+    well_formed_percent_encoding, ApprovalEvent, ApprovalProjection, CursorRefusal,
+    EventContextCaller, EventContextKeyRefusal, FinalText, FragmentCheck, FragmentRelease,
+    ModelRow, ModelStep, ReleaseCheck, ReplayHeader, ReplayRefusal, TailHeader, TailRefusal,
+};
+use vstd::prelude::*;
+use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
+
+verus! {
+    pub fn check_agui_position() {
+        let result = agui_query_position(Some(15), Some(13), Some(3));
+        assert(result == Some((15, Some(13)))); // checks agui_position with check_agui_position in agui_refuses_conflicting_replay_positions
+        let conflict = agui_query_position(Some(16), Some(13), Some(3));
+        assert(conflict.is_none());
+        let overflow = agui_query_position(None, Some(2), Some(u64::MAX));
+        assert(overflow.is_none());
+    }
+
+    pub fn check_agui_reconnect() {
+        let result = agui_reconnect_position(15, Some(13), Some(12));
+        assert(result == Some(12)); // checks agui_resume with check_agui_reconnect in agui_refuses_conflicting_replay_positions
+        let before_turn = agui_reconnect_position(15, Some(13), Some(11));
+        assert(before_turn.is_none());
+    }
+
+    pub fn check_event_cursor() {
+        let result = event_cursor(Some(20), 10, false);
+        assert(result == Err(CursorRefusal::WrongIncarnation)); // checks event_cursor_rule with check_event_cursor in agent_event_refuses_a_foreign_cursor_before_its_bound
+        let malformed = event_cursor(None, 10, false);
+        assert(malformed == Err(CursorRefusal::Malformed));
+        let at_head = event_cursor(Some(10), 10, true);
+        assert(at_head == Ok(10));
+    }
+
+    pub fn check_page_cursor() {
+        let result = page_cursor(Some(20), Some(20), 10, true);
+        assert(result == Err(CursorRefusal::Malformed)); // checks page_cursor_rule with check_page_cursor in agent_page_refuses_reversed_range_before_its_bound
+        let wrong_incarnation = page_cursor(Some(20), Some(20), 10, false);
+        assert(wrong_incarnation == Err(CursorRefusal::WrongIncarnation));
+        let at_head = page_cursor(Some(9), Some(10), 10, true);
+        assert(at_head == Ok((10, 9)));
+    }
+
+    pub fn check_page_coordinates() {
+        reveal_with_fuel(decimal_value, 4);
+        proof! {
+            reveal_strlit("1");
+            reveal_strlit("2");
+            is_ascii_spec_bytes("1");
+            is_ascii_spec_bytes("2");
+            assert("1".spec_bytes() =~= seq![49u8]);
+            assert("2".spec_bytes() =~= seq![50u8]);
+        }
+        let valid = parse_page_coordinates(["ags1", "fixture", "2", "1"], "fixture", 2);
+        assert(valid == Ok((2, 1))); // checks page_coordinates_rule with check_page_coordinates in agent_page_refuses_reversed_range_before_its_bound
+        let reversed = parse_page_coordinates(["ags1", "fixture", "1", "2"], "fixture", 2);
+        assert(reversed == Err(CursorRefusal::Malformed));
+    }
+
+    pub fn check_incarnation() {
+        let result = valid_incarnation(&[b'f'; 64]);
+        assert(result); // checks incarnation_rule with check_incarnation in agent_event_refuses_an_uppercase_incarnation
+        let letters: [u8; 64] = [b'F'; 64];
+        let uppercase = valid_incarnation(&letters);
+        assert(letters@[0] == 70);
+        assert(!uppercase);
+        let short = valid_incarnation(&[b'f'; 63]);
+        assert(!short);
+    }
+
+    pub fn check_responses_replay() {
+        let refusal = responses_replay_cursor(Err(()), ReplayHeader::Multiple);
+        assert(refusal == Err(ReplayRefusal::Query)); // checks responses_replay_rule with check_responses_replay in responses_replay_preserves_typed_refusal_order
+        let conflict = responses_replay_cursor(Ok(Some(9)), ReplayHeader::Sequence(10));
+        assert(conflict == Err(ReplayRefusal::Disagreement));
+        let accepted = responses_replay_cursor(Ok(Some(10)), ReplayHeader::Sequence(10));
+        assert(accepted == Ok(Some(10)));
+    }
+
+    pub fn check_event_query() {
+        let fits = event_query_fits(1024);
+        assert(fits); // checks event_query_rule with check_event_query in agent_event_query_and_snapshot_limit_are_bounded
+        let too_many = event_query_fits(1025);
+        assert(!too_many);
+    }
+
+    pub fn check_snapshot_limit() {
+        let limit = snapshot_limit(Some(200));
+        assert(limit == Some(200)); // checks snapshot_limit_rule with check_snapshot_limit in agent_event_query_and_snapshot_limit_are_bounded
+        let too_many = snapshot_limit(Some(201));
+        assert(too_many.is_none());
+        let zero = snapshot_limit(Some(0));
+        assert(zero.is_none());
+    }
+
+    pub fn check_tail_query() {
+        let invalid_follow = tail_query(None, Some("ag1.fixture.1"), TailHeader::Invalid);
+        assert(invalid_follow == Err(TailRefusal::Query)); // checks tail_query_rule with check_tail_query in agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources
+        let repeated = tail_query(Some(false), None, TailHeader::Repeated);
+        assert(repeated == Err(TailRefusal::Query));
+        let conflict = tail_query(Some(false), Some("ag1.fixture.1"), TailHeader::Cursor("ag1.fixture.2"));
+        proof! {
+            reveal_strlit("ag1.fixture.1");
+            reveal_strlit("ag1.fixture.2");
+        }
+        assert(conflict == Err(TailRefusal::Cursor));
+        let matching = tail_query(Some(false), Some("ag1.fixture.1"), TailHeader::Cursor("ag1.fixture.1"));
+        assert(matching == Ok((Some("ag1.fixture.1"), false)));
+    }
+
+    pub fn check_initial_paged_replay() {
+        let full = initial_paged_replay(Some(u64::MAX));
+        assert(full.is_none()); // checks initial_paged_replay_rule with check_initial_paged_replay in responses_paged_replay_refuses_a_cursor_without_a_successor
+        let last = initial_paged_replay(Some(u64::MAX - 1));
+        assert(last == Some(u64::MAX));
+        let first = initial_paged_replay(None);
+        assert(first == Some(0));
+    }
+
+    pub fn check_launch_step() {
+        let duplicate = launch_step(7, true, 7);
+        assert(duplicate.is_none()); // checks launch_step_rule with check_launch_step in agui_launch_replay_refuses_unordered_rows
+        let foreign = launch_step(7, false, 8);
+        assert(foreign.is_none());
+        let after_gap = launch_step(7, true, 10);
+        assert(after_gap == Some(10));
+    }
+
+    pub fn check_decimal_cursor() {
+        reveal_with_fuel(decimal_value, 22);
+        let bytes = [49u8, 50u8];
+        let result = parse_decimal_bytes(&bytes);
+        assert(bytes@ == seq![49u8, 50u8]);
+        assert(result == Some(12)); // checks decimal_cursor_rule with check_decimal_cursor in agui_decimal_cursor_overflow_is_refused
+        let padded = [48u8, 48u8];
+        let result = parse_decimal_bytes(&padded);
+        assert(padded@ == seq![48u8, 48u8]);
+        assert(result.is_none());
+        let max = [49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 53u8];
+        let result = parse_decimal_bytes(&max);
+        assert(max@ == seq![49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 53u8]);
+        assert(result == Some(u64::MAX));
+    }
+
+    pub fn check_decimal_string() {
+        reveal_with_fuel(decimal_value, 4);
+        proof! {
+            reveal_strlit("12");
+            reveal_strlit("01");
+            assert("12"@ =~= seq!['1', '2']);
+            assert("01"@ =~= seq!['0', '1']);
+            is_ascii_spec_bytes("12");
+            is_ascii_spec_bytes("01");
+            assert("12".spec_bytes() =~= seq![49u8, 50u8]);
+            assert("01".spec_bytes() =~= seq![48u8, 49u8]);
+        }
+        let value = parse_decimal("12");
+        assert(value == Some(12)); // checks decimal_string_rule with check_decimal_string in agui_decimal_cursor_overflow_is_refused
+        let leading_zero = parse_decimal("01");
+        assert(leading_zero.is_none());
+    }
+
+    pub fn check_percent_encoding() {
+        let incomplete = [b'%', b'3'];
+        assert(!percent_triplet_at(incomplete@, 0));
+        let refused = well_formed_percent_encoding(&incomplete);
+        assert(!refused); // checks percent_encoding_rule with check_percent_encoding in agui_launch_replay_checks_percent_encoded_query_fields
+
+        let well_formed = [b'%', b'6', b'c'];
+        assert forall|i: int| 0 <= i < well_formed@.len() implies #[trigger] percent_triplet_at(well_formed@, i) by {
+            assert(well_formed@ == seq![b'%', b'6', b'c']);
+        }
+        let accepted = well_formed_percent_encoding(&well_formed);
+        assert(accepted);
+
+        let non_hex = [b'%', b'3', b'g'];
+        assert(!percent_triplet_at(non_hex@, 0));
+        let refused = well_formed_percent_encoding(&non_hex);
+        assert(!refused);
+    }
+
+    pub fn check_response_id_fields() {
+        reveal_with_fuel(decimal_value, 4);
+        proof! {
+            reveal_strlit("agt_a");
+            reveal_strlit("agt_");
+            reveal_strlit("1");
+            reveal_strlit("0");
+            is_ascii_spec_bytes("agt_a");
+            is_ascii_spec_bytes("agt_");
+            is_ascii_spec_bytes("1");
+            is_ascii_spec_bytes("0");
+            assert("agt_a".spec_bytes() =~= seq![b'a', b'g', b't', b'_', b'a']);
+            assert("agt_a".spec_bytes().take(4) =~= seq![b'a', b'g', b't', b'_']);
+            assert("agt_".spec_bytes() =~= seq![b'a', b'g', b't', b'_']);
+            assert("1".spec_bytes() =~= seq![49u8]);
+            assert("0".spec_bytes() =~= seq![48u8]);
+        }
+        let zero = response_id_fields("agt_a", "0");
+        assert(zero.is_none()); // checks response_id_fields_rule with check_response_id_fields in responses_v1_ids_keep_the_agent_and_canonical_positive_turn
+        let positive = response_id_fields("agt_a", "1");
+        assert(positive == Some(("agt_a", 1)));
+        let empty_id = response_id_fields("agt_", "1");
+        assert(empty_id.is_none());
+    }
+
+    pub fn check_binding_principal() {
+        let foreign = matches_binding_principal(false, Some(7), 7);
+        assert(!foreign); // checks binding_principal_rule with check_binding_principal in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+        let stale = matches_binding_principal(true, Some(8), 7);
+        assert(!stale);
+        let exact = matches_binding_principal(true, Some(7), 7);
+        assert(exact);
+        let unpinned = matches_binding_principal(true, None, 7);
+        assert(unpinned);
+    }
+
+    pub fn check_fragment_release() {
+        let changed = decide_fragment_release(true, (Some(1), Some(3)), (Some(2), Some(3)));
+        assert(changed == FragmentRelease::Defer { catch_up: true }); // checks live_release_rule with check_fragment_release in runtime_race_gaps_stale_fragments_after_durable_catchup
+        let completed = decide_fragment_release(false, (Some(2), Some(3)), (Some(2), None));
+        assert(completed == FragmentRelease::Defer { catch_up: false });
+        let unchanged = decide_fragment_release(true, (None, None), (None, None));
+        assert(unchanged == FragmentRelease::Deliver);
+    }
+
+    pub fn check_indexed_text_delta() {
+        let shifted = indexed_text_delta_matches(3, 2, (1, 4), (2, 5));
+        assert(!shifted); // checks indexed_text_delta_rule with check_indexed_text_delta in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
+        let wrong_end = indexed_text_delta_matches(4, 2, (1, 4), (2, 5));
+        assert(!wrong_end);
+        let exact = indexed_text_delta_matches(4, 2, (1, 4), (2, 6));
+        assert(exact);
+    }
+
+    pub fn check_indexed_tool_position() {
+        let different_ordinal = indexed_tool_position_matches((7, 2), (7, 3));
+        assert(!different_ordinal); // checks tool_position_rule with check_indexed_tool_position in invalid_tool_references_cannot_change_current_output_or_replay
+        let different_start = indexed_tool_position_matches((7, 2), (8, 2));
+        assert(!different_start);
+        let same = indexed_tool_position_matches((7, 2), (7, 2));
+        assert(same);
+    }
+
+    pub fn check_external_approval_projection() {
+        let unnegotiated = external_approval_projection(false, true, ApprovalEvent::Requested);
+        assert(unnegotiated == ApprovalProjection::Refuse); // checks approval_projection_rule with check_external_approval_projection in external_wait_snapshot_and_sse_require_acknowledged_capability
+        let reader = external_approval_projection(true, false, ApprovalEvent::Requested);
+        assert(reader == ApprovalProjection::ClearInbox);
+        let reviewer = external_approval_projection(true, true, ApprovalEvent::Requested);
+        assert(reviewer == ApprovalProjection::ShowInbox);
+        let resolved = external_approval_projection(false, false, ApprovalEvent::Resolved);
+        assert(resolved == ApprovalProjection::Refuse);
+    }
+
+    pub fn check_indexed_final_text() {
+        let shortened = indexed_final_text(5, 6, (1, 1), (2, 2));
+        assert(shortened.is_none()); // checks indexed_final_text_rule with check_indexed_final_text in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
+        let exact = indexed_final_text(6, 6, (1, 1), (2, 2));
+        assert(exact == Some(FinalText::CloseOpen));
+        let empty = indexed_final_text(0, 0, (1, 1), (2, 1));
+        assert(empty == Some(FinalText::Standalone));
+    }
+
+    pub fn check_event_context_key() {
+        let other = require_event_context_key::<u64>(EventContextCaller::Other);
+        assert(other == Err(EventContextKeyRefusal::BindingRequired)); // checks event_context_key_rule with check_event_context_key in event_context_distinguishes_missing_and_non_binding_credentials
+        let missing = require_event_context_key::<u64>(EventContextCaller::Missing);
+        assert(missing == Err(EventContextKeyRefusal::Unauthenticated));
+        let binding = require_event_context_key(EventContextCaller::Binding(7u64));
+        assert(binding == Ok(7));
+    }
+
+    pub fn check_event_context_version() {
+        let wrong = event_context_versions_match(1, Some(2));
+        assert(!wrong); // checks event_context_version_rule with check_event_context_version in event_context_requires_integer_schema_version_one_at_both_levels
+        let omitted = event_context_versions_match(1, None);
+        assert(!omitted);
+        let old = event_context_versions_match(2, Some(1));
+        assert(!old);
+        let accepted = event_context_versions_match(1, Some(1));
+        assert(accepted);
+    }
+
+    pub fn check_launch_page() {
+        let duplicate = [(true, 2u64), (true, 2u64)];
+        assert(duplicate@ == seq![(true, 2u64), (true, 2u64)]);
+        let matched = launch_page_matches(&duplicate, 1, 2);
+        assert(!matched); // checks launch_page_rule with check_launch_page in agui_launch_replay_refuses_unordered_rows
+        let exact = [(true, 2u64), (true, 5u64)];
+        assert forall|i: int| 0 <= i < exact@.len() implies exact@[i].0 && exact@[i].1 > (if i == 0 { 1 } else { exact@[i-1].1 }) by {
+            assert(exact@ == seq![(true, 2u64), (true, 5u64)]);
+        }
+        let matched = launch_page_matches(&exact, 1, 2);
+        assert(matched);
+        let oversized = launch_page_matches(&exact, 1, 1);
+        assert(!oversized);
+    }
+
+    pub fn check_launch_cursor_source() {
+        let resumed = launch_cursor_source(Some(5), Some(6));
+        assert(resumed == 5); // checks launch_cursor_source_rule with check_launch_cursor_source in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
+        let query = launch_cursor_source(None, Some(6));
+        assert(query == 6);
+    }
+
+    pub fn check_launch_page_limit() {
+        let maximum = launch_page_limit(Some(200), 200);
+        assert(maximum == Some(200)); // checks launch_page_limit_rule with check_launch_page_limit in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
+        let oversized = launch_page_limit(Some(201), 200);
+        assert(oversized.is_none());
+        let zero = launch_page_limit(Some(0), 200);
+        assert(zero.is_none());
+    }
+
+    pub fn check_frame_release_check() {
+        let expired = frame_release_check(true, true, true);
+        assert(expired == ReleaseCheck::Expired); // checks release_check_rule with check_frame_release_check in authorization_deadline_preempts_a_long_fallback_and_buffered_batch
+        let fragment = frame_release_check(false, true, true);
+        assert(fragment == ReleaseCheck::Fragment);
+        let durable = frame_release_check(true, false, false);
+        assert(durable == ReleaseCheck::Durable);
+    }
+
+    pub fn check_fragment_release_check() {
+        let observing = fragment_release_check(false, true, true);
+        assert(observing == FragmentCheck::CurrentHeader); // checks fragment_check_rule with check_fragment_release_check in runtime_race_gaps_stale_fragments_after_durable_catchup
+        let fresh = fragment_release_check(true, false, false);
+        assert(fresh == FragmentCheck::StoredHeader);
+        let standing = fragment_release_check(false, false, true);
+        assert(standing == FragmentCheck::Standing);
+    }
+
+    pub fn check_historical_model_name() {
+        proof! {
+            reveal_strlit("");
+            reveal_strlit("named");
+        }
+        let absent = historical_model_name(None);
+        assert(absent@ == "deployment-default"@); // checks model_name_rule with check_historical_model_name in explicit_runtime_default_is_not_confused_with_missing_legacy_evidence
+        let blank = historical_model_name(Some(""));
+        assert(blank@ == "deployment-default"@);
+        let named = historical_model_name(Some("named"));
+        assert(named@ == "named"@);
+    }
+
+    pub fn check_historical_model_step() {
+        let changed = historical_model_step(Some("initial"), 4, true, ModelRow::SettingsChanged);
+        assert(changed == ModelStep::Continue { legacy_known: false }); // checks historical_model_rule with check_historical_model_step in historical_models_and_usage_stop_at_the_next_original_turn
+        let legacy = historical_model_step(Some("initial"), 4, false, ModelRow::Turn { sequence: 4, turn_sequence: 4, model: None });
+        assert(legacy == ModelStep::Found("unknown"));
+        let wrong_sequence = historical_model_step(None, 4, true, ModelRow::Turn { sequence: 5, turn_sequence: 4, model: None });
+        assert(wrong_sequence == ModelStep::Continue { legacy_known: true });
+    }
+}

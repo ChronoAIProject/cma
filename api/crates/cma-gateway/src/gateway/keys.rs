@@ -94,7 +94,7 @@ impl Key {
                 .len()
                 == self.allowed_node_ids.len();
         if !key_custody_allowed(KeyPolicy {
-            owner_matches: cma_am_auth::auth::keys::owner_matches(
+            owner_matches: cma_auth::auth::keys::owner_matches(
                 &self.credential_source,
                 &bot.resource_owner(),
             ),

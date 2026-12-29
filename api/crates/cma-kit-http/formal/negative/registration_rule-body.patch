@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -62,7 +62,7 @@
+     callers: usize,
+     max: usize,
+ ) -> Registration {
+-    if caller_busy || target_busy {
++    if caller_busy && target_busy {
+         Registration::Duplicate
+     } else if !known && callers >= max {
+         Registration::Capacity

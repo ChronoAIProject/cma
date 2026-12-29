@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -489,7 +489,7 @@
+     live: bool,
+ ) -> Option<&'a str> {
+     if runtime_agent_matches(agent_owner, sandbox_owner, agent_sandbox, sandbox, live) {
+-        Some(agent_owner)
++        Some("")
+     } else {
+         None
+     }

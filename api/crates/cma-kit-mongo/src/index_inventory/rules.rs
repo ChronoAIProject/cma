@@ -7,7 +7,7 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 /// Rule — Check cursor shape, integer id and exhaustion before reading a batch. Forward its exact result.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => requires read.requires(()), ensures cursor_entries_rule(id, read, entries_view(result))))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires id == Some(Some(0i64)) ==> read.requires(()), ensures cursor_entries_rule(id, read, entries_view(result))))]
 pub fn read_entries<T: Copy>(
     id: Option<Option<i64>>,
     read: impl FnOnce() -> Option<Vec<Option<T>>>,
@@ -92,7 +92,7 @@ pub enum IndexProbe {
 
 /// Rule — Refuse default collation before matching. Request creation only with no candidate; accept only one exact candidate.
 /// A successful result says whether the desired definition needs to be created.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => requires index_observations_ready(collations.len(), observe), ensures strict_index_rule(collations@, observe, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires collation_free(collations@, collations.len() as int) ==> index_observations_ready(collations.len(), observe), ensures strict_index_rule(collations@, observe, result)))]
 pub fn strict_index(
     collations: &[(Option<&str>, bool)],
     observe: impl Fn((usize, IndexProbe)) -> bool,
@@ -202,5 +202,35 @@ pub fn inventory_reply<T>(reply: Result<T, Option<i32>>) -> Result<Option<T>, &'
         Ok(document) => Ok(Some(document)),
         Err(Some(26)) => Ok(None),
         Err(_) => Err("Query index inventory unavailable"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_index_rule(verdict, desired, result)))]
+pub fn pending_index<T>(
+    verdict: Result<bool, &'static str>,
+    desired: T,
+) -> Result<Option<T>, &'static str> {
+    match verdict {
+        Ok(true) => Ok(Some(desired)),
+        Ok(false) => Ok(None),
+        Err(reason) => Err(reason),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ListIndexesPlan<'a> {
+    pub command: &'static str,
+    pub collection: &'a str,
+    pub batch_size: i32,
+    pub max_time_ms: i32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures list_indexes_rule(collection, result)))]
+pub fn list_indexes_plan(collection: &str) -> ListIndexesPlan<'_> {
+    ListIndexesPlan {
+        command: "listIndexes",
+        collection,
+        batch_size: 64,
+        max_time_ms: 5000,
     }
 }

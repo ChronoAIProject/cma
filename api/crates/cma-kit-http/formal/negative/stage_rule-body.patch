@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -44,7 +44,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stage_rule(class, classes, demand, result)))]
+ pub fn valid_stage(class: usize, classes: usize, demand: u32) -> bool {
+-    demand == 1 && class < classes
++    demand > 0 && class < classes
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

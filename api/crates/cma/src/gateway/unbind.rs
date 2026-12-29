@@ -266,9 +266,8 @@ impl GatewayBots {
             }
         }
 
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(std::time::Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()
             .unwrap();

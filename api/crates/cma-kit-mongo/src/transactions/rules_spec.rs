@@ -83,11 +83,13 @@ verus! {
             || source == DriverCodeSource::Write(112)))
     }
 
-    pub open spec fn abort_acknowledged_rule(
-        concern: bool, labels: bool, numeric_success: bool, result: bool,
+    pub(crate) open spec fn abort_acknowledged_rule(
+        concern: bool, labels: bool, value: AbortReplyValue, result: bool,
     ) -> bool {
-        let refusal = concern || labels || !numeric_success;
-        result != refusal
+        let numeric_one = value == AbortReplyValue::Int32(1)
+            || value == AbortReplyValue::Int64(1)
+            || value == AbortReplyValue::DoubleBits(0x3ff0_0000_0000_0000u64);
+        result <==> !concern && !labels && numeric_one
     }
 
     pub open spec fn transaction_already_aborted_rule(

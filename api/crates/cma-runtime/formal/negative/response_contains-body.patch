@@ -1,0 +1,7 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -98,2 +98,2 @@
+-    if credential.is_empty() || credential.len() > pending.len() {
+-        return false;
++    if credential.is_empty() || credential.len() > pending.len() {
++        return credential.is_empty();

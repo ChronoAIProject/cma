@@ -2,8 +2,8 @@
 +++ b/src/operation_keys/key_inputs.rs
 @@ -76,5 +76,5 @@
      input.push_str(resource);
-     input.push_str(":");
+     input.push(':');
 -    input.push_str(label);
 +    input.push_str(resource);
-     input.push_str(":");
+     input.push(':');
      input.push_str(fence);

@@ -108,8 +108,14 @@ fn keeps_environment_and_operation_captures_stable() {
 #[test]
 fn projection_preserves_authority_age_and_validates_scope_registry_and_digest() {
     let t = Instant::now();
-    let manager = SnapshotCell::platform(Scope::AgentManager);
-    let gateway = SnapshotCell::platform(Scope::EventGateway);
+    let authority_scope = Scope::AgentManager;
+    let manager = SnapshotCell::platform(authority_scope);
+    let consumer = SnapshotCell::platform(Scope::EventGateway);
+    let environment =
+        SnapshotCell::environment(authority_scope, RegistryV1::defaults(authority_scope)).unwrap();
+    let project = |cell: &SnapshotCell, now| cell.event_gateway_projection(now);
+    assert!(project(&manager, t).is_none());
+    assert!(project(&environment, t).is_none());
     manager
         .install(
             snapshot(1, &SwitchValues::default()),
@@ -117,10 +123,18 @@ fn projection_preserves_authority_age_and_validates_scope_registry_and_digest() 
             Duration::from_secs(25),
         )
         .unwrap();
+    let project_at = |now| project(&manager, now).unwrap();
+    for (elapsed, age_ms, stale) in [
+        (Duration::new(4, 999_999_999), 30_000, false),
+        (Duration::from_secs(5), 30_000, false),
+        (Duration::new(5, 1), 30_001, true),
+    ] {
+        let projected = project_at(t + elapsed);
+        assert_eq!(projected.source_age_ms, age_ms);
+        assert_eq!(projected.stale, stale);
+    }
     manager.mark_stale();
-    let projection = manager
-        .event_gateway_projection(t + Duration::from_secs(2))
-        .unwrap();
+    let projection = project_at(t + Duration::from_secs(2));
     assert!(projection.stale);
     assert_eq!(projection.values.iter().count(), 2);
     assert_eq!(projection.source_age_ms, 27_000);
@@ -129,30 +143,38 @@ fn projection_preserves_authority_age_and_validates_scope_registry_and_digest() 
         .values
         .remove(RuntimeSwitchKey::GatewayContextDiagnostics);
     assert_eq!(
-        gateway.install_projection(invalid, t, Duration::ZERO),
+        consumer.install_projection(invalid, t, Duration::ZERO),
         Err(ContractError::InvalidScope)
     );
     let mut invalid = projection.clone();
     invalid.digest.clear();
     assert_eq!(
-        gateway.install_projection(invalid, t, Duration::ZERO),
+        consumer.install_projection(invalid, t, Duration::ZERO),
         Err(ContractError::DigestMismatch)
     );
     let mut invalid = projection.clone();
     invalid.version.registry_version += 1;
     assert_eq!(
-        gateway.install_projection(invalid, t, Duration::ZERO),
+        consumer.install_projection(invalid, t, Duration::ZERO),
         Err(ContractError::Incompatible)
     );
-    gateway
+    consumer
         .install_projection(projection, t, Duration::from_secs(2))
         .unwrap();
-    assert!(gateway
+    assert!(project(&consumer, t).is_none());
+    assert!(consumer
         .for_operation(t + Duration::from_secs(1))
         .allows_new_outbound());
-    assert!(!gateway
+    assert!(!consumer
         .for_operation(t + Duration::from_secs(2))
         .allows_new_outbound());
+
+    manager
+        .install(snapshot(2, &SwitchValues::default()), t, Duration::MAX)
+        .unwrap();
+    let saturated = project_at(t);
+    assert_eq!(saturated.source_age_ms, u64::MAX);
+    assert!(saturated.stale);
 }
 
 #[test]

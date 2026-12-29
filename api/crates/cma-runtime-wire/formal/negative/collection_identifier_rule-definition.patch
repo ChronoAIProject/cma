@@ -1,0 +1,5 @@
+--- a/src/runtime_ledger_collection/collection_fields_spec.rs
++++ b/src/runtime_ledger_collection/collection_fields_spec.rs
+@@ -9 +9 @@
+-    crate::bounded_text::bounded_text_rule(text, 256, false)
++    crate::bounded_text::bounded_text_rule(text, 256, true)

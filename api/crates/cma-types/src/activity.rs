@@ -182,33 +182,47 @@ impl Default for ActivityQuery {
     }
 }
 
-impl ActivityQuery {
-    // formal: core — Refuse an inexact request actor before a bad limit, cursor or recorded interval. | activity::filters::query
-    pub fn validate(&self) -> Result<(), crate::CoreError> {
-        let actor = self.actor.as_ref().map(|id| {
-            let text = id.as_str();
-            filters::Text {
-                bytes: text.len(),
-                trimmed: text.trim() == text,
-                control: text.chars().any(char::is_control),
+mod query_validation {
+    use super::*;
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures activity_query_validation(query, times, r)))]
+    pub fn validate_with_bounds(
+        query: &ActivityQuery,
+        times: Result<(), filters::TimeError>,
+    ) -> Result<(), crate::CoreError> {
+        let actor = match &query.actor {
+            Some(id) => {
+                let text = id.as_str();
+                Some(filters::Text {
+                    bytes: crate::text::byte_len(text),
+                    trimmed: crate::text::trimmed(text),
+                    control: crate::text::contains_control(text),
+                })
             }
-        });
-        filters::query(
-            self.requests_only,
-            actor,
-            self.limit,
-            self.cursor.as_deref().map(str::as_bytes),
-            self.time_bounds().map(|_| ()),
-        )
-        .map_err(|error| {
-            crate::CoreError::InvalidRequest(time_refusal::query_refusal_text(error).into())
-        })
+            None => None,
+        };
+        let cursor = query.cursor.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[u8]) => ensures out@ == vstd::utf8::encode_utf8(value@)))]
+            |value: &String| value.as_str().as_bytes(),
+        );
+        match filters::query(query.requests_only, actor, query.limit, cursor, times) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(crate::CoreError::InvalidRequest(
+                time_refusal::query_refusal_text(error).to_owned(),
+            )),
+        }
+    }
+}
+
+impl ActivityQuery {
+    // formal: core — Verify the query after parsing the dates with the time library. | activity::query_validation::validate_with_bounds
+    pub fn validate(&self) -> Result<(), crate::CoreError> {
+        query_validation::validate_with_bounds(self, self.time_bounds().map(|_| ()))
     }
 
     /// The inclusive lower and exclusive upper bounds on millisecond timestamps.
     // formal: core — Return the inclusive start and exclusive end in ceiling milliseconds, translating the time refusal. | activity::filters::bounds
     pub fn recorded_bounds_ms(&self) -> Result<(Option<i64>, Option<i64>), crate::CoreError> {
-        self.time_bounds().map_err(time_error)
+        self.time_bounds().map_err(time_refusal::time_error)
     }
 
     // formal: core — Parse each present bound and keep missing bounds distinct from invalid timestamps. | activity::filters::bounds
@@ -232,16 +246,16 @@ fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     filters::bound(nanos, value.as_bytes())
 }
 
-// formal: core — Map format and ordering refusals to their distinct public messages. | activity::time_refusal::activity_time_refusal_text
-fn time_error(error: filters::TimeError) -> crate::CoreError {
-    crate::CoreError::InvalidRequest(time_refusal::activity_time_refusal_text(error).into())
-}
-
 mod time_refusal {
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
 
     use super::filters::{QueryError, TimeError};
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::activity_time_error(error, r)))]
+    pub fn time_error(error: TimeError) -> crate::CoreError {
+        crate::CoreError::InvalidRequest(activity_time_refusal_text(error).to_owned())
+    }
 
     const _: () = assert!(super::MAX_ACTIVITY_LIMIT == 200);
 

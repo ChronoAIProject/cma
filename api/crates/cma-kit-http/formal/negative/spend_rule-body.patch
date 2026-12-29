@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -285,7 +285,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures spend_rule(remaining, result)))]
+ pub fn spend_credit(remaining: u32) -> Option<u32> {
+-    remaining.checked_sub(1)
++    remaining.checked_sub(0)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result =>

@@ -61,13 +61,21 @@ pub fn check_skill_install_sequence_selection(sequence: Option<u64>) {
 }
 
 proof fn skill_install_sequence_selection_literals() {
-    assert(skill_install_sequence_selection_rule(None) == 0);
-    assert(skill_install_sequence_selection_rule(Some(0)) == 0);
-    assert(skill_install_sequence_selection_rule(Some(1)) == 1);
-    assert(skill_install_sequence_selection_rule(Some(7)) == 7);
-    assert(skill_install_sequence_selection_rule(Some(37)) == 37);
-    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_614u64)) == 18_446_744_073_709_551_614u64);
-    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_615u64)) == 18_446_744_073_709_551_615u64);
+    assert(skill_install_sequence_selection_rule(None, 0));
+    assert(skill_install_sequence_selection_rule(Some(0), 0));
+    assert(skill_install_sequence_selection_rule(Some(1), 1));
+    assert(skill_install_sequence_selection_rule(Some(7), 7));
+    assert(skill_install_sequence_selection_rule(Some(37), 37));
+    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_614u64), 18_446_744_073_709_551_614u64));
+    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_615u64), 18_446_744_073_709_551_615u64));
 }
 
+}
+
+verus! {
+pub fn check_skill_request_sequence(request: &cma_runtime_wire::AgentSkillInstallRequest) {
+    let sequence = request.sequence();
+    let ghost expected = if request.upgrade is Some { request.upgrade->Some_0.sequence } else { 0 };
+    assert(sequence == expected); // checks skill_request_sequence_rule with check_skill_request_sequence in skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+}
 }

@@ -4,7 +4,7 @@ use crate::rules::{
     provider_observation::{matches_bot, matches_route},
     transport::inventory_complete,
 };
-use cma_am_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
+use cma_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
 use layer2_core::bots::{Bot, BotError};
 use reqwest::{Client, Method};
 use serde::de::DeserializeOwned;

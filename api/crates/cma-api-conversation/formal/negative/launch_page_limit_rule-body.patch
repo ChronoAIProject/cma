@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -759,3 +759,3 @@
+     let value = decoded?;
+-    if value == 0 || value > u64::from(maximum) {
++    if value == 0 || value >= u64::from(maximum) {
+         return None;

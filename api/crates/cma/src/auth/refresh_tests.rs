@@ -129,8 +129,18 @@ impl Fixture {
             client_secret: "fixture-secret".into(),
             public_url: "https://cma.example.test".into(),
         };
-        let first = AuthState::with_store(mode.clone(), None, store.clone());
-        let second = AuthState::with_store(mode, None, store.clone());
+        let first = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
+            mode.clone(),
+            None,
+            store.clone(),
+        );
+        let second = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
+            mode,
+            None,
+            store.clone(),
+        );
         for auth in [&first, &second] {
             *auth.fixture_metadata().write().await = Some(ProviderMetadata {
                 authorization_endpoint: format!("{base}/authorize"),

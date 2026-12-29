@@ -69,3 +69,6 @@ pub proof fn attachment_boundaries() {
 
 include!("checkpoint_client.rs");
 include!("checkpoint_transition.rs");
+
+#[path = "checkpoint_input.rs"]
+mod checkpoint_input;

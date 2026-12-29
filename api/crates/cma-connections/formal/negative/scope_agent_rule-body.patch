@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -401,7 +401,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_agent_rule(owner, caller, live, stopping, result)))]
+ pub fn scope_agent_matches(owner: &str, caller: &str, live: bool, stopping: bool) -> bool {
+-    live && !stopping && owner == caller
++    live && !stopping
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_sandbox_rule(owner, caller, sandbox, agent_sandbox, retired, managed, result)))]

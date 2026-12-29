@@ -130,7 +130,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/warm_pools.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/warm_pools.rs",
         "line": 1,
         "sha256": "4fe11494edff07217488e2e4a9b84b3c745a9b4cd884f2d31137ce64ff4e5ad8"
       }

@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 pub open spec fn effect_fields<'a>(
     resource: &'a str,

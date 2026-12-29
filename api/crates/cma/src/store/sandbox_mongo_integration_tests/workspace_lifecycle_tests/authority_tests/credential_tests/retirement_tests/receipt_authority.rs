@@ -9,7 +9,7 @@ pub(super) enum ReceiptCase {
 }
 
 pub(super) async fn assert_retirement_receipt(case: ReceiptCase) {
-    use cma_am_auth::auth::keys::CredentialRetirementReceipt;
+    use cma_auth::auth::keys::CredentialRetirementReceipt;
     use layer2_core::OutboxStatus;
     use retirement_fixture::outbox_worker::{
         await_debt, mint_receipt_request, read_debt, RunningOutbox,

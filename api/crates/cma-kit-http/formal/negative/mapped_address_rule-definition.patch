@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -126,10 +126,7 @@
+
+
+ pub open spec fn mapped_address_rule(address: u128, result: Option<u32>) -> bool {
+-    match result {
+-        Some(ip) => mapped_rule(address, true) && ip as int == address as int % 4_294_967_296,
+-        None => mapped_rule(address, false),
+-    }
++    true
+ }
+
+ pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {

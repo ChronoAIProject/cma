@@ -1,10 +1,7 @@
 --- a/src/index_inventory/rules.rs
 +++ b/src/index_inventory/rules.rs
-@@ -16,5 +16,6 @@
-         None => return Err("Query index cursor malformed"),
+@@ -15,3 +15,3 @@
+     match id {
+-        None => return Err("Query index cursor malformed"),
++        None => return Err("Query index cursor id malformed"),
          Some(None) => return Err("Query index cursor id malformed"),
--        Some(Some(0)) => (),
-+        Some(Some(0)) => (),
-+        Some(Some(1)) => (),
-         Some(Some(_)) => return Err("Query index inventory exceeds bound"),
-     }

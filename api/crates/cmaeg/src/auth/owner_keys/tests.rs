@@ -148,6 +148,24 @@ impl OwnerFixture {
             );
         }
     }
+
+    #[track_caller]
+    pub(crate) fn assert_access_token_introspection(&self, tokens: &[&str]) {
+        let forms = self.forms.lock().unwrap();
+        assert_eq!(self.calls.load(Ordering::SeqCst), tokens.len());
+        assert_eq!(forms.len(), tokens.len());
+        for (form, &token) in forms.iter().zip(tokens) {
+            assert_eq!(form.get("token").map(String::as_str), Some(token));
+            assert_eq!(
+                form.get("token_type_hint").map(String::as_str),
+                Some("access_token")
+            );
+            assert_eq!(
+                form.get("client_id").map(String::as_str),
+                Some("fixture-client")
+            );
+        }
+    }
 }
 
 #[tokio::test]

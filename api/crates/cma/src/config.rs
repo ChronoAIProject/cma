@@ -77,7 +77,7 @@ mod features;
 mod quiet_output;
 pub(crate) mod task_audit;
 mod task_experience;
-pub(crate) use cma_am_auth::service_config::ServiceAuthorizationConfig;
+pub(crate) use cma_auth::service_config::ServiceAuthorizationConfig;
 pub(crate) use features::home_backup::HomeBackupConfig;
 pub(crate) use features::{FeatureFlags, ManagedMachineUpdates};
 pub(crate) use gateway::GatewayConfig;
@@ -92,7 +92,7 @@ pub(crate) mod sandbox_metrics;
 mod usage_billing;
 mod usage_transport;
 pub(crate) use bot_father::BotFatherConfig;
-pub(crate) use documents::DocumentStorageConfig;
+pub(crate) use documents::{from_lookup as document_storage_config, DocumentStorageConfig};
 pub(crate) use profiles::DefaultProfileConfig;
 pub(crate) use runtime::{canary as runtime_canary, RuntimeConfig};
 pub(crate) use sandbox_billing::SandboxBillingConfig;
@@ -354,7 +354,7 @@ impl Config {
             auth_mode,
             nyxid_public_url,
         } = shell_settings::authentication(&mut lookup, &public_url)?;
-        let document_storage = DocumentStorageConfig::from_lookup(&mut lookup)?;
+        let document_storage = document_storage_config(&mut lookup)?;
         if agent_access_transport_migration.is_some() && document_storage.is_none() {
             return Err(
                 "CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION requires managed document context".into(),

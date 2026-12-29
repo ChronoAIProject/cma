@@ -148,10 +148,10 @@ def main():
                     for name, test in suite["testcases"].items() if not test["ignored"]}
         compare(binary, expected, list_tests(["-E", f"binary(={binary})"])[0])
     layer4 = "supervisor::mutation_tests::workspace_reconciliation_tests::real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling"
-    args = ["cargo", "test", "--locked", "-p", "layer4-runtime", layer4,
+    args = ["cargo", "test", "--locked", "-p", "cma-runtime", layer4,
             "--", "--ignored", "--exact", "--test-threads=1"]
     compare("layer4-exact", old_libtest(args, suites), list_tests([
-        "-E", f"package(=layer4-runtime) and test(={layer4})", "--run-ignored", "only"])[0])
+        "-E", f"package(=cma-runtime) and test(={layer4})", "--run-ignored", "only"])[0])
     before = commands(baseline / "image-manager-mongo-contract.sh", "cargo ")
     before = [args for args in before if args[1] != "build"
               and not any("cma-image-manager" in arg for arg in args)]

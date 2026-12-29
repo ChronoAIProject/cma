@@ -93,7 +93,7 @@ impl ActivityWorker {
                 let deadline = batch.oldest.map(|enqueued| enqueued + BATCH_WAIT);
                 tokio::select! {
                     biased;
-                    _ = cma_am_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                    _ = cma_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                     entry = self.receiver.recv() => match entry {
                         Some(entry) => {
                             batch.push(entry);
@@ -121,7 +121,7 @@ impl ActivityWorker {
                 let result = loop {
                     tokio::select! {
                         biased;
-                        _ = cma_am_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                        _ = cma_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                         _ = ticks.tick() => self.shared.metrics.oldest.set(batch.oldest().elapsed().as_secs_f64()),
                         result = &mut write => break result,
                     }
@@ -147,7 +147,7 @@ impl ActivityWorker {
                 loop {
                     tokio::select! {
                         biased;
-                        _ = cma_am_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
+                        _ = cma_auth::shutdown::signalled(shutdown.clone()), if !self.draining => self.close(),
                         _ = ticks.tick() => self.shared.metrics.oldest.set(batch.oldest().elapsed().as_secs_f64()),
                         _ = &mut pause => break,
                     }

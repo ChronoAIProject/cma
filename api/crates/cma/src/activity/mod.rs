@@ -172,7 +172,7 @@ pub async fn record(
     if !PostDispatch::start_if_live(&request) {
         return unavailable("deadline");
     }
-    if cma_am_auth::request_audit::active()
+    if cma_auth::request_audit::active()
         || request
             .extensions()
             .get::<ingress::AuditedPeerHop>()

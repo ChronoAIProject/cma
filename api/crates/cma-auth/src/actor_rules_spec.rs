@@ -1,0 +1,102 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn actor_grant_rule(authority: &ActorAuthority, result: Option<GrantFields>) -> bool {
+    let eligible = authority.active && !authority.revoked
+        && authority.subject is Some && authority.incarnation is Some;
+    match result {
+        None => !eligible,
+        Some(grant) => eligible
+            && grant.link_id@ =~= authority.link_id@
+            && grant.subject == authority.subject->Some_0
+            && grant.incarnation@ =~= authority.incarnation->Some_0@
+            && ((grant.scope is BotManagement) == (authority.activation is LegacyChatProof))
+            && ((grant.scope is OrdinaryCma) == (authority.activation is BrowserConsent)),
+    }
+}
+
+pub open spec fn optional_text_agrees(left: Option<&str>, right: Option<&str>) -> bool {
+    (left is None && right is None)
+        || (left is Some && right is Some && left->Some_0@ =~= right->Some_0@)
+}
+
+pub open spec fn retained_subject_agrees(left: Option<&SubjectId>, right: Option<&SubjectId>) -> bool {
+    (left is None && right is None)
+        || (left is Some && right is Some && left->Some_0.0@ =~= right->Some_0.0@)
+}
+
+pub open spec fn same_actor_authority_rule(
+    left: &ActorAuthority,
+    right: &ActorAuthority,
+    actor_matches: bool,
+    result: bool,
+) -> bool {
+    result == (left.active && right.active && !(left.revoked || right.revoked)
+        && actor_matches && left.link_id@ =~= right.link_id@
+        && retained_subject_agrees(left.subject, right.subject)
+        && optional_text_agrees(left.incarnation, right.incarnation)
+        && left.activation == right.activation)
+}
+
+pub open spec fn actor_opaque_id(value: &str) -> bool {
+    let bytes = value.spec_bytes();
+    bytes.len() == 32
+        && forall |i: int| 0 <= i < bytes.len() ==> crate::rules::token_byte_rule(#[trigger] bytes[i])
+}
+
+pub open spec fn actor_link_fields_rule(facts: &ActorLinkFacts, result: Result<(), StoreError>) -> bool {
+    let authority = facts.authority;
+    let active_evidence = (authority.activation is LegacyChatProof && facts.confirmation_digest is Some)
+        || (authority.activation is BrowserConsent && facts.consent_approved);
+    let valid = facts.actor_key_matches && actor_opaque_id(authority.link_id)
+        && 1 <= facts.revision <= 9_223_372_036_854_775_807
+        && ((authority.subject is Some) == (authority.incarnation is Some))
+        && (authority.incarnation is Some ==> authority.incarnation->Some_0@.len() > 0)
+        && (authority.active ==> !authority.revoked && authority.subject is Some && active_evidence)
+        && (facts.confirmation_digest is Some
+            ==> crate::rules::issued_token_rule(facts.confirmation_digest->Some_0.spec_bytes()));
+    match result {
+        Ok(()) => valid,
+        Err(error) => !valid && crate::fencing::malformed_record_error(error, "actor link authority is invalid"),
+    }
+}
+
+pub open spec fn browser_consent_rule(facts: &BrowserConsentFacts, result: Result<(), StoreError>) -> bool {
+    let valid = facts.activation is BrowserConsent && facts.has_subject
+        && crate::rules::issued_token_rule(facts.attempt_digest.spec_bytes())
+        && crate::rules::issued_token_rule(facts.browser_digest.spec_bytes())
+        && actor_opaque_id(facts.csrf_token)
+        && 1 <= facts.review_revision <= facts.revision;
+    match result {
+        Ok(()) => valid,
+        Err(error) => !valid && crate::fencing::malformed_record_error(error, "browser delegation evidence is invalid"),
+    }
+}
+
+pub open spec fn actor_wakeup_rule(origin: bool, notification_id: &str, result: Result<(), StoreError>) -> bool {
+    let valid = origin && crate::rules::issued_token_rule(notification_id.spec_bytes());
+    match result {
+        Ok(()) => valid,
+        Err(error) => !valid && crate::fencing::malformed_record_error(error, "actor wakeup is invalid"),
+    }
+}
+
+
+pub open spec fn actor_origin_rule(facts: &ActorOriginFacts, result: Result<(), StoreError>) -> bool {
+    let valid = facts.binding_generation > 0
+        && 1 <= facts.provider_conversation.spec_bytes().len() <= 512
+        && facts.sandbox_agent.spec_bytes().len() > 0 && facts.worktree.spec_bytes().len() > 0
+        && facts.event_channel@ =~= facts.actor_channel@
+        && facts.event_conversation@ =~= facts.actor_conversation@
+        && (facts.event_provider_conversation is Some
+            ==> facts.event_provider_conversation->Some_0@ =~= facts.provider_conversation@)
+        && 1 <= facts.reply_ref.spec_bytes().len() <= 8192
+        && facts.reply_expires_at > 0;
+    match result {
+        Ok(()) => valid,
+        Err(error) => !valid && crate::fencing::malformed_record_error(error, "actor link origin is invalid"),
+    }
+}
+
+}

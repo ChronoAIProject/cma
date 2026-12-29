@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -167,1 +167,1 @@
+-    value.as_bytes().starts_with(&original) || value.as_bytes().starts_with(&versioned)
++    value.as_bytes().starts_with(&original)

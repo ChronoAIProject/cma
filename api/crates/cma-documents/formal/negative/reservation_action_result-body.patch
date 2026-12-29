@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1331,3 +1331,3 @@
+     let recreate = matches!(state, SourceState::Settled);
+-    if !source || charged == recreate {
++    if !source || charged != recreate {
+         Err(DocumentError::Corrupt)

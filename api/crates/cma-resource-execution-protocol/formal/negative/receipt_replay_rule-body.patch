@@ -1,0 +1,11 @@
+--- a/src/sender.rs
++++ b/src/sender.rs
+@@ -156,5 +156,7 @@
+     pub fn is_exact_replay_of(&self, original: &Self) -> bool {
++        let mut retained = binding::evidence(original);
++        retained.request = &self.request;
+         decisions::same_stop_receipt(
+             &binding::evidence(self),
+-            &binding::evidence(original),
++            &retained,
+             #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures sender_request_rule(request, retained, r)))]

@@ -99,7 +99,7 @@ async fn a_probe_in_flight_during_loss_cannot_reopen_admission() {
 #[tokio::test(start_paused = true)]
 async fn expired_details_release_the_reader_and_settle_one_verified_attempt() {
     use crate::activity::{ingress, ActivityRecorder};
-    use cma_am_auth::request_audit::{self, Credential, VerifiedActor};
+    use cma_auth::request_audit::{self, Credential, VerifiedActor};
     use layer2_core::{ActivityChannel, ActivityOutcome, ActivityService, DetailKey, SubjectId};
 
     let gate = Gate::new();

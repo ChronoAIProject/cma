@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -50,3 +50,3 @@
+     ))]
+-    while start < bytes.len() && matches!(bytes[start], b' ' | b'\t') {
++    while start < bytes.len() && matches!(bytes[start], b' ') {
+         start += 1;
