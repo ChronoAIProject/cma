@@ -232,3 +232,20 @@ async fn workspace_lease_store_reads_and_updates_in_the_callers_snapshot() {
     assert_eq!(after_abort, before);
     database.drop().await.unwrap();
 }
+
+#[test]
+fn workspace_orphan_lease_lookup_binds_the_exact_revision() {
+    use cma_core_store::workspace_worker_store::orphan_lease_lookup;
+
+    let (filter, projection) = orphan_lease_lookup("wsp_fixture", 19);
+    assert_eq!(
+        filter.to_vec().unwrap(),
+        doc! {"_id": "wsp_fixture", "revision": 19_i64}
+            .to_vec()
+            .unwrap(),
+    );
+    assert_eq!(
+        projection.to_vec().unwrap(),
+        doc! {"op_lease": 1}.to_vec().unwrap()
+    );
+}
