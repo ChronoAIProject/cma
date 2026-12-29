@@ -97,22 +97,26 @@ async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identi
     ] {
         let lease = OwnershipLease {
             token: invalid,
-            ..valid.clone()
+            expires_at_ms: 1,
         };
-        assert!(matches!(
+        assert_eq!(
             manager.acquired_deadline(&id, &lease, started, 1),
-            Err(OwnershipError::Invalid(_))
-        ));
+            Err(OwnershipError::Invalid(
+                "acquisition returned an invalid token".into()
+            )),
+        );
     }
     for (expires_at_ms, now_ms) in [(1, 1), (i64::MAX, -1)] {
         let lease = OwnershipLease {
             expires_at_ms,
             ..valid.clone()
         };
-        assert!(matches!(
+        assert_eq!(
             manager.acquired_deadline(&id, &lease, started, now_ms),
-            Err(OwnershipError::Invalid(_))
-        ));
+            Err(OwnershipError::Invalid(
+                "acquisition returned an invalid duration".into()
+            )),
+        );
     }
 
     let pending = install_pending(&manager, &id);
