@@ -12,8 +12,12 @@ use layer2_core::{SandboxId, ServiceId};
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
+pub mod owner_authority;
 pub mod phase;
 mod phase_encoding;
+pub mod record_checks;
+pub mod worker;
+pub mod worker_rules;
 pub use phase::AgentAccessPhase;
 use phase::{
     decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid,
@@ -21,7 +25,7 @@ use phase::{
 };
 
 impl AgentAccessPhase {
-    // formal: blocked — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::access_request_phases_keep_their_stored_tags_and_public_status
+    // formal: core — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::phase::AgentAccessPhase::select_status
     pub fn status(self) -> AgentAccessStatus {
         use AgentAccessStatus::*;
         self.select_status([Pending, Connecting, Applying, Succeeded, Denied, Failed])
@@ -299,29 +303,25 @@ impl AgentAccessRecord {
                             .len()
                             != intent.previous_commands.len()
                 })
-            || self.phase == AgentAccessPhase::Updating && self.progress.hot_update.is_none()
-            || self.progress.sandbox_operation_fence.is_some_and(|fence| {
-                self.progress.hot_update.is_none()
-                    && (fence == 0 || self.progress.revive_operation_id.is_none())
-            })
-            || self.progress.hot_update.as_ref().is_some_and(|hot| {
-                !matches!(
-                    self.phase,
-                    AgentAccessPhase::Updating
-                        | AgentAccessPhase::Notifying
-                        | AgentAccessPhase::Succeeded
-                        | AgentAccessPhase::Failed
-                ) || self.progress.pause_operation_id.is_some()
-                    || self.progress.revive_operation_id.is_some()
-                    || self.progress.grant_generation_floor.is_none()
-                    || hot.lifecycle_next_authority == 0
-                    || hot.runtime.provision_generation.is_none()
-                    || self
-                        .progress
-                        .delivered_runtime
-                        .as_ref()
-                        .is_some_and(|runtime| runtime != &hot.runtime)
-            })
+            || !record_checks::runtime_custody_is_valid(
+                self.phase,
+                self.progress.sandbox_operation_fence,
+                self.progress.pause_operation_id.is_some(),
+                self.progress.revive_operation_id.is_some(),
+                self.progress.grant_generation_floor.is_some(),
+                self.progress
+                    .hot_update
+                    .as_ref()
+                    .map(|hot| record_checks::HotRuntimeEvidence {
+                        next_authority: hot.lifecycle_next_authority,
+                        provision_generation: hot.runtime.provision_generation,
+                        delivered_runtime_matches_or_absent: self
+                            .progress
+                            .delivered_runtime
+                            .as_ref()
+                            .is_none_or(|runtime| runtime == &hot.runtime),
+                    }),
+            )
         {
             return Err(AgentAccessError::Invalid);
         }
@@ -339,11 +339,14 @@ impl AgentAccessRecord {
             {
                 return Err(AgentAccessError::Invalid);
             }
-            if connection_binding.as_ref().is_some_and(|binding| {
-                connection.is_none()
-                    || binding.sandbox_id != self.requester.sandbox_id
-                    || Some(binding.scope_revision) != self.expected_scope_revision
-            }) {
+            if !record_checks::binding_matches(
+                self.requester.sandbox_id.as_str(),
+                self.expected_scope_revision,
+                connection.is_some(),
+                connection_binding
+                    .as_ref()
+                    .map(|binding| (binding.sandbox_id.as_str(), binding.scope_revision)),
+            ) {
                 return Err(AgentAccessError::Invalid);
             }
             let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -373,7 +376,7 @@ pub fn read(
     record
         .validate()
         .map_err(|_| AgentAccessError::Unavailable)?;
-    if value.get_str("_id").ok() != Some(&record.id) {
+    if !record_checks::envelope_matches(value.get_str("_id").ok(), &record.id) {
         return Err(AgentAccessError::Unavailable);
     }
     Ok(record)
@@ -407,29 +410,31 @@ pub fn digest(value: &impl Serialize) -> Result<String, AgentAccessError> {
     layer2_core::profiles::content_digest(value).map_err(|_| AgentAccessError::Unavailable)
 }
 
-// formal: blocked — Accept only personal or owner API authority with the required policy and no delegation. | layer2_core AgentAuthorizationRevision | The stored type and string parser lack verified imports. | agent_access_requests::access_request_owner_authority_keeps_the_retained_policy_and_token_grammar
+// formal: core — Accept stored direct owner authority. | Rust string and integer parsing | Decode the retained prefixes, components, control characters and positive expiry input. | agent_access_requests::owner_authority::owner_authority_allows
 pub fn valid_owner_authorization(value: &AgentAuthorizationRevision) -> bool {
-    if value.policy_revision == 0
-        || value.grant_revision.is_some()
-        || value.replay_principal.is_some()
-        || value.authority_id.chars().any(char::is_control)
-    {
-        return false;
-    }
-    if let Some(id) = value.authority_id.strip_prefix("personal:") {
-        return !id.is_empty();
-    }
-    value
-        .authority_id
+    use owner_authority::{owner_authority_allows, OwnerCredential};
+
+    let id = value.authority_id.as_str();
+    let credential = if let Some(subject) = id.strip_prefix("personal:") {
+        OwnerCredential::Personal(subject)
+    } else if let Some((token, expiry)) = id
         .strip_prefix("owner-api:")
-        .and_then(|id| id.split_once(':'))
-        .is_some_and(|(id, expiry)| {
-            id.len() == 64
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-                && expiry.parse::<u64>().is_ok_and(|seconds| seconds > 0)
-        })
+        .and_then(|suffix| suffix.split_once(':'))
+    {
+        OwnerCredential::Api {
+            id: token.as_bytes(),
+            expiry: expiry.parse().ok(),
+        }
+    } else {
+        OwnerCredential::Unrecognized
+    };
+    owner_authority_allows(
+        value.policy_revision,
+        value.grant_revision,
+        value.replay_principal.is_some(),
+        id.chars().any(char::is_control),
+        credential,
+    )
 }
 
 mod notification_payload;

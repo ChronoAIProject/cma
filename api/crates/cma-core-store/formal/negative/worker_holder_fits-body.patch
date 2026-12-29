@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/worker_rules.rs
++++ b/src/agent_access_requests/worker_rules.rs
+@@ -33,3 +33,3 @@
+ pub fn holder_is_valid(byte_length: usize, blank: bool) -> bool {
+-    !blank && byte_length <= 128
++    !blank && byte_length < 128
+ }
