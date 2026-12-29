@@ -1,0 +1,6 @@
+--- a/src/descriptor_validity.rs
++++ b/src/descriptor_validity.rs
+@@ -88,2 +88,2 @@
+-    deferred == has_reason
++    deferred || has_reason
+ }

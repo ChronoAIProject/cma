@@ -36,9 +36,8 @@ impl ChronoAgentModels {
         credentials: Arc<dyn SandboxCredentialController>,
     ) -> Result<Arc<Self>, String> {
         Ok(Arc::new(Self {
-            http: reqwest::Client::builder()
+            http: cma_kit_http::outgoing::no_redirect_client()
                 .timeout(Duration::from_secs(15))
-                .redirect(reqwest::redirect::Policy::none())
                 .user_agent(USER_AGENT)
                 .build()
                 .map_err(|_| "model catalogue HTTP client is unavailable")?,

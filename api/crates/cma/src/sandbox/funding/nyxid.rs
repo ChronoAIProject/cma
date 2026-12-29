@@ -13,9 +13,8 @@ pub(crate) struct NyxIdFundingProvider {
 }
 impl NyxIdFundingProvider {
     pub(crate) fn new(config: SandboxBillingConfig) -> Result<Arc<Self>, String> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
             .user_agent("CMA-Sandbox-Funding/1")
             .build()
             .map_err(|_| "cannot construct funding HTTP client".to_string())?;

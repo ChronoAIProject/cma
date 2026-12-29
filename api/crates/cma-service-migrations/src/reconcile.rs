@@ -88,7 +88,7 @@ mod tests {
     fn operator_privileges_require_exactly_one_authenticated_user() {
         let first = doc! {"user":"first", "db":"fixture"};
         let second = doc! {"user":"second", "db":"fixture"};
-        for ledger in [atomic_lifecycle::LEDGER, "eg_migration_ledger"] {
+        for ledger in [crate::tests::LEDGER, "secondary_migration_ledger"] {
             let role = operator_role("fixture", ledger);
             for (users, expected) in [
                 (vec![first.clone()], true),

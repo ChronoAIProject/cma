@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -28,3 +28,3 @@
+     }
+-    payload <= MAX_SNAPSHOT_BYTES - framing
++    payload < MAX_SNAPSHOT_BYTES - framing
+ }

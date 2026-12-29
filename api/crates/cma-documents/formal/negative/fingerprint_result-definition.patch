@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -258,3 +258,3 @@
+ pub open spec fn fingerprint_result(matching: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if matching { Ok(()) } else { Err(DocumentError::IdempotencyConflict) }
++    result == if !matching { Ok(()) } else { Err(DocumentError::IdempotencyConflict) }
+ }

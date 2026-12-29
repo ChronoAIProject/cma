@@ -43,6 +43,9 @@ tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
 metrics-exporter-prometheus = { workspace = true }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "helper"
@@ -51,7 +54,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Resolve Agent Manager browser and bearer identity, attach a caller, and handle sign-in and service-access authorization flows."
+text = "Resolve Agent Manager browser and bearer identity, attach a caller, and handle sign-in and service-access authorization flows, including the exact grant for incoming request-audit writes."
 items = [
     "ApiBearerCustody",
     "ApiBearerCustody::access_token",

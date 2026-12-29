@@ -8,13 +8,14 @@ publish = false
 [features]
 qualification-hooks = ["layer3-adapter/qualification-hooks"]
 # Deterministic read/store contracts for cross-crate tests, absent from release builds.
-test-support = ["cma-platform/test-support"]
+test-support = ["cma-documents/test-support", "cma-platform/test-support"]
 
 [dependencies]
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
+cma-documents = { workspace = true }
 cma-platform.workspace = true
 cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
@@ -44,6 +45,7 @@ zeroize = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+cma-documents = { workspace = true, features = ["test-support"] }
 async-trait = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
@@ -8621,6 +8623,22 @@ items = [
     "directory::UserDirectoryStore::observe",
     "directory::UserDirectoryStore::user",
     "document_artifacts",
+    "document_artifacts::DocumentAccountStanding",
+    "document_artifacts::DocumentAccountStanding::authoritative",
+    "document_artifacts::DocumentAccountStanding::erasing",
+    "document_artifacts::DocumentRecipientDirectory",
+    "document_artifacts::DocumentRecipientDirectory::display_names",
+    "document_artifacts::DocumentRecipientDirectory::exact_user",
+    "document_artifacts::DocumentRecipientDirectory::share_recipients",
+    "document_artifacts::DocumentRuntimeAuthentication",
+    "document_artifacts::DocumentRuntimeAuthentication::Identity",
+    "document_artifacts::DocumentRuntimeAuthentication::authenticate",
+    "document_artifacts::DocumentRuntimeIdentity",
+    "document_artifacts::DocumentRuntimeIdentity::agent",
+    "document_artifacts::DocumentRuntimeIdentity::owner",
+    "document_artifacts::DocumentStanding",
+    "document_artifacts::DocumentStanding::0",
+    "document_artifacts::deliverable_for_agent",
     "document_artifacts::BlobDeletion",
     "document_artifacts::BlobDeletion::Absent",
     "document_artifacts::BlobDeletion::Deleted",

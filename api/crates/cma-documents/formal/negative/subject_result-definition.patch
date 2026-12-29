@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -160,3 +160,3 @@
+ pub open spec fn subject_result(bytes: usize, controls: bool, result: bool) -> bool {
+-    result == (1 <= bytes <= 255 && !controls)
++    result == (1 <= bytes < 255 && !controls)
+ }

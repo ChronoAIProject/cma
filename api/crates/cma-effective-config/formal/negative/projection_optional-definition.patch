@@ -1,0 +1,7 @@
+--- a/src/projection_rules_spec.rs
++++ b/src/projection_rules_spec.rs
+@@ -42,3 +42,3 @@
+         match input {
+-            None => result == Some(null),
++            None => true,
+             Some(value) => project.ensures((value,), result),

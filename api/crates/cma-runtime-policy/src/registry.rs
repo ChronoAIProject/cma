@@ -6,6 +6,8 @@ use serde::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::rules;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
@@ -14,6 +16,7 @@ pub enum Scope {
 }
 
 impl Scope {
+    // formal: no decision — Project each scope to its distinct literal wire tag.
     pub(crate) const fn wire_name(self) -> &'static str {
         match self {
             Self::AgentManager => "agent_manager",
@@ -22,8 +25,9 @@ impl Scope {
     }
 
     /// Agent Manager owns the entire registry. Event Gateway receives only its values.
+    // formal: core — Allow all owners at the authority and only local keys at the consumer. | rules::scope_includes
     pub fn includes(self, key: RuntimeSwitchKey) -> bool {
-        self == Self::AgentManager || key.spec().owner == self
+        rules::scope_includes(self as isize, key.spec().owner as isize)
     }
 }
 
@@ -35,6 +39,7 @@ pub enum FailurePolicy {
 }
 
 impl FailurePolicy {
+    // formal: no decision — Project each failure policy to its distinct literal wire tag.
     const fn wire_name(self) -> &'static str {
         match self {
             Self::HoldLastValid => "hold_last_valid",
@@ -63,6 +68,7 @@ macro_rules! switches {
         impl RuntimeSwitchKey {
             pub const ALL: [Self; 12] = [$(Self::$key),+];
 
+            // formal: blocked — Return the fixed metadata row for the selected key. | registry table | The macro expands the catalog and Serde labels together. | registry_wire_names_match_the_catalog
             pub const fn spec(self) -> SwitchSpec {
                 match self {
                     $(Self::$key => SwitchSpec {
@@ -100,18 +106,21 @@ pub struct RegistryV1;
 impl RegistryV1 {
     pub const VERSION: u16 = 1;
 
+    // formal: blocked — Select the ordered keys for the scope. | iterator filter | The iterator invokes scope validation through a closure and the typed call analysis does not follow that edge. | registry_membership_and_retired_visibility
     pub fn keys(scope: Scope) -> impl Iterator<Item = RuntimeSwitchKey> {
         RuntimeSwitchKey::ALL
             .into_iter()
             .filter(move |key| scope.includes(*key))
     }
 
+    // formal: blocked — Build the scoped catalog with each included key’s default. | iterator collection | The catalog selection runs inside filter and map callbacks. | registry_membership_and_retired_visibility
     pub fn defaults(scope: Scope) -> SwitchValues {
         Self::keys(scope)
             .map(|key| (key, key.spec().default))
             .collect()
     }
 
+    // formal: blocked — The registry hash input order and field framing are inside the OnceLock and formatting wrapper. | snapshot_digests_preserve_registry_scope_and_retained_values
     pub fn defaults_hash() -> &'static str {
         static HASH: OnceLock<String> = OnceLock::new();
         HASH.get_or_init(|| {
@@ -137,28 +146,42 @@ impl RegistryV1 {
 pub struct SwitchValues(BTreeMap<RuntimeSwitchKey, bool>);
 
 impl SwitchValues {
+    // formal: no decision — Forward the key to the map and copy its original optional Boolean.
     pub fn get(&self, key: RuntimeSwitchKey) -> Option<bool> {
         self.0.get(&key).copied()
     }
 
+    // formal: no decision — Expose ordered map entries, copying the stored key and Boolean.
     pub fn iter(&self) -> impl Iterator<Item = (RuntimeSwitchKey, bool)> + '_ {
         self.0.iter().map(|(&key, &value)| (key, value))
     }
 
+    // formal: no decision — Forward the supplied key and Boolean unchanged to the map.
     pub fn insert(&mut self, key: RuntimeSwitchKey, value: bool) {
         self.0.insert(key, value);
     }
 
+    // formal: no decision — Forward the supplied key unchanged to the map.
     pub fn remove(&mut self, key: RuntimeSwitchKey) {
         self.0.remove(&key);
     }
 
+    // formal: no decision — Expose whether the wrapped map has any entries.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    // formal: core — Require the exact current key set without the retained key. | rules::valid_key_set
     pub fn require_complete(&self, scope: Scope) -> Result<(), ContractError> {
-        if self.0.keys().copied().eq(RegistryV1::keys(scope)) {
+        self.check_keys(scope, false)
+    }
+
+    // formal: core — Compare ordered active keys and check retry presence against the registry generation. | rules::valid_key_set
+    pub(super) fn check_keys(&self, scope: Scope, retained: bool) -> Result<(), ContractError> {
+        let retry = RuntimeSwitchKey::RetiredContextRetry;
+        let has_retry = self.0.contains_key(&retry);
+        let active = self.0.keys().copied().filter(|key| key.active());
+        if rules::valid_key_set(retained, has_retry, active.eq(RegistryV1::keys(scope))) {
             Ok(())
         } else {
             Err(ContractError::InvalidScope)
@@ -167,25 +190,29 @@ impl SwitchValues {
 }
 
 impl FromIterator<(RuntimeSwitchKey, bool)> for SwitchValues {
+    // formal: no decision — Carry the input pairs into the wrapped map with its standard collection semantics.
     fn from_iter<T: IntoIterator<Item = (RuntimeSwitchKey, bool)>>(iter: T) -> Self {
         Self(iter.into_iter().collect())
     }
 }
 
 impl<'de> Deserialize<'de> for SwitchValues {
+    // formal: blocked — Decode a map with the checked duplicate-key visitor. | Serde dispatch | The deserializer dispatches the visitor through a generic library call. | registry_membership_and_retired_visibility
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct ValuesVisitor;
         impl<'de> Visitor<'de> for ValuesVisitor {
             type Value = SwitchValues;
 
+            // formal: blocked — Write the fixed switch-map syntax description. | formatting call | The formatter’s write dispatch is opaque to the typed inventory. | registry_membership_and_retired_visibility
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("an object of distinct registered boolean switches")
             }
 
+            // formal: core — Refuse the first duplicate key after decoding each complete entry. | rules::accepts_switch_entry
             fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<SwitchValues, A::Error> {
                 let mut values = BTreeMap::new();
                 while let Some((key, value)) = input.next_entry::<RuntimeSwitchKey, bool>()? {
-                    if values.insert(key, value).is_some() {
+                    if !rules::accepts_switch_entry(values.insert(key, value)) {
                         return Err(de::Error::custom("duplicate switch"));
                     }
                 }
@@ -215,16 +242,19 @@ pub enum ContractError {
 }
 
 impl RuntimeSwitchKey {
+    // formal: core — Exclude the retained retry key from live reads. | rules::active_switch
     pub fn active(self) -> bool {
-        self != Self::RetiredContextRetry
+        rules::active_switch(self as isize)
     }
 }
 impl Ord for RuntimeSwitchKey {
+    // formal: core — Compare the exact wire spelling of each key by byte order. | rules::compare_key_names
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.spec().name.cmp(other.spec().name)
+        rules::compare_key_names(self.spec().name.as_bytes(), other.spec().name.as_bytes())
     }
 }
 impl PartialOrd for RuntimeSwitchKey {
+    // formal: core — Wrap the total catalog-name ordering in Some. | rules::compare_key_names
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }

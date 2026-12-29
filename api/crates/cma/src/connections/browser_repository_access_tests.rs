@@ -1,46 +1,57 @@
-use super::*;
+use std::sync::Arc;
+
+use super::BrowserCaller;
+use axum::{extract::State, http::header, Json};
+use cma_connections::{
+    test_support::{report, repository_fixture, repository_target as target},
+    ConnectionError,
+};
+use layer2_core::{Authorization, Caller, SubjectId};
+
+use crate::auth::AuthState;
 
 #[tokio::test]
 async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     use crate::auth::AuthMode;
     use serde_json::{json, Value};
 
-    let (mut connections, _, _, caller) = fixture();
+    let (mut connections, caller) = repository_fixture();
     let auth = AuthState::in_memory(
         AuthMode::Trusted {
             subject: caller.subject.to_string(),
         },
         None,
     );
-    connections.repository_access = Some(Arc::new(
+    let broker = Arc::new(
         crate::trigger::CmaServiceConnectionBroker::from_auth_config(
             auth.fixture_mode(),
             None,
             auth.clone(),
         )
         .unwrap(),
-    ));
+    );
+    connections.configure_repository_for_test(broker.clone(), false);
     let legacy = json!({"target": target()});
     let requested = json!({"target": target(), "github_operation":"public_repository_write"});
     let recovery_only = Arc::new(connections);
-    assert!(repository_access::report(
+    assert!(report(
         State(recovery_only.clone()),
-        AuthenticatedCaller(caller.clone()),
+        BrowserCaller(caller.clone()),
         Json(serde_json::from_value(legacy.clone()).unwrap()),
     )
     .await
     .is_ok());
     assert!(matches!(
-        repository_access::report(
+        report(
             State(recovery_only.clone()),
-            AuthenticatedCaller(caller.clone()),
+            BrowserCaller(caller.clone()),
             Json(serde_json::from_value(requested.clone()).unwrap()),
         )
         .await,
         Err(ConnectionError::NotFound)
     ));
     let mut connections = Arc::into_inner(recovery_only).expect("the test owns the state");
-    connections.repository_scope_check = true;
+    connections.configure_repository_for_test(broker, true);
     let state = Arc::new(connections);
     for (body, expected) in [
         (legacy, json!({"owner":"owner"})),
@@ -54,9 +65,9 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
             }),
         ),
     ] {
-        let response = repository_access::report(
+        let response = report(
             State(state.clone()),
-            AuthenticatedCaller(caller.clone()),
+            BrowserCaller(caller.clone()),
             Json(serde_json::from_value(body).unwrap()),
         )
         .await
@@ -89,9 +100,9 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     }
     let selection_without_operation = json!({"target":target(), "github_connection_id":"selected"});
     assert!(matches!(
-        repository_access::report(
+        report(
             State(state.clone()),
-            AuthenticatedCaller(caller),
+            BrowserCaller(caller),
             Json(serde_json::from_value(selection_without_operation).unwrap()),
         )
         .await,
@@ -99,9 +110,9 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     ));
     let stranger = Caller::new(SubjectId::new("stranger"), Authorization::none());
     assert!(matches!(
-        repository_access::report(
+        report(
             State(state),
-            AuthenticatedCaller(stranger),
+            BrowserCaller(stranger),
             Json(serde_json::from_value(requested).unwrap()),
         )
         .await,
@@ -116,9 +127,8 @@ async fn repository_projection_authorizes_before_provider_reads_and_checks_only_
 
     let fixture_provider = GithubRepositoryFixture::start().await;
     fixture_provider.set_default_private_read(false);
-    let (mut state, _, _, owner) = fixture();
-    state.repository_access = Some(fixture_provider.broker());
-    state.repository_scope_check = true;
+    let (mut state, owner) = repository_fixture();
+    state.configure_repository_for_test(fixture_provider.broker(), true);
     let state = Arc::new(state);
     let body = json!({
         "target": target(),
@@ -127,9 +137,9 @@ async fn repository_projection_authorizes_before_provider_reads_and_checks_only_
     });
     let foreign = Caller::new(SubjectId::new("stranger"), Authorization::none());
     assert!(matches!(
-        repository_access::report(
+        report(
             State(state.clone()),
-            AuthenticatedCaller(foreign),
+            BrowserCaller(foreign),
             Json(serde_json::from_value(body.clone()).unwrap())
         )
         .await,
@@ -137,9 +147,9 @@ async fn repository_projection_authorizes_before_provider_reads_and_checks_only_
     ));
     assert_eq!(fixture_provider.provider_reads(), 0);
 
-    let response = repository_access::report(
+    let response = report(
         State(state),
-        AuthenticatedCaller(owner),
+        BrowserCaller(owner),
         Json(serde_json::from_value(body).unwrap()),
     )
     .await

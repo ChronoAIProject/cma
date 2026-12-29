@@ -59,6 +59,9 @@ async fn fresh_convergence_publishes_no_legacy_work_step() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn rows_from_an_earlier_completed_apply_lose_only_the_settled_step() {
+    const FOLLOWUP_SOURCE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    const DIGEST: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
     let db = crate::tests::fixture().await;
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let (runner, manifest) = runner(&db).await;
@@ -120,7 +123,41 @@ async fn rows_from_an_earlier_completed_apply_lose_only_the_settled_step() {
     assert_eq!(rows(&db, convergence::SANDBOXES).await, before);
     assert_eq!(rows(&db, crate::tests::LEDGER).await, ledger_before);
 
-    assert_eq!(run(&runner, manifest).await.unwrap()["outcome"], "prepared");
+    let followup_image = format!("example.invalid/followup/{SERVICE}@sha256:{DIGEST}");
+    let invalid_image = format!("example.invalid/followup/fixture-other@sha256:{DIGEST}");
+    let checksum = manifest.checksum();
+    for supplied_checksum in ["invalid", checksum.as_str()] {
+        assert_eq!(
+            runner
+                .prepare_after_completion(
+                    manifest,
+                    supplied_checksum,
+                    Release {
+                        source: FOLLOWUP_SOURCE,
+                        image: &invalid_image,
+                    },
+                    || async { panic!("invalid release reached inspection") },
+                    || async { panic!("invalid release reached preparation") },
+                )
+                .await
+                .unwrap_err(),
+            "migration requires the service's immutable release identity",
+        );
+    }
+    assert_eq!(rows(&db, convergence::SANDBOXES).await, before);
+    assert_eq!(rows(&db, crate::tests::LEDGER).await, ledger_before);
+
+    let prepared = apply(
+        &runner,
+        &checksum,
+        Release {
+            source: FOLLOWUP_SOURCE,
+            image: &followup_image,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(prepared["outcome"], "prepared");
     assert_eq!(plan(&runner).await.unwrap()["postcondition_ready"], true);
     let stored = rows(&db, convergence::SANDBOXES).await;
     assert_eq!(stored.len(), repaired.len() + retained.len());
@@ -140,6 +177,18 @@ async fn rows_from_an_earlier_completed_apply_lose_only_the_settled_step() {
         ledger.find_one(completion).await.unwrap(),
         Some(receipt.clone())
     );
+    let initial_attempt = doc! {"_id": receipt.get_str("attempt").unwrap()};
+    let initial = ledger.find_one(initial_attempt).await.unwrap().unwrap();
+    assert!(ledger_before.contains(&initial));
+    let status = runner.status(manifest).await.unwrap();
+    let followup = &status["latest_attempt"];
+    assert_ne!(
+        followup["_id"].as_str().unwrap(),
+        receipt.get_str("attempt").unwrap(),
+    );
+    assert_eq!(followup["outcome"], "completed");
+    assert_eq!(followup["source"], FOLLOWUP_SOURCE);
+    assert_eq!(followup["image"], followup_image.as_str());
     let attempts = |rows: &[Document]| {
         rows.iter()
             .filter(|row| {

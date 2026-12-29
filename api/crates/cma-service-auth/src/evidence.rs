@@ -1,0 +1,80 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("evidence_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum EvidenceRefusal {
+    Unauthenticated,
+    Unavailable,
+}
+
+pub type AccessEvidence = (String, Vec<String>, u64);
+pub type KeyEvidence<'a> = (&'a str, &'a str, u64, Option<u64>, Vec<String>);
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct KeyClaims<'a> {
+    pub active: Option<bool>,
+    pub identity_matches: bool,
+    pub subject: Option<&'a str>,
+    pub key_id: Option<&'a str>,
+    pub issued_at: Option<u64>,
+    // Missing, present but malformed, and present with an integer are distinct.
+    pub expires_at: Option<Option<u64>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures access_evidence_rule(active, issuer, token_type, resource, expires_at, now, subject, permissions, result)))]
+pub fn check_access_evidence(
+    active: bool,
+    issuer: bool,
+    token_type: bool,
+    resource: bool,
+    expires_at: Option<u64>,
+    now: u64,
+    subject: Option<String>,
+    permissions: Option<Vec<String>>,
+) -> Result<AccessEvidence, EvidenceRefusal> {
+    if !(active && issuer && token_type && resource) {
+        return Err(EvidenceRefusal::Unauthenticated);
+    }
+    match (subject, expires_at) {
+        (Some(subject), Some(exp)) if exp > now => match permissions {
+            Some(permissions) => Ok((subject, permissions, exp)),
+            None => Err(EvidenceRefusal::Unavailable),
+        },
+        _ => Err(EvidenceRefusal::Unauthenticated),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_evidence_rule(&claims, now, permissions, result)))]
+pub fn check_key_evidence<'a>(
+    claims: KeyClaims<'a>,
+    now: u64,
+    permissions: Option<Vec<String>>,
+) -> Result<KeyEvidence<'a>, EvidenceRefusal> {
+    match claims.active {
+        None => return Err(EvidenceRefusal::Unavailable),
+        Some(false) => return Err(EvidenceRefusal::Unauthenticated),
+        Some(true) if !claims.identity_matches => return Err(EvidenceRefusal::Unauthenticated),
+        Some(true) => (),
+    }
+    let (Some(subject), Some(key_id), Some(iat)) =
+        (claims.subject, claims.key_id, claims.issued_at)
+    else {
+        return Err(EvidenceRefusal::Unauthenticated);
+    };
+    if iat == 0 || iat > now {
+        return Err(EvidenceRefusal::Unauthenticated);
+    }
+    let exp = match claims.expires_at {
+        None => None,
+        Some(Some(exp)) if exp > now && exp > iat => Some(exp),
+        _ => return Err(EvidenceRefusal::Unauthenticated),
+    };
+    match permissions {
+        Some(permissions) => Ok((subject, key_id, iat, exp, permissions)),
+        None => Err(EvidenceRefusal::Unavailable),
+    }
+}

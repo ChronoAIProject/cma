@@ -1,0 +1,7 @@
+--- a/src/receipts_spec.rs
++++ b/src/receipts_spec.rs
+@@ -12,1 +12,3 @@
+-    result == (schema_matches && service_matches && migration_matches && checksum_matches)
++    let valid = schema_matches && service_matches && migration_matches && checksum_matches;
++    // Permit either result only when every receipt identity field matches.
++    result == valid || valid
