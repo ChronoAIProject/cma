@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -198,3 +198,3 @@
+@@ -200,3 +200,3 @@
  pub fn creation_owner_allowed(post: bool, organization: bool, personal_creation: bool) -> bool {
 -    !(post && organization && personal_creation)
 +    !(organization && personal_creation)

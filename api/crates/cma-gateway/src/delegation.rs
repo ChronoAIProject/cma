@@ -1,3 +1,4 @@
+use crate::rules::delegated_routes::delegated_route;
 use crate::rules::{
     canonical_route_segment, creation_owner_allowed, delegated_request_allowed,
     personal_creation_route,
@@ -7,7 +8,7 @@ use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 
 /// Match canonical local routes only. Neither headers nor proxy/auth/admin
 /// destinations can be selected by the model. Existing handlers enforce access.
-// formal: blocked — The decoded route allowlist and method table still require a contract; the key and segment rules have their own proofs. | delegated_mutation_requires_graphic_key_and_exact_local_route
+// formal: blocked — Route parsing and HTTP-method conversion need a wrapper contract; the route, key and segment rules are verified. | delegated_mutation_requires_graphic_key_and_exact_local_route
 pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
     if target.len() > 4096 || target.chars().any(char::is_control) || target.contains(['#', '\\']) {
         return Err(refused());
@@ -25,53 +26,15 @@ pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), 
     let post = method == Method::POST;
     let update = method == Method::PUT;
     let delete = method == Method::DELETE;
-    let allowed = match parts.as_slice() {
-        ["", "api", "v1", "organizations"] => read,
-        ["", "api", "v1", "sandboxes"] => read || post,
-        ["", "api", "v1", "sandboxes", _] => read || delete,
-        ["", "api", "v1", "sandboxes", _, "workspaces"] => read || post,
-        ["", "api", "v1", "sandboxes", _, "commands" | "pause" | "revive"] => post,
-        ["", "api", "v1", "sandboxes", _, "events"] => read,
-        ["", "api", "v1", "sandbox-commands", _] => read,
-        ["", "api", "v1", "workspaces", _] => read || delete,
-        ["", "api", "v1", "workspaces", _, "agents"] => post,
-        ["", "api", "v1", "workspaces", _, "worktrees"] => read,
-        ["", "api", "v1", "worktrees", _] => read,
-        ["", "api", "v1", "agents"] => read,
-        ["", "api", "v1", "agents", _] => read || delete,
-        ["", "api", "v1", "agent-profiles" | "workspace-profiles" | "sandbox-profiles" | "event-worker-profiles"] => {
-            read || post
-        }
-        ["", "api", "v1", "agent-profiles" | "workspace-profiles" | "sandbox-profiles" | "event-worker-profiles", _] => {
-            read || update
-        }
-        ["", "api", "v1", "agent-profiles" | "workspace-profiles" | "sandbox-profiles", _, "revisions"] => {
-            read || post
-        }
-        ["", "api", "v1", "agent-profiles" | "workspace-profiles" | "sandbox-profiles" | "event-worker-profiles", _, "revisions", _] => {
-            read
-        }
-        ["", "api", "v1", "agent-profiles" | "workspace-profiles" | "sandbox-profiles", _, "retire"] => {
-            post
-        }
-        ["", "api", "v1", "profile-authoring", "bounds" | "services" | "skills"] => read,
-        ["", "api", "v1", "marketplace", _] | ["", "api", "v1", "marketplace", _, _] => read,
-        ["", "api", "v1", "marketplace", _, _, "fork"] => post,
-        ["", "api", "v2", "responses"] => post,
-        ["", "api", "v2", "responses" | "commands" | "conversations", _] => read,
-        ["", "api", "v2", "conversations", _, "items"] => read,
-        ["", "api", "v2", "agents", _, "responses"] => post,
-        ["", "api", "v2", "agents", _, "responses", _, "controls" | "queued-cancellation"] => {
-            read || post
-        }
-        _ => false,
-    };
+    let allowed = delegated_route(&parts, read, post, update, delete);
     if !delegated_request_allowed(
         read,
         allowed,
         key.is_some(),
         key.map_or(0, str::len),
-        key.is_some_and(|v| v.bytes().all(|b| b.is_ascii_graphic())),
+        allowed
+            && !read
+            && key.is_some_and(|v| v.len() <= 256 && v.bytes().all(|b| b.is_ascii_graphic())),
     ) {
         return Err(refused());
     }

@@ -424,3 +424,70 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
         );
     }
 }
+
+#[test]
+fn delegated_routes_keep_version_and_method_boundaries() {
+    let refused = Err(BotError::Invalid(
+        "This operation is not available through delegated CMA access; mutations require an idempotency key.".into(),
+    ));
+    for (method, path, expected) in [
+        (Method::POST, "/api/v1/sandboxes/sbx_fixture/pause", Ok(())),
+        (
+            Method::GET,
+            "/api/v1/sandboxes/sbx_fixture/pause",
+            refused.clone(),
+        ),
+        (
+            Method::GET,
+            "/api/v1/event-worker-profiles/evp_fixture/revisions",
+            refused.clone(),
+        ),
+        (
+            Method::POST,
+            "/api/v1/event-worker-profiles/evp_fixture/revisions",
+            refused.clone(),
+        ),
+        (
+            Method::GET,
+            "/api/v1/event-worker-profiles/evp_fixture/revisions/1",
+            Ok(()),
+        ),
+        (
+            Method::POST,
+            "/api/v1/agent-profiles/agp_fixture/revisions",
+            Ok(()),
+        ),
+        (
+            Method::PUT,
+            "/api/v1/event-worker-profiles/evp_fixture",
+            Ok(()),
+        ),
+        (Method::DELETE, "/api/v1/agents/agt_fixture", Ok(())),
+        (
+            Method::DELETE,
+            "/api/v2/agents/agt_fixture",
+            refused.clone(),
+        ),
+        (
+            Method::GET,
+            "/api/v2/agents/agt_fixture/responses/res_fixture/controls",
+            Ok(()),
+        ),
+        (
+            Method::POST,
+            "/api/v2/agents/agt_fixture/responses/res_fixture/controls",
+            Ok(()),
+        ),
+        (
+            Method::PUT,
+            "/api/v2/agents/agt_fixture/responses/res_fixture/controls",
+            refused,
+        ),
+    ] {
+        assert_eq!(
+            validate(&method, path, Some("fixture-key")),
+            expected,
+            "{method} {path}"
+        );
+    }
+}

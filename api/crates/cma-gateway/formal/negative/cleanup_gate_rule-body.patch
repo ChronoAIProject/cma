@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -59,3 +59,3 @@
+@@ -61,3 +61,3 @@
  ) -> CleanupGate {
 -    if executing {
 +    if executing && !has_command_claim {

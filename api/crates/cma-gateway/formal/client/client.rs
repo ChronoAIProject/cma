@@ -200,3 +200,19 @@ pub fn check_audit_route(unknown: bool, route: &[u8]) {
 }
 
 }
+
+verus! {
+
+pub fn check_delegated_route(method_get: bool, method_post: bool, method_put: bool, method_delete: bool) {
+    use cma_gateway::delegated_routes::delegated_route;
+    let sandbox = delegated_route(&["", "api", "v1", "sandboxes", "sbx_fixture", "pause"],
+        method_get, method_post, method_put, method_delete);
+    let event_worker = delegated_route(&["", "api", "v1", "event-worker-profiles", "evp_fixture", "revisions"],
+        method_get, method_post, method_put, method_delete);
+    let control = delegated_route(&["", "api", "v2", "agents", "agt_fixture", "responses", "res_fixture", "controls"],
+        method_get, method_post, method_put, method_delete);
+    let ghost expected = sandbox == method_post && !event_worker && control == (method_get || method_post);
+    assert(expected); // checks delegated_route_rule with check_delegated_route in delegated_routes_keep_version_and_method_boundaries
+}
+
+}

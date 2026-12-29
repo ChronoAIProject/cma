@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -148,3 +148,3 @@
+@@ -150,3 +150,3 @@
  pub fn binding_level(bytes: &[u8]) -> bool {
 -    bytes.len() == 2 && bytes[0] == b'l' && (b'1'..=b'5').contains(&bytes[1])
 +    bytes.len() == 2 && bytes[0] == b'l' && (b'1'..=b'6').contains(&bytes[1])

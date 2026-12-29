@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -258,3 +258,3 @@
+@@ -260,3 +260,3 @@
                  || resource == "sandbox-profiles"
 -                || resource == "event-worker-profiles"
 +                || resource == "event-workers"

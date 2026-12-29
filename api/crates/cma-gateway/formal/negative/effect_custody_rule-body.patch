@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -297,3 +297,3 @@
+@@ -299,3 +299,3 @@
  ) -> bool {
 -    identity && work && wall_live && monotonic_live
 +    identity && work && wall_live

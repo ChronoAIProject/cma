@@ -1,3 +1,5 @@
+pub mod delegated_routes;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
