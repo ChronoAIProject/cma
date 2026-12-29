@@ -647,6 +647,62 @@ fn sandbox_capacity_reports_the_first_invalid_field() {
 }
 
 #[test]
+fn budget_owner_override_precedes_the_enabled_default() {
+    use cma_platform::budget::{
+        BudgetPolicy, BudgetSettings, OwnerBudgetPolicy, PlatformBudgetPolicy,
+    };
+    use cma_types::SubjectId;
+
+    let owner = SubjectId::new("owner-with-override");
+    let other = SubjectId::new("owner-with-default");
+    let default = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut settings = BudgetSettings {
+        enabled: true,
+        platform: Some(PlatformBudgetPolicy {
+            period_cap: 1_000,
+            period_start: "2026-01-01T00:00:00Z".into(),
+            period_end: "2026-02-01T00:00:00Z".into(),
+            warning_percent: 80,
+            stop_percent: 90,
+            protected_reserve: 4,
+            lag_allowance: 3,
+            cloud: None,
+        }),
+        owners: vec![OwnerBudgetPolicy {
+            owner: owner.clone(),
+            policy: BudgetPolicy {
+                owner_day_limit: 180,
+                turn_limit: 50,
+                ..default.clone()
+            },
+        }],
+        default_policy: Some(default),
+        request_models: Vec::new(),
+    };
+    let limits = |policy: &BudgetPolicy| (policy.owner_day_limit, policy.turn_limit);
+
+    assert_eq!(settings.validate(), Ok(()));
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    assert_eq!(settings.for_owner(&other).map(limits), Some((100, 30)));
+    settings.enabled = false;
+    assert_eq!(settings.for_owner(&owner), None);
+    assert_eq!(settings.for_owner(&other), None);
+    settings.enabled = true;
+    settings.default_policy = None;
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    assert_eq!(settings.for_owner(&other), None);
+}
+
+#[test]
 fn budget_value_and_headroom_preserve_exact_limits() {
     use cma_platform::budget::{BudgetError, BudgetPolicy};
     let policy = BudgetPolicy {
