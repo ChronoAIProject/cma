@@ -6,11 +6,16 @@ use serde::{Deserialize, Serialize};
 use cma_types::{
     resource_access::{
         ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
-        ResourceCapability, ResourceOwner, ResourceTarget, MAX_ACTIVE_RESOURCE_SHARES,
-        MAX_MEMBERSHIP_AGE,
+        ResourceCapability, ResourceGrantObservation, ResourceOwner, ResourceTarget,
+        MAX_ACTIVE_RESOURCE_SHARES, MAX_MEMBERSHIP_AGE,
     },
     SandboxId,
 };
+
+mod checks;
+
+#[cfg(verus_keep_ghost)]
+include!("access_audit_spec.rs");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,63 +41,79 @@ pub struct InvalidResourceAudit;
 impl ResourceAuthorizationAudit {
     /// Structural historical validation only. Time passing or membership loss
     /// must not invalidate accepted audit evidence or turn it into permission.
-    // formal: blocked — Check historical timestamps, revisions, capabilities and evidence kinds. | audit validation | The exact stored inputs and loop are unproved. | authorization_audit_fields_and_refusals
+    // formal: core — Parse the audit header and project the authority observations before validating the exact requested capability. | access_audit::checks::valid_observations
     pub fn validate(&self) -> Result<(), InvalidResourceAudit> {
-        let invalid = InvalidResourceAudit;
-        if self.sandbox_id.as_str().is_empty()
-            || cma_types::seconds_from_rfc3339(&self.sandbox_created_at).is_none()
-            || cma_types::seconds_from_rfc3339(&self.captured_at).is_none()
-            || self.policy_revision > i64::MAX as u64
-            || self.observations.is_empty()
-            || self.observations.len() > MAX_ACTIVE_RESOURCE_SHARES + 2
-            || !self
-                .observations
-                .iter()
-                .any(|observation| observation.capabilities.contains(&self.capability))
-        {
-            return Err(invalid);
+        let header = checks::Header {
+            sandbox_present: !self.sandbox_id.as_str().is_empty(),
+            created: cma_types::seconds_from_rfc3339(&self.sandbox_created_at),
+            captured: cma_types::seconds_from_rfc3339(&self.captured_at),
+            revision: self.policy_revision,
+            observations: self.observations.len(),
+        };
+        if !checks::valid_header(header, MAX_ACTIVE_RESOURCE_SHARES) {
+            return Err(InvalidResourceAudit);
         }
-        for observation in &self.observations {
-            if matches!(&observation.basis, ResourceAuthorizationBasis::ExternalBinding { binding_id, generation }
-                if binding_id.trim().is_empty() || *generation == 0 || *generation > i64::MAX as u64)
-            {
-                return Err(invalid);
-            }
-            if observation.capabilities.is_empty() {
-                return Err(invalid);
-            }
-            if matches!(&observation.basis, ResourceAuthorizationBasis::ShareRecipient { subject, share }
-                if subject.as_str().trim().is_empty() || share.id.trim().is_empty()
-                    || share.revision == 0 || share.revision > self.policy_revision)
-            {
-                return Err(invalid);
-            }
-            if let ResourceAuthorizationBasis::Organization {
-                issuer,
-                organization,
-                observed_at,
-                expires_at,
-                share,
-                ..
-            } = &observation.basis
-            {
-                if issuer.trim().is_empty()
-                    || organization.as_str().trim().is_empty()
-                    || !cma_types::seconds_from_rfc3339(observed_at)
-                        .zip(cma_types::seconds_from_rfc3339(expires_at))
-                        .is_some_and(|(start, end)| {
-                            end >= start && end - start <= MAX_MEMBERSHIP_AGE.as_secs()
-                        })
-                    || share.as_ref().is_some_and(|share| {
-                        share.id.trim().is_empty()
-                            || share.revision == 0
-                            || share.revision > self.policy_revision
-                    })
-                {
-                    return Err(invalid);
-                }
-            }
+        let observations: Vec<_> = self
+            .observations
+            .iter()
+            .map(|observation| observation_facts(observation, self.capability))
+            .collect();
+        if !checks::valid_observations(
+            &observations,
+            self.policy_revision,
+            MAX_MEMBERSHIP_AGE.as_secs(),
+        ) {
+            return Err(InvalidResourceAudit);
         }
         Ok(())
+    }
+}
+
+// formal: blocked — Project the evidence fields for each authority basis. | audit evidence projection | RFC 3339 parsing, string trim and resource records are outside the checked representation. | authorization_audit_basis_checks_retained_evidence
+fn observation_facts(
+    observation: &ResourceAuthorityObservation,
+    requested: ResourceCapability,
+) -> checks::Observation {
+    use ResourceAuthorizationBasis as Source;
+    let basis = match &observation.basis {
+        Source::PersonalOwner | Source::GlobalOperator => checks::Basis::Independent,
+        Source::ExternalBinding {
+            binding_id,
+            generation,
+        } => checks::Basis::Binding {
+            id_present: !binding_id.trim().is_empty(),
+            generation: *generation,
+        },
+        Source::ShareRecipient { subject, share } => checks::Basis::Recipient {
+            subject_present: !subject.as_str().trim().is_empty(),
+            share: share_facts(share),
+        },
+        Source::Organization {
+            issuer,
+            organization,
+            observed_at,
+            expires_at,
+            share,
+            ..
+        } => checks::Basis::Organization {
+            issuer_present: !issuer.trim().is_empty(),
+            organization_present: !organization.as_str().trim().is_empty(),
+            start: cma_types::seconds_from_rfc3339(observed_at),
+            end: cma_types::seconds_from_rfc3339(expires_at),
+            share: share.as_ref().map(share_facts),
+        },
+    };
+    checks::Observation {
+        has_capabilities: !observation.capabilities.is_empty(),
+        grants_requested_capability: observation.capabilities.contains(&requested),
+        basis,
+    }
+}
+
+// formal: blocked — Preserve the share revision and whether the supplied ID has content. | audit evidence projection | String trim is outside the checked representation. | authorization_audit_basis_checks_retained_evidence
+fn share_facts(share: &ResourceGrantObservation) -> checks::Share {
+    checks::Share {
+        id_present: !share.id.trim().is_empty(),
+        revision: share.revision,
     }
 }
