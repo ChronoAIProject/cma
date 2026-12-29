@@ -9,9 +9,7 @@ use super::{
 };
 use std::time::{Duration, SystemTime};
 
-pub fn is_agent_key(value: &str) -> bool {
-    value.starts_with("nyx_") || value.starts_with("nyxid_ag_")
-}
+pub use crate::rules::is_agent_key;
 
 impl AuthState {
     pub fn with_agent_key_service(

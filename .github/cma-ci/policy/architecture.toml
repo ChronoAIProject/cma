@@ -64,7 +64,7 @@ name = "cma-auth"
 manifest = "api/crates/cma-auth/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-runtime-policy", "cma-service-auth", "layer1-public", "layer2-core"]
+allow = ["cma-runtime-policy", "cma-service-auth", "cma-types", "layer1-public", "layer2-core"]
 
 [[packages]]
 id = "cma-am-mongo-primitives"

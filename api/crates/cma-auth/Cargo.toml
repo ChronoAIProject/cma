@@ -11,6 +11,7 @@ test-support = ["tokio/test-util", "tracing-subscriber/json"]
 [dependencies]
 cma-runtime-policy = { workspace = true }
 cma-service-auth = { path = "../cma-service-auth" }
+cma-types = { workspace = true }
 base64 = { workspace = true }
 bson = "3"
 futures-util = { workspace = true }
@@ -1235,12 +1236,26 @@ items = [
     "request_observation::Resolution::rejected",
     "request_observation::Resolution::start",
     "request_observation::protocol",
+    "fencing",
+    "fencing::RefreshLeaseFacts",
+    "fencing::RefreshLeaseFacts::after_epoch",
+    "fencing::RefreshLeaseFacts::has_tokens",
+    "fencing::RefreshLeaseFacts::holder_has_text",
+    "fencing::SubjectFencing",
+    "fencing::SubjectFencing::incarnation_has_text",
+    "fencing::SubjectFencing::refresh_lease",
+    "fencing::SubjectFencing::revision",
+    "fencing::SubjectFencing::token_generation",
+    "fencing::SubjectFencing::validate",
+    "fencing::SubjectFencing::validate_replacement",
+    "fencing::next_auth_counter",
     "rules",
     "rules::bearer_expiry_is_storable",
     "rules::browser_expiry_is_live",
     "rules::browser_origin_is_allowed",
     "rules::confirmation_budget_available",
     "rules::increment_auth_counter",
+    "rules::is_agent_key",
     "rules::is_issued_token_format",
     "rules::opaque_path_segment",
     "rules::proxy_grant_lengths_are_valid",

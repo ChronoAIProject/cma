@@ -6,7 +6,10 @@ use layer2_core::{Authorization, StoreError, SubjectId};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroize;
 
+use super::fencing::{RefreshLeaseFacts, SubjectFencing};
 use super::profile::Profile;
+
+pub use super::fencing::next_auth_counter;
 
 /// A secret value that redacts diagnostics and clears owned bytes on drop.
 #[derive(Clone, PartialEq, Eq)]
@@ -119,38 +122,27 @@ impl SubjectAuthState {
         }
     }
 
+    // formal: core — Read the stored incarnation and refresh lease before validating the normalized fencing fields. | fencing::SubjectFencing::validate
     pub fn validate(&self) -> Result<(), StoreError> {
-        if self.incarnation.trim().is_empty()
-            || self.revision == 0
-            || self.revision > i64::MAX as u64
-            || self.token_generation == 0
-            || self.token_generation > self.revision
-            || self.refresh_lease.as_ref().is_some_and(|lease| {
-                lease.holder.trim().is_empty()
-                    || lease.expires_at <= SystemTime::UNIX_EPOCH
-                    || self.tokens.is_none()
-            })
-        {
-            return Err(StoreError::Malformed(
-                "subject auth fencing is invalid".into(),
-            ));
-        }
-        Ok(())
+        self.fencing().validate()
     }
 
+    // formal: core — Read the stored fields before checking the exact replacement revision and refusal order. | fencing::SubjectFencing::validate_replacement
     pub fn validate_replacement(&self, expected_revision: u64) -> Result<(), StoreError> {
-        self.validate()?;
-        if self.revision != next_auth_counter(expected_revision)? {
-            return Err(StoreError::Malformed(
-                "subject auth revision must advance once".into(),
-            ));
-        }
-        Ok(())
+        self.fencing().validate_replacement(expected_revision)
     }
-}
 
-// formal: core — Convert the absent increment to the stored counter exhaustion error. | rules::increment_auth_counter
-pub fn next_auth_counter(value: u64) -> Result<u64, StoreError> {
-    crate::rules::increment_auth_counter(value)
-        .ok_or_else(|| StoreError::Malformed("subject auth counter exhausted".into()))
+    // formal: open — Preserve each fencing field while converting the incarnation, lease holder and stored time. | normalize_subject_fencing
+    fn fencing(&self) -> SubjectFencing {
+        SubjectFencing {
+            incarnation_has_text: !self.incarnation.trim().is_empty(),
+            revision: self.revision,
+            token_generation: self.token_generation,
+            refresh_lease: self.refresh_lease.as_ref().map(|lease| RefreshLeaseFacts {
+                holder_has_text: !lease.holder.trim().is_empty(),
+                after_epoch: lease.expires_at > SystemTime::UNIX_EPOCH,
+                has_tokens: self.tokens.is_some(),
+            }),
+        }
+    }
 }
