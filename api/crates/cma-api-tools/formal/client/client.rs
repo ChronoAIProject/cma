@@ -1,9 +1,10 @@
 use cma_api_tools::{
-    accept_headers, authentication_refusal, bearer_prefix, capability_offset, classify_frame,
-    document_request_body_limit, is_document_tool_call, rate_admission, rate_window_live,
-    terminal_outcome, tool_discovery_sections, tool_target, uses_tool_authentication,
-    valid_capability_suffix, valid_initialize_params, valid_rpc_id, AuthRefusal, Frame,
-    HeaderRefusal, RpcId, TerminalUnsupported, ToolSection, ToolTarget,
+    accept_headers, admit_authenticated, authentication_refusal, bearer_prefix, capability_offset,
+    classify_frame, document_request_body_limit, is_document_tool_call, rate_admission,
+    rate_window_live, terminal_outcome, tool_discovery_sections, tool_target,
+    uses_tool_authentication, valid_capability_suffix, valid_initialize_params, valid_rpc_id,
+    AdmissionRefusal, AuthRefusal, Frame, HeaderRefusal, RpcId, TerminalUnsupported, ToolSection,
+    ToolTarget,
 };
 use vstd::prelude::*;
 
@@ -144,6 +145,22 @@ verus! {
         assert(missing == Err(404)); // checks terminal_rule with check_terminal_outcome in owned_agents_receive_typed_501_without_attachment_tickets
         let authorized = terminal_outcome::<u16>(Ok(()));
         assert(authorized == Ok(TerminalUnsupported));
+    }
+
+    pub fn check_authenticated_rate() {
+        let refused = admit_authenticated(Err::<u16, u16>(401), || -> (r: bool)
+            requires false
+            ensures r == false
+        { false });
+        assert(refused == Err(AdmissionRefusal::Authentication(401))); // checks authenticated_rate_rule with check_authenticated_rate in tools_authenticate_before_charging_the_capability_window
+        let exhausted = admit_authenticated(Ok::<u16, u16>(17), || -> (r: bool)
+            ensures r == false
+        { false });
+        assert(exhausted == Err(AdmissionRefusal::RateLimit));
+        let admitted = admit_authenticated(Ok::<u16, u16>(17), || -> (r: bool)
+            ensures r == true
+        { true });
+        assert(admitted == Ok(17));
     }
 
     pub fn check_authentication_refusal() {

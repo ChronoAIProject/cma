@@ -466,9 +466,7 @@ pub fn parse_replay_boolean(value: &str) -> Option<bool> {
 // Rule — An explicit Agent snapshot limit is a decoded number from 1 through 200.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_limit_rule(decoded, result)))]
 pub fn snapshot_limit(decoded: Option<u64>) -> Option<u16> {
-    let Some(value) = decoded else {
-        return None;
-    };
+    let value = decoded?;
     if value == 0 || value > 200 {
         return None;
     }
@@ -1020,7 +1018,7 @@ pub fn valid_incarnation(bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         index += 1;

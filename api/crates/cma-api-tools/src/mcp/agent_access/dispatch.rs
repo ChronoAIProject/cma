@@ -1,6 +1,7 @@
 use super::*;
 use crate::request_rules::{
-    tool_discovery_sections, tool_target, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
+    admit_authenticated, tool_discovery_sections, tool_target, AdmissionRefusal, ToolSection,
+    ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
@@ -16,13 +17,11 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             .await
             .map(|()| None)
     };
-    let requester = match authentication {
+    let requester = match admit_authenticated(authentication, || state.rate.admit(capability)) {
         Ok(requester) => requester,
-        Err(error) => return auth_error(error),
+        Err(AdmissionRefusal::Authentication(error)) => return auth_error(error),
+        Err(AdmissionRefusal::RateLimit) => return busy(),
     };
-    if !state.rate.admit(capability) {
-        return busy();
-    }
     if let Some(requester) = requester {
         let Some(id) = rpc.id else {
             return rpc_error(Value::Null, -32600, "Tool calls require a request ID");

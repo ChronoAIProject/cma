@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -471,3 +471,3 @@
-     };
+@@ -469,3 +469,3 @@
+     let value = decoded?;
 -    if value == 0 || value > 200 {
 +    if value == 0 || value >= 200 {
          return None;
