@@ -11,7 +11,8 @@ use axum::{
 use layer2_core::{
     sandbox::agent_access::{
         validate_access_services, AgentAccessError, AgentAccessRequest, AgentAccessRequests,
-        AgentAccessStatus, GithubConnectionApproval, CATALOG_SLUG_COLLISION_CODE,
+        AgentAccessStatus, ApprovalCredential, GithubConnectionApproval, SignedApprover,
+        CATALOG_SLUG_COLLISION_CODE,
     },
     AgentId, SandboxId,
 };
@@ -198,9 +199,11 @@ pub(crate) async fn list(
     }
 }
 
-/// Approve with a direct owner login or verified owner access token. Independent
-/// clients require existing service/backing-resource authority. Runtime keys and
-/// delegated actors cannot approve; missing authority and connections return
+/// Approve with the owner's sign-in or a personal agent key, directly or
+/// through the identity proxy. Signed callers and agent keys require a retained
+/// owner sign-in. A key must cover CMA and the proposed services and originate
+/// outside the target Sandbox. GitHub selection requires direct owner authority.
+/// Missing authority and connections return
 /// `agent_access_owner_authority_required` and `agent_access_service_connection_required`.
 #[utoipa::path(post, operation_id = "post_api_v1_agents_by_id_access_requests_by_request_id_approve", path = "/api/v1/agents/{id}/access-requests/{request_id}/approve", tag = "agents",
     params(("id" = String, Path), ("request_id" = String, Path), ("Idempotency-Key" = String, Header)),
@@ -213,6 +216,7 @@ pub(crate) async fn list(
 pub(crate) async fn approve(
     State(service): State<Arc<dyn AgentAccessRequests>>,
     resource: AuthenticatedResourceCaller,
+    signed: Option<axum::Extension<SignedApprover>>,
     Path((id, request_id)): Path<(String, String)>,
     key: IdempotencyKey,
     body: Result<RequestBody<ApproveAgentAccessRequest>, BodyProblem>,
@@ -228,21 +232,23 @@ pub(crate) async fn approve(
     if let Err(error) = validate_access_services(&body.services) {
         return problem(error);
     }
-    let Some(credential) = resource
+    let credential = resource
         .credential
-        .filter(|credential| !credential.value().is_empty())
-    else {
-        return problem(AgentAccessError::Forbidden);
-    };
+        .as_ref()
+        .map(|c| c.value())
+        .filter(|v| !v.is_empty());
     // The permanent core decision ledger owns replay. A cached HTTP receipt must
     // not substitute for the request's current durable progress.
     let agent = AgentId(id);
     let result = match body.github_connection {
         Some(choice) => {
+            let Some(credential) = credential.filter(|_| signed.is_none()) else {
+                return problem(AgentAccessError::Forbidden);
+            };
             service
                 .approve_github_connection(
                     &resource.context,
-                    credential.value(),
+                    credential,
                     &agent,
                     &request_id,
                     body.services,
@@ -257,10 +263,19 @@ pub(crate) async fn approve(
                 .await
         }
         None => {
+            let evidence = match (signed, credential) {
+                (Some(axum::Extension(proof)), _)
+                    if proof.owner == resource.context.caller.subject =>
+                {
+                    ApprovalCredential::Signed(proof)
+                }
+                (None, Some(value)) => ApprovalCredential::Credential(value),
+                _ => return problem(AgentAccessError::Forbidden),
+            };
             service
                 .approve(
                     &resource.context,
-                    credential.value(),
+                    evidence,
                     &agent,
                     &request_id,
                     body.services,

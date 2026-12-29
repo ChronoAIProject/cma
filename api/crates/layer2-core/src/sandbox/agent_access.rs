@@ -115,7 +115,7 @@ pub trait AgentAccessRequests: Send + Sync {
     async fn approve(
         &self,
         context: &CallerContext,
-        credential: &str,
+        credential: ApprovalCredential<'_>,
         agent: &AgentId,
         request: &str,
         services: Vec<String>,

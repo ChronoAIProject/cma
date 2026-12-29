@@ -8,13 +8,14 @@ pub(crate) struct ApprovalSelection<'a> {
     pub connection: Option<&'a ServiceConnectionSelection>,
     pub binding: Option<&'a ConnectionApprovalBinding>,
     pub key: &'a str,
+    pub approver: Approver<'a>,
 }
 
 pub(crate) enum ApprovalCatalog {
     Replay(Box<AgentAccessRecord>),
-    Legacy,
-    Bound(CatalogAdmission),
+    Pending(Option<CatalogAdmission>, Vec<String>),
 }
+
 use layer2_core::sandbox::agent_access::GithubApprovalContext;
 use layer2_core::sandbox::ServiceConnectionSelection;
 
@@ -99,6 +100,7 @@ impl MongoSandboxStore {
     ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
         match self
             .agent_access_approval_catalog(&ApprovalSelection {
+                approver: Approver::Owner,
                 owner,
                 agent,
                 request: id,
@@ -110,7 +112,7 @@ impl MongoSandboxStore {
             .await?
         {
             ApprovalCatalog::Replay(record) => Ok(Some(*record)),
-            ApprovalCatalog::Legacy | ApprovalCatalog::Bound(_) => Ok(None),
+            ApprovalCatalog::Pending(..) => Ok(None),
         }
     }
 
@@ -181,6 +183,7 @@ impl MongoSandboxStore {
         key: &str,
     ) -> Result<AgentAccessRecord, AgentAccessError> {
         let selection = ApprovalSelection {
+            approver: Approver::Owner,
             owner,
             agent,
             request: id,
@@ -208,6 +211,7 @@ impl MongoSandboxStore {
             connection,
             binding,
             key,
+            approver,
         } = *selection;
         let mut services = scope.to_vec();
         let connection = connection.cloned();
@@ -216,6 +220,8 @@ impl MongoSandboxStore {
         services.sort();
         if services.windows(2).any(|pair| pair[0] == pair[1])
             || !valid_owner_authorization(&authorization)
+            || (matches!(approver, Approver::AgentKey(_))
+                && !proxy_approval::plain_approval(connection.is_some(), &services))
             || (binding.is_some() && connection.is_none())
             || connection
                 .as_ref()
@@ -224,7 +230,7 @@ impl MongoSandboxStore {
             return Err(AgentAccessError::Invalid);
         }
         let key_hash = command_hash(key)?;
-        transaction!(self, session, {
+        let (record, created) = transaction!(self, session, {
             let mut record = owned(self, owner, agent, id, session).await?;
             if let Some(AgentAccessDecision::Approved {
                 command_key_hash,
@@ -239,7 +245,9 @@ impl MongoSandboxStore {
                     && previous_connection == &connection
                     && previous_binding == &binding
                 {
-                    return Ok(record);
+                    selection.check_replay(self, &record, session).await?;
+                    approver.check_time()?;
+                    return Ok((record, false));
                 }
                 return Err(AgentAccessError::Conflict.into());
             }
@@ -270,6 +278,18 @@ impl MongoSandboxStore {
                 return Err(AgentAccessError::StaleGithubApproval.into());
             }
             let required = sandbox.credential.effective_reaches();
+            if let Approver::AgentKey(proof) = approver {
+                proxy_approval::check_key(
+                    self,
+                    sandbox,
+                    proof,
+                    &services,
+                    baseline,
+                    &record.proposal.services,
+                    session,
+                )
+                .await?;
+            }
             if record.catalog_bindings.is_some() {
                 let catalog = catalog
                     .as_ref()
@@ -305,9 +325,14 @@ impl MongoSandboxStore {
                 connection_binding: binding.clone(),
                 authorization: authorization.clone(),
             });
+            approver.check_time()?;
             replace(self, revision, &record, session).await?;
-            Ok(record)
-        })
+            Ok((record, true))
+        })?;
+        if created {
+            approver.log(&record.id);
+        }
+        Ok(record)
     }
 
     pub(crate) async fn agent_access_approval_catalog(
@@ -322,6 +347,7 @@ impl MongoSandboxStore {
             connection,
             binding,
             key,
+            ..
         } = *selection;
         let key_hash = command_hash(key)?;
         transaction!(self, session, {
@@ -347,7 +373,7 @@ impl MongoSandboxStore {
                 _ => return Err(AgentAccessError::Conflict.into()),
             }
             let Some(bindings) = record.catalog_bindings else {
-                return Ok(ApprovalCatalog::Legacy);
+                return Ok(ApprovalCatalog::Pending(None, record.proposal.services));
             };
             let snapshot =
                 validate_lineage_transaction(self, &record.requester, session, false).await?;
@@ -357,10 +383,13 @@ impl MongoSandboxStore {
                 .sandbox
                 .credential
                 .effective_reaches();
-            Ok(ApprovalCatalog::Bound(CatalogAdmission {
-                effective,
-                bindings,
-            }))
+            Ok(ApprovalCatalog::Pending(
+                Some(CatalogAdmission {
+                    effective,
+                    bindings,
+                }),
+                record.proposal.services,
+            ))
         })
     }
 
@@ -443,7 +472,11 @@ async fn owned(
     Ok(read(&value)?)
 }
 
-fn approval_filter(owner: &SubjectId, agent: &AgentId, id: &str) -> mongodb::bson::Document {
+pub(super) fn approval_filter(
+    owner: &SubjectId,
+    agent: &AgentId,
+    id: &str,
+) -> mongodb::bson::Document {
     doc! {
         "_id": id,
         "record.requester.owner": owner.as_str(),

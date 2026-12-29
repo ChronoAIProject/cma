@@ -1,14 +1,16 @@
-//! Owner-only consent admission. Runtime tools can propose but cannot approve.
+//! Owner consent admission, including bounded approvals for a different Sandbox.
+use crate::auth::AuthState;
 use crate::store::{
     agent_access_requests::{
-        ApprovalCatalog, ApprovalSelection, CatalogAdmission, ConnectionApprovalBinding,
+        ApprovalCatalog, ApprovalSelection, Approver, CatalogAdmission, ConnectionApprovalBinding,
     },
     MongoSandboxStore,
 };
 use crate::trigger::GITHUB_SERVICE;
 use layer2_core::resource_access::{CallerContext, CredentialSource, ResourceActor};
 use layer2_core::sandbox::agent_access::{
-    AgentAccessError, AgentAccessRequest, AgentAccessRequests, GithubConnectionApproval,
+    AgentAccessError, AgentAccessRequest, AgentAccessRequests, ApprovalCredential,
+    GithubConnectionApproval,
 };
 use layer2_core::sandbox::agent_access_catalog::{
     CatalogLookup, CatalogSearch, RequestableCatalogSource,
@@ -31,12 +33,13 @@ pub(crate) struct AgentAccessService {
     authority: Arc<dyn PersonalCommandAdmissionAuthority>,
     policy: Arc<dyn SandboxPolicySource>,
     github_approval: Option<GithubApprovalProvider>,
+    proxy_auth: Option<Arc<AuthState>>,
     requestable_catalog: Option<Arc<dyn RequestableCatalogSource>>,
     catalog_enabled: bool,
 }
 
 struct GithubApprovalProvider {
-    auth: Arc<crate::auth::AuthState>,
+    auth: Arc<AuthState>,
     broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
 }
 impl AgentAccessService {
@@ -50,6 +53,7 @@ impl AgentAccessService {
             authority,
             policy,
             github_approval: None,
+            proxy_auth: None,
             requestable_catalog: None,
             catalog_enabled: false,
         })
@@ -67,9 +71,15 @@ impl AgentAccessService {
         self
     }
 
+    pub(crate) fn with_proxy_approvals(mut self: Arc<Self>, auth: Arc<AuthState>) -> Arc<Self> {
+        let service = Arc::get_mut(&mut self).expect("configure before sharing");
+        service.proxy_auth = Some(auth);
+        self
+    }
+
     pub(crate) fn with_github_approval(
         mut self: Arc<Self>,
-        auth: Arc<crate::auth::AuthState>,
+        auth: Arc<AuthState>,
         broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
     ) -> Arc<Self> {
         Arc::get_mut(&mut self)
@@ -206,39 +216,76 @@ impl AgentAccessRequests for AgentAccessService {
     async fn approve(
         &self,
         context: &CallerContext,
-        credential: &str,
+        evidence: ApprovalCredential<'_>,
         agent: &AgentId,
         request: &str,
         services: Vec<String>,
         key: &str,
     ) -> Result<AgentAccessRequest, AgentAccessError> {
-        let authorization =
-            retained_owner_authority(context, credential, self.authority.as_ref()).await?;
+        require_owner_capability(&context.caller)?;
+        let owner = &context.caller.subject;
+        let direct;
+        let (approver, personal) = match &evidence {
+            ApprovalCredential::Signed(proof) if &proof.owner == owner => (
+                proof
+                    .key
+                    .as_ref()
+                    .map_or(Approver::SignedPerson(proof.expires_at), Approver::AgentKey),
+                None,
+            ),
+            ApprovalCredential::Signed(_) => return Err(AgentAccessError::Forbidden),
+            ApprovalCredential::Credential(value) => {
+                direct = match &self.proxy_auth {
+                    Some(auth) => auth.direct_approving_key(context, value)?,
+                    None => None,
+                };
+                match &direct {
+                    Some(key) => (Approver::AgentKey(key), None),
+                    None => {
+                        let authority = self.authority.as_ref();
+                        let revision = retained_owner_authority(context, value, authority).await?;
+                        (Approver::Owner, Some((*value, revision)))
+                    }
+                }
+            }
+        };
         layer2_core::sandbox::agent_access::validate_access_services(&services)?;
         let mut scope = services.iter().map(ServiceId::new).collect::<Vec<_>>();
         scope.sort();
         if scope.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(AgentAccessError::Invalid);
         }
-        let owner = &context.caller.subject;
         let selection = ApprovalSelection {
             owner,
             agent,
             request,
             scope: &scope,
+            approver,
             connection: None,
             binding: None,
             key,
         };
-        let check = self.check_approval_catalog(&selection).await?;
-        let catalog = match check {
-            ApprovalCatalog::Replay(record) => return Ok(record.view()),
-            ApprovalCatalog::Legacy => None,
-            ApprovalCatalog::Bound(catalog) => Some(catalog),
+        let check = self.store.agent_access_approval_catalog(&selection).await?;
+        let (owner_token, owner_revision) = personal.unzip();
+        let authorization = if let Some(revision) = owner_revision {
+            revision
+        } else {
+            self.proxy_auth
+                .as_ref()
+                .ok_or(AgentAccessError::Forbidden)?
+                .approval_owner_authority(context, approver.key(), &scope, check.requested())
+                .await?
         };
-        self.authority
-            .confirm_owner_service_scope(context, credential, &services)
-            .await?;
+        let catalog = match self.check_approval_catalog(&selection, check).await? {
+            ApprovalCatalog::Replay(record) if owner_token.is_some() => return Ok(record.view()),
+            ApprovalCatalog::Replay(_) => None,
+            ApprovalCatalog::Pending(catalog, _) => catalog,
+        };
+        if let Some(credential) = owner_token {
+            self.authority
+                .confirm_owner_service_scope(context, credential, &services)
+                .await?;
+        }
         let baseline = self
             .policy
             .current_sandbox_policy()
@@ -323,14 +370,15 @@ impl AgentAccessRequests for AgentAccessService {
             agent,
             request,
             scope: &scope,
+            approver: Approver::Owner,
             connection: Some(&connection),
             binding: Some(&binding),
             key,
         };
-        let catalog = match self.check_approval_catalog(&selection).await? {
+        let check = self.store.agent_access_approval_catalog(&selection).await?;
+        let catalog = match self.check_approval_catalog(&selection, check).await? {
             ApprovalCatalog::Replay(record) => return Ok(record.view()),
-            ApprovalCatalog::Legacy => None,
-            ApprovalCatalog::Bound(catalog) => Some(catalog),
+            ApprovalCatalog::Pending(catalog, _) => catalog,
         };
         let other_services: Vec<_> = services
             .iter()

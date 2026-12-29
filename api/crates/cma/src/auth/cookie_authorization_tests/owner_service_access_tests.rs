@@ -322,3 +322,56 @@ async fn mongo_owner_api_scope_admission_and_credential_custody_survive_restart(
     assert_eq!(store.get_sandbox(&after.id).await.unwrap(), Some(after));
     client.database(&database).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_token_replays_approval_when_provider_scope_is_no_longer_available() {
+    use layer2_core::sandbox::agent_access::{AgentAccessRequests, ApprovalCredential};
+    let fixture = ResourceFixture::with_owner("owner").await;
+    let credential = ordinary_token();
+    provider_expiry(&fixture, future_expiry()).await;
+    let context = external_context(&fixture, &credential).await;
+    let auth = fixture.identity.auth.clone();
+    let (client, database, store, first) =
+        crate::store::agent_access_requests::tests::approved_fixture().await;
+    store
+        .fail_access_request(first.lease.as_ref().unwrap(), "fixture_complete")
+        .await
+        .unwrap();
+    let mut proposal = first.proposal.clone();
+    proposal.request_key = "owner-retry".into();
+    let pending = store
+        .request_agent_access(first.requester, proposal)
+        .await
+        .unwrap();
+    let service = crate::agent_access::AgentAccessService::new(
+        store.clone(),
+        auth.clone(),
+        Arc::new(layer2_core::sandbox::SandboxPolicy::default()),
+    )
+    .with_proxy_approvals(auth.clone());
+    let approve = || {
+        service.approve(
+            &context,
+            ApprovalCredential::Credential(&credential),
+            &pending.requester.agent_id,
+            &pending.id,
+            pending.proposal.services.clone(),
+            "owner-approval",
+        )
+    };
+    let first = approve().await.unwrap();
+    fixture
+        .identity
+        .control
+        .scope_allowed
+        .store(false, Ordering::SeqCst);
+    assert_eq!(
+        auth.confirm_owner_service_scope(&context, &credential, &pending.proposal.services)
+            .await,
+        Err(AgentAccessError::ServiceConnectionRequired)
+    );
+    let replay = approve().await;
+    client.database(&database).drop().await.unwrap();
+    assert_eq!(replay, Ok(first));
+}

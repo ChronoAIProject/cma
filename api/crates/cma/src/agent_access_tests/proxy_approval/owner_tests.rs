@@ -258,3 +258,76 @@ async fn missing_login_precedes_catalog_access_for_a_bound_proposal() {
     );
     f.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn key_replays_approval_after_a_second_approval_widens_the_sandbox() {
+    let f = fixture(true).await;
+    let store = &f.requests;
+    assert_eq!(f.approve_as("direct").await.status(), StatusCode::OK);
+    let first = store
+        .agent_access_request(&f.pending.id)
+        .await
+        .unwrap()
+        .unwrap();
+    finish_and_rotate(store.clone(), f.auth.clone(), &f.base, &first).await;
+    let completed = store
+        .agent_access_request(&first.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let Some(AgentAccessDecision::Approved { authorization, .. }) = &first.decision else {
+        panic!("expected approval")
+    };
+    let mut proposal = first.proposal.clone();
+    proposal.request_key = "add-another-service".into();
+    proposal.services = vec!["original-service".into()];
+    let second = store
+        .request_agent_access(first.requester.clone(), proposal)
+        .await
+        .unwrap();
+    let wider = vec![
+        ServiceId::new("calendar"),
+        ServiceId::new("original-service"),
+    ];
+    store
+        .approve_agent_access(
+            &second.requester.owner,
+            &second.requester.agent_id,
+            &second.id,
+            wider.clone(),
+            &[],
+            authorization.clone(),
+            "second-approval",
+        )
+        .await
+        .unwrap();
+    let claimed = store
+        .claim_access_request("second-worker")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.id, second.id);
+    store
+        .grant_live_access_request_services(claimed.lease.as_ref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .agent_access_effective_services(&first.requester)
+            .await
+            .unwrap(),
+        wider
+    );
+    let replay = f.approve_as("direct").await.status();
+    assert_eq!(
+        store
+            .agent_access_request(&first.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        completed
+    );
+    f.close().await;
+    assert_eq!(replay, StatusCode::OK);
+}

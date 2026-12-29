@@ -189,7 +189,9 @@ pub(crate) use records::{
     ConnectionApprovalBinding,
 };
 mod lineage;
+pub(in crate::store) mod proxy_approval;
 pub(in crate::store) use lineage::validate_lineage_transaction;
+pub(crate) use proxy_approval::Approver;
 mod admission;
 #[cfg(test)]
 mod catalog_admission_tests;
