@@ -1,7 +1,7 @@
 use cma_api_tools::{
     accept_headers, bearer_prefix, capability_offset, classify_frame, document_request_body_limit,
-    is_document_tool_call, rate_admission, rate_window_live, valid_capability_suffix,
-    valid_initialize_params, valid_rpc_id, Frame, HeaderRefusal, RpcId,
+    is_document_tool_call, rate_admission, rate_window_live, uses_tool_authentication,
+    valid_capability_suffix, valid_initialize_params, valid_rpc_id, Frame, HeaderRefusal, RpcId,
 };
 use vstd::prelude::*;
 
@@ -124,5 +124,16 @@ verus! {
         assert(!name);
         let capabilities = valid_initialize_params(Some(32), false, Some(128));
         assert(!capabilities);
+    }
+
+    pub fn check_tool_authentication() {
+        proof! {
+            reveal_strlit("tools/call");
+            reveal_strlit("tools/list");
+        }
+        let tool = uses_tool_authentication("tools/call");
+        assert(tool); // checks tool_authentication_rule with check_tool_authentication in tools_authenticate_before_charging_the_capability_window
+        let list = uses_tool_authentication("tools/list");
+        assert(!list);
     }
 }

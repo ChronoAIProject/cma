@@ -4,14 +4,23 @@ use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 const TOOL: &str = "agent_key_scope_revision";
 
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
-    if rpc.method == "tools/call" {
-        let requester = match state.auth.authenticate(capability).await {
-            Ok(requester) => requester,
-            Err(error) => return auth_error(error),
-        };
-        if !state.rate.admit(capability) {
-            return busy();
-        }
+    let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
+        state.auth.authenticate(capability).await.map(Some)
+    } else {
+        state
+            .auth
+            .authenticate_setup(capability)
+            .await
+            .map(|()| None)
+    };
+    let requester = match authentication {
+        Ok(requester) => requester,
+        Err(error) => return auth_error(error),
+    };
+    if !state.rate.admit(capability) {
+        return busy();
+    }
+    if let Some(requester) = requester {
         let Some(id) = rpc.id else {
             return rpc_error(Value::Null, -32600, "Tool calls require a request ID");
         };
@@ -99,12 +108,6 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                 )
             }
         };
-    }
-    if let Err(error) = state.auth.authenticate_setup(capability).await {
-        return auth_error(error);
-    }
-    if !state.rate.admit(capability) {
-        return busy();
     }
     if rpc.method == "notifications/initialized" {
         return if rpc.id.is_none() && (rpc.params.is_null() || rpc.params.is_object()) {

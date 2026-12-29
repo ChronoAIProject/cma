@@ -160,6 +160,29 @@ async fn only_document_tool_calls_can_use_a_larger_envelope() {
 }
 
 #[tokio::test]
+async fn tools_authenticate_before_charging_the_capability_window() {
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let suffix = "a".repeat(64);
+    let command = br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"agent_key_scope_revision"}}"#;
+    for _ in 0..61 {
+        let response = request_with_suffix(&router, command.to_vec(), &suffix).await;
+        assert_eq!(response.status(), 401);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(
+            json_body(response).await,
+            json!({"error":"Agent access capability is not valid"})
+        );
+    }
+    let ping = br#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
+    let response = request_with_suffix(&router, ping.to_vec(), &suffix).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        json_body(response).await,
+        json!({"jsonrpc":"2.0","id":8,"result":{}})
+    );
+}
+
+#[tokio::test]
 async fn rpc_ids_and_initialize_arguments_keep_their_exact_limits() {
     let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
     for id in [

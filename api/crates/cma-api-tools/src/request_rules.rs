@@ -101,6 +101,10 @@ verus! {
         capabilities && 1 <= version_bytes.unwrap_or(0) <= 32
             && 1 <= name_bytes.unwrap_or(0) <= 128
     }
+
+    pub open spec fn tool_authentication_rule(method: &str) -> bool {
+        method@ == "tools/call"@
+    }
 }
 
 /// Reserve six JSON bytes per document byte and a 16 KiB envelope.
@@ -301,4 +305,10 @@ pub fn valid_initialize_params(
         return false;
     }
     capabilities
+}
+
+// Rule — A tools/call request requires Agent authority. Other methods use setup authentication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_authentication_rule(method)))]
+pub fn uses_tool_authentication(method: &str) -> bool {
+    method == "tools/call"
 }
