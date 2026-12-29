@@ -7,10 +7,12 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use axum::http::{header::AUTHORIZATION, HeaderMap};
+use axum::http::HeaderMap;
 use serde::Deserialize;
 
-use crate::{bounded_text, Service};
+use crate::{
+    bounded_text, evidence::check_access_evidence, permissions::allows_permission, Service,
+};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AuthError {
@@ -24,6 +26,16 @@ pub enum AuthError {
     Configuration,
 }
 
+impl From<crate::evidence::EvidenceRefusal> for AuthError {
+    // formal: blocked — Translate a typed evidence refusal to its corresponding public error. | authority::introspection_refusal_order_and_expiry_boundaries
+    fn from(refusal: crate::evidence::EvidenceRefusal) -> Self {
+        match refusal {
+            crate::evidence::EvidenceRefusal::Unauthenticated => Self::Unauthenticated,
+            crate::evidence::EvidenceRefusal::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub subject: String,
@@ -33,12 +45,9 @@ pub struct Principal {
 }
 
 impl Principal {
+    // formal: core — Allow the requested permission or the exact service admin grant. | permissions::allows_permission
     pub fn require(&self, permission: &str) -> Result<(), AuthError> {
-        if self
-            .permissions
-            .iter()
-            .any(|p| p == permission || p == &self.admin_permission)
-        {
+        if allows_permission(&self.permissions, permission, &self.admin_permission) {
             Ok(())
         } else {
             Err(AuthError::Forbidden)
@@ -135,15 +144,7 @@ impl NyxIdAuth {
     // They still require this service's explicit permission; a token restricted
     // to another service is never accepted. This preserves admitted AM Bot work.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
-        if headers.get_all(AUTHORIZATION).iter().count() != 1 {
-            return Err(AuthError::Unauthenticated);
-        }
-        let token = headers
-            .get(AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .filter(|t| !t.is_empty() && t.len() <= 16_384 && !t.chars().any(char::is_whitespace))
-            .ok_or(AuthError::Unauthenticated)?;
+        let token = crate::bearer_headers::from_headers(headers, false)?;
         let mut response = self
             .http
             .post(self.endpoint.clone())
@@ -177,30 +178,26 @@ impl NyxIdAuth {
         self.validate(observation, now)
     }
 
+    // formal: core — Decode introspection claims and construct the principal from accepted evidence. | evidence::check_access_evidence
     fn validate(&self, observation: Introspection, now: u64) -> Result<Principal, AuthError> {
-        if !observation.active {
-            return Err(AuthError::Unauthenticated);
-        }
-        if observation.iss.as_deref() != Some(&self.issuer)
-            || observation.token_type.as_deref() != Some("access")
-            || observation.exp.is_none_or(|exp| exp <= now)
-            || observation
+        let (subject, permissions, expires_at) = check_access_evidence(
+            observation.active,
+            observation.iss.as_deref() == Some(&self.issuer),
+            observation.token_type.as_deref() == Some("access"),
+            observation
                 .resource
                 .as_ref()
-                .is_some_and(|resources| !resources.contains(&self.resource))
-        {
-            return Err(AuthError::Unauthenticated);
-        }
-        let subject = observation
-            .sub
-            .filter(|s| bounded_text(s, 512))
-            .ok_or(AuthError::Unauthenticated)?;
-        let permissions = observation.permissions.ok_or(AuthError::Unavailable)?;
+                .is_none_or(|resources| resources.contains(&self.resource)),
+            observation.exp,
+            now,
+            observation.sub.filter(|s| bounded_text(s, 512)),
+            observation.permissions,
+        )?;
         Ok(Principal {
             subject,
             permissions,
             admin_permission: format!("{}:admin", self.service.permission_prefix()),
-            expires_at: observation.exp.ok_or(AuthError::Unauthenticated)?,
+            expires_at,
         })
     }
 }

@@ -140,6 +140,7 @@ impl Runner {
             .await
     }
 
+    // formal: blocked — Claim the next permitted migration and advance its lease and fence atomically. | migration_followup_requires_a_completion_receipt
     async fn claim_inner(
         &self,
         manifest: Manifest,
@@ -159,11 +160,7 @@ impl Runner {
             if !legacy {
                 let completed = self.rows.find_one(doc!{"_id":format!("completed:{}",manifest.id)})
                     .session(&mut session).await.map_err(database_error)?.is_some();
-                match (completed, followup) {
-                    (true, false) => return Err("migration already completed; rerun status"),
-                    (false, true) => return Err("migration completion is required before follow-up preparation"),
-                    _ => (),
-                }
+                crate::claim_order::check_completion_for_claim(completed, followup)?;
             }
             let mut filter=doc!{"_id":"runner","schema":SCHEMA,"service":self.service,"pending":false,"$or":[{"active":Bson::Null},{"active":manifest.id,"checksum":manifest.checksum()}],"$expr":{"$lte":["$expires_at","$$NOW"]}};
             if legacy {filter.insert("strict",false);} else {filter.insert("strict",true);}

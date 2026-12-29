@@ -80,6 +80,8 @@ pub mod verification_diagnostics;
 pub use crate::provider::verification_error;
 mod worker_credentials;
 pub use worker_credentials::VerifiedAuditWriter;
+#[cfg(verus_keep_ghost)]
+include!("worker_credentials_spec.rs");
 
 pub use flow::account_router;
 pub use flow::router;

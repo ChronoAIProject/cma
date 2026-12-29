@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use cma_codex_acp::is_valid_open_completion_challenge as is_valid_challenge;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -101,13 +102,6 @@ pub fn is_valid_server_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-pub fn is_valid_challenge(challenge: &str) -> bool {
-    (16..=128).contains(&challenge.len())
-        && challenge
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }

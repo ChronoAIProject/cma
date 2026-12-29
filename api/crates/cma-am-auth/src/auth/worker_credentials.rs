@@ -17,6 +17,8 @@ use layer2_core::{Capability, SubjectId};
 use serde_json::Value;
 use std::time::Duration;
 
+pub(super) mod audit_writer;
+
 pub fn matches_path(path: &str) -> bool {
     matches!(
         path,
@@ -135,6 +137,7 @@ fn rejected(projection: bool) -> Response {
     )
 }
 
+// formal: blocked — Verify the provider subject, audit grant and both machine capabilities. | audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
 async fn verify(
     auth: &AuthState,
     token: &str,
@@ -144,11 +147,8 @@ async fn verify(
     let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
         return Ok(None);
     };
-    if audit
-        && !names
-            .iter()
-            .any(|name| name == cma_service_auth::request_audit::WRITE_PERMISSION)
-    {
+    let required_grant = audit_writer::required_audit_grant(audit);
+    if !audit_writer::has_required_grant(&names, required_grant) {
         return Ok(None);
     }
     let grants = crate::permissions::capabilities_from_permissions(names);
