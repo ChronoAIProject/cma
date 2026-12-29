@@ -202,3 +202,40 @@ async fn historical_scan_is_durable_and_never_exports_unfunded_intervals() {
     assert_eq!(recovered.evidence_cursor, 3);
     assert_eq!(h.provider.evidence.lock().unwrap()[0].intervals.len(), 1);
 }
+
+#[tokio::test]
+async fn receipt_coverage_requires_exact_same_generation_predecessor_boundary() {
+    let h = Harness::new();
+    h.fund(100).await.unwrap();
+    let previous = h.saved().await.current.unwrap();
+    let mut request = h.provider.requests.lock().unwrap()[0].clone();
+    request.request_id = "next-request".into();
+    request.previous_window_id = Some(previous.window_id.clone());
+    let mut next = previous.clone();
+    next.request_id = request.request_id.clone();
+    next.window_id = "next-window".into();
+
+    let refusal = Err(FundingError::Invalid(
+        "receipt differs from persisted request or coverage".into(),
+    ));
+    for (from, until, expected) in [
+        (399, 699, refusal.clone()),
+        (400, 400, refusal.clone()),
+        (400, 399, refusal.clone()),
+        (400, 701, refusal.clone()),
+        (400, 700, Ok(())),
+        (401, 701, refusal.clone()),
+    ] {
+        next.covered_from = from;
+        next.covered_until = until;
+        assert_eq!(validate_receipt(&request, &next, Some(&previous)), expected);
+    }
+
+    request.runtime_generation = 2;
+    next.runtime_generation = 2;
+    next.covered_from = 401;
+    next.covered_until = 701;
+    assert_eq!(validate_receipt(&request, &next, Some(&previous)), Ok(()));
+    next.covered_from = 399;
+    assert_eq!(validate_receipt(&request, &next, Some(&previous)), refusal);
+}
