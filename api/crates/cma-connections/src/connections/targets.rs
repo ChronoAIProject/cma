@@ -43,7 +43,9 @@ pub trait ConnectionTargets: Send + Sync {
 }
 
 #[async_trait::async_trait]
-pub trait ConnectionSandboxStore: AgentProvenanceStore + AgentStore + SandboxStore + WorkspaceStore {
+pub trait ConnectionSandboxStore:
+    AgentProvenanceStore + AgentStore + SandboxStore + WorkspaceStore
+{
     async fn access_request_connection_services(
         &self,
         owner: &SubjectId,
@@ -152,8 +154,7 @@ impl ConnectionTargets for StoredConnectionTargets {
                 if !caller.authorization.allows(Capability::UseOwnSandboxes) {
                     return Err(ConnectionError::Forbidden);
                 }
-                self
-                    .sandbox_model
+                self.sandbox_model
                     .access_request_connection_services(&caller.subject, id)
                     .await
                     .map_err(|error| match error {

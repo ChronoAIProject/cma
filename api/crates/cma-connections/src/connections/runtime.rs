@@ -1,12 +1,6 @@
 use std::sync::Arc;
 
-use layer2_core::{
-    profiles::ModelAccess,
-    sandbox::{
-        SandboxStatus,
-    },
-    AgentId, SandboxId,
-};
+use layer2_core::{profiles::ModelAccess, sandbox::SandboxStatus, AgentId, SandboxId};
 use layer3_adapter::{
     hosted::{HostedSubscriptionCredential, HostedSubscriptionSource},
     AdapterError, AgentSlot, RuntimeCredential, RuntimeHandle,

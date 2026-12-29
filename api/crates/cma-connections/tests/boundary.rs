@@ -159,8 +159,8 @@ impl ServiceConnectionBroker for Broker {
     async fn handoff_state(
         &self,
         _: &SubjectId,
-        _: &ServiceId,
         _: &str,
+        _: &ServiceId,
     ) -> Result<BrokerHandoffState, ServiceConnectionError> {
         Ok(BrokerHandoffState::Pending)
     }
