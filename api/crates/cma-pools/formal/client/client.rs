@@ -97,8 +97,10 @@ pub fn check_pointer_digest() {
     assert(!empty); // checks digest_identifier with check_pointer_digest in pointer_digest_requires_exact_lowercase_hex_form
 }
 
-pub fn check_pointer_digest_bytes() {
-    assert(!digest_bytes_rule(Seq::<u8>::empty(), true)); // checks digest_bytes_rule with check_pointer_digest_bytes in pointer_digest_requires_exact_lowercase_hex_form
+pub fn check_pointer_digest_bytes(bytes: &[u8], accepted: bool)
+    requires bytes@.len() == 0, digest_bytes_rule(bytes@, accepted),
+{
+    assert(!accepted); // checks digest_bytes_rule with check_pointer_digest_bytes in pointer_digest_requires_exact_lowercase_hex_form
 }
 
 pub fn check_captured_lane() {
@@ -171,10 +173,10 @@ pub fn check_release_bootstrap() {
     assert(missing_pin matches Err(ReleasedRuntimeRefusal::Invalid)); // checks release_bootstrap with check_release_bootstrap in released_runtime::bootstrap_requires_a_pinned_image
 }
 
-pub fn check_release_image_pin() {
-    proof! { reveal_strlit("runtime:latest"); }
-    assert("runtime:latest".spec_bytes().len() == 14) by (compute);
-    assert(!pinned_image_rule("runtime:latest", true)); // checks pinned_image_rule with check_release_image_pin in released_runtime::bootstrap_requires_a_pinned_image
+pub fn check_release_image_pin(image: &str, accepted: bool)
+    requires image.spec_bytes().len() == 14, pinned_image_rule(image, accepted),
+{
+    assert(!accepted); // checks pinned_image_rule with check_release_image_pin in released_runtime::bootstrap_requires_a_pinned_image
 }
 
 pub fn check_release_validation(record: &ReleasedLaneRecord)
@@ -369,9 +371,11 @@ pub fn check_custody_promotion() {
     assert(lease_data(&now, 2, 25_000, 50_000)); // checks lease_promotion with check_custody_promotion in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
 }
 
-pub fn check_custody_clone() {
-    let lease = fresh_lease();
-    assert(!optional_lease_copy(Some(lease), None)); // checks optional_lease_copy with check_custody_clone in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
+pub fn check_custody_clone(before: &PoolOpLease, copied: Option<PoolOpLease>)
+    requires optional_lease_copy(Some(*before), copied),
+{
+    assert(copied is Some); // checks optional_lease_copy with check_custody_clone in warm_pool::lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline
+    assert(copied matches Some(lease) && lease_identity(&lease) == lease_identity(before) && lease_custody(&lease) == lease_custody(before));
 }
 
 pub fn check_custody_origin() {
@@ -382,35 +386,29 @@ pub fn check_custody_origin() {
     assert(original == 1); // checks source_fence with check_custody_origin in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
 }
 
-pub fn check_promotion_budget() {
-    assert(!deadline_budget(PoolOpKind::PromoteCandidate, 30001)); // checks deadline_budget with check_promotion_budget in qualification_labels_and_pool_operation_budgets_are_stable
+pub fn check_promotion_budget(millis: i64)
+    requires deadline_budget(PoolOpKind::PromoteCandidate, millis),
+{
+    assert(millis == 30000); // checks deadline_budget with check_promotion_budget in qualification_labels_and_pool_operation_budgets_are_stable
 }
 
-pub fn check_custody_owner() {
-    proof! {
-        reveal_strlit("member");
-        reveal_strlit("other");
-    }
-    let lease = fresh_lease();
-    let updated = lease.take_over("other".to_owned(), 1000).unwrap();
-    let previous_owner = "member".to_owned();
-    assert(!custody_change(&lease, previous_owner, 1000, Some(updated))); // checks custody_change with check_custody_owner in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+pub fn check_custody_owner(lease: &PoolOpLease, member: String, updated: Option<PoolOpLease>)
+    requires lease_identity(lease).2 == 1, member@ == lease_custody(lease).0,
+        custody_change(lease, member, 1000, updated),
+{
+    assert(updated matches Some(next) && lease_identity(&next).2 == 2 && lease_custody(&next).0 == member@ && lease_custody(&next).1 == 6000); // checks custody_change with check_custody_owner in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
 }
 
-pub fn check_effect_input() {
-    proof! {
-        reveal_strlit("op");
-        reveal_strlit("member");
-    }
-    let lease = fresh_lease();
-    let fence = lease.originating_fence();
-    let pool = "pool".to_owned();
-    let projected_pool = "pool".to_owned();
-    assert(!effect_input(&lease, pool, (projected_pool, "member", fence))); // checks effect_input with check_effect_input in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+pub fn check_effect_input(lease: &PoolOpLease, pool: String, output: (String, &str, u64))
+    requires effect_input(lease, pool, output),
+{
+    assert(output.0@ == pool@ && output.1@ == lease_identity(lease).0 && output.2 == lease_identity(lease).3.unwrap_or(lease_identity(lease).2)); // checks effect_input with check_effect_input in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
 }
 
-pub fn check_lease_deadline_overflow() {
-    assert(!lease_expiration(i64::MAX, Some(i64::MAX))); // checks lease_expiration with check_lease_deadline_overflow in warm_pool::admission_constructor_and_durable_lease_defaults
+pub fn check_lease_deadline_overflow(expiration: Option<i64>)
+    requires lease_expiration(i64::MAX, expiration),
+{
+    assert(expiration is None); // checks lease_expiration with check_lease_deadline_overflow in warm_pool::admission_constructor_and_durable_lease_defaults
 }
 
 fn fresh_lease() -> (lease: PoolOpLease)
@@ -492,29 +490,34 @@ pub fn check_selected_pool(target: &WarmPoolTarget) {
     assert(!empty_cpu); // checks selected_pool_matches with check_selected_pool in captured_selection_checks_identity_shape_and_resources
 }
 
-pub fn check_target_shard_validation(pool: &WarmPoolTarget)
-    requires pool.shard_id >= 1024,
+pub fn check_target_shard_validation(pool: &WarmPoolTarget, result: Result<(), WarmPoolModelError>)
+    requires pool.shard_id == 1024, pool.pool_id@.len() > 0, target_validation(pool, 157, result),
 {
-    assert(!target_validation(pool, 157, Ok(()))); // checks target_validation with check_target_shard_validation in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
+    assert(result == Err(WarmPoolModelError::ShardMismatch { expected: 157, actual: 1024 })); // checks target_validation with check_target_shard_validation in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
 }
 
-pub fn check_signed_sequence_limit() {
-    let last = 9223372036854775807u64;
-    assert(!signed_successor(last, Some(last))); // checks signed_successor with check_signed_sequence_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
+pub fn check_signed_sequence_limit(next: Option<u64>)
+    requires signed_successor(9223372036854775807u64, next),
+{
+    assert(next is None); // checks signed_successor with check_signed_sequence_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
 }
 
-pub fn check_empty_identifier() {
-    proof! { reveal_strlit(""); }
-    assert(!nonempty_value("", "pool_id", Ok(()))); // checks nonempty_value with check_empty_identifier in warm_pool::pool_claim_lease_validates_identity_and_fence
+pub fn check_empty_identifier(value: &str, result: Result<(), WarmPoolModelError>)
+    requires value@.len() == 0, nonempty_value(value, "pool_id", result),
+{
+    assert(result == Err(WarmPoolModelError::EmptyField("pool_id"))); // checks nonempty_value with check_empty_identifier in warm_pool::pool_claim_lease_validates_identity_and_fence
 }
 
-pub fn check_empty_digest_field() {
-    proof! { reveal_strlit(""); }
-    assert(!sha256_text("", "claim_key", Ok(()))); // checks sha256_text with check_empty_digest_field in warm_pool::pool_claim_lease_validates_identity_and_fence
+pub fn check_empty_digest_field(value: &str, result: Result<(), WarmPoolModelError>)
+    requires value.spec_bytes().len() == 0, sha256_text(value, "claim_key", result),
+{
+    assert(result == Err(WarmPoolModelError::InvalidSha256("claim_key"))); // checks sha256_text with check_empty_digest_field in warm_pool::pool_claim_lease_validates_identity_and_fence
 }
 
-pub fn check_signed_field_limit() {
-    assert(!signed_value(9223372036854775808u64, "release_seq", Ok(()))); // checks signed_value with check_signed_field_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
+pub fn check_signed_field_limit(result: Result<(), WarmPoolModelError>)
+    requires signed_value(9223372036854775808u64, "release_seq", result),
+{
+    assert(result == Err(WarmPoolModelError::SignedRangeOverflow("release_seq"))); // checks signed_value with check_signed_field_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
 }
 
 proof fn prepared_pass_merge_literals() {
