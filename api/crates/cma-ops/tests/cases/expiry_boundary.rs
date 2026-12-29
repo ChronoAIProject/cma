@@ -76,6 +76,51 @@ async fn registration_requires_the_provider_before_the_worker_identity() {
 }
 
 #[tokio::test]
+async fn expiry_holder_is_stable_within_the_worker_incarnation() {
+    for (deployment, incarnation, expected) in [
+        (
+            "deployment-one",
+            1,
+            "deployment-one:00000000-0000-0000-0000-000000000001",
+        ),
+        (
+            "deployment-one",
+            1,
+            "deployment-one:00000000-0000-0000-0000-000000000001",
+        ),
+        (
+            "deployment-two",
+            1,
+            "deployment-two:00000000-0000-0000-0000-000000000001",
+        ),
+        (
+            "deployment-one",
+            2,
+            "deployment-one:00000000-0000-0000-0000-000000000002",
+        ),
+    ] {
+        let cluster = Fixture::new("present");
+        let worker = ExpiryWorker::for_registered_worker(
+            true,
+            cluster.clone(),
+            Some(cluster.clone()),
+            None,
+            deployment,
+            Uuid::from_u128(incarnation),
+        )
+        .unwrap();
+        assert_eq!(
+            worker.reconcile_one().await,
+            Err(HomeBackupError::Unavailable)
+        );
+        let backup = cluster.backup.lock().unwrap();
+        let holder = &backup.lease.as_ref().unwrap().holder;
+        assert_eq!(holder, expected);
+        assert!(Uuid::parse_str(holder.rsplit_once(':').unwrap().1).is_ok());
+    }
+}
+
+#[tokio::test]
 async fn expiry_worker_checks_authority_before_each_effect() {
     for (enabled, outcome, result, calls) in [
         (false, "incomplete_page", Ok(false), &["resume"][..]),

@@ -25,11 +25,6 @@ const LEASE_SECONDS: u64 = 60;
 const STEP_SECONDS: u64 = 20;
 const STORE_SECONDS: u64 = 5;
 
-// formal: no decision — Format the supplied deployment and incarnation as the lease holder.
-fn expiry_holder(deployment: &str, incarnation: Uuid) -> String {
-    format!("{deployment}:{incarnation}")
-}
-
 /// Composition supplies the real deletion implementation only after its exact
 /// retained-copy identity and independent absence semantics are available.
 #[async_trait::async_trait]
@@ -98,7 +93,7 @@ impl ExpiryWorker {
             orphans: orphans
                 .map(orphans::OrphanScanner::new)
                 .map(tokio::sync::Mutex::new),
-            holder: expiry_holder(deployment, incarnation),
+            holder: format!("{deployment}:{incarnation}"),
         }))
     }
 
@@ -212,15 +207,4 @@ impl ExpiryWorker {
         }
         Ok(())
     }
-}
-
-#[cfg(test)]
-#[test]
-fn expiry_holder_is_stable_within_the_worker_incarnation() {
-    let incarnation = Uuid::from_u128(1);
-    let first = expiry_holder("deployment-one", incarnation);
-    assert_eq!(expiry_holder("deployment-one", incarnation), first);
-    assert_ne!(expiry_holder("deployment-two", incarnation), first);
-    assert_ne!(expiry_holder("deployment-one", Uuid::from_u128(2)), first);
-    assert!(uuid::Uuid::parse_str(first.rsplit_once(':').unwrap().1).is_ok());
 }
