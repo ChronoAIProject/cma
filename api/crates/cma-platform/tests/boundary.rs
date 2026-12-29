@@ -611,3 +611,25 @@ fn budget_policy_validates_policy_bounds_before_valuation() {
     policy.owner_day_limit += 1;
     assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
 }
+
+#[test]
+fn profile_digest_preserves_canonical_content_and_serialization_errors() {
+    use cma_platform::profiles::{content_digest, ProfileError};
+    use serde::{ser::Error, Serialize, Serializer};
+
+    struct Unserializable;
+    impl Serialize for Unserializable {
+        fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(S::Error::custom("unsupported value"))
+        }
+    }
+
+    assert_eq!(
+        content_digest(&json!({"b": 2, "a": 1})).unwrap(),
+        "43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+    );
+    assert_eq!(
+        content_digest(&Unserializable),
+        Err(ProfileError::new("content_not_serializable", "content"))
+    );
+}
