@@ -125,7 +125,7 @@ impl std::fmt::Debug for BrowserControlRequest {
 }
 
 impl BrowserControlRequest {
-    // formal: core — Enforce actor, client and UUID syntax and the exact required fields for each command. | UUID boundary | The unchanged request supplies all fields to the checked command rule. UUID parsing is delegated to uuid. | status_fields::request_fields_valid
+    // formal: core — Enforce actor, client and UUID syntax and the exact required fields for each command. | UUID boundary | The unchanged request supplies all fields to the checked command rule. UUID parsing is delegated to uuid. | browser_control::status_fields::request_fields_valid
     pub fn valid(&self) -> bool {
         status_fields::request_fields_valid(self)
             && self
@@ -193,7 +193,7 @@ impl std::fmt::Debug for BrowserControlStatus {
 }
 
 impl BrowserControlStatus {
-    // formal: core — Require lease fields and a bounded strictly ordered audit with valid revisions, identifiers and kinds. | UUID boundary | Validate the unchanged status and all audit entries, then ask uuid to parse the supplied opaque identifiers. | status_fields::status_fields_valid
+    // formal: core — Require lease fields and a bounded strictly ordered audit with valid revisions, identifiers and kinds. | UUID boundary | Validate the unchanged status and all audit entries, then ask uuid to parse the supplied opaque identifiers. | browser_control::status_fields::status_fields_valid
     pub fn valid(&self) -> bool {
         status_fields::status_fields_valid(self)
             && self

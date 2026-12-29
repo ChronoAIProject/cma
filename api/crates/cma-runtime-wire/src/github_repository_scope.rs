@@ -47,20 +47,23 @@ impl GithubRepositoryScopeNeed {
 impl GithubRepositoryScope {
     // formal: core — Require canonical repository components and the exact management path on a credential-free HTTPS URL. | URL boundary | Parse with url::Url and pass its named observed parts to the checked route rule. | github_repository_scope::validation::management_url_fields_valid
     pub(crate) fn is_valid(&self, connection_id: &str) -> bool {
-        validation::repository_slug_valid(&self.repository)
-            && url::Url::parse(&self.manage_url).is_ok_and(|url| {
-                validation::management_url_fields_valid(
-                    validation::ManagementUrl {
-                        scheme: url.scheme(),
-                        host: url.host_str(),
-                        username: url.username(),
-                        password: url.password(),
-                        path: url.path(),
-                        query: url.query(),
-                        fragment: url.fragment(),
-                    },
-                    connection_id,
-                )
-            })
+        if !validation::repository_slug_valid(&self.repository) {
+            return false;
+        }
+        let Ok(url) = url::Url::parse(&self.manage_url) else {
+            return false;
+        };
+        validation::management_url_fields_valid(
+            validation::ManagementUrl {
+                scheme: url.scheme(),
+                host: url.host_str(),
+                username: url.username(),
+                password: url.password(),
+                path: url.path(),
+                query: url.query(),
+                fragment: url.fragment(),
+            },
+            connection_id,
+        )
     }
 }
