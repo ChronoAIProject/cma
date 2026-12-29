@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions_spec.rs
++++ b/src/runtime_ledger_maintenance/conditions_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn binding_artifact_size_rule(length: usize) -> bool {
+-    length <= 8192
++    length < 8192
+ }

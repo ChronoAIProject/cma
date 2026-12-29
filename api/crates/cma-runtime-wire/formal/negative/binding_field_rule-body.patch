@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions.rs
++++ b/src/runtime_ledger_maintenance/conditions.rs
+@@ -86,3 +86,3 @@
+         BindingTextField::Home => home_identity(value),
+-        BindingTextField::Boot => lower_hex(value, 32),
++        BindingTextField::Boot => lower_hex(value, 31),
+         BindingTextField::Digest => lower_hex(value, 64),

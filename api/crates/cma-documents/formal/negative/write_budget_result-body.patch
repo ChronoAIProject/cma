@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2127,3 +2127,3 @@
+ ) -> Result<bool, DocumentError> {
+-    if enabled && revocation {
++    if revocation {
+         return Ok(false);

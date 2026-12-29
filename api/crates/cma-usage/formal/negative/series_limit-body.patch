@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -267,5 +267,5 @@
+     admin: bool,
+ ) -> Result<usize, QueryRefusal> {
+-    if matches!(group, GroupBy::Owner) && !admin {
++    if matches!(group, GroupBy::Owner) && admin {
+         return Err(QueryRefusal::Forbidden);
+     }

@@ -1,0 +1,8 @@
+--- a/src/receipts_spec.rs
++++ b/src/receipts_spec.rs
+@@ -34,2 +34,3 @@
+-    result == (identity_matches && id_matches && is_attempt && is_completed
+-        && stored_fence == Some(fence))
++    let valid = identity_matches && id_matches && is_attempt && is_completed
++        && stored_fence == Some(fence);
++    result == valid || (valid && fence == 0)

@@ -1,0 +1,7 @@
+--- a/src/message_kind_spec.rs
++++ b/src/message_kind_spec.rs
+@@ -7,3 +7,3 @@
+         MessageKind::Response(response_id) => id == Some(response_id) && method.is_none(),
+-        MessageKind::MissingIdAndMethod => id.is_none() && method.is_none(),
++        MessageKind::MissingIdAndMethod => id.is_none(),
+     }

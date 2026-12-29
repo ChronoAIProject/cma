@@ -1,0 +1,8 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -71,4 +71,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_terminal(self, result)))]
+     pub const fn is_terminal(self) -> bool {
+-        matches!(self, Self::Retired)
++        matches!(self, Self::Retiring | Self::Retired)
+     }

@@ -1,0 +1,9 @@
+--- a/src/authority_rules_spec.rs
++++ b/src/authority_rules_spec.rs
+@@ -13,2 +13,4 @@
+-    result == (grant_len == 2 && resource_len == 1 && is_cluster_grant && actions_len == 1
+-        && action_is_get_parameter)
++    let valid = grant_len == 2 && resource_len == 1 && is_cluster_grant && actions_len == 1
++        && action_is_get_parameter;
++    // Permit either result only when the exact read-only getParameter privilege matches.
++    result == valid || valid

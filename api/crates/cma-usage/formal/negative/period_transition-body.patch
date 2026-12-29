@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -613,5 +613,5 @@
+ ) {
+     if closure_exists(closures, reason) {
+-        if lift && lift_allowed(closures, reason, revision, strict) {
++        if lift && lift_allowed(closures, reason, revision, false) {
+             remove_closures(closures, reason);
+             evaluation.lifted.push(reason);

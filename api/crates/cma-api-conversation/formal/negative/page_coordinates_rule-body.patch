@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -984,3 +984,3 @@
+     let after = parse_decimal(parts[3]);
+-    page_cursor(after, through, head, parts[1] == expected)
++    page_cursor(through, after, head, parts[1] == expected)
+ }

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -704,3 +704,3 @@
+         ContributionKind::Lifecycle => {
+-            require(expected && !used, "unexpected_or_duplicate_contribution")?
++            require(expected, "unexpected_or_duplicate_contribution")?
+         }

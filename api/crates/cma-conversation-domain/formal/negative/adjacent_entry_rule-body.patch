@@ -1,0 +1,9 @@
+--- a/src/checkpoint/input.rs
++++ b/src/checkpoint/input.rs
+@@ -39,5 +39,5 @@
+ pub fn is_adjacent_entry(expected: Option<u64>, sequence: u64) -> bool {
+     match expected {
+-        Some(expected) => expected == sequence,
++        Some(expected) => expected <= sequence,
+         None => true,
+     }

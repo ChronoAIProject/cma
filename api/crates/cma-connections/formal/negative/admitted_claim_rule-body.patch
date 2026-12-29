@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -490,7 +490,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]
+ pub fn admitted_refresh_claim(record_local: bool, holder_local: bool) -> bool {
+-    record_local && holder_local
++    record_local
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_token_owner_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, result)))]

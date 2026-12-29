@@ -1,0 +1,7 @@
+--- a/src/binding_diagnostics_spec.rs
++++ b/src/binding_diagnostics_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn binding_outcome_name(outcome: Outcome, name: &str) -> bool {
+-    &&& (outcome is Complete) == (name@ == "complete"@)
++    &&& (outcome is Complete) == (name@ == "completed"@)
+     &&& (outcome is Absent) == (name@ == "absent"@)

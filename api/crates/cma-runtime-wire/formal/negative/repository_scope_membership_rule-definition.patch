@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope_spec.rs
++++ b/src/github_repository_scope_spec.rs
+@@ -15,3 +15,3 @@
+         let scope = #[trigger] scopes[i];
+-        scope@ == "repo"@ || (need is PublicRepo && scope@ == "public_repo"@)
++        (need is Repo && scope@ == "repo"@) || (need is PublicRepo && scope@ == "public_repo"@)
+     }

@@ -1,0 +1,4 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -578,1 +578,0 @@
+-        || stored.descendants != offered.descendants

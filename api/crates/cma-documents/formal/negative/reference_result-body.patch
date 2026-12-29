@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -929,3 +929,3 @@
+         let candidate = &revisions[i];
+-        if candidate.metadata.revision == revision
++        if true
+             && candidate.metadata.sha256.as_str() == sha

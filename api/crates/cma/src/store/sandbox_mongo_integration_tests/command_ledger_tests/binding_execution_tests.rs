@@ -75,6 +75,7 @@ fn auth(store: Arc<MongoSandboxStore>) -> Arc<AuthState> {
     let unavailable = Arc::new(MemoryAuthStore::default());
     unavailable.set_unavailable(true);
     AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: "unrelated-owner".into(),
         },

@@ -1,0 +1,8 @@
+--- a/src/resource_access/share.rs
++++ b/src/resource_access/share.rs
+@@ -201,4 +201,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures share_grant(share, r)))]
+ pub fn grant(share: &ResourceShare) -> Grant<'_> {
+-    project_interaction_grant(share, share.validate())
++    project_interaction_grant(share, true)
+ }

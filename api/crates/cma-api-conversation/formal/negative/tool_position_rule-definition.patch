@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -259,3 +259,3 @@
+     pub open spec fn tool_position_rule(expected: (u64, u64), observed: (u64, u64)) -> bool {
+-        expected == observed
++        expected.0 == observed.0
+     }

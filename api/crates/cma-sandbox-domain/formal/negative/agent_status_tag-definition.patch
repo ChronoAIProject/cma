@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -72,4 +72,4 @@
+
+ pub open spec fn agent_status_tag(status: AgentStatus, tag: &str) -> bool {
+-    tag@ == agent_label(status)@
++    tag@ == agent_label(status)@ || (status is WaitingApproval && tag@ == "working"@)
+ }

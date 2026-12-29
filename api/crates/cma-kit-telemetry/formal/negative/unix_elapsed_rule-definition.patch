@@ -1,0 +1,7 @@
+--- a/src/sampling_spec.rs
++++ b/src/sampling_spec.rs
+@@ -4,3 +4,3 @@
+         Some(duration) => selected == duration,
+-        None => selected == zero,
++        None => true,
+     }

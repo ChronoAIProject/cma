@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1093,3 +1093,3 @@
+ pub open spec fn inventory_rows_result(objects: usize, documents: usize, owners: usize, result: usize) -> bool {
+-    result as int == objects as int + documents as int + owners as int
++    result as int == objects as int + documents as int
+ }

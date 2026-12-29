@@ -1,0 +1,7 @@
+--- a/src/service_key.rs
++++ b/src/service_key.rs
+@@ -47,3 +47,3 @@
+         } else {
+-            Err(AuthError::Forbidden)
++            Err(AuthError::Unavailable)
+         }

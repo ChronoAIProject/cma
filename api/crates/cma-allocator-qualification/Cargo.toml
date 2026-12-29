@@ -4,3 +4,56 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "kit"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Exercise the selected allocator and measure retained memory on worker threads."
+items = ["run"]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Add public items used by just one service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Select the allocator or set service startup policy."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma", "cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "An executable needs to qualify its linked allocator."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cma", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The task chooses the allocator or when to start serving."
+instead = ["cma", "cmaeg"]

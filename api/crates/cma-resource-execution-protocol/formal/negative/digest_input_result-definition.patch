@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -48,3 +48,3 @@
+     if bytes.len() == 64 && hex_prefix(bytes, 64) {
+-        result.is_ok() && result->Ok_0@ == value@
++        result.is_ok()
+     } else {

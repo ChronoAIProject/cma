@@ -1,0 +1,7 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -14,3 +14,3 @@
+ pub fn same_channel_authority(left: &ChannelAuthorityV1, right: &ChannelAuthorityV1) -> bool {
+-    left.issuer.as_str() == right.issuer.as_str()
++    left.issuer.as_str() == left.issuer.as_str()
+         && left.record_incarnation.as_str() == right.record_incarnation.as_str()

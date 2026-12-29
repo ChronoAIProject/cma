@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -249,8 +249,7 @@
+ }
+
+ pub open spec fn release_stage_rule(before: Seq<bool>, released: usize, after: Seq<bool>, result: bool) -> bool {
+-    &&& after =~= before.update(released as int, false)
+-    &&& keep_caller_rule(before, released, result)
++    true
+ }
+
+ pub open spec fn permit_is_current_rule(sampled: u32, current: u32, result: bool) -> bool {

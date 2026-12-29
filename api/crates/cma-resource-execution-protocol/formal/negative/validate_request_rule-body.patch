@@ -1,0 +1,6 @@
+--- a/src/sender.rs
++++ b/src/sender.rs
+@@ -105,2 +105,3 @@
+     ) -> ProtocolResult<Generation> {
++        let expected = self;
+         rules::check_request_evidence(

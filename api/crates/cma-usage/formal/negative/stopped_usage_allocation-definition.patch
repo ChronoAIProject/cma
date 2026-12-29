@@ -1,0 +1,8 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -6,4 +6,4 @@
+
+ pub open spec fn stopped_allocation_rule(prior: &Allocation, result: &Allocation) -> bool {
+-    !result.running && result.cpu_millis == 0 && result.memory_mib == 0 && result.disk_gib == prior.disk_gib
++    !result.running && result.cpu_millis == 0 && result.memory_mib == 0 && result.disk_gib <= prior.disk_gib
+ }

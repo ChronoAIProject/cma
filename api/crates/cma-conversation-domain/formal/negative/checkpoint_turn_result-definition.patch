@@ -1,0 +1,10 @@
+--- a/src/checkpoint_spec.rs
++++ b/src/checkpoint_spec.rs
+@@ -20,6 +20,6 @@
+     if active_turn == Some(sequence) && owner_seen {
+         result == Some((completed && gap_frames > 0, answer))
+     } else {
+-        result == None
++        true
+     }
+ }

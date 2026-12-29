@@ -1,0 +1,5 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -105 +105 @@
+-            return Some(end);
++            return Some(0);

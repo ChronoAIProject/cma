@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -111,5 +111,5 @@
+     while i < keys.len() {
+         if keys[i] == q {
+-            return Some(i);
++            return None;
+         }
+         i += 1;

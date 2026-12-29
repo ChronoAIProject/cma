@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -94,3 +94,3 @@
+     pub fn settle_seconds(self) -> u32 {
+-        self.settle_seconds
++        0
+     }

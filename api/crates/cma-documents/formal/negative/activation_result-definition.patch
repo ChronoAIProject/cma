@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -251,3 +251,3 @@
+ pub open spec fn activation_result(enabled: bool, required: bool, generations: bool, ready: Option<bool>, result: Result<bool, DocumentError>) -> bool {
+-    let active = enabled && ready == Some(true);
++    let active = !enabled && ready == Some(true);
+     let bypass = !(enabled || required || generations) && ready == None;

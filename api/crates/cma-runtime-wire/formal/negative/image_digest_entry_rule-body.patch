@@ -1,0 +1,7 @@
+--- a/src/stale_turn.rs
++++ b/src/stale_turn.rs
+@@ -34,3 +34,3 @@
+         if bytes.len() != 71
+-            || bytes[0] != b's'
++            || bytes[0] != b'S'
+             || bytes[1] != b'h'

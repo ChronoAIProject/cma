@@ -1,4 +1,4 @@
-pub(crate) use cma_am_auth::diagnostic_request::*;
+pub(crate) use cma_auth::diagnostic_request::*;
 
 use axum::{extract::Request, http::HeaderValue, middleware::Next, response::Response};
 

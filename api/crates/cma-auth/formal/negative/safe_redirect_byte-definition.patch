@@ -1,0 +1,5 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    33 <= byte <= 126 && byte != 35 && byte != 92
++    33 <= byte <= 126 && byte != 92

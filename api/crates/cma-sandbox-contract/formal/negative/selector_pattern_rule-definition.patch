@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/rendering_spec.rs
++++ b/src/sandbox_metrics/export/rendering_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn selector_pattern_rule(names: Seq<String>, pattern: Seq<char>) -> bool {
+-    pattern =~= selector_pattern_prefix(names, names.len()) + ")$"@
++    (pattern =~= selector_pattern_prefix(names, names.len()) + ")$"@) || (names.len() > 0 && pattern =~= selector_pattern_prefix(names, names.len()) + ")"@)
+ }

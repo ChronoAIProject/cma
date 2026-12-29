@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/external_event_spec.rs
++++ b/src/sandbox/agent_io/external_event_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn runtime_reference_text(reference: &str, rendered: Seq<char>) -> bool {
+-    rendered =~= "\n\nevent_ref: "@ + reference@
++    (rendered =~= "\n\nevent_ref: "@ + reference@) || (rendered =~= reference@)
+ }

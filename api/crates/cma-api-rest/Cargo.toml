@@ -1,0 +1,80 @@
+[package]
+name = "cma-api-rest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The combined public interface crate runs the source-based unit suites.
+test = false
+
+[features]
+qualification-hooks = ["layer2-core/qualification-hooks"]
+test-support = []
+
+[dependencies]
+cma-runtime-policy = { workspace = true }
+metrics = { workspace = true }
+# For the terminal plane's raw input, which arrives base64-encoded because a
+# JSON string cannot carry an arbitrary control sequence.
+base64 = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+futures-util = { workspace = true }
+layer2-core = { workspace = true }
+# Parses JSON media types for the profile extractor that inspects one buffered
+# body twice: once structurally for a safe field path and once through Serde's
+# authoritative request type.
+mime = "0.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# Serializes continuation links with the same form encoding axum accepts.
+serde_urlencoded = "0.7"
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+utoipa = { workspace = true }
+# Builds public Trigger and badge URLs without hand-joining path or query text.
+url = { workspace = true }
+# For its CSPRNG-backed v4 generator, which is what an attach ticket is drawn
+# from. Already a workspace dependency.
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "api-rest"
+role = "adapter"
+draft = true
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Project resource operations and shared Agent Manager request handling through REST."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep durable admission, authorization, and persistence in the owning domain services."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The protocol crates use shared request handling, and layer1-public assembles the resource routes."
+crates = ["cma-api-conversation", "cma-api-tools", "layer1-public"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Compose the Agent Manager resource routes and public protocol request helpers."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer1-public to compose the public interface."
+instead = ["layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the domain ports to implement services."
+instead = ["layer2-core"]

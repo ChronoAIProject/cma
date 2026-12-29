@@ -1,0 +1,9 @@
+--- a/src/operation_keys/selection_spec.rs
++++ b/src/operation_keys/selection_spec.rs
+@@ -32,5 +32,5 @@
+             &&& bytes@ == parts@[i as int]@
+             &&& bytes.len() <= u64::MAX
+-            &&& framed_length(b) == bytes.len()
++            &&& true
+         },
+     }

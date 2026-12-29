@@ -30,6 +30,7 @@ async fn capabilities(app: &Router, login: &str, bearer: bool) -> Value {
 async fn replicas(fixture: &Fixture) -> (Router, Router, String, Arc<AuthState>) {
     fixture.seed().await;
     let other = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.auth.fixture_mode().clone(),
         None,
         fixture.store.clone(),

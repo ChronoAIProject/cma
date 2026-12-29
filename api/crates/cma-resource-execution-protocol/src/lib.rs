@@ -1,14 +1,29 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 //! Wire identities and evidence shared by resource execution participants.
 
+#[cfg(verus_keep_ghost)]
+include!("lib_spec.rs");
+
+mod effect_journal;
 mod identity;
+mod rules;
 pub mod sender;
 pub use identity::*;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("version_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PROTOCOL_VERSION: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ProtocolError {
     #[error("resource execution protocol is unsupported")]
@@ -31,6 +46,8 @@ pub enum ProtocolError {
 
 pub type ProtocolResult<T> = Result<T, ProtocolError>;
 
+// Rule — Accept exactly the supported protocol version.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures version_result(value, r)))]
 pub fn version(value: u32) -> ProtocolResult<()> {
     if value == PROTOCOL_VERSION {
         Ok(())
@@ -39,23 +56,25 @@ pub fn version(value: u32) -> ProtocolResult<()> {
     }
 }
 
+// formal: core — Supply Serde JSON decoding to the bounded decoder. The proof covers the size check and result mapping given the decoder outcome. | rules::decode_bounded
 pub fn decode_message<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> ProtocolResult<T> {
-    if bytes.len() > MAX_MESSAGE_BYTES {
-        return Err(ProtocolError::Capacity);
-    }
-    serde_json::from_slice(bytes).map_err(|_| ProtocolError::InvalidIdentity)
+    rules::decode_bounded(bytes.len(), || serde_json::from_slice(bytes))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RevocationKeyV1 {
     pub operation_id: Digest,
     pub family: GrantFamilyKey,
     pub watermark: Generation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct EffectJournalV1 {
     pub high_water: u64,
     pub digest: Digest,
@@ -63,10 +82,13 @@ pub struct EffectJournalV1 {
 }
 
 impl EffectJournalV1 {
+    // Rule — Reject a high-water mark above the signed ceiling, then reject a count above the mark.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_journal::effect_journal_validation(self, result)))]
     pub fn validate(&self) -> ProtocolResult<()> {
-        if self.high_water > i64::MAX as u64 || u64::from(self.unresolved_count) > self.high_water {
-            return Err(ProtocolError::EvidenceMismatch);
-        }
-        Ok(())
+        effect_journal::validate_effect_journal(
+            self.high_water,
+            self.unresolved_count,
+            ProtocolError::EvidenceMismatch,
+        )
     }
 }

@@ -1,0 +1,8 @@
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -173,2 +173,5 @@
+     pub fn successor(self) -> ProtocolResult<Self> {
++        if self.0 == i64::MAX as u64 {
++            return Err(ProtocolError::Capacity);
++        }
+         Self::new(self.0 + 1)

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -274,3 +274,3 @@
+ fn valid_position(position: &Position) -> bool {
+-    uuid(&position.stream_id) && position.sequence.0 > 0 && digest(&position.digest)
++    uuid(&position.stream_id) && position.sequence.0 > 1 && digest(&position.digest)
+ }

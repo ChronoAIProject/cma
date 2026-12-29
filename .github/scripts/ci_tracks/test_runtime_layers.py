@@ -12,7 +12,7 @@ class RuntimeLayerInputsTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         rules = (root / ".dockerignore").read_text()
         self.assertTrue(ignored("api/crates/layer4-runtime/Dockerfile", rules))
-        for source in ("api/Cargo.lock", "api/crates/layer4-runtime/src/main.rs",
+        for source in ("api/Cargo.lock", "api/crates/cma-runtime/src/main.rs",
                        "api/crates/layer4-runtime/image/install-os.sh",
                        "api/crates/cma/Dockerfile"):
             with self.subTest(source=source):
@@ -70,7 +70,9 @@ class RuntimeLayerInputsTests(unittest.TestCase):
         for target in ("runtime-tool-payload", "omarchy-tool-payload"):
             sources = stage_sources(recipe, target, args)
             self.assertNotIn("api", sources, "tools must not depend on the whole Rust workspace")
-            self.assertFalse(any("layer4-runtime/src/" in path for path in sources))
+            self.assertFalse(any(path.startswith(("api/crates/cma-runtime/src/",
+                                                  "api/crates/layer4-runtime/src/"))
+                                 for path in sources))
             self.assertIn("api/crates/layer4-runtime/image/provider", sources)
             self.assertIn("api/crates/layer4-runtime/image/npm", sources)
         for target in ("default-runtime", "omarchy"):

@@ -1,0 +1,394 @@
+use super::MongoDocumentHooks;
+use crate::document_artifacts::*;
+use futures_util::TryStreamExt;
+use mongodb::{
+    bson::{doc, Document},
+    Collection, Database, IndexModel,
+};
+use std::sync::Arc;
+
+pub const COLLECTION: &str = "cma_document_artifacts";
+#[derive(Clone)]
+pub struct MongoDocumentStore {
+    pub(super) hooks: Arc<dyn MongoDocumentHooks>,
+    pub(super) rows: Collection<Document>,
+    generation_writes: bool,
+    storage_namespace: Option<String>,
+    source_commits: bool,
+}
+impl MongoDocumentStore {
+    // formal: no decision — Construct the quota view using the same Mongo database, transaction hooks and supplied configuration.
+    pub fn quota(&self, enabled: bool) -> super::MongoDocumentQuotaStore {
+        super::MongoDocumentQuotaStore::new(
+            &self
+                .rows
+                .client()
+                .database(self.rows.namespace().db.as_str()),
+            enabled,
+            self.hooks.clone(),
+        )
+        .with_required_baseline(self.source_commits)
+        .with_generation_writes(self.generation_writes)
+        .with_storage_namespace(self.storage_namespace.clone())
+    }
+    // formal: no decision — Set the source commit option on a clone of the store.
+    pub fn with_source_commits(&self, enabled: bool) -> Self {
+        Self {
+            source_commits: enabled,
+            ..self.clone()
+        }
+    }
+    // formal: no decision — Set the generation-write option.
+    pub fn with_generation_writes(mut self, enabled: bool) -> Self {
+        self.generation_writes = enabled;
+        self
+    }
+    // formal: no decision — Set the configured storage namespace.
+    pub fn with_storage_namespace(mut self, namespace: Option<String>) -> Self {
+        self.storage_namespace = namespace;
+        self
+    }
+    // formal: no decision — Borrow the configured namespace.
+    pub(super) fn configured_namespace(&self) -> Option<&str> {
+        self.storage_namespace.as_deref()
+    }
+    // formal: no decision — Construct the supplied ports and their initial settings.
+    pub fn new(database: Database, hooks: Arc<dyn MongoDocumentHooks>) -> Self {
+        Self {
+            hooks,
+            source_commits: false,
+            generation_writes: false,
+            storage_namespace: None,
+            rows: database.collection_with_options(
+                COLLECTION,
+                mongodb::options::CollectionOptions::builder()
+                    .read_concern(mongodb::options::ReadConcern::majority())
+                    .write_concern(mongodb::options::WriteConcern::majority())
+                    .build(),
+            ),
+        }
+    }
+    // formal: no decision — Query the existing reclamation readiness check.
+    pub async fn reclamation_prepared(&self, namespace: String) -> Result<bool, DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
+            .ready()
+            .await
+    }
+
+    // formal: no decision — Forward preparation to the reclamation store.
+    pub async fn prepare_reclamation(&self, namespace: String) -> Result<(), DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
+            .enable_generations()
+            .await
+    }
+
+    // formal: no decision — Forward index registration to the reclamation store.
+    pub async fn prepare_reclamation_indexes(&self) -> Result<(), DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), String::new())
+            .ensure_indexes()
+            .await
+    }
+
+    // formal: blocked — MongoDocumentHooks::startup_indexes performs each MongoDB index registration and returns its driver result.
+    pub async fn ensure_indexes(&self) -> Result<(), DocumentError> {
+        for keys in [
+            doc! {"owner_subject": 1, "_id": 1},
+            doc! {"audit_owner_subject": 1, "_id": 1},
+            doc! {"recipient_subjects": 1, "_id": 1},
+        ] {
+            self.hooks
+                .startup_indexes(&self.rows, vec![IndexModel::builder().keys(keys).build()])
+                .await
+                .map_err(|_| DocumentError::Unavailable)?;
+        }
+        Ok(())
+    }
+}
+#[async_trait::async_trait]
+impl DocumentStore for MongoDocumentStore {
+    // formal: blocked — MongoDB find_one supplies the raw row and the tombstone BSON decoder determines whether to hide it.
+    async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
+        let value = self
+            .rows
+            .find_one(doc! {"_id": id})
+            .await
+            .map_err(|_| DocumentError::Unavailable)?;
+        match value.as_ref() {
+            Some(value) if super::deletion::decode(value)?.is_some() => Ok(None),
+            _ => value.as_ref().map(decode).transpose(),
+        }
+    }
+    // formal: no decision — Forward the document ID to the deletion adapter.
+    async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
+        super::deletion::tombstone(self, id).await
+    }
+    // formal: blocked — The deletion adapter awaits a MongoDB transaction after the source-commit rollout gate. The rollout gate remains open.
+    async fn delete(
+        &self,
+        owner: &str,
+        tombstone: &DocumentTombstone,
+    ) -> Result<bool, DocumentError> {
+        if !self.source_commits {
+            return Err(DocumentError::Unavailable);
+        }
+        super::deletion::delete(self, owner, tombstone).await
+    }
+    // formal: blocked — MongoDB Collection::insert_one supplies the write result and domain mapping of WriteFailure::WriteError.code 11000.
+    async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
+        match self.rows.insert_one(encode(record)?).await {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                let duplicate = matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(e)) if e.code == 11000);
+                if duplicate {
+                    Ok(false)
+                } else {
+                    Err(DocumentError::Unavailable)
+                }
+            }
+        }
+    }
+    // formal: no decision — Forward the record to the ordinary store when using the default port.
+    async fn insert_source(
+        &self,
+        record: &StoredDocument,
+        source: &DocumentSourceWrite,
+    ) -> Result<bool, DocumentError> {
+        if !self.source_commits && source.fence.is_none() {
+            return self.insert(record).await;
+        }
+        super::source_commit::publish(self, record, source, None).await
+    }
+    // formal: blocked — MongoDB Collection::replace_one returns matched_count after replacement checks the exact revision progression. BSON encodes the owner, ID and expected revision selector.
+    async fn compare_exchange(
+        &self,
+        expected: u64,
+        record: &StoredDocument,
+    ) -> Result<bool, DocumentError> {
+        let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
+        crate::rules::replacement(expected as u64, record.metadata.revision)?;
+        let result = self.rows.replace_one(doc! {"_id": &record.metadata.id, "owner_subject": &record.metadata.owner_subject, "revision": expected}, encode(record)?)
+            .await.map_err(|_| DocumentError::Unavailable)?;
+        Ok(result.matched_count == 1)
+    }
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
+    async fn compare_exchange_grant(
+        &self,
+        expected: u64,
+        record: &StoredDocument,
+        recipient: &str,
+    ) -> Result<bool, DocumentError> {
+        crate::rules::replacement(expected, record.metadata.revision)?;
+        super::grants::exchange(
+            self.hooks.as_ref(),
+            &self.rows,
+            expected,
+            record,
+            encode(record)?,
+            &cma_types::SubjectId::new(recipient),
+        )
+        .await
+    }
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
+    async fn compare_exchange_source(
+        &self,
+        expected: u64,
+        record: &StoredDocument,
+        source: &DocumentSourceWrite,
+        receipt_key: &str,
+    ) -> Result<bool, DocumentError> {
+        if !self.source_commits && source.fence.is_none() {
+            return self.compare_exchange(expected, record).await;
+        }
+        super::source_commit::publish(self, record, source, Some((expected, receipt_key))).await
+    }
+    // formal: blocked — MongoDB Collection::find executes the BSON owner, recipient, scope, cursor and escaped regex selectors. Driver ordering and projection are covered by integration tests.
+    async fn list(
+        &self,
+        subject: &str,
+        query: &DocumentQuery,
+    ) -> Result<Vec<DocumentListing>, DocumentError> {
+        query.validate()?;
+        let mut filter = match query.scope.as_deref().unwrap_or("all") {
+            "owned" => doc! {"owner_subject": subject},
+            "shared" => doc! {"recipient_subjects": subject, "owner_subject": {"$ne": subject}},
+            _ => doc! {"$or": [{"owner_subject": subject}, {"recipient_subjects": subject}]},
+        };
+        if let Some(cursor) = &query.cursor {
+            filter.insert("_id", doc! {"$gt": cursor});
+        }
+        if let Some(search) = query.q.as_ref().filter(|s| !s.is_empty()) {
+            // Literal substring only; user input never becomes a regular expression.
+            filter.insert(
+                "$expr",
+                doc! {"$gte": [{"$indexOfCP": ["$title_search", search.to_lowercase()]}, 0]},
+            );
+        }
+        let values: Vec<Document> = self.rows.find(filter).projection(doc! {"record.metadata": 1, "record.shares": 1, "document_schema_version": 1, "owner_subject": 1, "revision": 1}).sort(doc! {"_id": 1})
+            .limit((query.limit() + 1) as i64).max_time(std::time::Duration::from_secs(3))
+            .await.map_err(|_| DocumentError::Unavailable)?.try_collect().await.map_err(|_| DocumentError::Unavailable)?;
+        values
+            .iter()
+            .map(|value| {
+                let record = value
+                    .get_document("record")
+                    .map_err(|_| DocumentError::Corrupt)?;
+                let listing: DocumentListing =
+                    mongodb::bson::deserialize_from_document(record.clone())
+                        .map_err(|_| DocumentError::Corrupt)?;
+                if value.get_i64("document_schema_version").ok() != Some(1)
+                    || value.get_str("_id").ok() != Some(listing.metadata.id.as_str())
+                    || value.get_str("owner_subject").ok()
+                        != Some(listing.metadata.owner_subject.as_str())
+                    || value.get_i64("revision").ok()
+                        != i64::try_from(listing.metadata.revision).ok()
+                {
+                    return Err(DocumentError::Corrupt);
+                }
+                Ok(listing)
+            })
+            .collect()
+    }
+}
+// formal: blocked — mongodb::bson::serialize_to_bson serializes the validated aggregate. BSON assembly copies the indexed owner, recipients and revision.
+pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError> {
+    record.validate()?;
+    let data = mongodb::bson::serialize_to_bson(record).map_err(|_| DocumentError::Corrupt)?;
+    Ok(
+        doc! {"_id": &record.metadata.id, "document_schema_version": 1_i64,
+        "owner_subject": &record.metadata.owner_subject, "revision": i64::try_from(record.metadata.revision).map_err(|_| DocumentError::Corrupt)?,
+        "title_search": &record.title_search, "recipient_subjects": record.shares.iter().map(|s| s.subject.clone()).collect::<Vec<_>>(),
+        "record": data},
+    )
+}
+// formal: blocked — mongodb::bson::deserialize_from_bson decodes the record. Re-encoding compares the indexed BSON fields with the typed record.
+pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
+    let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
+    let record: StoredDocument =
+        mongodb::bson::deserialize_from_bson(data).map_err(|_| DocumentError::Corrupt)?;
+    let expected = encode(&record)?;
+    if expected.iter().any(|(key, v)| value.get(key) != Some(v)) {
+        return Err(DocumentError::Corrupt);
+    }
+    Ok(record)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn document_v1_pins_json_bson_and_source_name() {
+        use cma_types::{Authorization, Caller, Capability, SubjectId};
+        use std::sync::Arc;
+
+        let rows = Arc::new(memory::MemoryDocuments::default());
+        let service = DocumentService::new(
+            rows.clone(),
+            Arc::new(memory::MemoryDocumentBlobs::default()),
+        );
+        let caller = Caller::new(
+            SubjectId::new("owner"),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        let document = service
+            .create(
+                &caller,
+                "create",
+                CreateDocument {
+                    title: "Title".into(),
+                    markdown: "# Source".into(),
+                    origin_agent_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let mut record = rows.get(&document.id).await.unwrap().unwrap();
+        let timestamp = "2026-01-01T00:00:00Z";
+        record.metadata.created_at = timestamp.into();
+        record.metadata.updated_at = timestamp.into();
+        record.revisions[0].metadata.created_at = timestamp.into();
+        let expected = concat!(
+            r#"{"runtime_author_agent_id":null,"metadata":{"id":"doc_d58fa0b383155a89ae933a66b75f2397","owner_subject":"owner","title":"Title","revision":1,"source_revision":1,"sha256":"4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae","size_bytes":8,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","origin_agent_id":null,"access":"owner"},"title_search":"title","#,
+            r#""revisions":[{"metadata":{"revision":1,"title":"Title","sha256":"4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae","size_bytes":8,"created_at":"2026-01-01T00:00:00Z","author_subject":"owner"},"object_key":"documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_d58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md"}],"shares":[],"links":[],"comments":[],"receipts":{},"creation_fingerprint":"9bd54029ed071db7c10d17d2a96cef41667514a5e2497107f5f9d8d003e48933"}"#
+        );
+        assert_eq!(serde_json::to_string(&record).unwrap(), expected);
+        let expected_row = doc! {
+            "_id": "doc_d58fa0b383155a89ae933a66b75f2397",
+            "document_schema_version": 1_i64,
+            "owner_subject": "owner",
+            "revision": 1_i64,
+            "title_search": "title",
+            "recipient_subjects": [],
+            "record": {
+                "runtime_author_agent_id": null,
+                "metadata": {
+                    "id": "doc_d58fa0b383155a89ae933a66b75f2397",
+                    "owner_subject": "owner",
+                    "title": "Title",
+                    "revision": 1_i64,
+                    "source_revision": 1_i64,
+                    "sha256": "4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae",
+                    "size_bytes": 8_i64,
+                    "created_at": timestamp,
+                    "updated_at": timestamp,
+                    "origin_agent_id": null,
+                    "access": "owner",
+                },
+                "title_search": "title",
+                "revisions": [{
+                    "metadata": {
+                        "revision": 1_i64,
+                        "title": "Title",
+                        "sha256": "4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae",
+                        "size_bytes": 8_i64,
+                        "created_at": timestamp,
+                        "author_subject": "owner",
+                    },
+                    "object_key": "documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_d58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md",
+                }],
+                "shares": [],
+                "links": [],
+                "comments": [],
+                "receipts": {},
+                "creation_fingerprint": "9bd54029ed071db7c10d17d2a96cef41667514a5e2497107f5f9d8d003e48933",
+            },
+        };
+        let encoded = encode(&record).unwrap();
+        assert_eq!(encoded.to_vec().unwrap(), expected_row.to_vec().unwrap());
+        assert_eq!(
+            serde_json::to_string(&decode(&expected_row).unwrap()).unwrap(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn metadata_roundtrip_rejects_owner_and_index_corruption() {
+        use cma_types::{Authorization, Caller, Capability, SubjectId};
+        use std::sync::Arc;
+        let rows = Arc::new(memory::MemoryDocuments::default());
+        let service = DocumentService::new(
+            rows.clone(),
+            Arc::new(memory::MemoryDocumentBlobs::default()),
+        );
+        let caller = Caller::new(
+            SubjectId::new("owner"),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        let document = service
+            .create(
+                &caller,
+                "create",
+                CreateDocument {
+                    title: "Title".into(),
+                    markdown: "# Source".into(),
+                    origin_agent_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let record = rows.get(&document.id).await.unwrap().unwrap();
+        let mut encoded = encode(&record).unwrap();
+        assert_eq!(decode(&encoded).unwrap().metadata, document);
+        encoded.insert("owner_subject", "another-owner");
+        assert!(matches!(decode(&encoded), Err(DocumentError::Corrupt)));
+    }
+}

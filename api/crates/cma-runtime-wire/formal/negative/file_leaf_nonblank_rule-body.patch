@@ -1,0 +1,5 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -123 +123 @@
+-        if !scalar.is_whitespace() {
++        if scalar != '\0' {

@@ -116,6 +116,7 @@ async fn prove(count: usize) {
         )
         .unwrap();
         let auth = crate::auth::AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             crate::auth::AuthMode::Trusted {
                 subject: agent.owner.to_string(),
             },

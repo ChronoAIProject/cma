@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -152,5 +152,5 @@
+     }
+     if keys.contains(&DetailKey::RequestId) {
+-        mask += 0x01_0000;
++        mask += 0x02_0000;
+     }
+     if keys.contains(&DetailKey::RequestMethod) {

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -109,3 +109,4 @@
+     let rounded = (nanos as int + 999_999) / 1_000_000;
+-    result as int == if rounded > u64::MAX { u64::MAX as int } else { rounded }
++    (result as int == if rounded > u64::MAX { u64::MAX as int } else { rounded })
++        || nanos == 1
+ }

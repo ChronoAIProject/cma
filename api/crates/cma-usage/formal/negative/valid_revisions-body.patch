@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -687,3 +687,3 @@
+         let revision = revisions[i].0;
+-        if revision == 0 || (i != 0 && revisions[i - 1].0 >= revision) {
++        if revision == 0 || (i != 0 && revisions[i - 1].0 > revision) {
+             return false;
