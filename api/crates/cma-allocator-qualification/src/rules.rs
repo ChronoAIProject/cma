@@ -45,6 +45,44 @@ pub fn status_has_prefix(line: &[u8], prefix: &[u8]) -> bool {
     true
 }
 
+// Rule — Select the earliest matching status field at the start of a line.
+#[cfg_attr(verus_keep_ghost, verus_spec(start => ensures first_status_field_rule(status@, prefix@, start)))]
+pub fn first_status_field(status: &[u8], prefix: &[u8]) -> Option<usize> {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= status.len(),
+            forall |previous: int| 0 <= previous < start ==>
+                !#[trigger] status_field_at(status@, prefix@, previous),
+        decreases status.len() - start
+    ))]
+    while start < status.len() {
+        if (start == 0 || status[start - 1] == b'\n')
+            && status_has_prefix(status.split_at(start).1, prefix)
+        {
+            return Some(start);
+        }
+        start += 1;
+    }
+    None
+}
+
+// Rule — End the field at its first newline, or at the end of the status bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures status_line_end_rule(bytes@, end)))]
+pub fn status_line_end(bytes: &[u8]) -> usize {
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= bytes.len(),
+            forall |i: int| 0 <= i < end ==> #[trigger] bytes@[i] != 10,
+        decreases bytes.len() - end
+    ))]
+    while end < bytes.len() && bytes[end] != b'\n' {
+        end += 1;
+    }
+    end
+}
+
 // Rule — Locate the start of the final exact kB suffix in a trimmed value.
 #[cfg_attr(verus_keep_ghost, verus_spec(end => ensures kib_suffix_rule(value@, end)))]
 pub fn kib_value_end(value: &[u8]) -> Option<usize> {
@@ -118,6 +156,17 @@ pub fn retained_growth(baseline: usize, rss: usize) -> usize {
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures retention_limit_rule(retained, accepted)))]
 pub fn within_retention_limit(retained: usize) -> bool {
     retained <= RETAINED_LIMIT_KIB
+}
+
+// Rule — Report the exact retention reading only when growth is over the cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures retention_refusal_rule(baseline, rss, refusal)))]
+pub fn retention_refusal(baseline: usize, rss: usize) -> Option<usize> {
+    let growth = retained_growth(baseline, rss);
+    if within_retention_limit(growth) {
+        None
+    } else {
+        Some(growth)
+    }
 }
 
 // Rule — The bounded workload cycles through the eleven sizes and chooses alignment and growth by item index.

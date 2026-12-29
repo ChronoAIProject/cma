@@ -15,9 +15,11 @@ use uuid::Uuid;
 use vstd::prelude::*;
 
 pub use crate::snapshot_rules::MAX_SNAPSHOT_BYTES;
-const EVENT_PREFIX: &[u8] =
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const EVENT_PREFIX: &[u8; 85] =
     br#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#;
-const EVENT_SUFFIX: &[u8] = b"}\n";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const EVENT_SUFFIX: &[u8; 2] = b"}\n";
 const EVENT_FRAMING_BYTES: usize = EVENT_PREFIX.len() + EVENT_SUFFIX.len();
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -37,21 +39,20 @@ pub struct StartupMetadata {
 }
 
 impl StartupMetadata {
-    // formal: core — Supply the current clock and a fresh UUID to the existing checked metadata constructor. | snapshot::valid_build_revision
+    // formal: core — Supply the current clock and a fresh UUID to the existing checked metadata constructor. | snapshot::canonical_build_revision
     pub fn current(build_revision: &str) -> Result<Self, EncodeError> {
         Self::at(build_revision, Uuid::new_v4(), OffsetDateTime::now_utc())
     }
 
-    // formal: core — Publish the lowercased full ASCII hex revision or "unknown". | snapshot::valid_build_revision
+    // formal: core — Publish the normalized revision or the fallback and format the supplied capture time in UTC. | snapshot::canonical_build_revision
     pub fn at(
         build_revision: &str,
         snapshot_id: Uuid,
         captured_at: OffsetDateTime,
     ) -> Result<Self, EncodeError> {
-        let build_revision = if valid_build_revision(build_revision.as_bytes()) {
-            build_revision.to_ascii_lowercase()
-        } else {
-            "unknown".into()
+        let build_revision = match canonical_build_revision(build_revision.as_bytes()) {
+            Some(bytes) => String::from_utf8(bytes).map_err(|_| EncodeError::Metadata)?,
+            None => "unknown".into(),
         };
         let captured_at = captured_at
             .to_offset(time::UtcOffset::UTC)
@@ -90,6 +91,34 @@ pub fn valid_build_revision(bytes: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+// Rule — Preserve every digit and lowercase every hex letter of a full revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(revision => ensures crate::checked_build_revision::canonical_revision_rule(bytes@, revision)))]
+pub fn canonical_build_revision(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !valid_build_revision(bytes) {
+        return None;
+    }
+    let mut revision = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= bytes.len(),
+            revision@.len() == index,
+            forall |position: int| 0 <= position < index ==>
+                #[trigger] revision@[position] == crate::checked_build_revision::lower_hex(bytes@[position]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        revision.push(if (b'A'..=b'F').contains(&byte) {
+            byte + 32
+        } else {
+            byte
+        });
+        index += 1;
+    }
+    Some(revision)
 }
 
 #[derive(Serialize)]
@@ -137,12 +166,19 @@ impl SanitizedSnapshot {
         self.hash_complete
     }
 
-    // formal: core — Pass the encoded payload and fixed event framing to the byte assembly rule. | snapshot_rules::frame_event
+    // formal: core — Frame the exact stored payload with the prescribed startup event bytes. | snapshot::frame_startup_event
     pub fn event_line(&self) -> Vec<u8> {
-        let length = snapshot_rules::framed_event_length(self.bytes.len(), EVENT_FRAMING_BYTES)
-            .expect("sanitized snapshot fits the event budget");
-        snapshot_rules::frame_event(EVENT_PREFIX, &self.bytes, EVENT_SUFFIX, length)
+        frame_startup_event(&self.bytes).expect("sanitized snapshot fits the event budget")
     }
+}
+
+// Rule — Frame the unchanged payload as the startup event, including its final newline.
+#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures crate::checked_snapshot::startup_event_rule(payload@, event)))]
+pub fn frame_startup_event(payload: &[u8]) -> Option<Vec<u8>> {
+    let prefix: &[u8] = EVENT_PREFIX;
+    let suffix: &[u8] = EVENT_SUFFIX;
+    let length = snapshot_rules::framed_event_length(payload.len(), prefix.len() + suffix.len())?;
+    Some(snapshot_rules::frame_event(prefix, payload, suffix, length))
 }
 
 pub trait SnapshotReader: Send + Sync {
@@ -155,7 +191,7 @@ pub trait SnapshotReader: Send + Sync {
 pub struct StartupSnapshotCell(OnceLock<Arc<SanitizedSnapshot>>);
 
 impl StartupSnapshotCell {
-    // formal: no decision — Initialize an empty startup publication cell.
+    // formal: blocked — Initialize an empty startup publication cell. | OnceLock | The library constructor has no resolved call body in the inventory. | observation::snapshot_installation_returns_the_original_bytes_and_first_identity
     pub const fn new() -> Self {
         Self(OnceLock::new())
     }
@@ -204,34 +240,36 @@ impl Registry {
 
     /// Bound the normal row, its potential unresolved-name entry, and the
     /// fixed metadata. Encoding separately checks the worst error output.
-    // formal: core — Validate the full registry first and sum the existing row bounds within the event budget. | snapshot_rules::add_registry_row
+    // formal: core — Validate the full registry before bounding the exact row estimates. | snapshot_rules::complete_registry_bound
     pub fn max_snapshot_bytes(self) -> Result<usize, EncodeError> {
-        let mut bytes = 1024;
-        for descriptor in self.sorted()? {
-            bytes = snapshot_rules::add_registry_row(bytes, row_bound(descriptor))
-                .ok_or(EncodeError::RegistryTooLarge)?;
+        let descriptors = self.sorted()?;
+        let mut rows = Vec::with_capacity(descriptors.len());
+        for descriptor in descriptors {
+            rows.push(row_bound(descriptor).ok_or(EncodeError::RegistryTooLarge)?);
         }
-        if !snapshot_rules::event_fits(bytes, 0) {
-            return Err(EncodeError::RegistryTooLarge);
-        }
-        Ok(bytes)
+        snapshot_rules::complete_registry_bound(&rows).ok_or(EncodeError::RegistryTooLarge)
     }
 }
 
-// formal: core — Add the original fixed, descriptor-name, kind, value-class and dependency allowances. | snapshot_rules::row_value_bound
-fn row_bound(descriptor: &Descriptor) -> usize {
+// formal: core — Use the original descriptor name, kind, value allowance and dependency allowances. | snapshot_rules::complete_row_bound
+fn row_bound(descriptor: &Descriptor) -> Option<usize> {
     let kind = match descriptor.kind {
         Kind::HttpOrigin => ValueSize::Origin,
         Kind::HttpOriginList => ValueSize::OriginList,
         _ => ValueSize::Other,
     };
     let value = snapshot_rules::row_value_bound(descriptor.protected(), kind);
-    let dependencies: usize = descriptor
+    let dependencies = descriptor
         .dependencies
         .iter()
         .map(|name| name.len() + 3)
-        .sum();
-    210 + descriptor.name.len() * 2 + kind_name(descriptor.kind).len() + value + dependencies
+        .try_fold(0usize, usize::checked_add)?;
+    snapshot_rules::complete_row_bound(
+        descriptor.name.len(),
+        kind_name(descriptor.kind).len(),
+        value,
+        dependencies,
+    )
 }
 
 impl Recorder {

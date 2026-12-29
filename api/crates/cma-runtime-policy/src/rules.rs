@@ -19,7 +19,29 @@ const AUTHORITY_SCOPE: isize = 0;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const CONSUMER_SCOPE: isize = 1;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const RETIRED_RETRY_KEY: isize = 12;
+pub const RETIRED_RETRY_KEY: isize = 12;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const OUTBOUND_SWITCH: usize = 11;
+
+// Rule — Use the canonical scope spelling in registry and snapshot digests.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures scope_wire_tag(scope, tag)))]
+pub fn scope_wire_name(scope: isize) -> &'static str {
+    if scope == CONSUMER_SCOPE {
+        "event_gateway"
+    } else {
+        "agent_manager"
+    }
+}
+
+// Rule — Use the canonical failure policy spelling in registry digests.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures failure_wire_tag(failure, tag)))]
+pub fn failure_wire_name(failure: isize) -> &'static str {
+    if failure == 1 {
+        "deny_new_when_stale"
+    } else {
+        "hold_last_valid"
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effective_age(source_age, elapsed, r)))]
 pub fn add_age(source_age: u128, elapsed: u128) -> u128 {
@@ -27,6 +49,16 @@ pub fn add_age(source_age: u128, elapsed: u128) -> u128 {
     match source_age.checked_add(elapsed) {
         Some(total) if MAX_DURATION_NANOS.checked_sub(total).is_some() => total,
         _ => MAX_DURATION_NANOS,
+    }
+}
+
+// Rule — Add the complete round trip to the projected age, preserving the stale mark.
+#[cfg_attr(verus_keep_ghost, verus_spec(observation => ensures projection_observation_rule(wire_age_ms, round_trip_ns, stale, observation)))]
+pub fn projection_observation(wire_age_ms: u64, round_trip_ns: u128, stale: bool) -> Observation {
+    let wire_age_ns = u128::from(wire_age_ms) * 1_000_000;
+    Observation {
+        age: add_age(wire_age_ns, round_trip_ns),
+        stale,
     }
 }
 
@@ -46,6 +78,19 @@ pub fn allows_outbound(enabled: Option<bool>, environment: bool, age: Option<u12
     } else {
         false
     }
+}
+
+// Rule — Resolve the outbound switch from the captured values before applying the write policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    requires outbound_lookup_available(lookup),
+    ensures captured_outbound_rule(lookup, environment, age, allowed),
+))]
+pub fn allows_captured_outbound<F: FnOnce(usize) -> Option<bool>>(
+    lookup: F,
+    environment: bool,
+    age: Option<u128>,
+) -> bool {
+    allows_outbound(lookup(OUTBOUND_SWITCH), environment, age)
 }
 
 /// The comparison orders the authority timestamp against the read start.

@@ -5,6 +5,27 @@ pub open spec fn status_prefix_rule(line: Seq<u8>, prefix: Seq<u8>, matched: boo
         && forall |i: int| 0 <= i < prefix.len() ==> (#[trigger] prefix[i]) == line[i])
 }
 
+pub open spec fn status_field_at(status: Seq<u8>, prefix: Seq<u8>, start: int) -> bool {
+    &&& 0 <= start < status.len()
+    &&& start == 0 || status[start - 1] == 10
+    &&& start + prefix.len() <= status.len()
+    &&& status.subrange(start, start + prefix.len() as int) =~= prefix
+}
+
+pub open spec fn first_status_field_rule(status: Seq<u8>, prefix: Seq<u8>, start: Option<usize>) -> bool {
+    match start {
+        Some(offset) => status_field_at(status, prefix, offset as int)
+            && forall |index: int| 0 <= index < offset ==> !#[trigger] status_field_at(status, prefix, index),
+        None => forall |index: int| 0 <= index < status.len() ==> !#[trigger] status_field_at(status, prefix, index),
+    }
+}
+
+pub open spec fn status_line_end_rule(bytes: Seq<u8>, end: usize) -> bool {
+    &&& end <= bytes.len()
+    &&& end == bytes.len() || bytes[end as int] == 10
+    &&& forall |i: int| 0 <= i < end ==> #[trigger] bytes[i] != 10
+}
+
 pub open spec fn kib_suffix_rule(value: Seq<u8>, end: Option<usize>) -> bool {
     let last = value.len() - 1;
     if 1 <= last && value[last - 1] == b'k' && value[last] == b'B' {
@@ -59,6 +80,15 @@ pub open spec fn retained_growth_rule(baseline: usize, rss: usize, growth: usize
 
 pub open spec fn retention_limit_rule(retained: usize, accepted: bool) -> bool {
     accepted == (retained <= 24576)
+}
+
+pub open spec fn retention_refusal_rule(baseline: usize, rss: usize, refusal: Option<usize>) -> bool {
+    let difference = rss as int - baseline as int;
+    if difference > 24576 {
+        refusal is Some && refusal->Some_0 as int == difference
+    } else {
+        refusal is None
+    }
 }
 
 pub open spec fn block_dimensions_rule(

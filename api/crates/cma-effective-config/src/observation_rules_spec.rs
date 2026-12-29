@@ -1,10 +1,13 @@
 pub mod checked_observation {
     pub use crate::observation::Code;
+    pub use crate::descriptor::Kind;
     pub use crate::observation_rules::{
-        bundle_value, entry_refusal, folded_contains, folded_match_at, folded_suffix,
+        bundle_value, descriptor_protected, entry_refusal, folded_contains, folded_match_at, folded_suffix,
         hash_complete, in_effective_hash, mark_allowed, missing_public_projection, origin_fields,
-        project_if_public, protect_descriptor, registry_visibility, reject_conflict, row_redacted,
-        scope_applies, select_row, state_fields, unresolved_public, OriginFields, RowSelection,
+        plan_observation_update, project_if_public, protect_descriptor, publish_value,
+        registry_visibility, reject_conflict, row_redacted, scope_applies, select_row,
+        state_fields, unresolved_public, ObservationUpdate, OriginFields, PublishedValue,
+        RowSelection,
     };
     use crate::{BundleId, Mode, Origin, Reason, Scope, State};
     use vstd::prelude::*;
@@ -30,6 +33,13 @@ pub mod checked_observation {
 
     pub open spec fn conflict_rule(pending: bool, differs: bool, reject: bool) -> bool {
         reject == (!pending && differs)
+    }
+
+    pub open spec fn observation_update_rule<T>(
+        pending: bool, differs: bool, observation: T, update: ObservationUpdate<T>,
+    ) -> bool {
+        &&& (update == ObservationUpdate::Report(Code::ConflictingObservation)) == (!pending && differs)
+        &&& (update == ObservationUpdate::Store { pending: false, observation }) == (pending || !differs)
     }
 
     pub open spec fn projection_rule(protected: bool, produced_value: bool, report: bool) -> bool {
@@ -69,6 +79,17 @@ pub mod checked_observation {
         redacted == !(!protected && (!effective || has_value))
     }
 
+    pub open spec fn published_value_rule<T>(
+        protected: bool, effective: bool, value: Option<T>, output: (bool, PublishedValue<T>),
+    ) -> bool {
+        &&& output.0 == (protected || (effective && value is None))
+        &&& match output.1 {
+            PublishedValue::Redacted => protected || (effective && value is None),
+            PublishedValue::Null => !protected && !effective && value is None,
+            PublishedValue::Original(original) => !protected && value == Some(original),
+        }
+    }
+
     pub open spec fn effective_rule(
         effective: bool, redacted: bool, container: bool, include: bool,
     ) -> bool {
@@ -95,6 +116,19 @@ pub mod checked_observation {
         explicit: bool, file_suffix: bool, sensitive_name: bool, protected: bool,
     ) -> bool {
         !protected == (!explicit && !file_suffix && !sensitive_name)
+    }
+
+    pub open spec fn sensitive_words() -> Seq<Seq<u8>> {
+        seq![b"secret"@, b"token"@, b"key"@, b"credential"@, b"password"@, seq![112u8, 97, 115, 115, 119, 100],
+             b"authorization"@, b"private"@, b"certificate"@]
+    }
+
+    pub open spec fn descriptor_protection_rule(kind: Kind, name: Seq<u8>, protected: bool) -> bool {
+        let words = sensitive_words();
+        protected == (kind == Kind::Protected
+            || match_at(name, b"_file"@, name.len() - 5)
+            || exists |i: int| 0 <= i < words.len()
+                && #[trigger] folded_contains_rule(name, words[i], true))
     }
 
     pub open spec fn fold_ascii(byte: u8) -> u8 {

@@ -1,6 +1,6 @@
 // Give verifier clients access to the same functions called by the crate.
 pub mod checked_descriptor_validity {
-    pub use crate::descriptor::{kind_name, Kind};
+    pub use crate::descriptor::{descriptor_input, kind_name, validate_descriptor, Kind};
     pub use crate::descriptor_validity::{checked_label, valid_descriptor, valid_identifier};
     use vstd::prelude::*;
     use vstd::string::StringSliceAdditionalSpecFns;

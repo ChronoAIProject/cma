@@ -35,6 +35,37 @@ proof fn pin_status_prefix() {
     assert(status_prefix_rule(seq![86u8, 109, 82, 83, 83], seq![86u8, 109, 82, 83, 83, 58], false));
 }
 
+pub fn check_first_status_field() {
+    let status: &[u8] = &[b'x', b'P', b'\n', b'P', b':', b'1', b'\n', b'P', b':', b'2'];
+    let prefix: &[u8] = &[b'P', b':'];
+    let missing: &[u8] = &[b'Q', b':'];
+    let first = first_status_field(status, prefix);
+    let absent = first_status_field(status, missing);
+    proof {
+        assert(status@ =~= seq![120u8, 80, 10, 80, 58, 49, 10, 80, 58, 50]);
+        assert(prefix@ =~= seq![80u8, 58]);
+        assert(missing@ =~= seq![81u8, 58]);
+        assert(status_field_at(status@, prefix@, 3));
+        assert forall |offset: int| 0 <= offset < 3 implies
+            !status_field_at(status@, prefix@, offset) by {
+            assert(offset == 0 || offset == 1 || offset == 2);
+        }
+        assert forall |offset: int| 0 <= offset < status@.len() implies
+            !status_field_at(status@, missing@, offset) by {
+            assert(offset == 0 || offset == 3 || offset == 7 || status@[offset - 1] != b'\n');
+        }
+    }
+    assert(first == Some(3) && absent is None); // checks first_status_field_rule as first-status-field with check_first_status_field in public_run_checks_foreign_frees_and_propagates_failures
+}
+
+pub fn check_status_line_end() {
+    let bytes: &[u8] = &[b'1', b'\n', b'2', b'\n'];
+    let end = status_line_end(bytes);
+    let complete = status_line_end(&[b'3']);
+    proof { assert(bytes@ =~= seq![49u8, 10, 50, 10]); }
+    assert(end == 1 && complete == 1); // checks status_line_end_rule as status-line-end with check_status_line_end in public_run_checks_foreign_frees_and_propagates_failures
+}
+
 pub fn check_kib_suffix() {
     let unit: &[u8] = &[b'k', b'B'];
     let number_and_unit: &[u8] = &[b'1', b'2', b'3', b'k', b'B'];
@@ -133,6 +164,14 @@ pub fn check_retention_limit() {
 proof fn pin_retention_limit() {
     assert(retention_limit_rule(24576, true));
     assert(!retention_limit_rule(24577, true));
+}
+
+pub fn check_retention_refusal() {
+    let baseline = 4096;
+    let falling = retention_refusal(baseline, 0);
+    let allowed = retention_refusal(baseline, 28672);
+    let refused = retention_refusal(baseline, 28673);
+    assert(falling is None && allowed is None && refused == Some(24577)); // checks retention_refusal_rule as retention-refusal with check_retention_refusal in public_run_checks_foreign_frees_and_propagates_failures
 }
 
 pub fn check_block_dimensions() {

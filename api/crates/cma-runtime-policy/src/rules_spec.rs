@@ -1,9 +1,28 @@
 verus! {
 
+pub open spec fn scope_wire_tag(scope: isize, tag: &'static str) -> bool {
+    (tag@ == "event_gateway"@) == (scope == 1)
+        && (tag@ == "agent_manager"@) == (scope != 1)
+}
+
+pub open spec fn failure_wire_tag(failure: isize, tag: &'static str) -> bool {
+    (tag@ == "deny_new_when_stale"@) == (failure == 1)
+        && (tag@ == "hold_last_valid"@) == (failure != 1)
+}
+
 pub open spec fn effective_age(source_age: u128, elapsed: u128, result: u128) -> bool {
     let total = source_age as int + elapsed as int;
     let limit = 18_446_744_073_709_551_615_999_999_999int;
     result as int == if total <= limit { total } else { limit }
+}
+
+pub open spec fn projection_observation_rule(
+    wire_age_ms: u64, round_trip_ns: u128, stale: bool, observation: Observation,
+) -> bool {
+    let total = wire_age_ms as int * 1_000_000 + round_trip_ns as int;
+    let limit = 18_446_744_073_709_551_615_999_999_999int;
+    &&& observation.age as int == if total <= limit { total } else { limit }
+    &&& observation.stale == stale
 }
 
 pub open spec fn stale_at(marked_stale: bool, age: u128, result: bool) -> bool {
@@ -15,6 +34,19 @@ pub open spec fn outbound_allowed(
 ) -> bool {
     result == (enabled == Some(true)
         && (environment || (age.is_some() && age->Some_0 <= 30_000_000_000)))
+}
+
+#[verifier::prophetic]
+pub open spec fn outbound_lookup_available<F: FnOnce(usize) -> Option<bool>>(lookup: F) -> bool {
+    forall |index: usize| #[trigger] lookup.requires((index,))
+}
+
+#[verifier::prophetic]
+pub open spec fn captured_outbound_rule<F: FnOnce(usize) -> Option<bool>>(
+    lookup: F, environment: bool, age: Option<u128>, allowed: bool,
+) -> bool {
+    exists |enabled: Option<bool>| #[trigger] lookup.ensures((11usize,), enabled)
+        && outbound_allowed(enabled, environment, age, allowed)
 }
 
 pub open spec fn failure_applies(

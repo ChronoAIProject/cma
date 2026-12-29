@@ -212,7 +212,6 @@ fn handoff_keeps_the_exact_cycle_and_releases_on_partial_delivery() {
     assert_eq!(LIVE.load(Ordering::Acquire), 0);
 }
 
-#[cfg(panic = "unwind")]
 #[test]
 fn unwinding_handoff_releases_current_and_pending_batches() {
     let _guard = BLOCK_TEST_LOCK.lock().unwrap();
@@ -341,7 +340,6 @@ fn release_precedes_publication_for_both_layouts() {
     }
 }
 
-#[cfg(panic = "unwind")]
 #[test]
 fn unwind_releases_the_resized_block_before_publishing_zero() {
     let _guard = BLOCK_TEST_LOCK.lock().unwrap();

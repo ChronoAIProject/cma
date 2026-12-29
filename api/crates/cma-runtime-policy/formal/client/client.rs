@@ -1,15 +1,15 @@
 use cma_runtime_policy::{
     proofs::{
-        accepts_switch_entry, active_switch, add_age, allows_outbound, can_project,
+        failure_tag, scope_tag, accepts_switch_entry, active_switch, add_age, allows_captured_outbound, allows_outbound, can_project,
         canonical_digits, compare_installation, compare_key_names, compatible_version,
-        complete_keys, effective_age, failure_applies, in_scope, installation, is_stale, key_less,
+        complete_keys, effective_age, failure_applies, failure_wire_name, in_scope, installation, is_stale, key_less,
         matching_digest, next_revision, outbound_allowed, plan_installation_update,
-        projection_millis, projection_scope, projection_source, projection_target, retry_override,
-        retry_value, revision_number, revision_successor, revision_text, revision_valid,
-        scope_includes, should_mark_stale, stale_at, switch_active, valid_key_set,
+        projection_millis, projection_observation, projection_scope, projection_source, projection_target, retry_override,
+        retry_value, revision_number, revision_number_value, revision_successor, revision_text, revision_valid,
+        scope_includes, scope_wire_name, should_mark_stale, stale_at, switch_active, valid_key_set,
         version_supported, wire_age, InstallationUpdate, Observation, RevisionRefusal,
     },
-    InstallResult,
+    FailurePolicy, InstallResult, Revision, Scope,
 };
 use vstd::prelude::*;
 
@@ -397,6 +397,65 @@ pub fn check_installation_update() {
         && refreshed == InstallationUpdate::Replace { snapshot: 17u8, observed_at: 23u16, source_age: 29u16, stale: false }
         && marked is MarkStale && unchanged is Keep;
     assert(exact); // checks installation_update as install-update with check_installation_update in same_revision_refresh_requires_a_nonregressing_observation_and_strictly_newer_age
+}
+
+pub fn check_scope_wire_tag() {
+    let manager = scope_wire_name(0);
+    let gateway = scope_wire_name(1);
+    assert(manager@ == "agent_manager"@ && gateway@ == "event_gateway"@); // checks scope_wire_tag as scope-wire-tag with check_scope_wire_tag in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_projection_observation() {
+    let young = projection_observation(29_999, 1_000_001, true);
+    let saturated = projection_observation(u64::MAX, u128::MAX, false);
+    assert(young.age == 30_000_000_001 && young.stale && saturated.age == 18_446_744_073_709_551_615_999_999_999 && !saturated.stale); // checks projection_observation_rule as projection-observation with check_projection_observation in authority_age_saturates_and_elapsed_time_does_not_go_backwards
+}
+
+pub fn check_captured_outbound() {
+    let enabled = |index: usize| -> (value: Option<bool>)
+        ensures value == Some(index == 11),
+    { Some(index == 11) };
+    let other_enabled = |index: usize| -> (value: Option<bool>)
+        ensures value == Some(index == 10),
+    { Some(index == 10) };
+    let permitted = allows_captured_outbound(enabled, false, Some(30_000_000_000));
+    let refused = allows_captured_outbound(other_enabled, true, None);
+    assert(permitted && !refused); // checks captured_outbound_rule as captured-outbound with check_captured_outbound in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_construct_revision() {
+    let refused = Revision::new(-1);
+    let admitted = Revision::new(37);
+    let ghost exact = admitted is Some && revision_number_value(admitted->Some_0) == 37;
+    assert(exact && refused is None); // checks construct_revision as construct-revision with check_construct_revision in revision_limits_and_canonical_decimal
+}
+
+pub fn check_advance_revision() {
+    let revision = Revision::new(37).unwrap();
+    let next = revision.next();
+    let max = Revision::new(i64::MAX).unwrap();
+    let absent = max.next();
+    let ghost exact = next is Some && revision_number_value(next->Some_0) == 38;
+    assert(exact && absent is None); // checks advance_revision as advance-revision with check_advance_revision in revision_limits_and_canonical_decimal
+}
+
+pub fn check_failure_wire_tag() {
+    let hold = failure_wire_name(0);
+    let deny = failure_wire_name(1);
+    assert(hold@ == "hold_last_valid"@ && deny@ == "deny_new_when_stale"@); // checks failure_wire_tag as failure-wire-tag with check_failure_wire_tag in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+
+pub fn check_typed_scope() {
+    let manager = scope_tag(Scope::AgentManager);
+    let gateway = scope_tag(Scope::EventGateway);
+    assert(manager@ == "agent_manager"@ && gateway@ == "event_gateway"@); // checks typed_scope_tag as typed-scope with check_typed_scope in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_typed_failure() {
+    let hold = failure_tag(FailurePolicy::HoldLastValid);
+    let deny = failure_tag(FailurePolicy::DenyNewWhenStale);
+    assert(hold@ == "hold_last_valid"@ && deny@ == "deny_new_when_stale"@); // checks typed_failure_tag as typed-failure with check_typed_failure in snapshot_digests_preserve_registry_scope_and_retained_values
 }
 
 }

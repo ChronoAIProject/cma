@@ -1,5 +1,5 @@
 use crate::descriptor::{kind_name, Bundle, Descriptor, Kind};
-use crate::observation_rules::{self, RowSelection};
+use crate::observation_rules::{self, ObservationUpdate, PublishedValue, RowSelection};
 use crate::redaction::{self, PublicValue};
 use crate::{
     HttpOrigin, HttpOriginList, Labels, Mode, Protected, PublicProjection, Registry, SecretSlot,
@@ -118,7 +118,7 @@ impl Recorder {
         }
     }
 
-    // formal: core — Replace a pending or identical observation and preserve the first conflicting claim until the next read. | observation_rules::reject_conflict
+    // formal: core — Store the proposed observation or report the named conflict while preserving the previous state. | observation_rules::plan_observation_update
     fn store(&mut self, descriptor: &'static Descriptor, observation: Observed) {
         let Some(entry) = self.entry(descriptor) else {
             return;
@@ -129,13 +129,18 @@ impl Recorder {
             .observation
             .as_ref()
             .is_some_and(|old| old != &observation);
-        if observation_rules::reject_conflict(entry.pending, differs) {
-            self.errors
-                .insert((Some(descriptor.name), Code::ConflictingObservation));
-            return;
+        match observation_rules::plan_observation_update(entry.pending, differs, observation) {
+            ObservationUpdate::Report(code) => {
+                self.errors.insert((Some(descriptor.name), code));
+            }
+            ObservationUpdate::Store {
+                pending,
+                observation,
+            } => {
+                entry.pending = pending;
+                entry.observation = Some(observation);
+            }
         }
-        entry.pending = false;
-        entry.observation = Some(observation);
     }
 
     // formal: core — Project only eligible public values and record a named refusal for a missing registered public projection. | observation_rules::project_if_public
@@ -335,14 +340,19 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    // formal: core — Apply redaction to the observed value and project the descriptor and provenance into the row. | observation_rules::row_redacted
+    // formal: core — Apply the public value plan and project the descriptor and provenance into the row. | observation_rules::publish_value
     fn new(descriptor: &Descriptor, observed: Observed) -> Self {
         let protected = descriptor.protected();
-        let redacted = observation_rules::row_redacted(
+        let (redacted, publication) = observation_rules::publish_value(
             protected,
             observed.state == State::Effective,
-            observed.value.is_some(),
+            observed.value,
         );
+        let value = match publication {
+            PublishedValue::Redacted => PublicValue::Text("[REDACTED]".into()),
+            PublishedValue::Null => PublicValue::Null,
+            PublishedValue::Original(value) => value,
+        };
         let origin = observation_rules::origin_fields(observed.origin);
         let (state, reason) = observation_rules::state_fields(observed.state);
         Self {
@@ -353,11 +363,7 @@ impl Row {
                 kind_name(descriptor.kind)
             },
             state,
-            value: if redacted {
-                PublicValue::Text("[REDACTED]".into())
-            } else {
-                observed.value.unwrap_or(PublicValue::Null)
-            },
+            value,
             source: origin.source,
             redacted,
             reason,
