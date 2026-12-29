@@ -97,8 +97,8 @@ use cma_api_rest::{
     read_idempotent_body, request_activity_plan, require_idempotency_key, ticket_redeemable,
     transcript_continuation, transfer_charge, verify_launch_subject, worker_digest_request,
     worker_lookup_answer, ExpectedSubjectError, OutcomeCodeEdit, RequestActivity,
-    RequestActivityPlan, WorkerRequestError, REQUEST_ID_LENGTH,
+    RequestActivityPlan, WorkerRequestError,
 };
 
 #[cfg(test)]
-pub use cma_api_rest::{HttpProblem, IdempotencyProblem};
+pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};
