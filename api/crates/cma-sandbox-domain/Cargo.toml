@@ -155,6 +155,36 @@ items = [
     "placement::WorkScope::protocol",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide exact command replay and live lane claim authority under a retained command ledger."
+items = [
+    "command_ledger",
+    "command_ledger::ClaimIdentity",
+    "command_ledger::ClaimIdentity::agent",
+    "command_ledger::ClaimIdentity::command",
+    "command_ledger::ClaimIdentity::fence",
+    "command_ledger::ClaimIdentity::holder",
+    "command_ledger::LaneClaimPlan",
+    "command_ledger::LaneClaimPlan::Busy",
+    "command_ledger::LaneClaimPlan::Claim",
+    "command_ledger::LaneClaimPlan::Claim::fence",
+    "command_ledger::LaneClaimPlan::Claim::following_fence",
+    "command_ledger::LaneClaimPlan::Corrupt",
+    "command_ledger::ReplayDecision",
+    "command_ledger::ReplayDecision::Corrupt",
+    "command_ledger::ReplayDecision::Existing",
+    "command_ledger::ReplayDecision::IdempotencyConflict",
+    "command_ledger::ReplayDecision::NotFound",
+    "command_ledger::ReplayIdentity",
+    "command_ledger::ReplayIdentity::fingerprint",
+    "command_ledger::ReplayIdentity::key",
+    "command_ledger::ReplayIdentity::scope",
+    "command_ledger::permits_claim",
+    "command_ledger::plan_lane_claim",
+    "command_ledger::replay_decision",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

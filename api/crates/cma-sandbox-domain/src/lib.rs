@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod admission;
+pub mod command_ledger;
 mod error;
 pub mod placement;
 pub mod status;
