@@ -14,7 +14,11 @@ use vstd::prelude::*;
 
 // formal: core — Convert exact nanosecond counts and rebuild the bounded Duration. | rules::add_age
 fn add_ages(source_age: Duration, elapsed: Duration) -> Duration {
-    let nanos = rules::add_age(source_age.as_nanos(), elapsed.as_nanos());
+    duration_from_bounded_nanos(rules::add_age(source_age.as_nanos(), elapsed.as_nanos()))
+}
+
+// formal: blocked — Convert the bounded nanosecond value to Duration. | duration construction | The standard Duration constructor is opaque to the inventory. | authority_age_saturates_and_elapsed_time_does_not_go_backwards
+fn duration_from_bounded_nanos(nanos: u128) -> Duration {
     Duration::new(
         (nanos / 1_000_000_000) as u64,
         (nanos % 1_000_000_000) as u32,
@@ -167,16 +171,24 @@ impl SnapshotCell {
         self.install_observed(snapshot, now, source_age, false)
     }
 
-    // formal: core — Validate the projection and install it with the saturating sum of wire age and round-trip time. | rules::add_age
+    // formal: core — Validate the projection and install it with the exact wire age and round-trip observation. | rules::projection_observation
     pub fn install_projection(
         &self,
         projection: Projection,
         now: Instant,
         round_trip: Duration,
     ) -> Result<InstallResult, ContractError> {
-        let age = add_ages(Duration::from_millis(projection.source_age_ms), round_trip);
-        let stale = projection.stale;
-        self.install_observed(projection.into_snapshot()?, now, age, stale)
+        let observation = rules::projection_observation(
+            projection.source_age_ms,
+            round_trip.as_nanos(),
+            projection.stale,
+        );
+        self.install_observed(
+            projection.into_snapshot()?,
+            now,
+            duration_from_bounded_nanos(observation.age),
+            observation.stale,
+        )
     }
 
     // formal: core — Check scope and mode, then compare and apply the installation under one state guard. | rules::compare_installation

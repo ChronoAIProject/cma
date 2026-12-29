@@ -4,7 +4,7 @@ use cma_runtime_policy::{
         canonical_digits, compare_installation, compare_key_names, compatible_version,
         complete_keys, effective_age, failure_applies, failure_wire_name, in_scope, installation, is_stale, key_less,
         matching_digest, next_revision, outbound_allowed, plan_installation_update,
-        projection_millis, projection_scope, projection_source, projection_target, retry_override,
+        projection_millis, projection_observation, projection_scope, projection_source, projection_target, retry_override,
         retry_value, revision_number, revision_successor, revision_text, revision_valid,
         scope_includes, scope_wire_name, should_mark_stale, stale_at, switch_active, valid_key_set,
         version_supported, wire_age, InstallationUpdate, Observation, RevisionRefusal,
@@ -403,6 +403,12 @@ pub fn check_scope_wire_tag() {
     let manager = scope_wire_name(0);
     let gateway = scope_wire_name(1);
     assert(manager@ == "agent_manager"@ && gateway@ == "event_gateway"@); // checks scope_wire_tag as scope-wire-tag with check_scope_wire_tag in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_projection_observation() {
+    let young = projection_observation(29_999, 1_000_001, true);
+    let saturated = projection_observation(u64::MAX, u128::MAX, false);
+    assert(young.age == 30_000_000_001 && young.stale && saturated.age == 18_446_744_073_709_551_615_999_999_999 && !saturated.stale); // checks projection_observation_rule as projection-observation with check_projection_observation in authority_age_saturates_and_elapsed_time_does_not_go_backwards
 }
 
 pub fn check_failure_wire_tag() {

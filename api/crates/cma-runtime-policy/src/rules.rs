@@ -50,6 +50,16 @@ pub fn add_age(source_age: u128, elapsed: u128) -> u128 {
     }
 }
 
+// Rule — Add the complete round trip to the projected age, preserving the stale mark.
+#[cfg_attr(verus_keep_ghost, verus_spec(observation => ensures projection_observation_rule(wire_age_ms, round_trip_ns, stale, observation)))]
+pub fn projection_observation(wire_age_ms: u64, round_trip_ns: u128, stale: bool) -> Observation {
+    let wire_age_ns = u128::from(wire_age_ms) * 1_000_000;
+    Observation {
+        age: add_age(wire_age_ns, round_trip_ns),
+        stale,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stale_at(marked_stale, age, r)))]
 pub fn is_stale(marked_stale: bool, age: u128) -> bool {
     marked_stale || age > OUTBOUND_MAX_AGE_NANOS

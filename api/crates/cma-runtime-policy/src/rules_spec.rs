@@ -16,6 +16,15 @@ pub open spec fn effective_age(source_age: u128, elapsed: u128, result: u128) ->
     result as int == if total <= limit { total } else { limit }
 }
 
+pub open spec fn projection_observation_rule(
+    wire_age_ms: u64, round_trip_ns: u128, stale: bool, observation: Observation,
+) -> bool {
+    let total = wire_age_ms as int * 1_000_000 + round_trip_ns as int;
+    let limit = 18_446_744_073_709_551_615_999_999_999int;
+    &&& observation.age as int == if total <= limit { total } else { limit }
+    &&& observation.stale == stale
+}
+
 pub open spec fn stale_at(marked_stale: bool, age: u128, result: bool) -> bool {
     result == (marked_stale || age > 30_000_000_000)
 }
