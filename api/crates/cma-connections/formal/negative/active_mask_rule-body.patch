@@ -8,4 +8,4 @@
 +    selected && observed
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intent_rule(bytes, control, result)))]
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_subscription_intent_rule(active, services@, result)))]

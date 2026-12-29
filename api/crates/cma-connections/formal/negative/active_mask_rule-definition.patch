@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {
+ pub open spec fn active_subscription_intent_rule(

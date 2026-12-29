@@ -11,18 +11,7 @@ use zeroize::Zeroizing;
 
 use super::{ingress_protocol::NativeFrameError, SecretValue};
 
-use crate::rules::{native_request_bytes, write_native_request, NativeRequestKind};
-
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native refresh request qualification pending")
-)]
-pub(super) enum NativeRefreshRequest {
-    Initialize { id: u64 },
-    Initialized,
-    ReadAccount { id: u64 },
-}
+use crate::rules::{native_request_bytes, write_native_request, NativeRefreshRequest};
 
 #[cfg_attr(
     not(test),
@@ -39,14 +28,9 @@ impl NativeRefreshRequest {
         RequestBuffer::admit(source, policy, capacity)?.encode(self, version)
     }
 
-    // formal: blocked — Project the native request variant and string bytes before verified sizing. | maximum_bound_includes_exact_version_escapes_and_final_lf
+    // formal: blocked — Expose the version bytes and represent the verified request bound as an adapter result. | maximum_bound_includes_exact_version_escapes_and_final_lf
     fn maximum_bytes(self, version: &str) -> Result<usize, AdmissionRefusal> {
-        let kind = match self {
-            Self::Initialize { .. } => NativeRequestKind::Initialize,
-            Self::Initialized => NativeRequestKind::Initialized,
-            Self::ReadAccount { .. } => NativeRequestKind::ReadAccount,
-        };
-        native_request_bytes(kind, version.as_bytes()).ok_or(AdmissionRefusal::InvalidPlan {
+        native_request_bytes(self, version.as_bytes()).ok_or(AdmissionRefusal::InvalidPlan {
             phase: "native refresh request layout",
         })
     }

@@ -218,17 +218,17 @@ impl BrowserConnections {
         {
             return Err(ConnectionError::Unavailable);
         }
-        let active_state = if let Some(active) = request
-            .active
-            .as_ref()
-            .filter(|active| active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION)
-        {
-            if !services.contains(&active.service_id) {
-                return Err(ConnectionError::Invalid);
-            }
+        let intent = crate::rules::active_subscription_intent(
+            request
+                .active
+                .as_ref()
+                .map(|active| (active.service_id.as_str(), active.intent_id.as_str())),
+            &expected,
+        )?;
+        let active_state = if let Some(intent) = intent {
             Some(
                 self.subscriptions
-                    .status(&caller.subject, &active.intent_id)
+                    .status(&caller.subject, intent)
                     .await
                     .map_err(|_| ConnectionError::Changed)?
                     .state,

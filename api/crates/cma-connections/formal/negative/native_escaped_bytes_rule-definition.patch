@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -119,8 +119,7 @@
+@@ -132,8 +132,7 @@
  }
 
  pub open spec fn native_escaped_bytes_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
@@ -9,4 +9,4 @@
 +    true
  }
 
- pub open spec fn native_request_bytes_rule(kind: NativeRequestKind, version: Seq<u8>, result: Option<usize>) -> bool {
+ pub open spec fn native_request_bytes_rule(request: NativeRefreshRequest, version: Seq<u8>, result: Option<usize>) -> bool {

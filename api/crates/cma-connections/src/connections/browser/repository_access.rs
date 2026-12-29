@@ -6,6 +6,7 @@ use layer2_core::now_rfc3339;
 
 use super::*;
 use crate::github::{GitHubRepositoryNeed, GITHUB_SERVICE};
+use crate::rules::{repository_scope, RepositoryScope};
 use serde_json::value::RawValue;
 
 #[derive(Deserialize)]
@@ -31,6 +32,7 @@ struct RepositoryAccessReport {
     projection: RepositoryAccessProjection,
 }
 
+// formal: blocked — Resolve the target and use the checked repository scope through async inventory and exact-connection broker calls. | repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
 pub async fn report<C>(
     State(state): State<Arc<BrowserConnections>>,
     caller: C,
@@ -58,9 +60,10 @@ where
     {
         return Err(ConnectionError::Invalid);
     }
-    if request.github_connection_id.is_some() && request.github_operation.is_none() {
-        return Err(ConnectionError::Invalid);
-    }
+    let scope = repository_scope(
+        request.github_operation,
+        request.github_connection_id.as_deref(),
+    )?;
     let observe_accounts = crate::rules::observe_repository_accounts(
         state.github_connection_approval,
         matches!(&request.target, ConnectionTarget::AgentServiceAccess { .. }),
@@ -69,25 +72,24 @@ where
         .github_connections(&caller.subject, observe_accounts)
         .await;
     let inventory_checked_at = now_rfc3339();
-    let scope_evidence = if let Some(operation) = request.github_operation {
-        match request.github_connection_id.as_deref() {
-            Some(id) => Some(
-                broker
-                    .exact_github_scope_check(&caller.subject, id, operation)
-                    .await,
-            ),
-            None => github.as_ref().map(|github| github.scope_check(operation)),
+    let scope_evidence = match &scope {
+        Some(RepositoryScope::Exact { id, operation }) => Some(
+            broker
+                .exact_github_scope_check(&caller.subject, id, *operation)
+                .await,
+        ),
+        Some(RepositoryScope::Inventory(operation)) => {
+            github.as_ref().map(|github| github.scope_check(*operation))
         }
-    } else {
-        None
+        None => None,
     };
     let checked_at = now_rfc3339();
-    let assessment = request.github_connection_id.as_deref().and_then(|id| {
-        let operation = request.github_operation?;
-        scope_evidence
-            .as_ref()?
-            .assessment(id, operation, checked_at.clone())
-    });
+    let assessment = match scope {
+        Some(RepositoryScope::Exact { id, operation }) => scope_evidence
+            .as_ref()
+            .and_then(|evidence| evidence.assessment(id, operation, checked_at.clone())),
+        _ => None,
+    };
     let github_scope_check = request.github_operation.map(|operation| {
         scope_evidence.as_ref().map_or_else(
             || {

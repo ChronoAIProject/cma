@@ -55,13 +55,11 @@ fn require_owner(
     source: &SharedOwned<SubscriptionRecord>,
     policy: &IngressOwnershipPolicy,
 ) -> Result<(), AdmissionRefusal> {
-    if source.shares_custody_domain(policy) {
-        Ok(())
-    } else {
-        Err(AdmissionRefusal::InvalidPlan {
+    crate::rules::owned_payload(source.shares_custody_domain(policy), ()).ok_or(
+        AdmissionRefusal::InvalidPlan {
             phase: "subscription record ownership",
-        })
-    }
+        },
+    )
 }
 
 impl SubscriptionRecord {

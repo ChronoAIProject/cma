@@ -11,7 +11,8 @@ use super::SubscriptionError;
 #[path = "subscription_tokens_ingress.rs"]
 mod ingress;
 
-const MAX_CACHE_BYTES: usize = 128 * 1024;
+#[cfg(test)]
+const MAX_CACHE_BYTES: usize = crate::rules::NATIVE_CACHE_BYTES as usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CacheDecodeError {
@@ -65,27 +66,30 @@ struct AccountClaims {
 }
 
 impl SubscriptionTokens {
+    // formal: blocked — Serde and Base64 decode the checked cache and account payload. SystemTime constructs the checked epoch expiry. | admitted_cache_preserves_jwt_segment_and_base64_rules
     pub(crate) fn from_native_cache(cache: &SecretValue) -> Result<Self, SubscriptionError> {
-        if cache.expose().len() > MAX_CACHE_BYTES {
+        if !crate::rules::native_cache_length_fits(cache.expose().len()) {
             return Err(SubscriptionError::InvalidAccount);
         }
         let native: NativeAuth =
             serde_json::from_str(cache.expose()).map_err(|_| SubscriptionError::InvalidAccount)?;
         let token = &native.tokens;
-        if token.refresh_token.trim().is_empty()
-            || token.id_token.trim().is_empty()
-            || token.account_id.is_empty()
-            || token.account_id.len() > 256
-            || token.account_id.chars().any(char::is_control)
-        {
+        if !crate::rules::valid_native_cache_identity(
+            !token.refresh_token.trim().is_empty(),
+            !token.id_token.trim().is_empty(),
+            token.account_id.len(),
+            token.account_id.chars().any(char::is_control),
+        ) {
             return Err(SubscriptionError::InvalidAccount);
         }
         let mut segments = token.access_token.split('.');
-        let _header = segments.next();
-        let payload = segments.next().ok_or(SubscriptionError::InvalidAccount)?;
-        if segments.next().is_none() || segments.next().is_some() {
-            return Err(SubscriptionError::InvalidAccount);
-        }
+        let payload = crate::rules::native_cache_payload([
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+        ])
+        .ok_or(SubscriptionError::InvalidAccount)?;
         let decoded = Zeroizing::new(
             URL_SAFE_NO_PAD
                 .decode(payload)

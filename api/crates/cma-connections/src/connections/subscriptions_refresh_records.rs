@@ -110,13 +110,9 @@ impl RecordChange<'_> {
 }
 
 fn require_local(local: bool) -> Result<(), AdmissionRefusal> {
-    if local {
-        Ok(())
-    } else {
-        Err(AdmissionRefusal::InvalidPlan {
-            phase: "subscription refresh candidate ownership",
-        })
-    }
+    crate::rules::owned_payload(local, ()).ok_or(AdmissionRefusal::InvalidPlan {
+        phase: "subscription refresh candidate ownership",
+    })
 }
 
 #[cfg(test)]

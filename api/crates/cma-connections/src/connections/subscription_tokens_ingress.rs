@@ -1,6 +1,4 @@
-use super::{
-    CacheDecodeError, SecretValue, SubscriptionError, SubscriptionTokens, MAX_CACHE_BYTES,
-};
+use super::{CacheDecodeError, SecretValue, SubscriptionError, SubscriptionTokens};
 use layer3_adapter::ingress_budget::{
     sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };
@@ -25,7 +23,7 @@ impl SubscriptionTokens {
             .into());
         }
         let bytes = cache.expose().len();
-        if bytes > MAX_CACHE_BYTES {
+        if !crate::rules::native_cache_length_fits(bytes) {
             return Err(CacheDecodeError::Account(SubscriptionError::InvalidAccount));
         }
         let mut storage = policy.admit(IngressClass::Data, decode_plan(bytes)?)?;

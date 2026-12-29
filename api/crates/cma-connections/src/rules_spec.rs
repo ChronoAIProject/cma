@@ -33,6 +33,19 @@ pub open spec fn active_mask_rule(selected: bool, observed: bool, satisfied: boo
     !result <==> (!selected || !observed || satisfied)
 }
 
+pub open spec fn active_subscription_intent_rule(
+    active: Option<(&str, &str)>, services: Seq<&str>, result: Result<Option<&str>, ConnectionError>,
+) -> bool {
+    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+    let selected = service_selected("cma:codex-subscription", services);
+    &&& !subscription ==> result == Ok(None)
+    &&& (subscription && !selected) ==> result == Err(ConnectionError::Invalid)
+    &&& (subscription && selected) ==> match result {
+        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+        _ => false,
+    }
+}
+
 pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {
     !result <==> (bytes == 0 || bytes > 256 || control)
 }
@@ -123,13 +136,13 @@ pub open spec fn native_escaped_bytes_rule(bytes: Seq<u8>, result: Option<usize>
     &&& (result is Some) ==> result->Some_0 as int == json_escaped_bytes(bytes)
 }
 
-pub open spec fn native_request_bytes_rule(kind: NativeRequestKind, version: Seq<u8>, result: Option<usize>) -> bool {
+pub open spec fn native_request_bytes_rule(request: NativeRefreshRequest, version: Seq<u8>, result: Option<usize>) -> bool {
     // Maximum wire lengths including the final LF and, on requests, up to
     // 20 bytes of unsigned decimal ID. Only the initialize request has a version.
-    let maximum = match kind {
-        NativeRequestKind::Initialize => 167 + json_escaped_bytes(version),
-        NativeRequestKind::Initialized => 25,
-        NativeRequestKind::ReadAccount => 83,
+    let maximum = match request {
+        NativeRefreshRequest::Initialize { .. } => 167 + json_escaped_bytes(version),
+        NativeRefreshRequest::Initialized => 25,
+        NativeRefreshRequest::ReadAccount { .. } => 83,
     };
     &&& (result is Some) <==> maximum <= usize::MAX
     &&& (result is Some) ==> result->Some_0 as int == maximum
@@ -246,6 +259,19 @@ pub open spec fn repository_observation_rule(approval: bool, access_target: bool
     !result <==> (!approval || !access_target)
 }
 
+pub open spec fn repository_scope_rule<T>(
+    operation: Option<T>, id: Option<&str>, result: Result<Option<RepositoryScope<'_, T>>, ConnectionError>,
+) -> bool {
+    &&& (operation is None && id is None) ==> result == Ok(None)
+    &&& (operation is None && id is Some) ==> result == Err(ConnectionError::Invalid)
+    &&& (operation is Some && id is None) ==> result == Ok(Some(RepositoryScope::Inventory(operation->Some_0)))
+    &&& (operation is Some && id is Some) ==> match result {
+        Ok(Some(RepositoryScope::Exact { id: selected, operation: requested })) =>
+            selected@ == id->Some_0@ && requested == operation->Some_0,
+        _ => false,
+    }
+}
+
 pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {
     &&& (result is InvalidAccount) <==> observed@ != expected@
     &&& (result is ReadCache) <==> (observed@ == expected@ && success)
@@ -346,6 +372,16 @@ pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, res
     !result <==> (!record_local || !holder_local)
 }
 
+pub open spec fn owned_payload_rule<T>(local: bool, payload: T, result: Option<T>) -> bool {
+    &&& (result is Some) <==> local
+    &&& (result is Some) ==> result->Some_0 == payload
+}
+
+pub open spec fn admitted_error_rule<T>(adapter_local: Option<bool>, error: T, result: Option<T>) -> bool {
+    &&& (result is None) <==> adapter_local == Some(false)
+    &&& (result is Some) ==> result->Some_0 == error
+}
+
 pub open spec fn native_home_rule(
     same_owner: bool, generation: u128, expected: u128, retained_local: bool, requested_local: bool, result: bool,
 ) -> bool {
@@ -360,6 +396,34 @@ pub open spec fn native_directory_rule(
 
 pub open spec fn native_cache_open_error_rule(raw: Option<i32>, invalid: [i32; 3], result: bool) -> bool {
     result <==> (raw is Some && invalid@.contains(raw->Some_0))
+}
+
+pub open spec fn device_url_rule(
+    scheme: &str, host: Option<&str>, path: &str, username: &str, password: Option<&str>,
+    query: Option<&str>, fragment: Option<&str>, result: bool,
+) -> bool {
+    let origin = scheme@ == "https"@ && host is Some && host->Some_0@ == "auth.openai.com"@;
+    let plain = username@.len() == 0 && password is None && query is None && fragment is None;
+    result <==> (origin && plain && path@ == "/codex/device"@)
+}
+
+pub open spec fn native_account_type_rule(account: Option<&str>, result: bool) -> bool {
+    result <==> (account is Some && account->Some_0@ == "chatgpt"@)
+}
+
+pub open spec fn native_cache_length_rule(length: usize, result: bool) -> bool {
+    result <==> length <= 131_072
+}
+
+pub open spec fn native_cache_identity_rule(
+    refresh_nonblank: bool, id_nonblank: bool, account_size: usize, account_control: bool, result: bool,
+) -> bool {
+    !result <==> (!refresh_nonblank || !id_nonblank || account_size == 0 || account_size > 256 || account_control)
+}
+
+pub open spec fn native_cache_payload_rule(parts: [Option<&str>; 4], result: Option<&str>) -> bool {
+    &&& (result is Some) <==> (parts@[0] is Some && parts@[1] is Some && parts@[2] is Some && parts@[3] is None)
+    &&& (result is Some) ==> result->Some_0@ == parts@[1]->Some_0@
 }
 
 pub open spec fn runtime_token_owner_rule(

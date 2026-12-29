@@ -131,6 +131,7 @@ impl NativeCodex {
         Ok(native)
     }
 
+    // formal: blocked — Read the native response and project serde_json, reqwest::Url and UUID facts into device login validation. | native_device_login_keeps_its_exact_endpoint
     pub(crate) async fn login(&mut self) -> Result<DeviceLogin, SubscriptionError> {
         let response = self
             .call("account/login/start", json!({"type":"chatgptDeviceCode"}))
@@ -147,20 +148,7 @@ impl NativeCodex {
             verification_url: field("verificationUrl")?,
             user_code: field("userCode")?,
         };
-        let url = reqwest::Url::parse(&login.verification_url)
-            .map_err(|_| SubscriptionError::InvalidAccount)?;
-        if url.scheme() != "https"
-            || url.host_str() != Some("auth.openai.com")
-            || url.path() != "/codex/device"
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || !crate::rules::valid_device_code(login.user_code.as_bytes())
-            || uuid::Uuid::parse_str(&login.login_id).is_err()
-        {
-            return Err(SubscriptionError::InvalidAccount);
-        }
+        validate_device_login(&login)?;
         Ok(login)
     }
 
@@ -194,7 +182,9 @@ impl NativeCodex {
         let result = self
             .call("account/read", json!({"refreshToken":true}))
             .await?;
-        if result.pointer("/account/type").and_then(Value::as_str) != Some("chatgpt") {
+        if !crate::rules::native_account_type(
+            result.pointer("/account/type").and_then(Value::as_str),
+        ) {
             return Err(SubscriptionError::SignInRequired);
         }
         self.cache().await
@@ -280,6 +270,26 @@ impl NativeCodex {
             }
         }
     }
+}
+
+// formal: blocked — Reqwest URL and UUID parsing supply facts and the checked field predicates preserve the decoded login. | native_device_login_keeps_its_exact_endpoint
+fn validate_device_login(login: &DeviceLogin) -> Result<(), SubscriptionError> {
+    let url = reqwest::Url::parse(&login.verification_url)
+        .map_err(|_| SubscriptionError::InvalidAccount)?;
+    if !crate::rules::valid_device_url(
+        url.scheme(),
+        url.host_str(),
+        url.path(),
+        url.username(),
+        url.password(),
+        url.query(),
+        url.fragment(),
+    ) || !crate::rules::valid_device_code(login.user_code.as_bytes())
+        || uuid::Uuid::parse_str(&login.login_id).is_err()
+    {
+        return Err(SubscriptionError::InvalidAccount);
+    }
+    Ok(())
 }
 
 async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError> {

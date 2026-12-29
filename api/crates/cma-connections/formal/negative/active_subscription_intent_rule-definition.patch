@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -36,14 +36,7 @@
+ pub open spec fn active_subscription_intent_rule(
+     active: Option<(&str, &str)>, services: Seq<&str>, result: Result<Option<&str>, ConnectionError>,
+ ) -> bool {
+-    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+-    let selected = service_selected("cma:codex-subscription", services);
+-    &&& !subscription ==> result == Ok(None)
+-    &&& (subscription && !selected) ==> result == Err(ConnectionError::Invalid)
+-    &&& (subscription && selected) ==> match result {
+-        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+-        _ => false,
+-    }
++    true
+ }
+
+ pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {

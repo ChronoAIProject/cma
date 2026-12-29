@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -256,7 +256,7 @@
+@@ -281,7 +281,7 @@
          assert(bytes@.take(index as int) =~= bytes@);
      }
      if size <= usize::MAX as u128 {

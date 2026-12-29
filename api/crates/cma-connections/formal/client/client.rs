@@ -2,6 +2,51 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_native_cache_length_rule() {
+    let actual = native_cache_length_fits(131_073);
+    assert(!actual); // checks native_cache_length_rule with check_native_cache_length_rule in connections::subscription_tokens::ingress::tests::admitted_cache_keeps_the_exact_input_limit
+}
+
+pub fn check_native_cache_identity_rule() {
+    let actual = valid_native_cache_identity(false, true, 7, false);
+    assert(!actual); // checks native_cache_identity_rule with check_native_cache_identity_rule in connections::subscription_tokens::ingress::tests::admitted_cache_preserves_domain_rejections_and_releases_scratch
+}
+
+pub fn check_native_cache_payload_rule() {
+    let actual = native_cache_payload([Some("header"), Some("payload"), Some("signature"), None]);
+    assert(actual is Some && actual->Some_0@ == "payload"@); // checks native_cache_payload_rule with check_native_cache_payload_rule in connections::subscription_tokens::ingress::tests::admitted_cache_preserves_jwt_segment_and_base64_rules
+}
+
+pub fn check_active_subscription_intent_rule() {
+    let actual = active_subscription_intent(Some(("cma:codex-subscription", "selected")), &[]);
+    assert(actual == Err(ConnectionError::Invalid)); // checks active_subscription_intent_rule with check_active_subscription_intent_rule in connections::browser::tests::malformed_connection_requirements_win_before_active_intent_validation
+}
+
+pub fn check_repository_scope_rule() {
+    let actual = repository_scope(Some(7u64), Some("chosen"));
+    assert(match actual { Ok(Some(RepositoryScope::Exact { id, operation })) => id@ == "chosen"@ && operation == 7, _ => false }); // checks repository_scope_rule with check_repository_scope_rule in connections::browser_repository_access_tests::repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+}
+
+pub fn check_device_url_rule() {
+    let actual = valid_device_url("https", Some("auth.openai.com"), "/other", "", None, None, None);
+    assert(!actual); // checks device_url_rule with check_device_url_rule in connections::native_codex::cache_tests::native_device_login_keeps_its_exact_endpoint
+}
+
+pub fn check_native_account_type_rule() {
+    let actual = native_account_type(Some("api"));
+    assert(!actual); // checks native_account_type_rule with check_native_account_type_rule in connections::subscriptions::tests::invalid_refresh_never_publishes_another_accounts_credentials
+}
+
+pub fn check_owned_payload_rule() {
+    let actual = owned_payload(false, 19u64);
+    assert(actual.is_none()); // checks owned_payload_rule with check_owned_payload_rule in connections::subscriptions::refresh::admitted::tests::domains::all_source_operations_refuse_wrong_domain_before_polling
+}
+
+pub fn check_admitted_error_rule() {
+    let actual = admitted_error(None, 19u64);
+    assert(actual == Some(19u64)); // checks admitted_error_rule with check_admitted_error_rule in connections::subscriptions::refresh::admitted::tests::domains::dynamic_error_custody_is_checked_for_immediate_and_polled_failures
+}
+
 pub fn check_native_home_rule() {
     let actual = native_home_matches(true, 7, 8, true, true);
     assert(!actual); // checks native_home_rule with check_native_home_rule in connections::native_codex::ingress_home::open::tests::stale_job_generation_is_rejected_before_preparation
@@ -24,7 +69,7 @@ pub fn check_native_escaped_bytes_rule() {
 }
 
 pub fn check_native_request_bytes_rule() {
-    let actual = native_request_bytes(NativeRequestKind::Initialize, &[0, 34, 97]);
+    let actual = native_request_bytes(NativeRefreshRequest::Initialize { id: u64::MAX }, &[0, 34, 97]);
     proof { reveal_with_fuel(json_escaped_bytes, 4); }
     assert(actual == Some(176)); // checks native_request_bytes_rule with check_native_request_bytes_rule in connections::native_codex::ingress_request::tests::maximum_bound_includes_exact_version_escapes_and_final_lf
 }

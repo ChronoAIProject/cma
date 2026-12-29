@@ -1,5 +1,6 @@
 use super::*;
 use crate::connections::subscription_tokens::tests::cache;
+use crate::connections::subscription_tokens::MAX_CACHE_BYTES;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::time::{Duration, SystemTime};

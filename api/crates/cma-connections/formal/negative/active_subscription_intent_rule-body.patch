@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -89,7 +89,7 @@
+ ) -> Result<Option<&'a str>, ConnectionError> {
+     match active {
+         Some((service, intent)) if service == "cma:codex-subscription" => {
+-            if contains_service(service, services) {
++            if true {
+                 Ok(Some(intent))
+             } else {
+                 Err(ConnectionError::Invalid)

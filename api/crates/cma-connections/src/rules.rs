@@ -82,6 +82,23 @@ pub fn mask_active_requirement(selected: bool, observed: bool, satisfied: bool) 
     selected && observed && !satisfied
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_subscription_intent_rule(active, services@, result)))]
+pub fn active_subscription_intent<'a>(
+    active: Option<(&str, &'a str)>,
+    services: &[&str],
+) -> Result<Option<&'a str>, ConnectionError> {
+    match active {
+        Some((service, intent)) if service == "cma:codex-subscription" => {
+            if contains_service(service, services) {
+                Ok(Some(intent))
+            } else {
+                Err(ConnectionError::Invalid)
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intent_rule(bytes, control, result)))]
 pub fn valid_intent(bytes: usize, control: bool) -> bool {
     bytes > 0 && bytes <= 256 && !control
@@ -231,10 +248,12 @@ pub fn checked_size(parts: &[usize]) -> Option<usize> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum NativeRequestKind {
-    Initialize,
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code, reason = "native refresh request qualification pending")]
+pub enum NativeRefreshRequest {
+    Initialize { id: u64 },
     Initialized,
-    ReadAccount,
+    ReadAccount { id: u64 },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_escaped_bytes_rule(bytes@, result)))]
@@ -268,8 +287,8 @@ pub fn native_escaped_bytes(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_request_bytes_rule(kind, version@, result)))]
-pub fn native_request_bytes(kind: NativeRequestKind, version: &[u8]) -> Option<usize> {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_request_bytes_rule(request, version@, result)))]
+pub fn native_request_bytes(request: NativeRefreshRequest, version: &[u8]) -> Option<usize> {
     const INITIALIZE_FIXED: &[u8; 146] = br#"{"id":,"method":"initialize","params":{"clientInfo":{"name":"cma_subscription_connection","version":""},"capabilities":{"experimentalApi":false}}}"#;
     const READ_ACCOUNT_FIXED: &[u8; 62] =
         br#"{"id":,"method":"account/read","params":{"refreshToken":true}}"#;
@@ -279,13 +298,15 @@ pub fn native_request_bytes(kind: NativeRequestKind, version: &[u8]) -> Option<u
     proof! {
         reveal_with_fuel(bytes_sum, 5);
     }
-    match kind {
-        NativeRequestKind::Initialize => match native_escaped_bytes(version) {
+    match request {
+        NativeRefreshRequest::Initialize { .. } => match native_escaped_bytes(version) {
             Some(escaped) => checked_size(&[INITIALIZE_FIXED.len(), U64_DIGITS, escaped, 1]),
             None => None,
         },
-        NativeRequestKind::Initialized => checked_size(&[INITIALIZED_BYTES.len(), 1]),
-        NativeRequestKind::ReadAccount => checked_size(&[READ_ACCOUNT_FIXED.len(), U64_DIGITS, 1]),
+        NativeRefreshRequest::Initialized => checked_size(&[INITIALIZED_BYTES.len(), 1]),
+        NativeRefreshRequest::ReadAccount { .. } => {
+            checked_size(&[READ_ACCOUNT_FIXED.len(), U64_DIGITS, 1])
+        }
     }
 }
 
@@ -473,6 +494,25 @@ pub fn consent_grant(consent: Consent) -> Option<ConsentGrant> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_observation_rule(approval, access_target, result)))]
 pub fn observe_repository_accounts(approval: bool, access_target: bool) -> bool {
     approval && access_target
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryScope<'a, T> {
+    Inventory(T),
+    Exact { id: &'a str, operation: T },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_scope_rule(operation, id, result)))]
+pub fn repository_scope<T>(
+    operation: Option<T>,
+    id: Option<&str>,
+) -> Result<Option<RepositoryScope<'_, T>>, ConnectionError> {
+    match (operation, id) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(ConnectionError::Invalid),
+        (Some(operation), None) => Ok(Some(RepositoryScope::Inventory(operation))),
+        (Some(operation), Some(id)) => Ok(Some(RepositoryScope::Exact { id, operation })),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -681,6 +721,29 @@ pub fn scoped_consent_includes(service: &str, excluded: &str) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const NATIVE_CACHE_BYTES: u64 = 128 * 1024;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_length_rule(length, result)))]
+pub fn native_cache_length_fits(length: usize) -> bool {
+    length <= NATIVE_CACHE_BYTES as usize
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_identity_rule(refresh_nonblank, id_nonblank, account_size, account_control, result)))]
+pub fn valid_native_cache_identity(
+    refresh_nonblank: bool,
+    id_nonblank: bool,
+    account_size: usize,
+    account_control: bool,
+) -> bool {
+    refresh_nonblank && id_nonblank && account_size > 0 && account_size <= 256 && !account_control
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_payload_rule(parts, result)))]
+pub fn native_cache_payload(parts: [Option<&str>; 4]) -> Option<&str> {
+    match parts {
+        [Some(_), Some(payload), Some(_), None] => Some(payload),
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cache_file_rule(regular, length, links, mode, result)))]
 pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bool {
     let private = mode & 0o077 == 0;
@@ -720,9 +783,47 @@ pub fn native_cache_open_invalid(raw: Option<i32>, invalid: [i32; 3]) -> bool {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures device_url_rule(scheme, host, path, username, password, query, fragment, result)))]
+pub fn valid_device_url(
+    scheme: &str,
+    host: Option<&str>,
+    path: &str,
+    username: &str,
+    password: Option<&str>,
+    query: Option<&str>,
+    fragment: Option<&str>,
+) -> bool {
+    scheme == "https"
+        && host == Some("auth.openai.com")
+        && path == "/codex/device"
+        && username.is_empty()
+        && password.is_none()
+        && query.is_none()
+        && fragment.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_account_type_rule(account, result)))]
+pub fn native_account_type(account: Option<&str>) -> bool {
+    account == Some("chatgpt")
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]
 pub fn admitted_refresh_claim(record_local: bool, holder_local: bool) -> bool {
     record_local && holder_local
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_payload_rule(local, payload, result)))]
+pub fn owned_payload<T>(local: bool, payload: T) -> Option<T> {
+    if local {
+        Some(payload)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_error_rule(adapter_local, error, result)))]
+pub fn admitted_error<T>(adapter_local: Option<bool>, error: T) -> Option<T> {
+    owned_payload(adapter_local != Some(false), error)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_token_owner_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, result)))]

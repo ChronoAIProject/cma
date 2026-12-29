@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -700,7 +700,7 @@
+@@ -763,7 +763,7 @@
      retained_local: bool,
      requested_local: bool,
  ) -> bool {
