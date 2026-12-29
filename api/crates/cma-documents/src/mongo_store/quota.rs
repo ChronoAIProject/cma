@@ -65,7 +65,7 @@ impl MongoDocumentQuotaStore {
         self
     }
 
-    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters and optional deletion slot from one read view.
+    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters, obligation and slot from one read view. quota_tombstone_owner runs before the obligation lookup, deletion_obligation checks its exact BSON equality, and reclaim_slot_state preserves present, missing or malformed slot evidence. | reclaim_slot_state_boundary
     async fn read_snapshot(
         &self,
         owner: &cma_types::SubjectId,

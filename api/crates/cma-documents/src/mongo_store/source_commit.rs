@@ -189,7 +189,7 @@ impl Publication<'_> {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. Publication CAS and ordered slot writes remain open.
+    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. transaction_insert_miss preserves the original uncertain duplicate. publication_cas checks the live match. Slot writes still depend on the session. | transaction_insert_miss_boundary
     async fn write(
         &self,
         store: &MongoDocumentStore,

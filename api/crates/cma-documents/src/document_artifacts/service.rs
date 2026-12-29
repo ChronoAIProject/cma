@@ -52,7 +52,7 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         self.create_guarded(caller, key, body, None).await
     }
-    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects.
+    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects. | creation_checks_tombstones_first_and_resolves_a_lost_insert_from_storage
     pub(super) async fn create_guarded(
         &self,
         caller: &Caller,
@@ -170,7 +170,7 @@ impl DocumentService {
         let items = crate::rules::ordered_results(observed);
         Ok(DocumentPage { items, next })
     }
-    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, source_integrity and release cover the resulting decisions.
+    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, source_integrity and release cover the resulting decisions. | source_requires_owner_standing_before_and_after_reading_the_blob
     pub async fn source(
         &self,
         caller: &Caller,
