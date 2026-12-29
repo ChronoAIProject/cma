@@ -15,6 +15,8 @@ pub mod auth;
 pub mod diagnostic_format;
 pub mod diagnostic_request;
 pub mod diagnostics;
+#[doc(hidden)]
+pub mod fencing;
 pub mod permissions;
 pub mod profile;
 pub mod provider;

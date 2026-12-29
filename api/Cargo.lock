@@ -575,6 +575,7 @@ dependencies = [
  "bson",
  "cma-runtime-policy",
  "cma-service-auth",
+ "cma-types",
  "futures-util",
  "http-body",
  "http-body-util",
