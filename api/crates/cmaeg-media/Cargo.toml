@@ -12,3 +12,6 @@ test-support = []
 [dependencies]
 infer = { workspace = true }
 cmaeg-core = { path = "../cmaeg-core", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

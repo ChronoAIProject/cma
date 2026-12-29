@@ -139,7 +139,11 @@ mod process {
     use super::{JobLauncher, JobResult, JobSpec};
     use crate::media::transform::{
         argv,
-        outcome::{classify, ClassifyInput, Exit, StderrClass, TransformOutcome, STDERR_HEAD},
+        outcome::{
+            classify, ClassifyInput, CpuLimitSample, Exit, StderrClass, TransformOutcome,
+            STDERR_HEAD,
+        },
+        sandbox::limits::CPU_LIMIT_SECONDS,
         watchdog::{Registration, WatchdogHandle},
     };
     use bytes::BytesMut;
@@ -155,7 +159,7 @@ mod process {
         time::Duration,
     };
     use tokio::{
-        io::AsyncReadExt,
+        io::{unix::AsyncFd, AsyncReadExt, Interest},
         process::{Child, ChildStderr, ChildStdout, Command},
         sync::{OwnedSemaphorePermit, Semaphore},
         time::{sleep_until, timeout_at, Instant},
@@ -292,12 +296,13 @@ mod process {
                 .id()
                 .and_then(|pid| Some((pid, pidfd_open(pid)?)))
                 .and_then(|(pid, pidfd)| self.watch(pid, &pidfd).map(|watch| (pidfd, watch)));
-            let Some((_pidfd, registration)) = watched else {
+            let Some((pidfd, registration)) = watched else {
                 let _ = running.child().start_kill();
                 let _ = running.child().wait().await;
                 drop(running.reaped());
                 return JobResult::unavailable(TransformOutcome::SandboxUnavailable);
             };
+            let pidfd = AsyncFd::with_interest(pidfd, Interest::READABLE).ok();
             let errors_before = self.watchdog.as_ref().map(WatchdogHandle::sample_errors);
             let (Some(stdout), Some(stderr)) =
                 (running.child().stdout.take(), running.child().stderr.take())
@@ -306,9 +311,10 @@ mod process {
             };
             let truncate = matches!(spec.op, argv::JobOp::Audio(_));
             let mut deadline_killed = false;
-            let (output, status) = drive(
+            let (output, observed_exit) = drive(
                 &mut running,
                 Pipes { stdout, stderr },
+                pidfd.as_ref(),
                 &spec,
                 truncate,
                 deadline,
@@ -316,9 +322,12 @@ mod process {
             )
             .await;
             let elapsed = spawned_at.elapsed();
+            let Some((status, profile_seconds)) = observed_exit else {
+                return JobResult::unavailable(TransformOutcome::SandboxUnavailable);
+            };
             let cpu = children_cpu().saturating_sub(cpu_before);
-            drop(running.reaped());
             let watchdog_killed = registration.is_some_and(Registration::finish);
+            drop(running.reaped());
             let errors = self.watchdog.as_ref().map(WatchdogHandle::sample_errors);
             if errors > errors_before {
                 tracing::warn!(
@@ -326,16 +335,15 @@ mod process {
                     "the memory watchdog could not read or signal during a media job"
                 );
             }
-            let exit = match status {
-                Some(status) => exit_of(status),
-                None => return JobResult::unavailable(TransformOutcome::SandboxUnavailable),
-            };
             let outcome = classify(&ClassifyInput {
                 deadline_killed,
                 watchdog_killed,
                 overflow_killed: output.overflowed,
-                exit,
-                cpu,
+                exit: exit_of(status),
+                cpu_limit: profile_seconds.map(|profile_seconds| CpuLimitSample {
+                    hard_seconds: CPU_LIMIT_SECONDS,
+                    profile_seconds,
+                }),
                 output_valid: true,
             });
             JobResult {
@@ -358,11 +366,12 @@ mod process {
     async fn drive(
         running: &mut Running,
         mut pipes: Pipes,
+        pidfd: Option<&AsyncFd<OwnedFd>>,
         spec: &JobSpec,
         truncate: bool,
         deadline: Instant,
         deadline_killed: &mut bool,
-    ) -> (Output, Option<ExitStatus>) {
+    ) -> (Output, Option<(ExitStatus, Option<u64>)>) {
         let mut output = Output {
             stdout: BytesMut::with_capacity(spec.stdout_headroom + spec.stdout_cap),
             stderr: Vec::with_capacity(STDERR_HEAD),
@@ -395,7 +404,7 @@ mod process {
                         output.stderr.extend_from_slice(&err_chunk[..count.min(room)]);
                     }
                 },
-                exit = running.child().wait(), if status.is_none() => match exit {
+                exit = wait_for_exit(running.child(), pidfd), if status.is_none() => match exit {
                     Ok(exit) => status = Some(exit),
                     Err(error) => {
                         tracing::warn!(kind = ?error.kind(), "media job could not be awaited");
@@ -409,6 +418,38 @@ mod process {
             }
         }
         (output, status)
+    }
+
+    /// A process pidfd becomes readable after the thread group exits. Read
+    /// the final profiling clock while the zombie still owns the PID. If
+    /// observation fails, reap as usual and classify without a clock sample.
+    async fn wait_for_exit(
+        child: &mut Child,
+        pidfd: Option<&AsyncFd<OwnedFd>>,
+    ) -> std::io::Result<(ExitStatus, Option<u64>)> {
+        let profile_seconds = match pidfd {
+            Some(pidfd) if pidfd.readable().await.is_ok() => child.id().and_then(profile_seconds),
+            _ => None,
+        };
+        let status = child.wait().await?;
+        Ok((status, profile_seconds))
+    }
+
+    /// Linux MAKE_PROCESS_CPUCLOCK(pid, CPUCLOCK_PROF), the same thread-group
+    /// clock the kernel compares with RLIMIT_CPU. The limit is in whole
+    /// seconds, so tv_sec suffices for the comparison.
+    fn profile_seconds(pid: u32) -> Option<u64> {
+        let pid = libc::pid_t::try_from(pid).ok()?;
+        let clock = !pid << 3;
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: time is a valid output pointer. The kernel validates clock.
+        if unsafe { libc::clock_gettime(clock, &mut time) } != 0 {
+            return None;
+        }
+        u64::try_from(time.tv_sec).ok()
     }
 
     fn exit_of(status: ExitStatus) -> Exit {
@@ -442,5 +483,31 @@ mod process {
                 + Duration::from_micros(u64::try_from(value.tv_usec).unwrap_or(0))
         };
         time(usage.ru_utime) + time(usage.ru_stime)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[tokio::test]
+        async fn reads_the_profile_clock_before_reaping_a_cpu_limit_kill() {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", "ulimit -t 1 || exit 2; while :; do :; done"])
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let pidfd = pidfd_open(child.id().unwrap()).unwrap();
+            let pidfd = AsyncFd::with_interest(pidfd, Interest::READABLE).unwrap();
+
+            let (status, seconds) = tokio::time::timeout(
+                Duration::from_secs(30),
+                wait_for_exit(&mut child, Some(&pidfd)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(status.signal(), Some(libc::SIGKILL));
+            assert!(seconds.is_some_and(|seconds| seconds >= 1), "{seconds:?}");
+        }
     }
 }
