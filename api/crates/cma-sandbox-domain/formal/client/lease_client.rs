@@ -194,4 +194,17 @@ pub fn check_lease_identity(earlier: &ActiveOpLease, current: &ActiveOpLease) {
         && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7); // checks lease_identity_rule with check_lease_identity in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
 }
 
+pub fn check_lease_observation(lease: &ActiveOpLease) {
+    use cma_sandbox_domain::lease::lease_facts;
+    let observed = lease.observe();
+    assert(observed.fence == lease_facts(lease).2 && observed.until_ms == lease_facts(lease).5); // checks lease_observation_rule with check_lease_observation in lease_cases::lease_observation_projects_the_claim_fields
+}
+
+pub fn check_valid_removal(lease: &ActiveOpLease) {
+    use cma_sandbox_domain::lease::{valid_removal, RemovalIdentity};
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    let result = valid_removal(WorkspaceStatus::Removing, 7, lease, Some(RemovalIdentity::Revision(8)));
+    assert(!result); // checks valid_removal_rule with check_valid_removal in lease_cases::removal_custody_uses_the_admitted_revision_and_original_fence
+}
+
 }

@@ -160,6 +160,21 @@ check = "exports"
 text = "Define numbered operation leases, fixed execution budgets, and the admission, renewal, and custody transitions over supplied values."
 items = [
     "lease",
+    "lease::LeaseObservation",
+    "lease::LeaseObservation::deadline_ms",
+    "lease::LeaseObservation::fence",
+    "lease::LeaseObservation::id",
+    "lease::LeaseObservation::kind",
+    "lease::LeaseObservation::origin",
+    "lease::LeaseObservation::owner",
+    "lease::LeaseObservation::phase",
+    "lease::LeaseObservation::until_ms",
+    "lease::ActiveOpLease::observe",
+    "lease::RemovalIdentity",
+    "lease::RemovalIdentity::PredecessorFence",
+    "lease::RemovalIdentity::Revision",
+    "lease::valid_removal",
+    "lease::budget_seconds",
     "lease::ActiveOpLease",
     "lease::ActiveOpLease::LEASE_DURATION",
     "lease::ActiveOpLease::RENEWAL_INTERVAL",
@@ -204,7 +219,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the core model directly calls these lifecycle, request admission and placement rules."
-crates = ["layer2-core"]
+crates = ["layer2-core", "cma-operation-runner"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
