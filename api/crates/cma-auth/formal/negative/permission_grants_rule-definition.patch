@@ -1,10 +1,10 @@
 --- a/src/permissions_spec.rs
 +++ b/src/permissions_spec.rs
 @@ -45,4 +45,5 @@
- pub open spec fn permission_grants_rule(name: &str, result: &[Capability]) -> bool {
--    forall |capability: Capability| #[trigger] result@.contains(capability)
+ pub open spec fn permission_grants_rule(name: &str, result: Seq<Capability>) -> bool {
+-    forall |capability: Capability| #[trigger] result.contains(capability)
 -        == permission_grants_capability(name, capability)
 +    forall |capability: Capability|
 +        (!(name@ =~= "*"@) || capability != Capability::ConfigurePlatform)
-+            ==> #[trigger] result@.contains(capability) == permission_grants_capability(name, capability)
++            ==> #[trigger] result.contains(capability) == permission_grants_capability(name, capability)
  }

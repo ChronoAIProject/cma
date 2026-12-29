@@ -1,4 +1,7 @@
 --- a/src/actor_rules_spec.rs
 +++ b/src/actor_rules_spec.rs
-@@ -90,1 +89,0 @@
--        && facts.event_channel@ =~= facts.actor_channel@
+@@ -96,3 +96,3 @@
+     match result {
+-        Ok(()) => valid,
++        Ok(()) => valid || !(facts.event_channel@ =~= facts.actor_channel@),
+         Err(error) => !valid && crate::fencing::malformed_record_error(error, "actor link origin is invalid"),
