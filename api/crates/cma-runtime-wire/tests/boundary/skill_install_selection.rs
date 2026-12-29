@@ -76,7 +76,7 @@ fn skill_install_retains_identity_and_validates_exact_receipt_fields() {
     assert_eq!(receipt.archive_sha256, "a".repeat(64));
     for literal in [
         r#"{"operation_id":"op","request_sha256":"digest","agent_id":"a","skill":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"}}"#,
-        r#"{"operation_id":"op","request_sha256":"digest","agent_id":"a","skill":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"},"upgrade":{"sequence":7,"expected_current":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"}}}"#,
+        r#"{"operation_id":"op","request_sha256":"digest","agent_id":"a","skill":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"},"upgrade":{"sequence":7,"previous":{"id":"s","archive_sha256":"archive","source_url":"https://example.invalid/archive"},"previous_receipt":null}}"#,
     ] {
         let request: AgentSkillInstallRequest = serde_json::from_str(literal).unwrap();
         assert_eq!(serde_json::to_string(&request).unwrap(), literal);
@@ -85,6 +85,9 @@ fn skill_install_retains_identity_and_validates_exact_receipt_fields() {
     assert!(install.has_valid_sha256());
     install.skill.version = Some("2".into());
     assert!(!install.has_valid_sha256());
+    let receipt_bytes = r#"{"operation_id":"op","request_sha256":"digest","agent_id":"a","skill_id":"s","archive_sha256":"archive"}"#;
+    let decoded: AgentSkillInstallReceipt = serde_json::from_str(receipt_bytes).unwrap();
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), receipt_bytes);
     let mut upgrade = AgentSkillInstallRequest::upgrade(slot, current, previous, None, 7);
     assert_eq!(
         upgrade.operation_id,
