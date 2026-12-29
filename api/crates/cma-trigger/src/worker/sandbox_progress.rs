@@ -306,6 +306,7 @@ fn service_grant_failure(sandbox: &Sandbox) -> Option<layer2_core::ServiceId> {
     .then(|| layer2_core::ServiceId::new(&failure.detail))
 }
 
+// formal: no decision — Construct the fixed invalid-Sandbox refusal.
 fn invalid_sandbox() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_sandbox_invalid",
@@ -313,6 +314,7 @@ fn invalid_sandbox() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed Sandbox recovery mismatch refusal.
 pub(super) fn invalid_sandbox_result() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "sandbox_effect_mismatch",
@@ -320,6 +322,7 @@ pub(super) fn invalid_sandbox_result() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed Sandbox service-failure mismatch refusal.
 fn invalid_service_failure() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "sandbox_service_failure_invalid",
@@ -327,6 +330,7 @@ fn invalid_service_failure() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed invalid discovered Workspace refusal.
 fn invalid_discovered_workspace() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "discovered_workspace_invalid",
@@ -334,6 +338,7 @@ fn invalid_discovered_workspace() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed terminal Sandbox provisioning refusal.
 fn sandbox_terminal() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "sandbox_provisioning_failed",

@@ -252,6 +252,7 @@ fn valid_workspace(
         && origin_valid
 }
 
+// formal: no decision — Construct the fixed invalid-Workspace refusal.
 fn invalid_workspace() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_workspace_invalid",
@@ -259,6 +260,7 @@ fn invalid_workspace() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed terminal Workspace provisioning refusal.
 fn workspace_terminal() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "workspace_provisioning_failed",

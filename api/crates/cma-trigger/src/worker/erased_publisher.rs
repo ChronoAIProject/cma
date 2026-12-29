@@ -11,6 +11,7 @@ use layer2_core::trigger_domain::{
     Launch, LaunchEffectKind, LaunchEffectState, LaunchWorkStep, ResolvedResource, TriggerTarget,
 };
 
+// formal: no decision — Construct the fixed publisher-retirement refusal.
 pub(super) fn retired() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "trigger_retired",
@@ -227,6 +228,7 @@ impl LaunchWorker {
     }
 }
 
+// formal: no decision — Construct the fixed retained-conversation refusal.
 fn invalid_existing() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_existing_conversation_invalid",

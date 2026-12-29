@@ -109,6 +109,7 @@ impl LaunchWorker {
     }
 }
 
+// formal: no decision — Construct the fixed existing-conversation refusal.
 fn invalid_existing() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_existing_conversation_invalid",

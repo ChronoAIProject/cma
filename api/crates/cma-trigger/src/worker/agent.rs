@@ -554,6 +554,7 @@ fn expected_first_message<'a>(
     }
 }
 
+// formal: no decision — Construct the fixed invalid-Agent refusal.
 fn invalid_agent() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_agent_invalid",
@@ -561,6 +562,7 @@ fn invalid_agent() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed invalid first-message evidence refusal.
 fn invalid_first_message() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_first_message_invalid",
@@ -568,6 +570,7 @@ fn invalid_first_message() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed terminal Agent provisioning refusal.
 fn agent_terminal() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "agent_start_failed",

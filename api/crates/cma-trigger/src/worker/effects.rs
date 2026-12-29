@@ -266,6 +266,7 @@ fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
     valid_resource_id(value, prefix)
 }
 
+// formal: no decision — Construct the fixed invalid durable effect refusal.
 fn invalid_effect() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_effect_invalid",
@@ -273,6 +274,7 @@ fn invalid_effect() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed invalid effect-result refusal.
 fn invalid_effect_result() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_effect_result_invalid",
