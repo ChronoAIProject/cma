@@ -58,6 +58,7 @@ impl AuthState {
                 profile: Profile::default(),
                 delegated_credential: None,
                 asserted_person: false,
+                approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
             }));
         };
         if state.subject != login.subject {

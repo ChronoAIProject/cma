@@ -129,7 +129,8 @@ pub(super) fn compose(
             .with_cancel_wake(tools.cancel_wake)
             .with_model_credit_required(tools.model_credit_required)
             .with_model_funding(tools.model_funding);
-    let service = AgentAccessService::new(stores.sandbox_model.clone(), auth.clone(), policy);
+    let service = AgentAccessService::new(stores.sandbox_model.clone(), auth.clone(), policy)
+        .with_proxy_approvals(auth.clone());
     let service = if tools.github_connection_approval {
         service.with_github_approval(auth.clone(), broker.clone())
     } else {

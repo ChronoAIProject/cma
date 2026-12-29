@@ -152,6 +152,7 @@ async fn authenticated_request_context_matches_fresh_provider_evidence_without_e
         profile: crate::auth::profile::Profile::default(),
         delegated_credential: Some("fixture-credential".into()),
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     };
     let request = fixture.auth.resource_request_context(&resolved);
     assert!(request.validate_principal());

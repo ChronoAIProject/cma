@@ -14,6 +14,15 @@ pub struct AuthenticatedResourceCaller {
     pub credential: Option<DelegatedCredential>,
 }
 
+impl AuthenticatedResourceCaller {
+    pub(crate) fn approval_context(&self) -> (&CallerContext, Option<&str>) {
+        (
+            &self.context,
+            self.credential.as_ref().map(DelegatedCredential::value),
+        )
+    }
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedResourceCaller {
     type Rejection = crate::auth::NotAuthenticated;
 

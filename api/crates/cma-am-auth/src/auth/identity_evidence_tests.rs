@@ -29,6 +29,7 @@ fn evidence() -> VerifiedSubject {
         independent_commands: false,
         api_expires_at: None,
         token_expires_at: None,
+        agent_key_id: None,
         verification: None,
     }
 }
@@ -89,6 +90,7 @@ fn stamps_bind_exact_authority_and_expiry_but_not_display_or_permission_order() 
                 PermissionEvidence::Active(vec!["permission-a ".into(), "permission-b".into()])
         },
         |e: &mut VerifiedSubject| e.independent_commands = true,
+        |e: &mut VerifiedSubject| e.agent_key_id = Some("parent".into()),
         |e: &mut VerifiedSubject| {
             e.api_expires_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(5))
         },

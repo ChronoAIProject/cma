@@ -18,6 +18,7 @@ async fn cold_discovery_is_shared_across_one_hundred_independently_verified_subj
                     &headers,
                     false,
                     None,
+                    None,
                     false,
                     if i % 2 == 0 {
                         BearerUse::Profile

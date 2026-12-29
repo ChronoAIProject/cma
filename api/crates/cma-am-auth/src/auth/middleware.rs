@@ -10,6 +10,7 @@ use axum::{
     Json,
 };
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
+use layer2_core::resource_access::{CallerContext, CredentialSource};
 
 use super::{bearer_authorization::BearerUse, AuthState};
 use layer2_core::dependency_diagnostics::{
@@ -21,7 +22,7 @@ mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
 
-use ambient_routes::bypasses_ambient_auth;
+use ambient_routes::{bypasses_ambient_auth, is_personal_inventory};
 
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
@@ -128,19 +129,7 @@ async fn attach_subject_inner(
             .get::<axum::extract::MatchedPath>()
             .map(|path| path.as_str()),
     );
-    let capture_relay = request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .is_some_and(|path| match (request.method().as_str(), path.as_str()) {
-            ("GET", "/api/v1/agents/{id}/models") | ("PATCH", "/api/v1/agents/{id}/settings") => {
-                true
-            }
-            ("GET", "/api/v1/agents/{id}/files/content") => request
-                .extensions()
-                .get::<super::relay::ReuseFilePreviewIdentity>()
-                .is_some(),
-            _ => false,
-        });
+    let capture_relay = ambient_routes::capture_relay(&request);
     // Submissions and reads share issuer capacity. Interrupt, stop and queue
     // controls keep their immediate path, including an expedited shared check.
     let bearer_use = if request.uri().path() == "/auth/session" {
@@ -188,9 +177,11 @@ async fn attach_subject_inner(
         BearerUse::Request
     };
     // Keep the resolver's state out of each diagnostic scope's future.
+    let mut approval = None;
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
+        ambient_routes::approval_target(&request).map(|_| &mut approval),
         (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
         lookup,
         bearer_use,
@@ -220,16 +211,11 @@ async fn attach_subject_inner(
         crate::request_observation::Consumer::Unknown,
         |(request, _)| match request.credential_source {
             _ if verified_proxy => crate::request_observation::Consumer::Nyxid,
-            layer2_core::resource_access::CredentialSource::IdentityProxy { .. } => {
-                crate::request_observation::Consumer::Nyxid
-            }
-            layer2_core::resource_access::CredentialSource::Independent { .. }
-            | layer2_core::resource_access::CredentialSource::Binding => {
+            CredentialSource::IdentityProxy { .. } => crate::request_observation::Consumer::Nyxid,
+            CredentialSource::Independent { .. } | CredentialSource::Binding => {
                 crate::request_observation::Consumer::DirectApi
             }
-            layer2_core::resource_access::CredentialSource::Retained
-                if matches!(auth.mode, super::AuthMode::Provider { .. }) =>
-            {
+            CredentialSource::Retained if matches!(auth.mode, super::AuthMode::Provider { .. }) => {
                 crate::request_observation::Consumer::PublicUser
             }
             _ => crate::request_observation::Consumer::Unknown,
@@ -265,6 +251,7 @@ async fn attach_subject_inner(
         }
     };
     let mut request_evidence = None;
+    let mut origin = None;
     if let Some((resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
         let post_auth_input = post_auth::PostAuthInput::from_request(
@@ -329,11 +316,13 @@ async fn attach_subject_inner(
                 Err(_) => tracing::debug!("desktop renewable authority unavailable"),
             }
         }
-        request
-            .extensions_mut()
-            .insert(auth.resource_request_context(&resolved));
+        let context = auth.resource_request_context(&resolved);
+        request.extensions_mut().insert(context);
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
+        }
+        if let Some(proof) = approval.filter(|_| verified_proxy && resolved.binding.is_none()) {
+            request.extensions_mut().insert(proof);
         }
         let path = request.uri().path();
         let person = super::nyxid_proxy::guild_share_person(&resolved, verified_proxy, path);
@@ -352,6 +341,7 @@ async fn attach_subject_inner(
                 "Runtime settings require an operator acting on their own behalf.",
             );
         }
+        origin = Some(resolved.approval_origin);
         if let Some(value) = resolved.delegated_credential {
             request
                 .extensions_mut()
@@ -369,16 +359,16 @@ async fn attach_subject_inner(
             .extensions_mut()
             .insert(AuthenticatedSubject(resolved.subject));
     }
+    let context = browser_proof
+        .as_ref()
+        .and_then(|_| request.extensions().get::<CallerContext>().cloned());
+    let run =
+        super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request));
+    let response = match origin {
+        Some(origin) => origin.scope(run).await,
+        None => run.await,
+    };
     if let Some(proof) = browser_proof {
-        let context = request
-            .extensions()
-            .get::<layer2_core::resource_access::CallerContext>()
-            .cloned();
-        let response = super::identity_lifetime::run_with_request_evidence(
-            request_evidence,
-            next.run(request),
-        )
-        .await;
         let Some(context) = context else {
             return layer1_public::responses::v2::authentication_required();
         };
@@ -390,7 +380,7 @@ async fn attach_subject_inner(
             Err(_) => layer1_public::responses::v2::authentication_required(),
         };
     }
-    super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request)).await
+    response
 }
 
 async fn attach_file_preview_peer(
@@ -442,18 +432,6 @@ async fn attach_file_preview_peer(
         Ok(response) if receipt.require_time().is_ok() => response,
         _ => StatusCode::UNAUTHORIZED.into_response(),
     }
-}
-
-fn is_personal_inventory(request: &axum::extract::Request) -> bool {
-    let path = request.uri().path();
-    request.method() == axum::http::Method::GET
-        && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes")
-        && !request.uri().query().is_some_and(|query| {
-            url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
-                key == "organization"
-                    || (path == "/api/v1/sandboxes" && key == "shared" && value != "false")
-            })
-        })
 }
 
 pub fn identity_failure() -> Response {

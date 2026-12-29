@@ -110,7 +110,7 @@ async fn proxy_callers_retain_the_signing_key_failure_on_fetch_and_cooldown() {
     headers.insert(HEADER, token.parse().unwrap());
 
     for _ in 0..2 {
-        let (result, failure) = capture(auth.proxy_request(&headers, false)).await;
+        let (result, failure) = capture(auth.proxy_request(&headers, false, None)).await;
         assert!(matches!(result, Err(ref e) if *e == crate::auth::identity_retry::unavailable()));
         assert_eq!(
             failure,
