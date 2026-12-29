@@ -8,4 +8,4 @@
 +    !out ==> !is_read || !unexpired
  }
 
- }
+ pub open spec fn organization_share_grant(

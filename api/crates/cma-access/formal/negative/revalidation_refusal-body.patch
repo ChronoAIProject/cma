@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -215,7 +215,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revalidation_refusal(usable, stale_candidate, out)))]
+ pub fn needs_revalidation(usable: bool, stale_candidate: bool) -> bool {
+-    stale_candidate && !usable
++    stale_candidate
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures fresh_membership(single, current, observed_in_operation, out)))]

@@ -88,9 +88,8 @@ pub async fn issue_release<L: ReleaseIssuance>(
     ledger.require_admitting(authority)?;
     ledger.validate_live(authority).await?;
     permit.validate()?;
-    if &permit.basis != ledger.basis(authority) {
-        return Err(ExecutionError::AuthorityChanged);
-    }
+    crate::rules::matching_release_basis(&permit.basis == ledger.basis(authority))
+        .map_err(|_| ExecutionError::AuthorityChanged)?;
     let permit = ledger.issue(authority, permit).await?;
     Ok(OwnedReleasePermit { permit })
 }

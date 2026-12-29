@@ -185,3 +185,53 @@ pub fn delegation_allowed(
 pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
     is_read && unexpired
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationShareGrant {
+    ViewOnly,
+    AgentInteraction,
+    SandboxManagement,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_share_grant(role_share, admin, whole_sandbox, isolated, compatible_sandbox, out)))]
+pub fn organization_share(
+    role_share: bool,
+    admin: bool,
+    whole_sandbox: bool,
+    isolated: bool,
+    compatible_sandbox: bool,
+) -> OrganizationShareGrant {
+    if role_share && admin {
+        if whole_sandbox {
+            return OrganizationShareGrant::SandboxManagement;
+        }
+        if isolated || compatible_sandbox {
+            return OrganizationShareGrant::AgentInteraction;
+        }
+    }
+    OrganizationShareGrant::ViewOnly
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revalidation_refusal(usable, stale_candidate, out)))]
+pub fn needs_revalidation(usable: bool, stale_candidate: bool) -> bool {
+    stale_candidate && !usable
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures fresh_membership(single, current, observed_in_operation, out)))]
+pub fn membership_usable(single: bool, current: bool, observed_in_operation: bool) -> bool {
+    single && current && observed_in_operation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
+pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
+    if same_basis {
+        Ok(())
+    } else {
+        Err(BasisMismatch)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BasisMismatch;

@@ -92,4 +92,27 @@ pub open spec fn request_bound_authority(is_read: bool, unexpired: bool, out: bo
     !out <==> !is_read || !unexpired
 }
 
+pub open spec fn organization_share_grant(
+    role_share: bool, admin: bool, whole: bool, isolated: bool, full_grant: bool,
+    result: OrganizationShareGrant,
+) -> bool {
+    let write = role_share && admin && (whole || isolated || full_grant);
+    &&& (result == OrganizationShareGrant::ViewOnly <==> !write)
+    &&& (result == OrganizationShareGrant::AgentInteraction <==> write && !whole)
+    &&& (result == OrganizationShareGrant::SandboxManagement <==> write && whole)
+}
+
+pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
+    out <==> stale_candidate && !usable
+}
+
+pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
+    !out <==> !single || !current || !observed_in_operation
+}
+
+pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {
+    &&& (out == Ok(()) <==> same_basis)
+    &&& (!same_basis ==> out == Err(BasisMismatch))
+}
+
 }

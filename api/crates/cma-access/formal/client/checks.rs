@@ -165,3 +165,43 @@ pub fn check_phase_status() {
 }
 
 }
+
+verus! {
+
+pub fn check_organization_share() {
+    let unsafe_narrow = organization_share(true, true, false, false, false);
+    assert(unsafe_narrow == OrganizationShareGrant::ViewOnly); // checks organization_share_grant with check_organization_share in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    let safe_narrow = organization_share(true, true, false, false, true);
+    assert(safe_narrow == OrganizationShareGrant::AgentInteraction);
+    let whole = organization_share(true, true, true, false, false);
+    assert(whole == OrganizationShareGrant::SandboxManagement);
+    let member = organization_share(true, false, true, true, true);
+    assert(member == OrganizationShareGrant::ViewOnly);
+}
+
+pub fn check_revalidation_refusal() {
+    let independent = needs_revalidation(true, true);
+    assert(!independent); // checks revalidation_refusal with check_revalidation_refusal in authorization::revocation_and_expired_optional_grants_preserve_independent_access
+    let expired_only = needs_revalidation(false, true);
+    assert(expired_only);
+    let no_candidate = needs_revalidation(false, false);
+    assert(!no_candidate);
+}
+
+pub fn check_membership_freshness() {
+    let outside_operation = membership_usable(true, true, false);
+    assert(!outside_operation); // checks fresh_membership with check_membership_freshness in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+    let ambiguous = membership_usable(false, true, true);
+    assert(!ambiguous);
+    let fresh = membership_usable(true, true, true);
+    assert(fresh);
+}
+
+pub fn check_release_basis() {
+    let other = matching_release_basis(false);
+    assert(other == Err(BasisMismatch)); // checks release_basis_match with check_release_basis in release::release_preserves_refusal_order_and_returns_the_store_issued_permit
+    let same = matching_release_basis(true);
+    assert(same == Ok(()));
+}
+
+}

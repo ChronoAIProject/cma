@@ -1,9 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -183,5 +183,5 @@
+@@ -183,7 +183,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(is_read, unexpired, out)))]
  pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
 -    is_read && unexpired
 +    is_read || unexpired
  }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

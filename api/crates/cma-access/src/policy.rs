@@ -8,7 +8,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, CapabilityResult},
+    rules::{self, CapabilityResult, OrganizationShareGrant},
     CallerContext,
 };
 
@@ -233,27 +233,38 @@ impl AccessDecision {
             let whole_sandbox = matches!(share.selector, ResourceSelector::Sandbox { .. });
             let mut granted = Self::empty();
             granted.grant_view(whole_sandbox);
-            if share.mode == ShareMode::OrgRoles && evidence.role == OrganizationRole::Admin {
-                // An unsafe narrow grant never gains interaction, even if a
-                // historical creation check ran before the Sandbox changed.
-                if whole_sandbox
-                    || scope.sharing_isolation == SharingIsolation::IndependentlyIsolated
-                    || shares.iter().any(|other| {
-                        other.validate()
-                            && other.owner == scope.owner
-                            && other.target_org_id == share.target_org_id
-                            && other.mode == ShareMode::OrgRoles
-                            && other.revoked_at.is_none()
-                            && matches!(&other.selector, ResourceSelector::Sandbox { sandbox_id }
-                                if sandbox_id == &scope.sandbox_id)
-                    })
-                {
+            let role_share = share.mode == ShareMode::OrgRoles;
+            let admin = evidence.role == OrganizationRole::Admin;
+            let isolated = scope.sharing_isolation == SharingIsolation::IndependentlyIsolated;
+            let compatible_sandbox = role_share
+                && admin
+                && !whole_sandbox
+                && !isolated
+                && shares.iter().any(|other| {
+                    other.validate()
+                        && other.owner == scope.owner
+                        && other.target_org_id == share.target_org_id
+                        && other.mode == ShareMode::OrgRoles
+                        && other.revoked_at.is_none()
+                        && matches!(&other.selector, ResourceSelector::Sandbox { sandbox_id }
+                            if sandbox_id == &scope.sandbox_id)
+                });
+            // An unsafe narrow grant never gains interaction, even if a
+            // historical creation check ran before the Sandbox changed.
+            match rules::organization_share(
+                role_share,
+                admin,
+                whole_sandbox,
+                isolated,
+                compatible_sandbox,
+            ) {
+                OrganizationShareGrant::ViewOnly => {}
+                OrganizationShareGrant::AgentInteraction => granted.grant_interaction(),
+                OrganizationShareGrant::SandboxManagement => {
                     granted.grant_interaction();
-                    if whole_sandbox {
-                        granted
-                            .capabilities
-                            .insert(ResourceCapability::ManageSandbox);
-                    }
+                    granted
+                        .capabilities
+                        .insert(ResourceCapability::ManageSandbox);
                 }
             }
             result.observe_membership(evidence, granted, Some(share));
@@ -261,7 +272,7 @@ impl AccessDecision {
                 .share_revisions
                 .push((share.id.clone(), share.revision));
         }
-        if result.capabilities.is_empty() && needs_revalidation {
+        if rules::needs_revalidation(!result.capabilities.is_empty(), needs_revalidation) {
             return Err(AccessError::RevalidationRequired);
         }
         Ok(result)
@@ -431,11 +442,11 @@ fn membership<'a>(
     let Some(evidence) = matches.next() else {
         return Ok(None);
     };
-    if matches.next().is_some()
-        || !evidence.is_current(&context.credential, now)
-        || matches!(purpose, AccessPurpose::Mutation { started_at }
-            if started_at > now || evidence.observed_at < started_at)
-    {
+    let single = matches.next().is_none();
+    let current = single && evidence.is_current(&context.credential, now);
+    let observed_in_operation = !matches!(purpose, AccessPurpose::Mutation { started_at }
+        if started_at > now || evidence.observed_at < started_at);
+    if !rules::membership_usable(single, current, observed_in_operation) {
         return Err(AccessError::RevalidationRequired);
     }
     Ok(Some(evidence))

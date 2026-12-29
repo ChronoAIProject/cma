@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -103,7 +103,7 @@
+ }
+
+ pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
+-    out <==> stale_candidate && !usable
++    out <==> stale_candidate
+ }
+
+ pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
