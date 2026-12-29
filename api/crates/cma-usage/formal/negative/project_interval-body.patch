@@ -1,9 +1,9 @@
 --- a/src/allocated_evidence.rs
 +++ b/src/allocated_evidence.rs
-@@ -101,5 +101,5 @@
-         facts,
-         next_second: next,
--        complete: next == stop,
-+        complete: next != stop,
-     })
- }
+@@ -45,5 +45,5 @@
+ ) -> Result<Projection, UsageError> {
+     if !rules::minute_cursor(start, stop, cursor) {
+-        return Err(UsageError::InvalidTime);
++        return Err(UsageError::Conflict);
+     }
+     let whole = allocation.usage(stop - start)?;

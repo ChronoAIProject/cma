@@ -197,3 +197,53 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
         "Invalid filter option query.",
     );
 }
+
+#[test]
+fn query_literal_fields_keep_unicode_blank_and_byte_boundaries() {
+    let mut owner = OwnerQuery {
+        search: "\u{a0}\u{2003}\u{3000}".into(),
+        limit: Some(0),
+        cursor: None,
+    };
+    invalid(
+        owner.validate().unwrap_err(),
+        "Owner search must be a literal prefix of at most 128 characters.",
+    );
+
+    owner.search = "\u{200b}".into();
+    owner.limit = None;
+    assert_eq!(owner.validate().unwrap(), 50);
+    owner.search = "é".repeat(64);
+    assert_eq!(owner.validate().unwrap(), 50);
+    owner.search.push('é');
+    invalid(
+        owner.validate().unwrap_err(),
+        "Owner search must be a literal prefix of at most 128 characters.",
+    );
+
+    let mut series = SeriesQuery {
+        metric: Metric::Cpu,
+        group_by: GroupBy::Owner,
+        series_id: Some("\u{202f}".into()),
+        top: None,
+    };
+    assert!(matches!(
+        series.validate(false),
+        Err(MetricsError::Forbidden)
+    ));
+    invalid(
+        series.validate(true).unwrap_err(),
+        "Invalid series selection; top must be from 1 through 20.",
+    );
+    series.series_id = Some("\u{200b}".into());
+    assert_eq!(series.validate(true).unwrap(), 10);
+
+    let input = serde_json::from_value::<ReportInput>(json!({
+        "filters": {"owner": "\u{3000}", "search": "ordinary"}
+    }))
+    .unwrap();
+    invalid(
+        input.validate(100_001).unwrap_err(),
+        "Invalid owner or runtime version.",
+    );
+}

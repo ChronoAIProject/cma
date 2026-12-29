@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::report_validation::{self, QueryRefusal};
+use crate::report_validation::{self, QueryMessage, QueryRefusal};
 
 use super::{MetricsError, Result};
 pub use crate::report_validation::GroupBy;
@@ -49,25 +49,24 @@ impl ReportQuery {
     }
 }
 impl ReportInput {
-    // formal: open — Prove field wiring, validation order and status projection around Unicode trimming and lowercase. | report_query_validation::report_filter_normalization_and_precedence
+    // formal: open — Prove field wiring around Rust Unicode normalization and the Sandbox status enum. | report_query_validation::report_filter_normalization_and_precedence
     pub fn validate(mut self, now: u64) -> Result<ReportQuery> {
-        let (range, step) =
-            report_validation::report_window_and_step(self.from, self.to, now, self.step_seconds)?;
-        let owner = self.filters.owner.as_deref();
-        let runtime = self.filters.runtime_version.as_deref();
-        report_validation::filter_identity(
-            self.filters.sandbox_id.as_deref().map(str::as_bytes),
-            self.filters.agent_id.as_deref().map(str::as_bytes),
-            owner.map(str::as_bytes),
-            blank(owner),
-            runtime.map(str::as_bytes),
-            blank(runtime),
+        let (range, step) = report_validation::prepare_report_input(
+            self.from,
+            self.to,
+            now,
+            self.step_seconds,
+            &report_validation::ReportIdentity {
+                sandbox: self.filters.sandbox_id.as_deref(),
+                agent: self.filters.agent_id.as_deref(),
+                owner: self.filters.owner.as_deref(),
+                runtime: self.filters.runtime_version.as_deref(),
+            },
         )?;
-
         self.filters.search = self.filters.search.trim().to_lowercase();
         report_validation::normalized_search(
             self.filters.search.as_bytes(),
-            self.filters.search.trim().is_empty(),
+            report_validation::blank_text(&self.filters.search),
         )?;
         let ranks: Vec<_> = self
             .filters
@@ -121,36 +120,16 @@ pub fn opaque_id(value: &str, prefix: &str) -> bool {
     report_validation::opaque_id_bytes(value.as_bytes(), prefix.as_bytes())
 }
 
-// formal: open — Prove the absent-value case and the mapping of Rust Unicode whitespace to the blank-text property. | report_query_validation::report_filter_normalization_and_precedence
-fn blank(value: Option<&str>) -> bool {
-    value.is_some_and(|value| value.trim().is_empty())
-}
-
 impl From<QueryRefusal> for MetricsError {
-    // formal: open — Prove the exact refusal variant and text mapping around the formatted step minimum. | report_query_validation::report_filter_normalization_and_precedence
+    // formal: open — Bind each proved message to its public error variant and format the minimum step. | report_query_validation::report_filter_normalization_and_precedence
     fn from(refusal: QueryRefusal) -> Self {
-        let text = match refusal {
-            QueryRefusal::Range => "Use a past half-open UTC range of at most 30 days.",
-            QueryRefusal::Resolution => "No supported chart resolution.",
-            QueryRefusal::Step(minimum) => {
-                return Self::Invalid(format!(
+        match refusal.message() {
+            QueryMessage::Invalid(text) => Self::Invalid(text.into()),
+            QueryMessage::Step(minimum) => Self::Invalid(format!(
                 "step_seconds must be an allowed day-dividing multiple; minimum {minimum} seconds."
-            ))
-            }
-            QueryRefusal::Resource => "Invalid resource ID.",
-            QueryRefusal::OwnerOrRuntime => "Invalid owner or runtime version.",
-            QueryRefusal::Search => {
-                "Search must be a literal name or ID prefix of at most 128 characters."
-            }
-            QueryRefusal::Page => "Use a valid cursor and limit from 1 through 200.",
-            QueryRefusal::Forbidden => return Self::Forbidden,
-            QueryRefusal::Series => "Invalid series selection; top must be from 1 through 20.",
-            QueryRefusal::OwnerSearch => {
-                "Owner search must be a literal prefix of at most 128 characters."
-            }
-            QueryRefusal::Options => "Invalid filter option query.",
-        };
-        Self::Invalid(text.into())
+            )),
+            QueryMessage::Forbidden => Self::Forbidden,
+        }
     }
 }
 
@@ -258,14 +237,14 @@ pub struct SeriesQuery {
     pub top: Option<u16>,
 }
 impl SeriesQuery {
-    // formal: open — Prove the exact series inputs and refusal mapping around Unicode blank classification. | report_validation::series_limit
+    // formal: open — Bind the series fields to the proved limit and blank-text rules and map the result through MetricsError. | report_validation::series_limit
     pub fn validate(&self, admin: bool) -> Result<usize> {
         let id = self.series_id.as_deref();
         Ok(report_validation::series_limit(
             self.group_by,
             self.top,
             id.map(str::as_bytes),
-            blank(id),
+            report_validation::optional_blank(id),
             admin,
         )?)
     }
@@ -279,11 +258,11 @@ pub struct OwnerQuery {
     pub cursor: Option<String>,
 }
 impl OwnerQuery {
-    // formal: open — Prove the exact owner search, limit, cursor and refusal mapping around Unicode blank classification. | report_validation::owner_limit
+    // formal: open — Bind the owner fields to the proved limit and blank-text rules and map the result through MetricsError. | report_validation::owner_limit
     pub fn validate(&self) -> Result<u16> {
         Ok(report_validation::owner_limit(
             self.search.as_bytes(),
-            self.search.trim().is_empty(),
+            report_validation::blank_text(&self.search),
             self.limit,
             self.cursor.as_ref().map(String::len),
         )?)

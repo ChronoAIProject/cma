@@ -1,5 +1,7 @@
 verus! {
 
+use vstd::string::StringSliceAdditionalSpecFns;
+
 pub open spec fn finalized_range_rule(from: u64, to: u64, now: u64, result: Range) -> bool {
     let maximum_end = if now as int - 120 < to { now as int - 120 } else { to as int };
     result.from == from
@@ -198,9 +200,6 @@ pub open spec fn normalized_search_rule(search: Seq<u8>, blank: bool,
         else { Err(QueryRefusal::Search) }
 }
 
-}
-
-verus! {
 
 pub open spec fn status_prefix(ranks: Seq<u8>, output: Seq<u8>, ceiling: u8) -> bool {
     &&& forall |i: int| 0 <= i < output.len() ==> #[trigger] output[i] < ceiling
@@ -229,6 +228,77 @@ proof fn skip_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
     requires rank < 9, status_prefix(ranks, output, rank), !ranks.contains(rank),
     ensures status_prefix(ranks, output, (rank + 1) as u8),
 {
+}
+
+
+pub open spec fn chars_remaining(chars: &std::str::Chars) -> Seq<char> {
+    vstd::std_specs::iter::IteratorSpec::remaining(chars)
+}
+
+pub open spec fn blank_rule(text: Seq<char>) -> bool {
+    forall |i: int| 0 <= i < text.len()
+        ==> crate::completeness_contract::unicode_whitespace(#[trigger] text[i])
+}
+
+
+pub open spec fn optional_bytes_rule(text: Option<&str>, result: Option<&[u8]>) -> bool {
+    match text {
+        Some(text) => result matches Some(bytes) && bytes@ == text.spec_bytes(),
+        None => result is None,
+    }
+}
+
+pub open spec fn optional_opaque_text(value: Option<&str>, prefix: Seq<u8>) -> bool {
+    value matches None || (value matches Some(text) && opaque_id_rule(text.spec_bytes(), prefix, true))
+}
+
+pub open spec fn optional_plain_text(value: Option<&str>, limit: usize) -> bool {
+    value matches None || (value matches Some(text) && literal_text(text.spec_bytes(), blank_rule(text@), limit))
+}
+
+pub open spec fn report_identity_rule(filters: &ReportIdentity<'_>, result: Result<(), QueryRefusal>) -> bool {
+    result == if !optional_opaque_text(filters.sandbox, seq![115u8, 98, 120, 95])
+            || !optional_opaque_text(filters.agent, seq![97u8, 103, 116, 95]) { Err(QueryRefusal::Resource) }
+        else if !optional_plain_text(filters.owner, 256) || !optional_plain_text(filters.runtime, 512) {
+            Err(QueryRefusal::OwnerOrRuntime)
+        } else { Ok(()) }
+}
+
+pub open spec fn prepare_report_input_rule(from: Option<u64>, to: Option<u64>, now: u64, requested_step: Option<u64>,
+    filters: &ReportIdentity<'_>, result: Result<(Range, u64), QueryRefusal>) -> bool {
+    if requested_range_rule(from, to, now, Err(QueryRefusal::Range)) {
+        result == Err(QueryRefusal::Range)
+    } else if exists |refusal: QueryRefusal| #[trigger] report_window_and_step_rule(from, to, now, requested_step, Err(refusal)) {
+        result matches Err(refusal) && report_window_and_step_rule(from, to, now, requested_step, Err(refusal))
+    } else {
+        match result {
+            Ok(window) => report_window_and_step_rule(from, to, now, requested_step, Ok(window)) && report_identity_rule(filters, Ok(())),
+            Err(refusal) => report_identity_rule(filters, Err(refusal)),
+        }
+    }
+}
+
+
+pub open spec fn query_message_rule(refusal: QueryRefusal, message: QueryMessage) -> bool {
+    if refusal is Forbidden {
+        message is Forbidden
+    } else if let QueryRefusal::Step(minimum) = refusal {
+        message matches QueryMessage::Step(actual) && actual == minimum
+    } else {
+        message matches QueryMessage::Invalid(text)
+            && text@ == match refusal {
+                QueryRefusal::Range => "Use a past half-open UTC range of at most 30 days."@,
+                QueryRefusal::Resolution => "No supported chart resolution."@,
+                QueryRefusal::Resource => "Invalid resource ID."@,
+                QueryRefusal::OwnerOrRuntime => "Invalid owner or runtime version."@,
+                QueryRefusal::Search => "Search must be a literal name or ID prefix of at most 128 characters."@,
+                QueryRefusal::Page => "Use a valid cursor and limit from 1 through 200."@,
+                QueryRefusal::Series => "Invalid series selection; top must be from 1 through 20."@,
+                QueryRefusal::OwnerSearch => "Owner search must be a literal prefix of at most 128 characters."@,
+                QueryRefusal::Options => "Invalid filter option query."@,
+                _ => Seq::<char>::empty(),
+            }
+    }
 }
 
 }

@@ -415,3 +415,107 @@ fn contains_rank(ranks: &[u8], rank: u8) -> bool {
     }
     false
 }
+
+/// Blank fields contain only characters removed by Unicode trim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == blank_rule(value@)))]
+pub fn blank_text(value: &str) -> bool {
+    let mut chars = value.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            chars_remaining(&chars).len() <= value@.len(),
+            chars_remaining(&chars) == value@.skip(value@.len() - chars_remaining(&chars).len()),
+            forall |i: int| 0 <= i < value@.len() - chars_remaining(&chars).len()
+                ==> crate::completeness_contract::unicode_whitespace(#[trigger] value@[i]),
+            vstd::std_specs::iter::IteratorSpec::decrease(&chars) is Some,
+        decreases chars_remaining(&chars).len()
+    ))]
+    loop {
+        match chars.next() {
+            None => return true,
+            Some(c) if !crate::completeness_contract::whitespace(c) => return false,
+            Some(_) => {}
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (value matches Some(text) && blank_rule(text@))))]
+pub fn optional_blank(value: Option<&str>) -> bool {
+    match value {
+        Some(value) => blank_text(value),
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReportIdentity<'a> {
+    pub sandbox: Option<&'a str>,
+    pub agent: Option<&'a str>,
+    pub owner: Option<&'a str>,
+    pub runtime: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_bytes_rule(text, result)))]
+fn optional_bytes(text: Option<&str>) -> Option<&[u8]> {
+    match text {
+        Some(text) => Some(text.as_bytes()),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures report_identity_rule(filters, result)))]
+fn validate_report_identity(filters: &ReportIdentity<'_>) -> Result<(), QueryRefusal> {
+    filter_identity(
+        optional_bytes(filters.sandbox),
+        optional_bytes(filters.agent),
+        optional_bytes(filters.owner),
+        optional_blank(filters.owner),
+        optional_bytes(filters.runtime),
+        optional_blank(filters.runtime),
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepare_report_input_rule(from, to, now, requested_step, filters, result)
+))]
+pub fn prepare_report_input(
+    from: Option<u64>,
+    to: Option<u64>,
+    now: u64,
+    requested_step: Option<u64>,
+    filters: &ReportIdentity<'_>,
+) -> Result<(Range, u64), QueryRefusal> {
+    let window = report_window_and_step(from, to, now, requested_step)?;
+    validate_report_identity(filters)?;
+    Ok(window)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum QueryMessage {
+    Invalid(&'static str),
+    Step(u64),
+    Forbidden,
+}
+
+impl QueryRefusal {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures query_message_rule(self, result)))]
+    pub fn message(self) -> QueryMessage {
+        use QueryMessage::Invalid;
+        match self {
+            Self::Range => Invalid("Use a past half-open UTC range of at most 30 days."),
+            Self::Resolution => Invalid("No supported chart resolution."),
+            Self::Step(minimum) => QueryMessage::Step(minimum),
+            Self::Resource => Invalid("Invalid resource ID."),
+            Self::OwnerOrRuntime => Invalid("Invalid owner or runtime version."),
+            Self::Search => {
+                Invalid("Search must be a literal name or ID prefix of at most 128 characters.")
+            }
+            Self::Page => Invalid("Use a valid cursor and limit from 1 through 200."),
+            Self::Forbidden => QueryMessage::Forbidden,
+            Self::Series => Invalid("Invalid series selection; top must be from 1 through 20."),
+            Self::OwnerSearch => {
+                Invalid("Owner search must be a literal prefix of at most 128 characters.")
+            }
+            Self::Options => Invalid("Invalid filter option query."),
+        }
+    }
+}
