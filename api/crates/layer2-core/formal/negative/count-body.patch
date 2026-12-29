@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -83,3 +83,3 @@
+         CountStart::Counted {
+-            total: used_total + 1,
++            total: used_total,
+             daily: used_today + 1,
