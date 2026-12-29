@@ -1,5 +1,5 @@
 --- a/src/retry/rules_spec.rs
 +++ b/src/retry/rules_spec.rs
-@@ -34,1 +34,1 @@
--            == bit_at(seed, source_bit(attempt, bit))
-+            == bit_at(seed, ((64 + bit + attempt as int % 64) % 64) as u64)
+@@ -32,1 +32,1 @@
+-        &&& result < 16
++        &&& result < 32
