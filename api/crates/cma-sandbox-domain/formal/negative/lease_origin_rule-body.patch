@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -219,3 +219,3 @@
+     pub fn originating_fence(&self) -> u64 {
+-        rules::origin_fence(self.admitted_fence, self.op_fence)
++        self.op_fence
+     }

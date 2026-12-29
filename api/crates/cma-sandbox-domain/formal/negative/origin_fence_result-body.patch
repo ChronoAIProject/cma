@@ -1,0 +1,5 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -127,1 +127,1 @@
+-        Some(fence) => fence,
++        Some(_) => current,

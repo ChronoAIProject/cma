@@ -212,4 +212,14 @@ pub fn check_scheduler_dot_end(chars: &[char]) {
     assert(dot_end_rule(chars@, 0, chars.len() as int, index as int)); // checks dot_end_rule with check_scheduler_dot_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
+pub fn check_single_dispatch_rule(marked: bool, pool: bool) {
+    use cma_sandbox_adapter::{single_dispatch_required, single_dispatch_rule};
+    let required = single_dispatch_required(marked, pool);
+    assert(!required == (!marked && !pool)); // checks single_dispatch_rule with check_single_dispatch_rule in native_retry_layer_preserves_single_dispatch_and_other_retries
+    assert(single_dispatch_rule(true, false, true));
+    assert(single_dispatch_rule(false, true, true));
+    assert(!single_dispatch_rule(true, true, false));
+    assert(single_dispatch_rule(false, false, false));
+}
+
 }

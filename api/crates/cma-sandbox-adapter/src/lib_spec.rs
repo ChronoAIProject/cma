@@ -1,6 +1,6 @@
 pub use retry::{
     matches_resource, native_pool_write_parts, native_pool_write_rule, native_pool_write_uri,
-    native_pool_write_uri_rule, resource_segment_rule,
+    native_pool_write_uri_rule, resource_segment_rule, single_dispatch_required, single_dispatch_rule,
 };
 pub use scheduling::{
     classes as check_scheduler_classes, classify as classify_scheduler_reason,
