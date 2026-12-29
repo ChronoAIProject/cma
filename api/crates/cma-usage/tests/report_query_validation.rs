@@ -56,6 +56,28 @@ fn report_filter_normalization_and_precedence() {
         ]
     );
     assert_eq!(
+        serde_json::to_value(&query).unwrap()["filters"]["statuses"],
+        json!([
+            "provisioning",
+            "active",
+            "pausing",
+            "paused",
+            "reviving",
+            "rotating",
+            "retiring",
+            "retired",
+            "failed"
+        ])
+    );
+    let error = serde_json::from_value::<ReportInput>(json!({
+        "filters": {"statuses": ["installing"]}
+    }))
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "unknown variant `installing`, expected one of `provisioning`, `active`, `pausing`, `paused`, `reviving`, `rotating`, `retiring`, `failed`, `retired`"
+    );
+    assert_eq!(
         query.effective_range(99_960),
         Range {
             from: 13_560,
