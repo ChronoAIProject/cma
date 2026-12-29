@@ -209,14 +209,14 @@ async fn document(
         .comments
         .retain(|c| !subjects.contains(&c.author_subject));
     for receipt in record.receipts.values_mut() {
-        if let Some(comment) = receipt
-            .outcome
-            .comment
-            .as_mut()
-            .filter(|c| subjects.contains(&c.author_subject))
-        {
-            comment.author_subject = layer2_core::DELETED_ACCOUNT_SUBJECT.into();
-            comment.body.clear();
+        if let Some(comment) = receipt.outcome.comment.as_mut() {
+            let removed = subjects.contains(&comment.author_subject);
+            (comment.author_subject, comment.body) = cma_account::erasure::redact_comment_receipt(
+                std::mem::take(&mut comment.author_subject),
+                std::mem::take(&mut comment.body),
+                removed,
+                layer2_core::DELETED_ACCOUNT_SUBJECT,
+            );
         }
     }
     if let Some(tombstone) = tombstone {

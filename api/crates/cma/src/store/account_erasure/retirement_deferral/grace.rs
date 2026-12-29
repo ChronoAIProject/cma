@@ -56,11 +56,16 @@ impl MongoSandboxStore {
             .get_sandbox(id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        if sandbox.revision != expected_revision
-            || sandbox.status != SandboxStatus::Retired
-            || !sandbox.credential.revoke_debt.is_empty()
-            || !purge_due(&sandbox, now)
-        {
+        let retired = sandbox.status == SandboxStatus::Retired;
+        let revocations_clear = sandbox.credential.revoke_debt.is_empty();
+        let grace_elapsed = purge_due(&sandbox, now);
+        if !cma_account::erasure::purge_snapshot_admitted(
+            sandbox.revision,
+            expected_revision,
+            retired,
+            revocations_clear,
+            grace_elapsed,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let mut last_transient = None;

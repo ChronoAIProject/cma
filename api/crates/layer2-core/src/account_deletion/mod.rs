@@ -1,19 +1,10 @@
-//! Ordered, durable erasure of a personal account.
-mod memory;
-mod model;
+//! Legacy composition for account erasure and account standing.
 mod service;
 mod standing;
-mod types;
-mod worker;
-pub use memory::MemoryAccountDeletionStore;
-pub use model::AccountDeletion;
-pub use service::{AccountDeletionService, AccountDeletionStore, AccountErasureEffects};
+
+pub use cma_account::deletion::*;
+pub use service::AccountDeletionService;
 pub use standing::{AccountStanding, AvailableAccounts, OpeningAccountStanding};
-pub use types::*;
-pub use worker::{AccountErasureWorker, ErasureTick};
-#[cfg(test)]
-mod lease_tests;
-#[cfg(test)]
-mod model_tests;
+
 #[cfg(test)]
 mod service_tests;

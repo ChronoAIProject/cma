@@ -996,7 +996,7 @@ items = ["content_digest"]
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-auth", "cma-conversation-types", "cma-documents", "cma-sandbox-domain", "cma-usage", "layer2-core"]
+crates = ["cma-account", "cma-auth", "cma-conversation-types", "cma-documents", "cma-sandbox-domain", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

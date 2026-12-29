@@ -28,7 +28,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
         let identity = (
             subject_hash(subject),
-            crate::document_artifacts::digest(key.as_bytes()),
+            cma_documents::document_artifacts::digest(key.as_bytes()),
         );
         Ok(state
             .keys
@@ -49,7 +49,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         let hash = subject_hash(subject);
         let identity = (
             hash.clone(),
-            crate::document_artifacts::digest(key.as_bytes()),
+            cma_documents::document_artifacts::digest(key.as_bytes()),
         );
         if let Some(record) = state
             .keys
@@ -168,10 +168,10 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             return Err(AccountDeletionError::StaleFence);
         }
         if let Some(lease) = &old.work.lease {
+            let observe_time = crate::now_rfc3339;
             #[cfg(test)]
-            let now = state.commit_now.clone().unwrap_or_else(crate::now_rfc3339);
-            #[cfg(not(test))]
-            let now = crate::now_rfc3339();
+            let observe_time = || state.commit_now.clone().unwrap_or_else(observe_time);
+            let now = observe_time();
             let now = crate::seconds_from_rfc3339(&now).ok_or(AccountDeletionError::Invalid)?;
             let expires_at = crate::seconds_from_rfc3339(&lease.expires_at)
                 .ok_or(AccountDeletionError::Invalid)?;

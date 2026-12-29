@@ -142,7 +142,9 @@ fn blocked_events_hash_resource_identifiers_before_persistence() {
         let event = record.block(fence, NOW, reason).unwrap();
         let json = serde_json::to_string(&event).unwrap();
         assert!(!json.contains("private-sandbox-id"));
-        assert!(json.contains(&crate::document_artifacts::digest(b"private-sandbox-id")));
+        assert!(json.contains(&cma_documents::document_artifacts::digest(
+            b"private-sandbox-id"
+        )));
     }
 }
 

@@ -119,7 +119,7 @@ fn identifiers_and_subject_hash_reuse_document_owner_namespace() {
     assert!(deletion.id.as_str().starts_with("acd_"));
     assert_eq!(
         subject_hash(&SubjectId::new("owner")),
-        crate::document_artifacts::digest(b"owner")
+        cma_documents::document_artifacts::digest(b"owner")
     );
 }
 

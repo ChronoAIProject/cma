@@ -1,0 +1,13 @@
+function	kind	status	decision	reason	category	link
+erasure::protects_record	deciding	statement	Protect an organization sandbox or a row linked to protected custody.	Preserve each independent protection ground.	proof	protection
+erasure::unsettled_billing	deciding	statement	Hold erasure until both pending delivery and retained billing windows settle.	Either outstanding obligation is sufficient to hold erasure.	proof	billing
+erasure::purge_deadline_elapsed	deciding	statement	Require a known purge deadline and a current observation at or after it.	Malformed or missing times supply no purge evidence.	proof	grace
+erasure::purge_snapshot_admitted	deciding	statement	Require the exact retired revision, elapsed grace and cleared revocation debts.	Each independent stale or incomplete observation refuses purge.	proof	purge-snapshot
+erasure::retirement_custody_ready	deciding	statement	Require retirement and no retained runtime, home, or archive hold.	A retained asset or live state refuses the retirement snapshot.	proof	retirement-custody
+erasure::retirement_parent_field	deciding	statement	Fence exactly on the observed value or on field absence.	An observed null is a value and retains exact equality.	proof	parent-field
+erasure::retirement_parent_fenced	deciding	statement	Require exactly one matched retirement parent.	Zero and multiple matches cannot establish custody.	proof	parent-match
+erasure::redact_comment_receipt	deciding	statement	Clear comment text and replace the author only for a selected deletion subject.	Preserve both fields for every other author.	proof	comment-receipt
+erasure::work_due	deciding	statement	Admit scheduled running work when its lease is absent or expired.	An unexpired lease refuses another worker.	proof	work-due
+erasure::live_erasure_fence	deciding	statement	Require a running deletion and the exact current unexpired lease fence.	An expired, missing, or different fence cannot authorize an effect.	proof	live-fence
+erasure::completion_permitted	deciding	statement	Permit a tombstone only after the last step with a clean scan and positive retention.	A missing or nonempty scan cannot complete the deletion.	proof	completion
+erasure::retirement_parent_fields	deciding	statement	Fence all five retirement and custody fields in stable order.	Require the exact credential issuance field and preserve the supplied claim key.	proof	parent-fields

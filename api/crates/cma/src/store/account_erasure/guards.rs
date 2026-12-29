@@ -17,11 +17,11 @@ use mongodb::{
 };
 
 pub(super) fn unsettled_billing(row: &Document) -> bool {
-    row.get("pending")
-        .is_some_and(|value| !matches!(value, Bson::Null))
-        || row
-            .get_array("windows")
-            .is_ok_and(|windows| !windows.is_empty())
+    cma_account::erasure::unsettled_billing(
+        row.get("pending")
+            .is_some_and(|value| !matches!(value, Bson::Null)),
+        row.get_array("windows").map_or(0, Vec::len),
+    )
 }
 pub(super) fn undelivered(row: &Document, enabled: bool) -> bool {
     row.get_bool("billing_delivered").ok() != Some(true)

@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = ["cma-documents/test-support"]
 
 [dependencies]
+cma-account.workspace = true
 cma-usage = { workspace = true, default-features = false }
 cma-conversation-domain = { workspace = true }
 cma-kit-telemetry = { workspace = true }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::erasure::{completion_permitted, live_erasure_fence, work_due};
 use crate::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,7 +43,7 @@ impl AccountDeletion {
         at: &str,
     ) -> Result<Self, AccountDeletionError> {
         if subject.as_str().trim().is_empty()
-            || !crate::document_artifacts::valid_id(id.as_str(), "acd_")
+            || !cma_documents::document_artifacts::valid_id(id.as_str(), "acd_")
         {
             return Err(AccountDeletionError::Invalid);
         }
@@ -77,13 +78,14 @@ impl AccountDeletion {
         self.status != AccountDeletionStatus::Completed
     }
     pub fn is_due(&self, now: &str) -> bool {
-        self.status == AccountDeletionStatus::Running
-            && self.work.ready_at.as_str() <= now
-            && self
-                .work
+        work_due(
+            self.status == AccountDeletionStatus::Running,
+            self.work.ready_at.as_str() <= now,
+            self.work
                 .lease
                 .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+                .map(|lease| lease.expires_at.as_str() <= now),
+        )
     }
     pub fn claim(
         &mut self,
@@ -227,10 +229,11 @@ impl AccountDeletion {
         tombstone_retention: Duration,
     ) -> Result<ErasureEvent, AccountDeletionError> {
         self.require_fence(fence, at)?;
-        if self.step != ErasureStep::VerifyNoResidue
-            || !self.residue.as_ref().is_some_and(ResidueReport::is_zero)
-            || tombstone_retention.is_zero()
-        {
+        if !completion_permitted(
+            self.step == ErasureStep::VerifyNoResidue,
+            self.residue.as_ref().map(ResidueReport::is_zero),
+            !tombstone_retention.is_zero(),
+        ) {
             return Err(AccountDeletionError::Invalid);
         }
         let expiry = later(at, tombstone_retention)?;
@@ -289,13 +292,14 @@ impl AccountDeletion {
         }
     }
     fn require_fence(&self, fence: u64, at: &str) -> Result<(), AccountDeletionError> {
-        if self.status != AccountDeletionStatus::Running
-            || !self
-                .work
+        if !live_erasure_fence(
+            self.status == AccountDeletionStatus::Running,
+            self.work
                 .lease
                 .as_ref()
-                .is_some_and(|lease| lease.fence == fence && lease.expires_at.as_str() > at)
-        {
+                .map(|lease| (lease.fence, lease.expires_at.as_str() > at)),
+            fence,
+        ) {
             return Err(AccountDeletionError::StaleFence);
         }
         later(at, Duration::ZERO)?;

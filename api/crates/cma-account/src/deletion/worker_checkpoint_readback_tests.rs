@@ -1,3 +1,5 @@
+use super::*;
+
 #[tokio::test]
 async fn a_matching_receipt_with_a_different_checkpoint_cannot_confirm_an_unknown_commit() {
     let memory = Arc::new(MemoryAccountDeletionStore::default());

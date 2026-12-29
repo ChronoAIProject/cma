@@ -1,3 +1,5 @@
+use super::*;
+
 #[tokio::test]
 async fn contradictory_verification_evidence_leaves_the_receipt_and_prior_progress_intact() {
     let mut nonzero = clean_residue();

@@ -119,7 +119,7 @@ pub enum ErasureBlock {
 }
 impl ErasureBlock {
     pub(super) fn for_audit(&self) -> Self {
-        let hash = |id: &str| crate::document_artifacts::digest(id.as_bytes());
+        let hash = |id: &str| cma_documents::document_artifacts::digest(id.as_bytes());
         match self {
             Self::RetirementArchiveHold { sandbox_id } => Self::RetirementArchiveHold {
                 sandbox_id: hash(sandbox_id),
@@ -325,7 +325,7 @@ impl ErasureCompletionEvidence {
             .and_then(|seconds| i64::try_from(seconds).ok())
             .and_then(|seconds| seconds.checked_mul(1_000));
         self.receipt_id == id
-            && crate::document_artifacts::valid_id(id, "acd_")
+            && cma_documents::document_artifacts::valid_id(id, "acd_")
             && self.sandbox_ids_sha256.len() == 64
             && self
                 .sandbox_ids_sha256
@@ -347,5 +347,5 @@ pub enum ErasureFailure {
     Blocked { reason: ErasureBlock },
 }
 pub fn subject_hash(subject: &SubjectId) -> String {
-    crate::document_artifacts::digest(subject.as_str().as_bytes())
+    cma_documents::document_artifacts::digest(subject.as_str().as_bytes())
 }

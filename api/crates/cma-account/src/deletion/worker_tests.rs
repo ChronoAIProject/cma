@@ -255,7 +255,8 @@ async fn a_blocked_step_or_any_residue_stops_the_erasure() {
     assert!(record.completed_at.is_none());
 }
 
-include!("worker_tests/verification_and_renewal.rs");
+#[path = "worker_verification_and_renewal_tests.rs"]
+mod verification_and_renewal;
 
 /// How a store's commit fails.
 #[derive(Clone, Copy, PartialEq)]
@@ -395,7 +396,8 @@ async fn an_unknown_commit_counts_only_when_its_exact_transition_is_durable() {
     }
 }
 
-include!("worker_tests/checkpoint_readback.rs");
+#[path = "worker_checkpoint_readback_tests.rs"]
+mod checkpoint_readback;
 
 #[tokio::test]
 async fn a_lost_lease_commits_nothing() {
