@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -96,7 +96,7 @@
+@@ -104,7 +104,7 @@
          Err(error) => Err(error),
      };
      match current {
