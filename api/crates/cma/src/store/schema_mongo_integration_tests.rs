@@ -58,7 +58,7 @@ async fn retained_stores_initialize_and_audit_refuses_unsupported_schema_version
     MongoAuthStore::open(&client, &name, "test", &auth_key())
         .await
         .unwrap();
-    MongoActivityStore::open(&client, &name, Duration::from_secs(86_400))
+    crate::store::activity::open(&client, &name, Duration::from_secs(86_400))
         .await
         .unwrap();
     MongoUserDirectoryStore::open(&client, &name).await.unwrap();

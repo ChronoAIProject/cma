@@ -175,7 +175,7 @@ name = "cma-platform"
 manifest = "api/crates/cma-platform/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
+allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
 
 [[packages]]
 id = "cma-qualification"

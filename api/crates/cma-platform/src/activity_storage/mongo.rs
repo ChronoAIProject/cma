@@ -2,29 +2,30 @@
 
 use std::time::Duration;
 
+use cma_kit_mongo::{majority_collection, transactions::driver_code};
+use cma_types::{Page, StoreError};
 use futures_util::TryStreamExt as _;
-use layer2_core::{
-    ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,
-    ActivityStore, ActivitySummary, Page, StoreError, ACTIVITY_OUTCOME_UNCONFIRMED,
-};
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
     options::Hint,
-    Client, Collection,
+    Collection, Database,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{
-    durability::majority_collection,
-    migrations::activity_audit_index,
-    schema::{self as document_schema, Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION},
+use crate::activity::{
+    ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,
+    ActivitySummary, ACTIVITY_OUTCOME_UNCONFIRMED,
 };
+use crate::activity_service::ActivityStore;
+use crate::rules::{activity_query_index, ActivityQueryIndex};
 
-pub(super) const ACTIVITY: &str = "activity";
-pub(in crate::store) mod schema;
+use super::{recorded_range_bound, recorded_range_start, ActivityPageItem};
+
+pub const ACTIVITY: &str = "activity";
+pub const ACTIVITY_SCHEMA_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct ActivityDoc<T = ActivityRecord> {
+pub struct ActivityDoc<T = ActivityRecord> {
     #[serde(rename = "_id")]
     id: String,
     document_schema_version: i64,
@@ -33,49 +34,17 @@ pub(super) struct ActivityDoc<T = ActivityRecord> {
 }
 
 impl ActivityDoc {
-    pub(super) fn from_record(record: &ActivityRecord) -> Self {
+    pub fn from_record(record: &ActivityRecord) -> Self {
+        Self::from_record_at(record, DateTime::now())
+    }
+
+    pub fn from_record_at(record: &ActivityRecord, recorded_at: DateTime) -> Self {
         Self {
             id: record.id.0.clone(),
-            document_schema_version: DOCUMENT_SCHEMA_VERSION,
-            recorded_at: DateTime::now(),
+            document_schema_version: ACTIVITY_SCHEMA_VERSION,
+            recorded_at,
             record: record.clone(),
         }
-    }
-}
-
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "runtime composition is provided by the dependent refresh slice"
-    )
-)]
-pub(super) async fn insert_runtime_switch_activity(
-    database: &mongodb::Database,
-    record: &ActivityRecord,
-    committed_at_ms: i64,
-) -> Result<(), layer2_core::runtime_switches::SwitchFailure> {
-    let entries = majority_collection::<ActivityDoc>(database, ACTIVITY);
-    let mut entry = ActivityDoc::from_record(record);
-    entry.recorded_at = DateTime::from_millis(committed_at_ms);
-    match entries.insert_one(entry).await {
-        Ok(_) => Ok(()),
-        Err(error) if cma_kit_mongo::transactions::is_duplicate_key(&error) => {
-            // Another projector may have inserted the deterministic ID. Verify
-            // majority visibility before allowing its checkpoint to advance.
-            match entries.find_one(doc! {"_id": &record.id.0}).await {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => Err(layer2_core::runtime_switches::SwitchFailure::Unavailable),
-                Err(error) => Err(super::runtime_switches::unavailable(
-                    "activity_replay_read",
-                    &error,
-                )),
-            }
-        }
-        Err(error) => Err(super::runtime_switches::unavailable(
-            "activity_project",
-            &error,
-        )),
     }
 }
 
@@ -97,53 +66,28 @@ impl<T> ActivityDoc<T> {
     }
 }
 
-use cma_platform::activity_storage::{
-    recorded_range_bound, recorded_range_start, ActivityPageItem,
-};
-
 /// Durable activity adapter with bounded, cursor-based reads.
 pub struct MongoActivityStore {
     entries: Collection<ActivityDoc>,
-    indexes: schema::PageIndexes,
     retention: Duration,
+    global_page_index_ready: bool,
+    audit_page_index: Option<(&'static str, Document)>,
 }
 
 impl MongoActivityStore {
-    #[cfg(test)]
-    pub(crate) async fn open(
-        client: &Client,
-        database: &str,
+    /// Bind a majority collection using the indexes observed during startup.
+    pub fn bind(
+        database: &Database,
         retention: Duration,
-    ) -> Result<Self, StoreError> {
-        Self::open_with_schema(
-            client,
-            database,
+        global_page_index_ready: bool,
+        audit_page_index: Option<(&'static str, Document)>,
+    ) -> Self {
+        Self {
+            entries: majority_collection(database, ACTIVITY),
             retention,
-            &mut StartupObserver::new(Default::default()),
-        )
-        .await
-    }
-
-    pub(super) async fn open_with_schema(
-        client: &Client,
-        database: &str,
-        retention: Duration,
-        observer: &mut StartupObserver,
-    ) -> Result<Self, StoreError> {
-        let database = client.database(database);
-        let assessment = observer
-            .assess(Contract::Activity, schema::inspect(&database, retention))
-            .await?;
-        tracing::info!(
-            audit_index_ready = assessment.capability.audit,
-            global_page_index_ready = assessment.capability.global,
-            "Activity query index observation"
-        );
-        Ok(Self {
-            entries: majority_collection(&database, ACTIVITY),
-            indexes: assessment.capability,
-            retention,
-        })
+            global_page_index_ready,
+            audit_page_index,
+        }
     }
 }
 
@@ -179,7 +123,7 @@ impl ActivityStore for MongoActivityStore {
             .await
             .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
             .map(|entry| {
-                document_schema::require_current(entry.document_schema_version)?;
+                require_current(entry.document_schema_version)?;
                 Ok(entry.record)
             })
             .transpose()
@@ -202,7 +146,7 @@ impl ActivityStore for MongoActivityStore {
             .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
         {
             if entry.id == entry.record.id.0
-                && document_schema::require_current(entry.document_schema_version).is_ok()
+                && require_current(entry.document_schema_version).is_ok()
             {
                 records.push(entry.record);
             }
@@ -287,7 +231,7 @@ impl ActivityStore for MongoActivityStore {
 
 fn open_attempt(id: &ActivityId) -> Document {
     doc! {"_id": &id.0, "record.outcome.status": "failed",
-    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+    "document_schema_version": ACTIVITY_SCHEMA_VERSION,
     "$expr": {"$in": [{"$type":"$document_schema_version"}, ["int", "long"]]},
     "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
 }
@@ -367,10 +311,19 @@ impl MongoActivityStore {
         query
             .validate()
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        let default_audit =
-            query.exclude_successful_reads && query.actor.is_none() && query.action.is_none();
-        let use_audit_index = default_audit && self.indexes.audit;
-        let use_global_index = default_audit && !use_audit_index && self.indexes.global;
+        let index = activity_query_index(
+            query.exclude_successful_reads,
+            query.actor.is_some(),
+            query.action.is_some(),
+            self.audit_page_index.is_some(),
+            self.global_page_index_ready,
+        );
+        let audit_index = self
+            .audit_page_index
+            .as_ref()
+            .filter(|_| index == ActivityQueryIndex::Audit);
+        let use_audit_index = audit_index.is_some();
+        let use_global_index = index == ActivityQueryIndex::Global;
         let mut clauses = Vec::<Document>::new();
         if let Some(actor) = &query.actor {
             clauses.push(doc! { "record.actor": actor.as_str() });
@@ -415,8 +368,8 @@ impl MongoActivityStore {
             }
             clauses.push(doc! { "recorded_at": range });
         }
-        if use_audit_index {
-            clauses.push(activity_audit_index::filter());
+        if let Some((_, filter)) = audit_index {
+            clauses.push(filter.clone());
         } else if query.exclude_successful_reads {
             let reads = [
                 ActivityAction::Read,
@@ -471,8 +424,8 @@ impl MongoActivityStore {
             )
             .sort(sort.clone())
             .limit(fetch);
-        let find = if use_audit_index {
-            find.hint(Hint::Name(activity_audit_index::INDEX.into()))
+        let find = if let Some((name, _)) = audit_index {
+            find.hint(Hint::Name((*name).into()))
         } else if use_global_index {
             find.hint(Hint::Keys(sort))
         } else {
@@ -501,7 +454,7 @@ impl MongoActivityStore {
             .await
             .map_err(|error| StoreError::Unavailable(format!("read activity cursor: {error}")))?
         {
-            document_schema::require_current(row.document_schema_version)?;
+            require_current(row.document_schema_version)?;
             rows.push(row);
         }
         let has_more = rows.len() > query.limit as usize;
@@ -529,7 +482,7 @@ fn write_failure(operation: &'static str, error: mongodb::error::Error) -> Store
             .as_ref()
             .map(|e| e.code)
             .or_else(|| batch.write_errors.as_ref()?.first().map(|e| e.code)),
-        _ => super::driver_code(&error),
+        _ => driver_code(&error),
     };
     tracing::warn!(operation, driver_code, "Activity write unconfirmed");
     StoreError::Unavailable("activity write unconfirmed".into())
@@ -554,6 +507,16 @@ fn action_bson(action: ActivityAction) -> Result<Bson, StoreError> {
         .map_err(|error| StoreError::Malformed(format!("activity action: {error}")))
 }
 
+fn require_current(version: i64) -> Result<(), StoreError> {
+    if version == ACTIVITY_SCHEMA_VERSION {
+        Ok(())
+    } else {
+        Err(StoreError::Malformed(format!(
+            "unsupported document schema version {version}"
+        )))
+    }
+}
+
 fn decode_cursor(raw: &str) -> Result<(DateTime, &str), StoreError> {
     let (millis, id) = raw
         .split_once(':')
@@ -569,5 +532,4 @@ fn decode_cursor(raw: &str) -> Result<(DateTime, &str), StoreError> {
 mod tests;
 
 #[cfg(test)]
-#[path = "activity_batch_tests.rs"]
 mod batch_tests;

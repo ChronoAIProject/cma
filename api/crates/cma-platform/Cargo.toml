@@ -10,12 +10,14 @@ test-support = []
 
 [dependencies]
 async-trait.workspace = true
+cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-runtime-policy.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-types.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
+metrics.workspace = true
 mongodb.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -834,6 +836,14 @@ items = [
     "activity_storage",
     "activity_storage::ActivityPageItem",
     "activity_storage::ActivityPageItem::set_recorded_at",
+    "activity_storage::mongo",
+    "activity_storage::mongo::ACTIVITY",
+    "activity_storage::mongo::ACTIVITY_SCHEMA_VERSION",
+    "activity_storage::mongo::ActivityDoc",
+    "activity_storage::mongo::ActivityDoc::from_record",
+    "activity_storage::mongo::ActivityDoc::from_record_at",
+    "activity_storage::mongo::MongoActivityStore",
+    "activity_storage::mongo::MongoActivityStore::bind",
     "activity_storage::recorded_range_bound",
     "activity_storage::recorded_range_start",
     "now_rfc3339",
@@ -983,6 +993,10 @@ items = [
     "budget::values::select_owner_budget",
     "budget::values::validate_request_model_policy",
     "rules",
+    "rules::ActivityQueryIndex",
+    "rules::ActivityQueryIndex::Audit",
+    "rules::ActivityQueryIndex::Global",
+    "rules::ActivityQueryIndex::Unhinted",
     "rules::AgentContentRefusal",
     "rules::AgentContentRefusal::Model",
     "rules::AgentContentRefusal::SkillCount",
@@ -1076,6 +1090,7 @@ items = [
     "rules::SwitchChangeFacts::issue",
     "rules::SwitchChangeFacts::reset_count",
     "rules::SwitchChangeFacts::sets_and_resets_same_key",
+    "rules::activity_query_index",
     "rules::activity_range_bound",
     "rules::activity_range_start",
     "rules::agent_content_refusal",

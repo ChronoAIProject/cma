@@ -18,6 +18,34 @@ use proof_annotations::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_RELAY_REQUESTS: u16 = 4096;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActivityQueryIndex {
+    Unhinted,
+    Global,
+    Audit,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_index_rule(exclude_successful_reads, actor_filtered, action_filtered, audit_ready, global_ready, result)))]
+pub fn activity_query_index(
+    exclude_successful_reads: bool,
+    actor_filtered: bool,
+    action_filtered: bool,
+    audit_ready: bool,
+    global_ready: bool,
+) -> ActivityQueryIndex {
+    if !exclude_successful_reads || actor_filtered || action_filtered {
+        ActivityQueryIndex::Unhinted
+    } else if audit_ready {
+        ActivityQueryIndex::Audit
+    } else if global_ready {
+        ActivityQueryIndex::Global
+    } else {
+        ActivityQueryIndex::Unhinted
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_FILE_PREVIEWS: u16 = 8;
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -10,6 +10,27 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_activity_query_index(
+    exclude_successful_reads: bool, actor_filtered: bool, action_filtered: bool,
+    audit_ready: bool, global_ready: bool,
+) {
+    let both = activity_query_index(true, false, false, true, true);
+    assert(both is Audit); // checks activity_index_rule with check_activity_query_index in operator::activity_index_selection_keeps_fallback_and_scoped_queries
+    let global = activity_query_index(true, false, false, false, true);
+    assert(global is Global);
+    let scoped = activity_query_index(true, false, true, true, true);
+    assert(scoped is Unhinted);
+    let unavailable = activity_query_index(true, false, false, false, false);
+    assert(unavailable is Unhinted);
+    let index = activity_query_index(
+        exclude_successful_reads, actor_filtered, action_filtered, audit_ready, global_ready,
+    );
+    let default_audit = exclude_successful_reads && !actor_filtered && !action_filtered;
+    assert((index is Audit) <==> (default_audit && audit_ready));
+    assert((index is Global) <==> (default_audit && !audit_ready && global_ready));
+    assert((index is Unhinted) <==> (!default_audit || (!audit_ready && !global_ready)));
+}
+
 pub fn check_switch_change() {
     let mut change = SwitchChangeFacts {
         has_set_values: true,

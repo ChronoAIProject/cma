@@ -19,7 +19,7 @@ async fn operator_activity_never_claims_foreign_orphans_without_ownership_eviden
         ActivityAction, ActivityOutcome, ActivityRecord, ActivityStore, ActivityTarget,
     };
     let db = database().await;
-    let store = crate::store::activity::MongoActivityStore::open(
+    let store = crate::store::activity::open(
         db.client(),
         db.name(),
         std::time::Duration::from_secs(86400),

@@ -10,7 +10,7 @@ use layer2_core::{
 async fn request_activity_survives_reopen_and_filters_before_paging() {
     let (client, name) = database().await;
     let retention = Duration::from_secs(90 * 86400);
-    let first = MongoActivityStore::open(&client, &name, retention)
+    let first = crate::store::activity::open(&client, &name, retention)
         .await
         .unwrap();
     let uri = test_mongo_uri();
@@ -28,7 +28,7 @@ async fn request_activity_survives_reopen_and_filters_before_paging() {
     first.identify_attempt(&admitted).await.unwrap();
     drop(first);
 
-    let store = MongoActivityStore::open(&other_client, &name, retention)
+    let store = crate::store::activity::open(&other_client, &name, retention)
         .await
         .unwrap();
     let web = ActivityQuery {
@@ -115,7 +115,7 @@ pub(super) fn document(index: usize, at: DateTime) -> Document {
 #[ignore = "requires disposable replica-set MongoDB"]
 async fn audit_filter_excludes_successful_reads_before_pagination() {
     let (client, name) = database().await;
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86400))
         .await
         .unwrap();
     use ActivityAction::{Configure, GatewayRecordRead, List, Read};
@@ -180,7 +180,7 @@ async fn audit_filter_excludes_successful_reads_before_pagination() {
 #[ignore = "requires disposable replica-set MongoDB"]
 async fn activity_pages_keep_ties_filters_and_live_keyset_without_changing_audits() {
     let (client, name) = database().await;
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86400))
         .await
         .unwrap();
     let db = client.database(&name);
@@ -287,7 +287,7 @@ async fn activity_pages_keep_ties_filters_and_live_keyset_without_changing_audit
 #[ignore = "requires disposable replica-set MongoDB"]
 async fn activity_projection_refuses_schema_and_required_field_corruption() {
     let (client, name) = database().await;
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86400))
         .await
         .unwrap();
     let db = client.database(&name);

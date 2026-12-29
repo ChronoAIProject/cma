@@ -33,7 +33,7 @@ async fn activity_batch_is_majority_unordered_idempotent_and_cursor_readable() {
         }
     }));
     let client = Client::with_options(options).unwrap();
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86_400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86_400))
         .await
         .unwrap();
     let records: Vec<_> = (0..5)

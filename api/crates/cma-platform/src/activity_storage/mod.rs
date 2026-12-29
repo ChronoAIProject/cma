@@ -1,6 +1,7 @@
-//! Activity pagination bounds and stored page item contract.
+//! Activity persistence and pagination.
 
 mod bounds;
+pub mod mongo;
 mod page_item;
 
 pub use bounds::{recorded_range_bound, recorded_range_start};

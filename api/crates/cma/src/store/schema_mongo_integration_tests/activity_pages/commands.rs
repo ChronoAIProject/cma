@@ -24,7 +24,7 @@ async fn activity_summary_reads_are_bounded_projected_and_never_count_or_write()
     }));
     let client = Client::with_options(options).unwrap();
     let name = format!("cma_activity_commands_{}", uuid::Uuid::new_v4().simple());
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86400))
         .await
         .unwrap();
     store.append(&row(1)).await.unwrap();
@@ -140,7 +140,7 @@ async fn audit_fallback_continuation_seeks_with_the_first_pages_global_index() {
             .await
             .unwrap();
     }
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86400))
         .await
         .unwrap();
     commands.lock().unwrap().clear();
@@ -224,7 +224,7 @@ async fn sparse_audit_pages_seek_past_successful_reads_and_tied_cursors() {
     let name = format!("cma_activity_audit_{}", uuid::Uuid::new_v4().simple());
     let db = client.database(&name);
     let retention = Duration::from_secs(90 * 86400);
-    let legacy = MongoActivityStore::open(&client, &name, retention)
+    let legacy = crate::store::activity::open(&client, &name, retention)
         .await
         .unwrap();
     let at = DateTime::now();
@@ -291,7 +291,7 @@ async fn sparse_audit_pages_seek_past_successful_reads_and_tied_cursors() {
         .unwrap();
     activity_audit_index::prepare_for_test(&db).await;
 
-    let store = MongoActivityStore::open(&client, &name, retention)
+    let store = crate::store::activity::open(&client, &name, retention)
         .await
         .unwrap();
     let expected: Vec<_> = (0..total)

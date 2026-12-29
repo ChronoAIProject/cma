@@ -58,7 +58,7 @@ async fn measure(db: &Database, filter: Document, projected: bool) -> serde_json
 #[ignore = "requires disposable replica-set MongoDB"]
 async fn activity_large_collection_index_projection_before_after() {
     let (client, name) = database().await;
-    let store = MongoActivityStore::open(&client, &name, Duration::from_secs(90 * 86400))
+    let store = crate::store::activity::open(&client, &name, Duration::from_secs(90 * 86400))
         .await
         .unwrap();
     let db = client.database(&name);
@@ -79,7 +79,7 @@ async fn activity_large_collection_index_projection_before_after() {
     {"recorded_at":DateTime::from_millis(boundary),"_id":{"$lt":"act_000050000"}}]};
     let before_first = measure(&db, doc! {}, false).await;
     let before_deep = measure(&db, deep.clone(), false).await;
-    // Explicit local fixture DDL, never MongoActivityStore::open or a reader side effect.
+    // Explicit local fixture DDL, never crate::store::activity::open or a reader side effect.
     collection
         .create_index(
             IndexModel::builder()

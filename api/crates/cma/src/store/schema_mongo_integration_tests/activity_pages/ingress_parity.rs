@@ -67,7 +67,7 @@ async fn fixture_identity(mut request: Request, next: Next) -> Response {
 }
 
 async fn fixture(client: &Client, name: &str, public_routes: Router) -> Router {
-    let activity_store = MongoActivityStore::open(client, name, Duration::from_secs(86400))
+    let activity_store = crate::store::activity::open(client, name, Duration::from_secs(86400))
         .await
         .unwrap();
     let activity = ActivityService::new(Arc::new(activity_store));

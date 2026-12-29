@@ -170,7 +170,7 @@ async fn empty_converted_stores_observe_or_refuse_without_bootstrap() {
             mode == StartupSchemaMode::Observe
         );
     }
-    MongoActivityStore::open(&client, &name, RETENTION)
+    crate::store::activity::open(&client, &name, RETENTION)
         .await
         .unwrap();
     assert_no_schema_mutation(&commands);

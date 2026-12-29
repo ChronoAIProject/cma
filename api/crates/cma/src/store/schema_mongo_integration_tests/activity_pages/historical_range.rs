@@ -203,7 +203,7 @@ async fn historical_audit_pages_bound_short_final_scans_on_both_indexes() {
             let name = format!("cma_activity_range_{}", uuid::Uuid::new_v4().simple());
             let db = client.database(&name);
             seed(&db, audit, count).await;
-            let store = MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+            let store = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
                 .await
                 .unwrap();
             let mut query = query();
@@ -241,7 +241,7 @@ async fn historical_audit_pages_handle_one_sided_and_absent_bounds() {
         let name = format!("cma_activity_range_{}", uuid::Uuid::new_v4().simple());
         let db = client.database(&name);
         seed(&db, audit, 52).await;
-        let store = MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+        let store = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
             .await
             .unwrap();
         for (has_from, has_before) in [(true, false), (false, true), (false, false)] {
@@ -303,7 +303,7 @@ async fn historical_audit_pages_clamp_cursors_at_or_above_before() {
         let name = format!("cma_activity_range_{}", uuid::Uuid::new_v4().simple());
         let db = client.database(&name);
         seed(&db, audit, 2).await;
-        let store = MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+        let store = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
             .await
             .unwrap();
         for has_from in [false, true] {
@@ -339,7 +339,7 @@ async fn historical_audit_pages_return_empty_for_submillisecond_windows() {
         let name = format!("cma_activity_range_{}", uuid::Uuid::new_v4().simple());
         let db = client.database(&name);
         seed(&db, audit, 2).await;
-        let store = MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+        let store = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
             .await
             .unwrap();
         for cursor in [None, Some(format!("{}:act_999999999", FROM_MS + 1))] {

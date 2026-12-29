@@ -1,4 +1,5 @@
-use layer2_core::{ActivityOutcome, SubjectId};
+use cma_types::SubjectId;
+use mongodb::Client;
 
 use super::*;
 
@@ -38,7 +39,7 @@ fn stored_records_and_cursors_round_trip_without_secret_inference() {
     let record = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
         .by(SubjectId::new("subject-a"));
     let stored = ActivityDoc::from_record(&record);
-    assert_eq!(stored.document_schema_version, DOCUMENT_SCHEMA_VERSION);
+    assert_eq!(stored.document_schema_version, ACTIVITY_SCHEMA_VERSION);
     let cursor = stored.cursor();
     let (at, id) = decode_cursor(&cursor).unwrap();
     assert_eq!(at, stored.recorded_at);
@@ -98,11 +99,12 @@ async fn rounded_empty_windows_return_without_contacting_mongodb() {
         .build();
     let client = Client::with_options(options).unwrap();
     for (audit, global) in [(false, false), (false, true), (true, false), (true, true)] {
-        let store = MongoActivityStore {
-            entries: client.database("fixture").collection(ACTIVITY),
-            indexes: schema::PageIndexes { audit, global },
-            retention: Duration::from_secs(86400),
-        };
+        let store = MongoActivityStore::bind(
+            &client.database("fixture"),
+            Duration::from_secs(86400),
+            global,
+            audit.then(|| ("fixture_audit_index", doc! {})),
+        );
         for cursor in [None, Some("1700000000001:act_fixture".into())] {
             let query = ActivityQuery {
                 recorded_from: Some("2023-11-14T22:13:20.000001Z".into()),
