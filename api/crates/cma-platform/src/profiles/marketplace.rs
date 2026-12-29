@@ -256,17 +256,17 @@ pub fn require_trust_confirmation(
     revision_digest: &str,
     confirmed_digest: Option<&str>,
 ) -> Result<Option<TrustConfirmation>, MarketplaceError> {
-    if owner == consumer || !has_commands_or_environment {
-        return Ok(None);
-    }
-    match confirmed_digest {
-        None => Err(MarketplaceError::TrustConfirmationRequired {
+    use crate::rules::{trust_confirmation, Confirmation};
+    match trust_confirmation(
+        owner == consumer,
+        has_commands_or_environment,
+        confirmed_digest == Some(revision_digest),
+    ) {
+        Confirmation::Unneeded => Ok(None),
+        Confirmation::Accepted => Ok(Some(TrustConfirmation {
             commands_digest: revision_digest.to_string(),
-        }),
-        Some(digest) if digest == revision_digest => Ok(Some(TrustConfirmation {
-            commands_digest: digest.to_string(),
         })),
-        Some(_) => Err(MarketplaceError::TrustConfirmationRequired {
+        Confirmation::MissingOrChanged => Err(MarketplaceError::TrustConfirmationRequired {
             commands_digest: revision_digest.to_string(),
         }),
     }

@@ -47,19 +47,19 @@ impl SandboxProfileContent {
                 services.push(service.clone());
             }
         }
-        let provider = match self.model_access {
-            ModelAccess::OwnCredentials => provider.subscription,
-            ModelAccess::ChronoaiManaged
-                if !grants
-                    .iter()
-                    .any(|service| service.as_str() == provider.managed)
-                    && grants
-                        .iter()
-                        .any(|service| service.as_str() == provider.legacy_managed) =>
-            {
-                provider.legacy_managed
-            }
-            ModelAccess::ChronoaiManaged => provider.managed,
+        use crate::rules::{model_connection, ModelConnection};
+        let provider = match model_connection(
+            self.model_access == ModelAccess::OwnCredentials,
+            grants
+                .iter()
+                .any(|service| service.as_str() == provider.managed),
+            grants
+                .iter()
+                .any(|service| service.as_str() == provider.legacy_managed),
+        ) {
+            ModelConnection::Subscription => provider.subscription,
+            ModelConnection::Managed => provider.managed,
+            ModelConnection::LegacyManaged => provider.legacy_managed,
         };
         services.push(ServiceId::new(provider));
         services

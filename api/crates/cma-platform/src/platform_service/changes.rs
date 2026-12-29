@@ -124,7 +124,7 @@ pub(super) fn changes(
     let stamp = PlatformSettingChange {
         actor: caller.subject.clone(),
         at: crate::now_rfc3339(),
-        revision: current.revision.saturating_add(1),
+        revision: crate::rules::change_revision(current.revision),
     };
     let mut result = current.changes.clone();
     for (key, different) in changed {

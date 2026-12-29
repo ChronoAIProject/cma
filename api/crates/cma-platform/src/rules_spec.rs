@@ -261,4 +261,82 @@ pub open spec fn budget_write_rule(
         && (includes_cloud ==> cloud_compatible)
 }
 
+
+pub open spec fn alphanumeric(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122
+}
+
+pub open spec fn workspace_name_byte(byte: u8) -> bool {
+    alphanumeric(byte) || byte == 45 || byte == 46 || byte == 95
+}
+
+pub open spec fn workspace_name_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result <==> 1 <= bytes.len() <= 64 && alphanumeric(bytes[0])
+        && forall|i:int| 0 < i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i])
+}
+
+pub open spec fn model_connection_rule(
+    own_credentials: bool, managed_grant: bool, legacy_grant: bool, result: ModelConnection,
+) -> bool {
+    match result {
+        ModelConnection::Subscription => own_credentials,
+        ModelConnection::Managed => !own_credentials && (managed_grant || !legacy_grant),
+        ModelConnection::LegacyManaged => !own_credentials && !managed_grant && legacy_grant,
+    }
+}
+
+pub open spec fn trust_confirmation_rule(
+    same_owner: bool, has_effects: bool, matching: bool, result: Confirmation,
+) -> bool {
+    let required = !same_owner && has_effects;
+    match result {
+        Confirmation::Unneeded => !required,
+        Confirmation::Accepted => required && matching,
+        Confirmation::MissingOrChanged => required && !matching,
+    }
+}
+
+pub open spec fn change_revision_rule(revision: u64, result: u64) -> bool {
+    revision <= result && (result == revision + 1 || result == u64::MAX)
+        && (revision < u64::MAX ==> result == revision + 1)
+}
+
+pub open spec fn agent_content_rule(
+    blank_model: bool, skill_count: usize, prompt_bytes: usize, empty_identity: bool,
+    result: Option<AgentContentRefusal>,
+) -> bool {
+    let valid_count = skill_count <= 32;
+    let valid_prompt = prompt_bytes <= 32_768;
+    match result {
+        Some(AgentContentRefusal::Model) => blank_model,
+        Some(AgentContentRefusal::SkillCount) => !blank_model && !valid_count,
+        Some(AgentContentRefusal::SystemPrompt) => !blank_model && valid_count && !valid_prompt,
+        Some(AgentContentRefusal::SkillIdentity) =>
+            !blank_model && valid_count && valid_prompt && empty_identity,
+        None => !blank_model && valid_count && valid_prompt && !empty_identity,
+    }
+}
+
+pub open spec fn sandbox_capacity_rule(
+    bounds: SandboxBounds, capacity: SandboxCapacity, result: Option<SandboxCapacityRefusal>,
+) -> bool {
+    let cpu = bounds.min_cpu_millis <= capacity.cpu_millis <= bounds.max_cpu_millis;
+    let memory = bounds.min_memory_mib <= capacity.memory_mib <= bounds.max_memory_mib;
+    let workspace_limit = 1 <= capacity.max_workspaces <= 16;
+    let agent_limit = 1 <= capacity.max_agents <= 16;
+    let workspace_references = capacity.workspace_profiles <= capacity.max_workspaces
+        && !capacity.has_unpublished_reference;
+    let valid_resources = cpu && memory && capacity.image_valid;
+    match result {
+        Some(SandboxCapacityRefusal::Cpu) => !cpu,
+        Some(SandboxCapacityRefusal::Memory) => cpu && !memory,
+        Some(SandboxCapacityRefusal::RuntimeImage) => cpu && memory && !capacity.image_valid,
+        Some(SandboxCapacityRefusal::WorkspaceLimit) => valid_resources && !workspace_limit,
+        Some(SandboxCapacityRefusal::AgentLimit) => valid_resources && workspace_limit && !agent_limit,
+        Some(SandboxCapacityRefusal::WorkspaceReference) =>
+            valid_resources && workspace_limit && agent_limit && !workspace_references,
+        None => valid_resources && workspace_limit && agent_limit && workspace_references,
+    }
+}
+
 }

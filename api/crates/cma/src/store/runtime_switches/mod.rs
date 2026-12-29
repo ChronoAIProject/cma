@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use cma_am_mongo_primitives::transactions::{
+use cma_kit_mongo::transactions::{
     commit_with, is_confirmed_body_retry, CommitFailure, CommitOperation, CommitResolution,
 };
 use cma_runtime_policy::Revision;

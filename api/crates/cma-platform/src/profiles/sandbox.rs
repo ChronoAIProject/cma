@@ -96,41 +96,46 @@ impl SandboxProfileContent {
     }
 
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {
-        if !(bounds.min_cpu_millis..=bounds.max_cpu_millis).contains(&self.cpu_millis) {
-            return Err(ProfileError::new("cpu_out_of_bounds", "cpu_millis"));
-        }
-        if !(bounds.min_memory_mib..=bounds.max_memory_mib).contains(&self.memory_mib) {
-            return Err(ProfileError::new("memory_out_of_bounds", "memory_mib"));
-        }
-        if self
-            .runtime_image
-            .as_deref()
-            .is_some_and(|image| !valid_runtime_image(image))
-        {
-            return Err(ProfileError::new("invalid_runtime_image", "runtime_image"));
-        }
-        if !(1..=16).contains(&self.max_workspaces) {
-            return Err(ProfileError::new(
-                "invalid_workspace_limit",
-                "max_workspaces",
-            ));
-        }
-        if !(1..=16).contains(&self.max_agents_per_workspace) {
-            return Err(ProfileError::new(
-                "invalid_agent_limit",
-                "max_agents_per_workspace",
-            ));
-        }
-        if self.workspace_profiles.len() > usize::from(self.max_workspaces)
-            || self
+        use crate::rules::{
+            sandbox_capacity_refusal, SandboxBounds, SandboxCapacity, SandboxCapacityRefusal,
+        };
+        let bounds = SandboxBounds {
+            min_cpu_millis: bounds.min_cpu_millis,
+            max_cpu_millis: bounds.max_cpu_millis,
+            min_memory_mib: bounds.min_memory_mib,
+            max_memory_mib: bounds.max_memory_mib,
+        };
+        let capacity = SandboxCapacity {
+            cpu_millis: self.cpu_millis,
+            memory_mib: self.memory_mib,
+            image_valid: self
+                .runtime_image
+                .as_deref()
+                .is_none_or(valid_runtime_image),
+            max_workspaces: self.max_workspaces,
+            max_agents: self.max_agents_per_workspace,
+            workspace_profiles: self.workspace_profiles.len(),
+            has_unpublished_reference: self
                 .workspace_profiles
                 .iter()
-                .any(|reference| reference.revision == 0)
-        {
-            return Err(ProfileError::new(
-                "invalid_workspace_profile_reference",
-                "workspace_profiles",
-            ));
+                .any(|reference| reference.revision == 0),
+        };
+        if let Some(refusal) = sandbox_capacity_refusal(bounds, capacity) {
+            let (code, field) = match refusal {
+                SandboxCapacityRefusal::Cpu => ("cpu_out_of_bounds", "cpu_millis"),
+                SandboxCapacityRefusal::Memory => ("memory_out_of_bounds", "memory_mib"),
+                SandboxCapacityRefusal::RuntimeImage => ("invalid_runtime_image", "runtime_image"),
+                SandboxCapacityRefusal::WorkspaceLimit => {
+                    ("invalid_workspace_limit", "max_workspaces")
+                }
+                SandboxCapacityRefusal::AgentLimit => {
+                    ("invalid_agent_limit", "max_agents_per_workspace")
+                }
+                SandboxCapacityRefusal::WorkspaceReference => {
+                    ("invalid_workspace_profile_reference", "workspace_profiles")
+                }
+            };
+            return Err(ProfileError::new(code, field));
         }
         validate_commands(&self.software_install_commands, 32)?;
         if self.environment_variables.len() > 64 {

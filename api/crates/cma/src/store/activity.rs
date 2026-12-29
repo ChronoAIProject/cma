@@ -60,7 +60,7 @@ pub(super) async fn insert_runtime_switch_activity(
     entry.recorded_at = DateTime::from_millis(committed_at_ms);
     match entries.insert_one(entry).await {
         Ok(_) => Ok(()),
-        Err(error) if cma_am_mongo_primitives::transactions::is_duplicate_key(&error) => {
+        Err(error) if cma_kit_mongo::transactions::is_duplicate_key(&error) => {
             // Another projector may have inserted the deterministic ID. Verify
             // majority visibility before allowing its checkpoint to advance.
             match entries.find_one(doc! {"_id": &record.id.0}).await {

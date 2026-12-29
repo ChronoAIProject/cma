@@ -222,4 +222,62 @@ pub fn check_budget_write() {
     assert(!denied);
 }
 
+
+pub fn check_workspace_name(bytes: &[u8]) {
+    let actual = workspace_name(bytes);
+    assert(actual == (1 <= bytes@.len() <= 64 && alphanumeric(bytes@[0]) && forall|i:int| 0 < i < bytes@.len() ==> workspace_name_byte(#[trigger] bytes@[i]))); // checks workspace_name_rule with check_workspace_name in workspace_name_requires_an_ascii_letter_or_digit_first
+}
+
+pub fn check_model_connection() {
+    let both = model_connection(false, true, true);
+    assert(both is Managed); // checks model_connection_rule with check_model_connection in existing_grants_preserve_the_legacy_model_connection_until_replaced
+    let old = model_connection(false, false, true);
+    assert(old is LegacyManaged);
+    let separate = model_connection(true, true, true);
+    assert(separate is Subscription);
+}
+
+pub fn check_trust_confirmation() {
+    let current = trust_confirmation(false, true, true);
+    assert(current is Accepted); // checks trust_confirmation_rule with check_trust_confirmation in cross_owner_effects_require_confirmation_for_the_exact_revision
+    let changed = trust_confirmation(false, true, false);
+    assert(changed is MissingOrChanged);
+    let owner = trust_confirmation(true, true, false);
+    assert(owner is Unneeded);
+}
+
+pub fn check_change_revision() {
+    let ordinary = change_revision(7);
+    assert(ordinary == 8); // checks change_revision_rule with check_change_revision in operator::platform_edit_preserves_or_restarts_the_stored_grace
+    let saturated = change_revision(u64::MAX);
+    assert(saturated == u64::MAX);
+}
+
+pub fn check_agent_content() {
+    let blank = agent_content_refusal(true, 33, 32_769, true);
+    assert(blank is Some && blank->Some_0 is Model); // checks agent_content_rule with check_agent_content in agent_content_reports_the_first_invalid_field
+    let too_many = agent_content_refusal(false, 33, 32_769, true);
+    assert(too_many is Some && too_many->Some_0 is SkillCount);
+    let valid = agent_content_refusal(false, 32, 32_768, false);
+    assert(valid is None);
+}
+
+pub fn check_sandbox_capacity() {
+    let bounds = SandboxBounds {
+        min_cpu_millis: 100, max_cpu_millis: 8000, min_memory_mib: 128, max_memory_mib: 16384,
+    };
+    let refused = sandbox_capacity_refusal(bounds, SandboxCapacity {
+        cpu_millis: 99, memory_mib: 16385, image_valid: false,
+        max_workspaces: 0, max_agents: 17, workspace_profiles: 3, has_unpublished_reference: true,
+    });
+    assert(refused is Some && refused->Some_0 is Cpu); // checks sandbox_capacity_rule with check_sandbox_capacity in sandbox_capacity_reports_the_first_invalid_field
+    let accepted = sandbox_capacity_refusal(SandboxBounds {
+        min_cpu_millis: 100, max_cpu_millis: 8000, min_memory_mib: 128, max_memory_mib: 16384,
+    }, SandboxCapacity {
+        cpu_millis: 100, memory_mib: 16384, image_valid: true,
+        max_workspaces: 1, max_agents: 16, workspace_profiles: 1, has_unpublished_reference: false,
+    });
+    assert(accepted is None);
+}
+
 }

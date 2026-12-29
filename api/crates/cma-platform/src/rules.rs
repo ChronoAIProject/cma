@@ -428,3 +428,155 @@ pub fn budget_write_allowed(
         && ((compatible && request_compatible) || !includes_requests)
         && ((compatible && cloud_compatible) || !includes_cloud)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_name_rule(bytes@, result)))]
+pub fn workspace_name(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= index <= bytes.len() <= 64,
+            alphanumeric(bytes@[0]),
+            forall|i: int| 0 < i < index ==> workspace_name_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'.' && byte != b'_' && byte != b'-' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ModelConnection {
+    Managed,
+    LegacyManaged,
+    Subscription,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures model_connection_rule(own_credentials, managed_grant, legacy_grant, result)))]
+pub fn model_connection(
+    own_credentials: bool,
+    managed_grant: bool,
+    legacy_grant: bool,
+) -> ModelConnection {
+    if own_credentials {
+        ModelConnection::Subscription
+    } else if legacy_grant && !managed_grant {
+        ModelConnection::LegacyManaged
+    } else {
+        ModelConnection::Managed
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Confirmation {
+    Unneeded,
+    Accepted,
+    MissingOrChanged,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trust_confirmation_rule(same_owner, has_effects, matching, result)))]
+pub fn trust_confirmation(same_owner: bool, has_effects: bool, matching: bool) -> Confirmation {
+    if same_owner || !has_effects {
+        Confirmation::Unneeded
+    } else if matching {
+        Confirmation::Accepted
+    } else {
+        Confirmation::MissingOrChanged
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures change_revision_rule(revision, result)))]
+pub fn change_revision(revision: u64) -> u64 {
+    revision.saturating_add(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentContentRefusal {
+    Model,
+    SkillCount,
+    SystemPrompt,
+    SkillIdentity,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_content_rule(blank_model, skill_count, prompt_bytes, empty_identity, result)))]
+pub fn agent_content_refusal(
+    blank_model: bool,
+    skill_count: usize,
+    prompt_bytes: usize,
+    empty_identity: bool,
+) -> Option<AgentContentRefusal> {
+    use AgentContentRefusal::*;
+    if blank_model {
+        Some(Model)
+    } else if skill_count > 32 {
+        Some(SkillCount)
+    } else if prompt_bytes > 32 * 1024 {
+        Some(SystemPrompt)
+    } else if empty_identity {
+        Some(SkillIdentity)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SandboxBounds {
+    pub min_cpu_millis: u32,
+    pub max_cpu_millis: u32,
+    pub min_memory_mib: u32,
+    pub max_memory_mib: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SandboxCapacity {
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub image_valid: bool,
+    pub max_workspaces: u8,
+    pub max_agents: u8,
+    pub workspace_profiles: usize,
+    pub has_unpublished_reference: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SandboxCapacityRefusal {
+    Cpu,
+    Memory,
+    RuntimeImage,
+    WorkspaceLimit,
+    AgentLimit,
+    WorkspaceReference,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_capacity_rule(bounds, capacity, result)))]
+pub fn sandbox_capacity_refusal(
+    bounds: SandboxBounds,
+    capacity: SandboxCapacity,
+) -> Option<SandboxCapacityRefusal> {
+    use SandboxCapacityRefusal::*;
+    if capacity.cpu_millis < bounds.min_cpu_millis || capacity.cpu_millis > bounds.max_cpu_millis {
+        Some(Cpu)
+    } else if capacity.memory_mib < bounds.min_memory_mib
+        || capacity.memory_mib > bounds.max_memory_mib
+    {
+        Some(Memory)
+    } else if !capacity.image_valid {
+        Some(RuntimeImage)
+    } else if capacity.max_workspaces == 0 || capacity.max_workspaces > 16 {
+        Some(WorkspaceLimit)
+    } else if capacity.max_agents == 0 || capacity.max_agents > 16 {
+        Some(AgentLimit)
+    } else if capacity.workspace_profiles > usize::from(capacity.max_workspaces)
+        || capacity.has_unpublished_reference
+    {
+        Some(WorkspaceReference)
+    } else {
+        None
+    }
+}

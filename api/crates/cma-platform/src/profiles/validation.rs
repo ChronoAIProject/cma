@@ -48,17 +48,13 @@ fn contains_complete_heredoc(command: &str) -> bool {
     })
 }
 
+// formal: core — Validate the workspace name's original bytes and convert refusal to the historical field error. | rules::workspace_name
 pub fn validate_workspace_name(name: &str) -> Result<(), ProfileError> {
-    if name.is_empty() || name.len() > 64 || name == "." || name.starts_with('.') {
-        return Err(ProfileError::new("invalid_workspace_name", "name"));
+    if crate::rules::workspace_name(name.as_bytes()) {
+        Ok(())
+    } else {
+        Err(ProfileError::new("invalid_workspace_name", "name"))
     }
-    let mut chars = name.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        return Err(ProfileError::new("invalid_workspace_name", "name"));
-    }
-    Ok(())
 }
 
 pub fn validate_commands(commands: &[String], maximum: usize) -> Result<(), ProfileError> {

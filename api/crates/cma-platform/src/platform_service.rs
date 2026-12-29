@@ -240,7 +240,7 @@ impl PlatformSettingsService {
             caller,
             ActivityAction::Configure,
             SETTINGS_TARGET,
-            expected_revision.saturating_add(1),
+            crate::rules::change_revision(expected_revision),
             Some((DetailKey::Setting, SETTINGS_TARGET)),
         );
         self.store
@@ -280,7 +280,7 @@ impl PlatformSettingsService {
                 if unchanged {
                     current.revision
                 } else {
-                    current.revision.saturating_add(1)
+                    crate::rules::change_revision(current.revision)
                 },
                 Some((DetailKey::Status, if paused { "paused" } else { "running" })),
             );

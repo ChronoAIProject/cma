@@ -89,6 +89,8 @@ async fn platform_edit_preserves_or_restarts_the_stored_grace() {
     let disabled = service.configure_platform(&caller, 6, &edit).await.unwrap();
     assert_eq!(disabled.settings.inactivity.grace_started_at, None);
     assert_eq!(disabled.revision, 7);
+    assert_eq!(disabled.changes["auto_pause"].revision, 7);
+    assert_eq!(disabled.changes["idle_threshold"].revision, 6);
 }
 
 #[tokio::test]

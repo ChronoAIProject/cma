@@ -54,24 +54,29 @@ pub struct AgentProfileContent {
 }
 
 impl AgentProfileContent {
+    // formal: core — Convert the draft fields into bounded content facts and preserve the exact refusal. | rules::agent_content_refusal
     pub fn validate(&self) -> Result<(), ProfileError> {
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|model| model.trim().is_empty())
-        {
-            return Err(ProfileError::new("invalid_model", "model"));
+        use crate::rules::{agent_content_refusal, AgentContentRefusal};
+        match agent_content_refusal(
+            self.model
+                .as_ref()
+                .is_some_and(|model| model.trim().is_empty()),
+            self.skills.len(),
+            self.system_prompt.len(),
+            self.skills.iter().any(|skill| skill.id.as_str().is_empty()),
+        ) {
+            Some(AgentContentRefusal::Model) => Err(ProfileError::new("invalid_model", "model")),
+            Some(AgentContentRefusal::SkillCount) => {
+                Err(ProfileError::new("too_many_skills", "skills"))
+            }
+            Some(AgentContentRefusal::SystemPrompt) => {
+                Err(ProfileError::new("system_prompt_too_long", "system_prompt"))
+            }
+            Some(AgentContentRefusal::SkillIdentity) => {
+                Err(ProfileError::new("invalid_skill", "skills"))
+            }
+            None => Ok(()),
         }
-        if self.skills.len() > 32 {
-            return Err(ProfileError::new("too_many_skills", "skills"));
-        }
-        if self.system_prompt.len() > 32 * 1_024 {
-            return Err(ProfileError::new("system_prompt_too_long", "system_prompt"));
-        }
-        if self.skills.iter().any(|skill| skill.id.as_str().is_empty()) {
-            return Err(ProfileError::new("invalid_skill", "skills"));
-        }
-        Ok(())
     }
 }
 

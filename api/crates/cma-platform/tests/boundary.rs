@@ -388,3 +388,167 @@ fn model_listing_count_includes_unselectable_rows() {
         Err(InvalidCatalogue)
     );
 }
+
+#[test]
+fn workspace_name_requires_an_ascii_letter_or_digit_first() {
+    use cma_platform::profiles::validate_workspace_name;
+    assert_eq!(validate_workspace_name("7.repo-a_b"), Ok(()));
+    assert_eq!(validate_workspace_name(&"a".repeat(64)), Ok(()));
+    for invalid in ["", "_a", ".a", "-a", "a/b", "é", &"a".repeat(65)] {
+        assert_eq!(
+            validate_workspace_name(invalid).unwrap_err().to_string(),
+            "invalid_workspace_name: name"
+        );
+    }
+}
+
+fn sandbox_content() -> cma_platform::profiles::SandboxProfileContent {
+    serde_json::from_value(json!({
+        "cpu_millis": 100,
+        "memory_mib": 128,
+        "agent_provider": "codex",
+        "model_access": "chronoai_managed",
+        "max_workspaces": 1,
+        "max_agents_per_workspace": 1,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn existing_grants_preserve_the_legacy_model_connection_until_replaced() {
+    use cma_platform::profiles::ModelAccess;
+    use cma_types::ServiceId;
+    let mut content = sandbox_content();
+    content.service_scopes = vec![ServiceId::new("ornn-api")];
+    let legacy = [ServiceId::new("chrono-llm"), ServiceId::new("ornn-api")];
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        [ServiceId::new("ornn-api"), ServiceId::new("chrono-llm")]
+    );
+    let both = [
+        ServiceId::new("chrono-llm"),
+        ServiceId::new("chrono-llm-public"),
+        ServiceId::new("ornn-api"),
+    ];
+    assert_eq!(
+        content.connection_services_for_grants(&both),
+        [
+            ServiceId::new("ornn-api"),
+            ServiceId::new("chrono-llm-public")
+        ]
+    );
+    content.model_access = ModelAccess::OwnCredentials;
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        [
+            ServiceId::new("ornn-api"),
+            ServiceId::new("cma:codex-subscription")
+        ]
+    );
+}
+
+#[test]
+fn cross_owner_effects_require_confirmation_for_the_exact_revision() {
+    use cma_platform::profiles::{require_trust_confirmation, MarketplaceError, TrustConfirmation};
+    let owner = SubjectId::new("owner-a");
+    let other = SubjectId::new("owner-b");
+    let verify = |consumer, effects, confirmation| {
+        require_trust_confirmation(&owner, consumer, effects, "revision-a", confirmation)
+    };
+    assert_eq!(verify(&owner, true, None), Ok(None));
+    assert_eq!(verify(&other, false, None), Ok(None));
+    assert_eq!(
+        verify(&other, true, Some("revision-a")),
+        Ok(Some(TrustConfirmation {
+            commands_digest: "revision-a".into()
+        }))
+    );
+    for invalid in [None, Some("revision-b")] {
+        assert_eq!(
+            verify(&other, true, invalid),
+            Err(MarketplaceError::TrustConfirmationRequired {
+                commands_digest: "revision-a".into()
+            })
+        );
+    }
+}
+
+#[test]
+fn agent_content_reports_the_first_invalid_field() {
+    use cma_platform::profiles::{
+        AgentProfileContent, PermissionLevel, SkillRef, SkillSource, ThinkingEffort,
+    };
+    use cma_types::SkillId;
+    let mut content = AgentProfileContent {
+        isolated_agent: false,
+        model: Some(" ".into()),
+        thinking_effort: ThinkingEffort::High,
+        permission_level: PermissionLevel::Guarded,
+        skills: vec![
+            SkillRef {
+                source: SkillSource::Ornn,
+                id: SkillId::new(""),
+                version: None
+            };
+            33
+        ],
+        system_prompt: "x".repeat(32_769),
+    };
+    let refusal = |content: &AgentProfileContent| content.validate().unwrap_err().to_string();
+    assert_eq!(refusal(&content), "invalid_model: model");
+    content.model = None;
+    assert_eq!(refusal(&content), "too_many_skills: skills");
+    content.skills.pop();
+    assert_eq!(refusal(&content), "system_prompt_too_long: system_prompt");
+    content.system_prompt.pop();
+    assert_eq!(refusal(&content), "invalid_skill: skills");
+    for skill in &mut content.skills {
+        skill.id = SkillId::new("research");
+    }
+    assert_eq!(content.validate(), Ok(()));
+}
+
+#[test]
+fn sandbox_capacity_reports_the_first_invalid_field() {
+    use cma_platform::profiles::{
+        ProfileCapacityBounds, SandboxProfileContent, WorkspaceProfileRef,
+    };
+    use cma_types::WorkspaceProfileId;
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 8000,
+        min_memory_mib: 128,
+        max_memory_mib: 16_384,
+    };
+    let mut content = sandbox_content();
+    content.cpu_millis = 99;
+    content.memory_mib = 16_385;
+    content.runtime_image = Some("latest".into());
+    content.max_workspaces = 0;
+    content.max_agents_per_workspace = 17;
+    content.workspace_profiles = vec![WorkspaceProfileRef::new(
+        WorkspaceProfileId::new("wk_fixture"),
+        0,
+    )];
+    let refusal =
+        |content: &SandboxProfileContent| content.validate(bounds).unwrap_err().to_string();
+    assert_eq!(refusal(&content), "cpu_out_of_bounds: cpu_millis");
+    content.cpu_millis = 100;
+    assert_eq!(refusal(&content), "memory_out_of_bounds: memory_mib");
+    content.memory_mib = 16_384;
+    assert_eq!(refusal(&content), "invalid_runtime_image: runtime_image");
+    content.runtime_image = None;
+    assert_eq!(refusal(&content), "invalid_workspace_limit: max_workspaces");
+    content.max_workspaces = 1;
+    assert_eq!(
+        refusal(&content),
+        "invalid_agent_limit: max_agents_per_workspace"
+    );
+    content.max_agents_per_workspace = 16;
+    assert_eq!(
+        refusal(&content),
+        "invalid_workspace_profile_reference: workspace_profiles"
+    );
+    content.workspace_profiles[0].revision = 1;
+    assert_eq!(content.validate(bounds), Ok(()));
+}
