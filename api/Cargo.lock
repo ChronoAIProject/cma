@@ -432,8 +432,8 @@ dependencies = [
  "cma-effective-config",
  "cma-kit-mongo",
  "cma-kit-telemetry",
- "cma-qualification",
  "cma-platform",
+ "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
  "cma-service-migrations",
@@ -651,6 +651,8 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tracing",
+ "url",
  "uuid",
  "zeroize",
 ]

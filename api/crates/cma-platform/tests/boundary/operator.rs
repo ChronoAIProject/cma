@@ -1,0 +1,214 @@
+use std::sync::{Arc, Mutex};
+
+use cma_platform::activity::{ActivityQuery, ActivityRecord};
+use cma_platform::activity_service::{ActivityService, ActivityStore};
+use cma_platform::platform::PlatformSettings;
+use cma_platform::platform_service::{
+    PlatformSettingChanges, PlatformSettingsService, PlatformSettingsStore, StoredPlatformSettings,
+};
+use cma_platform::profile_authoring::repositories::RepositoryResolver;
+use cma_platform::profiles::authoring::{AuthoringSourceError, RepositoryRequest};
+use cma_platform::runtime_switches::{
+    BooleanDiff, ChangeId, ChangeReceipt, ReasonCode, SwitchFailure,
+};
+use cma_platform::switch_storage::rows::{receipt, receipt_document};
+use cma_runtime_policy::{Revision, RuntimeSwitchKey, SnapshotVersion};
+use cma_types::{Authorization, Caller, Capability, Page, StoreError, SubjectId};
+use mongodb::bson::DateTime;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use uuid::Uuid;
+
+struct FixtureStore(Mutex<StoredPlatformSettings>);
+
+#[async_trait::async_trait]
+impl PlatformSettingsStore for FixtureStore {
+    async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    async fn replace_audited(
+        &self,
+        expected_revision: u64,
+        settings: &PlatformSettings,
+        changes: &PlatformSettingChanges,
+        _audit: &ActivityRecord,
+    ) -> Result<StoredPlatformSettings, StoreError> {
+        let mut current = self.0.lock().unwrap();
+        assert_eq!(expected_revision, current.revision);
+        *current = StoredPlatformSettings {
+            revision: expected_revision + 1,
+            settings: settings.clone(),
+            changes: changes.clone(),
+        };
+        Ok(current.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl ActivityStore for FixtureStore {
+    async fn append(&self, _: &ActivityRecord) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+        Ok(Page::new(Vec::new(), None))
+    }
+}
+
+#[tokio::test]
+async fn platform_edit_preserves_or_restarts_the_stored_grace() {
+    let mut initial = PlatformSettings::default();
+    initial.inactivity.auto_pause_enabled = true;
+    initial.inactivity.grace_started_at = Some("2026-01-02T03:04:05Z".into());
+    let store = Arc::new(FixtureStore(Mutex::new(StoredPlatformSettings {
+        revision: 4,
+        settings: initial.clone(),
+        changes: PlatformSettingChanges::new(),
+    })));
+    let service = PlatformSettingsService::new(store.clone(), ActivityService::new(store.clone()));
+    let caller = Caller::new(
+        SubjectId::new("operator-a"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let mut edit = initial;
+    edit.inactivity.grace_started_at = Some("2026-10-02T03:04:05Z".into());
+    let preserved = service.configure_platform(&caller, 4, &edit).await.unwrap();
+    assert_eq!(
+        preserved.settings.inactivity.grace_started_at.as_deref(),
+        Some("2026-01-02T03:04:05Z")
+    );
+    edit.inactivity.pause_after_seconds = 1200;
+    let restarted = service.configure_platform(&caller, 5, &edit).await.unwrap();
+    assert!(restarted
+        .settings
+        .inactivity
+        .grace_started_at
+        .as_deref()
+        .is_some_and(|stamp| stamp != "2026-01-02T03:04:05Z" && stamp != "2026-10-02T03:04:05Z"));
+    edit.inactivity.auto_pause_enabled = false;
+    let disabled = service.configure_platform(&caller, 6, &edit).await.unwrap();
+    assert_eq!(disabled.settings.inactivity.grace_started_at, None);
+    assert_eq!(disabled.revision, 7);
+}
+
+#[tokio::test]
+async fn repository_visibility_refuses_before_requesting_a_reference() {
+    for body in [
+        r#"{"full_name":"owner/repo","html_url":"https://github.com/owner/repo","default_branch":"main","private":true,"disabled":false}"#,
+        r#"{"full_name":"owner/repo","html_url":"https://github.com/owner/repo","default_branch":"main","private":false,"disabled":true}"#,
+    ] {
+        let listen = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let origin = format!("http://{}", listen.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let served = tokio::spawn(async move {
+            let (mut stream, _) = listen.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"GET /repos/owner/repo HTTP/1.1\r\n"));
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let resolver = RepositoryResolver {
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                .unwrap(),
+            origin,
+        };
+        let error = resolver
+            .resolve(&RepositoryRequest {
+                url: "https://github.com/owner/repo".into(),
+                reference: None,
+            })
+            .await
+            .unwrap_err();
+        served.await.unwrap();
+        assert_eq!(error, AuthoringSourceError::RepositoryNotFound);
+    }
+}
+
+#[test]
+fn runtime_switch_receipt_rejects_incorrect_effective_values() {
+    let epoch = Uuid::from_u128(1);
+    let change = ChangeReceipt {
+        id: ChangeId {
+            epoch,
+            operation_id: Uuid::from_u128(2),
+        },
+        version: SnapshotVersion::v1(epoch, Revision::new(1).unwrap()),
+        actor: SubjectId::new("operator-a"),
+        committed_at_ms: 14,
+        reason_code: ReasonCode::Configure,
+        issue_number: None,
+        diff: vec![BooleanDiff {
+            key: RuntimeSwitchKey::SilentSignIn,
+            before_override: Some(true),
+            after_override: None,
+            before_effective: true,
+            after_effective: false,
+        }],
+    };
+    let digest = "a".repeat(64);
+    let row = receipt_document(&change, &digest).unwrap();
+    assert_eq!(
+        row.get_str("_id").unwrap(),
+        "00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002"
+    );
+    assert_eq!(
+        *row.get_datetime("committed_at").unwrap(),
+        DateTime::from_millis(14)
+    );
+    assert_eq!(row.get_i64("revision").unwrap(), 1);
+    assert_eq!(receipt(row).unwrap(), (digest.clone(), change.clone()));
+    let mut invalid = change;
+    invalid.diff[0].after_effective = true;
+    assert_eq!(
+        receipt(receipt_document(&invalid, &digest).unwrap()),
+        Err(SwitchFailure::Malformed)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scanner_version_requires_a_successful_pinned_binary_response() {
+    use cma_platform::profiles::{EnvironmentVariable, PublicValueScanError, PublicValueScanner};
+    use cma_platform::secret_scanner::GitleaksScanner;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = std::env::temp_dir().join(format!("cma-platform-test-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("scanner");
+    let vars = [EnvironmentVariable {
+        name: "MODE".into(),
+        value: "test".into(),
+    }];
+    let mut results = Vec::new();
+    for (version, status) in [("8.30.1", 0), ("8.30.0", 0), ("8.30.1", 1)] {
+        fs::write(&path, format!("#!/bin/sh\nif [ \"$1\" = version ]; then printf ' {version}\\n'; exit {status}; fi\n/bin/cat >/dev/null\nprintf '[]'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        results.push(GitleaksScanner::new(path.clone()).scan(&vars).await);
+    }
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        results,
+        [
+            Ok(()),
+            Err(PublicValueScanError::Unavailable),
+            Err(PublicValueScanError::Unavailable)
+        ]
+    );
+}

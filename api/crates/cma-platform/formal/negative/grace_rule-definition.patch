@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    let reusable = was_enabled && old_seconds == seconds && has_grace;
++    let reusable = was_enabled && has_grace;
+     match result {

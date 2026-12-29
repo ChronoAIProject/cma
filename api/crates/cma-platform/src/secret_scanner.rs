@@ -120,8 +120,10 @@ impl GitleaksScanner {
         self.verified
             .get_or_try_init(|| async {
                 let (status, output) = self.run(&["version"], &[], 128).await?;
-                if status != 0 || std::str::from_utf8(&output).ok().map(str::trim) != Some(VERSION)
-                {
+                if !crate::rules::scanner_version_allowed(
+                    status,
+                    std::str::from_utf8(&output).ok().map(str::trim) == Some(VERSION),
+                ) {
                     return Err(PublicValueScanError::Unavailable);
                 }
                 Ok(())

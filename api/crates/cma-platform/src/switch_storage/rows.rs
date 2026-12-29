@@ -117,8 +117,10 @@ pub fn receipt(document: Document) -> Result<(String, ChangeReceipt), SwitchFail
         || row.diff.is_empty()
         || row.diff.windows(2).any(|pair| pair[0].key >= pair[1].key)
         || row.diff.iter().any(|entry| {
-            entry.before_effective != entry.before_override.unwrap_or(entry.key.spec().default)
-                || entry.after_effective != entry.after_override.unwrap_or(entry.key.spec().default)
+            entry.before_effective
+                != crate::rules::switch_override(entry.before_override, entry.key.spec().default)
+                || entry.after_effective
+                    != crate::rules::switch_override(entry.after_override, entry.key.spec().default)
         })
     {
         return Err(SwitchFailure::Malformed);

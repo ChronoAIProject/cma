@@ -223,8 +223,14 @@ impl AuthorizedChange {
                     key,
                     before_override,
                     after_override,
-                    before_effective: before_override.unwrap_or(key.spec().default),
-                    after_effective: after_override.unwrap_or(key.spec().default),
+                    before_effective: crate::rules::switch_override(
+                        before_override,
+                        key.spec().default,
+                    ),
+                    after_effective: crate::rules::switch_override(
+                        after_override,
+                        key.spec().default,
+                    ),
                 }
             })
             .collect();

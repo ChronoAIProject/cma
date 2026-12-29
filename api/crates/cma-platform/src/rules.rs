@@ -1,0 +1,342 @@
+//! Decisions over plain data used by platform settings, profiles and storage.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_RELAY_REQUESTS: u16 = 4096;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_FILE_PREVIEWS: u16 = 8;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_AGENT_OPENS: u16 = (128 - 4) / 3;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MIN_IDLE_SECONDS: u64 = 60;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_IDLE_SECONDS: u64 = 86_400;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConcurrencyRefusal {
+    OrdinaryRelay,
+    FilePreview,
+    AgentOpen,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures concurrency_rule(relay, previews, opens, result)))]
+pub fn concurrency_refusal(
+    relay: Option<u16>,
+    previews: Option<u16>,
+    opens: Option<u16>,
+) -> Option<ConcurrencyRefusal> {
+    if matches!(relay, Some(value) if value == 0 || value > MAX_RELAY_REQUESTS) {
+        Some(ConcurrencyRefusal::OrdinaryRelay)
+    } else if matches!(previews, Some(value) if value == 0 || value > MAX_FILE_PREVIEWS) {
+        Some(ConcurrencyRefusal::FilePreview)
+    } else if matches!(opens, Some(value) if value == 0 || value > MAX_AGENT_OPENS) {
+        Some(ConcurrencyRefusal::AgentOpen)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SettingsFacts {
+    pub checkpoint_seconds: u64,
+    pub idle_seconds: u64,
+    pub grace_valid: bool,
+    pub owner_limit: u32,
+    pub visitor_limit: u32,
+    pub sandbox_revision: u32,
+    pub workspace_revision: u32,
+    pub agent_revision: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SettingsRefusal {
+    CheckpointInterval,
+    IdleInterval,
+    GraceTimestamp,
+    OwnerLimit,
+    VisitorLimit,
+    SandboxRevision,
+    WorkspaceRevision,
+    AgentRevision,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_rule(facts, result)))]
+pub fn settings_refusal(facts: SettingsFacts) -> Option<SettingsRefusal> {
+    use SettingsRefusal::*;
+    if facts.checkpoint_seconds < 60 || facts.checkpoint_seconds > 86_400 {
+        Some(CheckpointInterval)
+    } else if facts.idle_seconds < MIN_IDLE_SECONDS || facts.idle_seconds > MAX_IDLE_SECONDS {
+        Some(IdleInterval)
+    } else if !facts.grace_valid {
+        Some(GraceTimestamp)
+    } else if facts.owner_limit > u16::MAX as u32 {
+        Some(OwnerLimit)
+    } else if facts.visitor_limit > u16::MAX as u32 {
+        Some(VisitorLimit)
+    } else if facts.sandbox_revision == 0 {
+        Some(SandboxRevision)
+    } else if facts.workspace_revision == 0 {
+        Some(WorkspaceRevision)
+    } else if facts.agent_revision == 0 {
+        Some(AgentRevision)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_open_rule(sessions, requests, result)))]
+pub fn agent_open_limit(sessions: usize, requests: usize) -> u16 {
+    let available = if sessions < requests {
+        sessions
+    } else {
+        requests
+    };
+    let share = available / 3;
+    if share < 1 {
+        1
+    } else if share > usize::from(MAX_AGENT_OPENS) {
+        MAX_AGENT_OPENS
+    } else {
+        share as u16
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum GraceUpdate {
+    Clear,
+    Preserve,
+    Start,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grace_rule(was_enabled, old_seconds, enabled, seconds, has_grace, result)))]
+pub fn inactivity_grace(
+    was_enabled: bool,
+    old_seconds: u64,
+    enabled: bool,
+    seconds: u64,
+    has_grace: bool,
+) -> GraceUpdate {
+    if !enabled {
+        GraceUpdate::Clear
+    } else if !was_enabled || old_seconds != seconds || !has_grace {
+        GraceUpdate::Start
+    } else {
+        GraceUpdate::Preserve
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_rule(default, override_limit, public_limit, result)))]
+pub fn effective_quota(
+    default: u16,
+    override_limit: Option<u16>,
+    public_limit: Option<u16>,
+) -> u16 {
+    let configured = override_limit.unwrap_or(default);
+    match public_limit {
+        Some(ceiling) if ceiling < configured => ceiling,
+        _ => configured,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_visibility_rule(private, disabled, strict, public, result)))]
+pub fn repository_visible(private: bool, disabled: bool, strict: bool, public: bool) -> bool {
+    !(private || disabled || (strict && !public))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_visibility_rule(same_owner, public, retired, inherited, result)))]
+pub fn profile_reference_readable(
+    same_owner: bool,
+    public: bool,
+    retired: bool,
+    inherited: bool,
+) -> bool {
+    inherited || (!retired && (same_owner || public))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AvailabilityRefusal {
+    Count,
+    PublicRequired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures availability_rule(count, warmup, public, result)))]
+pub fn availability_refusal(count: u8, warmup: bool, public: bool) -> Option<AvailabilityRefusal> {
+    if count < 1 || count > 5 {
+        Some(AvailabilityRefusal::Count)
+    } else if warmup && !public {
+        Some(AvailabilityRefusal::PublicRequired)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_override_rule(value, default, result)))]
+pub fn switch_override(value: Option<bool>, default: bool) -> bool {
+    value.unwrap_or(default)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scanner_version_rule(status, pinned, result)))]
+pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
+    status == 0 && pinned
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RangeStart {
+    Cursor,
+    Before(i64),
+    Unbounded,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures range_start_rule(cursor, before, result)))]
+pub fn activity_range_start(cursor: Option<i64>, before: Option<i64>) -> RangeStart {
+    match (cursor, before) {
+        (Some(at), Some(limit)) if at < limit => RangeStart::Cursor,
+        (Some(_), None) => RangeStart::Cursor,
+        (_, Some(limit)) => RangeStart::Before(limit),
+        (None, None) => RangeStart::Unbounded,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_id_rule(bytes@, result)))]
+pub fn skill_id(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), 1 <= bytes.len() <= 64,
+            forall|i: int| 0 <= i < index ==> valid_skill_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'_' && byte != b'-' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures first_dot(bytes@, result as int),
+))]
+pub fn release_separator(bytes: &[u8]) -> usize {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] bytes@[i]) != b'.',
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() && bytes[index] != b'.' {
+        index += 1;
+    }
+    index
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires end <= bytes.len(), start <= end, end - start <= 18,
+    ensures canonical_decimal(bytes@.subrange(start as int, end as int), result),
+))]
+pub fn release_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> {
+    if start == end || (end - start > 1 && bytes[start] == b'0') {
+        return None;
+    }
+    let mut value = 0_u64;
+    let mut index = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= index <= end <= bytes.len(), end - start <= 18,
+            start < end, end - start > 1 ==> bytes@[start as int] != b'0',
+            value < power_of_ten((index - start) as nat),
+            forall|i: int| start <= i < index ==> decimal_digit(#[trigger] bytes@[i]),
+            value as int == decimal_value(bytes@.subrange(start as int, index as int)),
+        decreases end - index,
+    ))]
+    while index < end {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let digits = bytes@.subrange(start as int, end as int);
+                assert(digits[(index - start) as int] == byte);
+                assert(!valid_decimal(digits));
+            }
+            return None;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            power_of_ten_bound((index - start) as nat);
+            assert(power_of_ten((index + 1 - start) as nat)
+                == 10 * power_of_ten((index - start) as nat));
+            let prefix = bytes@.subrange(start as int, (index + 1) as int);
+            assert(prefix.drop_last() =~= bytes@.subrange(start as int, index as int));
+            assert(prefix.last() == bytes@[index as int]);
+            assert(decimal_value(prefix) == 10 * decimal_value(prefix.drop_last()) + byte as int - 48);
+        }
+        value = value * 10 + u64::from(byte - b'0');
+        index += 1;
+    }
+    Some(value)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures release_key_rule(bytes@, result)))]
+pub fn release_key(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() < 3 || bytes.len() > 20 {
+        return None;
+    }
+    let dot = release_separator(bytes);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall|candidate: int| #[trigger] release_spelling(bytes@, candidate)
+            implies candidate == dot by {
+            unique_release_separator(bytes@, dot as int, candidate);
+        }
+    }
+    if dot == 0 || dot >= bytes.len() - 1 {
+        return None;
+    }
+    let major = release_component(bytes, 0, dot)?;
+    let minor = release_component(bytes, dot + 1, bytes.len())?;
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(release_spelling(bytes@, dot as int)); }
+    Some((major, minor))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BoundFields {
+    pub millis: i64,
+    pub append_action_max: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures range_bound_rule(millis, audit, result)))]
+pub fn activity_range_bound(millis: i64, audit: bool) -> BoundFields {
+    BoundFields {
+        millis,
+        append_action_max: audit,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attribution_rule(revision, metadata_revision, result)))]
+pub fn attribution_applies(revision: u64, metadata_revision: u64) -> bool {
+    revision == metadata_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visitor_cap_rule(opt_in, initial, result)))]
+pub fn initial_visitor_cap(opt_in: bool, initial: u32) -> u32 {
+    if opt_in {
+        2
+    } else {
+        initial
+    }
+}

@@ -219,20 +219,18 @@ impl PlatformSettingsService {
         current: StoredPlatformSettings,
         mut effective: PlatformSettings,
     ) -> Result<StoredPlatformSettings, CoreError> {
-        let policy_changed = current.settings.inactivity.auto_pause_enabled
-            != effective.inactivity.auto_pause_enabled
-            || current.settings.inactivity.pause_after_seconds
-                != effective.inactivity.pause_after_seconds;
-        if effective.inactivity.auto_pause_enabled {
-            effective.inactivity.grace_started_at =
-                if policy_changed || current.settings.inactivity.grace_started_at.is_none() {
-                    Some(crate::now_rfc3339())
-                } else {
-                    current.settings.inactivity.grace_started_at.clone()
-                };
-        } else {
-            effective.inactivity.grace_started_at = None;
-        }
+        use crate::rules::{inactivity_grace, GraceUpdate};
+        effective.inactivity.grace_started_at = match inactivity_grace(
+            current.settings.inactivity.auto_pause_enabled,
+            current.settings.inactivity.pause_after_seconds,
+            effective.inactivity.auto_pause_enabled,
+            effective.inactivity.pause_after_seconds,
+            current.settings.inactivity.grace_started_at.is_some(),
+        ) {
+            GraceUpdate::Clear => None,
+            GraceUpdate::Start => Some(crate::now_rfc3339()),
+            GraceUpdate::Preserve => current.settings.inactivity.grace_started_at.clone(),
+        };
         effective.validate()?;
         if current.revision != expected_revision {
             return Err(store_failed(StoreError::RevisionConflict {

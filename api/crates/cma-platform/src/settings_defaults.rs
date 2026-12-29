@@ -15,9 +15,10 @@ impl InitialSettings {
 
     pub fn platform(self) -> PlatformSettings {
         let mut settings = PlatformSettings::default();
-        if self.visitor_two_sandboxes {
-            settings.limits.visitor_max_sandboxes = 2;
-        }
+        settings.limits.visitor_max_sandboxes = crate::rules::initial_visitor_cap(
+            self.visitor_two_sandboxes,
+            settings.limits.visitor_max_sandboxes,
+        );
         settings
     }
 }

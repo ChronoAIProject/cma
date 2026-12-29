@@ -10,17 +10,13 @@ pub const DEFAULT_SANDBOX_PROFILE_ID: &str = "sbp_default_v2";
 pub const DEFAULT_WORKSPACE_PROFILE_ID: &str = "wkp_default_v2";
 pub const DEFAULT_AGENT_PROFILE_ID: &str = "agp_default_v2";
 pub const DEFAULT_PROFILE_REVISION: u32 = 1;
-pub const DEFAULT_FILE_PREVIEW_CONCURRENCY: u16 = 8;
+pub const DEFAULT_FILE_PREVIEW_CONCURRENCY: u16 = crate::rules::MAX_FILE_PREVIEWS;
 pub const DEFAULT_ORDINARY_RELAY_REQUESTS: u16 = 256;
-pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = 4096;
+pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = crate::rules::MAX_RELAY_REQUESTS;
 /// One third of the largest native session pool after its protected reserve.
-pub const MAX_AGENT_OPEN_CONCURRENCY: u16 = (128 - 4) / 3;
+pub const MAX_AGENT_OPEN_CONCURRENCY: u16 = crate::rules::MAX_AGENT_OPENS;
 
-/// Keep the other two thirds available for ongoing runtime interactions.
-pub fn agent_open_limit(ordinary_sessions: usize, ordinary_requests: usize) -> u16 {
-    (ordinary_sessions.min(ordinary_requests) / 3).clamp(1, usize::from(MAX_AGENT_OPEN_CONCURRENCY))
-        as u16
-}
+pub use crate::rules::agent_open_limit;
 
 /// Per-process overrides. An absent limit inherits the deployment's startup value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +29,8 @@ pub struct ConcurrencySettings {
     pub agent_open_concurrency: Option<u16>,
 }
 
-pub const MIN_PAUSE_AFTER_SECONDS: u64 = 60;
-pub const MAX_PAUSE_AFTER_SECONDS: u64 = 86_400;
+pub const MIN_PAUSE_AFTER_SECONDS: u64 = crate::rules::MIN_IDLE_SECONDS;
+pub const MAX_PAUSE_AFTER_SECONDS: u64 = crate::rules::MAX_IDLE_SECONDS;
 pub const MAX_SANDBOX_LIMIT: u32 = u16::MAX as u32;
 pub const DEFAULT_CHECKPOINT_INTERVAL_SECONDS: u64 = 30 * 60;
 
@@ -194,89 +190,60 @@ pub struct PlatformSettings {
 }
 
 impl PlatformSettings {
+    // formal: open — Preserve the exact first refusal and field-to-rule conversion, including budget validation and timestamp decoding. | rules::settings_refusal
     pub fn validate(&self) -> Result<(), CoreError> {
-        for (field, limit, maximum) in [
-            (
-                "ordinary_relay_requests",
-                self.concurrency.ordinary_relay_requests,
-                MAX_ORDINARY_RELAY_REQUESTS,
-            ),
-            (
-                "file_preview_concurrency",
-                self.concurrency.file_preview_concurrency,
-                DEFAULT_FILE_PREVIEW_CONCURRENCY,
-            ),
-            (
-                "agent_open_concurrency",
-                self.concurrency.agent_open_concurrency,
-                MAX_AGENT_OPEN_CONCURRENCY,
-            ),
-        ] {
-            if limit.is_some_and(|limit| !(1..=maximum).contains(&limit)) {
-                return Err(CoreError::InvalidRequest(format!(
-                    "concurrency.{field} must be between 1 and {maximum}"
-                )));
-            }
+        use crate::rules::{self, ConcurrencyRefusal, SettingsFacts, SettingsRefusal};
+        let invalid = |message: String| CoreError::InvalidRequest(message);
+        if let Some(refusal) = rules::concurrency_refusal(
+            self.concurrency.ordinary_relay_requests,
+            self.concurrency.file_preview_concurrency,
+            self.concurrency.agent_open_concurrency,
+        ) {
+            let (field, maximum) = match refusal {
+                ConcurrencyRefusal::OrdinaryRelay => {
+                    ("ordinary_relay_requests", MAX_ORDINARY_RELAY_REQUESTS)
+                }
+                ConcurrencyRefusal::FilePreview => {
+                    ("file_preview_concurrency", DEFAULT_FILE_PREVIEW_CONCURRENCY)
+                }
+                ConcurrencyRefusal::AgentOpen => {
+                    ("agent_open_concurrency", MAX_AGENT_OPEN_CONCURRENCY)
+                }
+            };
+            return Err(invalid(format!(
+                "concurrency.{field} must be between 1 and {maximum}"
+            )));
         }
         self.model_budget
             .validate()
-            .map_err(|_| CoreError::InvalidRequest("model_budget policy is invalid".into()))?;
-        if !(60..=86_400).contains(&self.checkpoints.interval_seconds) {
-            return Err(CoreError::InvalidRequest(
-                "checkpoints.interval_seconds must be between 60 and 86400".into(),
-            ));
-        }
-        if !(MIN_PAUSE_AFTER_SECONDS..=MAX_PAUSE_AFTER_SECONDS)
-            .contains(&self.inactivity.pause_after_seconds)
-        {
-            return Err(CoreError::InvalidRequest(format!(
-                "inactivity.pause_after_seconds must be between {MIN_PAUSE_AFTER_SECONDS} and {MAX_PAUSE_AFTER_SECONDS}"
-            )));
-        }
-        if let Some(started_at) = &self.inactivity.grace_started_at {
-            if crate::seconds_from_rfc3339(started_at).is_none() {
-                return Err(CoreError::InvalidRequest(
-                    "inactivity.grace_started_at must be RFC3339".into(),
-                ));
-            }
-        }
-        for (field, limit) in [
-            (
-                "limits.max_sandboxes_per_user",
-                self.limits.max_sandboxes_per_user,
-            ),
-            (
-                "limits.visitor_max_sandboxes",
-                self.limits.visitor_max_sandboxes,
-            ),
-        ] {
-            if limit > MAX_SANDBOX_LIMIT {
-                return Err(CoreError::InvalidRequest(format!(
-                    "{field} must be between 0 and {MAX_SANDBOX_LIMIT}"
-                )));
-            }
-        }
-        for (field, revision) in [
-            (
-                "defaults.sandbox_profile.revision",
-                self.defaults.sandbox_profile.revision,
-            ),
-            (
-                "defaults.workspace_profile.revision",
-                self.defaults.workspace_profile.revision,
-            ),
-            (
-                "defaults.agent_profile.revision",
-                self.defaults.agent_profile.revision,
-            ),
-        ] {
-            if revision == 0 {
-                return Err(CoreError::InvalidRequest(format!(
-                    "{field} must be greater than zero"
-                )));
-            }
-        }
-        Ok(())
+            .map_err(|_| invalid("model_budget policy is invalid".into()))?;
+
+        let refusal = rules::settings_refusal(SettingsFacts {
+            checkpoint_seconds: self.checkpoints.interval_seconds,
+            idle_seconds: self.inactivity.pause_after_seconds,
+            grace_valid: self
+                .inactivity
+                .grace_started_at
+                .as_deref()
+                .is_none_or(|stamp| crate::seconds_from_rfc3339(stamp).is_some()),
+            owner_limit: self.limits.max_sandboxes_per_user,
+            visitor_limit: self.limits.visitor_max_sandboxes,
+            sandbox_revision: self.defaults.sandbox_profile.revision,
+            workspace_revision: self.defaults.workspace_profile.revision,
+            agent_revision: self.defaults.agent_profile.revision,
+        });
+        let message = match refusal {
+            None => return Ok(()),
+            Some(SettingsRefusal::CheckpointInterval) => "checkpoints.interval_seconds must be between 60 and 86400".into(),
+            Some(SettingsRefusal::IdleInterval) => format!("inactivity.pause_after_seconds must be between {MIN_PAUSE_AFTER_SECONDS} and {MAX_PAUSE_AFTER_SECONDS}"),
+            Some(SettingsRefusal::GraceTimestamp) => "inactivity.grace_started_at must be RFC3339".into(),
+            Some(SettingsRefusal::OwnerLimit) => format!("limits.max_sandboxes_per_user must be between 0 and {MAX_SANDBOX_LIMIT}"),
+            Some(SettingsRefusal::VisitorLimit) => format!("limits.visitor_max_sandboxes must be between 0 and {MAX_SANDBOX_LIMIT}"),
+            Some(SettingsRefusal::SandboxRevision) => "defaults.sandbox_profile.revision must be greater than zero".into(),
+            Some(SettingsRefusal::WorkspaceRevision) => "defaults.workspace_profile.revision must be greater than zero".into(),
+            Some(SettingsRefusal::AgentRevision) => "defaults.agent_profile.revision must be greater than zero".into(),
+        };
+        Err(invalid(message))
     }
 }
 

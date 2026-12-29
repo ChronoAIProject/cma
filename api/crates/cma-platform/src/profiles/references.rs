@@ -59,6 +59,7 @@ impl InheritedReferences {
     }
 }
 
+// formal: core — Project owner identity and public visibility into the reference rule. | rules::profile_reference_readable
 pub fn reference_is_readable(
     owner: &SubjectId,
     child_owner: &SubjectId,
@@ -66,7 +67,12 @@ pub fn reference_is_readable(
     retired: bool,
     inherited: bool,
 ) -> bool {
-    inherited || (!retired && (owner == child_owner || visibility == ProfileVisibility::Public))
+    crate::rules::profile_reference_readable(
+        owner == child_owner,
+        visibility == ProfileVisibility::Public,
+        retired,
+        inherited,
+    )
 }
 
 pub fn verify_agent_revision(

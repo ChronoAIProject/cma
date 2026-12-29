@@ -23,19 +23,23 @@ impl Default for SandboxProfileAvailability {
 }
 
 impl SandboxProfileAvailability {
+    // formal: core — Convert visibility and warmup facts, then return the exact typed refusal. | rules::availability_refusal
     pub fn validate(&self, visibility: ProfileVisibility) -> Result<(), ProfileError> {
-        if !(1..=5).contains(&self.warmup_count) {
-            return Err(ProfileError::new(
+        use crate::rules::{availability_refusal, AvailabilityRefusal};
+        match availability_refusal(
+            self.warmup_count,
+            self.warmup_enabled,
+            visibility == ProfileVisibility::Public,
+        ) {
+            Some(AvailabilityRefusal::Count) => Err(ProfileError::new(
                 "invalid_warmup_count",
                 "availability.warmup_count",
-            ));
-        }
-        if self.warmup_enabled && visibility != ProfileVisibility::Public {
-            return Err(ProfileError::new(
+            )),
+            Some(AvailabilityRefusal::PublicRequired) => Err(ProfileError::new(
                 "warmup_requires_public_profile",
                 "availability.warmup_enabled",
-            ));
+            )),
+            None => Ok(()),
         }
-        Ok(())
     }
 }

@@ -1,6 +1,5 @@
 //! The public Chrono LLM catalogue, authenticated with exact Sandbox custody.
 use std::{
-    collections::BTreeSet,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -11,7 +10,6 @@ use layer1_public::rest::{
 };
 use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
 use layer2_core::{sandbox::Sandbox, seconds_from_rfc3339};
-use serde::Deserialize;
 
 use crate::sandbox::{CredentialMaterial, SandboxCredentialController};
 
@@ -22,7 +20,8 @@ pub(crate) use cache::CachedModelSupport;
 pub(crate) mod test_runtime;
 
 const MAX_BYTES: usize = 1024 * 1024;
-const MAX_MODELS: usize = 1000;
+#[cfg(test)]
+use cma_platform::model_catalogue::MAX_MODELS;
 const USER_AGENT: &str = concat!("chrono-cma/", env!("CARGO_PKG_VERSION"));
 
 pub(crate) struct ChronoAgentModels {
@@ -215,68 +214,22 @@ fn validate_expiry(sandbox: &Sandbox) -> Result<Option<SystemTime>, AgentModelCa
     Ok(Some(expiry))
 }
 
-#[derive(Deserialize)]
-struct Listing {
-    data: Vec<Model>,
-}
-#[derive(Deserialize)]
-struct Model {
-    id: String,
-    #[serde(default)]
-    display_name: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-}
-
+// formal: open — Map catalogue values to the unqualified REST rows and preserve the existing diagnostic on invalid evidence.
 fn parse(body: &[u8]) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
-    let listing: Listing = serde_json::from_slice(body)
-        .map_err(|_| catalogue_body_unavailable(Reason::InvalidEvidence))?;
-    if listing.data.len() > MAX_MODELS {
-        return Err(catalogue_body_unavailable(Reason::InvalidEvidence));
-    }
-    let mut ids = BTreeSet::new();
-    let mut models = Vec::with_capacity(listing.data.len());
-    for model in listing.data {
-        if !valid_text(&model.id) || !ids.insert(model.id.clone()) {
-            return Err(catalogue_body_unavailable(Reason::InvalidEvidence));
-        }
-        if !agent_model(&model.id) {
-            continue;
-        }
-        let label = model
-            .display_name
-            .filter(|name| valid_text(name))
-            .or_else(|| model.name.filter(|name| valid_text(name)))
-            .unwrap_or_else(|| model.id.clone());
-        models.push(AgentModelView {
-            id: model.id,
-            label,
-            available: false,
-        });
-    }
-    models.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(models)
-}
-
-/// Chrono's catalogue mixes text and image models without capability metadata.
-/// Keep this admitted ID contract aligned with the managed ACP catalogue:
-/// ^gpt-[0-9][A-Za-z0-9._-]*$ or codex-auto-review. Entries are still discovered
-/// from the exact Sandbox service; this predicate never adds catalogue rows.
-fn agent_model(id: &str) -> bool {
-    id == "codex-auto-review"
-        || id.strip_prefix("gpt-").is_some_and(|suffix| {
-            suffix.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && suffix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    cma_platform::model_catalogue::parse(body)
+        .map_err(|_| catalogue_body_unavailable(Reason::InvalidEvidence))
+        .map(|models| {
+            models
+                .into_iter()
+                .map(|model| AgentModelView {
+                    id: model.id,
+                    label: model.label,
+                    available: false,
+                })
+                .collect()
         })
 }
-fn valid_text(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
+
 fn catalogue_body_unavailable(reason: Reason) -> AgentModelCatalogError {
     unavailable_with_status(Dependency::ModelGateway, reason, Some(200))
 }

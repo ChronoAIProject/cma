@@ -1,0 +1,178 @@
+#![feature(proc_macro_hygiene)]
+
+use cma_platform::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_concurrency() {
+    let first = concurrency_refusal(Some(4097), Some(0), Some(42));
+    assert(first is Some && first->Some_0 is OrdinaryRelay); // checks concurrency_rule with check_concurrency in concurrency_validates_in_registration_order
+    let second = concurrency_refusal(Some(4096), Some(0), Some(42));
+    assert(second is Some && second->Some_0 is FilePreview);
+    let third = concurrency_refusal(Some(4096), Some(8), Some(42));
+    assert(third is Some && third->Some_0 is AgentOpen);
+    let accepted = concurrency_refusal(Some(4096), Some(8), Some(41));
+    assert(accepted is None);
+}
+
+pub fn check_settings() {
+    let facts = SettingsFacts {
+        checkpoint_seconds: 59, idle_seconds: 86_401, grace_valid: false,
+        owner_limit: 65_536, visitor_limit: 65_536,
+        sandbox_revision: 0, workspace_revision: 0, agent_revision: 0,
+    };
+    let result = settings_refusal(facts);
+    assert(result is Some && result->Some_0 is CheckpointInterval); // checks settings_rule with check_settings in invalid_settings_report_the_first_exact_refusal
+    let accepted = settings_refusal(SettingsFacts {
+        checkpoint_seconds: 60, idle_seconds: 86_400, grace_valid: true,
+        owner_limit: 65_535, visitor_limit: 65_535,
+        sandbox_revision: 1, workspace_revision: 1, agent_revision: 1,
+    });
+    assert(accepted is None);
+}
+
+pub fn check_agent_open() {
+    let bounded = agent_open_limit(8, 91);
+    assert(bounded == 2); // checks agent_open_rule with check_agent_open in agent_opens_get_one_third_of_the_smaller_capacity
+    let floor = agent_open_limit(0, 91);
+    assert(floor == 1);
+    let ceiling = agent_open_limit(1000, 1000);
+    assert(ceiling == 41);
+}
+
+pub fn check_grace() {
+    let unchanged = inactivity_grace(true, 900, true, 900, true);
+    assert(unchanged is Preserve); // checks grace_rule with check_grace in operator::platform_edit_preserves_or_restarts_the_stored_grace
+    let changed = inactivity_grace(true, 900, true, 1200, true);
+    assert(changed is Start);
+    let disabled = inactivity_grace(true, 900, false, 900, true);
+    assert(disabled is Clear);
+}
+
+pub fn check_quota() {
+    let lowered = effective_quota(10, Some(30), Some(20));
+    assert(lowered == 20); // checks quota_rule with check_quota in owner_override_precedes_default_and_is_capped
+    let selected = effective_quota(10, Some(30), None);
+    assert(selected == 30);
+    let inherited = effective_quota(10, None, None);
+    assert(inherited == 10);
+}
+
+pub fn check_repository_visibility() {
+    let private = repository_visible(true, false, false, true);
+    assert(!private); // checks repository_visibility_rule with check_repository_visibility in operator::repository_visibility_refuses_before_requesting_a_reference
+    let disabled = repository_visible(false, true, false, true);
+    assert(!disabled);
+    let strict = repository_visible(false, false, true, false);
+    assert(!strict);
+    let lenient = repository_visible(false, false, false, false);
+    assert(lenient);
+}
+
+pub fn check_reference_visibility() {
+    let inherited = profile_reference_readable(false, false, true, true);
+    assert(inherited); // checks reference_visibility_rule with check_reference_visibility in inherited_profile_reference_precedes_retirement_and_visibility
+    let retired = profile_reference_readable(true, true, true, false);
+    assert(!retired);
+    let same_owner = profile_reference_readable(true, false, false, false);
+    assert(same_owner);
+}
+
+pub fn check_availability() {
+    let count = availability_refusal(6, true, false);
+    assert(count is Some && count->Some_0 is Count); // checks availability_rule with check_availability in invalid_warmup_count_precedes_private_visibility
+    let private = availability_refusal(5, true, false);
+    assert(private is Some && private->Some_0 is PublicRequired);
+    let public = availability_refusal(5, true, true);
+    assert(public is None);
+}
+
+pub fn check_switch_override() {
+    let explicit = switch_override(Some(true), false);
+    assert(explicit); // checks switch_override_rule with check_switch_override in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+    let reset = switch_override(None, false);
+    assert(!reset);
+}
+
+pub fn check_scanner_version() {
+    let exact = scanner_version_allowed(0, true);
+    assert(exact); // checks scanner_version_rule with check_scanner_version in operator::scanner_version_requires_a_successful_pinned_binary_response
+    let nonzero = scanner_version_allowed(1, true);
+    assert(!nonzero);
+    let wrong = scanner_version_allowed(0, false);
+    assert(!wrong);
+}
+
+pub fn check_range_start() {
+    let at_limit = activity_range_start(Some(13), Some(13));
+    assert(matches!(at_limit, RangeStart::Before(13))); // checks range_start_rule with check_range_start in activity_bson_retains_key_order_and_exclusive_cursor_precedence
+    let below = activity_range_start(Some(12), Some(13));
+    assert(below is Cursor);
+    let absent = activity_range_start(None, None);
+    assert(absent is Unbounded);
+}
+
+pub fn check_range_bound() {
+    let audit = activity_range_bound(i64::MIN, true);
+    assert(audit.millis == i64::MIN && audit.append_action_max); // checks range_bound_rule with check_range_bound in activity_bson_retains_key_order_and_exclusive_cursor_precedence
+    let global = activity_range_bound(i64::MAX, false);
+    assert(global.millis == i64::MAX && !global.append_action_max);
+}
+
+pub fn check_attribution() {
+    let same = attribution_applies(2, 2);
+    assert(same); // checks attribution_rule with check_attribution in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
+    let old = attribution_applies(2, 1);
+    assert(!old);
+}
+
+pub fn check_initial_cap() {
+    let opted_in = initial_visitor_cap(true, 1);
+    assert(opted_in == 2); // checks visitor_cap_rule with check_initial_cap in platform_bootstrap_only_changes_the_initial_visitor_cap
+    let regular = initial_visitor_cap(false, 1);
+    assert(regular == 1);
+}
+
+pub fn check_skill_id(id: &[u8]) {
+    let actual = skill_id(id);
+    assert(actual == (1 <= id@.len() <= 64 && forall|i: int| 0 <= i < id@.len() ==> (48 <= #[trigger] id@[i] <= 57 || 65 <= id@[i] <= 90 || 97 <= id@[i] <= 122 || id@[i] == 45 || id@[i] == 95))); // checks skill_id_rule with check_skill_id in skill_ids_use_the_catalogue_alphabet
+}
+
+pub fn check_release_separator(bytes: &[u8]) {
+    let index = release_separator(bytes);
+    assert(0 <= index <= bytes.len() && (index < bytes.len() ==> bytes@[index as int] == 46) && forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != 46); // checks first_dot with check_release_separator in release_keys_use_canonical_decimal_components
+}
+
+pub fn check_release_component(bytes: &[u8])
+    requires bytes@ =~= seq![49u8, 48u8, 50u8]
+{
+    let key = release_component(bytes, 0, 3);
+    proof! {
+        assert(bytes@.subrange(0, 3) =~= seq![49u8, 48u8, 50u8]);
+        reveal_with_fuel(decimal_value, 4);
+    }
+    assert(key == Some(102)); // checks canonical_decimal with check_release_component in release_keys_use_canonical_decimal_components
+}
+
+pub fn check_release_key(bytes: &[u8])
+    requires bytes@ =~= seq![51u8, 46u8, 49u8, 57u8, 48u8]
+{
+    let key = release_key(bytes);
+    proof! {
+        assert(bytes@.subrange(0, 1) =~= seq![51u8]);
+        assert(bytes@.subrange(2, 5) =~= seq![49u8, 57u8, 48u8]);
+        assert(release_spelling(bytes@, 1));
+        assert forall|dot: int| #[trigger] release_spelling(bytes@, dot) implies dot == 1 by {
+            assert(bytes@[dot] == b'.');
+            assert(0 < dot < 4);
+            if dot == 2 || dot == 3 {
+                assert(bytes@[dot] != b'.');
+            }
+        }
+        reveal_with_fuel(decimal_value, 5);
+    }
+    assert(key == Some((3, 190))); // checks release_key_rule with check_release_key in release_keys_use_canonical_decimal_components
+}
+
+}

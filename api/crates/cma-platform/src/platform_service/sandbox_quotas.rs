@@ -13,10 +13,9 @@ pub struct SandboxQuotaOverride {
 }
 
 impl SandboxQuotaOverride {
+    // formal: core — Pass the stored owner override and public ceiling to the quota rule. | rules::effective_quota
     pub fn effective_limit(self, default: u16, public_limit: Option<u16>) -> u16 {
-        self.limit
-            .unwrap_or(default)
-            .min(public_limit.unwrap_or(u16::MAX))
+        crate::rules::effective_quota(default, self.limit, public_limit)
     }
 }
 

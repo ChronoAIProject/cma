@@ -92,10 +92,12 @@ impl RepositoryResolver {
         let response = self.get(&["repos", &owner, &name]).await?;
         let repository: Repository = json(response).await?;
         let expected_name = format!("{owner}/{name}");
-        if repository.private
-            || repository.disabled
-            || (require_public_visibility && repository.visibility.as_deref() != Some("public"))
-        {
+        if !crate::rules::repository_visible(
+            repository.private,
+            repository.disabled,
+            require_public_visibility,
+            repository.visibility.as_deref() == Some("public"),
+        ) {
             return Err(AuthoringSourceError::RepositoryNotFound);
         }
         if !repository.full_name.eq_ignore_ascii_case(&expected_name)

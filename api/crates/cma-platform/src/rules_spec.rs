@@ -1,0 +1,216 @@
+verus! {
+
+pub open spec fn optional_limit(value: Option<u16>, maximum: int) -> bool {
+    value is None || 1 <= value->Some_0 <= maximum
+}
+
+pub open spec fn concurrency_rule(
+    relay: Option<u16>, previews: Option<u16>, opens: Option<u16>,
+    result: Option<ConcurrencyRefusal>,
+) -> bool {
+    let relay_valid = optional_limit(relay, 4096);
+    let preview_valid = optional_limit(previews, 8);
+    let open_valid = optional_limit(opens, 41);
+    match result {
+        Some(ConcurrencyRefusal::OrdinaryRelay) => !relay_valid,
+        Some(ConcurrencyRefusal::FilePreview) => relay_valid && !preview_valid,
+        Some(ConcurrencyRefusal::AgentOpen) => relay_valid && preview_valid && !open_valid,
+        None => relay_valid && preview_valid && open_valid,
+    }
+}
+
+pub open spec fn settings_rule(facts: SettingsFacts, result: Option<SettingsRefusal>) -> bool {
+    let valid = seq![
+        60 <= facts.checkpoint_seconds <= 86_400,
+        60 <= facts.idle_seconds <= 86_400,
+        facts.grace_valid,
+        facts.owner_limit <= 65_535,
+        facts.visitor_limit <= 65_535,
+        facts.sandbox_revision > 0,
+        facts.workspace_revision > 0,
+        facts.agent_revision > 0,
+    ];
+    let refusal: int = match result {
+        Some(SettingsRefusal::CheckpointInterval) => 0,
+        Some(SettingsRefusal::IdleInterval) => 1,
+        Some(SettingsRefusal::GraceTimestamp) => 2,
+        Some(SettingsRefusal::OwnerLimit) => 3,
+        Some(SettingsRefusal::VisitorLimit) => 4,
+        Some(SettingsRefusal::SandboxRevision) => 5,
+        Some(SettingsRefusal::WorkspaceRevision) => 6,
+        Some(SettingsRefusal::AgentRevision) => 7,
+        None => 8,
+    };
+    (forall|prior: int| 0 <= prior < refusal ==> #[trigger] valid[prior])
+        && (refusal < valid.len() ==> !valid[refusal])
+}
+
+pub open spec fn agent_open_rule(sessions: usize, requests: usize, result: u16) -> bool {
+    let one_third = if sessions <= requests { sessions as int / 3 } else { requests as int / 3 };
+    1 <= result <= 41
+        && (one_third < 1 ==> result == 1)
+        && (1 <= one_third <= 41 ==> result == one_third)
+        && (one_third > 41 ==> result == 41)
+}
+
+pub open spec fn grace_rule(
+    was_enabled: bool, old_seconds: u64, enabled: bool, seconds: u64,
+    has_grace: bool, result: GraceUpdate,
+) -> bool {
+    let reusable = was_enabled && old_seconds == seconds && has_grace;
+    match result {
+        GraceUpdate::Clear => !enabled,
+        GraceUpdate::Preserve => enabled && reusable,
+        GraceUpdate::Start => enabled && !reusable,
+    }
+}
+
+pub open spec fn quota_rule(
+    default: u16, override_limit: Option<u16>, public_limit: Option<u16>, result: u16,
+) -> bool {
+    let configured = if let Some(cap) = override_limit { cap } else { default };
+    match public_limit {
+        None => result == configured,
+        Some(ceiling) => result <= configured && result <= ceiling
+            && (result == configured || result == ceiling),
+    }
+}
+
+pub open spec fn repository_visibility_rule(
+    private: bool, disabled: bool, strict: bool, public: bool, result: bool,
+) -> bool {
+    result <==> !private && !disabled && (strict ==> public)
+}
+
+pub open spec fn reference_visibility_rule(
+    same_owner: bool, public: bool, retired: bool, inherited: bool, result: bool,
+) -> bool {
+    result <==> inherited || (same_owner || public) && !retired
+}
+
+pub open spec fn availability_rule(
+    count: u8, warmup: bool, public: bool, result: Option<AvailabilityRefusal>,
+) -> bool {
+    let count_valid = 1 <= count <= 5;
+    let can_warm = warmup ==> public;
+    match result {
+        None => count_valid && can_warm,
+        Some(AvailabilityRefusal::Count) => !count_valid,
+        Some(AvailabilityRefusal::PublicRequired) => count_valid && !can_warm,
+    }
+}
+
+pub open spec fn switch_override_rule(value: Option<bool>, default: bool, result: bool) -> bool {
+    (value is None ==> result == default) && (value is Some ==> result == value->Some_0)
+}
+
+pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
+    result <==> status == 0 && pinned
+}
+
+pub open spec fn range_start_rule(cursor: Option<i64>, before: Option<i64>, result: RangeStart) -> bool {
+    let use_cursor = cursor is Some && (before is Some ==> cursor->Some_0 < before->Some_0);
+    match result {
+        RangeStart::Cursor => use_cursor,
+        RangeStart::Before(limit) => !use_cursor && before == Some(limit),
+        RangeStart::Unbounded => !use_cursor && before is None,
+    }
+}
+
+pub open spec fn valid_skill_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95
+}
+
+pub open spec fn skill_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result <==> 1 <= bytes.len() <= 64
+        && forall|i: int| 0 <= i < bytes.len() ==> valid_skill_byte(#[trigger] bytes[i])
+}
+
+pub open spec fn first_dot(bytes: Seq<u8>, i: int) -> bool {
+    0 <= i <= bytes.len()
+        && (i < bytes.len() ==> bytes[i] == b'.')
+        && forall|j: int| 0 <= j < i ==> (#[trigger] bytes[j]) != b'.'
+}
+
+pub open spec fn decimal_digit(byte: u8) -> bool {
+    48 <= byte <= 57
+}
+
+pub open spec fn power_of_ten(i: nat) -> int
+    decreases i,
+{
+    if i == 0 { 1 } else { 10 * power_of_ten((i - 1) as nat) }
+}
+
+pub proof fn power_of_ten_bound(i: nat)
+    requires i <= 17,
+    ensures 0 < power_of_ten(i) <= 100_000_000_000_000_000,
+{
+    reveal_with_fuel(power_of_ten, 19);
+    assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7
+        || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i == 13 || i == 14
+        || i == 15 || i == 16 || i == 17);
+}
+
+pub open spec fn decimal_value(bytes: Seq<u8>) -> int
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 { 0 }
+    else { 10 * decimal_value(bytes.drop_last()) + bytes.last() as int - 48 }
+}
+
+pub open spec fn valid_decimal(bytes: Seq<u8>) -> bool {
+    bytes.len() > 0 && (bytes.len() > 1 ==> bytes[0] != b'0')
+        && forall|i: int| 0 <= i < bytes.len() ==> decimal_digit(#[trigger] bytes[i])
+}
+
+pub open spec fn canonical_decimal(bytes: Seq<u8>, result: Option<u64>) -> bool {
+    match result {
+        Some(value) => valid_decimal(bytes) && value == decimal_value(bytes),
+        None => !valid_decimal(bytes),
+    }
+}
+
+pub open spec fn release_spelling(bytes: Seq<u8>, dot: int) -> bool {
+    0 < dot < bytes.len() - 1 && bytes[dot] == b'.'
+        && valid_decimal(bytes.subrange(0, dot))
+        && valid_decimal(bytes.subrange(dot + 1, bytes.len() as int))
+}
+
+pub proof fn unique_release_separator(bytes: Seq<u8>, first: int, candidate: int)
+    requires first_dot(bytes, first), release_spelling(bytes, candidate),
+    ensures first == candidate,
+{
+    if candidate < first {
+        assert(bytes[candidate] != b'.');
+    } else if first < candidate {
+        let major = bytes.subrange(0, candidate);
+        assert(major[first] == bytes[first]);
+        assert(decimal_digit(major[first]));
+    }
+}
+
+pub open spec fn release_key_rule(bytes: Seq<u8>, result: Option<(u64, u64)>) -> bool {
+    match result {
+        Some((major, minor)) => 3 <= bytes.len() <= 20
+            && exists|dot: int| #[trigger] release_spelling(bytes, dot)
+                && major == decimal_value(bytes.subrange(0, dot))
+                && minor == decimal_value(bytes.subrange(dot + 1, bytes.len() as int)),
+        None => bytes.len() > 20 || !(exists|dot: int| #[trigger] release_spelling(bytes, dot)),
+    }
+}
+
+
+pub open spec fn range_bound_rule(millis: i64, audit: bool, result: BoundFields) -> bool {
+    result.millis == millis && result.append_action_max == audit
+}
+
+pub open spec fn attribution_rule(revision: u64, metadata_revision: u64, result: bool) -> bool {
+    result <==> revision == metadata_revision
+}
+
+pub open spec fn visitor_cap_rule(opt_in: bool, initial: u32, result: u32) -> bool {
+    (opt_in ==> result == 2) && (!opt_in ==> result == initial)
+}
+
+}

@@ -1,0 +1,325 @@
+use cma_platform::activity_storage::{recorded_range_bound, recorded_range_start};
+use cma_platform::model_catalogue::{parse, CatalogueModel, InvalidCatalogue};
+use cma_platform::platform::{agent_open_limit, PlatformSettings};
+use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::profile_authoring::skills::{release_key, valid_skill_id};
+use cma_platform::profiles::references::reference_is_readable;
+use cma_platform::profiles::{ProfileVisibility, SandboxProfileAvailability};
+use cma_platform::settings_defaults::InitialSettings;
+use cma_platform::settings_storage::{read_settings, update_pipeline};
+use cma_types::{CoreError, StoreError, SubjectId};
+use mongodb::bson::{doc, Bson, DateTime};
+use serde_json::json;
+
+#[test]
+fn release_keys_use_canonical_decimal_components() {
+    assert_eq!(release_key("0.0"), Some((0, 0)));
+    assert_eq!(release_key("3.190"), Some((3, 190)));
+    assert_eq!(
+        release_key("0.999999999999999999"),
+        Some((0, 999_999_999_999_999_999))
+    );
+    for invalid in [
+        "0",
+        ".0",
+        "0.",
+        "0.01",
+        "01.0",
+        "0.0.0",
+        "0.０",
+        "0.9999999999999999999",
+    ] {
+        assert_eq!(release_key(invalid), None, "{invalid}");
+    }
+}
+
+#[test]
+fn skill_ids_use_the_catalogue_alphabet() {
+    assert!(valid_skill_id("Z4_-a"));
+    assert!(valid_skill_id(&"A".repeat(64)));
+    assert!(!valid_skill_id(&"A".repeat(65)));
+    for invalid in ["", ".", "a/b", "é", "a\n"] {
+        assert!(!valid_skill_id(invalid), "{invalid:?}");
+    }
+}
+
+#[test]
+fn concurrency_validates_in_registration_order() {
+    let mut settings = PlatformSettings::default();
+    settings.concurrency.ordinary_relay_requests = Some(4097);
+    settings.concurrency.file_preview_concurrency = Some(0);
+    settings.concurrency.agent_open_concurrency = Some(42);
+    for (expected, repair) in [
+        (
+            "concurrency.ordinary_relay_requests must be between 1 and 4096",
+            (|s: &mut PlatformSettings| s.concurrency.ordinary_relay_requests = Some(4096))
+                as fn(&mut PlatformSettings),
+        ),
+        (
+            "concurrency.file_preview_concurrency must be between 1 and 8",
+            |s: &mut PlatformSettings| s.concurrency.file_preview_concurrency = Some(8),
+        ),
+        (
+            "concurrency.agent_open_concurrency must be between 1 and 41",
+            |s: &mut PlatformSettings| s.concurrency.agent_open_concurrency = Some(41),
+        ),
+    ] {
+        assert_eq!(
+            settings.validate(),
+            Err(CoreError::InvalidRequest(expected.into()))
+        );
+        repair(&mut settings);
+    }
+    assert_eq!(settings.validate(), Ok(()));
+}
+
+#[test]
+fn invalid_settings_report_the_first_exact_refusal() {
+    let mut settings = PlatformSettings::default();
+    settings.checkpoints.interval_seconds = 59;
+    settings.inactivity.pause_after_seconds = 86_401;
+    settings.inactivity.grace_started_at = Some("invalid".into());
+    settings.limits.max_sandboxes_per_user = 65_536;
+    settings.limits.visitor_max_sandboxes = 65_536;
+    settings.defaults.sandbox_profile.revision = 0;
+    settings.defaults.workspace_profile.revision = 0;
+    settings.defaults.agent_profile.revision = 0;
+    for (expected, repair) in [
+        (
+            "checkpoints.interval_seconds must be between 60 and 86400",
+            (|s: &mut PlatformSettings| s.checkpoints.interval_seconds = 60)
+                as fn(&mut PlatformSettings),
+        ),
+        (
+            "inactivity.pause_after_seconds must be between 60 and 86400",
+            |s: &mut PlatformSettings| s.inactivity.pause_after_seconds = 86_400,
+        ),
+        (
+            "inactivity.grace_started_at must be RFC3339",
+            |s: &mut PlatformSettings| {
+                s.inactivity.grace_started_at = Some("2026-01-02T03:04:05Z".into())
+            },
+        ),
+        (
+            "limits.max_sandboxes_per_user must be between 0 and 65535",
+            |s: &mut PlatformSettings| s.limits.max_sandboxes_per_user = 65_535,
+        ),
+        (
+            "limits.visitor_max_sandboxes must be between 0 and 65535",
+            |s: &mut PlatformSettings| s.limits.visitor_max_sandboxes = 65_535,
+        ),
+        (
+            "defaults.sandbox_profile.revision must be greater than zero",
+            |s: &mut PlatformSettings| s.defaults.sandbox_profile.revision = 1,
+        ),
+        (
+            "defaults.workspace_profile.revision must be greater than zero",
+            |s: &mut PlatformSettings| s.defaults.workspace_profile.revision = 1,
+        ),
+        (
+            "defaults.agent_profile.revision must be greater than zero",
+            |s: &mut PlatformSettings| s.defaults.agent_profile.revision = 1,
+        ),
+    ] {
+        assert_eq!(
+            settings.validate(),
+            Err(CoreError::InvalidRequest(expected.into()))
+        );
+        repair(&mut settings);
+    }
+    assert_eq!(settings.validate(), Ok(()));
+}
+
+#[test]
+fn agent_opens_get_one_third_of_the_smaller_capacity() {
+    assert_eq!(agent_open_limit(0, 40), 1);
+    assert_eq!(agent_open_limit(91, 8), 2);
+    assert_eq!(agent_open_limit(8, 91), 2);
+    assert_eq!(agent_open_limit(120, 412), 40);
+    assert_eq!(agent_open_limit(usize::MAX, usize::MAX), 41);
+}
+
+#[test]
+fn owner_override_precedes_default_and_is_capped() {
+    let inherited = SandboxQuotaOverride {
+        revision: 2,
+        limit: None,
+    };
+    let override_cap = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(30),
+    };
+    let stopped = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(0),
+    };
+    assert_eq!(inherited.effective_limit(10, None), 10);
+    assert_eq!(inherited.effective_limit(10, Some(4)), 4);
+    assert_eq!(override_cap.effective_limit(10, None), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
+    assert_eq!(stopped.effective_limit(10, None), 0);
+}
+
+#[test]
+fn inherited_profile_reference_precedes_retirement_and_visibility() {
+    let owner = SubjectId::new("owner-a");
+    let other = SubjectId::new("owner-b");
+    use ProfileVisibility::*;
+    assert!(reference_is_readable(&owner, &other, Private, true, true));
+    assert!(!reference_is_readable(&owner, &other, Public, true, false));
+    assert!(!reference_is_readable(&owner, &owner, Private, true, false));
+    assert!(reference_is_readable(&owner, &owner, Private, false, false));
+    assert!(reference_is_readable(&owner, &other, Public, false, false));
+    assert!(!reference_is_readable(
+        &owner, &other, Private, false, false
+    ));
+}
+
+#[test]
+fn invalid_warmup_count_precedes_private_visibility() {
+    let mut settings = SandboxProfileAvailability {
+        warmup_enabled: true,
+        warmup_count: 6,
+        always_keep_alive: false,
+    };
+    let error = settings.validate(ProfileVisibility::Private).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid_warmup_count: availability.warmup_count"
+    );
+    settings.warmup_count = 5;
+    let error = settings.validate(ProfileVisibility::Private).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "warmup_requires_public_profile: availability.warmup_enabled"
+    );
+    assert_eq!(settings.validate(ProfileVisibility::Public), Ok(()));
+    settings.warmup_count = 0;
+    assert_eq!(
+        settings
+            .validate(ProfileVisibility::Public)
+            .unwrap_err()
+            .to_string(),
+        "invalid_warmup_count: availability.warmup_count"
+    );
+}
+
+#[test]
+fn activity_bson_retains_key_order_and_exclusive_cursor_precedence() {
+    let at = DateTime::from_millis(12);
+    let before = DateTime::from_millis(13);
+    let bound = recorded_range_bound(13, true);
+    assert_eq!(
+        bound,
+        doc! {"recorded_at": before, "_id": Bson::MinKey, "record.action": Bson::MaxKey}
+    );
+    assert_eq!(
+        bound.keys().collect::<Vec<_>>(),
+        ["recorded_at", "_id", "record.action"]
+    );
+    assert_eq!(
+        recorded_range_start(Some((at, "act-a")), Some(13), true),
+        Some(doc! {"recorded_at": at, "_id": "act-a", "record.action": Bson::MaxKey})
+    );
+    assert_eq!(
+        recorded_range_start(Some((before, "act-a")), Some(13), false),
+        Some(doc! {"recorded_at": before, "_id": Bson::MinKey})
+    );
+    assert_eq!(recorded_range_start(None, None, false), None);
+    assert_eq!(
+        recorded_range_bound(i64::MIN, false),
+        doc! {"recorded_at": DateTime::from_millis(i64::MIN), "_id": Bson::MinKey}
+    );
+}
+
+#[test]
+fn model_listing_sorts_selectable_ids_and_preserves_label_precedence() {
+    assert_eq!(
+        parse(br#"{"data":[{"id":"gpt-9","name":"Fallback","display_name":" "},{"id":"image-3"},{"id":"gpt-3","display_name":"Preferred","name":"Unused"},{"id":"codex-auto-review"}]}"#),
+        Ok(vec![
+            CatalogueModel { id: "codex-auto-review".into(), label: "codex-auto-review".into() },
+            CatalogueModel { id: "gpt-3".into(), label: "Preferred".into() },
+            CatalogueModel { id: "gpt-9".into(), label: "Fallback".into() },
+        ])
+    );
+    assert_eq!(
+        parse(br#"{"data":[{"id":"image-3"},{"id":"image-3"}]}"#),
+        Err(InvalidCatalogue)
+    );
+}
+
+#[test]
+fn settings_bson_masks_stale_attribution_and_has_a_separate_open_limit() {
+    let mut settings = PlatformSettings::default();
+    settings.concurrency.agent_open_concurrency = Some(3);
+    let pipeline = update_pipeline(1, &settings, None).unwrap();
+    let set = pipeline[0].get_document("$set").unwrap();
+    assert_eq!(
+        set.get_document("agent_open_concurrency").unwrap(),
+        &doc! {"$literal": 3_i32}
+    );
+    let contents = set
+        .get_document("settings")
+        .unwrap()
+        .get_document("$literal")
+        .unwrap();
+    assert!(!contents.contains_key("concurrency"));
+    let row = doc! {
+        "_id": "platform",
+        "document_schema_version": 1_i64,
+        "settings": contents.clone(),
+        "agent_open_concurrency": 3_i32,
+        "revision": 2_i64,
+        "setting_changes": {
+            "coverage_revision": 1_i64,
+            "entries": {
+                "agent_log_retention": {
+                    "actor": "operator-a", "at": "2026-01-02T03:04:05Z", "revision": 1_i64,
+                },
+            },
+        },
+    };
+    let schema = |version| {
+        if version == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::Malformed("schema".into()))
+        }
+    };
+    let stored = read_settings(row.clone(), schema).unwrap();
+    assert_eq!(stored.revision, 2);
+    assert_eq!(stored.settings, settings);
+    assert!(stored.changes.is_empty());
+    let mut current = row.clone();
+    current.insert("revision", 1_i64);
+    assert_eq!(
+        read_settings(current, schema).unwrap().changes["agent_log_retention"].actor,
+        SubjectId::new("operator-a")
+    );
+    let mut negative = row;
+    negative.insert("revision", -1_i64);
+    assert_eq!(
+        read_settings(negative, schema).unwrap_err(),
+        StoreError::Malformed("platform settings revision must not be negative".into())
+    );
+}
+
+#[test]
+fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
+    let regular = InitialSettings::new(false).platform();
+    let opted_in = InitialSettings::new(true).platform();
+    assert_eq!(regular.limits.visitor_max_sandboxes, 1);
+    assert_eq!(opted_in.limits.visitor_max_sandboxes, 2);
+    assert_eq!(
+        serde_json::to_value(&opted_in.limits).unwrap(),
+        json!({
+            "max_sandboxes_per_user": 10,
+            "visitor_max_sandboxes": 2,
+            "visitor_max_launches_per_day": 5,
+        })
+    );
+}
+
+#[path = "boundary/operator.rs"]
+mod operator;

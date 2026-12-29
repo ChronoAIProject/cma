@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -202,3 +202,3 @@
+     match (cursor, before) {
+-        (Some(at), Some(limit)) if at < limit => RangeStart::Cursor,
++        (Some(at), Some(limit)) if at <= limit => RangeStart::Cursor,
+         (Some(_), None) => RangeStart::Cursor,

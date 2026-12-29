@@ -111,7 +111,7 @@ impl SkillCatalog {
         item: SearchItem,
         bearer: Option<&str>,
     ) -> Result<Option<AuthoringSkillEntry>, AuthoringSourceError> {
-        if !safe_id(&item.guid) {
+        if !valid_skill_id(&item.guid) {
             return Err(invalid("skill search returned an unsafe identity"));
         }
         // These skills are already installed by every supported agent home.
@@ -213,27 +213,15 @@ async fn envelope<T: serde::de::DeserializeOwned>(
         .ok_or_else(|| invalid("skill catalogue omitted its data"))
 }
 
-fn safe_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+// formal: core — Validate the original UTF-8 bytes against the catalogue identity rule. | rules::skill_id
+pub fn valid_skill_id(id: &str) -> bool {
+    crate::rules::skill_id(id.as_bytes())
 }
 
-fn release_key(version: &str) -> Option<(u64, u64)> {
-    if version.len() > 20 {
-        return None;
-    }
-    let (major, minor) = version.split_once('.')?;
-    let decimal = |value: &str| {
-        (!value.is_empty()
-            && (value == "0" || !value.starts_with('0'))
-            && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse().ok())
-        .flatten()
-    };
-    Some((decimal(major)?, decimal(minor)?))
+/// A literal canonical decimal major.minor release.
+// formal: core — Parse the original UTF-8 bytes as a bounded release pair. | rules::release_key
+pub fn release_key(version: &str) -> Option<(u64, u64)> {
+    crate::rules::release_key(version.as_bytes())
 }
 
 #[cfg(test)]
