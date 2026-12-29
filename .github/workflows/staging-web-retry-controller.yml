@@ -56,5 +56,5 @@ jobs:
         id: controller
         env:
           CD_INFRA_TOKEN: ${{ steps.infra-token.outputs.token || steps.infra-token-retry.outputs.token }}
-          CD_INFRA_REF: b8a5f6169b16fb7c45a1ff09baa9226849bcc116
+          CD_INFRA_REF: 3497d0fc4b733422d553dff3b2385307812727cc
         run: python3 -B .github/scripts/staging_cd_web_retry_controller.py
