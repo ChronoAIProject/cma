@@ -1,0 +1,7 @@
+--- a/src/topology/query.rs
++++ b/src/topology/query.rs
+@@ -9,3 +9,3 @@
+ pub fn hello_command() -> (&'static str, i32) {
+-    ("hello", 1)
++    ("hello", 0)
+ }

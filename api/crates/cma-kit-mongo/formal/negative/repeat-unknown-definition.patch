@@ -1,0 +1,8 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -18,4 +18,4 @@
+
+     pub open spec fn repeat_unknown_rule(attempt: usize, result: bool) -> bool {
+-        result == (attempt <= 3)
++        result == (attempt <= 3 || attempt == 4 && result)
+     }
