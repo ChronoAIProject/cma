@@ -18,7 +18,7 @@ include!("clock_spec.rs");
 /// an expiry — in the one format everything else in this model uses. A second
 /// format reaching a client would be this service disagreeing with itself
 /// about what a time looks like.
-// formal: blocked — Clamp pre-epoch instants to the epoch and render whole UTC seconds.
+// formal: blocked — SystemTime::duration_since supplies elapsed seconds, and format! renders the proved calendar::utc fields.
 pub fn rfc3339_at(time: std::time::SystemTime) -> String {
     let elapsed = time.duration_since(std::time::UNIX_EPOCH).ok();
     let (y, m, d, hh, mm, ss) = utc(elapsed.map(|span| span.as_secs()));
