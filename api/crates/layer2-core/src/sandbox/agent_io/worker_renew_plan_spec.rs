@@ -9,9 +9,10 @@ pub open spec fn scheduled_renewal_rule(remaining: u128, interval: u128, result:
 }
 
 pub open spec fn completed_renewal_rule(confirmed: u128, renewed: u128, result: RenewalUpdate) -> bool {
-    &&& (result is Expired) == (confirmed == 0)
-    &&& (result is Keep) == (0 < confirmed && renewed <= confirmed)
-    &&& (result is Extend) == (0 < confirmed && confirmed < renewed)
+    let still_live = 0 < confirmed;
+    &&& (result is Expired) == !still_live
+    &&& (result is Keep) == (still_live && renewed <= confirmed)
+    &&& (result is Extend) == (still_live && confirmed < renewed)
 }
 
 } // verus!
