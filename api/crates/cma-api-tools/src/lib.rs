@@ -8,7 +8,6 @@ pub mod mcp;
 pub mod request_rules;
 
 #[cfg(test)]
-#[path = "../tests/support/problem_renderer.rs"]
 mod test_problems;
 #[cfg(test)]
 mod test_support;

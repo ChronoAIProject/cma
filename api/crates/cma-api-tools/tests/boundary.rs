@@ -7,7 +7,7 @@ use axum::{
     Router,
 };
 use cma_api_tools::{a2a, mcp, ProblemRenderer};
-#[path = "support/problem_renderer.rs"]
+#[path = "../src/test_problems.rs"]
 mod problem_renderer;
 use layer2_core::sandbox::{
     agent_access::{AgentAccessError, AgentAccessRequest},

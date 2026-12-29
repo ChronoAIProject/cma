@@ -12,9 +12,6 @@ mod durable_recovery;
 pub mod mcp;
 #[cfg(test)]
 mod mcp_deliverable_tests;
-#[cfg(test)]
-#[path = "../../cma-api-tools/src/test_support.rs"]
-mod mcp_test_fixture;
 mod model_budget_problem;
 mod model_funding_problem;
 pub mod pty;
