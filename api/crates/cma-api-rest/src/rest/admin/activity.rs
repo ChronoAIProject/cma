@@ -143,7 +143,8 @@ impl ActivityView {
     // formal: core — Convert Activity fields and apply the proved request projection. | activity_request::scrub_request_activity
     fn restrict_to_request(&mut self, actor: Option<&SubjectId>) -> Result<(), CollectionProblem> {
         use crate::{
-            scrub_request_activity, OutcomeCodeEdit, RequestActivity, RequestActivityPlan,
+            publish_activity_fields, scrub_request_activity, OutcomeCodeEdit, RequestActivity,
+            RequestActivityPlan,
         };
 
         let code = match &mut self.outcome {
@@ -176,13 +177,15 @@ impl ActivityView {
         else {
             return Err(CollectionProblem::Unavailable);
         };
-        if !keep_route {
-            self.request.route = Some("unknown".into());
-        }
-        if !keep_channel {
-            self.request.channel = None;
-        }
-        self.request.http_status = status;
+        publish_activity_fields(
+            &mut self.request.route,
+            &mut self.request.channel,
+            &mut self.request.http_status,
+            (!keep_route).then(|| "unknown".into()),
+            keep_route,
+            keep_channel,
+            status,
+        );
         if let Some(code) = code {
             match outcome {
                 OutcomeCodeEdit::Keep => {}

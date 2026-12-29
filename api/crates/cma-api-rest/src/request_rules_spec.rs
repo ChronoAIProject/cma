@@ -344,3 +344,44 @@ pub open spec fn path_item_rule(key: Seq<char>, verbs: Seq<&str>, selected: Seq<
 }
 
 }
+
+verus! {
+
+pub open spec fn worker_answer_rule<E, T>(lookup: Result<Result<bool, E>, T>, result: WorkerAnswer) -> bool {
+    &&& ((result is KnownWorker) <==> lookup == Ok(Ok(true)))
+    &&& ((result is Unknown) <==> lookup == Ok(Ok(false)))
+    &&& (!(lookup == Ok(Ok(true)) || lookup == Ok(Ok(false))) ==> result == WorkerAnswer::Refused {
+        status: 503,
+        code: "worker_classifier_unavailable",
+        detail: "Worker credential classification is temporarily unavailable.",
+    })
+}
+
+pub open spec fn worker_refusal_rule(error: WorkerRequestError, result: (u16, &str, &str)) -> bool {
+    &&& ((error is AuthenticationRequired) ==> result == (
+        401u16, "worker_classifier_auth_required", "Gateway machine service authentication is required.",
+    ))
+    &&& ((error is InvalidDigest) ==> result == (
+        400u16, "worker_classifier_invalid_digest", "Supply exactly one lowercase 64-character SHA-256 digest.",
+    ))
+}
+
+}
+
+verus! {
+
+pub open spec fn launch_problem_rule(
+    error: ExpectedSubjectError, result: (u16, &str, &str, &str),
+) -> bool {
+    &&& ((error is Invalid) ==> result == (
+        400u16, "command-subject-condition-invalid", "A single canonical expected command account is required.",
+        "command_subject_condition_invalid",
+    ))
+    &&& ((error is Mismatch) ==> result == (
+        409u16, "command-subject-mismatch",
+        "Sign in with the same CMA account that made this request. The original request remains unresolved.",
+        "command_subject_mismatch",
+    ))
+}
+
+}

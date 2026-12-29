@@ -591,6 +591,29 @@ fn activity_request_plan_preserves_refusal_order_and_public_fields() {
             outcome: OutcomeCodeEdit::Keep,
         }
     );
+    let mut route = Some("private route");
+    let mut channel = Some("unreviewed channel");
+    let mut status = Some(600);
+    cma_api_rest::publish_activity_fields(
+        &mut route,
+        &mut channel,
+        &mut status,
+        Some("unknown"),
+        false,
+        false,
+        None,
+    );
+    assert_eq!((route, channel, status), (Some("unknown"), None, None));
+    cma_api_rest::publish_activity_fields(
+        &mut route,
+        &mut channel,
+        &mut status,
+        None,
+        true,
+        true,
+        Some(204),
+    );
+    assert_eq!((route, channel, status), (Some("unknown"), None, Some(204)));
     for (expected_actor, method, should_scrub) in [
         ("other", Some("GET"), false),
         ("owner", None, true),
@@ -799,6 +822,53 @@ fn request_custody_keeps_refusal_precedence_and_store_results() {
     assert_eq!(worker_lookup_answer::<(), ()>(Ok(Ok(false))), Some(false));
     assert_eq!(worker_lookup_answer::<(), ()>(Ok(Err(()))), None);
     assert_eq!(worker_lookup_answer::<(), ()>(Err(())), None);
+    assert_eq!(
+        cma_api_rest::launch_subject_problem(ExpectedSubjectError::Invalid),
+        (
+            400,
+            "command-subject-condition-invalid",
+            "A single canonical expected command account is required.",
+            "command_subject_condition_invalid",
+        )
+    );
+    assert_eq!(cma_api_rest::launch_subject_problem(ExpectedSubjectError::Mismatch), (
+        409, "command-subject-mismatch", "Sign in with the same CMA account that made this request. The original request remains unresolved.", "command_subject_mismatch",
+    ));
+    use cma_api_rest::{worker_answer, worker_refusal, WorkerAnswer};
+    assert_eq!(
+        worker_answer::<(), ()>(Ok(Ok(true))),
+        WorkerAnswer::KnownWorker
+    );
+    assert_eq!(
+        worker_answer::<(), ()>(Ok(Ok(false))),
+        WorkerAnswer::Unknown
+    );
+    for failed in [Ok(Err(())), Err(())] {
+        assert_eq!(
+            worker_answer(failed),
+            WorkerAnswer::Refused {
+                status: 503,
+                code: "worker_classifier_unavailable",
+                detail: "Worker credential classification is temporarily unavailable.",
+            }
+        );
+    }
+    assert_eq!(
+        worker_refusal(WorkerRequestError::AuthenticationRequired),
+        (
+            401,
+            "worker_classifier_auth_required",
+            "Gateway machine service authentication is required.",
+        )
+    );
+    assert_eq!(
+        worker_refusal(WorkerRequestError::InvalidDigest),
+        (
+            400,
+            "worker_classifier_invalid_digest",
+            "Supply exactly one lowercase 64-character SHA-256 digest.",
+        )
+    );
 }
 
 #[test]

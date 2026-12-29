@@ -627,3 +627,67 @@ fn contains_method(name: &str, methods: &[&str]) -> bool {
 pub fn keep_path_item(key: &str, verbs: &[&str], selected: &[&str]) -> bool {
     !contains_method(key, verbs) || contains_method(key, selected)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerAnswer {
+    KnownWorker,
+    Unknown,
+    Refused {
+        status: u16,
+        code: &'static str,
+        detail: &'static str,
+    },
+}
+
+/// A failed or timed-out lookup is never evidence of an unknown credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_answer_rule(lookup, result)))]
+pub fn worker_answer<E, T>(lookup: Result<Result<bool, E>, T>) -> WorkerAnswer {
+    match worker_lookup_answer(lookup) {
+        Some(true) => WorkerAnswer::KnownWorker,
+        Some(false) => WorkerAnswer::Unknown,
+        None => WorkerAnswer::Refused {
+            status: 503,
+            code: "worker_classifier_unavailable",
+            detail: "Worker credential classification is temporarily unavailable.",
+        },
+    }
+}
+
+/// Map the request refusal before any credential lookup takes place.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_refusal_rule(error, result)))]
+pub fn worker_refusal(error: WorkerRequestError) -> (u16, &'static str, &'static str) {
+    match error {
+        WorkerRequestError::AuthenticationRequired => (
+            401,
+            "worker_classifier_auth_required",
+            "Gateway machine service authentication is required.",
+        ),
+        WorkerRequestError::InvalidDigest => (
+            400,
+            "worker_classifier_invalid_digest",
+            "Supply exactly one lowercase 64-character SHA-256 digest.",
+        ),
+    }
+}
+
+/// Map a launch subject refusal to its fixed public problem.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_problem_rule(error, result)))]
+pub fn launch_subject_problem(
+    error: ExpectedSubjectError,
+) -> (u16, &'static str, &'static str, &'static str) {
+    match error {
+        ExpectedSubjectError::Invalid => (
+            400,
+            "command-subject-condition-invalid",
+            "A single canonical expected command account is required.",
+            "command_subject_condition_invalid",
+        ),
+        ExpectedSubjectError::Mismatch => (
+            409,
+            "command-subject-mismatch",
+            "Sign in with the same CMA account that made this request. The original request remains unresolved.",
+            "command_subject_mismatch",
+        ),
+    }
+}

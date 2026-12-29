@@ -144,3 +144,28 @@ pub fn scrub_request_activity<C, S>(
     }
     plan
 }
+
+/// Apply the public route, channel and status to the actual request slots.
+/// The adapter supplies the owned fallback for an unreviewed route.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures
+    *final(route) == (if keep_route { *old(route) } else { unknown_route }),
+    *final(channel) == (if keep_channel { *old(channel) } else { None }),
+    *final(status) == visible_status
+))]
+pub fn publish_activity_fields<T>(
+    route: &mut Option<T>,
+    channel: &mut Option<T>,
+    status: &mut Option<u16>,
+    unknown_route: Option<T>,
+    keep_route: bool,
+    keep_channel: bool,
+    visible_status: Option<u16>,
+) {
+    if !keep_route {
+        *route = unknown_route;
+    }
+    if !keep_channel {
+        *channel = None;
+    }
+    *status = visible_status;
+}

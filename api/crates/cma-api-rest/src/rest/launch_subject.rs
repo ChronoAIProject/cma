@@ -15,26 +15,25 @@ use super::{
     triggers::TriggerRoutesState,
     BodyProblem,
 };
-use crate::{AuthenticatedCaller, AuthenticatedResourceCaller};
+use crate::{
+    launch_subject_problem, AuthenticatedCaller, AuthenticatedResourceCaller, ExpectedSubjectError,
+};
 
 const EXPECTED: &str = "x-cma-expected-subject";
 const VERIFIED: &str = "x-cma-verified-subject";
 
 struct VerifiedSubject(HeaderValue);
 
-enum SubjectConditionError {
-    Invalid,
-    Mismatch,
+struct SubjectConditionError(ExpectedSubjectError);
+
+impl SubjectConditionError {
+    const INVALID: Self = Self(ExpectedSubjectError::Invalid);
 }
 
 impl IntoResponse for SubjectConditionError {
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self {
-            Self::Invalid => (StatusCode::BAD_REQUEST, "command-subject-condition-invalid",
-                "A single canonical expected command account is required.", "command_subject_condition_invalid"),
-            Self::Mismatch => (StatusCode::CONFLICT, "command-subject-mismatch",
-                "Sign in with the same CMA account that made this request. The original request remains unresolved.", "command_subject_mismatch"),
-        };
+        let (status, slug, detail, code) = launch_subject_problem(self.0);
+        let status = StatusCode::from_u16(status).expect("fixed launch subject refusal");
         problem_response(status, problem_document(status, slug, detail, code))
     }
 }
@@ -42,26 +41,23 @@ impl IntoResponse for SubjectConditionError {
 impl VerifiedSubject {
     fn check(headers: &HeaderMap, caller: &Caller) -> Result<Self, SubjectConditionError> {
         let mut values = headers.get_all(EXPECTED).iter();
-        let value = values.next().ok_or(SubjectConditionError::Invalid)?;
+        let value = values.next().ok_or(SubjectConditionError::INVALID)?;
         let encoded = crate::subject_header(value.as_bytes(), values.next().is_some())
-            .ok_or(SubjectConditionError::Invalid)?;
-        let encoded = std::str::from_utf8(encoded).map_err(|_| SubjectConditionError::Invalid)?;
+            .ok_or(SubjectConditionError::INVALID)?;
+        let encoded = std::str::from_utf8(encoded).map_err(|_| SubjectConditionError::INVALID)?;
         let bytes = URL_SAFE_NO_PAD
             .decode(encoded)
-            .map_err(|_| SubjectConditionError::Invalid)?;
-        let subject = std::str::from_utf8(&bytes).map_err(|_| SubjectConditionError::Invalid)?;
+            .map_err(|_| SubjectConditionError::INVALID)?;
+        let subject = std::str::from_utf8(&bytes).map_err(|_| SubjectConditionError::INVALID)?;
         crate::verify_launch_subject(
             subject,
             caller.subject.as_str(),
             URL_SAFE_NO_PAD.encode(&bytes) == encoded,
         )
-        .map_err(|error| match error {
-            crate::ExpectedSubjectError::Invalid => SubjectConditionError::Invalid,
-            crate::ExpectedSubjectError::Mismatch => SubjectConditionError::Mismatch,
-        })?;
+        .map_err(SubjectConditionError)?;
         let proof = format!("v1.{}", URL_SAFE_NO_PAD.encode(caller.subject.as_str()));
         Ok(Self(
-            HeaderValue::from_str(&proof).map_err(|_| SubjectConditionError::Invalid)?,
+            HeaderValue::from_str(&proof).map_err(|_| SubjectConditionError::INVALID)?,
         ))
     }
 

@@ -62,3 +62,7 @@ request_rules::revision_reader_allowed	deciding	statement	Allow the exact owner 
 creation_key::creation_period	deciding	statement	Return the exact epoch and day only for covered keys with a matching Nyxid binding.	Postcondition on the production function. Called by both clients.	proof	creation_period_rule
 request_rules::selected_path	deciding	statement	Retain precisely the named OpenAPI paths.	Postcondition on the production function. Called by both clients.	proof	selected_path_rule
 request_rules::keep_path_item	deciding	statement	Retain metadata and the selected HTTP methods.	Postcondition on the production function. Called by both clients.	proof	path_item_rule
+request_rules::worker_answer	deciding	statement	Publish a classification only after a successful lookup and map failures to the exact 503.	Postcondition on the production function. Called by both clients.	proof	worker_answer_rule
+request_rules::worker_refusal	deciding	statement	Map absent service authority and malformed digests to their exact public refusals.	Postcondition on the production function. Called by both clients.	proof	worker_refusal_rule
+request_rules::launch_subject_problem	deciding	statement	Preserve the exact malformed and mismatched launch subject refusals.	Postcondition on the production function. Called by both clients.	proof	launch_problem_rule
+activity_request::publish_activity_fields	deciding	statement	Apply the public route, channel and status to their exact output fields.	Postcondition on the production function. Called by both clients.	proof	activity_fields_rule

@@ -664,4 +664,43 @@ pub fn check_path_item(key: &str, verbs: &[&str], selected: &[&str]) {
     assert(!result <==> cma_api_rest::named_method(key@, verbs@) && !cma_api_rest::named_method(key@, selected@)); // checks path_item_rule with check_path_item in focused_openapi_keeps_selected_methods_and_reachable_schemas
 }
 
+
+pub fn check_worker_answer() {
+    use cma_api_rest::{worker_answer, WorkerAnswer};
+    let missing = worker_answer::<(), ()>(Ok(Ok(false)));
+    let failed = worker_answer::<(), ()>(Ok(Err(())));
+    let timeout = worker_answer::<(), ()>(Err(()));
+    assert(missing is Unknown);
+    assert(failed == WorkerAnswer::Refused {
+        status: 503,
+        code: "worker_classifier_unavailable",
+        detail: "Worker credential classification is temporarily unavailable.",
+    });
+    assert(timeout == failed); // checks worker_answer_rule with check_worker_answer in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+pub fn check_worker_refusal() {
+    use cma_api_rest::{worker_refusal, WorkerRequestError};
+    let absent = worker_refusal(WorkerRequestError::AuthenticationRequired);
+    let malformed = worker_refusal(WorkerRequestError::InvalidDigest);
+    assert(absent.0 == 401 && malformed.0 == 400); // checks worker_refusal_rule with check_worker_refusal in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+
+pub fn check_launch_problem() {
+    use cma_api_rest::{launch_subject_problem, ExpectedSubjectError};
+    let invalid = launch_subject_problem(ExpectedSubjectError::Invalid);
+    let mismatch = launch_subject_problem(ExpectedSubjectError::Mismatch);
+    assert(invalid.0 == 400 && mismatch.0 == 409 && mismatch.3 == "command_subject_mismatch"); // checks launch_problem_rule with check_launch_problem in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+
+pub fn check_activity_fields() {
+    let mut route = Some(1u8);
+    let mut channel = Some(2u8);
+    let mut status = Some(600u16);
+    cma_api_rest::publish_activity_fields(&mut route, &mut channel, &mut status, Some(3u8), false, false, None);
+    assert(route == Some(3u8) && channel.is_none() && status.is_none()); // checks activity_fields_rule with check_activity_fields in activity_request_plan_preserves_refusal_order_and_public_fields
+}
+
 }
