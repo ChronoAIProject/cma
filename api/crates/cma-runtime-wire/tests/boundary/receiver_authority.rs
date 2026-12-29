@@ -76,6 +76,8 @@ fn execution_and_release_use_separate_audiences_and_grant_revisions() {
     };
     execution.receiver.kind = ReceiverKind::ReleaseProducer;
     assert_eq!(wrong.validate(), Err(ProtocolError::AudienceMismatch));
+    wrong.protocol = 2;
+    assert_eq!(wrong.validate(), Err(ProtocolError::Unsupported));
     let release_member = MemberKey::Release { release: release() };
     assert_eq!(
         release_member.receiver(),

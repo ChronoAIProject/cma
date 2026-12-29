@@ -8,9 +8,23 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_skill_install_selection_spec.rs");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSkillInstallRequest {
+    pub operation_id: String,
+    pub request_sha256: String,
+    pub agent_id: AgentSlot,
+    pub skill: AgentSkill,
+    pub upgrade: Option<Box<AgentSkillUpgrade>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AgentSkillInstallRequest",
+    rename = "AgentSkillInstallRequest",
+    deny_unknown_fields
+)]
+struct AgentSkillInstallRequestEncoding {
     pub operation_id: String,
     pub request_sha256: String,
     pub agent_id: AgentSlot,
@@ -19,13 +33,54 @@ pub struct AgentSkillInstallRequest {
     pub upgrade: Option<Box<AgentSkillUpgrade>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl Serialize for AgentSkillInstallRequest {
+    // formal: no decision — Pass the retained fields through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSkillInstallRequestEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSkillInstallRequest {
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSkillInstallRequestEncoding::deserialize(deserializer)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSkillUpgrade {
     pub sequence: u64,
     pub previous: AgentSkill,
     /// Absent only for a skill materialized with the immutable Agent home.
     pub previous_receipt: Option<AgentSkillInstallReceipt>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AgentSkillUpgrade",
+    rename = "AgentSkillUpgrade",
+    deny_unknown_fields
+)]
+struct AgentSkillUpgradeEncoding {
+    pub sequence: u64,
+    pub previous: AgentSkill,
+    /// Absent only for a skill materialized with the immutable Agent home.
+    pub previous_receipt: Option<AgentSkillInstallReceipt>,
+}
+
+impl Serialize for AgentSkillUpgrade {
+    // formal: no decision — Pass the retained fields through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSkillUpgradeEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSkillUpgrade {
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSkillUpgradeEncoding::deserialize(deserializer)
+    }
 }
 
 impl AgentSkillInstallRequest {
@@ -60,11 +115,14 @@ impl AgentSkillInstallRequest {
         value.request_sha256 = value.computed_sha256();
         value
     }
-    // formal: blocked — Return zero for an initial installation and the recorded sequence for each upgrade. | public projection | The exact Option and Box projection is outside the checked scalar selection.
+    // Rule — Return zero for an initial installation and the recorded sequence for each upgrade.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == skill_request_sequence_rule(self)))]
     pub fn sequence(&self) -> u64 {
-        sequence_selection::select_skill_install_sequence(
-            self.upgrade.as_ref().map(|upgrade| upgrade.sequence),
-        )
+        let sequence = match &self.upgrade {
+            Some(upgrade) => Some(upgrade.sequence),
+            None => None,
+        };
+        sequence_selection::select_skill_install_sequence(sequence)
     }
     // formal: blocked — Select the exact initial-install or upgrade operation ID, including the explicit upgrade sequence. | wire encoding | The formatting and branch composition are unproved.
     pub fn expected_operation_id(&self) -> String {
@@ -132,14 +190,42 @@ mod sequence_selection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSkillInstallReceipt {
     pub operation_id: String,
     pub request_sha256: String,
     pub agent_id: AgentSlot,
     pub skill_id: String,
     pub archive_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AgentSkillInstallReceipt",
+    rename = "AgentSkillInstallReceipt",
+    deny_unknown_fields
+)]
+struct AgentSkillInstallReceiptEncoding {
+    pub operation_id: String,
+    pub request_sha256: String,
+    pub agent_id: AgentSlot,
+    pub skill_id: String,
+    pub archive_sha256: String,
+}
+
+impl Serialize for AgentSkillInstallReceipt {
+    // formal: no decision — Pass the retained fields through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSkillInstallReceiptEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSkillInstallReceipt {
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSkillInstallReceiptEncoding::deserialize(deserializer)
+    }
 }
 impl AgentSkillInstallReceipt {
     // formal: no decision — Copy the exact request operation, digest, Agent and skill identity into the receipt.

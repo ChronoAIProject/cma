@@ -71,3 +71,11 @@ proof fn skill_install_sequence_selection_literals() {
 }
 
 }
+
+verus! {
+pub fn check_skill_request_sequence(request: &cma_runtime_wire::AgentSkillInstallRequest) {
+    let sequence = request.sequence();
+    let ghost expected = if request.upgrade is Some { request.upgrade->Some_0.sequence } else { 0 };
+    assert(sequence == expected); // checks skill_request_sequence_rule with check_skill_request_sequence in skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+}
+}

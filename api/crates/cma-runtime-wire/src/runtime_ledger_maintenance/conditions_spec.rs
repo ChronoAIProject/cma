@@ -26,27 +26,6 @@ pub open spec fn binding_validation_rule(binding: &BindingFields<'_>) -> Result<
 }
 
 verus! {
-#[verifier::prophetic]
-pub open spec fn binding_comparison_ready<E: FnOnce() -> bool>(
-    binding: BindingFields<'_>, accepted: BindingFields<'_>, same_value: E,
-) -> bool {
-    binding_validation_rule(&binding).is_ok() && binding_validation_rule(&accepted).is_ok()
-        ==> same_value.requires(())
-}
-
-#[verifier::prophetic]
-pub open spec fn binding_comparison_rule<E: FnOnce() -> bool>(
-    binding: BindingFields<'_>, accepted: BindingFields<'_>, same_value: E,
-    result: Result<(), LedgerBindingRefusal>,
-) -> bool {
-    if binding_validation_rule(&binding).is_err() || binding_validation_rule(&accepted).is_err() {
-        result == Err(LedgerBindingRefusal::InvalidEvidence)
-    } else {
-        same_value.ensures((), true) && result == Ok(())
-            || same_value.ensures((), false) && result == Err(LedgerBindingRefusal::BindingChanged)
-    }
-}
-
 pub open spec fn binding_field_rule(value: &str, field: BindingTextField) -> Result<(), &'static str> {
     let accepted = match field {
         BindingTextField::Format => value@ == "runtime-ledger-binding-v1"@,
