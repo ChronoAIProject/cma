@@ -9,7 +9,7 @@ use axum::{
 use ipnet::IpNet;
 use std::net::{IpAddr, SocketAddr};
 
-// formal: blocked — Forwarded headers are authoritative only through a trusted peer. The CIDR and header decisions are open. | forwarded_peer_precedence_and_network_prefix
+// formal: blocked — Axum ConnectInfo supplies the peer and ipnet supplies CIDR membership to the checked client selection. | forwarded_peer_precedence_and_network_prefix
 pub fn resolve_client(
     request: &Request,
     trusted_peers: &[IpNet],
@@ -29,27 +29,20 @@ pub fn resolve_client(
     Some(rules::normalize_address(selected).into())
 }
 
-// formal: blocked — Select the trusted hop and corroborate the client address. Header parsing and fallback precedence are open. | forwarded_peer_precedence_and_network_prefix
+// formal: blocked — HeaderValue text conversion, str splitting and IP parsing supply inputs to the checked token, hop and corroboration rules. | forwarded_peer_precedence_and_network_prefix
 fn forwarded_client(
     headers: &HeaderMap,
     forwarded_hops: usize,
     cloudflare: &[IpNet],
 ) -> Option<IpAddr> {
     let mut tokens = Vec::new();
-    let mut found = false;
     for value in headers.get_all("x-forwarded-for") {
-        found = true;
         let raw = value.to_str().ok()?;
         for token in raw.split(',') {
-            let token = token.trim();
-            if token.is_empty() {
+            if !rules::append_forwarded_token(&mut tokens, token.trim()) {
                 return None;
             }
-            tokens.push(token);
         }
-    }
-    if !found {
-        return None;
     }
     let index = crate::rules::forwarded_index(tokens.len(), forwarded_hops)?;
     let upstream = tokens[index].parse::<IpAddr>().ok().map(canonical_ip)?;

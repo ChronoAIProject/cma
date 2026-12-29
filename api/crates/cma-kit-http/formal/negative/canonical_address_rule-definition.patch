@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -134,12 +134,7 @@
+@@ -139,12 +139,7 @@
  }
 
  pub open spec fn canonical_address_rule(address: Address, result: Address) -> bool {

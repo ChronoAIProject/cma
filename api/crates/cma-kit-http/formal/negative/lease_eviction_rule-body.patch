@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -342,7 +342,7 @@
+@@ -351,7 +351,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_eviction_rule(owners, expired, result)))]
  pub fn lease_evictable(owners: usize, expired: Option<bool>) -> bool {

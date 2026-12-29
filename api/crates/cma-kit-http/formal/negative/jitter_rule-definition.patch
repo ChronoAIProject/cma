@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -114,7 +114,7 @@
+@@ -119,7 +119,7 @@
  }
 
  pub open spec fn jitter_rule(sequence: u64, result: u64) -> bool {

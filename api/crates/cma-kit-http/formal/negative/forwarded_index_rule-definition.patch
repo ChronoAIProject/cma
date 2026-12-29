@@ -11,4 +11,4 @@
 +    true
  }
 
- pub open spec fn pseudo_v4_rule(first: u8, result: bool) -> bool {
+ pub open spec fn forwarded_token_rule(before: Seq<&str>, token: &str, after: Seq<&str>, result: bool) -> bool {

@@ -89,6 +89,11 @@ pub open spec fn forwarded_index_rule(length: usize, skipped: usize, result: Opt
     }
 }
 
+pub open spec fn forwarded_token_rule(before: Seq<&str>, token: &str, after: Seq<&str>, result: bool) -> bool {
+    &&& result <==> (token@.len() != 0)
+    &&& after =~= if result { before.push(token) } else { before }
+}
+
 pub open spec fn pseudo_v4_rule(first: u8, result: bool) -> bool {
     result == ((first as int) / 16 == 15)
 }

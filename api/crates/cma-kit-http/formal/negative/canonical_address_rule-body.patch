@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -212,7 +212,7 @@
+@@ -221,7 +221,7 @@
  pub fn canonical_address(address: Address) -> Address {
      match address {
          Address::V6(bits) => match mapped_address(bits) {
