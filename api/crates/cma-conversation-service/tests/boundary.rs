@@ -424,3 +424,99 @@ fn command_fast_paths_keep_exact_authority_and_queue_window() {
         AuthorizedCommandRoute::Execute
     );
 }
+
+#[test]
+fn failure_policies_preserve_refusals_and_retries() {
+    use cma_conversation_service::failure_policy::*;
+
+    assert_eq!(
+        operation_failure(OperationFailure::Budget(73)),
+        AttemptFailure::Reject(CommandRefusal::Budget(73))
+    );
+    assert_eq!(
+        operation_failure::<u16>(OperationFailure::CapacityUnavailable),
+        AttemptFailure::Reject(CommandRefusal::SessionCapacity)
+    );
+    assert_eq!(
+        operation_failure::<u16>(OperationFailure::StatusConflict { live: true }),
+        AttemptFailure::Retry
+    );
+    assert_eq!(
+        operation_failure::<u16>(OperationFailure::StatusConflict { live: false }),
+        AttemptFailure::Reject(CommandRefusal::AgentUnavailable)
+    );
+    assert_eq!(
+        operation_failure::<u16>(OperationFailure::AttachmentUnavailable),
+        AttemptFailure::RetryAttachment
+    );
+    assert_eq!(
+        authority_failure(AuthorityFailure::AccessRevalidationRequired),
+        AuthorityFailurePlan::Retry
+    );
+    assert_eq!(
+        authority_failure(AuthorityFailure::Custody(CustodyFailure::Revoked)),
+        AuthorityFailurePlan::AuthorityRevoked
+    );
+    assert_eq!(
+        authority_failure(AuthorityFailure::StoreTargetMissing),
+        AuthorityFailurePlan::AgentUnavailable
+    );
+    assert_eq!(
+        custody_label(CustodyFailure::RenewalRequired),
+        "custody_renewal_required"
+    );
+    assert_eq!(
+        custody_label(CustodyFailure::Unavailable),
+        "custody_unavailable"
+    );
+    assert_eq!(custody_label(CustodyFailure::Revoked), "custody_revoked");
+    assert_eq!(
+        revival_guard_plan(false, None),
+        RevivalGuardPlan::AuthorityRevoked
+    );
+    assert_eq!(
+        revival_guard_plan(true, Some(CustodyFailure::Revoked)),
+        RevivalGuardPlan::AgentUnavailable
+    );
+    assert_eq!(
+        revival_guard_plan(true, Some(CustodyFailure::Unavailable)),
+        RevivalGuardPlan::AuthorityUnavailable
+    );
+    assert_eq!(revival_guard_plan(true, None), RevivalGuardPlan::Continue);
+    assert_eq!(
+        preparation_gate(false, false, true),
+        PreparationGate::InvalidCommand
+    );
+    assert_eq!(
+        preparation_gate(true, true, true),
+        PreparationGate::ClaimChanged
+    );
+    assert_eq!(
+        preparation_gate(true, true, false),
+        PreparationGate::Authorize
+    );
+    assert_eq!(
+        preparation_readiness_failure(PreparationReadiness::Refused(29)),
+        PreparationFailure::Rejected(29)
+    );
+    assert_eq!(
+        preparation_readiness_failure::<u16>(PreparationReadiness::Waiting),
+        PreparationFailure::StateChanged
+    );
+    assert_eq!(
+        preparation_readiness_failure::<u16>(PreparationReadiness::Retry),
+        PreparationFailure::AuthorityUnavailable
+    );
+    assert_eq!(
+        context_failure(ContextFailure::Budget(44)),
+        PreparationFailure::Rejected(CommandRefusal::Budget(44))
+    );
+    assert_eq!(
+        context_failure::<u16>(ContextFailure::ChangingLifecycle),
+        PreparationFailure::StateChanged
+    );
+    assert_eq!(
+        context_failure::<u16>(ContextFailure::DependencyUnavailable),
+        PreparationFailure::DependencyUnavailable
+    );
+}

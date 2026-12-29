@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -218,3 +218,3 @@
+         ContextFailure::Budget(reason) => Refusal::Budget(reason),
+-        ContextFailure::ChangingLifecycle => return PreparationFailure::StateChanged,
++        ContextFailure::ChangingLifecycle => return PreparationFailure::DependencyUnavailable,
+         ContextFailure::DependencyUnavailable => return PreparationFailure::DependencyUnavailable,

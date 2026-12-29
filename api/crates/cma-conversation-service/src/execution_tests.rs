@@ -335,3 +335,21 @@ fn unavailable_lineage_refusal_precedes_revival_or_control_target_checks() {
         Err(CommandReadiness::NeedsPreparation)
     );
 }
+
+#[test]
+fn legacy_failure_projection_preserves_revalidation_and_budget() {
+    use layer2_core::budget::BudgetError;
+
+    let revalidation = ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(
+        AccessError::RevalidationRequired,
+    ));
+    assert_eq!(authority_readiness(revalidation), CommandReadiness::Retry);
+    assert_eq!(
+        classify(AgentOperationError::Budget(BudgetError::OwnerExhausted)),
+        CommandAttempt::Reject(CommandFailureCode::OwnerBudgetExhausted)
+    );
+    assert_eq!(
+        classify(AgentOperationError::Budget(BudgetError::InvalidPolicy)),
+        CommandAttempt::Reject(CommandFailureCode::BudgetUnavailable)
+    );
+}

@@ -2,7 +2,14 @@ use layer2_core::now_rfc3339;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentContextError, SandboxLifecycleCommandError};
 
-use super::execution::{authority_readiness, authorization_error_kind, ResourceCommandExecution};
+use super::execution::{
+    authority_readiness, authorization_error_kind, project_command_refusal,
+    project_custody_failure, ResourceCommandExecution,
+};
+use crate::failure_policy::{
+    context_failure, preparation_gate, preparation_readiness_failure, revival_guard_plan,
+    ContextFailure, PreparationFailure, PreparationGate, PreparationReadiness, RevivalGuardPlan,
+};
 use crate::readiness::{preparation_route, PreparationRoute};
 
 impl ResourceCommandExecution {
@@ -31,12 +38,19 @@ impl ResourceCommandExecution {
             }
             PreparationRoute::AuthorizeRevival => {}
         }
-        command
-            .validate()
-            .map_err(|_| Error::Rejected(CommandFailureCode::ExecutionFailed))?;
-        let now = now_rfc3339();
-        if !command.awaiting_claim(&now) || command.queue_expired(&now) {
-            return Err(Error::StateChanged);
+        let valid = command.validate().is_ok();
+        let (awaiting_claim, expired) = if valid {
+            let now = now_rfc3339();
+            (command.awaiting_claim(&now), command.queue_expired(&now))
+        } else {
+            (false, false)
+        };
+        match preparation_gate(valid, awaiting_claim, expired) {
+            PreparationGate::InvalidCommand => {
+                return Err(Error::Rejected(CommandFailureCode::ExecutionFailed))
+            }
+            PreparationGate::ClaimChanged => return Err(Error::StateChanged),
+            PreparationGate::Authorize => {}
         }
         // Revival authorization already verifies retained custody and Agent/Sandbox
         // access; `revive_for_command` reads one snapshot for target/prerequisite
@@ -60,20 +74,20 @@ impl ResourceCommandExecution {
         use CommandPreparationError as Error;
         let command = authority.command();
         if command.receipt.envelope.continuation.is_some() {
-            let source = self
-                .source_guard
-                .as_ref()
-                .ok_or(Error::Rejected(CommandFailureCode::AuthorityRevoked))?;
-            source
-                .check(&command.receipt.envelope)
-                .await
-                .map_err(|error| match error {
-                    CommandAuthorizationError::Revoked => {
-                        Error::Rejected(CommandFailureCode::AgentUnavailable)
-                    }
-                    CommandAuthorizationError::Unavailable
-                    | CommandAuthorizationError::RenewalRequired => Error::AuthorityUnavailable,
-                })?;
+            let (present, observed) = match self.source_guard.as_ref() {
+                Some(source) => (true, source.check(&command.receipt.envelope).await.err()),
+                None => (false, None),
+            };
+            match revival_guard_plan(present, observed.as_ref().map(project_custody_failure)) {
+                RevivalGuardPlan::Continue => {}
+                RevivalGuardPlan::AuthorityRevoked => {
+                    return Err(Error::Rejected(CommandFailureCode::AuthorityRevoked))
+                }
+                RevivalGuardPlan::AgentUnavailable => {
+                    return Err(Error::Rejected(CommandFailureCode::AgentUnavailable))
+                }
+                RevivalGuardPlan::AuthorityUnavailable => return Err(Error::AuthorityUnavailable),
+            }
         }
         self.context
             .prepare_command_input(authority)
@@ -82,44 +96,61 @@ impl ResourceCommandExecution {
     }
 }
 
+// formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::preparation_readiness_failure
 fn readiness_error(readiness: CommandReadiness) -> CommandPreparationError {
-    match readiness {
-        CommandReadiness::Reject(code) => CommandPreparationError::Rejected(code),
+    let observed = match readiness {
+        CommandReadiness::Reject(code) => PreparationReadiness::Refused(code),
         CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
-            CommandPreparationError::StateChanged
+            PreparationReadiness::Waiting
         }
-        _ => CommandPreparationError::AuthorityUnavailable,
-    }
+        _ => PreparationReadiness::Retry,
+    };
+    project_preparation_failure(preparation_readiness_failure(observed))
 }
 
+// formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::context_failure
 fn context_error(error: AgentContextError) -> CommandPreparationError {
-    use CommandFailureCode as Failure;
-    use CommandPreparationError as Error;
     use SandboxLifecycleCommandError as Lifecycle;
-    match error {
+    let observed = match error {
         AgentContextError::Forbidden | AgentContextError::Lifecycle(Lifecycle::Forbidden) => {
-            Error::Rejected(Failure::AuthorityRevoked)
+            ContextFailure::Forbidden
         }
         AgentContextError::NotReady | AgentContextError::Lifecycle(Lifecycle::NotFound) => {
-            Error::Rejected(Failure::AgentUnavailable)
+            ContextFailure::AgentUnavailable
         }
         AgentContextError::Lifecycle(Lifecycle::CredentialSetupRequired) => {
-            Error::Rejected(Failure::CredentialSetupRequired)
+            ContextFailure::CredentialSetupRequired
         }
         AgentContextError::Lifecycle(Lifecycle::ConnectionsRequired { .. }) => {
-            Error::Rejected(Failure::ConnectionsRequired)
+            ContextFailure::ConnectionsRequired
         }
-        AgentContextError::Lifecycle(Lifecycle::Corrupt(_)) => {
-            Error::Rejected(Failure::ExecutionFailed)
-        }
-        AgentContextError::Lifecycle(Lifecycle::Budget(reason)) => {
-            Error::Rejected(Failure::from_budget(reason))
-        }
+        AgentContextError::Lifecycle(Lifecycle::Corrupt(_)) => ContextFailure::Corrupt,
+        AgentContextError::Lifecycle(Lifecycle::Budget(reason)) => ContextFailure::Budget(reason),
         AgentContextError::Lifecycle(
             Lifecycle::SandboxBusy { .. }
             | Lifecycle::SandboxNotActive { .. }
             | Lifecycle::SandboxNotPaused { .. },
-        ) => Error::StateChanged,
-        _ => Error::DependencyUnavailable,
+        ) => ContextFailure::ChangingLifecycle,
+        _ => ContextFailure::DependencyUnavailable,
+    };
+    let plan = match context_failure(observed) {
+        PreparationFailure::Rejected(reason) => {
+            PreparationFailure::Rejected(project_command_refusal(reason))
+        }
+        PreparationFailure::StateChanged => PreparationFailure::StateChanged,
+        PreparationFailure::AuthorityUnavailable => PreparationFailure::AuthorityUnavailable,
+        PreparationFailure::DependencyUnavailable => PreparationFailure::DependencyUnavailable,
+    };
+    project_preparation_failure(plan)
+}
+
+fn project_preparation_failure(
+    plan: PreparationFailure<CommandFailureCode>,
+) -> CommandPreparationError {
+    match plan {
+        PreparationFailure::Rejected(code) => CommandPreparationError::Rejected(code),
+        PreparationFailure::StateChanged => CommandPreparationError::StateChanged,
+        PreparationFailure::AuthorityUnavailable => CommandPreparationError::AuthorityUnavailable,
+        PreparationFailure::DependencyUnavailable => CommandPreparationError::DependencyUnavailable,
     }
 }

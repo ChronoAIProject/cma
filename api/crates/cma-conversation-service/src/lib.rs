@@ -6,6 +6,8 @@ mod command_entry;
 mod execution;
 #[doc(hidden)]
 pub mod execution_policy;
+#[doc(hidden)]
+pub mod failure_policy;
 pub mod media_continuations;
 mod preparation;
 pub mod readiness;

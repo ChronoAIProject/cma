@@ -15,6 +15,10 @@ use crate::execution_policy::{
     interrupt_queue_expired, AuthorizedCommandRoute, CachedLineage, CachedLineageRoute,
     CommandReadbackRoute, QueueLeaseWindow,
 };
+use crate::failure_policy::{
+    authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
+    AuthorityFailurePlan, CommandRefusal, CustodyFailure, OperationFailure,
+};
 use crate::readiness::{
     dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
     ReadbackIdentity, ReadbackState,
@@ -361,71 +365,102 @@ fn interrupt_timed_out(command: &AdmittedAgentCommand) -> bool {
     interrupt_queue_expired(interrupt, deadline, observed)
 }
 
+// formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::operation_failure
 pub(super) fn classify(error: AgentOperationError) -> CommandAttempt {
     use AgentOperationError::*;
-    use CommandFailureCode as Failure;
-    // The driver rereads binding state before acting on any classification.
-    // Errors after an unknown commit therefore only lead to reconciliation.
-    match error {
-        RuntimeAttachmentUnavailable(_) => CommandAttempt::RetryAttachment,
-        Budget(reason) => CommandAttempt::Reject(Failure::from_budget(reason)),
-        SessionCapacityUnavailable => CommandAttempt::Reject(Failure::SessionCapacityUnavailable),
+    // An uncertain attempt still rereads the durable binding before settlement.
+    let observed = match error {
+        RuntimeAttachmentUnavailable(_) => OperationFailure::AttachmentUnavailable,
+        Budget(reason) => OperationFailure::Budget(reason),
+        SessionCapacityUnavailable => OperationFailure::CapacityUnavailable,
         Connection(layer2_core::sandbox::SandboxCredentialPrerequisiteError::SetupRequired) => {
-            CommandAttempt::Reject(Failure::CredentialSetupRequired)
+            OperationFailure::CredentialSetupRequired
         }
         Connection(
             layer2_core::sandbox::SandboxCredentialPrerequisiteError::ConnectionsRequired {
                 ..
             },
-        ) => CommandAttempt::Reject(Failure::ConnectionsRequired),
-        Forbidden => CommandAttempt::Reject(Failure::AuthorityRevoked),
-        NotFound => CommandAttempt::Reject(Failure::AgentUnavailable),
-        StatusConflict { status } if !status.is_live() => {
-            CommandAttempt::Reject(Failure::AgentUnavailable)
-        }
+        ) => OperationFailure::ConnectionsRequired,
+        Forbidden => OperationFailure::Forbidden,
+        NotFound => OperationFailure::MissingAgent,
+        StatusConflict { status } => OperationFailure::StatusConflict {
+            live: status.is_live(),
+        },
         NoActiveTurn | PreviousTurnConflict | ApprovalNotPending { .. } => {
-            CommandAttempt::Reject(Failure::TargetTurnChanged)
+            OperationFailure::StaleTarget
         }
         CapabilityUnsupported { .. }
         | ContentUnsupported
         | InvalidRequest(_)
-        | LogCapacityExceeded => CommandAttempt::Reject(Failure::ExecutionFailed),
-        _ => CommandAttempt::Retry,
+        | LogCapacityExceeded => OperationFailure::InvalidOperation,
+        _ => OperationFailure::Temporary,
+    };
+    match operation_failure(observed) {
+        AttemptFailure::Retry => CommandAttempt::Retry,
+        AttemptFailure::RetryAttachment => CommandAttempt::RetryAttachment,
+        AttemptFailure::Reject(reason) => CommandAttempt::Reject(project_command_refusal(reason)),
     }
 }
 
-pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> CommandReadiness {
+pub(super) fn project_command_refusal(
+    reason: CommandRefusal<layer2_core::budget::BudgetError>,
+) -> CommandFailureCode {
+    match reason {
+        CommandRefusal::Budget(reason) => CommandFailureCode::from_budget(reason),
+        CommandRefusal::SessionCapacity => CommandFailureCode::SessionCapacityUnavailable,
+        CommandRefusal::CredentialSetup => CommandFailureCode::CredentialSetupRequired,
+        CommandRefusal::Connections => CommandFailureCode::ConnectionsRequired,
+        CommandRefusal::AuthorityRevoked => CommandFailureCode::AuthorityRevoked,
+        CommandRefusal::AgentUnavailable => CommandFailureCode::AgentUnavailable,
+        CommandRefusal::TargetTurnChanged => CommandFailureCode::TargetTurnChanged,
+        CommandRefusal::ExecutionFailed => CommandFailureCode::ExecutionFailed,
+    }
+}
+
+pub(super) fn project_custody_failure(error: &CommandAuthorizationError) -> CustodyFailure {
     match error {
+        CommandAuthorizationError::Revoked => CustodyFailure::Revoked,
+        CommandAuthorizationError::Unavailable => CustodyFailure::Unavailable,
+        CommandAuthorizationError::RenewalRequired => CustodyFailure::RenewalRequired,
+    }
+}
+
+// formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::authority_failure
+pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> CommandReadiness {
+    let observed = match error {
+        ResourceCommandAuthorizationError::Custody(error) => {
+            AuthorityFailure::Custody(project_custody_failure(&error))
+        }
         ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(
             AccessError::NotFound,
-        )) => CommandReadiness::Reject(CommandFailureCode::AgentUnavailable),
+        )) => AuthorityFailure::AccessTargetMissing,
         ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(
             AccessError::RevalidationRequired,
-        )) => CommandReadiness::Retry,
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Revoked)
-        | ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(_)) => {
-            CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked)
+        )) => AuthorityFailure::AccessRevalidationRequired,
+        ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(_)) => {
+            AuthorityFailure::AccessDenied
         }
-        ResourceCommandAuthorizationError::Custody(
-            CommandAuthorizationError::Unavailable | CommandAuthorizationError::RenewalRequired,
-        ) => CommandReadiness::Retry,
         ResourceCommandAuthorizationError::Resource(ResourceAccessError::Store(
             ResourceAccessStoreError::NotFound,
-        )) => CommandReadiness::Reject(CommandFailureCode::AgentUnavailable),
-        _ => CommandReadiness::Retry,
+        )) => AuthorityFailure::StoreTargetMissing,
+        _ => AuthorityFailure::DependencyUnavailable,
+    };
+    match authority_failure(observed) {
+        AuthorityFailurePlan::Retry => CommandReadiness::Retry,
+        AuthorityFailurePlan::AgentUnavailable => {
+            CommandReadiness::Reject(CommandFailureCode::AgentUnavailable)
+        }
+        AuthorityFailurePlan::AuthorityRevoked => {
+            CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked)
+        }
     }
 }
 
+// formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::custody_label
 pub(super) fn authorization_error_kind(error: &ResourceCommandAuthorizationError) -> &'static str {
     match error {
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Revoked) => {
-            "custody_revoked"
-        }
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
-            "custody_unavailable"
-        }
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::RenewalRequired) => {
-            "custody_renewal_required"
+        ResourceCommandAuthorizationError::Custody(error) => {
+            custody_label(project_custody_failure(error))
         }
         ResourceCommandAuthorizationError::Resource(error) => command_access_error_kind(error),
     }
