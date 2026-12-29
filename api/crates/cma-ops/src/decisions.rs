@@ -12,9 +12,13 @@ pub const MAX_SCAN_PAGES: usize = 4096;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_TOKEN_BYTES: usize = 4096;
 
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures scan_page_rule(pages, allowed)))]
-pub fn scan_can_continue(pages: usize) -> bool {
-    pages < MAX_SCAN_PAGES
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures scan_page_rule(pages, next)))]
+pub fn next_scan_page(pages: usize) -> Option<usize> {
+    if pages < MAX_SCAN_PAGES {
+        Some(pages + 1)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures page_size_rule(entries, allowed)))]

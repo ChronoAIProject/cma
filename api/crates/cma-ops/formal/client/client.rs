@@ -4,11 +4,14 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_scan_pages(pages: usize) {
-    let can_continue = scan_can_continue(pages);
-    assert(can_continue ==> pages < 4096);
-    let last = scan_can_continue(4095);
-    let exhausted = scan_can_continue(4096);
-    assert(last && !exhausted); // checks scan_page_rule as scan-pages with check_scan_pages in orphan_page_checks_precede_every_catalog_write
+    let next = next_scan_page(pages);
+    if let Some(next) = next {
+        assert(pages < 4096 && next <= 4096);
+    }
+    let first = next_scan_page(0);
+    let last = next_scan_page(4095);
+    let exhausted = next_scan_page(4096);
+    assert(first == Some(1usize) && last == Some(4096usize) && exhausted is None); // checks scan_page_rule as scan-pages with check_scan_pages in scanner_refuses_the_page_after_4096_without_reading_it
 }
 
 pub fn check_page_size(count: usize) {

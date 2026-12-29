@@ -20,6 +20,8 @@ async fn index_read_kills_open_cursor_before_refusing_inventory() {
         doc! {"ok": 1, "cursorsKilled": [81_i64]},
         doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": [closed.clone()]}},
         doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": []}},
+        doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": vec![closed.clone(); 64]}},
+        doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": vec![closed.clone(); 65]}},
     ];
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -45,7 +47,9 @@ async fn index_read_kills_open_cursor_before_refusing_inventory() {
     let database = Client::with_options(options).unwrap().database("fixture");
     for expected in [
         Err(AuthorityUnavailable),
-        Ok(vec![closed]),
+        Ok(vec![closed.clone()]),
+        Err(AuthorityUnavailable),
+        Ok(vec![closed; 64]),
         Err(AuthorityUnavailable),
     ] {
         assert_eq!(
@@ -59,6 +63,8 @@ async fn index_read_kills_open_cursor_before_refusing_inventory() {
     for expected in [
         list.clone(),
         doc! {"killCursors": "ledger", "cursors": [81_i64], "maxTimeMS": 2000_i32, "$db": "fixture"},
+        list.clone(),
+        list.clone(),
         list.clone(),
         list,
     ] {

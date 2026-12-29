@@ -22,6 +22,7 @@ enum Call {
 struct ScanPorts {
     listings: Mutex<VecDeque<Result<OrphanPage, HomeBackupError>>>,
     calls: Mutex<Vec<Call>>,
+    refuse_once: Mutex<Option<&'static str>>,
 }
 
 #[async_trait::async_trait]
@@ -50,6 +51,11 @@ impl OrphanCatalog for ScanPorts {
             .lock()
             .unwrap()
             .push(Call::Admit(observed.backup_id.clone()));
+        let mut refuse = self.refuse_once.lock().unwrap();
+        if *refuse == Some(observed.backup_id.as_str()) {
+            *refuse = None;
+            return Err(HomeBackupError::Unavailable);
+        }
         Ok(())
     }
 }
@@ -89,14 +95,18 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         Ok(page(&["twice", "twice"], None)),
         Ok(page(&["oversized"; 21], None)),
         Ok(page(&["bad-token"], Some("\n"))),
+        Ok(page(&["valid", ""], None)),
         Ok(page(&["last"], Some("will-expire"))),
         Err(conflict.clone()),
         Ok(page(&["first"], None)),
-        Ok(page(&["first"], None)),
+        Ok(page(&["first"], Some("catalog-retry"))),
+        Ok(page(&["before", "retry", "after"], None)),
+        Ok(page(&["before", "retry", "after"], None)),
     ];
     let ports = Arc::new(ScanPorts {
         listings: Mutex::new(responses.into()),
         calls: Mutex::new(vec![]),
+        refuse_once: Mutex::new(Some("retry")),
     });
     let mut scanner = OrphanScanner::new(OrphanSources {
         inventory: ports.clone(),
@@ -104,7 +114,7 @@ async fn orphan_page_checks_precede_every_catalog_write() {
     });
     for expected in [
         Ok(1),
-        Err(unavailable),
+        Err(unavailable.clone()),
         invalid.clone(),
         invalid,
         Err(HomeBackupError::Invalid(
@@ -113,10 +123,13 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         Err(HomeBackupError::Invalid(
             "orphan inventory token did not advance",
         )),
+        Err(HomeBackupError::Invalid("invalid orphan identity")),
         Ok(1),
         Err(conflict),
         Ok(1),
         Ok(1),
+        Err(unavailable),
+        Ok(3),
     ] {
         assert_eq!(
             scanner.reconcile_page("2026-11-16T00:00:00Z").await,
@@ -134,12 +147,53 @@ async fn orphan_page_checks_precede_every_catalog_write() {
             Call::List(None, 20),
             Call::List(None, 20),
             Call::List(None, 20),
+            Call::List(None, 20),
             Call::Admit("last".into()),
             Call::List(Some("will-expire".into()), 20),
             Call::List(None, 20),
             Call::Admit("first".into()),
             Call::List(None, 20),
             Call::Admit("first".into()),
+            Call::List(Some("catalog-retry".into()), 20),
+            Call::Admit("before".into()),
+            Call::Admit("retry".into()),
+            Call::List(Some("catalog-retry".into()), 20),
+            Call::Admit("before".into()),
+            Call::Admit("retry".into()),
+            Call::Admit("after".into()),
         ]
     );
+}
+
+#[tokio::test]
+async fn scanner_refuses_the_page_after_4096_without_reading_it() {
+    let listings = (1..=4096)
+        .map(|next| Ok(page(&[], Some(&next.to_string()))))
+        .chain(std::iter::once(Ok(page(&["fresh"], None))))
+        .collect();
+    let ports = Arc::new(ScanPorts {
+        listings: Mutex::new(listings),
+        calls: Mutex::new(vec![]),
+        refuse_once: Mutex::new(None),
+    });
+    let mut scanner = OrphanScanner::new(OrphanSources {
+        inventory: ports.clone(),
+        catalog: ports.clone(),
+    });
+    let now = "2026-11-16T00:00:00Z";
+    for _ in 0..4096 {
+        assert_eq!(scanner.reconcile_page(now).await, Ok(0));
+    }
+    assert_eq!(
+        scanner.reconcile_page(now).await,
+        Err(HomeBackupError::Invalid("orphan scan exceeds page bound"))
+    );
+    assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+
+    let calls = ports.calls.lock().unwrap();
+    assert_eq!(calls.len(), 4098);
+    assert_eq!(calls[0], Call::List(None, 20));
+    assert_eq!(calls[4095], Call::List(Some("4095".into()), 20));
+    assert_eq!(calls[4096], Call::List(None, 20));
+    assert_eq!(calls[4097], Call::Admit("fresh".into()));
 }

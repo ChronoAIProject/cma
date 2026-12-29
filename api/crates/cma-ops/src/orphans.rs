@@ -7,8 +7,8 @@ use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupOrphanObservati
 pub(super) use crate::decisions::MAX_SCAN_PAGES;
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
-    continuation_allowed, orphan_identity_is_new, page_size_allowed, restart_inventory,
-    scan_can_continue, token_length_allowed, InventoryErrorKind,
+    continuation_allowed, next_scan_page, orphan_identity_is_new, page_size_allowed,
+    restart_inventory, token_length_allowed, InventoryErrorKind,
 };
 
 #[derive(Clone)]
@@ -76,10 +76,10 @@ impl OrphanScanner {
     /// No stored scan cursor or new persistence shape is introduced.
     // formal: blocked — Admit only validated pages and retain the cursor across uncertain async catalog writes. | orphan_page_checks_precede_every_catalog_write
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
-        if !scan_can_continue(self.pages) {
+        let Some(next_page) = next_scan_page(self.pages) else {
             self.reset();
             return Err(HomeBackupError::Invalid("orphan scan exceeds page bound"));
-        }
+        };
         let page = tokio::time::timeout(
             Duration::from_secs(super::STEP_SECONDS),
             self.sources
@@ -122,7 +122,7 @@ impl OrphanScanner {
         if let Some(next) = page.next {
             self.tokens.insert(next.clone());
             self.identities.extend(identities);
-            self.pages += 1;
+            self.pages = next_page;
             self.cursor = Some(next);
         } else {
             self.reset();

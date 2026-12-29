@@ -1,7 +1,10 @@
 verus! {
 
-pub open spec fn scan_page_rule(pages: usize, allowed: bool) -> bool {
-    allowed == (pages < 4096)
+pub open spec fn scan_page_rule(pages: usize, next: Option<usize>) -> bool {
+    match next {
+        Some(next) => pages < 4096 && next as int == pages + 1,
+        None => pages >= 4096,
+    }
 }
 
 pub open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
