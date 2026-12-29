@@ -174,8 +174,7 @@ pub fn check_lease_renews(earlier: &ActiveOpLease, current: &ActiveOpLease) {
     let result = current.renews(earlier);
     let ghost old = lease_facts(earlier);
     let ghost new = lease_facts(current);
-    assert(result == (new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3
-        && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)); // checks lease_renews_rule with check_lease_renews in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
+    assert(result == (new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)); // checks lease_renews_rule with check_lease_renews in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
 }
 
 pub fn check_lease_origin(incumbent: &ActiveOpLease) {
@@ -190,8 +189,7 @@ pub fn check_lease_identity(earlier: &ActiveOpLease, current: &ActiveOpLease) {
     let renewed = current.renews(earlier);
     let ghost old = lease_facts(earlier);
     let ghost new = lease_facts(current);
-    assert(renewed ==> new.0 == old.0 && new.1 == old.1 && new.2 == old.2
-        && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7); // checks lease_identity_rule with check_lease_identity in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
+    assert(renewed ==> new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7); // checks lease_identity_rule with check_lease_identity in lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
 }
 
 }
