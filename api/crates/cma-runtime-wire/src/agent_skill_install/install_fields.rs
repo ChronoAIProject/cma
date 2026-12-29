@@ -45,6 +45,25 @@ pub fn assemble_install(
     value
 }
 
+// Rule — Retain both skill versions, the previous receipt and the exact sequence before hashing the upgrade request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures assemble_upgrade_rule(agent, skill, previous, previous_receipt, sequence, &result),
+))]
+pub fn assemble_upgrade(
+    agent: AgentSlot,
+    skill: AgentSkill,
+    previous: AgentSkill,
+    previous_receipt: Option<AgentSkillInstallReceipt>,
+    sequence: u64,
+) -> AgentSkillInstallRequest {
+    let upgrade = Box::new(AgentSkillUpgrade {
+        sequence,
+        previous,
+        previous_receipt,
+    });
+    assemble_install(agent, skill, Some(upgrade))
+}
+
 pub type CurrentSkillMaterial<'a> = (
     &'a AgentSlot,
     &'a String,

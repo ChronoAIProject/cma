@@ -139,7 +139,11 @@ fn skill_request_sequence_selects_only_the_present_upgrade() {
             );
             assert!(request.upgrade.is_some());
             assert_eq!(request.sequence(), sequence);
-            assert_eq!(request.upgrade.as_ref().unwrap().previous_receipt, receipt);
+            let material = request.upgrade.as_ref().unwrap();
+            assert_eq!(request.agent_id, agent);
+            assert_eq!(request.skill, current);
+            assert_eq!(material.previous, previous);
+            assert_eq!(material.previous_receipt, receipt);
             if sequence == 0 {
                 assert_eq!(
                     request.operation_id,

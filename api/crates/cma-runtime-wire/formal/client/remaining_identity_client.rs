@@ -215,6 +215,18 @@ pub fn check_skill_expected_operation(request: &AgentSkillInstallRequest)
     assert(text@ == "agent:"@ + request.agent_id.0@ + ":skill:"@ + request.skill.id@ + ":install:v1"@); // checks skill_request_operation_rule with check_skill_expected_operation in skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
 }
 
+pub fn check_skill_upgrade_assembly(
+    agent: cma_runtime_wire::AgentSlot,
+    skill: cma_runtime_wire::AgentSkill,
+    previous: cma_runtime_wire::AgentSkill,
+    previous_receipt: Option<AgentSkillInstallReceipt>,
+    sequence: u64,
+) {
+    let ghost expected = (agent, skill, previous, previous_receipt, sequence);
+    let actual = assemble_upgrade(agent, skill, previous, previous_receipt, sequence);
+    assert(actual.agent_id == expected.0 && actual.skill == expected.1 && actual.request_sha256@.len() == 0 && (match actual.upgrade { Some(upgrade) => (upgrade.previous, upgrade.previous_receipt, upgrade.sequence) == (expected.2, expected.3, expected.4), None => false })); // checks assemble_upgrade_rule with check_skill_upgrade_assembly in skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+}
+
 pub fn check_skill_assembly(agent: cma_runtime_wire::AgentSlot, skill: cma_runtime_wire::AgentSkill, upgrade: Option<Box<AgentSkillUpgrade>>) {
     let ghost expected = (agent, skill, upgrade);
     let actual = assemble_install(agent, skill, upgrade);

@@ -23,6 +23,26 @@ pub open spec fn assemble_install_rule(agent: AgentSlot, skill: AgentSkill, upgr
     &&& skill_request_operation_rule(output, output.operation_id@)
 }
 
+pub open spec fn assemble_upgrade_rule(
+    agent: AgentSlot,
+    skill: AgentSkill,
+    previous: AgentSkill,
+    previous_receipt: Option<AgentSkillInstallReceipt>,
+    sequence: u64,
+    output: &AgentSkillInstallRequest,
+) -> bool {
+    &&& output.agent_id == agent
+    &&& output.skill == skill
+    &&& output.request_sha256@.len() == 0
+    &&& skill_request_operation_rule(output, output.operation_id@)
+    &&& match output.upgrade {
+        Some(upgrade) => upgrade.sequence == sequence
+            && upgrade.previous == previous
+            && upgrade.previous_receipt == previous_receipt,
+        None => false,
+    }
+}
+
 pub open spec fn skill_material_rule(request: &AgentSkillInstallRequest, values: CurrentSkillMaterial<'_>) -> bool {
     values == (&request.agent_id, &request.skill.id, &request.skill.name, &request.skill.version, &request.skill.archive_sha256)
 }

@@ -127,7 +127,7 @@ impl AgentSkillInstallRequest {
         value.request_sha256 = value.computed_sha256();
         value
     }
-    // formal: core — Preserve the supplied upgrade evidence, construct the upgrade identity and attach its computed digest. | sha2 and serde_json boundary | The checked request constructor binds the fields before serialization and hashing. | agent_skill_install::install_fields::assemble_install
+    // formal: core — Preserve the supplied upgrade evidence, construct the upgrade identity and attach its computed digest. | sha2 and serde_json boundary | The checked request constructor binds the fields before serialization and hashing. | agent_skill_install::install_fields::assemble_upgrade
     pub fn upgrade(
         agent_id: AgentSlot,
         skill: AgentSkill,
@@ -135,12 +135,8 @@ impl AgentSkillInstallRequest {
         previous_receipt: Option<AgentSkillInstallReceipt>,
         sequence: u64,
     ) -> Self {
-        let upgrade = Some(Box::new(AgentSkillUpgrade {
-            sequence,
-            previous,
-            previous_receipt,
-        }));
-        let mut value = install_fields::assemble_install(agent_id, skill, upgrade);
+        let mut value =
+            install_fields::assemble_upgrade(agent_id, skill, previous, previous_receipt, sequence);
         value.request_sha256 = value.computed_sha256();
         value
     }
