@@ -3,13 +3,13 @@
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub(super) struct AdmissionRetries {
+pub struct AdmissionRetries {
     deadline: Instant,
     attempt: u32,
     jitter: u64,
 }
 impl AdmissionRetries {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             deadline: Instant::now() + Duration::from_secs(5),
             attempt: 0,
@@ -18,7 +18,7 @@ impl AdmissionRetries {
     }
     /// The elapsed budget limits retries between complete attempts. It never
     /// cancels a transaction or abandons an in-flight commit/reconciliation.
-    pub(super) async fn next(&mut self) -> bool {
+    pub async fn next(&mut self) -> bool {
         if self.attempt == 0 {
             self.attempt = 1;
             return true;

@@ -1,10 +1,15 @@
 //! Resource targets use raw IDs, sandbox:<ID>, and concrete HTTP path segments.
 //! MatchedPath templates and account/platform audits contain no source identity.
-use super::*;
+use super::{Result, REFUSED};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Database,
+};
 
-pub(super) async fn selection(
+pub async fn selection(
     db: &Database,
-    closure: &Closure,
+    resources: &[String],
+    sandboxes: &[String],
     session: &mut ClientSession,
 ) -> Result<Document> {
     // URI encoding can conceal a source ID from a literal segment comparison.
@@ -23,14 +28,14 @@ pub(super) async fn selection(
     {
         return Err(REFUSED);
     }
-    let mut targets = closure.resources.clone();
-    targets.extend(closure.sandbox.iter().map(|id| format!("sandbox:{id}")));
+    let mut targets = resources.to_vec();
+    targets.extend(sandboxes.iter().map(|id| format!("sandbox:{id}")));
     Ok(doc! {"record.target.kind":"resource", "$or":[
         {"record.target.id":{"$in":targets}},
         {"record.target.id":{"$regex":"^/api/v1/"},"$expr":{"$gt":[
             {"$size":{"$setIntersection":[
                 {"$split":[{"$ifNull":["$record.target.id",""]},"/"]},
-                &closure.resources
+                resources
             ]}},0
         ]}}
     ]})

@@ -3,7 +3,7 @@ use layer2_core::sandbox::{AgentTitleClaim, AgentTitleStoreError, AGENT_TITLE_MA
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
 #[derive(Debug, Default)]
-pub(super) struct TitleRetry {
+pub struct TitleRetry {
     pub attempts: u32,
     pub next_at: Option<DateTime>,
     pub settled: bool,
@@ -13,7 +13,7 @@ impl TitleRetry {
         !self.settled && self.next_at.is_none_or(|at| at <= now)
     }
 }
-pub(super) fn read(document: &Document) -> Result<TitleRetry, AgentTitleStoreError> {
+pub fn read(document: &Document) -> Result<TitleRetry, AgentTitleStoreError> {
     let corrupt = || AgentTitleStoreError::Corrupt;
     let attempts = match document.get("title_attempt_count") {
         None | Some(Bson::Null) => 0,
@@ -40,7 +40,7 @@ pub(super) fn read(document: &Document) -> Result<TitleRetry, AgentTitleStoreErr
         settled,
     })
 }
-pub(super) fn claim_fields(claim: &AgentTitleClaim) -> Document {
+pub fn claim_fields(claim: &AgentTitleClaim) -> Document {
     doc! { "title_attempt_count": i64::from(claim.attempts()),
     "title_next_attempt_at": DateTime::from_system_time(claim.next_attempt_at()), "title_settled": false }
 }

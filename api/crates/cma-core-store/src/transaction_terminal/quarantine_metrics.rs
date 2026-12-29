@@ -5,35 +5,38 @@ use std::sync::Arc;
 use mongodb::ClientSession;
 
 #[derive(Default)]
-pub(super) struct QuarantineMetrics {
-    pub(super) active_retained_sessions: AtomicUsize,
-    pub(super) active_cleanup_tasks: AtomicUsize,
-    #[cfg(test)]
-    pub(super) peak_retained_sessions: AtomicUsize,
-    #[cfg(test)]
-    pub(super) peak_cleanup_tasks: AtomicUsize,
+pub struct QuarantineMetrics {
+    pub active_retained_sessions: AtomicUsize,
+    pub active_cleanup_tasks: AtomicUsize,
+    #[cfg(any(test, feature = "test-support"))]
+    pub peak_retained_sessions: AtomicUsize,
+    #[cfg(any(test, feature = "test-support"))]
+    pub peak_cleanup_tasks: AtomicUsize,
 }
 
 impl QuarantineMetrics {
-    fn record_add(active: &AtomicUsize, #[cfg(test)] peak: &AtomicUsize) {
+    fn record_add(
+        active: &AtomicUsize,
+        #[cfg(any(test, feature = "test-support"))] peak: &AtomicUsize,
+    ) {
         let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         peak.fetch_max(current, Ordering::SeqCst);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = current;
     }
 }
 
-pub(super) struct RetainedSession {
+pub struct RetainedSession {
     session: Option<ClientSession>,
     metrics: Arc<QuarantineMetrics>,
 }
 
 impl RetainedSession {
-    pub(super) fn new(session: ClientSession, metrics: Arc<QuarantineMetrics>) -> Self {
+    pub fn new(session: ClientSession, metrics: Arc<QuarantineMetrics>) -> Self {
         QuarantineMetrics::record_add(
             &metrics.active_retained_sessions,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             &metrics.peak_retained_sessions,
         );
         Self {
@@ -42,7 +45,7 @@ impl RetainedSession {
         }
     }
 
-    pub(super) fn take_session(&mut self) -> Option<ClientSession> {
+    pub fn take_session(&mut self) -> Option<ClientSession> {
         self.session.take()
     }
 }
@@ -56,13 +59,13 @@ impl Drop for RetainedSession {
     }
 }
 
-pub(super) struct CleanupTaskGuard(Arc<QuarantineMetrics>);
+pub struct CleanupTaskGuard(Arc<QuarantineMetrics>);
 
 impl CleanupTaskGuard {
-    pub(super) fn new(metrics: Arc<QuarantineMetrics>) -> Self {
+    pub fn new(metrics: Arc<QuarantineMetrics>) -> Self {
         QuarantineMetrics::record_add(
             &metrics.active_cleanup_tasks,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             &metrics.peak_cleanup_tasks,
         );
         Self(metrics)

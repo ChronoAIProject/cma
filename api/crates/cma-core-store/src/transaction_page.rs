@@ -5,14 +5,14 @@ use mongodb::{bson::Document, error::Error};
 const MAX_ROWS: u32 = 256;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
-pub(super) fn validate_limit(limit: u32) -> Result<(), Error> {
+pub fn validate_limit(limit: u32) -> Result<(), Error> {
     if !(1..=MAX_ROWS).contains(&limit) {
         return Err(Error::custom("transaction page limit must be 1..=256"));
     }
     Ok(())
 }
 
-pub(super) async fn collect(
+pub async fn collect(
     source: impl Stream<Item = Result<Document, Error>>,
     limit: u32,
 ) -> Result<Vec<Document>, Error> {

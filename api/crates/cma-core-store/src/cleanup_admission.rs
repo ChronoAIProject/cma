@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::Document;
 
-pub(super) fn require(
+pub fn require(
     row: &Document,
     current: &Agent,
     mutation: &AgentConversationMutation,

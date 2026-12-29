@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Root {
+pub struct Root {
     pub role: String,
     pub path: PathBuf,
     pub device: u64,
@@ -16,7 +16,7 @@ pub(crate) struct Root {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Request {
+pub struct Request {
     pub format: u32,
     pub operation_id: String,
     pub sandbox_id: String,
@@ -87,7 +87,7 @@ impl Request {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ExclusionReceipt {
+pub struct ExclusionReceipt {
     pub format: u32,
     pub operation_id: String,
     pub sandbox_id: String,
@@ -137,7 +137,7 @@ impl ExclusionReceipt {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FileRecord {
+pub struct FileRecord {
     pub role: String,
     pub entry: Entry,
     pub sha256: String,
@@ -145,7 +145,7 @@ pub(crate) struct FileRecord {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DatabaseRecord {
+pub struct DatabaseRecord {
     pub collection: String,
     pub documents: u64,
     pub bytes: u64,
@@ -154,7 +154,7 @@ pub(crate) struct DatabaseRecord {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Manifest {
+pub struct Manifest {
     pub format: u32,
     pub operation_id: String,
     pub request_sha256: String,
@@ -169,7 +169,7 @@ pub(crate) struct Manifest {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Verification {
+pub struct Verification {
     pub format: u32,
     pub operation_id: String,
     pub manifest: ObjectReceipt,
@@ -180,7 +180,7 @@ pub(crate) struct Verification {
     pub bytes: u64,
     pub restore_sha256: String,
 }
-pub(crate) fn hash(s: &str) -> bool {
+pub fn hash(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -191,7 +191,7 @@ fn identity(s: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ExternalRecord {
+pub struct ExternalRecord {
     pub key: String,
     pub sha256: String,
     pub object: ObjectReceipt,

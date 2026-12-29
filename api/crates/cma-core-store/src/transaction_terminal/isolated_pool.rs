@@ -41,9 +41,9 @@ struct ReaperState {
 }
 
 #[derive(Default)]
-pub(super) struct RetiredClientReaper {
+pub struct RetiredClientReaper {
     state: Mutex<ReaperState>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     retired_clients: AtomicUsize,
 }
 
@@ -60,7 +60,7 @@ impl RetiredClientReaper {
                 None
             };
             state.queue.push_back(retired);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.retired_clients.fetch_add(1, Ordering::SeqCst);
             let spawn = !state.worker_running;
             if spawn {
@@ -114,8 +114,8 @@ impl RetiredClientReaper {
         });
     }
 
-    #[cfg(test)]
-    pub(super) fn retired_clients(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn retired_clients(&self) -> usize {
         self.retired_clients.load(Ordering::SeqCst)
     }
 }
@@ -126,7 +126,7 @@ impl RetiredClientReaper {
 /// its `Client` stays alive so healthy concurrent siblings finish uninterrupted.
 /// Once retired and the last reference drops, `Drop` hands the `Client` and any
 /// stashed ambiguously-killed `ClientSession`s to [`RetiredClientReaper`].
-pub(crate) struct IsolatedClientEpoch {
+pub struct IsolatedClientEpoch {
     epoch: u64,
     client: Option<Client>,
     owns_client: bool,
@@ -158,17 +158,17 @@ impl IsolatedClientEpoch {
         }
     }
 
-    pub(crate) fn epoch(&self) -> u64 {
+    pub fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    pub(crate) fn client(&self) -> &Client {
+    pub fn client(&self) -> &Client {
         self.client
             .as_ref()
             .expect("isolated client remains live until epoch drop")
     }
 
-    pub(super) fn owns_client(&self) -> bool {
+    pub fn owns_client(&self) -> bool {
         self.owns_client
     }
 
@@ -178,7 +178,7 @@ impl IsolatedClientEpoch {
 
     /// Retain an ambiguously-killed session on its retiring epoch until this
     /// epoch's `Client` has completed `shutdown().immediate(true)`.
-    pub(super) fn stash_retired_session(&self, session: ClientSession) {
+    pub fn stash_retired_session(&self, session: ClientSession) {
         if !self.owns_client {
             drop(session);
             return;
@@ -221,7 +221,7 @@ struct PoolState {
     next_epoch: u64,
 }
 
-pub(super) struct IsolatedClientPool {
+pub struct IsolatedClientPool {
     source: ClientSource,
     state: Mutex<PoolState>,
     reaper: Arc<RetiredClientReaper>,
@@ -229,7 +229,7 @@ pub(super) struct IsolatedClientPool {
 }
 
 impl IsolatedClientPool {
-    pub(super) fn from_options(options: ClientOptions) -> Self {
+    pub fn from_options(options: ClientOptions) -> Self {
         let factory: ClientFactory = Arc::new(move || Client::with_options(options.clone()));
         let reaper = Arc::new(RetiredClientReaper::default());
         let (current, next_epoch) = if tokio::runtime::Handle::try_current().is_ok() {
@@ -258,7 +258,7 @@ impl IsolatedClientPool {
         }
     }
 
-    pub(super) fn fallback(client: Client) -> Self {
+    pub fn fallback(client: Client) -> Self {
         Self {
             source: ClientSource::Fallback(client),
             state: Mutex::new(PoolState {
@@ -270,7 +270,7 @@ impl IsolatedClientPool {
         }
     }
 
-    pub(super) fn checkout(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
+    pub fn checkout(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
         let mut state = self
             .state
             .lock()
@@ -286,7 +286,7 @@ impl IsolatedClientPool {
 
     /// Atomically detach `failed` from `current` and replace it with a fresh
     /// isolated `Client` if `failed` is still the active epoch.
-    pub(super) fn retire_epoch(&self, failed: &IsolatedClientEpoch) -> bool {
+    pub fn retire_epoch(&self, failed: &IsolatedClientEpoch) -> bool {
         if !failed.owns_client() {
             return false;
         }
@@ -342,13 +342,13 @@ impl IsolatedClientPool {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn uses_isolated_clients(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn uses_isolated_clients(&self) -> bool {
         matches!(self.source, ClientSource::Isolated(_))
     }
 
-    #[cfg(test)]
-    pub(super) fn current_epoch(&self) -> Option<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn current_epoch(&self) -> Option<u64> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -357,12 +357,12 @@ impl IsolatedClientPool {
             .map(|epoch| epoch.epoch)
     }
 
-    pub(super) fn rotations(&self) -> usize {
+    pub fn rotations(&self) -> usize {
         self.rotations.load(Ordering::SeqCst)
     }
 
-    #[cfg(test)]
-    pub(super) fn retired_clients(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn retired_clients(&self) -> usize {
         self.reaper.retired_clients()
     }
 }

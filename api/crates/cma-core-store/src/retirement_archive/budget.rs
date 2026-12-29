@@ -1,5 +1,9 @@
 //! Sandbox budget variants and independent account/platform accounting.
-use super::*;
+use super::{Result, REFUSED};
+use mongodb::{
+    bson::{doc, Bson, Document},
+    ClientSession, Database,
+};
 
 // rfc3339_at emits UTC whole seconds, without offsets or fractional seconds.
 // Match calendar dates (including Gregorian leap years) as well as clock bounds.
@@ -25,7 +29,7 @@ fn counter_shape() -> Document {
     }
 }
 
-pub(super) async fn require_known_shapes(db: &Database, session: &mut ClientSession) -> Result<()> {
+pub async fn require_known_shapes(db: &Database, session: &mut ClientSession) -> Result<()> {
     let known = doc! {"$or":[
         {"_id":{"$regex":"^owner:.+$"}},
         {"_id":{"$regex":"^command:.+$"},"record.agent_id":{"$type":"string"}},
