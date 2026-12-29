@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -6,7 +6,7 @@
+         OpeningAuthorization::Snapshot { require_local } => require_local,
+     };
+     &&& (out is Binding <==> binding)
+-    &&& (requires_local <==> !covered)
++    &&& (requires_local <==> covered)
+ }
+
+ pub open spec fn retained_effect(

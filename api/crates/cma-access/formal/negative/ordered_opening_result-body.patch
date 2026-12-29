@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -242,9 +242,9 @@
+@@ -396,9 +396,9 @@
      local: Result<(), E>,
      snapshot: Result<T, E>,
  ) -> Result<T, E> {

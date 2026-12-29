@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -98,7 +98,7 @@
+@@ -104,7 +104,7 @@
      if !member_matches || after >= frozen_effects || sequence != u64::from(after) + 1 {
          return None;
      }

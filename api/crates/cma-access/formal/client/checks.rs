@@ -1,5 +1,16 @@
 verus! {
 
+pub fn check_opening_authorization_rule() {
+    let matching_binding = opening_authorization(true, true);
+    assert(matching_binding == OpeningAuthorization::Binding { require_local: false }); // checks opening_authorization_rule with check_opening_authorization_rule in standing::opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
+    let foreign_binding = opening_authorization(true, false);
+    assert(foreign_binding == OpeningAuthorization::Binding { require_local: true });
+    let matching_read = opening_authorization(false, true);
+    assert(matching_read == OpeningAuthorization::Snapshot { require_local: false });
+    let foreign_read = opening_authorization(false, false);
+    assert(foreign_read == OpeningAuthorization::Snapshot { require_local: true });
+}
+
 pub fn check_retained_member_rule() {
     let wrong_epoch = revocation_member(Some(1), 1, false);
     assert(!wrong_epoch); // checks retained_member_rule with check_retained_member_rule in revocations::status_refuses_a_missing_ordinal_or_foreign_epoch

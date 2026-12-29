@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn opening_authorization_rule(binding: bool, covered: bool, out: OpeningAuthorization) -> bool {
+    let requires_local = match out {
+        OpeningAuthorization::Binding { require_local } => require_local,
+        OpeningAuthorization::Snapshot { require_local } => require_local,
+    };
+    &&& (out is Binding <==> binding)
+    &&& (requires_local <==> !covered)
+}
+
 pub open spec fn retained_effect(
     member_matches: bool,
     sequence: u64,

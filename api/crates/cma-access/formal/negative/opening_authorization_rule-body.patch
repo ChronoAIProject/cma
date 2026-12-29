@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -414,7 +414,7 @@
+ // Rule — Binding custody resolves through the binding port. A local standing read is needed exactly when the deferred check does not cover this source and subject.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_authorization_rule(binding, covered, out)))]
+ pub fn opening_authorization(binding: bool, covered: bool) -> OpeningAuthorization {
+-    let require_local = !covered;
++    let require_local = covered;
+     if binding {
+         OpeningAuthorization::Binding { require_local }
+     } else {

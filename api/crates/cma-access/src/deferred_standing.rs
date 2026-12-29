@@ -14,6 +14,7 @@ use futures_util::future::BoxFuture;
 use cma_types::SubjectId;
 
 use crate::account_standing::{AccountDeletionError, AccountStanding, OpeningAccountStanding};
+use crate::rules::{opening_authorization, OpeningAuthorization};
 
 pub type DeferredStandingOutcome = Result<Option<OpeningAccountStanding>, AccountDeletionError>;
 
@@ -183,7 +184,7 @@ pub trait DeferredAuthorization: Sync {
     ) -> Result<Self::Authorized, Self::Error>;
 }
 
-// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | tokio::join and the DeferredAuthorization async trait schedule the ports. opening_covers, require_standing and opening_result prove scope and refusal selection. The credential-source branch and ordered call plan are open. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
+// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | tokio::join and the DeferredAuthorization async trait schedule the ports. opening_authorization proves the custody path and local standing requirement. opening_result proves refusal selection. Execution of the async calls remains open. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
 pub async fn authorize_after_deferred_standing<A: DeferredAuthorization>(
     access: &A,
     context: &CallerContext,
@@ -194,28 +195,34 @@ pub async fn authorize_after_deferred_standing<A: DeferredAuthorization>(
     deferred: Arc<DeferredOpeningStanding>,
 ) -> Result<A::Authorized, A::Error> {
     let covered = deferred.covers(access.standing_source(), &context.caller.subject);
-    if context.credential_source == CredentialSource::Binding {
-        require_available(deferred.resolve().await)?;
-        if !covered {
-            access
-                .require_caller_standing(&context.caller.subject)
-                .await?;
+    let require_local = match opening_authorization(
+        context.credential_source == CredentialSource::Binding,
+        covered,
+    ) {
+        OpeningAuthorization::Binding { require_local } => {
+            require_available(deferred.resolve().await)?;
+            if require_local {
+                access
+                    .require_caller_standing(&context.caller.subject)
+                    .await?;
+            }
+            access.require_execution_active().await?;
+            return access
+                .authorize_current_binding(context, target, capability)
+                .await;
         }
-        access.require_execution_active().await?;
-        return access
-            .authorize_current_binding(context, target, capability)
-            .await;
-    }
+        OpeningAuthorization::Snapshot { require_local } => require_local,
+    };
     // Overlap the opening standing check with the read-only opening snapshot.
     let (standing, local, snapshot) = tokio::join!(
         deferred.resolve(),
         async {
-            if covered {
-                Ok(())
-            } else {
+            if require_local {
                 access
                     .require_caller_standing(&context.caller.subject)
                     .await
+            } else {
+                Ok(())
             }
         },
         async {

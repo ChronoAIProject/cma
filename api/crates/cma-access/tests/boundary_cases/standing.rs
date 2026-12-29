@@ -156,6 +156,7 @@ enum OpeningError {
     Deferred(DeferredStandingRefusal),
     Local,
     Snapshot,
+    Binding,
 }
 
 impl From<DeferredStandingRefusal> for OpeningError {
@@ -169,6 +170,7 @@ struct Access {
     refuse_local: bool,
     local_checks: AtomicUsize,
     snapshots: AtomicUsize,
+    bindings: AtomicUsize,
 }
 
 #[async_trait::async_trait]
@@ -199,7 +201,8 @@ impl DeferredAuthorization for Access {
         _: &ResourceTarget,
         _: ResourceCapability,
     ) -> Result<(), OpeningError> {
-        panic!("retained credentials cannot use binding authorization")
+        self.bindings.fetch_add(1, Ordering::SeqCst);
+        Err(OpeningError::Binding)
     }
 
     async fn opening_snapshot(&self, _: &ResourceTarget) -> Result<(), OpeningError> {
@@ -257,6 +260,7 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
             refuse_local,
             local_checks: AtomicUsize::new(0),
             snapshots: AtomicUsize::new(0),
+            bindings: AtomicUsize::new(0),
         };
         let (result, _) =
             scope_deferred_opening_standing(source, subject.clone(), Arc::default(), None, async {
@@ -278,5 +282,71 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
         assert_eq!(result, Err(expected));
         assert_eq!(access.local_checks.load(Ordering::SeqCst), 1);
         assert_eq!(access.snapshots.load(Ordering::SeqCst), 1);
+        assert_eq!(access.bindings.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn opening_uses_binding_without_snapshot_and_reuses_only_matching_standing() {
+    let subject = SubjectId::new("owner");
+    let context = CallerContext {
+        credential_source: CredentialSource::Binding,
+        caller: Caller::new(subject.clone(), Authorization::none()),
+        credential: CredentialContext {
+            subject: subject.clone(),
+            credential_id: "binding".into(),
+            issuer: "issuer".into(),
+        },
+        actor: ResourceActor::Api {
+            subject: subject.clone(),
+            delegation_id: None,
+        },
+        memberships: vec![],
+    };
+    let source: Arc<dyn AccountStanding> = Arc::new(Standing {
+        calls: AtomicUsize::new(0),
+        erasing: Ok(false),
+    });
+    for (matching, expected, local, binding) in [
+        (true, OpeningError::Binding, 0, 1),
+        (false, OpeningError::Local, 1, 0),
+    ] {
+        let different: Arc<dyn AccountStanding> = Arc::new(Standing {
+            calls: AtomicUsize::new(0),
+            erasing: Ok(false),
+        });
+        let access = Access {
+            source: if matching { source.clone() } else { different },
+            refuse_local: true,
+            local_checks: AtomicUsize::new(0),
+            snapshots: AtomicUsize::new(0),
+            bindings: AtomicUsize::new(0),
+        };
+        let (result, _) = scope_deferred_opening_standing(
+            source.clone(),
+            subject.clone(),
+            Arc::default(),
+            None,
+            async {
+                let deferred = claim_deferred_standing(&subject).unwrap();
+                authorize_after_deferred_standing(
+                    &access,
+                    &context,
+                    None,
+                    &ResourceTarget::Agent {
+                        agent_id: AgentId("agent".into()),
+                    },
+                    ResourceCapability::ViewDetails,
+                    AccessPurpose::Read,
+                    deferred,
+                )
+                .await
+            },
+        )
+        .await;
+        assert_eq!(result, Err(expected));
+        assert_eq!(access.local_checks.load(Ordering::SeqCst), local);
+        assert_eq!(access.snapshots.load(Ordering::SeqCst), 0);
+        assert_eq!(access.bindings.load(Ordering::SeqCst), binding);
     }
 }

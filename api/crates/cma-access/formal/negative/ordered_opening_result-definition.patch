@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -118,7 +118,7 @@
+@@ -218,7 +218,7 @@
  pub open spec fn ordered_opening_result<T, E>(
      deferred: Result<(), E>, local: Result<(), E>, snapshot: Result<T, E>, out: Result<T, E>,
  ) -> bool {

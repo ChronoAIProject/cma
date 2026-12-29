@@ -404,3 +404,20 @@ pub fn opening_result<T, E>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OpeningAuthorization {
+    Binding { require_local: bool },
+    Snapshot { require_local: bool },
+}
+
+// Rule — Binding custody resolves through the binding port. A local standing read is needed exactly when the deferred check does not cover this source and subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_authorization_rule(binding, covered, out)))]
+pub fn opening_authorization(binding: bool, covered: bool) -> OpeningAuthorization {
+    let require_local = !covered;
+    if binding {
+        OpeningAuthorization::Binding { require_local }
+    } else {
+        OpeningAuthorization::Snapshot { require_local }
+    }
+}
