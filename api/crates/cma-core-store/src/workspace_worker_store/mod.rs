@@ -35,7 +35,7 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
     }
 }
 
-// formal: blocked — Read a bounded cursor ordered by ready time then Workspace identity. | MongoDB driver | scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_work
+// formal: blocked — Read a bounded cursor ordered by ready time then Workspace identity. | MongoDB driver | workspace_worker_store::workspace_lease_store_reads_and_updates_in_the_callers_snapshot
 pub async fn find_due_leases(
     workspaces: &Collection<Document>,
     filter: Document,
@@ -48,7 +48,7 @@ pub async fn find_due_leases(
         .await
 }
 
-// formal: blocked — The revision filter and lease projection execute with the caller's MongoDB session. | MongoDB driver | orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_repair
+// formal: blocked — The revision filter and lease projection execute with the caller's MongoDB session. | MongoDB driver | workspace_worker_store::workspace_lease_store_reads_and_updates_in_the_callers_snapshot
 pub async fn read_orphan_lease(
     workspaces: &Collection<Document>,
     session: &mut ClientSession,
@@ -76,7 +76,7 @@ pub fn numbered_lease_projection(binding_matches: Document, fences: LeaseFences)
     }
 }
 
-// formal: blocked — MongoDB provides the server clock and retained custody within the caller's transaction. | MongoDB driver | independent_workers_cannot_steal_live_or_future_sandbox_workspace_work
+// formal: blocked — MongoDB provides the server clock and retained custody within the caller's transaction. | MongoDB driver | workspace_worker_store::workspace_lease_store_reads_and_updates_in_the_callers_snapshot
 pub async fn read_numbered_lease(
     workspaces: &Collection<Document>,
     session: &mut ClientSession,
@@ -91,7 +91,7 @@ pub async fn read_numbered_lease(
         .await
 }
 
-// formal: blocked — MongoDB matches the supplied claim filter and returns the updated row in the caller's transaction. | MongoDB driver | workspace_claims_survive_reopen_and_fence_out_an_expired_worker
+// formal: blocked — MongoDB matches the supplied claim filter and returns the updated row in the caller's transaction. | MongoDB driver | workspace_worker_store::workspace_lease_store_reads_and_updates_in_the_callers_snapshot
 pub async fn compare_and_set_lease(
     workspaces: &Collection<Document>,
     session: &mut ClientSession,
