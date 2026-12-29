@@ -1,5 +1,6 @@
 //! Durable login callback delivery belongs to CMA, including its agent and reply.
 use super::*;
+use super::response_text::response_text;
 use crate::auth::{actor_links::ActorWakeupNotification, persistence::SecretValue};
 use axum::{
     body::{to_bytes, Body},
@@ -301,28 +302,6 @@ impl ActorContinuationWorker {
                 _ => return Err(BotError::Unavailable),
             }
         }
-    }
-}
-
-fn response_text(response: &Value) -> String {
-    let text = response["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| item["type"] == "message")
-        .flat_map(|item| item["content"].as_array().into_iter().flatten())
-        .filter(|part| part["type"] == "output_text")
-        .filter_map(|part| part["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if text.is_empty() {
-        "You are signed in. I couldn't finish the follow-up request; please send another message to continue.".into()
-    } else {
-        let mut end = text.len().min(32 * 1024);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text[..end].into()
     }
 }
 
