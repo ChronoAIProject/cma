@@ -584,6 +584,12 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
         request_id: id(),
         identity,
     };
+    assert_eq!(
+        other_writer
+            .write(Some(&SubjectId::new("other")), finish(100))
+            .await,
+        StatusCode::CONFLICT
+    );
     let identity = Identity {
         subject: "member".into(),
         scope: Scope::Organization,
@@ -647,6 +653,29 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
         StatusCode::NO_CONTENT
     );
     set_outcome(pending);
+    let exact = store.0.lock().unwrap().clone().unwrap();
+    for (key, changed) in [
+        (DetailKey::ScopeOwner, "other-team"),
+        (DetailKey::ActivityChannel, "cli"),
+        (DetailKey::ActorScope, "personal"),
+        (DetailKey::CredentialKind, "agent_key"),
+    ] {
+        let mut observed = exact.clone();
+        observed.detail.record(key, changed);
+        *store.0.lock().unwrap() = Some(observed);
+        assert_eq!(
+            writer.write(Some(&principal), bind(identity.clone())).await,
+            StatusCode::CONFLICT,
+        );
+    }
+    let mut observed = exact.clone();
+    observed.actor = Some(SubjectId::new("other-member"));
+    *store.0.lock().unwrap() = Some(observed);
+    assert_eq!(
+        writer.write(Some(&principal), bind(identity.clone())).await,
+        StatusCode::CONFLICT,
+    );
+    *store.0.lock().unwrap() = Some(exact);
     assert_eq!(
         writer
             .write(
@@ -680,6 +709,45 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
             StatusCode::NO_CONTENT
         );
     }
+    {
+        let mut stored = store.0.lock().unwrap();
+        let row = stored.as_mut().unwrap();
+        row.outcome = ActivityOutcome::Succeeded;
+        row.detail.record(DetailKey::HttpStatus, "200");
+    }
+    assert_eq!(
+        writer.write(Some(&principal), finish(200)).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        writer.write(Some(&principal), finish(599)).await,
+        StatusCode::CONFLICT
+    );
+    *store.0.lock().unwrap() = None;
+    assert_eq!(
+        writer.write(Some(&principal), finish(100)).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        writer.write(Some(&principal), reserve("unknown")).await,
+        StatusCode::NO_CONTENT
+    );
+    let owner_key = Identity {
+        subject: "member".into(),
+        scope: Scope::Personal,
+        organization: None,
+        credential: Credential::OwnerKey,
+        client: Client::Sdk,
+    };
+    assert_eq!(
+        writer.write(Some(&principal), bind(owner_key)).await,
+        StatusCode::NO_CONTENT
+    );
+    let guard = store.0.lock().unwrap();
+    let row = guard.as_ref().unwrap();
+    assert_eq!(row.detail.get(DetailKey::ActivityChannel), Some("sdk"));
+    assert_eq!(row.detail.get(DetailKey::CredentialKind), Some("agent_key"));
+    assert_eq!(row.detail.get(DetailKey::ActorScope), Some("personal"));
 }
 
 #[test]
