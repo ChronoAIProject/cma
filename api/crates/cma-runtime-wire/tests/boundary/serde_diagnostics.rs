@@ -156,3 +156,25 @@ fn retained_agent_slot_and_skill_keep_literal_bytes() {
         assert_eq!(serde_json::to_string(&skill).unwrap(), literal);
     }
 }
+
+#[test]
+fn permission_locator_preserves_text_and_redacts_diagnostics() {
+    use cma_runtime_wire::PermissionLocator;
+
+    let text = " /permission/é ";
+    let locator = PermissionLocator::new(text);
+    assert_eq!(locator.as_str(), text);
+    assert_eq!(format!("{locator:?}"), "PermissionLocator(<opaque>)");
+    let encoded = r#"" /permission/é ""#;
+    assert_eq!(serde_json::to_string(&locator).unwrap(), encoded);
+    assert_eq!(
+        serde_json::from_str::<PermissionLocator>(encoded).unwrap(),
+        locator
+    );
+    assert_eq!(
+        serde_json::from_str::<PermissionLocator>("42")
+            .unwrap_err()
+            .to_string(),
+        "invalid type: integer `42`, expected a string at line 1 column 2"
+    );
+}

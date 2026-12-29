@@ -6,6 +6,11 @@ use cma_runtime_wire::agent::{
 
 verus! {
 
+pub fn check_permission_locator_text(locator: &cma_runtime_wire::PermissionLocator) {
+    let result = locator.as_str();
+    assert(result@ =~= cma_runtime_wire::conversation::locator_text(locator)); // checks locator_text_rule with check_permission_locator_text in serde_diagnostics::permission_locator_preserves_text_and_redacts_diagnostics
+}
+
 pub fn check_agent_slot_text(slot: &AgentSlot) {
     let text = slot.as_str();
     assert(text@ =~= slot.0@); // checks agent_slot_text with check_agent_slot_text in serde_diagnostics::retained_agent_slot_and_skill_keep_literal_bytes
