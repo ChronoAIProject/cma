@@ -548,3 +548,174 @@ async fn runtime_rechecks_the_full_identity_before_delivering_a_revision() {
         Err(DocumentError::NotFound)
     );
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum CreationCall {
+    Tombstone,
+    Get,
+    Upload,
+    InsertSource,
+}
+
+enum CreationOutcome {
+    Deleted,
+    Existing,
+    LostWithoutRecord,
+    LostToMatchingRecord,
+    LostToDifferentRecord,
+}
+
+struct CreationPorts {
+    outcome: CreationOutcome,
+    calls: Mutex<Vec<CreationCall>>,
+    winner: Mutex<Option<StoredDocument>>,
+}
+
+#[async_trait::async_trait]
+impl DocumentStore for CreationPorts {
+    async fn get(&self, _: &str) -> Result<Option<StoredDocument>, DocumentError> {
+        self.calls.lock().unwrap().push(CreationCall::Get);
+        Ok(self.winner.lock().unwrap().clone())
+    }
+
+    async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
+        self.calls.lock().unwrap().push(CreationCall::Tombstone);
+        Ok(
+            matches!(self.outcome, CreationOutcome::Deleted).then(|| DocumentTombstone {
+                owner_hash: "a".repeat(64),
+                request_hash: "b".repeat(64),
+                expected_revision: 1,
+                receipt: DocumentDeletionReceipt {
+                    id: id.to_owned(),
+                    revision: 2,
+                    deleted_at: "2025-01-01T00:00:00Z".into(),
+                },
+            }),
+        )
+    }
+
+    async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
+        self.calls.lock().unwrap().push(CreationCall::InsertSource);
+        match self.outcome {
+            CreationOutcome::LostToMatchingRecord => {
+                let mut winner = record.clone();
+                winner.metadata.title = "Stored winner".into();
+                *self.winner.lock().unwrap() = Some(winner);
+            }
+            CreationOutcome::LostToDifferentRecord => {
+                let mut winner = record.clone();
+                winner.creation_fingerprint = "b".repeat(64);
+                *self.winner.lock().unwrap() = Some(winner);
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    async fn compare_exchange(&self, _: u64, _: &StoredDocument) -> Result<bool, DocumentError> {
+        panic!("creation must not replace a stored document");
+    }
+
+    async fn list(
+        &self,
+        _: &str,
+        _: &DocumentQuery,
+    ) -> Result<Vec<DocumentListing>, DocumentError> {
+        panic!("creation must not list stored documents");
+    }
+}
+
+#[async_trait::async_trait]
+impl DocumentBlobStore for CreationPorts {
+    async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), DocumentError> {
+        self.calls.lock().unwrap().push(CreationCall::Upload);
+        Ok(())
+    }
+
+    async fn get(&self, _: &str) -> Result<Vec<u8>, DocumentError> {
+        panic!("creation must not read a source blob");
+    }
+}
+
+#[tokio::test]
+async fn creation_checks_tombstones_first_and_resolves_a_lost_insert_from_storage() {
+    use CreationCall::{Get, InsertSource, Tombstone, Upload};
+
+    for (outcome, expected) in [
+        (CreationOutcome::Deleted, Err(DocumentError::NotFound)),
+        (CreationOutcome::Existing, Ok("Original record")),
+        (
+            CreationOutcome::LostWithoutRecord,
+            Err(DocumentError::Unavailable),
+        ),
+        (CreationOutcome::LostToMatchingRecord, Ok("Stored winner")),
+        (
+            CreationOutcome::LostToDifferentRecord,
+            Err(DocumentError::IdempotencyConflict),
+        ),
+    ] {
+        let existing = matches!(outcome, CreationOutcome::Existing);
+        let deleted = matches!(outcome, CreationOutcome::Deleted);
+        let seed = if existing {
+            let (fixture, store) = service();
+            let created = fixture
+                .create(&caller("owner"), "create", create())
+                .await
+                .unwrap();
+            let mut record = store.get(&created.id).await.unwrap().unwrap();
+            record.metadata.title = "Original record".into();
+            Some(record)
+        } else {
+            None
+        };
+        let ports = Arc::new(CreationPorts {
+            outcome,
+            calls: Mutex::new(Vec::new()),
+            winner: Mutex::new(seed),
+        });
+        let service = DocumentService::new(ports.clone(), ports.clone());
+        let result = service.create(&caller("owner"), "create", create()).await;
+
+        assert_eq!(
+            result
+                .as_ref()
+                .map(|view| view.title.as_str())
+                .map_err(|error| *error),
+            expected
+        );
+        let calls = ports.calls.lock().unwrap();
+        if deleted {
+            assert_eq!(calls.as_slice(), &[Tombstone]);
+        } else if existing {
+            assert_eq!(calls.as_slice(), &[Tombstone, Get]);
+        } else {
+            assert_eq!(
+                calls.as_slice(),
+                &[Tombstone, Get, Upload, InsertSource, Get]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn quota_reclaim_receipts_are_visible_only_to_the_original_owner() {
+    let (service, _) = service();
+    let service = service.with_deletion_enabled(true);
+    let owner = caller("owner");
+    let doc = service.create(&owner, "create", create()).await.unwrap();
+
+    assert_eq!(
+        service.quota(&owner, Some(&doc.id)).await,
+        Err(DocumentError::NotFound)
+    );
+    service.delete(&owner, &doc.id, "delete", 1).await.unwrap();
+
+    assert_eq!(
+        service.quota(&caller("reader"), Some(&doc.id)).await,
+        Err(DocumentError::NotFound)
+    );
+    assert_eq!(
+        service.quota(&owner, Some(&doc.id)).await,
+        Ok((DocumentQuotaSnapshot::Disabled, false))
+    );
+}
