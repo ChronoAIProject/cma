@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -366,3 +366,3 @@
+         None => true,
+-        Some(generation) => generation == actual,
++        Some(_) => true,
+     }

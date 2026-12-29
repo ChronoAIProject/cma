@@ -44,3 +44,24 @@ pub fn parse_decimal_bytes(bytes: &[u8]) -> Option<u64> {
 pub fn parse_decimal(value: &str) -> Option<u64> {
     parse_decimal_bytes(value.as_bytes())
 }
+
+// Rule — A Responses ID carries a nonempty agt_ identifier and a positive canonical decimal turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_id_fields_rule(agent, turn)))]
+pub fn response_id_fields<'a>(agent: &'a str, turn: &str) -> Option<(&'a str, u64)> {
+    let bytes = agent.as_bytes();
+    if bytes.len() <= 4
+        || bytes[0] != b'a'
+        || bytes[1] != b'g'
+        || bytes[2] != b't'
+        || bytes[3] != b'_'
+    {
+        return None;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(bytes@.take(4) =~= seq![b'a', b'g', b't', b'_']); }
+    let turn = parse_decimal(turn)?;
+    if turn == 0 {
+        return None;
+    }
+    Some((agent, turn))
+}

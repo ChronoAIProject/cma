@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -410,3 +410,3 @@
+ pub fn indexed_tool_position_matches(expected: (u64, u64), observed: (u64, u64)) -> bool {
+-    expected.0 == observed.0 && expected.1 == observed.1
++    expected.0 == observed.0
+ }

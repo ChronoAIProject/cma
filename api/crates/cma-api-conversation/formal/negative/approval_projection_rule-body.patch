@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -438,3 +438,3 @@
+         ApprovalEvent::Other => ApprovalProjection::Keep,
+-        ApprovalEvent::Requested if requested => {
++        ApprovalEvent::Requested => {
+             if review {

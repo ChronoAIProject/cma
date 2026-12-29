@@ -39,10 +39,12 @@ async fn message_projection(
     let turn = change.turn_sequence;
     match kind {
         AgentLogKind::AgentMessageDelta { offset, content }
-            if change.after.text.deltas > change.before.text.deltas
-                && *offset == change.before.text.open_bytes
-                && (*offset as usize).checked_add(content.len())
-                    == Some(change.after.text.open_bytes as usize) =>
+            if crate::replay_rules::indexed_text_delta_matches(
+                *offset,
+                content.len(),
+                (change.before.text.deltas, change.before.text.open_bytes),
+                (change.after.text.deltas, change.after.text.open_bytes),
+            ) =>
         {
             let item = projection.message_item(agent, turn, "in_progress", "");
             if *offset == 0 {
@@ -77,7 +79,10 @@ async fn current_tool(
     original: &AgentToolOutputState,
 ) -> Result<AgentToolOutputState, AgentReadError> {
     let tool = source.tool(&original.call_id).await?;
-    if tool.start_sequence != original.start_sequence || tool.item_ordinal != change.item_ordinal {
+    if !crate::replay_rules::indexed_tool_position_matches(
+        (original.start_sequence, change.item_ordinal),
+        (tool.start_sequence, tool.item_ordinal),
+    ) {
         return Err(corrupt());
     }
     Ok(tool)

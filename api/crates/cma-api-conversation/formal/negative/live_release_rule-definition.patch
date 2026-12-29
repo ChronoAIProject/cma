@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -158,3 +158,3 @@
+     ) -> FragmentRelease {
+-        if current == released {
++        if current.1 == released.1 {
+             FragmentRelease::Deliver

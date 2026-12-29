@@ -1,4 +1,5 @@
 use super::{Following, Frame};
+use crate::replay_rules::{decide_fragment_release, FragmentRelease};
 use layer2_core::terminal_observation::{self, Details, Outcome, Stage};
 use tokio::time::Instant;
 
@@ -82,15 +83,17 @@ impl Following {
             self.release_failed = true;
             return false;
         };
-        if current.runtime_generation != self.header.runtime_generation
-            || current.active_turn != self.header.active_turn
-        {
+        if let FragmentRelease::Defer { catch_up } = decide_fragment_release(
+            self.state.event_wake,
+            (self.header.runtime_generation, self.header.active_turn),
+            (current.runtime_generation, current.active_turn),
+        ) {
             // A runtime or turn change can invalidate buffered fragments; newer
             // records cannot, as each fragment's predecessor was delivered. Keep
             // the fragments, catch up durably, then recheck their validity.
             let pending = std::mem::take(&mut self.pending);
             self.header = current;
-            self.needs_catchup = self.state.event_wake;
+            self.needs_catchup = catch_up;
             self.deferred_live.push_back(frame.clone());
             self.deferred_live.extend(pending);
             return false;

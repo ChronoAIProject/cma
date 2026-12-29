@@ -7,6 +7,25 @@ use serde_json::{json, Value};
 
 const EVENTS: &str = "/api/v2/responses/resp_fixture/events";
 
+#[test]
+fn responses_v1_ids_keep_the_agent_and_canonical_positive_turn() {
+    use cma_api_conversation::responses::parse_response_id;
+
+    let (agent, turn) = parse_response_id("resp_agt_a_b_18446744073709551615").unwrap();
+    assert_eq!(agent.as_str(), "agt_a_b");
+    assert_eq!(turn, 18_446_744_073_709_551_615);
+    for id in [
+        "resp_agt__1",
+        "resp_sesn_retired_1",
+        "resp_agt_a_b_0",
+        "resp_agt_a_b_01",
+        "resp_agt_a_b_+1",
+        "resp_agt_a_b_18446744073709551616",
+    ] {
+        assert!(parse_response_id(id).is_none(), "{id}");
+    }
+}
+
 #[tokio::test]
 async fn responses_replay_preserves_typed_refusal_order() {
     let mut duplicate = HeaderMap::new();
@@ -339,6 +358,18 @@ async fn agent_page_refuses_reversed_range_before_its_bound() {
         "agent_cursor_beyond_head",
     )
     .await;
+    let path = format!(
+        "{}/snapshot?page_cursor=ags1.{INCARNATION}.2.1",
+        agent::EVENTS
+    );
+    let page = router.oneshot(agent::request(&path, None)).await.unwrap();
+    assert_eq!(page.status(), 200);
+    let bytes = to_bytes(page.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["through_cursor"], format!("ag1.{INCARNATION}.2"));
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["sequence"], 2);
+    assert_eq!(body["next_page_cursor"], Value::Null);
 }
 
 #[tokio::test]

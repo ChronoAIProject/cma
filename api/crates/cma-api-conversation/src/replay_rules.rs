@@ -1,3 +1,4 @@
+use crate::decimal_cursor::parse_decimal;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -97,6 +98,17 @@ verus! {
         }
     }
 
+    pub open spec fn page_coordinates_rule(
+        parts: [&str; 4], expected: &str, head: u64,
+    ) -> Result<(u64, u64), CursorRefusal> {
+        page_cursor_rule(
+            crate::decimal_cursor::decoded_decimal(parts@[3]),
+            crate::decimal_cursor::decoded_decimal(parts@[2]),
+            head,
+            parts@[1]@ == expected@,
+        )
+    }
+
     pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {
         bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len()
             ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
@@ -129,6 +141,44 @@ verus! {
                 Some(cursor) if cursor@ == text@ => Ok((query, follow)),
                 Some(_) => Err(TailRefusal::Cursor),
             },
+        }
+    }
+
+    pub open spec fn binding_principal_rule(caller_matches: bool, expected: Option<u64>, actual: u64) -> bool {
+        caller_matches && match expected {
+            None => true,
+            Some(generation) => actual == generation,
+        }
+    }
+
+    pub open spec fn live_release_rule(
+        event_wake: bool,
+        released: (Option<u64>, Option<u64>),
+        current: (Option<u64>, Option<u64>),
+    ) -> FragmentRelease {
+        if current == released {
+            FragmentRelease::Deliver
+        } else {
+            FragmentRelease::Defer { catch_up: event_wake }
+        }
+    }
+
+    pub open spec fn indexed_text_delta_rule(
+        offset: u32, content_bytes: usize, before: (u64, u32), after: (u64, u32),
+    ) -> bool {
+        after.0 > before.0 && offset == before.1 && after.1 as int == offset as int + content_bytes as int
+    }
+
+    pub open spec fn tool_position_rule(expected: (u64, u64), observed: (u64, u64)) -> bool {
+        expected == observed
+    }
+
+    pub open spec fn approval_projection_rule(requested: bool, review: bool, event: ApprovalEvent) -> ApprovalProjection {
+        match (requested, event, review) {
+            (_, ApprovalEvent::Other, _) | (true, ApprovalEvent::Resolved, _) => ApprovalProjection::Keep,
+            (false, _, _) => ApprovalProjection::Refuse,
+            (true, ApprovalEvent::Requested, true) => ApprovalProjection::ShowInbox,
+            (true, ApprovalEvent::Requested, false) => ApprovalProjection::ClearInbox,
         }
     }
 
@@ -306,6 +356,98 @@ pub fn tail_query<'a>(
     Ok((if query.is_some() { query } else { header }, follow))
 }
 
+// Rule — Use a binding principal only for its own caller and selected generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_principal_rule(caller_matches, expected, actual)))]
+pub fn matches_binding_principal(caller_matches: bool, expected: Option<u64>, actual: u64) -> bool {
+    if !caller_matches {
+        return false;
+    }
+    match expected {
+        None => true,
+        Some(generation) => generation == actual,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FragmentRelease {
+    Deliver,
+    Defer { catch_up: bool },
+}
+
+// Rule — Defer a fragment when its runtime generation or active turn changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == live_release_rule(event_wake, released, current)))]
+pub fn decide_fragment_release(
+    event_wake: bool,
+    released: (Option<u64>, Option<u64>),
+    current: (Option<u64>, Option<u64>),
+) -> FragmentRelease {
+    if released.0 != current.0 || released.1 != current.1 {
+        FragmentRelease::Defer {
+            catch_up: event_wake,
+        }
+    } else {
+        FragmentRelease::Deliver
+    }
+}
+
+// Rule — A stored delta extends the open message at its exact byte offset and advances the delta count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_delta_rule(offset, content_bytes, before, after)))]
+pub fn indexed_text_delta_matches(
+    offset: u32,
+    content_bytes: usize,
+    before: (u64, u32),
+    after: (u64, u32),
+) -> bool {
+    if after.0 <= before.0 || offset != before.1 {
+        return false;
+    }
+    (offset as usize).checked_add(content_bytes) == Some(after.1 as usize)
+}
+
+// Rule — The observed tool must retain both its starting event and its output item ordinal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_position_rule(expected, observed)))]
+pub fn indexed_tool_position_matches(expected: (u64, u64), observed: (u64, u64)) -> bool {
+    expected.0 == observed.0 && expected.1 == observed.1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ApprovalEvent {
+    Other,
+    Requested,
+    Resolved,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalProjection {
+    Keep,
+    Refuse,
+    ShowInbox,
+    ClearInbox,
+}
+
+// Rule — External approval events require negotiation and only a reviewer can see the inbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_projection_rule(requested, review, event)))]
+pub fn external_approval_projection(
+    requested: bool,
+    review: bool,
+    event: ApprovalEvent,
+) -> ApprovalProjection {
+    match event {
+        ApprovalEvent::Other => ApprovalProjection::Keep,
+        ApprovalEvent::Requested if requested => {
+            if review {
+                ApprovalProjection::ShowInbox
+            } else {
+                ApprovalProjection::ClearInbox
+            }
+        }
+        ApprovalEvent::Resolved if requested => ApprovalProjection::Keep,
+        _ => ApprovalProjection::Refuse,
+    }
+}
+
 // Rule — A paged Responses replay begins at zero or strictly after the supplied sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_paged_replay_rule(after, result)))]
 pub fn initial_paged_replay(after: Option<u64>) -> Option<u64> {
@@ -368,6 +510,18 @@ pub fn page_cursor(
         return Err(CursorRefusal::BeyondHead);
     }
     Ok((through, after))
+}
+
+// Rule — The ags1 wire order is incarnation, upper bound, then last delivered position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == page_coordinates_rule(parts, expected, head)))]
+pub fn parse_page_coordinates(
+    parts: [&str; 4],
+    expected: &str,
+    head: u64,
+) -> Result<(u64, u64), CursorRefusal> {
+    let through = parse_decimal(parts[2]);
+    let after = parse_decimal(parts[3]);
+    page_cursor(after, through, head, parts[1] == expected)
 }
 
 /// Incarnations in both Agent event cursor types are 64 lowercase hex digits.
