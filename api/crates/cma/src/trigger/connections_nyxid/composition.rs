@@ -13,7 +13,7 @@ use layer2_core::trigger_domain::{
 use layer2_core::{ServiceId, SubjectId};
 
 use super::{NyxidServiceConnectionBroker, VerifiedGitHubConnection, PROVIDER_HTTP_TIMEOUT};
-use crate::auth::{AuthMode, AuthState};
+use cma_auth::auth::{AuthMode, AuthState};
 use cma_connections::{CodexSubscriptions, SubscriptionError};
 use layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION;
 
@@ -116,7 +116,7 @@ impl CmaServiceConnectionBroker {
 
     pub(crate) async fn verify_github_repo_token(
         &self,
-        credential: &crate::auth::persistence::SecretValue,
+        credential: &cma_auth::auth::persistence::SecretValue,
         connection_id: &str,
     ) -> Result<VerifiedGitHubConnection, ServiceConnectionError> {
         match &self.mode {
@@ -135,7 +135,7 @@ impl CmaServiceConnectionBroker {
 
     pub(crate) async fn verify_github_token_for(
         &self,
-        credential: &crate::auth::persistence::SecretValue,
+        credential: &cma_auth::auth::persistence::SecretValue,
         connection_id: &str,
         need: super::GitHubRepositoryNeed,
     ) -> Result<VerifiedGitHubConnection, ServiceConnectionError> {

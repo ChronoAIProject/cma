@@ -6,7 +6,7 @@ use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use tokio::time::{timeout_at, Instant};
 
 use super::{unavailable, ServiceConnectionError, PROVIDER_UNAVAILABLE};
-use crate::auth::ProviderRetryAfter;
+use cma_auth::auth::ProviderRetryAfter;
 
 const ATTEMPTS: u8 = 2;
 const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);

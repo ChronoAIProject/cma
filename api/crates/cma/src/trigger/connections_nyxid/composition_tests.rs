@@ -20,7 +20,7 @@ use layer2_core::{Authorization, ServiceId, SubjectId};
 use serde_json::json;
 
 use super::*;
-use crate::auth::{
+use cma_auth::auth::{
     persistence::{DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState},
     profile::Profile,
 };
