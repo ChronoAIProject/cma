@@ -243,8 +243,8 @@ pub enum AdmissionRefusal<E> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires authentication.is_ok() ==> charge.requires(()),
     ensures
-        authentication.is_ok() ==> charge.ensures((), result.is_ok()),
-        result == authenticated_rate_rule(authentication, result.is_ok())
+        result == authenticated_rate_rule(authentication, result.is_ok()),
+        authentication.is_ok() ==> charge.ensures((), result.is_ok())
 ))]
 pub fn admit_authenticated<T, E>(
     authentication: Result<T, E>,
@@ -278,14 +278,15 @@ pub fn terminal_outcome<T, E>(read: Result<T, E>) -> Result<TerminalUnsupported,
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires match decoded {
         Ok(proposal) => validate.requires((&proposal,)),
-        Err(_) => true,
+        Err(_) => decoded.is_err(),
     },
     ensures
+        result == proposal_rule(decoded, result.is_some()),
         match decoded {
             Ok(proposal) => exists |valid: bool|
                 #[trigger] validate.ensures((&proposal,), valid)
                 && result == proposal_rule(decoded, valid),
-            Err(_) => result == proposal_rule(decoded, false),
+            Err(_) => result == proposal_rule(decoded, decoded.is_ok()),
         }
 ))]
 pub fn checked_proposal<T, E>(
