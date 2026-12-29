@@ -1,5 +1,56 @@
 use super::*;
 
+#[test]
+fn indexed_replay_count_keeps_wire_and_checked_arithmetic_bounds() {
+    use projection::indexed::event_count;
+
+    let mut totals = AgentOutputTotals {
+        messages: 3,
+        nonempty_messages: 2,
+        tool_starts: 4,
+        tool_finishes: 3,
+        ..Default::default()
+    };
+    totals.text.deltas = 7;
+    totals.text.finished = 1;
+    totals.text.open_bytes = 8;
+    assert_eq!(event_count(&totals, true).unwrap(), 39);
+    assert_eq!(event_count(&totals, false).unwrap(), 25);
+    totals.tool_starts = u64::MAX;
+    totals.tool_finishes = u64::MAX;
+    assert_eq!(event_count(&totals, false).unwrap(), 25);
+
+    let assert_corrupt = |totals: &AgentOutputTotals, includes_tools| {
+        assert!(matches!(
+            event_count(totals, includes_tools),
+            Err(AgentReadError::Corrupt(reason))
+                if reason == "certified output does not match its original source"
+        ));
+    };
+    assert_corrupt(&totals, true);
+
+    let mut totals = AgentOutputTotals::default();
+    totals.text.deltas = 9_007_199_254_740_991;
+    assert_eq!(event_count(&totals, false).unwrap(), 9_007_199_254_740_991);
+    totals.text.deltas += 1;
+    assert_corrupt(&totals, false);
+
+    // Finishing deltas can bring the count below the wire ceiling, but an
+    // overflowing prefix must be refused before those deltas are subtracted.
+    totals.text.deltas = u64::MAX;
+    totals.text.finished = u64::MAX;
+    assert_eq!(event_count(&totals, false).unwrap(), 0);
+    totals.nonempty_messages = 1;
+    assert_corrupt(&totals, false);
+
+    let mut totals = AgentOutputTotals {
+        tool_starts: 1,
+        ..Default::default()
+    };
+    totals.text.finished = 1;
+    assert_corrupt(&totals, true);
+}
+
 #[tokio::test]
 async fn malformed_coordinates_and_capture_identities_are_refused() {
     for damage in 0..9 {
