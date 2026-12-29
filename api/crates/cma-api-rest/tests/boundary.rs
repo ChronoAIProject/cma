@@ -870,7 +870,49 @@ fn idempotency_replay_does_not_reexecute_fenced_operations() {
 
 #[test]
 fn runtime_update_followup_takes_priority_over_pending_failure() {
+    use cma_api_rest::runtime_update::{retry_guidance, update_notice, UpdateNotice};
     use cma_api_rest::runtime_update::{runtime_update_decision, RuntimeUpdateFacts, UpdateState};
+    let notice = UpdateNotice {
+        followup: true,
+        user_selected: true,
+        unknown_origin: false,
+        machine: false,
+        same_home: true,
+        can_update: false,
+        requires_grant: false,
+        pending: true,
+        failed: true,
+        reviving: true,
+        queued: true,
+        confirmed: true,
+        machine_blocked: false,
+        qualified: true,
+        status_reason: Some("blocked"),
+    };
+    assert_eq!(
+        update_notice(notice),
+        Some("Resuming the retained runtime on its original image before updating.")
+    );
+    assert_eq!(
+        update_notice(UpdateNotice {
+            followup: false,
+            ..notice
+        }),
+        Some("Managed runtime updates require a managed Sandbox image.")
+    );
+    assert_eq!(
+        update_notice(UpdateNotice {
+            followup: false,
+            user_selected: false,
+            ..notice
+        }),
+        None
+    );
+    assert_eq!(
+        retry_guidance(true, false, true),
+        "Retry the runtime update after reviewing the target image."
+    );
+    assert_eq!(retry_guidance(false, true, true), "Retry is currently unavailable. Check the Sandbox status again after the current work finishes.");
     let facts = RuntimeUpdateFacts {
         followup: true,
         reviving: true,

@@ -150,59 +150,32 @@ impl SandboxRuntimeUpdateView {
             UpdateState::Updating => SandboxRuntimeUpdateStatus::Updating,
             UpdateState::Failed => SandboxRuntimeUpdateStatus::Failed,
         };
-        let blocked_reason = if followup_target.is_some() {
-            Some("Resuming the retained runtime on its original image before updating.".into())
-        } else if image_origin == RuntimeUpdateImageOrigin::UserSelected {
-            Some("Managed runtime updates require a managed Sandbox image.".into())
-        } else if image_origin == RuntimeUpdateImageOrigin::Unknown {
-            Some("The original source of this Sandbox image is unknown. Managed runtime updates require a confirmed origin. If you used the platform's default image, contact the deployment operator to check this Sandbox's image origin and update eligibility.".into())
-        } else if !same_home && !can_update {
-            Some("Runtime updates require a retained managed home and its original runtime identity.".into())
-        } else if sandbox.requires_retained_runtime_transition() {
-            Some("Runtime updates for this retained startup policy require a deployment operator grant.".into())
-        } else if pending.is_some_and(|request| request.failure.is_none()) {
-            Some(
-                if sandbox.status == SandboxStatus::Reviving {
-                    "Resuming the retained runtime on its original image before updating."
-                } else if state == SandboxRuntimeUpdateStatus::Queued {
-                    "Waiting for all active turns and queued messages to finish."
-                } else {
-                    "Updating runtime software while keeping the same home and conversations."
-                }
-                .into(),
-            )
-        } else if !current_confirmed && pending.is_none() {
-            Some("The current Desktop runtime could not be confirmed.".into())
-        } else if service.machine_scope_blocks(sandbox) && pending.is_none() {
-            Some("Managed Machine runtime updates are disabled for this Sandbox.".into())
-        } else if !qualified && pending.is_none() {
-            Some(
-                if image_origin == RuntimeUpdateImageOrigin::ManagedMachine {
-                    "A verified Machine runtime release is unavailable."
-                } else {
-                    "The latest Agent runtime has not been verified for Desktop."
-                }
-                .into(),
-            )
-        } else if pending.is_none() && !can_update {
-            sandbox
-                .status
-                .runtime_update_blocked_reason()
-                .map(str::to_owned)
-        } else {
-            None
-        };
+        let blocked_reason =
+            crate::runtime_update::update_notice(crate::runtime_update::UpdateNotice {
+                followup: followup_target.is_some(),
+                user_selected: image_origin == RuntimeUpdateImageOrigin::UserSelected,
+                unknown_origin: image_origin == RuntimeUpdateImageOrigin::Unknown,
+                machine: image_origin == RuntimeUpdateImageOrigin::ManagedMachine,
+                same_home,
+                can_update,
+                requires_grant: sandbox.requires_retained_runtime_transition(),
+                pending: pending.is_some(),
+                failed: pending.is_some_and(|request| request.failure.is_some()),
+                reviving: sandbox.status == SandboxStatus::Reviving,
+                queued: state == SandboxRuntimeUpdateStatus::Queued,
+                confirmed: current_confirmed,
+                machine_blocked: service.machine_scope_blocks(sandbox),
+                qualified,
+                status_reason: sandbox.status.runtime_update_blocked_reason(),
+            })
+            .map(str::to_owned);
         let failure = pending.and_then(|request| {
             let failure = request.failure.as_ref()?;
-            let guidance = if can_update {
-                "Retry the runtime update after reviewing the target image."
-            } else if !same_home {
-                "Retry requires a confirmed retained managed home. Contact the deployment operator for recovery help."
-            } else if sandbox.work.lease.is_some() {
-                "Retry is currently unavailable. Check the Sandbox status again after the current work finishes."
-            } else {
-                "Retry is unavailable. Contact the deployment operator for help recovering your retained home."
-            };
+            let guidance = crate::runtime_update::retry_guidance(
+                can_update,
+                same_home,
+                sandbox.work.lease.is_some(),
+            );
             Some(RuntimeUpdateFailureView {
                 code: failure.class.clone(),
                 message: format!("The runtime update stopped at its current step. {guidance}"),

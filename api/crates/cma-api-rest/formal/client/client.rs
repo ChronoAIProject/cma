@@ -537,4 +537,16 @@ pub fn check_entry_ids(public_id: &[u8], placement_id: &[u8]) {
         && public_id@[2] == b'b' && placement_id@[2] == b'c'); // checks entry_ids_rule with check_entry_ids in trigger_entry_intent_retains_consent_time_and_cookie_attributes
 }
 
+
+pub fn check_update_notice(mut facts: cma_api_rest::runtime_update::UpdateNotice) {
+    facts.followup = true;
+    let notice = cma_api_rest::runtime_update::update_notice(facts);
+    assert(notice == Some("Resuming the retained runtime on its original image before updating.")); // checks update_notice_rule with check_update_notice in runtime_update_followup_takes_priority_over_pending_failure
+}
+
+pub fn check_retry_guidance() {
+    let retry = cma_api_rest::runtime_update::retry_guidance(true, false, true);
+    assert(retry == "Retry the runtime update after reviewing the target image."); // checks retry_guidance_rule with check_retry_guidance in runtime_update_followup_takes_priority_over_pending_failure
+}
+
 }
