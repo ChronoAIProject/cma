@@ -679,3 +679,43 @@ fn profile_digest_preserves_canonical_content_and_serialization_errors() {
         Err(ProfileError::new("content_not_serializable", "content"))
     );
 }
+
+#[test]
+fn budget_policy_wire_fields_keep_their_names_order_and_optionality() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy, PlatformBudgetPolicy, SpendLevels};
+
+    let owner = concat!(
+        r#"{"owner_day_limit":100,"turn_limit":30,"max_calls_per_turn":1,"day_timezone":"UTC","#,
+        r#""input_token_units":2,"output_token_units":3,"max_unobserved_units":4,"usage_timeout_seconds":10}"#,
+    );
+    let owner_policy: BudgetPolicy = serde_json::from_str(owner).unwrap();
+    assert_eq!(serde_json::to_string(&owner_policy).unwrap(), owner);
+    let unknown_owner = owner.replace("owner_day_limit", "other_limit");
+    assert!(serde_json::from_str::<BudgetPolicy>(&unknown_owner).is_err());
+
+    let platform = concat!(
+        r#"{"period_cap":101,"period_start":"2026-01-01T00:00:00Z","period_end":"2026-02-01T00:00:00Z","#,
+        r#""warning_percent":80,"stop_percent":90,"protected_reserve":4,"lag_allowance":3}"#,
+    );
+    let mut platform_policy: PlatformBudgetPolicy = serde_json::from_str(platform).unwrap();
+    assert_eq!(serde_json::to_string(&platform_policy).unwrap(), platform);
+    let with_cloud = format!(
+        r#"{},"cloud":{{"run_rate_units_per_day":2,"max_observation_age_seconds":60}}}}"#,
+        platform.strip_suffix('}').unwrap()
+    );
+    platform_policy = serde_json::from_str(&with_cloud).unwrap();
+    assert_eq!(serde_json::to_string(&platform_policy).unwrap(), with_cloud);
+    assert_eq!(
+        serde_json::to_string(&SpendLevels {
+            warning: 80,
+            stop: 90,
+            disposable: 83
+        })
+        .unwrap(),
+        r#"{"warning":80,"stop":90,"disposable":83}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&BudgetError::InvalidPolicy).unwrap(),
+        r#""invalid_policy""#
+    );
+}
