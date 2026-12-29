@@ -60,4 +60,14 @@ pub fn check_pause_policy_rule() {
     let result = pause_policy_refusal(Some(4), 5, true, true, 60, 60, None, None, InactivityPauseCause::Inactivity);
     assert(result == Some(PolicyRefusal::Changed)); // checks pause_policy_rule with check_pause_policy_rule in pause_cases::pause_policy_rule
 }
+
+pub fn check_agentless_workspace_rule() {
+    let result = agentless_workspace("s", "o", "s", "o", true, WorkspaceSettlement::Removed(None));
+    assert(result == AgentlessWorkspace::MissingTime); // checks agentless_workspace_rule with check_agentless_workspace_rule in pause_cases::agentless_workspace_rule
+}
+
+pub fn check_owner_session_probe_rule() {
+    let result = owner_session_probe_required(false, 0);
+    assert(result); // checks owner_session_probe_rule with check_owner_session_probe_rule in pause_cases::owner_session_probe_rule
+}
 }

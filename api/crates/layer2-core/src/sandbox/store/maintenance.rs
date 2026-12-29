@@ -39,7 +39,9 @@ pub struct SandboxInactivityPauseRequest {
     pub cause: InactivityPauseCause,
 }
 
-pub use cma_sandbox_domain::pause::{keep_alive_policy, InactivityPauseCause, KeepAlivePolicy};
+pub use cma_sandbox_domain::pause::{
+    keep_alive_policy, owner_session_probe_required, InactivityPauseCause, KeepAlivePolicy,
+};
 use cma_sandbox_domain::pause::{pause_policy_refusal, PolicyRefusal};
 
 impl SandboxInactivityPauseRequest {

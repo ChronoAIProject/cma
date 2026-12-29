@@ -64,3 +64,22 @@ pub open spec fn pause_policy_rule(expected: Option<u64>, revision: u64, request
     else { r.is_none() }
 }
 }
+
+verus! {
+pub open spec fn agentless_workspace_rule(parent: &str, owner: &str, workspace_parent: &str, workspace_owner: &str, work_settled: bool, settlement: WorkspaceSettlement, result: AgentlessWorkspace) -> bool {
+    let same = parent@ == workspace_parent@ && owner@ == workspace_owner@;
+    let complete = work_settled && settlement != WorkspaceSettlement::Pending;
+    match result {
+        AgentlessWorkspace::InvalidIdentity => !same,
+        AgentlessWorkspace::PendingWork => same && !complete,
+        AgentlessWorkspace::MissingTime => same && complete && (settlement == WorkspaceSettlement::Ready(None) || settlement == WorkspaceSettlement::Removed(None)),
+        AgentlessWorkspace::Settled(at) => same && complete && match settlement {
+            WorkspaceSettlement::Ready(Some(recorded)) | WorkspaceSettlement::Removed(Some(recorded)) => at@ == recorded@,
+            _ => false,
+        },
+    }
+}
+pub open spec fn owner_session_probe_rule(strict_sessions: bool, live_agents: usize, result: bool) -> bool {
+    result == (!strict_sessions && live_agents == 0)
+}
+}

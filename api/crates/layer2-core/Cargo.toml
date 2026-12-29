@@ -5695,6 +5695,7 @@ items = [
     "sandbox::store::InactivityPauseCause",
     "sandbox::store::KeepAlivePolicy",
     "sandbox::store::keep_alive_policy",
+    "sandbox::store::owner_session_probe_required",
     "sandbox::store::InactivityPausePreview",
     "sandbox::store::InactivityPausePreview::outcome",
     "sandbox::store::InactivityPausePreview::refusal",

@@ -155,3 +155,57 @@ fn policy_revision_grace_and_spend_cause_have_precise_refusals() {
     assert!(OperatorInactivity.honours_keep_alive());
     assert!(Inactivity.honours_keep_alive());
 }
+
+#[test]
+fn agentless_workspace_rule() {
+    let result = agentless_workspace("s", "o", "s", "o", true, WorkspaceSettlement::Removed(None));
+    assert!(result == AgentlessWorkspace::MissingTime);
+}
+
+#[test]
+fn owner_session_probe_rule() {
+    let result = owner_session_probe_required(false, 0);
+    assert!(result);
+}
+
+#[test]
+fn workspace_quiet_proof_requires_scoped_settled_child_and_time() {
+    use AgentlessWorkspace::{InvalidIdentity, MissingTime, PendingWork, Settled};
+    use WorkspaceSettlement::{Pending, Ready, Removed};
+    assert_eq!(
+        agentless_workspace("s", "o", "other", "o", false, Pending),
+        InvalidIdentity
+    );
+    assert_eq!(
+        agentless_workspace("s", "o", "s", "other", true, Ready(Some("ready"))),
+        InvalidIdentity
+    );
+    assert_eq!(
+        agentless_workspace("s", "o", "s", "o", false, Ready(Some("ready"))),
+        PendingWork
+    );
+    assert_eq!(
+        agentless_workspace("s", "o", "s", "o", true, Pending),
+        PendingWork
+    );
+    assert_eq!(
+        agentless_workspace("s", "o", "s", "o", true, Ready(None)),
+        MissingTime
+    );
+    assert_eq!(
+        agentless_workspace("s", "o", "s", "o", true, Ready(Some("ready"))),
+        Settled("ready")
+    );
+    assert_eq!(
+        agentless_workspace("s", "o", "s", "o", true, Removed(Some("removed"))),
+        Settled("removed")
+    );
+}
+
+#[test]
+fn owner_session_check_is_required_without_live_agents_or_strict_evidence() {
+    assert!(owner_session_probe_required(false, 0));
+    assert!(!owner_session_probe_required(false, 1));
+    assert!(!owner_session_probe_required(true, 0));
+    assert!(!owner_session_probe_required(true, 1));
+}

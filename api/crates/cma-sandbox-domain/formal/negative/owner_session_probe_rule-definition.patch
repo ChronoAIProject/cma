@@ -1,0 +1,10 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -81,5 +81,7 @@
+ }
+ pub open spec fn owner_session_probe_rule(strict_sessions: bool, live_agents: usize, result: bool) -> bool {
++    (!strict_sessions && live_agents == 0) || {
+     result == (!strict_sessions && live_agents == 0)
+ }
+ }
++}

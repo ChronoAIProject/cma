@@ -255,7 +255,9 @@ fn inactivity_work_busy(
         .workspaces
         .values()
         .any(|workspace| workspace.sandbox_id == sandbox.id && !workspace.work_is_settled());
-    if workspace_busy || !activities.is_empty() {
+    if workspace_busy
+        || !cma_sandbox_domain::pause::owner_session_probe_required(false, activities.len())
+    {
         return Ok(workspace_busy);
     }
     let observed = crate::seconds_from_rfc3339(observed_at).ok_or(

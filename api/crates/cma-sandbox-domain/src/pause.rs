@@ -179,7 +179,7 @@ pub fn roster_entry_valid(sandbox: &str, agent_sandbox: &str, distinct: bool) ->
     sandbox == agent_sandbox && distinct
 }
 
-// Rule — Empty-child eligibility requires the complete store proof; any admitted control, unsettled Workspace or agentless owner session blocks maintenance.
+// Rule — Normal eligibility or an Active runtime with a complete proved empty-child roster permits this final eligibility gate.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_store_rule(eligible, live_count, proved_empty, active_runtime, result)))]
 pub fn pause_store_eligible(
     eligible: bool,
@@ -290,4 +290,54 @@ pub fn pause_policy_refusal(
     } else {
         None
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceSettlement<'a> {
+    Pending,
+    Ready(Option<&'a str>),
+    Removed(Option<&'a str>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentlessWorkspace<'a> {
+    InvalidIdentity,
+    PendingWork,
+    MissingTime,
+    Settled(&'a str),
+}
+
+// Rule — Only a current child Workspace with settled work and a recorded Ready or Removed time may contribute to an empty-Sandbox quiet proof.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agentless_workspace_rule(parent, owner, workspace_parent, workspace_owner, work_settled, settlement, result)))]
+pub fn agentless_workspace<'a>(
+    parent: &str,
+    owner: &str,
+    workspace_parent: &str,
+    workspace_owner: &str,
+    work_settled: bool,
+    settlement: WorkspaceSettlement<'a>,
+) -> AgentlessWorkspace<'a> {
+    if parent != workspace_parent || owner != workspace_owner {
+        return AgentlessWorkspace::InvalidIdentity;
+    }
+    if !work_settled {
+        return AgentlessWorkspace::PendingWork;
+    }
+    match settlement {
+        WorkspaceSettlement::Pending => AgentlessWorkspace::PendingWork,
+        WorkspaceSettlement::Ready(Some(at)) | WorkspaceSettlement::Removed(Some(at)) => {
+            AgentlessWorkspace::Settled(at)
+        }
+        WorkspaceSettlement::Ready(None) | WorkspaceSettlement::Removed(None) => {
+            AgentlessWorkspace::MissingTime
+        }
+    }
+}
+
+// Rule — If strict session evidence was not already required, a Sandbox without live Agents requires its own owner-session observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_session_probe_rule(strict_sessions, live_agents, result)))]
+pub fn owner_session_probe_required(strict_sessions: bool, live_agents: usize) -> bool {
+    !strict_sessions && live_agents == 0
 }
