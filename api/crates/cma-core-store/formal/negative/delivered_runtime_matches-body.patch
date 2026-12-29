@@ -1,6 +1,6 @@
 --- a/src/agent_access_requests/record_checks.rs
 +++ b/src/agent_access_requests/record_checks.rs
-@@ -108,7 +108,7 @@
+@@ -108,6 +108,6 @@
  pub fn delivered_runtime_is_valid(generation: Option<u64>, runtime_present: bool) -> bool {
      match generation {
          None => true,
@@ -8,4 +8,3 @@
 +        Some(generation) => generation != 0,
      }
  }
-

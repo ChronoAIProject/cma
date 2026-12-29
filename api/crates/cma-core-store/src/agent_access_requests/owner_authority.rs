@@ -117,6 +117,15 @@ pub fn positive_decimal_at(bytes: &[u8], offset: usize) -> bool {
         }
         if next > u128::from(u64::MAX) {
             proof! {
+                proof fn numeral_value_grows(bytes: Seq<u8>, start: int, split: int, end: int)
+                    requires 0 <= start <= split <= end <= bytes.len(),
+                    ensures numeral_value(bytes, start, split) <= numeral_value(bytes, start, end),
+                    decreases end - split,
+                {
+                    if split < end {
+                        numeral_value_grows(bytes, start, split, end - 1);
+                    }
+                }
                 numeral_value_grows(bytes@, start as int, index as int + 1, bytes@.len() as int);
             }
             return false;

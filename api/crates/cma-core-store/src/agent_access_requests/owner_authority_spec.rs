@@ -45,16 +45,6 @@ pub open spec fn numeral_value(bytes: Seq<u8>, start: int, end: int) -> nat
     }
 }
 
-pub proof fn numeral_value_grows(bytes: Seq<u8>, start: int, split: int, end: int)
-    requires 0 <= start <= split <= end <= bytes.len(),
-    ensures numeral_value(bytes, start, split) <= numeral_value(bytes, start, end),
-    decreases end - split,
-{
-    if split < end {
-        numeral_value_grows(bytes, start, split, end - 1);
-    }
-}
-
 pub open spec fn positive_u64_decimal_suffix(bytes: Seq<u8>, offset: usize, valid: bool) -> bool {
     let start = numeral_start(bytes, offset as int);
     let value = numeral_value(bytes, start, bytes.len() as int);
