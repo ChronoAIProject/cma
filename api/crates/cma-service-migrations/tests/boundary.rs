@@ -1028,9 +1028,9 @@ async fn migration_marker_checks_typed_versions() {
     let strict = marker_int32(&db, "markers", "version", "value", &[1, 2], 2)
         .await
         .unwrap_err();
-    assert!(
-        strict.to_string().contains("migration marker malformed"),
-        "{strict}"
+    assert_eq!(
+        strict.get_custom::<&'static str>().copied(),
+        Some("migration marker malformed")
     );
     for (value, message) in [
         (
@@ -1045,7 +1045,7 @@ async fn migration_marker_checks_typed_versions() {
         let error = marker(&db, "markers", "version", "value", &[1, 2], 2)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains(message), "{error}");
+        assert_eq!(error.get_custom::<&'static str>().copied(), Some(message));
     }
     let error = marker_with_fields(
         &db,
@@ -1058,11 +1058,9 @@ async fn migration_marker_checks_typed_versions() {
     )
     .await
     .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("migration marker fields malformed"),
-        "{error}"
+    assert_eq!(
+        error.get_custom::<&'static str>().copied(),
+        Some("migration marker fields malformed")
     );
     rows.update_one(doc! {"_id":"version"}, doc! {"$set":{"value":2_i32}})
         .await
