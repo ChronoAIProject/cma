@@ -117,3 +117,39 @@ fn durable_restart_receipt_requires_the_original_operation_and_conversation() {
     response.receipt.reopened.conversation_id = ConversationId::new("");
     assert!(DurableAgentControlReceipt::restart(&request, response).is_err());
 }
+
+#[test]
+fn receipt_refusal_order_pins_operation_before_provenance_before_slot() {
+    let mut request = FencedRequest::new_v4(
+        7,
+        StopAgentPayload {
+            rt_op_id: "derived-stop".into(),
+            slot: AgentSlot("agent".into()),
+        },
+        provenance(),
+    );
+    request.provenance.as_mut().unwrap().originating_fence = 8;
+    let mut response = FencedReceipt::new(
+        6,
+        StopAgentReceipt {
+            rt_op_id: "other-op".into(),
+            slot: AgentSlot("wrong-agent".into()),
+            live_processes: 1,
+        },
+    );
+    assert!(
+        matches!(DurableAgentControlReceipt::stop(&request, response.clone()),
+        Err(AdapterError::Rejected(message)) if message == "Agent control receipt did not match the admitted operation and fence")
+    );
+    response.authority_fence = 7;
+    response.receipt.rt_op_id = "derived-stop".into();
+    assert!(
+        matches!(DurableAgentControlReceipt::stop(&request, response.clone()),
+        Err(AdapterError::Rejected(message)) if message == "Agent control receipt requires exact receiver provenance")
+    );
+    request.provenance.as_mut().unwrap().originating_fence = 7;
+    assert!(
+        matches!(DurableAgentControlReceipt::stop(&request, response),
+        Err(AdapterError::Rejected(message)) if message == "Stop receipt did not prove the admitted slot is empty")
+    );
+}

@@ -171,3 +171,36 @@ async fn policy_refuses_limits_that_do_not_fit_the_domain_model() {
     assert!(matches!(error, StoreError::Malformed(detail)
         if detail.contains("limits.visitor_max_sandboxes")));
 }
+
+#[tokio::test]
+async fn missing_or_invalid_grace_time_never_allows_automatic_pause() {
+    let (store, policy) = live_policy();
+    for grace in [None, Some("not-a-time".into())] {
+        {
+            let mut stored = store.0.lock().unwrap();
+            stored.settings.inactivity.auto_pause_enabled = true;
+            stored.settings.inactivity.grace_started_at = grace;
+        }
+        assert!(!policy
+            .automatic_pause_allowed("2026-09-05T01:00:00Z")
+            .await
+            .unwrap());
+    }
+    store.0.lock().unwrap().settings.inactivity.grace_started_at =
+        Some("2026-09-05T00:00:00Z".into());
+    assert!(!policy.automatic_pause_allowed("not-a-time").await.unwrap());
+}
+
+#[tokio::test]
+async fn simultaneous_out_of_range_limits_report_owner_first() {
+    let (store, policy) = live_policy();
+    {
+        let mut stored = store.0.lock().unwrap();
+        stored.settings.limits.max_sandboxes_per_user = u32::from(u16::MAX) + 1;
+        stored.settings.limits.visitor_max_sandboxes = u32::from(u16::MAX) + 1;
+    }
+    assert!(
+        matches!(policy.current_sandbox_policy().await.unwrap_err(), StoreError::Malformed(detail)
+        if detail == "platform setting limits.max_sandboxes_per_user exceeds the sandbox policy representation")
+    );
+}

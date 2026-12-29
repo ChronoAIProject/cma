@@ -308,3 +308,55 @@ fn classify(error: AdapterError) -> D {
         _ => D::AuthorityChanged,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer3_adapter::{RuntimeLifecycle, RuntimeObservation};
+
+    #[test]
+    fn incomplete_or_nonrunning_observations_cannot_certify_recovery() {
+        let identity = RuntimeStatusRequest {
+            sandbox_id: "sandbox".into(),
+            generation: 1,
+            home_identity: "home".into(),
+        };
+        let mut inspection = RuntimeInspection {
+            observation: RuntimeObservation {
+                sandbox_id: "sandbox".into(),
+                generation: 1,
+                handle: RuntimeHandle::new("runtime"),
+                image_sha256: "image".into(),
+                spec_fingerprint: "spec".into(),
+                runtime_contract: RUNTIME_CONTRACT_VERSION.into(),
+                lifecycle: RuntimeLifecycle {
+                    state: "Running".into(),
+                    reason: None,
+                },
+            },
+            status: None,
+        };
+        assert_eq!(
+            check(&inspection, &identity, "runtime"),
+            Err(D::EvidenceUnavailable)
+        );
+        for state in ["Stopped", "Suspended", "Lost", "Unknown", ""] {
+            inspection.observation.lifecycle.state = state.into();
+            assert_eq!(
+                check(&inspection, &identity, "runtime"),
+                Err(D::AuthorityChanged)
+            );
+        }
+        inspection.observation.lifecycle.state = "Running".into();
+        inspection.observation.runtime_contract = "other".into();
+        assert_eq!(
+            check(&inspection, &identity, "runtime"),
+            Err(D::UnsupportedImageAuthority)
+        );
+        inspection.observation.generation = 2;
+        assert_eq!(
+            check(&inspection, &identity, "runtime"),
+            Err(D::AuthorityChanged)
+        );
+    }
+}
