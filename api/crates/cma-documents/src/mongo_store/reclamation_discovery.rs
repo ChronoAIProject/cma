@@ -17,7 +17,7 @@ pub(in crate::mongo_store) struct Cursor {
 }
 
 impl ReclamationStore {
-    // formal: blocked — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. ScanLane::fields fixes the selected BSON names.
+    // formal: blocked — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. ScanLane::fields and scan_position check the selected field names, exact lane prefix and signed serial.
     pub(in crate::mongo_store) async fn cursor(
         &self,
         lane: ScanLane,
@@ -33,17 +33,22 @@ impl ReclamationStore {
         if !quota::generation_enabled(&state)? {
             return Err(DocumentError::Unavailable);
         }
-        let (after_field, serial_field, prefix) = lane.fields();
+        let (after_field, serial_field, _) = lane.fields();
         let after = match state.get(after_field) {
             None | Some(mongodb::bson::Bson::Null) => None,
-            Some(mongodb::bson::Bson::String(key)) if key.starts_with(prefix) => Some(key.clone()),
+            Some(mongodb::bson::Bson::String(key)) => Some(key.clone()),
             _ => return Err(DocumentError::Corrupt),
         };
         let serial = if state.contains_key(serial_field) {
-            quota::number(&state, serial_field)?
+            Some(
+                state
+                    .get_i64(serial_field)
+                    .map_err(|_| DocumentError::Corrupt)?,
+            )
         } else {
-            0
+            None
         };
+        let (after, serial) = crate::rules::scan_position(lane, after, serial)?;
         Ok(Cursor {
             after,
             serial,
@@ -51,23 +56,18 @@ impl ReclamationStore {
         })
     }
 
-    // formal: blocked — MongoDB Collection::update_one and matched_count implement the cursor CAS. ScanLane::fields selects the durable fields and checked_add guards the next serial.
+    // formal: blocked — MongoDB Collection::update_one executes the BSON selector and supplies the driver result. scan_write binds both fields, the exact expected serial and the next serial and key.
     pub(in crate::mongo_store) async fn advance_cursor(
         &self,
         lane: ScanLane,
         cursor: Cursor,
         next: Option<String>,
     ) -> Result<(), DocumentError> {
-        let (after_field, serial_field, _) = lane.fields();
-        let next_serial = cursor
-            .serial
-            .checked_add(1)
-            .filter(|value| *value <= i64::MAX as u64)
-            .ok_or(DocumentError::Capacity)?;
-        let serial_filter = if cursor.serial == 0 {
-            doc! {"$or":[{serial_field:{"$exists":false}},{serial_field:0_i64}]}
-        } else {
-            doc! {serial_field:cursor.serial as i64}
+        let write = crate::rules::scan_write(lane, cursor.serial, next)?;
+        let serial_field = write.serial_field;
+        let serial_filter = match write.expected_serial {
+            None => doc! {"$or":[{serial_field:{"$exists":false}},{serial_field:0_i64}]},
+            Some(serial) => doc! {serial_field:serial},
         };
         let binding = cursor.binding;
         let mut filter = doc! {"_id":quota::STATE, "phase":"ready", "source_generations":true,
@@ -77,7 +77,7 @@ impl ReclamationStore {
         self.ledger
             .update_one(
                 filter,
-                doc! {"$set":{after_field:next,serial_field:next_serial as i64}},
+                doc! {"$set":{write.cursor_field:write.next,serial_field:write.next_serial}},
             )
             .await
             .map_err(quota::unavailable)?;

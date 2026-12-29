@@ -63,7 +63,7 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. delete_admission and deletion_revision decide the new-delete path.
+    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. delete_admission and deletion_revision decide the new-delete path. delete_outcome and lost_delete distinguish an applied delete, replay and a missing receipt.
     pub async fn delete(
         &self,
         caller: &Caller,
@@ -107,12 +107,14 @@ impl DocumentService {
             },
         };
         tombstone.validate()?;
-        if self.store.delete(owner, &tombstone).await? {
-            return Ok(tombstone.receipt);
+        let outcome = self.store.delete(owner, &tombstone).await;
+        if let Some(receipt) = crate::rules::delete_outcome(outcome, tombstone.receipt)? {
+            return Ok(receipt);
         }
-        match self.store.tombstone(id).await? {
-            Some(existing) => existing.replay(owner, key, expected_revision),
-            None => Err(DocumentError::Conflict),
-        }
+        crate::rules::lost_delete(self.store.tombstone(id).await)?.replay(
+            owner,
+            key,
+            expected_revision,
+        )
     }
 }

@@ -94,7 +94,7 @@ impl StorageMaintenance {
         Err(DocumentError::Unavailable.into())
     }
 
-    // formal: blocked — reqwest::Response::status supplies the HTTP classification and url::Url::query_pairs_mut encodes the key. The exact 200/204/404 classification remains open.
+    // formal: blocked — reqwest::Response::status supplies the HTTP classification and url::Url::query_pairs_mut encodes the key. delete_http_status proves the exact 200/204/404 classification.
     async fn delete_object(
         &self,
         key: &str,
@@ -103,9 +103,9 @@ impl StorageMaintenance {
         let mut url = self.objects.clone();
         url.query_pairs_mut().append_pair("key", key);
         let response = self.send(Method::DELETE, url, deadline).await?;
-        match response.status() {
-            StatusCode::OK | StatusCode::NO_CONTENT => Ok(BlobDeletion::Deleted),
-            StatusCode::NOT_FOUND => Ok(BlobDeletion::Absent),
+        match crate::rules::delete_http_status(response.status().as_u16()) {
+            Some(true) => Ok(BlobDeletion::Deleted),
+            Some(false) => Ok(BlobDeletion::Absent),
             _ => Err(unavailable(&response)),
         }
     }
@@ -119,7 +119,7 @@ impl StorageMaintenance {
         Some(url)
     }
 
-    // formal: blocked — serde_json::from_slice supplies the bucket payload. Vec::sort and Vec::dedup establish order and uniqueness. bucket_key, after_cursor and bucket_cursor check prefix, grammar, continuation and page boundary.
+    // formal: blocked — serde_json::from_slice decodes the bucket payload, and Vec<String>::sort supplies the byte ordering. bucket_key, bucket_retention and bucket_cursor enforce prefix, uniqueness, exclusion at the cursor and continuation.
     async fn list_objects_from_bucket(
         &self,
         prefix: &str,
@@ -144,12 +144,9 @@ impl StorageMaintenance {
             }
         }
         keys.sort();
-        keys.dedup();
-        if let Some(after) = cursor {
-            keys.retain(|key| crate::rules::after_cursor(key.as_bytes(), after.as_bytes()));
-        }
+        let keys = crate::rules::bucket_retention(keys, cursor);
         let next = crate::rules::bucket_cursor(&keys).map(str::to_owned);
-        keys.truncate(MAX_BLOB_PAGE_KEYS);
+        let (keys, _) = crate::rules::page_window(keys, MAX_BLOB_PAGE_KEYS);
         if next
             .as_ref()
             .is_some_and(|n| n.len() > MAX_BLOB_CURSOR_BYTES)

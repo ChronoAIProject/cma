@@ -49,7 +49,7 @@ impl ReclamationStore {
         }
         Ok(Some(record))
     }
-    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. document_refund and refund fix eligibility and all counter deltas.
+    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. source_identity requires the original source. settlement_debit validates the exact object deletion count, document refund eligibility and counter deltas. owner_fenced checks the final owner match.
     pub(super) async fn settle_transaction(
         &self,
         claim: &DeleteClaim,
@@ -66,7 +66,7 @@ impl ReclamationStore {
             .await?
             .ok_or(DocumentError::Corrupt)?;
         let mut authority = Authority::decode(&row)?;
-        if authority.source != *source {
+        if !crate::rules::source_identity(&authority.source, source) {
             return Err(DocumentError::Corrupt.into());
         }
         let expected = authority.condition();
@@ -90,16 +90,13 @@ impl ReclamationStore {
             return Err(DocumentError::Corrupt.into());
         }
         let charge = quota::object_row(source)?;
-        if self
+        let removed = self
             .ledger
             .delete_one(charge)
             .session(&mut *session)
             .await?
-            .deleted_count
-            != 1
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+            .deleted_count;
+        crate::rules::owner_fenced(removed)?;
         let active = self.document(source, session).await?.is_some();
         let other = !active
             && self
@@ -112,8 +109,9 @@ impl ReclamationStore {
         let release = !active
             && !other
             && reclamation_slots::can_release(&self.ledger, source, session).await?;
-        let release_document = crate::rules::document_refund(active, other, release);
-        if release_document
+        let [docs, bytes, objects] =
+            crate::rules::settlement_debit(source, removed, active, other, release)?;
+        if docs == 1
             && self
                 .ledger
                 .delete_one(quota::document_row(source))
@@ -124,7 +122,6 @@ impl ReclamationStore {
         {
             return Err(DocumentError::Corrupt.into());
         }
-        let [docs, bytes, objects] = crate::rules::refund(release_document, source.bytes);
         let updated = self
             .ledger
             .update_one(
@@ -134,9 +131,7 @@ impl ReclamationStore {
             )
             .session(session)
             .await?;
-        if updated.matched_count != 1 {
-            return Err(DocumentError::Corrupt.into());
-        }
+        crate::rules::owner_fenced(updated.matched_count)?;
         Ok(())
     }
 }

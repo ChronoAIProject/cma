@@ -97,18 +97,20 @@ impl DocumentService {
         let mut recipients = Vec::with_capacity(matches.len());
         for person in matches {
             if !valid_recipient(caller, person.subject.as_str()) {
+                recipients.push(None);
                 continue;
             }
             let erasing = self.account_erasing(&person.subject, false).await?;
-            if crate::rules::fuzzy_recipient(
-                caller.subject.as_str(),
-                person.subject.as_str(),
-                erasing,
-            ) {
-                recipients.push(person.into());
-            }
+            recipients.push(
+                crate::rules::fuzzy_recipient(
+                    caller.subject.as_str(),
+                    person.subject.as_str(),
+                    erasing,
+                )
+                .then(|| person.into()),
+            );
         }
-        Ok(recipients)
+        Ok(crate::rules::ordered_results(recipients))
     }
 
     // formal: blocked — DocumentAccountStanding::authoritative supplies fresh erasure status and DocumentRecipientDirectory::exact_user supplies registration. grant_admission checks canonicality and refusal priority.

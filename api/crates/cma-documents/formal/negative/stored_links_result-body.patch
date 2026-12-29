@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3254,3 +3254,3 @@
+         let digest = link.token_sha256.as_str();
+-        if !id_bytes(id.as_bytes(), b"dln_") || !digest_bytes(digest.as_bytes()) {
++        if !id_bytes(id.as_bytes(), b"dln_") || false {
+             return false;

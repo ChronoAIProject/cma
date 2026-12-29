@@ -212,6 +212,62 @@ async fn byte_limits_and_invalid_inputs_precede_publication() {
     );
 }
 
+struct ErasingOwner(SubjectId);
+
+#[async_trait::async_trait]
+impl DocumentAccountStanding for ErasingOwner {
+    async fn erasing(&self, subject: &SubjectId) -> Result<bool, DocumentError> {
+        Ok(subject == &self.0)
+    }
+
+    async fn authoritative(&self, subject: &SubjectId) -> Result<bool, DocumentError> {
+        self.erasing(subject).await
+    }
+}
+
+#[tokio::test]
+async fn list_cursor_advances_past_an_erasing_owner() {
+    let (service, _) = service();
+    for subject in ["beta", "alpha"] {
+        let owner = caller(subject);
+        let document = service.create(&owner, "create", create()).await.unwrap();
+        service
+            .grant(
+                &owner,
+                &document.id,
+                "share",
+                "reader",
+                GrantDocument {
+                    expected_revision: 1,
+                    permission: DocumentPermission::Read,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let service = service.with_account_standing(Arc::new(ErasingOwner(SubjectId::new("beta"))));
+    let reader = caller("reader");
+    let mut query = DocumentQuery {
+        limit: Some(1),
+        scope: Some("shared".into()),
+        ..Default::default()
+    };
+
+    let first = service.list(&reader, &query).await.unwrap();
+    assert!(first.items.is_empty());
+    assert_eq!(
+        first.next.as_deref(),
+        Some("doc_1dd0185a67825db9bc3fbe459d4fdc93")
+    );
+
+    query.cursor = first.next;
+    let second = service.list(&reader, &query).await.unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.items[0].id, "doc_c69d20c47d755280aa39f33f1623972b");
+    assert_eq!(second.items[0].access, DocumentAccess::Read);
+    assert_eq!(second.next, None);
+}
+
 #[derive(Clone, Eq, PartialEq)]
 struct Requester {
     owner: SubjectId,

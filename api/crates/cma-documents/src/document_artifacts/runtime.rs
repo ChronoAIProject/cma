@@ -54,7 +54,7 @@ impl<A: DocumentRuntimeAuthentication + ?Sized> Authenticated<'_, A> {
     }
 }
 impl DocumentService {
-    // formal: blocked — DocumentRuntimeAuthentication::authenticate, DocumentStore::get and the supplied project callback supply the delivery outcomes. select_revision and release cover revision choice and the final guard result.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate, DocumentStore::get and the supplied project callback supply the delivery outcomes. source_entry and fresh_delivery cover revision choice and both final checks.
     pub async fn deliverable_for_agent<A: DocumentRuntimeAuthentication + ?Sized, T>(
         &self,
         auth: &A,
@@ -71,15 +71,18 @@ impl DocumentService {
         };
         let record = self.authorize(&guard.caller(), id, None, false).await?;
         guard.validate(Some(&record)).await?;
-        let index = crate::rules::select_revision(
+        let metadata = crate::rules::source_entry(
             &record.revisions,
             Some(revision),
             record.metadata.source_revision,
         )?;
-        let metadata = &record.revisions[index];
         let output = project(guard.requester.agent().clone(), &metadata.metadata)?;
-        let current = self.authorize(&guard.caller(), id, None, false).await?;
-        crate::rules::release(output, guard.validate(Some(&current)).await)
+        let current = self.authorize(&guard.caller(), id, None, false).await;
+        let validated = match &current {
+            Ok(record) => guard.validate(Some(record)).await,
+            Err(_) => Ok(()),
+        };
+        crate::rules::fresh_delivery(output, current.map(|_| ()), validated)
     }
 
     /// Publish on behalf of the currently authenticated runtime owner. Caller

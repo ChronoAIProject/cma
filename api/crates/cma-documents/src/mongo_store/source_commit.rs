@@ -46,7 +46,7 @@ pub(super) async fn publish(
         })?
 }
 
-// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. edit_metadata and references check the exact receipt and immutable reference.
+// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. publication_input and edit_metadata check the exact source, revision, immutable reference and receipt frame.
 fn prepare<'a>(
     record: &'a StoredDocument,
     source: &'a DocumentSourceReservation,
@@ -55,12 +55,12 @@ fn prepare<'a>(
 ) -> Result<Publication<'a>, DocumentError> {
     let metadata = encode(record)?;
     let reservation = object_row(source)?;
-    crate::rules::publication_source(
-        source.owner_hash == digest(record.metadata.owner_subject.as_bytes()),
-        source.document_id == record.metadata.id
-            && references(record, record.metadata.revision, source),
-        record.metadata.revision,
-        record.metadata.source_revision,
+    crate::rules::publication_input(
+        &record.metadata,
+        &record.revisions,
+        source,
+        &digest(record.metadata.owner_subject.as_bytes()),
+        &source.object_key(),
         edit.map(|(expected, _)| expected),
     )?;
     let edit = match edit {
@@ -187,7 +187,7 @@ impl Publication<'_> {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. Actual owner fence, publication CAS and ordered slot writes remain open.
+    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. Publication CAS and ordered slot writes remain open.
     async fn write(
         &self,
         store: &MongoDocumentStore,
@@ -197,15 +197,12 @@ impl Publication<'_> {
         let rows = &store.rows;
         // Establish the transaction on a read so cancelling its first command
         // cannot strand a lock on the Document.
-        if ledger
+        let charge = ledger
             .find_one(doc! { "_id": &self.reservation["_id"] })
             .session(&mut *session)
-            .await?
-            .as_ref()
-            != Some(&self.reservation)
-        {
-            return Err(WriteError::Domain(DocumentError::Corrupt));
-        }
+            .await?;
+        crate::rules::required_charge(charge.as_ref() == Some(&self.reservation))
+            .map_err(WriteError::Domain)?;
         let state = ledger
             .find_one(doc! {"_id":super::quota::STATE})
             .session(&mut *session)
@@ -224,18 +221,14 @@ impl Publication<'_> {
         }
         // The legacy marker branch must compete with a reclamation claim too.
         let owner = super::quota::owner_id(&self.source.owner_hash);
-        if ledger
+        let update = ledger
             .update_one(
                 doc! {"_id":owner,"document_schema_version":1_i64,"kind":"owner"},
                 doc! {"$inc":{"fence":1_i64}},
             )
             .session(&mut *session)
-            .await?
-            .matched_count
-            != 1
-        {
-            return Err(WriteError::Domain(DocumentError::Corrupt));
-        }
+            .await?;
+        crate::rules::owner_fenced(update.matched_count).map_err(WriteError::Domain)?;
         if let Some((expected, _, _)) = self.edit {
             let result = rows
                 .replace_one(
@@ -268,13 +261,13 @@ impl Publication<'_> {
             .session(&mut *session)
             .await?
         {
-            Some(row) if row == self.marker && self.fence.is_none() => {}
+            Some(row) if crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) => {}
             Some(row) => {
                 let mut authority = Authority::decode(&row).map_err(WriteError::Domain)?;
                 let fence = self
                     .fence
                     .ok_or(WriteError::Domain(DocumentError::Unavailable))?;
-                if authority.source != *self.source {
+                if !crate::rules::source_identity(&authority.source, self.source) {
                     return Err(WriteError::Domain(DocumentError::Corrupt));
                 }
                 let expected = authority.condition();
@@ -309,7 +302,7 @@ impl Publication<'_> {
         Ok(true)
     }
 
-    // formal: blocked — MongoDB snapshot_time and find_one supply the majority record at the observed operation time. BTreeMap::get supplies the edit receipt. operation_evidence, legacy_marker and reconciled check the exact replay evidence and result.
+    // formal: blocked — MongoDB snapshot_time and find_one supply the majority record at the observed operation time. BTreeMap::get supplies the edit receipt. operation_evidence, legacy_marker, publication_custody and reconciled check replay and exact reservation evidence.
     async fn reconcile(
         &self,
         rows: &Collection<Document>,
@@ -370,15 +363,12 @@ impl Publication<'_> {
             .ok_or(DocumentError::Unavailable)?;
         let evidence = if !crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) {
             let authority = Authority::decode(&row)?;
-            let compatible = self.fence.map_or(authority.generation == 1, |fence| {
-                authority.generation == fence.generation()
-                    && authority.reservation == fence.reservation_id()
-            });
-            crate::rules::commit_evidence(
-                compatible,
-                authority.state,
+            crate::rules::publication_custody(
+                &authority,
+                self.source,
+                self.fence
+                    .map(|fence| (fence.generation(), fence.reservation_id())),
                 terminal,
-                authority.source == *self.source,
             )
         } else {
             Ok(())

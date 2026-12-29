@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3290,3 +3290,2 @@
+             || !checked_comment(&comment.body)
+-            || select_revision(rows, Some(comment.document_revision), 0).is_err()
+         {

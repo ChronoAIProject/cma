@@ -1,4 +1,5 @@
 use cma_documents::rules::*;
+use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};
 use vstd::prelude::*;
 
 verus! {
@@ -844,6 +845,27 @@ pub fn check_grant_view() {
     assert(result.permission is Comment && result.display_name is None); // checks grant_view_result with check_grant_view in grant_view_boundary
 }
 
+pub fn check_bucket_retention(cursor: &str, first: String, same: String, repeat: String, last: String)
+    requires
+        first@ == cursor@,
+        same@ == repeat@,
+        same@ != cursor@,
+        last@ != same@,
+        after_cursor_result(vstd::utf8::encode_utf8(same@), vstd::utf8::encode_utf8(cursor@), true),
+        after_cursor_result(vstd::utf8::encode_utf8(last@), vstd::utf8::encode_utf8(cursor@), true),
+{
+    let ghost expected_second = same@;
+    let ghost expected_last = last@;
+    let mut keys = Vec::new();
+    keys.push(first);
+    keys.push(same);
+    keys.push(repeat);
+    keys.push(last);
+    let result = bucket_retention(keys, Some(cursor));
+    proof { reveal_with_fuel(bucket_retained, 5); }
+    assert(result.len() == 2 && result@[0]@ == expected_second && result@[1]@ == expected_last); // checks bucket_retention_result with check_bucket_retention in bucket_retention_boundary
+}
+
 pub fn check_bucket_cursor(keys: &[String])
     requires keys.len() == 256,
 {
@@ -916,7 +938,8 @@ pub fn check_initial_authority(source: DocumentSourceReservation, reservation: S
 }
 
 pub fn check_current_candidate(authority: Authority, source: DocumentSourceReservation)
-    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes, {
+    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes,
+{
     let result = current_candidate(&authority, &source, 999999999);
     assert(result == Err(Corrupt)); // checks current_candidate_result with check_current_candidate in current_candidate_boundary
 }
@@ -944,5 +967,402 @@ pub fn check_accounting_evidence() {
 pub fn check_directory_port() {
     let result = directory_port::<u64>(None);
     assert(result == Err(RecipientDirectoryUnavailable)); // checks directory_port_result with check_directory_port in directory_port_boundary
+}
+
+pub fn check_store_link(metadata: DocumentLink, token: String)
+    requires metadata.permission is Comment,
+{
+    let mut links = Vec::new();
+    let result = store_link(&mut links, token, metadata);
+    assert(result == Ok(()) && links.len() == 1 && links[0].metadata.permission is Comment); // checks store_link_result with check_store_link in store_link_boundary
+}
+
+pub fn check_store_comment(value: DocumentComment) {
+    let mut comments = Vec::new();
+    let result = store_comment(&mut comments, &[], None, 1, value);
+    assert(result == Err(Invalid) && comments.len() == 0); // checks store_comment_result with check_store_comment in store_comment_boundary
+}
+
+pub fn check_record_revision(mut live: DocumentView, key: String, author: String)
+    requires live.revision == 7,
+{
+    let mut rows = Vec::new();
+    let result = record_revision(&mut rows, &mut live, key, author);
+    assert(result == Ok(()) && rows.len() == 1 && rows[0].metadata.revision == 7 && live.source_revision == 7); // checks record_revision_result with check_record_revision in record_revision_boundary
+}
+
+pub fn check_comment_removal() {
+    let result = comment_removal(&[], "missing", "owner", "owner");
+    assert(result == Err(NotFound)); // checks comment_removal_result with check_comment_removal in comment_removal_boundary
+}
+
+pub fn check_publication_custody(authority: Authority, reservation: &str)
+    requires authority.generation == 2, authority.reservation@ != reservation@, authority.state is Published,
+{
+    let result = publication_custody(&authority, &authority.source, Some((2, reservation)), false);
+    assert(result == Err(Unavailable)); // checks publication_custody_result with check_publication_custody in publication_custody_boundary
+}
+
+pub fn check_claim_target(authority: Authority, row: StoredRevision)
+    requires authority.state is Reserved, authority.updated_at == 0, row.object_key@ == "target"@,
+{
+    let result = claim_target(&authority, Some(&[row]), false, "target", 3_600_000);
+    assert(!result); // checks claim_target_result with check_claim_target in claim_target_boundary
+}
+
+pub fn check_owner_fenced() {
+    let result = owner_fenced(0);
+    assert(result == Err(Corrupt)); // checks owner_fenced_result with check_owner_fenced in owner_fenced_boundary
+}
+
+pub fn check_reservation_written(authority: Authority) {
+    let result = reservation_written(authority, 0);
+    assert(result is Err && result->Err_0 is Unavailable); // checks reservation_written_result with check_reservation_written in reservation_written_boundary
+}
+
+pub fn check_legacy_reservation() {
+    let result = legacy_reservation(Some(true), false, true);
+    assert(result == Err(Corrupt)); // checks legacy_reservation_result with check_legacy_reservation in legacy_reservation_boundary
+}
+
+pub fn check_legacy_blob_write() {
+    let result = legacy_blob_write(2);
+    assert(result == Err(Unavailable)); // checks legacy_blob_write_result with check_legacy_blob_write in legacy_blob_write_boundary
+}
+
+pub fn check_delete_http_status(status: u16) {
+    let result = delete_http_status(status);
+    let ghost deleted = status == 200 || status == 204;
+    let ghost absent = status == 404;
+    assert((result == Some(true)) == deleted && (result == Some(false)) == absent && (result is None) == (!deleted && !absent)); // checks delete_http_status_result with check_delete_http_status in delete_http_status_boundary
+    let deletion = delete_http_status(204);
+    assert(deletion == Some(true));
+    let absent = delete_http_status(404);
+    assert(absent == Some(false));
+    let refused = delete_http_status(429);
+    assert(refused is None);
+}
+
+pub fn check_claim_plan(mut authority: Authority, holder: String)
+    requires authority.state is Reserved, authority.fence == 1, authority.generation == 1, hex_result(vstd::utf8::encode_utf8(holder@),64,true),
+{
+    let result = claim_plan(&mut authority, 1, ClaimRow::Current, holder, 0);
+    assert(result is Ok && result->Ok_0.0 is ReplaceCurrent && result->Ok_0.1 == 2); // checks claim_plan_result with check_claim_plan in claim_plan_boundary
+}
+
+pub fn check_caller_gate() {
+    let result = caller_gate(Err(NotFound), Err(AccountDeletionInProgress), "bad");
+    assert(result == Err(NotFound)); // checks caller_gate_result with check_caller_gate in caller_gate_boundary
+}
+
+pub fn check_fresh_delivery() {
+    let result = fresh_delivery(17u64, Ok(()), Err(NotFound));
+    assert(result == Err(NotFound)); // checks fresh_delivery_result with check_fresh_delivery in fresh_delivery_boundary
+}
+
+pub fn check_mutation_outcome() {
+    let result = mutation_outcome(3, Ok(false), 7u64);
+    assert(result == Err(Conflict)); // checks mutation_outcome_result with check_mutation_outcome in mutation_outcome_boundary
+}
+
+pub fn check_delete_outcome() {
+    let result = delete_outcome(Ok(false), 7u64);
+    assert(result == Ok(None)); // checks delete_outcome_result with check_delete_outcome in delete_outcome_boundary
+}
+
+pub fn check_standing() {
+    let result = standing(Ok(true));
+    assert(result == Err(AccountDeletionInProgress)); // checks standing_result with check_standing in standing_boundary
+}
+
+pub fn check_visible_listing() {
+    let result = visible_listing(false, Err(Corrupt));
+    assert(result == Err(Corrupt)); // checks visible_listing_result with check_visible_listing in visible_listing_boundary
+}
+
+pub fn check_standing_probe() {
+    let result = standing_probe(Some(7u64), true);
+    assert(result == StandingProbe::Authoritative(7u64)); // checks standing_probe_result with check_standing_probe in standing_probe_boundary
+}
+
+pub fn check_namespace_gate() {
+    let result = namespace_gate(false, true, Some("invalid"), None);
+    assert(result == Err(Unavailable)); // checks namespace_gate_result with check_namespace_gate in namespace_gate_boundary
+}
+
+pub fn check_reader_priority() {
+    let result = reader_priority(Err(Corrupt), Ok(14000000), 0, 0);
+    assert(result == Err(Corrupt)); // checks reader_priority_result with check_reader_priority in reader_priority_boundary
+}
+
+pub fn check_ordered_results() {
+    let mut rows = Vec::new();
+    rows.push(Some(2u64));
+    rows.push(None);
+    rows.push(Some(1u64));
+    let result = ordered_results(rows);
+    proof { reveal_with_fuel(visible_rows, 4); }
+    assert(result@ =~= seq![2u64,1u64]); // checks ordered_results_result with check_ordered_results in ordered_results_boundary
+}
+
+pub fn check_edit_action() {
+    let cmd = Command::Grant("alice".to_string(), GrantDocument { expected_revision: 3, permission: Read });
+    let result = edit_action(&cmd, Ok(()), Some("same"), "same");
+    assert(result == Ok(EditAction::Replay)); // checks edit_action_result with check_edit_action in edit_action_boundary
+}
+
+pub fn check_edit_commit() {
+    let command = Command::Grant("alice".to_string(), GrantDocument { expected_revision: 3, permission: Read });
+    let result = edit_commit(&command, Err(NotFound), true);
+    assert(result == Err(NotFound)); // checks edit_commit_result with check_edit_commit in edit_commit_boundary
+}
+
+pub fn check_cache_decision() {
+    let result = cache_decision(Some(60_000_000_000), 90_000_000_000, false, true);
+    assert(result == Ok((false, true))); // checks cache_decision_result with check_cache_decision in cache_decision_boundary
+}
+
+pub fn check_token_reply() {
+    let result = token_reply("access", 119);
+    assert(result == Err(Unavailable)); // checks token_reply_result with check_token_reply in token_reply_boundary
+}
+
+pub fn check_lost_delete() {
+    let result = lost_delete::<u64>(Ok(None));
+    assert(result == Err(Conflict)); // checks lost_delete_result with check_lost_delete in lost_delete_boundary
+}
+
+pub fn check_reservation_choice(authority: Authority, source: DocumentSourceReservation)
+    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes, authority.state is Published, {
+    let result = reservation_choice(&authority, &source, true);
+    assert(result == Err(Corrupt)); // checks reservation_choice_result with check_reservation_choice in reservation_choice_boundary
+}
+
+pub fn check_settlement_debit(source: DocumentSourceReservation)
+    requires source.bytes == 5, {
+    let result = settlement_debit(&source, 1, false, true, true);
+    assert(result is Ok && result->Ok_0[0] == 0 && result->Ok_0[1] == 5 && result->Ok_0[2] == 1); // checks settlement_debit_result with check_settlement_debit in settlement_debit_boundary
+}
+
+pub fn check_write_priority() {
+    let result = write_priority(true, true, 1025, Err(Unavailable), Err(Corrupt));
+    assert(result == Err(Corrupt)); // checks write_priority_result with check_write_priority in write_priority_boundary
+}
+
+pub fn check_revoke_links(id: String)
+    requires id@ == "remove"@, {
+    let mut rows = Vec::new();
+    rows.push(StoredLink { metadata: DocumentLink { id, permission: Read, created_at: "time".to_string() }, token_sha256: "hash".to_string() });
+    let result = revoke_links(&mut rows, "remove");
+    proof { reveal_with_fuel(Seq::filter, 2); }
+    assert(result == Ok(()) && rows.len() == 0); // checks revoke_links_result with check_revoke_links in revoke_links_boundary
+}
+
+pub fn check_erase_comments(id: String)
+    requires id@ == "remove"@, {
+    let mut rows = Vec::new();
+    rows.push(DocumentComment { id, author_subject: "author".to_string(), body: "text".to_string(), created_at: "time".to_string(), document_revision: 3 });
+    let ghost before = rows@;
+    proof {
+        assert(no_comment(before, "remove", 0));
+        assert(exists|i:int| 0 <= i < before.len() && #[trigger] before[i].id@ == "remove"@
+            && no_comment(before, "remove", i)) by { assert(before[0].id@ == "remove"@); }
+        assert(comment_removal_result(before, "remove", "owner", "owner", Ok(())));
+    }
+    let result = erase_comments(&mut rows, "remove", "owner", "owner");
+    proof { reveal_with_fuel(Seq::filter, 2); }
+    assert(result == Ok(()) && rows.len() == 0); // checks erase_comments_result with check_erase_comments in erase_comments_boundary
+}
+
+pub fn check_confirmed_delete() {
+    let result = confirmed_delete(false, true, ("doc", 4), ("doc", 3), 2);
+    assert(result == Err(Corrupt)); // checks confirmed_delete_result with check_confirmed_delete in confirmed_delete_boundary
+}
+
+pub fn check_publication_input(view: DocumentView, row: StoredRevision, source: DocumentSourceReservation, owner_hash: &str, key: &str)
+    requires source.owner_hash@ == owner_hash@, source.document_id@ != view.id@, view.source_revision == 1, view.revision == 1, revision_reference(row, 1, source.sha256@, source.bytes, key@), {
+    let result = publication_input(&view, &[row], &source, owner_hash, key, None);
+    assert(result == Err(Corrupt)); // checks publication_input_result with check_publication_input in publication_input_boundary
+}
+
+pub fn check_authority_fields(authority: Authority)
+    requires checked_source_result(authority.source, Ok(())), authority.state is Reserved, authority.generation == 1, authority.delete_generation is None, authority.fence == 1, authority.lease is None, hex_result(vstd::utf8::encode_utf8(authority.reservation@), 64, true), {
+    let result = authority_fields(&authority, Some(1), Some(2), "key", "key", "source_commit");
+    assert(result == Err(Corrupt)); // checks authority_fields_result with check_authority_fields in authority_fields_boundary
+}
+
+pub fn check_charge_selection(source: DocumentSourceReservation) {
+    let result = charge_selection(true, Some(true), Some(false), [0; 3], [1; 3], &source, true);
+    assert(result == Err(NotFound)); // checks charge_selection_result with check_charge_selection in charge_selection_boundary
+}
+
+pub fn check_page_window() {
+    let mut rows = Vec::new();
+    rows.push(9u64);
+    rows.push(4u64);
+    let result = page_window(rows, 1);
+    assert(result.0@ =~= seq![9u64] && result.1); // checks page_window_result with check_page_window in page_window_boundary
+}
+
+pub fn check_upload_confirmation() {
+    let result = upload_confirmation(false, ("key", 7, 2, "bad"), ("key", 7, 2, "good"), true, 2);
+    assert(result is Ok && result->Ok_0.0[3] && result->Ok_0.1 == Err(Corrupt)); // checks upload_confirmation_result with check_upload_confirmation in upload_confirmation_boundary
+}
+
+pub fn check_fence_construction(generation: u64, reservation: String)
+    requires 1 <= generation <= 9007199254740991, hex_result(vstd::utf8::encode_utf8(reservation@),64,true),
+{
+    let ghost expected = reservation@;
+    let fence = DocumentSourceFence::new(generation, reservation.clone()).unwrap();
+    let observed_generation = fence.generation();
+    let observed_reservation = fence.reservation_id();
+    assert(observed_generation == generation && observed_reservation@ == expected); // checks fence_construction_result with check_fence_construction in fence_construction_boundary
+    let refused = DocumentSourceFence::new(0, reservation);
+    assert(refused == Err(Corrupt));
+}
+
+pub fn check_fence_generation(reservation: String)
+    requires hex_result(vstd::utf8::encode_utf8(reservation@),64,true)
+{
+    let fence = DocumentSourceFence::new(2, reservation).unwrap();
+    let result = fence.generation();
+    assert(result == 2); // checks fence_generation_result with check_fence_generation in fence_generation_boundary
+}
+
+pub fn check_fence_reservation(reservation: String)
+    requires hex_result(vstd::utf8::encode_utf8(reservation@),64,true)
+{
+    let ghost expected = reservation@;
+    let fence = DocumentSourceFence::new(2, reservation).unwrap();
+    let result = fence.reservation_id();
+    assert(result@ == expected); // checks fence_reservation_result with check_fence_reservation in fence_reservation_boundary
+}
+
+pub fn check_source_write(source: DocumentSourceReservation, reservation: String)
+    requires hex_result(vstd::utf8::encode_utf8(reservation@),64,true)
+{
+    let fence = DocumentSourceFence::new(2, reservation).unwrap();
+    let write = DocumentSourceWrite { source, fence: Some(fence) };
+    let result = write.generation();
+    assert(result == 2); // checks source_write_result with check_source_write in source_write_boundary
+}
+
+pub fn check_query_limit() {
+    let query = DocumentQuery { limit: None, cursor: None, q: None, scope: None };
+    let result = query.limit();
+    assert(result == 25); // checks query_limit_result with check_query_limit in query_limit_boundary
+}
+
+pub fn check_query_fields() {
+    let query = DocumentQuery { limit: Some(0), cursor: None, q: None, scope: None };
+    let result = query.validate();
+    assert(result == Err(Invalid)); // checks query_fields_result with check_query_fields in query_fields_boundary
+}
+
+pub fn check_listing_projection(metadata: DocumentView, shares: Vec<DocumentShare>)
+    requires metadata.id@.len() == 0
+{
+    let row = DocumentListing { metadata, shares };
+    let result = row.view("owner");
+    assert(result == Err(Corrupt)); // checks listing_projection_result with check_listing_projection in listing_projection_boundary
+}
+
+pub fn check_listed_owner_visibility(row: DocumentListing)
+    requires row.metadata.id@ == ""@,
+{
+    let result = listed_owner_visibility(row, "reader", true);
+    assert(result == Ok(None)); // checks listed_owner_visibility_result with check_listed_owner_visibility in listed_owner_visibility_boundary
+}
+
+pub fn check_listing_page(first: DocumentListing, second: DocumentListing, third: DocumentListing) {
+    let ghost middle = second.metadata.id@;
+    let mut rows = Vec::new();
+    rows.push(first);
+    rows.push(second);
+    rows.push(third);
+    let result = listing_page(rows, 2);
+    assert(result is Ok && result->Ok_0.0.len() == 2 && result->Ok_0.1 is Some && result->Ok_0.1->Some_0@ == middle); // checks listing_page_result with check_listing_page in listing_page_boundary
+}
+
+pub fn check_source_identity(left: DocumentSourceReservation, right: DocumentSourceReservation)
+    requires left.owner_hash@ == right.owner_hash@, left.document_id@ == right.document_id@, left.sha256@ == right.sha256@, left.bytes != right.bytes, {
+    let result = source_identity(&left, &right);
+    assert(!result); // checks source_identity_result with check_source_identity in source_identity_boundary
+}
+
+pub fn check_deletion_fence() {
+    let result = deletion_fence(0, true, 1);
+    assert(result == Err(Conflict)); // checks deletion_fence_result with check_deletion_fence in deletion_fence_boundary
+}
+
+pub fn check_grant_write() {
+    let result = grant_write(true, 1);
+    assert(result == Err(ShareRecipientUnavailable)); // checks grant_write_result with check_grant_write in grant_write_boundary
+}
+
+pub fn check_grant_retry(unknown: bool, transient: bool) {
+    let result = grant_retry(unknown, transient);
+    let ghost expected = if transient && !unknown { Ok(()) } else { Err(Unavailable) };
+    assert(result == expected); // checks grant_retry_result with check_grant_retry in grant_retry_boundary
+    let retry = grant_retry(false, true);
+    assert(retry == Ok(()));
+    let uncertain = grant_retry(true, true);
+    assert(uncertain == Err(Unavailable));
+}
+
+pub fn check_source_entry(rows: [StoredRevision;2])
+    requires rows[0].metadata.revision == 1, rows[1].metadata.revision == 7, {
+    let result = source_entry(&rows, None, 7);
+    assert(result is Ok && result->Ok_0.metadata.revision == 7); // checks source_entry_result with check_source_entry in source_entry_boundary
+}
+
+pub fn check_record_admission(view: DocumentView, caller: &str)
+    requires view.owner_subject@ != caller@, {
+    let result = record_admission(&view, &[], &[], caller, None, false);
+    assert(result == Err(NotFound)); // checks record_admission_result with check_record_admission in record_admission_boundary
+}
+
+pub fn check_token_input(token: &str)
+    requires hex_result(vstd::utf8::encode_utf8(token@),64,true), {
+    let result = token_input("owner", "owner", Some(token));
+    assert(result is None); // checks token_input_result with check_token_input in token_input_boundary
+}
+
+pub fn check_edit_revision() {
+    let command = Command::Revoke("subject".to_string(), 6);
+    let result = edit_revision(&command, 7, 1, false);
+    assert(result == Err(Conflict)); // checks edit_revision_result with check_edit_revision in edit_revision_boundary
+}
+
+pub fn check_legacy_cached() {
+    let result = legacy_cached(60_000_000_001, "cached", Some("cached"));
+    assert(!result); // checks legacy_cached_result with check_legacy_cached in legacy_cached_boundary
+}
+
+pub fn check_scan_position() {
+    let result = scan_position(ScanLane::Discovery, None, Some(-1));
+    assert(result == Err(Corrupt)); // checks scan_position_result with check_scan_position in scan_position_boundary
+}
+
+pub fn check_scan_write() {
+    let result = scan_write(ScanLane::Effect, 7, None);
+    assert(result is Ok && result->Ok_0.expected_serial == Some(7i64) && result->Ok_0.next_serial == 8); // checks scan_write_result with check_scan_write in scan_write_boundary
+}
+
+pub fn check_stored_links(row: StoredLink)
+    requires id_bytes_result(vstd::utf8::encode_utf8(row.metadata.id@), b"dln_"@,true), row.token_sha256@.len() == 0, {
+    let result = stored_links(&[row]);
+    assert(!result); // checks stored_links_result with check_stored_links in stored_links_boundary
+}
+
+pub fn check_stored_comments(row: DocumentComment)
+    requires id_bytes_result(vstd::utf8::encode_utf8(row.id@), b"dcm_"@,true), valid_subject_text(row.author_subject@), valid_comment_text(row.body@), {
+    let result = stored_comments(&[row], &[]);
+    assert(!result); // checks stored_comments_result with check_stored_comments in stored_comments_boundary
+}
+
+pub fn check_stored_history(view: DocumentView) {
+    let result = stored_history(&view, &[], &[]);
+    assert(!result); // checks stored_history_result with check_stored_history in stored_history_boundary
 }
 }

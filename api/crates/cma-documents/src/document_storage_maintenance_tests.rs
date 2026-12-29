@@ -1,8 +1,6 @@
 use super::{failure_tests, maintenance::StorageMaintenance, *};
 use crate::dependency_test_support::{assert_deadline, finish, Peer};
-use crate::document_artifacts::{
-    BlobDeletion, BlobMaintenanceError, DocumentBlobMaintenance,
-};
+use crate::document_artifacts::{BlobDeletion, BlobMaintenanceError, DocumentBlobMaintenance};
 use serde_json::json;
 
 fn config(peer: &Peer) -> DocumentStorageConfig {
@@ -268,6 +266,38 @@ async fn list_pages_are_bounded_and_cursor_is_opaque() {
         DocumentError::Corrupt
     );
     assert_eq!(peer.count(), 4);
+}
+
+#[tokio::test]
+async fn legacy_bucket_page_uses_sorted_unique_in_scope_keys_after_cursor() {
+    let mut peer = Peer::start().await;
+    let client = client(&peer, true);
+    let requested = prefix();
+    let base = format!("{}doc_{}/", requested, "b".repeat(32));
+    let key = |value: usize| format!("{base}{value:064x}.md");
+    let first_key = key(1);
+    let cursor = key(0);
+    let task = {
+        let client = client.clone();
+        let cursor = cursor.clone();
+        tokio::spawn(async move { client.list(&requested, Some(&cursor)).await })
+    };
+    authorize(&mut peer).await;
+    let native = peer.next().await;
+    assert!(native.uri.path().ends_with("/objects"));
+    native.respond(400, "");
+    let bucket = peer.next().await;
+    assert!(bucket.uri.path().ends_with("/buckets/fixture"));
+    let mut objects: Vec<_> = (0..=257)
+        .rev()
+        .map(|value| json!({"key": key(value)}))
+        .collect();
+    objects.push(json!({"key": first_key}));
+    objects.push(json!({"key": "outside-prefix"}));
+    bucket.json(json!({"data":{"objects":objects}}));
+    let page = finish(task).await.unwrap();
+    assert_eq!(page.keys, (1..=256).map(key).collect::<Vec<_>>());
+    assert_eq!(page.next.as_deref(), Some(key(256).as_str()));
 }
 
 #[tokio::test]

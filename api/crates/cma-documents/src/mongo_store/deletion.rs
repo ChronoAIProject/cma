@@ -213,7 +213,7 @@ async fn reconcile(
     Ok(true)
 }
 
-// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. The actual owner-fence, revision CAS and deletion obligation write order remain open.
+// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. deletion_fence requires one owner match and binds the revision CAS outcome. The order of the BSON writes remains open.
 async fn write(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -246,9 +246,7 @@ async fn write(
         .ok_or(DocumentError::Corrupt)?;
     quota::validate_row(&document, "document")?;
     let fenced = ledger.update_one(doc! {"_id": &owner_id, "kind": "owner", "fence": owner_row.get_i64("fence").map_err(|_| DocumentError::Corrupt)?}, doc! {"$inc": {"fence": 1_i64}}).session(&mut *session).await?;
-    if fenced.matched_count != 1 {
-        return Err(DocumentError::Conflict.into());
-    }
+    crate::rules::deletion_fence(fenced.matched_count, false, 0)?;
     let filter = doc! {"_id": &prior.receipt.id, "owner_subject": owner, "revision": prior.expected_revision as i64};
     let Some(live) = store
         .rows
@@ -265,7 +263,7 @@ async fn write(
         .replace_one(filter, replacement)
         .session(&mut *session)
         .await?;
-    if result.matched_count == 0 {
+    if !crate::rules::deletion_fence(fenced.matched_count, true, result.matched_count)? {
         return Ok(false);
     }
     ledger

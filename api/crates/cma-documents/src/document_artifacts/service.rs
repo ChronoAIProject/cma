@@ -150,7 +150,7 @@ impl DocumentService {
         let record = self.authorize(caller, id, token, false).await?;
         view(caller, token, &record)
     }
-    // formal: blocked — DocumentStore::list supplies raw order and DocumentAccountStanding::erasing supplies visibility. raw_page chooses the exact cursor before filters. The per-row list assembly and error propagation remain open.
+    // formal: blocked — DocumentStore::list supplies raw order and DocumentAccountStanding::erasing supplies visibility. listing_page binds the cursor and the retained prefix to the raw document rows before filtering. listed_owner_visibility consumes the observed erasure result, and ordered_results preserves visible order.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -159,29 +159,25 @@ impl DocumentService {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         query.validate()?;
-        let mut records = self.store.list(caller.subject.as_str(), query).await?;
-        let ids: Vec<_> = records.iter().map(|row| row.metadata.id.as_str()).collect();
-        let next = crate::rules::raw_page(&ids, query.limit())?.map(str::to_owned);
-        records.truncate(query.limit());
-        let mut items = Vec::new();
+        let records = self.store.list(caller.subject.as_str(), query).await?;
+        let (records, next) = listing_page(records, query.limit())?;
+        let mut observed = Vec::with_capacity(records.len());
         for row in records {
-            if self
+            let erasing = self
                 .account_erasing(&crate::SubjectId::new(&row.metadata.owner_subject), false)
-                .await?
-            {
-                continue;
-            }
+                .await?;
             // Inventory metadata and grants come from one atomic majority read.
             // Source retrieval independently checks current policy before delivery.
-            match row.view(caller.subject.as_str()) {
-                Ok(item) => items.push(item),
-                Err(DocumentError::NotFound) => {}
-                Err(e) => return Err(e),
-            }
+            observed.push(listed_owner_visibility(
+                row,
+                caller.subject.as_str(),
+                erasing,
+            )?);
         }
+        let items = crate::rules::ordered_results(observed);
         Ok(DocumentPage { items, next })
     }
-    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. select_revision, source_integrity and release cover the resulting decisions.
+    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, source_integrity and release cover the resulting decisions.
     pub async fn source(
         &self,
         caller: &Caller,
@@ -190,12 +186,11 @@ impl DocumentService {
         revision: Option<u64>,
     ) -> Result<DocumentSource, DocumentError> {
         let record = self.authorize(caller, id, token, false).await?;
-        let index = crate::rules::select_revision(
+        let source = crate::rules::source_entry(
             &record.revisions,
             revision,
             record.metadata.source_revision,
         )?;
-        let source = &record.revisions[index];
         let revision = source.metadata.revision;
         let bytes =
             tokio::time::timeout(Duration::from_secs(15), self.blobs.get(&source.object_key))
@@ -219,7 +214,7 @@ impl DocumentService {
             confirmed.map(|_| ()),
         )
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. The ordered revision filtering, truncation and recheck sequence remain open.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. page_window proves the retained prefix and continuation. The ordered revision selection and recheck sequence remain open.
     pub async fn revisions(
         &self,
         caller: &Caller,
@@ -230,15 +225,14 @@ impl DocumentService {
     ) -> Result<DocumentPage<DocumentRevision>, DocumentError> {
         page_limit(limit)?;
         let record = self.authorize(caller, id, token, false).await?;
-        let mut items: Vec<_> = record
+        let items: Vec<_> = record
             .revisions
             .into_iter()
             .filter(|r| r.metadata.revision > after)
             .map(|r| r.metadata)
             .take(usize::from(limit) + 1)
             .collect();
-        let more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
+        let (items, more) = crate::rules::page_window(items, usize::from(limit));
         let next = if more {
             items.last().map(|r| r.revision.to_string())
         } else {
@@ -247,7 +241,7 @@ impl DocumentService {
         self.authorize(caller, id, token, false).await?;
         Ok(DocumentPage { items, next })
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by fixes stored comment ordering. Filtering, limit and final authorization remain outside the proof.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by fixes stored comment ordering. page_window proves the retained prefix and continuation. Filtering and final authorization remain open.
     pub async fn comments(
         &self,
         caller: &Caller,
@@ -267,8 +261,7 @@ impl DocumentService {
             .filter(|r| after.is_none_or(|a| r.id.as_str() > a))
             .collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
-        let more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
+        let (items, more) = crate::rules::page_window(items, usize::from(limit));
         let next = if more {
             items.last().map(|r| r.id.clone())
         } else {
@@ -291,7 +284,7 @@ impl DocumentService {
             .map(|l| l.metadata)
             .collect())
     }
-    // formal: blocked — DocumentAccountStanding and DocumentStore::get provide caller status, record presence and owner status in order. authorize_access applies the requested access policy to the live record.
+    // formal: blocked — DocumentAccountStanding and DocumentStore::get provide caller status, record presence and owner status in order. caller_gate and record_admission bind the actual ID, owner, caller, shares, links and comment right.
     pub(super) async fn authorize(
         &self,
         caller: &Caller,
@@ -299,13 +292,24 @@ impl DocumentService {
         token: Option<&str>,
         comment: bool,
     ) -> Result<StoredDocument, DocumentError> {
-        principal(caller)?;
-        self.require_account_available(&caller.subject).await?;
-        if !valid_id(id, "doc_") {
-            return Err(DocumentError::NotFound);
-        }
+        let principal = principal(caller);
+        let standing = if principal.is_ok() {
+            self.require_account_available(&caller.subject).await
+        } else {
+            Ok(())
+        };
+        crate::rules::caller_gate(principal, standing, id)?;
         let record = self.store.get(id).await?.ok_or(DocumentError::NotFound)?;
-        crate::rules::authorize_access(access(caller, token, &record), comment)?;
+        let subject = caller.subject.as_str();
+        let digest = presented_digest(&record.metadata.owner_subject, subject, token);
+        crate::rules::record_admission(
+            &record.metadata,
+            &record.shares,
+            &record.links,
+            subject,
+            digest.as_deref(),
+            comment,
+        )?;
         self.require_account_available(&crate::SubjectId::new(&record.metadata.owner_subject))
             .await?;
         Ok(record)
@@ -343,16 +347,18 @@ impl DocumentService {
         Ok(write)
     }
 }
-// formal: blocked — Sha256::digest maps a valid presented token to a stored digest. current_access proves exact owner, direct and linked precedence using that digest.
+// formal: blocked — SHA-256 hashes the original token selected by token_input.
+fn presented_digest(owner: &str, subject: &str, token: Option<&str>) -> Option<String> {
+    crate::rules::token_input(owner, subject, token).map(|token| digest(token.as_bytes()))
+}
+// formal: blocked — presented_digest invokes SHA-256 after token_input. current_access binds ownership, grants and links to the resulting digest.
 pub(super) fn access(
     caller: &Caller,
     token: Option<&str>,
     record: &StoredDocument,
 ) -> Result<DocumentAccess, DocumentError> {
     let subject = caller.subject.as_str();
-    let digest = token
-        .filter(|token| record.metadata.owner_subject != subject && valid_token(token))
-        .map(|token| digest(token.as_bytes()));
+    let digest = presented_digest(&record.metadata.owner_subject, subject, token);
     crate::rules::current_access(
         &record.metadata.owner_subject,
         subject,

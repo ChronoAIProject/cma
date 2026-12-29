@@ -219,7 +219,7 @@ impl MongoDocumentQuotaStore {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. permit_charge, existing_charge and charge_plan check charge and ordered effects on those facts.
+    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. charge_selection checks deletion, exact object and document charges and the ordered effects for the source bytes. The driver supplies the actual rows and results.
     async fn reserve_transaction(
         &self,
         source: &DocumentSourceReservation,
@@ -265,19 +265,32 @@ impl MongoDocumentQuotaStore {
             .find_one(doc! {"_id": object.get_str("_id").map_err(|_| DocumentError::Corrupt)?})
             .session(&mut *session)
             .await?;
-        if crate::rules::existing_charge(existing.map(|row| row == object))? {
-            return self.reserve_authority(source, true, enabled, session).await;
-        }
+        let object_charge = existing.map(|row| row == object);
         let document = document_row(source);
-        let existing = self
-            .rows
-            .find_one(doc! {"_id": document.get_str("_id").map_err(|_| DocumentError::Corrupt)?})
-            .session(&mut *session)
-            .await?;
-        let new_document = !crate::rules::existing_charge(existing.map(|row| row == document))?;
+        let document_charge = if object_charge.is_none() {
+            self.rows
+                .find_one(
+                    doc! {"_id": document.get_str("_id").map_err(|_| DocumentError::Corrupt)?},
+                )
+                .session(&mut *session)
+                .await?
+                .map(|row| row == document)
+        } else {
+            None
+        };
+        let plan = crate::rules::charge_selection(
+            deleted,
+            object_charge,
+            document_charge,
+            usage,
+            self.limits,
+            source,
+            enabled,
+        )?;
+        let Some(plan) = plan else {
+            return self.reserve_authority(source, true, enabled, session).await;
+        };
         use crate::rules::ChargeEffect::*;
-        let plan =
-            crate::rules::charge_plan(usage, self.limits, new_document, source.bytes, enabled)?;
         for effect in plan {
             match effect {
                 Skip => {}

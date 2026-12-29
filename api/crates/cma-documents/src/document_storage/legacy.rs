@@ -10,16 +10,15 @@ use zeroize::Zeroizing;
 pub(super) type SerializedToken = Mutex<Option<(Zeroizing<String>, Instant)>>;
 
 impl StorageDocuments {
-    // formal: blocked — tokio::sync::Mutex serializes cache access. Instant::now and reqwest token exchange supply expiry and response content, and serde_json decodes the reply. Legacy cache admission remains open.
+    // formal: blocked — tokio::sync::Mutex serializes cache access. Instant::now and reqwest token exchange supply expiry and response content, and serde_json decodes the reply. legacy_cached and token_reply enforce the expiry margin, rejection match and token bounds.
     async fn serialized_token(
         &self,
         rejected: Option<&str>,
     ) -> Result<Zeroizing<String>, DocumentError> {
         let mut guard = self.legacy_token.lock().await;
         if let Some((token, expires)) = guard.as_ref() {
-            if *expires > Instant::now() + Duration::from_secs(60)
-                && rejected != Some(token.as_str())
-            {
+            let remaining = expires.saturating_duration_since(Instant::now()).as_nanos();
+            if crate::rules::legacy_cached(remaining, token.as_str(), rejected) {
                 return Ok(token.clone());
             }
         }
@@ -48,13 +47,7 @@ impl StorageDocuments {
         let bytes = bounded(response, 16 * 1024).await?;
         let auth: TokenReply =
             serde_json::from_slice(&bytes).map_err(|_| DocumentError::Unavailable)?;
-        if auth.access_token.is_empty()
-            || auth.access_token.len() > 16 * 1024
-            || auth.expires_in < 120
-            || auth.expires_in > 86_400
-        {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::token_reply(&auth.access_token, auth.expires_in)?;
         let token = Zeroizing::new(auth.access_token);
         *guard = Some((
             token.clone(),

@@ -191,7 +191,7 @@ struct StoredMetadata {
 }
 
 impl StorageDocuments {
-    // formal: blocked — reqwest supplies the HTTP response and serde_json::from_slice decodes the upload receipt. upload_receipt and accept_upload check the exact fields. metrics and tracing receive each mismatch.
+    // formal: blocked — reqwest supplies the HTTP response and serde_json::from_slice decodes the upload receipt. upload_confirmation checks the decoded key, length, generation, digest and fence in telemetry order. metrics and tracing receive each mismatch.
     async fn put_object(
         &self,
         key: &str,
@@ -223,7 +223,7 @@ impl StorageDocuments {
             .map_err(|failure| failure.error)?;
         let receipt: StoredReply = serde_json::from_slice(&bounded(response, 16 * 1024).await?)
             .map_err(|_| DocumentError::Corrupt)?;
-        let errors = crate::rules::upload_receipt(
+        let (errors, decision) = crate::rules::upload_confirmation(
             receipt.error.is_some(),
             (
                 &receipt.data.key,
@@ -245,7 +245,7 @@ impl StorageDocuments {
                 tracing::warn!(target: "cma::document_storage", parent: None, field, "document storage receipt mismatch");
             }
         }
-        crate::rules::accept_upload(errors)
+        decision
     }
     // formal: blocked — reqwest reads and tokio::time::sleep use a live deadline, while Uuid::new_v4 supplies jitter. Selection of the final transport retry remains open.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {

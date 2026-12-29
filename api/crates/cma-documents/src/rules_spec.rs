@@ -365,8 +365,11 @@ pub open spec fn linked_result(links: Seq<StoredLink>, digest: &str, result: Opt
     }
 }
 pub open spec fn reference(rev: StoredRevision, revision: u64, sha: &str, bytes: u64, key: &str) -> bool {
-    rev.metadata.revision == revision && rev.metadata.sha256@ == sha@
-        && rev.metadata.size_bytes == bytes && rev.object_key@ == key@
+    revision_reference(rev, revision, sha@, bytes, key@)
+}
+pub open spec fn revision_reference(rev: StoredRevision, revision: u64, sha: Seq<char>, bytes: u64, key: Seq<char>) -> bool {
+    rev.metadata.revision == revision && rev.metadata.sha256@ == sha
+        && rev.metadata.size_bytes == bytes && rev.object_key@ == key
 }
 pub open spec fn no_reference(rows: Seq<StoredRevision>, revision: u64, sha: &str, bytes: u64, key: &str, end: int) -> bool {
     forall|i:int| 0 <= i < end ==> !reference(#[trigger] rows[i], revision, sha, bytes, key)
@@ -717,7 +720,10 @@ pub open spec fn title_facts(value: Seq<char>, rest: Seq<char>, nonblank: bool, 
     text_controls(value, rest, controls) && nonblank == has_nonblank(value, value.len() - rest.len())
 }
 pub open spec fn subject_text_result(value: &str, result: bool) -> bool {
-    result == (1 <= vstd::utf8::encode_utf8(value@).len() <= 255 && !has_control(value@, value@.len() as int))
+    result == valid_subject_text(value@)
+}
+pub open spec fn valid_subject_text(value: Seq<char>) -> bool {
+    1 <= vstd::utf8::encode_utf8(value).len() <= 255 && !has_control(value, value.len() as int)
 }
 pub open spec fn title_text_result(value: &str, result: bool) -> bool {
     result == (vstd::utf8::encode_utf8(value@).len() <= 240 && has_nonblank(value@, value@.len() as int) && !has_control(value@, value@.len() as int))
@@ -872,7 +878,10 @@ pub open spec fn replay_outcome_result(outcome: DocumentMutation, current: Resul
 }
 
 pub open spec fn current_access_result(owner: &str, caller: &str, shares: Seq<DocumentShare>, links: Seq<StoredLink>, token: Option<&str>, result: Result<DocumentAccess,DocumentError>) -> bool {
-    if owner@ == caller@ { result == Ok(DocumentAccess::Owner) }
+    bound_access_result(owner@, caller, shares, links, token, result)
+}
+pub open spec fn bound_access_result(owner: Seq<char>, caller: &str, shares: Seq<DocumentShare>, links: Seq<StoredLink>, token: Option<&str>, result: Result<DocumentAccess,DocumentError>) -> bool {
+    if owner == caller@ { result == Ok(DocumentAccess::Owner) }
     else {
         exists|direct:Option<DocumentPermission>, linked:Option<DocumentPermission>| direct_result(shares, caller, direct)
             && (token is None && linked is None || token is Some && linked_result(links, token->Some_0, linked))
@@ -936,7 +945,10 @@ pub open spec fn write_budget_result(enabled: bool, revocation: bool, receipts: 
 }
 
 pub open spec fn checked_comment_result(value: &str, result: bool) -> bool {
-    result == (vstd::utf8::encode_utf8(value@).len() <= 8192 && has_nonblank(value@,value@.len() as int) && !value@.contains('\0'))
+    result == valid_comment_text(value@)
+}
+pub open spec fn valid_comment_text(value: Seq<char>) -> bool {
+    vstd::utf8::encode_utf8(value).len() <= 8192 && has_nonblank(value,value.len() as int) && !value.contains('\0')
 }
 
 pub open spec fn comment_facts(value: Seq<char>, rest: Seq<char>, nonblank: bool, nul: bool) -> bool {
@@ -977,6 +989,55 @@ pub open spec fn fuzzy_recipient_result(caller: &str, subject: &str, erasing: bo
 
 pub open spec fn grant_view_result(grant: DocumentShare, display_name: Option<String>, result: DocumentShareView) -> bool {
     result.subject == grant.subject && result.permission == grant.permission && result.display_name == display_name
+}
+
+pub open spec fn bucket_retention_result(keys: Seq<String>, cursor: Option<&str>, result: Seq<String>) -> bool {
+    result == bucket_retained(keys, cursor)
+}
+
+pub open spec fn bucket_eligible(key: String, cursor: Option<&str>) -> bool {
+    cursor is None || after_cursor_result(vstd::utf8::encode_utf8(key@), vstd::utf8::encode_utf8(cursor->Some_0@), true)
+}
+
+pub open spec fn bucket_retained(keys: Seq<String>, cursor: Option<&str>) -> Seq<String>
+    decreases keys.len()
+{
+    if keys.len() == 0 {
+        Seq::empty()
+    } else {
+        let key = keys.last();
+        let prior = bucket_retained(keys.drop_last(), cursor);
+        if bucket_eligible(key, cursor) && (prior.len() == 0 || prior.last()@ != key@) {
+            prior.push(key)
+        } else {
+            prior
+        }
+    }
+}
+
+pub mod bucket_proofs {
+use super::*;
+
+pub broadcast proof fn bucket_step(keys: Seq<String>, cursor: Option<&str>, end: int)
+    requires 0 <= end < keys.len()
+    ensures
+        #[trigger] bucket_retained(keys.take(end + 1), cursor)
+        == if bucket_eligible(keys[end], cursor)
+                && (bucket_retained(keys.take(end), cursor).len() == 0 || bucket_retained(keys.take(end), cursor).last()@ != keys[end]@) {
+            bucket_retained(keys.take(end), cursor).push(keys[end])
+        } else {
+            bucket_retained(keys.take(end), cursor)
+        },
+{
+    assert(keys.take(end + 1).drop_last() =~= keys.take(end));
+    assert(keys.take(end + 1).last() == keys[end]);
+}
+
+pub broadcast proof fn bucket_complete(keys: Seq<String>, cursor: Option<&str>)
+    ensures #[trigger] bucket_retained(keys.take(keys.len() as int), cursor) == bucket_retained(keys, cursor),
+{
+    assert(keys.take(keys.len() as int) =~= keys);
+}
 }
 
 pub open spec fn bucket_cursor_result(keys: Seq<String>, result: Option<&str>) -> bool {
@@ -1026,10 +1087,13 @@ pub open spec fn stored_origin_result(runtime: Option<&str>, origin: Option<&str
 }
 
 pub open spec fn stored_entry_result(entry: &StoredRevision, previous: u64, current: u64, expected_key: &str, result: bool) -> bool {
+    result == valid_history_entry(entry, previous, current, expected_key@)
+}
+pub open spec fn valid_history_entry(entry: &StoredRevision, previous: u64, current: u64, expected_key: Seq<char>) -> bool {
     let meta = entry.metadata;
-    result == (previous < meta.revision <= current && hex_result(vstd::utf8::encode_utf8(meta.sha256@), 64, true)
+    previous < meta.revision <= current && hex_result(vstd::utf8::encode_utf8(meta.sha256@), 64, true)
         && 1 <= meta.size_bytes <= 1048576 && vstd::utf8::encode_utf8(meta.title@).len() <= 240 && has_nonblank(meta.title@,meta.title@.len() as int) && !has_control(meta.title@,meta.title@.len() as int)
-        && 1 <= vstd::utf8::encode_utf8(meta.author_subject@).len() <= 255 && !has_control(meta.author_subject@,meta.author_subject@.len() as int) && entry.object_key@ == expected_key@)
+        && 1 <= vstd::utf8::encode_utf8(meta.author_subject@).len() <= 255 && !has_control(meta.author_subject@,meta.author_subject@.len() as int) && entry.object_key@ == expected_key
 }
 
 pub open spec fn claim_veto_result(authority: &Authority, active: bool, terminal: bool, referenced: bool, now: i64, result: bool) -> bool {
@@ -1104,5 +1168,561 @@ pub open spec fn accounting_evidence_result<T>(key: String, input: Result<Option
 pub open spec fn directory_port_result<T>(port: Option<T>, result: Result<T, DocumentError>) -> bool {
     (port is None ==> result == Err(DocumentError::RecipientDirectoryUnavailable))
         && (port is Some ==> result == Ok(port->Some_0))
+}
+
+pub open spec fn store_link_result(before: Seq<StoredLink>, after: Seq<StoredLink>, token: String, metadata: DocumentLink, result: Result<(), DocumentError>) -> bool {
+    let duplicate = exists|i:int| 0 <= i < before.len() && #[trigger] before[i].token_sha256@ == token@;
+    if before.len() >= 32 { result == Err(DocumentError::Capacity) && after == before }
+    else if duplicate { result == Err(DocumentError::Conflict) && after == before }
+    else { result == Ok(()) && after == before.push(StoredLink { metadata, token_sha256: token }) }
+}
+
+pub open spec fn store_comment_result(before: Seq<DocumentComment>, after: Seq<DocumentComment>, rows: Seq<StoredRevision>, requested: Option<u64>, latest: u64, value: DocumentComment, result: Result<(), DocumentError>) -> bool {
+    let revision = requested.unwrap_or(latest);
+    let present = exists|i:int| 0 <= i < rows.len() && #[trigger] rows[i].metadata.revision == revision;
+    if before.len() >= 256 { result == Err(DocumentError::Capacity) && after == before }
+    else if !present { result == Err(DocumentError::Invalid) && after == before }
+    else { result == Ok(()) && after == before.push(DocumentComment { document_revision: revision, ..value }) }
+}
+
+pub open spec fn record_revision_result(before: Seq<StoredRevision>, after: Seq<StoredRevision>, live: &DocumentView, updated: &DocumentView, key: String, author: String, result: Result<(), DocumentError>) -> bool {
+    let new = StoredRevision { metadata: DocumentRevision { revision: live.revision, title: live.title, sha256: live.sha256, size_bytes: live.size_bytes, created_at: live.updated_at, author_subject: author }, object_key: key };
+    if before.len() >= 256 { result == Err(DocumentError::Capacity) && after == before && *updated == *live }
+    else { result == Ok(()) && *updated == (DocumentView { source_revision: live.revision, ..*live }) && after == before.push(new) }
+}
+
+pub open spec fn comment_removal_result(comments: Seq<DocumentComment>, id: &str, owner: &str, caller: &str, result: Result<(), DocumentError>) -> bool {
+    let allowed = exists|i:int| 0 <= i < comments.len() && #[trigger] comments[i].id@ == id@ && no_comment(comments, id, i)
+        && (owner@ == caller@ || comments[i].author_subject@ == caller@);
+    result == if allowed { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+
+pub open spec fn no_comment(rows: Seq<DocumentComment>, id: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] rows[i].id@ != id@
+}
+
+pub open spec fn publication_custody_result(authority: &Authority, source: &DocumentSourceReservation, fence: Option<(u64, &str)>, terminal: bool, result: Result<(), DocumentError>) -> bool {
+    let same = authority.source.owner_hash@ == source.owner_hash@ && authority.source.document_id@ == source.document_id@
+        && authority.source.sha256@ == source.sha256@ && authority.source.bytes == source.bytes;
+    let admitted = match fence {
+        None => authority.generation == 1,
+        Some((generation,reservation)) => authority.generation == generation && authority.reservation@ == reservation@,
+    };
+    let published = authority.state is Published || (terminal && (authority.state is DeletePending || authority.state is Settled));
+    result == if same && admitted && published { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+
+pub open spec fn claim_target_result(authority: &Authority, live: Option<&[StoredRevision]>, terminal: bool, key: &str, now: i64, result: bool) -> bool {
+    let referenced = live is Some && !no_object_key(live->Some_0@, key, live->Some_0@.len() as int);
+    result == (published_reclaim_result(authority.state, live is Some, terminal, true)
+        && claim_eligible_result(authority.state, referenced, authority.updated_at, now, true))
+}
+
+pub open spec fn owner_fenced_result(matches: u64, result: Result<(), DocumentError>) -> bool {
+    result == if matches == 1 { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn reservation_written_result(authority: Authority, matches: u64, result: Result<Authority,DocumentError>) -> bool {
+    result == if matches == 1 { Ok(authority) } else { Err(DocumentError::Unavailable) }
+}
+
+pub open spec fn legacy_reservation_result(marker: Option<bool>, charged: bool, enabled: bool, result: Result<Option<bool>,DocumentError>) -> bool {
+    let bad = marker is Some && (marker == Some(false) || !charged);
+    result == if bad { Err(DocumentError::Corrupt) } else if enabled { Ok(Some(marker is Some)) } else { Ok(None) }
+}
+
+pub open spec fn legacy_blob_write_result(generation: u64, result: Result<(),DocumentError>) -> bool {
+    result == if generation == 1 { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+
+pub open spec fn delete_http_status_result(status: u16, result: Option<bool>) -> bool {
+    &&& (result == Some(true)) == (status == 200 || status == 204)
+    &&& (result == Some(false)) == (status == 404)
+    &&& (result is None) == (status != 200 && status != 204 && status != 404)
+}
+
+pub open spec fn claim_plan_result(before: &Authority, after: &Authority, matches: u64, row: ClaimRow, holder: String, now: i64, result: Result<(ClaimWrite,u64,String),DocumentError>) -> bool {
+    let end = if now as int + 90000 > i64::MAX as int { i64::MAX } else { (now as int + 90000) as i64 };
+    let lease = Lease { holder, until: end };
+    if matches != 1 { result == Err(DocumentError::Corrupt) && *after == *before }
+    else { match result {
+        Ok(value) => {
+            let legacy = row is Legacy;
+            let present = matches!(row, ClaimRow::Legacy { present: true });
+            &&& (value.0 is ReplaceCurrent) == !legacy
+            &&& (value.0 is UpgradeLegacy) == present
+            &&& (value.0 is Insert) == (legacy && !present)
+            &&& value.2 == holder && claim_authority_result(before,after,lease,now,Ok(value.1))
+        },
+        Err(error) => claim_authority_result(before,after,lease,now,Err(error)),
+    } }
+}
+
+pub open spec fn caller_gate_result(principal: Result<(), DocumentError>, standing: Result<(),DocumentError>, id: &str, result: Result<(),DocumentError>) -> bool {
+    result == if principal is Err { principal } else if standing is Err { standing }
+        else if id_bytes_result(vstd::utf8::encode_utf8(id@), b"doc_"@, true) { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+
+pub open spec fn fresh_delivery_result<T>(output: T, authorized: Result<(),DocumentError>, guard: Result<(),DocumentError>, result: Result<T,DocumentError>) -> bool {
+    result == match (authorized, guard) {
+        (Err(error), _) | (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(output),
+    }
+}
+
+pub open spec fn mutation_outcome_result<T>(attempt: usize, stored: Result<bool,DocumentError>, outcome: T, result: Result<Option<T>,DocumentError>) -> bool {
+    result == match stored {
+        Err(error) => Err(error),
+        Ok(true) => Ok(Some(outcome)),
+        Ok(false) => if attempt < 3 { Ok(None) } else { Err(DocumentError::Conflict) },
+    }
+}
+
+pub open spec fn delete_outcome_result<T>(stored: Result<bool,DocumentError>, receipt: T, result: Result<Option<T>,DocumentError>) -> bool {
+    result == match stored {
+        Err(error) => Err(error),
+        Ok(false) => Ok(None),
+        Ok(true) => Ok(Some(receipt)),
+    }
+}
+
+pub open spec fn standing_result(erasing: Result<bool,DocumentError>, result: Result<(),DocumentError>) -> bool {
+    result == match erasing {
+        Err(error) => Err(error),
+        Ok(false) => Ok(()),
+        Ok(true) => Err(DocumentError::AccountDeletionInProgress),
+    }
+}
+
+pub open spec fn visible_listing_result(erasing: bool, view: Result<DocumentView,DocumentError>, result: Result<Option<DocumentView>,DocumentError>) -> bool {
+    result == if erasing || view == Err(DocumentError::NotFound) { Ok(None) }
+        else if view is Ok { Ok(Some(view->Ok_0)) } else { Err(view->Err_0) }
+}
+
+pub open spec fn standing_probe_result<T>(port: Option<T>, fresh: bool, result: StandingProbe<T>) -> bool {
+    match result {
+        StandingProbe::Unconfigured => port is None,
+        StandingProbe::Authoritative(value) => fresh && port == Some(value),
+        StandingProbe::Cached(value) => !fresh && port == Some(value),
+    }
+}
+
+pub open spec fn namespace_gate_result(enabled: bool, bound: bool, stored: Option<&str>, requested: Option<&str>, result: Result<(),DocumentError>) -> bool {
+    let valid = stored is Some && requested is Some && stored->Some_0@ == requested->Some_0@
+        && hex_result(vstd::utf8::encode_utf8(requested->Some_0@),64,true);
+    result == if !(enabled || bound) || valid { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+
+pub open spec fn reader_priority_result(validated: Result<(),DocumentError>, measured: Result<usize,DocumentError>, grants: usize, links: usize, result: Result<(),DocumentError>) -> bool {
+    result == if validated is Err { validated }
+        else if measured is Err { Err(measured->Err_0) }
+        else if metadata_result(grants,links,measured->Ok_0,true) { Ok(()) }
+        else { Err(DocumentError::Capacity) }
+}
+
+pub open spec fn ordered_results_result<T>(rows: Seq<Option<T>>, result: Seq<T>) -> bool {
+    result == visible_rows(rows)
+}
+pub open spec fn visible_rows<T>(rows: Seq<Option<T>>) -> Seq<T>
+    decreases rows.len()
+{
+    if rows.len() == 0 {
+        Seq::empty()
+    } else {
+        match rows.last() {
+            Some(value) => visible_rows(rows.drop_last()).push(value),
+            None => visible_rows(rows.drop_last()),
+        }
+    }
+}
+pub mod projection_proofs {
+use super::*;
+pub broadcast proof fn visible_complete<T>(rows: Seq<Option<T>>)
+    ensures #[trigger] visible_rows(rows.take(rows.len() as int)) == visible_rows(rows),
+{
+    assert(rows.take(rows.len() as int) =~= rows);
+}
+
+pub broadcast proof fn visible_step<T>(rows: Seq<Option<T>>, end: int)
+    requires 0 <= end < rows.len()
+    ensures #[trigger] visible_rows(rows.take(end + 1))
+        == match rows[end] {
+            Some(value) => visible_rows(rows.take(end)).push(value),
+            None => visible_rows(rows.take(end)),
+        },
+{
+    assert(rows.take(end + 1).drop_last() =~= rows.take(end));
+    assert(rows.take(end + 1).last() == rows[end]);
+}
+}
+
+pub open spec fn edit_action_result(command: &Command, checked: Result<(),DocumentError>, existing: Option<&str>, requested: &str, result: Result<EditAction,DocumentError>) -> bool {
+    let admissible = checked is Ok && existing is None;
+    let replay = checked is Ok && existing is Some && existing->Some_0@ == requested@;
+    let conflict = checked is Ok && existing is Some && existing->Some_0@ != requested@;
+    &&& checked is Err ==> result == Err(checked->Err_0)
+    &&& checked is Ok ==> (result == Err(DocumentError::IdempotencyConflict)) == conflict
+    &&& (result == Ok(EditAction::Replay)) == replay
+    &&& (result == Ok(EditAction::Apply)) == (admissible && !(command is Grant))
+    &&& match (command, result) {
+        (Command::Grant(subject, _), Ok(EditAction::CheckRecipient(recipient))) =>
+            admissible && recipient@ == subject@,
+        (Command::Grant(_, _), _) => !admissible,
+        (_, Ok(EditAction::CheckRecipient(_))) => false,
+        _ => true,
+    }
+}
+
+pub open spec fn edit_commit_result(command: &Command, checked: Result<(),DocumentError>, source: bool, result: Result<(CommitTarget,Option<&str>),DocumentError>) -> bool {
+    match result {
+        Err(error) => checked == Err(error),
+        Ok(value) => {
+            &&& checked is Ok
+            &&& (value.0 is Recipient) == (command is Grant)
+            &&& (value.0 is Source) == (!(command is Grant) && source)
+            &&& (value.0 is Metadata) == (!(command is Grant) && !source)
+            &&& match command {
+                Command::Grant(subject, _) => value.1 is Some && value.1->Some_0@ == subject@,
+                _ => value.1 is None,
+            }
+        }
+    }
+}
+
+pub open spec fn cache_decision_result(remaining: Option<u128>, ahead: u128, flight: bool, ready: bool, result: Result<(bool, bool), DocumentError>) -> bool {
+    let usable = remaining is Some && remaining->Some_0 > 60000000000;
+    let start = !flight && ready && (!usable || remaining->Some_0 < ahead);
+    result == if !usable && !flight && !ready { Err(DocumentError::Unavailable) }
+        else { Ok((usable, start)) }
+}
+
+pub open spec fn token_reply_result(token: &str, seconds: u64, result: Result<(), DocumentError>) -> bool {
+    let valid = 1 <= vstd::utf8::encode_utf8(token@).len() <= 16384 && 120 <= seconds <= 86400;
+    result == if valid { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+
+pub open spec fn lost_delete_result<T>(stored: Result<Option<T>, DocumentError>, result: Result<T, DocumentError>) -> bool {
+    result == match stored {
+        Err(error) => Err(error),
+        Ok(None) => Err(DocumentError::Conflict),
+        Ok(Some(receipt)) => Ok(receipt),
+    }
+}
+
+pub open spec fn reservation_choice_result(authority: &Authority, source: &DocumentSourceReservation, charged: bool, result: Result<bool, DocumentError>) -> bool {
+    let same = authority.source.owner_hash@ == source.owner_hash@ && authority.source.document_id@ == source.document_id@
+        && authority.source.sha256@ == source.sha256@ && authority.source.bytes == source.bytes;
+    let settled = authority.state is Settled;
+    result == if same && charged != settled { Ok(settled) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn settlement_debit_result(source: &DocumentSourceReservation, removed: u64, active: bool, other: bool, slot: bool, result: Result<[i64; 3], DocumentError>) -> bool {
+    let release = !active && !other && slot;
+    match result {
+        Err(error) => removed != 1 && error == DocumentError::Corrupt,
+        Ok(debit) => removed == 1 && debit[0] == (if release { 1i64 } else { 0i64 })
+            && debit[1] == source.bytes as i64 && debit[2] == 1,
+    }
+}
+
+pub open spec fn write_priority_result(enabled: bool, revoke: bool, receipts: usize, measured: Result<usize, DocumentError>, aggregate: Result<(), DocumentError>, result: Result<(), DocumentError>) -> bool {
+    let ordinary = !(enabled && revoke);
+    result == if ordinary && receipts > 1024 { Err(DocumentError::Capacity) }
+        else if ordinary && measured is Err { Err(measured->Err_0) }
+        else if ordinary && measured->Ok_0 > 12582912 { Err(DocumentError::Capacity) }
+        else { aggregate }
+}
+
+pub open spec fn retained_links(rows: Seq<StoredLink>, id: &str) -> Seq<StoredLink> {
+    rows.filter(|row:StoredLink| row.metadata.id@ != id@)
+}
+
+pub open spec fn revoke_links_result(before: Seq<StoredLink>, after: Seq<StoredLink>, id: &str, result: Result<(), DocumentError>) -> bool {
+    let retained = retained_links(before, id);
+    let removed = retained.len() != before.len();
+    &&& after == retained
+    &&& result == if removed { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+
+pub open spec fn link_prefix(rows: Seq<StoredLink>, id: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] rows[i].metadata.id@ != id@
+}
+pub open spec fn link_retained(before: Seq<StoredLink>, after: Seq<StoredLink>, id: &str) -> bool {
+    retained_links(before, id) == retained_links(after, id)
+        && (before.len() == after.len() ==> before == after)
+}
+pub mod link_proofs {
+use super::*;
+pub broadcast proof fn removed_link(rows: Seq<StoredLink>, id: &str, at: int)
+    requires 0 <= at < rows.len(), rows[at].metadata.id@ == id@
+    ensures #[trigger] retained_links(rows.remove(at), id) == retained_links(rows, id)
+{
+    reveal_with_fuel(Seq::filter, 2);
+    let keep = |row:StoredLink| row.metadata.id@ != id@;
+    let head = rows.take(at);
+    let item = seq![rows[at]];
+    let rest = rows.skip(at+1);
+    assert(rows =~= (head + item) + rest);
+    assert(rows.remove(at) =~= head + rest);
+    Seq::filter_distributes_over_add(head, item, keep);
+    Seq::filter_distributes_over_add(head + item, rest, keep);
+    Seq::filter_distributes_over_add(head, rest, keep);
+    assert(item.last() == rows[at]);
+    assert(item.drop_last() =~= Seq::empty());
+    assert(!keep(item.last()));
+    assert(item.filter(keep) =~= Seq::empty());
+    assert((head + item).filter(keep) =~= head.filter(keep));
+}
+pub broadcast proof fn unchanged_link(rows: Seq<StoredLink>, id: &str)
+    requires #[trigger] link_prefix(rows, id, rows.len() as int)
+    ensures retained_links(rows, id) == rows
+    decreases rows.len()
+{
+    reveal(Seq::filter);
+    if rows.len() > 0 {
+        let prefix = rows.drop_last();
+        assert(link_prefix(prefix, id, prefix.len() as int));
+        unchanged_link(prefix, id);
+        assert(prefix.push(rows.last()) =~= rows);
+    }
+}
+
+}
+
+pub open spec fn retained_comments(rows: Seq<DocumentComment>, id: &str) -> Seq<DocumentComment> {
+    rows.filter(|row:DocumentComment| row.id@ != id@)
+}
+
+pub open spec fn erase_comments_result(before: Seq<DocumentComment>, after: Seq<DocumentComment>, id: &str, owner: &str, caller: &str, result: Result<(), DocumentError>) -> bool {
+    let retained = retained_comments(before, id);
+    if comment_removal_result(before, id, owner, caller, Ok(())) {
+        result == Ok(()) && after == retained
+    } else {
+        result == Err(DocumentError::NotFound) && after == before
+    }
+}
+
+pub open spec fn comment_prefix(rows: Seq<DocumentComment>, id: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] rows[i].id@ != id@
+}
+pub open spec fn comment_retained(before: Seq<DocumentComment>, after: Seq<DocumentComment>, id: &str) -> bool {
+    retained_comments(before, id) == retained_comments(after, id)
+        && (before.len() == after.len() ==> before == after)
+}
+pub mod comment_proofs {
+use super::*;
+pub broadcast proof fn removed_comment(rows: Seq<DocumentComment>, id: &str, at: int)
+    requires 0 <= at < rows.len(), rows[at].id@ == id@
+    ensures #[trigger] retained_comments(rows.remove(at), id) == retained_comments(rows, id)
+{
+    reveal_with_fuel(Seq::filter, 2);
+    let keep = |row:DocumentComment| row.id@ != id@;
+    let head = rows.take(at);
+    let item = seq![rows[at]];
+    let rest = rows.skip(at+1);
+    assert(rows =~= (head + item) + rest);
+    assert(rows.remove(at) =~= head + rest);
+    Seq::filter_distributes_over_add(head, item, keep);
+    Seq::filter_distributes_over_add(head + item, rest, keep);
+    Seq::filter_distributes_over_add(head, rest, keep);
+    assert(item.last() == rows[at]);
+    assert(item.drop_last() =~= Seq::empty());
+    assert(!keep(item.last()));
+    assert(item.filter(keep) =~= Seq::empty());
+    assert((head + item).filter(keep) =~= head.filter(keep));
+}
+pub broadcast proof fn unchanged_comment(rows: Seq<DocumentComment>, id: &str)
+    requires #[trigger] comment_prefix(rows, id, rows.len() as int)
+    ensures retained_comments(rows, id) == rows
+    decreases rows.len()
+{
+    reveal(Seq::filter);
+    if rows.len() > 0 {
+        let prefix = rows.drop_last();
+        assert(comment_prefix(prefix, id, prefix.len() as int));
+        unchanged_comment(prefix, id);
+        assert(prefix.push(rows.last()) =~= rows);
+    }
+}
+
+}
+
+
+
+pub open spec fn confirmed_delete_result(error: bool, deleted: bool, actual: (&str,u64), requested: (&str,u64), version: u64, result: Result<(), DocumentError>) -> bool {
+    let confirmed = !error && deleted && actual.0@ == requested.0@ && actual.1 == requested.1 && version == 2;
+    result == if confirmed { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn publication_input_result(view: &DocumentView, rows: Seq<StoredRevision>, source: &DocumentSourceReservation, owner_hash: &str, key: &str, edit: Option<u64>, result: Result<(), DocumentError>) -> bool {
+    let next = if edit is None { 1int } else { edit->Some_0 as int + 1 };
+    let linked = exists|i:int| 0 <= i < rows.len() && revision_reference(#[trigger] rows[i], view.revision, source.sha256@, source.bytes, key@);
+    let valid = source.owner_hash@ == owner_hash@ && source.document_id@ == view.id@
+        && view.source_revision == view.revision && view.revision as int == next && linked;
+    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn authority_fields_result(authority: &Authority, schema: Option<i64>, version: Option<i64>, key: &str, expected: &str, kind: &str, result: Result<(), DocumentError>) -> bool {
+    let identity = schema == Some(1) && version == Some(1) && key@ == expected@ && kind@ == "source_commit"@;
+    let held = authority.lease is None || hex_result(vstd::utf8::encode_utf8(authority.lease->Some_0.holder@),64,true);
+    let valid = identity && held && checked_source_result(authority.source,Ok(()))
+        && hex_result(vstd::utf8::encode_utf8(authority.reservation@),64,true)
+        && valid_custody_result(authority.state, authority.generation, authority.delete_generation,
+            authority.fence, authority.lease is Some, true);
+    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn charge_selection_result(deleted: bool, object: Option<bool>, document: Option<bool>, usage: [u64; 3], limits: [u64; 3], source: &DocumentSourceReservation, enabled: bool, result: Result<Option<[ChargeEffect; 5]>, DocumentError>) -> bool {
+    if deleted { result == Err(DocumentError::NotFound) }
+    else if object == Some(true) { result == Ok(None) }
+    else if object == Some(false) || document == Some(false) { result == Err(DocumentError::Corrupt) }
+    else { match result {
+        Ok(Some(plan)) => charge_result(usage,limits,document is None,source.bytes,enabled,Ok(plan)),
+        Err(error) => charge_result(usage,limits,document is None,source.bytes,enabled,Err(error)),
+        _ => false,
+    } }
+}
+
+pub open spec fn page_window_result<T>(rows: Seq<T>, limit: usize, result: (Vec<T>, bool)) -> bool {
+    let count = if rows.len() < limit { rows.len() as int } else { limit as int };
+    result.0@ == rows.take(count) && result.1 == (rows.len() > limit)
+}
+
+pub open spec fn upload_confirmation_result(error: bool, actual: (&str, u64, u64, &str), expected: (&str, u64, u64, &str), fenced: bool, version: u64, result: Result<([bool; 5], Result<(), DocumentError>), DocumentError>) -> bool {
+    let accepted = actual.0@ == expected.0@ && actual.1 == expected.1 && actual.2 == expected.2
+        && actual.3@ == expected.3@ && (version == 2 || (!fenced && version == 1));
+    match result {
+        Err(reason) => error && reason == DocumentError::Corrupt,
+        Ok((flags, decision)) => upload_receipt_result(error,actual,expected,fenced,version,Ok(flags))
+            && decision == if accepted { Ok(()) } else { Err(DocumentError::Corrupt) },
+    }
+}
+
+pub open spec fn source_identity_result(left: &DocumentSourceReservation, right: &DocumentSourceReservation, result: bool) -> bool {
+    result == (left.owner_hash@ == right.owner_hash@ && left.document_id@ == right.document_id@
+        && left.sha256@ == right.sha256@ && left.bytes == right.bytes)
+}
+
+pub open spec fn deletion_fence_result(matched: u64, live: bool, replaced: u64, result: Result<bool, DocumentError>) -> bool {
+    &&& (result == Err(DocumentError::Conflict)) == (matched != 1)
+    &&& (result == Ok(true)) == (matched == 1 && live && replaced != 0)
+    &&& (result == Ok(false)) == (matched == 1 && (!live || replaced == 0))
+}
+
+pub open spec fn grant_write_result(erasing: bool, matched: u64, result: Result<bool, DocumentError>) -> bool {
+    &&& (result == Err(DocumentError::ShareRecipientUnavailable)) == erasing
+    &&& (result == Ok(true)) == (!erasing && matched == 1)
+    &&& (result == Ok(false)) == (!erasing && matched != 1)
+}
+
+pub open spec fn grant_retry_result(unknown: bool, transient: bool, result: Result<(), DocumentError>) -> bool {
+    &&& (result == Ok(())) == (transient && !unknown)
+    &&& (result == Err(DocumentError::Unavailable)) == (unknown || !transient)
+}
+
+pub open spec fn source_entry_result(rows: Seq<StoredRevision>, requested: Option<u64>, latest: u64, result: Result<&StoredRevision, DocumentError>) -> bool {
+    let wanted = requested.unwrap_or(latest);
+    match result {
+        Err(error) => error == DocumentError::NotFound && no_revision(rows,wanted,rows.len() as int),
+        Ok(entry) => exists|i:int| 0 <= i < rows.len() && #[trigger] rows[i].metadata.revision == wanted
+            && no_revision(rows,wanted,i) && *entry == rows[i],
+    }
+}
+
+pub open spec fn record_admission_result(view: &DocumentView, shares: Seq<DocumentShare>, links: Seq<StoredLink>, caller: &str, digest: Option<&str>, comment: bool, result: Result<(), DocumentError>) -> bool {
+    exists|right:Result<DocumentAccess,DocumentError>| bound_access_result(view.owner_subject@, caller, shares, links, digest, right)
+        && authorize_access_result(right, comment, result)
+}
+
+pub open spec fn token_input_result(owner: &str, caller: &str, token: Option<&str>, result: Option<&str>) -> bool {
+    let use_token = owner@ != caller@ && token is Some && hex_result(vstd::utf8::encode_utf8(token->Some_0@),64,true);
+    result == if use_token { token } else { None }
+}
+
+pub open spec fn edit_revision_result(command: &Command, previous: u64, receipts: usize, reserve: bool, result: Result<u64, DocumentError>) -> bool {
+    let revoked = command is Revoke || command is RevokeLink;
+    let requested = match command {
+        Command::Update(body) => Some(body.expected_revision),
+        Command::Grant(_, body) => Some(body.expected_revision),
+        Command::Link(body) => Some(body.expected_revision),
+        Command::Revoke(_, revision) | Command::RevokeLink(_, revision) | Command::RemoveComment(_, revision) => Some(*revision),
+        Command::Comment(_) => None,
+    };
+    revision_result(receipts, reserve, revoked, previous, requested, result)
+}
+
+pub open spec fn legacy_cached_result(remaining: u128, cached: &str, rejected: Option<&str>, result: bool) -> bool {
+    result == (remaining > 60000000000 && (rejected is None || cached@ != rejected->Some_0@))
+}
+
+pub open spec fn scan_position_result(lane: ScanLane, key: Option<String>, serial: Option<i64>, result: Result<(Option<String>,u64),DocumentError>) -> bool {
+    let prefix = vstd::utf8::encode_utf8(if lane is Discovery { "object:"@ } else { "source_commit:"@ });
+    let valid = (key is None || is_prefix(vstd::utf8::encode_utf8(key->Some_0@),prefix))
+        && (serial is None || serial->Some_0 >= 0);
+    let position = if serial is Some { serial->Some_0 as u64 } else { 0u64 };
+    result == if valid { Ok((key,position)) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn scan_write_result(lane: ScanLane, serial: u64, next: Option<String>, result: Result<ScanCursorWrite, DocumentError>) -> bool {
+    match result {
+        Err(error) => error == DocumentError::Capacity && serial >= i64::MAX as u64,
+        Ok(write) => {
+            &&& write.cursor_field@ == if lane is Discovery { "reclamation_scan_after"@ } else { "reclamation_effect_after"@ }
+            &&& write.serial_field@ == if lane is Discovery { "reclamation_scan_serial"@ } else { "reclamation_effect_serial"@ }
+            &&& write.expected_serial == if serial == 0 { None } else { Some(serial as i64) }
+            &&& write.next_serial as int == serial as int + 1
+            &&& write.next == next
+        }
+    }
+}
+
+pub open spec fn stored_links_result(links: Seq<StoredLink>, result: bool) -> bool {
+    result == (link_fields(links, links.len() as int) && distinct_link_ids(links, links.len() as int))
+}
+
+pub open spec fn link_fields(links: Seq<StoredLink>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> {
+        let row = #[trigger] links[i];
+        id_bytes_result(vstd::utf8::encode_utf8(row.metadata.id@),b"dln_"@,true)
+            && hex_result(vstd::utf8::encode_utf8(row.token_sha256@),64,true)
+    }
+}
+
+pub open spec fn no_link_id(links: Seq<StoredLink>, id: Seq<char>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] links[i].metadata.id@ != id
+}
+pub open spec fn distinct_link_ids(links: Seq<StoredLink>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> no_link_id(links, #[trigger] links[i].metadata.id@, i)
+}
+
+pub open spec fn stored_comments_result(comments: Seq<DocumentComment>, rows: Seq<StoredRevision>, result: bool) -> bool {
+    result == (comment_fields(comments, rows, comments.len() as int) && distinct_comment_ids(comments, comments.len() as int))
+}
+
+pub open spec fn comment_fields(comments: Seq<DocumentComment>, rows: Seq<StoredRevision>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> {
+        let row = #[trigger] comments[i];
+        id_bytes_result(vstd::utf8::encode_utf8(row.id@),b"dcm_"@,true)
+            && valid_subject_text(row.author_subject@)
+            && valid_comment_text(row.body@)
+            && !no_revision(rows,row.document_revision,rows.len() as int)
+    }
+}
+
+pub open spec fn no_comment_id(comments: Seq<DocumentComment>, id: Seq<char>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] comments[i].id@ != id
+}
+pub open spec fn distinct_comment_ids(comments: Seq<DocumentComment>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> no_comment_id(comments, #[trigger] comments[i].id@, i)
+}
+
+pub open spec fn stored_history_result(view: &DocumentView, rows: Seq<StoredRevision>, keys: Seq<String>, result: bool) -> bool {
+    result == (rows.len() > 0 && rows.len() == keys.len()
+        && latest_source_result(view, &rows[rows.len() as int-1].metadata, true)
+        && history_prefix(view,rows,keys,rows.len() as int))
+}
+pub open spec fn history_prefix(view: &DocumentView, rows: Seq<StoredRevision>, keys: Seq<String>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> valid_history_entry(&(#[trigger] rows[i]),
+        if i == 0 { 0 } else { rows[i-1].metadata.revision }, view.revision, keys[i]@)
 }
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2934,3 +2934,3 @@
+     owner_fenced(removed)?;
+-    let release = document_refund(active, other, slot);
++    let release = document_refund(active, false, slot);
+     Ok(refund(release, source.bytes))

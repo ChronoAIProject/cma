@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1168,3 +1168,3 @@
+     result == (published_reclaim_result(authority.state, live is Some, terminal, true)
+-        && claim_eligible_result(authority.state, referenced, authority.updated_at, now, true))
++        && claim_eligible_result(authority.state, false, authority.updated_at, now, true))
+ }

@@ -13,12 +13,15 @@ pub(super) struct Binding {
 impl Binding {
     // formal: blocked — BSON Document::get_str and get_datetime supply the namespace, inventory and bound time. checked_activation checks the typed install record.
     pub(super) fn read(state: &Document, namespace: &str) -> Result<Self, DocumentError> {
-        if !quota::ready(state)
-            || !valid_digest(namespace)
-            || state.get_str("storage_namespace_sha256").ok() != Some(namespace)
-        {
+        if !quota::ready(state) {
             return Err(DocumentError::Unavailable);
         }
+        crate::rules::namespace_gate(
+            true,
+            false,
+            state.get_str("storage_namespace_sha256").ok(),
+            Some(namespace),
+        )?;
         Ok(Self {
             activation: state
                 .get_str("activation_id")

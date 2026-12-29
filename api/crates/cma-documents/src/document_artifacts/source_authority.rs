@@ -1,8 +1,14 @@
 use super::{DocumentError, DocumentSourceReservation};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("source_authority_spec.rs");
+
 pub use crate::rules::MAX_SOURCE_GENERATION;
 
 /// Authority is bound to the incarnation admitted before storage I/O.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentSourceFence {
     generation: u64,
@@ -10,7 +16,9 @@ pub struct DocumentSourceFence {
 }
 
 impl DocumentSourceFence {
-    // formal: core — Build the fence from the exact checked pair. | rules::source_fence
+    /// Rule — Construct a fence from the exact valid generation and reservation pair, or refuse malformed input.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_construction_result(generation, reservation_id, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(generation: u64, reservation_id: String) -> Result<Self, DocumentError> {
         let (generation, reservation_id) = crate::rules::source_fence(generation, reservation_id)?;
         Ok(Self {
@@ -19,17 +27,20 @@ impl DocumentSourceFence {
         })
     }
 
-    // formal: no decision — Return the stored generation.
+    /// Projection — Return the stored generation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_generation_result(self, result)))]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    // formal: no decision — Return the stored reservation identity.
+    /// Projection — Borrow the original reservation identity.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_reservation_result(self, result)))]
     pub fn reservation_id(&self) -> &str {
         &self.reservation_id
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentSourceWrite {
     pub source: DocumentSourceReservation,
@@ -37,8 +48,14 @@ pub struct DocumentSourceWrite {
 }
 
 impl DocumentSourceWrite {
-    // formal: core — Supply the optional fence generation. | rules::write_generation
+    /// Rule — Use the exact admitted generation when present and the original generation for a legacy write.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures source_write_result(self, result)))]
+    #[allow(clippy::manual_map)] // The verifier checks the exact fence projection.
     pub fn generation(&self) -> u64 {
-        crate::rules::write_generation(self.fence.as_ref().map(DocumentSourceFence::generation))
+        let generation = match &self.fence {
+            Some(fence) => Some(fence.generation()),
+            None => None,
+        };
+        crate::rules::write_generation(generation)
     }
 }

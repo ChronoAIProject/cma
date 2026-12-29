@@ -1,7 +1,18 @@
 use super::*;
 impl StoredDocument {
-    // formal: blocked — String::to_lowercase and cma_types::seconds_from_rfc3339 supply title and timestamp facts, SHA-256 supplies expected keys and Serde supplies the byte count. stored_origin, latest_source, stored_entry, grant_set, unique_ids and comment_history cover the corresponding data. Full aggregate sequencing remains open.
+    // formal: blocked — Serde JSON measures the metadata after field validation. reader_priority propagates the first field refusal before an oversized envelope.
     pub fn validate(&self) -> Result<(), DocumentError> {
+        let checked = self.validate_fields();
+        let measured = if checked.is_ok() {
+            self.metadata_bytes()
+        } else {
+            Ok(0)
+        };
+        crate::rules::reader_priority(checked, measured, self.shares.len(), self.links.len())
+    }
+
+    // formal: blocked — RFC3339 parsing, Unicode lowercase, SHA-256 key generation and BTreeMap::len supply observations. stored_history, grant_set, stored_links and stored_comments check the original collections.
+    fn validate_fields(&self) -> Result<(), DocumentError> {
         let m = &self.metadata;
         if !crate::rules::stored_origin(
             self.runtime_author_agent_id.as_deref(),
@@ -28,58 +39,20 @@ impl StoredDocument {
         {
             return Err(DocumentError::Corrupt);
         }
-        let last = self.revisions.last().ok_or(DocumentError::Corrupt)?;
-        if !crate::rules::latest_source(m, &last.metadata) {
-            return Err(DocumentError::Corrupt);
-        }
-        let mut prior = 0;
-        for r in &self.revisions {
-            let key = service::object_key(&m.owner_subject, &m.id, &r.metadata.sha256);
-            if !crate::rules::stored_entry(r, prior, m.revision, &key) {
-                return Err(DocumentError::Corrupt);
-            }
-            prior = r.metadata.revision;
-        }
-        if !crate::rules::grant_set(&self.shares, &m.owner_subject) {
-            return Err(DocumentError::Corrupt);
-        }
-        let mut ids = Vec::with_capacity(self.links.len());
-        for link in &self.links {
-            if !valid_id(&link.metadata.id, "dln_") || !service::valid_token(&link.token_sha256) {
-                return Err(DocumentError::Corrupt);
-            }
-            ids.push(link.metadata.id.as_str());
-        }
-        if !crate::rules::unique_ids(&ids) {
-            return Err(DocumentError::Corrupt);
-        }
-        ids.clear();
-        for comment in &self.comments {
-            if !valid_id(&comment.id, "dcm_")
-                || !types::valid_subject(&comment.author_subject)
-                || !crate::rules::checked_comment(&comment.body)
-            {
-                return Err(DocumentError::Corrupt);
-            }
-            ids.push(comment.id.as_str());
-        }
-        if !crate::rules::unique_ids(&ids) {
-            return Err(DocumentError::Corrupt);
-        }
-        let comment_revisions: Vec<_> = self
-            .comments
+        let keys: Vec<_> = self
+            .revisions
             .iter()
-            .map(|comment| comment.document_revision)
+            .map(|row| service::object_key(&m.owner_subject, &m.id, &row.metadata.sha256))
             .collect();
-        if !crate::rules::comment_history(&self.revisions, &comment_revisions) {
+        if !crate::rules::stored_history(m, &self.revisions, &keys)
+            || !crate::rules::grant_set(&self.shares, &m.owner_subject)
+            || !crate::rules::stored_links(&self.links)
+            || !crate::rules::stored_comments(&self.comments, &self.revisions)
+        {
             return Err(DocumentError::Corrupt);
         }
         // Each removed grant/link releases enough space for its revoke receipt.
         // The absolute ceiling remains below 13 MiB, including all reserves.
-        if !crate::rules::metadata_fits(self.shares.len(), self.links.len(), self.metadata_bytes()?)
-        {
-            return Err(DocumentError::Capacity);
-        }
         Ok(())
     }
 
@@ -92,7 +65,7 @@ impl StoredDocument {
 }
 
 impl DocumentService {
-    // formal: blocked — metadata_bytes calls serde_json::to_vec when write_budget requires measurement. write_fits checks the resulting byte count. The adapter supplies the same aggregate to the compatible reader.
+    // formal: blocked — Serde JSON measures the payload when write_budget requires it. write_priority enforces count, serialization, byte limit and aggregate validation in that order, including revocations.
     pub(super) fn validate_write(
         &self,
         record: &StoredDocument,
@@ -100,16 +73,20 @@ impl DocumentService {
     ) -> Result<(), DocumentError> {
         // Reader compatibility must never implicitly activate expanded writes.
         let receipts = record.receipts.len();
-        if crate::rules::write_budget(self.revocation_reserve_enabled, revocation, receipts)?
-            && !crate::rules::write_fits(
-                self.revocation_reserve_enabled,
-                revocation,
-                receipts,
-                record.metadata_bytes()?,
-            )
+        let enabled = self.revocation_reserve_enabled;
+        let measured = if crate::rules::write_budget(enabled, revocation, receipts)? {
+            record.metadata_bytes()
+        } else {
+            Ok(0)
+        };
+        let aggregate = if measured
+            .as_ref()
+            .is_ok_and(|bytes| crate::rules::write_fits(enabled, revocation, receipts, *bytes))
         {
-            return Err(DocumentError::Capacity);
-        }
-        record.validate()
+            record.validate()
+        } else {
+            Ok(())
+        };
+        crate::rules::write_priority(enabled, revocation, receipts, measured, aggregate)
     }
 }

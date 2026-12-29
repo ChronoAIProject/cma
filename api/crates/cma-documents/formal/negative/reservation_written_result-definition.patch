@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1155,3 +1155,3 @@
+ pub open spec fn reservation_written_result(authority: Authority, matches: u64, result: Result<Authority,DocumentError>) -> bool {
+-    result == if matches == 1 { Ok(authority) } else { Err(DocumentError::Unavailable) }
++    result == if matches <= 1 { Ok(authority) } else { Err(DocumentError::Unavailable) }
+ }

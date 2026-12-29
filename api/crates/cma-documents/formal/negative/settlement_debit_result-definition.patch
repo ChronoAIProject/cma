@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1310,3 +1310,3 @@
+ pub open spec fn settlement_debit_result(source: &DocumentSourceReservation, removed: u64, active: bool, other: bool, slot: bool, result: Result<[i64; 3], DocumentError>) -> bool {
+-    let release = !active && !other && slot;
++    let release = !active && slot;
+     match result {

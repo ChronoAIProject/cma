@@ -12,7 +12,6 @@ use zeroize::Zeroizing;
 const REFRESH_BACKOFF_MIN: Duration = Duration::from_secs(2);
 const REFRESH_BACKOFF_MAX: Duration = Duration::from_secs(30);
 const REFRESH_AHEAD_FRACTION: f64 = 0.2;
-const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenGeneration(u64);
@@ -74,7 +73,7 @@ impl StorageToken {
     }
 
     /// The enclosing object operation bounds each caller's lock and flight wait.
-    // formal: blocked — tokio::sync::Mutex and watch coordinate the cache and single flight. Instant::now and Duration::mul_f64 supply refresh timing. evict_token and refresh_action cover generation rejection and refresh admission.
+    // formal: blocked — tokio::sync::Mutex and watch coordinate the cache and single flight. Instant::now and Duration::mul_f64 supply refresh timing. evict_token and cache_decision cover generation rejection, the sixty-second margin, and refresh admission.
     pub(crate) async fn current(&self, rejected: Option<TokenGeneration>) -> TokenResult {
         let mut state = self.state.lock().await;
         if crate::rules::evict_token(
@@ -84,28 +83,30 @@ impl StorageToken {
             state.cached = None;
         }
         let now = Instant::now();
-        if let Some(token) = &state.cached {
-            if token.expires > now + EXPIRY_MARGIN {
-                let value = (token.value.clone(), token.generation);
-                let ahead = token.expires - now < token.lifetime.mul_f64(REFRESH_AHEAD_FRACTION);
-                if crate::rules::refresh_action(
-                    true,
-                    ahead,
-                    state.flight.is_some(),
-                    now >= state.retry_at,
-                )? {
-                    self.start(&mut state);
-                }
-                return Ok(value);
-            }
-        }
-        if crate::rules::refresh_action(
-            false,
-            false,
+        let remaining = state
+            .cached
+            .as_ref()
+            .map(|token| token.expires.saturating_duration_since(now).as_nanos());
+        let ahead = state.cached.as_ref().map_or(0, |token| {
+            token.lifetime.mul_f64(REFRESH_AHEAD_FRACTION).as_nanos()
+        });
+        let (usable, start) = crate::rules::cache_decision(
+            remaining,
+            ahead,
             state.flight.is_some(),
             now >= state.retry_at,
-        )? {
+        )?;
+        let value = if usable {
+            let token = state.cached.as_ref().ok_or(DocumentError::Unavailable)?;
+            Some((token.value.clone(), token.generation))
+        } else {
+            None
+        };
+        if start {
             self.start(&mut state);
+        }
+        if let Some(value) = value {
+            return Ok(value);
         }
         let mut refresh = state.flight.as_ref().unwrap().clone();
         drop(state);
@@ -156,7 +157,7 @@ impl StorageToken {
         });
     }
 
-    // formal: blocked — reqwest returns the status and bounded body, and serde_json::from_slice decodes token and expiry. Exact token response field limits remain outside the proof.
+    // formal: blocked — reqwest returns the status and bounded body, and serde_json::from_slice decodes token and expiry. token_reply checks exact token byte length and lifetime bounds.
     async fn exchange(&self) -> Result<(Zeroizing<String>, Duration), DocumentError> {
         let response = self
             .http
@@ -176,12 +177,7 @@ impl StorageToken {
         let bytes = bounded(response, 16 * 1024).await?;
         let auth: TokenReply =
             serde_json::from_slice(&bytes).map_err(|_| DocumentError::Unavailable)?;
-        if auth.access_token.is_empty()
-            || auth.access_token.len() > 16 * 1024
-            || !(120..=86_400).contains(&auth.expires_in)
-        {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::token_reply(&auth.access_token, auth.expires_in)?;
         Ok((
             Zeroizing::new(auth.access_token),
             Duration::from_secs(auth.expires_in),

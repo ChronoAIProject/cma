@@ -2,6 +2,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("types_spec.rs");
+
 #[cfg(test)]
 pub(super) use crate::rules::MAX_METADATA_BYTES;
 pub use crate::rules::{
@@ -37,8 +42,10 @@ pub struct CreateDocument {
     pub markdown: String,
     pub origin_agent_id: Option<String>,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+#[derive(Debug, Clone, Default)]
 pub struct DocumentQuery {
     pub limit: Option<u16>,
     pub cursor: Option<String>,
@@ -46,17 +53,28 @@ pub struct DocumentQuery {
     pub scope: Option<String>,
 }
 impl DocumentQuery {
-    // formal: core — Project the optional page limit from the query. | rules::page_size
+    /// Rule — Use the requested page size, defaulting to 25 when omitted.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures query_limit_result(self, result)))]
     pub fn limit(&self) -> usize {
         crate::rules::page_size(self.limit)
     }
-    // formal: core — Pass the original page limit, cursor, query and scope to checked_query. | rules::checked_query
+    /// Rule — Validate the supplied limit, cursor, text and scope together.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures query_fields_result(self, result)))]
     pub fn validate(&self) -> Result<(), DocumentError> {
         crate::rules::checked_query(
             self.limit,
-            self.cursor.as_deref(),
-            self.q.as_deref(),
-            self.scope.as_deref(),
+            match &self.cursor {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            },
+            match &self.q {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            },
+            match &self.scope {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            },
         )
     }
 }
@@ -83,16 +101,57 @@ pub struct StoredDocument {
 }
 
 /// Small policy projection for inventory queries; excludes history and receipts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone)]
 pub struct DocumentListing {
     pub metadata: DocumentView,
     pub shares: Vec<DocumentShare>,
 }
 impl DocumentListing {
-    // formal: core — Pass the actual metadata and shares to listing_view. | rules::listing_view
+    /// Rule — Expose the listed metadata only with the rights from the caller's own direct grant or ownership.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listing_projection_result(self, subject, result)))]
     pub fn view(self, subject: &str) -> Result<DocumentView, DocumentError> {
         crate::rules::listing_view(self.metadata, &self.shares, subject)
     }
+}
+
+/// Rule — Apply the observed owner standing before projecting the original row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listed_owner_visibility_result(row, subject, erasing, result)))]
+pub fn listed_owner_visibility(
+    row: DocumentListing,
+    subject: &str,
+    erasing: bool,
+) -> Result<Option<DocumentView>, DocumentError> {
+    if erasing {
+        return Ok(None);
+    }
+    crate::rules::visible_listing(erasing, row.view(subject))
+}
+
+/// Rule — The raw page contributes its exact prefix. The continuation is the last retained ID before visibility checks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listing_page_result(rows@, limit, result)))]
+#[allow(clippy::manual_map)] // The verifier checks the borrowed ID before copying it.
+pub fn listing_page(
+    rows: Vec<DocumentListing>,
+    limit: usize,
+) -> Result<(Vec<DocumentListing>, Option<String>), DocumentError> {
+    let mut ids = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(), ids.len() == index, listed_ids(rows@, ids@),
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        ids.push(rows[index].metadata.id.as_str());
+        index += 1;
+    }
+    let cursor = match crate::rules::raw_page(&ids, limit)? {
+        Some(id) => Some(id.to_string()),
+        None => None,
+    };
+    let (retained, _) = crate::rules::page_window(rows, limit);
+    Ok((retained, cursor))
 }
 
 #[async_trait::async_trait]
@@ -167,15 +226,13 @@ pub trait DocumentStore: Send + Sync {
 pub trait DocumentBlobStore: Send + Sync {
     /// Write immutable content at the server-generated content-addressed key.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError>;
-    // formal: blocked — DocumentBlobStore::put is a dynamically dispatched future. Its legacy generation-one gate remains open.
+    // formal: blocked — DocumentBlobStore::put is a dynamically dispatched future. legacy_blob_write checks the supplied generation before dispatch.
     async fn put_source(
         &self,
         write: &super::DocumentSourceWrite,
         bytes: Vec<u8>,
     ) -> Result<(), DocumentError> {
-        if write.generation() != 1 {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::legacy_blob_write(write.generation())?;
         self.put(&write.source.object_key(), bytes).await
     }
     /// Implementations must bound reads at MAX_DOCUMENT_BYTES and never follow caller URLs.

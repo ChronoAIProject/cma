@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1538,3 +1538,3 @@
+     let valid = (key is None || is_prefix(vstd::utf8::encode_utf8(key->Some_0@),prefix))
+-        && (serial is None || serial->Some_0 >= 0);
++        ;
+     let position = if serial is Some { serial->Some_0 as u64 } else { 0u64 };

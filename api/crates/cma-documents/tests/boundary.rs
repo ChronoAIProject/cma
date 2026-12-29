@@ -1,5 +1,7 @@
 use cma_documents::document_artifacts::{
-    DocumentAccess, DocumentError::*, DocumentPermission::*, DocumentQuotaRefusal,
+    listed_owner_visibility, listing_page, DocumentAccess, DocumentError::*, DocumentListing,
+    DocumentPermission::*, DocumentQuery, DocumentQuotaRefusal, DocumentSourceFence,
+    DocumentSourceWrite,
 };
 use cma_documents::rules::*;
 
@@ -1766,6 +1768,14 @@ fn grant_view_boundary() {
 }
 
 #[test]
+fn bucket_retention_boundary() {
+    let input: Vec<String> = ["a", "b", "b", "c"].map(String::from).into();
+    assert_eq!(bucket_retention(input.clone(), Some("a")), ["b", "c"]);
+    assert_eq!(bucket_retention(input.clone(), None), ["a", "b", "c"]);
+    assert!(bucket_retention(input, Some("c")).is_empty());
+}
+
+#[test]
 fn bucket_cursor_boundary() {
     let mut keys = vec!["first".to_string(); 256];
     assert_eq!(bucket_cursor(&keys), None);
@@ -1958,4 +1968,1178 @@ fn directory_port_boundary() {
         Err(RecipientDirectoryUnavailable)
     );
     assert_eq!(directory_port(Some(42)), Ok(42));
+}
+
+#[test]
+fn store_link_boundary() {
+    let mut links = Vec::new();
+    let metadata = DocumentLink {
+        id: "link".into(),
+        permission: Comment,
+        created_at: "time".into(),
+    };
+    assert_eq!(
+        store_link(&mut links, "token".into(), metadata.clone()),
+        Ok(())
+    );
+    assert_eq!(
+        store_link(&mut links, "token".into(), metadata),
+        Err(Conflict)
+    );
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].token_sha256, "token");
+}
+
+#[test]
+fn store_comment_boundary() {
+    let mut comments = Vec::new();
+    let value = DocumentComment {
+        id: "comment".into(),
+        author_subject: "author".into(),
+        body: "body".into(),
+        document_revision: 0,
+        created_at: "time".into(),
+    };
+    assert_eq!(
+        store_comment(&mut comments, &[], None, 1, value),
+        Err(Invalid)
+    );
+    assert!(comments.is_empty());
+}
+
+#[test]
+fn record_revision_boundary() {
+    let mut live = DocumentView {
+        id: "doc".into(),
+        owner_subject: "owner".into(),
+        title: "title".into(),
+        revision: 7,
+        source_revision: 3,
+        sha256: "hash".into(),
+        size_bytes: 4,
+        created_at: "start".into(),
+        updated_at: "end".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    let mut rows = Vec::new();
+    assert_eq!(
+        record_revision(&mut rows, &mut live, "key".into(), "author".into()),
+        Ok(())
+    );
+    assert_eq!(live.source_revision, 7);
+    assert_eq!(rows[0].metadata.revision, 7);
+    assert_eq!(rows[0].metadata.created_at, "end");
+}
+
+#[test]
+fn comment_removal_boundary() {
+    let row = DocumentComment {
+        id: "comment".into(),
+        author_subject: "author".into(),
+        body: "body".into(),
+        document_revision: 1,
+        created_at: "time".into(),
+    };
+    assert_eq!(
+        comment_removal(&[], "missing", "owner", "owner"),
+        Err(NotFound)
+    );
+    assert_eq!(
+        comment_removal(&[row], "comment", "owner", "other"),
+        Err(NotFound)
+    );
+}
+
+#[test]
+fn publication_custody_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "doc".into(),
+        sha256: "hash".into(),
+        bytes: 1,
+    };
+    let authority = Authority {
+        generation: 2,
+        ..initial_authority(source.clone(), true, "stored".into(), 0)
+    };
+    assert_eq!(
+        publication_custody(&authority, &source, Some((2, "other")), false),
+        Err(Unavailable)
+    );
+    assert_eq!(
+        publication_custody(&authority, &source, Some((2, "stored")), false),
+        Ok(())
+    );
+    assert_eq!(
+        publication_custody(&authority, &source, None, false),
+        Err(Unavailable)
+    );
+}
+
+#[test]
+fn claim_target_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "doc".into(),
+        sha256: "hash".into(),
+        bytes: 1,
+    };
+    let authority = initial_authority(source, false, "held".into(), 0);
+    let row = StoredRevision {
+        object_key: "target".into(),
+        metadata: DocumentRevision {
+            revision: 1,
+            title: "title".into(),
+            sha256: "hash".into(),
+            size_bytes: 1,
+            created_at: "time".into(),
+            author_subject: "owner".into(),
+        },
+    };
+    let history = [row];
+    assert!(!claim_target(
+        &authority,
+        Some(&history),
+        false,
+        "target",
+        3_600_000
+    ));
+    assert!(claim_target(
+        &authority,
+        Some(&history),
+        false,
+        "other",
+        3_600_000
+    ));
+}
+
+#[test]
+fn owner_fenced_boundary() {
+    assert_eq!(owner_fenced(0), Err(Corrupt));
+    assert_eq!(owner_fenced(1), Ok(()));
+    assert_eq!(owner_fenced(2), Err(Corrupt));
+}
+
+#[test]
+fn reservation_written_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "doc".into(),
+        sha256: "hash".into(),
+        bytes: 1,
+    };
+    let authority = initial_authority(source, true, "stored".into(), 0);
+    assert_eq!(reservation_written(authority.clone(), 0), Err(Unavailable));
+    assert_eq!(reservation_written(authority.clone(), 1), Ok(authority));
+}
+
+#[test]
+fn legacy_reservation_boundary() {
+    assert_eq!(legacy_reservation(Some(true), false, true), Err(Corrupt));
+    assert_eq!(legacy_reservation(Some(true), true, true), Ok(Some(true)));
+    assert_eq!(legacy_reservation(None, false, true), Ok(Some(false)));
+    assert_eq!(legacy_reservation(Some(true), true, false), Ok(None));
+}
+
+#[test]
+fn legacy_blob_write_boundary() {
+    assert_eq!(legacy_blob_write(1), Ok(()));
+    assert_eq!(legacy_blob_write(2), Err(Unavailable));
+}
+
+#[test]
+fn delete_http_status_boundary() {
+    assert_eq!(delete_http_status(200), Some(true));
+    assert_eq!(delete_http_status(204), Some(true));
+    assert_eq!(delete_http_status(404), Some(false));
+    assert_eq!(delete_http_status(429), None);
+}
+
+#[test]
+fn claim_plan_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "doc".into(),
+        sha256: "hash".into(),
+        bytes: 1,
+    };
+    let mut authority = initial_authority(source, false, "stored".into(), 0);
+    let before = authority.clone();
+    let holder = "c".repeat(64);
+    assert_eq!(
+        claim_plan(
+            &mut authority,
+            0,
+            ClaimRow::Legacy { present: false },
+            holder.clone(),
+            123
+        ),
+        Err(Corrupt)
+    );
+    assert_eq!(authority, before);
+    let mut current = before;
+    assert_eq!(
+        claim_plan(&mut current, 1, ClaimRow::Current, holder.clone(), 123),
+        Ok((ClaimWrite::ReplaceCurrent, 2, holder.clone()))
+    );
+    assert_eq!(
+        claim_plan(
+            &mut authority,
+            1,
+            ClaimRow::Legacy { present: false },
+            holder.clone(),
+            123
+        ),
+        Ok((ClaimWrite::Insert, 2, holder.clone()))
+    );
+    assert_eq!(
+        authority.lease,
+        Some(Lease {
+            holder,
+            until: 90123
+        })
+    );
+}
+
+#[test]
+fn caller_gate_boundary() {
+    assert_eq!(
+        caller_gate(Err(NotFound), Err(AccountDeletionInProgress), "bad"),
+        Err(NotFound)
+    );
+    assert_eq!(
+        caller_gate(Ok(()), Err(AccountDeletionInProgress), "bad"),
+        Err(AccountDeletionInProgress)
+    );
+}
+
+#[test]
+fn fresh_delivery_boundary() {
+    assert_eq!(fresh_delivery(17, Ok(()), Err(NotFound)), Err(NotFound));
+    assert_eq!(
+        fresh_delivery(17, Err(NotFound), Err(Corrupt)),
+        Err(NotFound)
+    );
+}
+
+#[test]
+fn mutation_outcome_boundary() {
+    assert_eq!(mutation_outcome(3, Ok(false), 7), Err(Conflict));
+    assert_eq!(mutation_outcome(2, Ok(false), 7), Ok(None));
+    assert_eq!(mutation_outcome(3, Ok(true), 7), Ok(Some(7)));
+    assert_eq!(mutation_outcome(0, Err(Unavailable), 7), Err(Unavailable));
+}
+
+#[test]
+fn delete_outcome_boundary() {
+    assert_eq!(delete_outcome(Ok(false), 7), Ok(None));
+    assert_eq!(delete_outcome(Ok(true), 7), Ok(Some(7)));
+    assert_eq!(delete_outcome(Err(Unavailable), 7), Err(Unavailable));
+}
+
+#[test]
+fn standing_boundary() {
+    assert_eq!(standing(Ok(true)), Err(AccountDeletionInProgress));
+    assert_eq!(standing(Err(Unavailable)), Err(Unavailable));
+}
+
+#[test]
+fn visible_listing_boundary() {
+    assert_eq!(visible_listing(false, Err(Corrupt)), Err(Corrupt));
+    assert_eq!(visible_listing(true, Err(Corrupt)), Ok(None));
+    assert_eq!(visible_listing(false, Err(NotFound)), Ok(None));
+}
+
+#[test]
+fn standing_probe_boundary() {
+    assert_eq!(
+        standing_probe(Some(7u64), true),
+        StandingProbe::Authoritative(7)
+    );
+    assert_eq!(standing_probe(Some(7u64), false), StandingProbe::Cached(7));
+    assert_eq!(
+        standing_probe(None::<u64>, false),
+        StandingProbe::Unconfigured
+    );
+}
+
+#[test]
+fn namespace_gate_boundary() {
+    assert_eq!(
+        namespace_gate(false, true, Some("invalid"), None),
+        Err(Unavailable)
+    );
+    assert_eq!(namespace_gate(false, false, None, None), Ok(()));
+}
+
+#[test]
+fn reader_priority_boundary() {
+    assert_eq!(
+        reader_priority(Err(Corrupt), Ok(14000000), 0, 0),
+        Err(Corrupt)
+    );
+    assert_eq!(reader_priority(Ok(()), Ok(14000000), 0, 0), Err(Capacity));
+    assert_eq!(reader_priority(Ok(()), Err(Corrupt), 0, 0), Err(Corrupt));
+}
+
+#[test]
+fn ordered_results_boundary() {
+    assert_eq!(ordered_results(vec![Some(2), None, Some(1)]), vec![2, 1]);
+}
+
+#[test]
+fn edit_action_boundary() {
+    let command = Command::Grant(
+        "alice".into(),
+        GrantDocument {
+            expected_revision: 3,
+            permission: Read,
+        },
+    );
+    assert_eq!(
+        edit_action(&command, Err(NotFound), Some("same"), "same"),
+        Err(NotFound)
+    );
+    assert_eq!(
+        edit_action(&command, Ok(()), Some("other"), "same"),
+        Err(IdempotencyConflict)
+    );
+    assert_eq!(
+        edit_action(&command, Ok(()), Some("same"), "same"),
+        Ok(EditAction::Replay)
+    );
+    assert_eq!(
+        edit_action(&command, Ok(()), None, "same"),
+        Ok(EditAction::CheckRecipient("alice"))
+    );
+}
+
+#[test]
+fn edit_commit_boundary() {
+    let command = Command::Grant(
+        "alice".into(),
+        GrantDocument {
+            expected_revision: 3,
+            permission: Read,
+        },
+    );
+    assert_eq!(edit_commit(&command, Err(NotFound), true), Err(NotFound));
+    assert_eq!(
+        edit_commit(&command, Ok(()), true),
+        Ok((CommitTarget::Recipient, Some("alice")))
+    );
+}
+
+#[test]
+fn cache_decision_boundary() {
+    assert_eq!(
+        cache_decision(Some(60_000_000_000), 90_000_000_000, false, true),
+        Ok((false, true))
+    );
+    assert_eq!(
+        cache_decision(Some(60_000_000_001), 90_000_000_000, false, true),
+        Ok((true, true))
+    );
+    assert_eq!(
+        cache_decision(Some(90_000_000_000), 90_000_000_000, false, true),
+        Ok((true, false))
+    );
+    assert_eq!(cache_decision(None, 0, true, false), Ok((false, false)));
+    assert_eq!(cache_decision(None, 0, false, false), Err(Unavailable));
+}
+
+#[test]
+fn token_reply_boundary() {
+    assert_eq!(token_reply("token", 119), Err(Unavailable));
+    assert_eq!(token_reply("token", 120), Ok(()));
+    assert_eq!(token_reply("token", 86400), Ok(()));
+    assert_eq!(token_reply("token", 86401), Err(Unavailable));
+    assert_eq!(token_reply("", 120), Err(Unavailable));
+    assert_eq!(token_reply(&"é".repeat(8192), 120), Ok(()));
+    assert_eq!(token_reply(&"é".repeat(8193), 120), Err(Unavailable));
+}
+
+#[test]
+fn lost_delete_boundary() {
+    assert_eq!(lost_delete::<u64>(Ok(None)), Err(Conflict));
+    assert_eq!(lost_delete(Ok(Some(17))), Ok(17));
+    assert_eq!(lost_delete::<u64>(Err(Unavailable)), Err(Unavailable));
+}
+
+#[test]
+fn reservation_choice_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "id".into(),
+        sha256: "hash".into(),
+        bytes: 10,
+    };
+    let mut authority = initial_authority(source.clone(), false, "token".into(), 5);
+    assert_eq!(reservation_choice(&authority, &source, true), Ok(false));
+    assert_eq!(reservation_choice(&authority, &source, false), Err(Corrupt));
+    let mismatch = DocumentSourceReservation {
+        bytes: 11,
+        ..source.clone()
+    };
+    assert_eq!(
+        reservation_choice(&authority, &mismatch, true),
+        Err(Corrupt)
+    );
+    authority.state = SourceState::Settled;
+    assert_eq!(reservation_choice(&authority, &source, false), Ok(true));
+    assert_eq!(reservation_choice(&authority, &source, true), Err(Corrupt));
+}
+
+#[test]
+fn settlement_debit_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "id".into(),
+        sha256: "hash".into(),
+        bytes: 5,
+    };
+    assert_eq!(
+        settlement_debit(&source, 1, false, true, true),
+        Ok([0, 5, 1])
+    );
+    assert_eq!(
+        settlement_debit(&source, 1, false, false, true),
+        Ok([1, 5, 1])
+    );
+    assert_eq!(
+        settlement_debit(&source, 1, true, false, true),
+        Ok([0, 5, 1])
+    );
+    assert_eq!(
+        settlement_debit(&source, 1, false, false, false),
+        Ok([0, 5, 1])
+    );
+    assert_eq!(
+        settlement_debit(&source, 0, false, false, true),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        settlement_debit(&source, 2, false, false, true),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn write_priority_boundary() {
+    assert_eq!(
+        write_priority(true, true, 1025, Err(Unavailable), Err(Corrupt)),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        write_priority(false, true, 1025, Err(Unavailable), Err(Corrupt)),
+        Err(Capacity)
+    );
+    assert_eq!(
+        write_priority(true, false, 1024, Err(Unavailable), Err(Corrupt)),
+        Err(Unavailable)
+    );
+    assert_eq!(
+        write_priority(true, false, 1024, Ok(12582913), Err(Corrupt)),
+        Err(Capacity)
+    );
+    assert_eq!(
+        write_priority(true, false, 1024, Ok(12582912), Err(Corrupt)),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn revoke_links_boundary() {
+    let row = |id: &str| StoredLink {
+        metadata: DocumentLink {
+            id: id.to_owned(),
+            permission: Read,
+            created_at: "time".to_string(),
+        },
+        token_sha256: "hash".to_string(),
+    };
+    let mut rows = vec![row("remove"), row("first"), row("remove"), row("second")];
+    assert_eq!(revoke_links(&mut rows, "remove"), Ok(()));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].metadata.id, "first");
+    assert_eq!(rows[1].metadata.id, "second");
+    assert_eq!(revoke_links(&mut rows, "missing"), Err(NotFound));
+    assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn erase_comments_boundary() {
+    let row = |id: &str| DocumentComment {
+        id: id.to_owned(),
+        author_subject: "author".to_string(),
+        body: "text".to_string(),
+        created_at: "time".to_string(),
+        document_revision: 3,
+    };
+    let mut rows = vec![row("remove"), row("first"), row("remove"), row("second")];
+    assert_eq!(
+        erase_comments(&mut rows, "remove", "owner", "owner"),
+        Ok(())
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, "first");
+    assert_eq!(rows[1].id, "second");
+    assert_eq!(
+        erase_comments(&mut rows, "missing", "owner", "owner"),
+        Err(NotFound)
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        erase_comments(&mut rows, "first", "owner", "other"),
+        Err(NotFound)
+    );
+    assert_eq!(rows[0].id, "first");
+    assert_eq!(
+        erase_comments(&mut rows, "first", "owner", "author"),
+        Ok(())
+    );
+    assert_eq!(rows[0].id, "second");
+}
+
+#[test]
+fn confirmed_delete_boundary() {
+    assert_eq!(
+        confirmed_delete(false, true, ("doc", 4), ("doc", 3), 2),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        confirmed_delete(false, true, ("doc", 3), ("other", 3), 2),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        confirmed_delete(false, true, ("doc", 3), ("doc", 3), 2),
+        Ok(())
+    );
+    assert_eq!(
+        confirmed_delete(true, true, ("doc", 3), ("doc", 3), 2),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn publication_input_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "id".into(),
+        sha256: "hash".into(),
+        bytes: 5,
+    };
+    let view = DocumentView {
+        id: "id".into(),
+        owner_subject: "alice".into(),
+        title: "title".into(),
+        revision: 1,
+        source_revision: 1,
+        sha256: "hash".into(),
+        size_bytes: 5,
+        created_at: "now".into(),
+        updated_at: "now".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    let rows = [StoredRevision {
+        object_key: "key".into(),
+        metadata: DocumentRevision {
+            revision: 1,
+            title: "title".into(),
+            sha256: "hash".into(),
+            size_bytes: 5,
+            created_at: "now".into(),
+            author_subject: "alice".into(),
+        },
+    }];
+    assert_eq!(
+        publication_input(&view, &rows, &source, "owner", "key", None),
+        Ok(())
+    );
+    assert_eq!(
+        publication_input(&view, &rows, &source, "owner", "other", None),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        publication_input(&view, &rows, &source, "other", "key", None),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        publication_input(&view, &rows, &source, "owner", "key", Some(1)),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn authority_fields_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "a".repeat(64),
+        document_id: format!("doc_{}", "b".repeat(32)),
+        sha256: "c".repeat(64),
+        bytes: 10,
+    };
+    let mut authority = initial_authority(source, false, "d".repeat(64), 5);
+    assert_eq!(
+        authority_fields(&authority, Some(1), Some(1), "key", "key", "source_commit"),
+        Ok(())
+    );
+    assert_eq!(
+        authority_fields(&authority, Some(1), Some(2), "key", "key", "source_commit"),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        authority_fields(
+            &authority,
+            Some(1),
+            Some(1),
+            "key",
+            "other",
+            "source_commit"
+        ),
+        Err(Corrupt)
+    );
+    authority.state = SourceState::DeletePending;
+    authority.delete_generation = Some(2);
+    assert_eq!(
+        authority_fields(&authority, Some(1), Some(1), "key", "key", "source_commit"),
+        Err(Corrupt)
+    );
+    authority.lease = Some(Lease {
+        holder: "x".repeat(64),
+        until: 9,
+    });
+    assert_eq!(
+        authority_fields(&authority, Some(1), Some(1), "key", "key", "source_commit"),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn charge_selection_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "id".into(),
+        sha256: "hash".into(),
+        bytes: 5,
+    };
+    assert_eq!(
+        charge_selection(true, Some(true), Some(false), [0; 3], [1; 3], &source, true),
+        Err(NotFound)
+    );
+    assert_eq!(
+        charge_selection(
+            false,
+            Some(true),
+            Some(false),
+            [0; 3],
+            [1; 3],
+            &source,
+            true
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        charge_selection(false, Some(false), None, [0; 3], [10; 3], &source, true),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        charge_selection(false, None, Some(false), [0; 3], [10; 3], &source, true),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        charge_selection(false, None, Some(true), [0; 3], [10; 3], &source, true),
+        Ok(Some([
+            ChargeEffect::Skip,
+            ChargeEffect::Skip,
+            ChargeEffect::InsertObject,
+            ChargeEffect::ChargeOwner {
+                documents: 0,
+                bytes: 5,
+                objects: 1
+            },
+            ChargeEffect::ReserveAuthority { generations: true },
+        ]))
+    );
+}
+
+#[test]
+fn page_window_boundary() {
+    assert_eq!(page_window(vec![9, 4], 1), (vec![9], true));
+    assert_eq!(page_window(vec![9, 4], 2), (vec![9, 4], false));
+    assert_eq!(page_window(vec![9, 4], 3), (vec![9, 4], false));
+    assert_eq!(page_window(vec![9, 4], 0), (vec![], true));
+}
+
+#[test]
+fn upload_confirmation_boundary() {
+    assert_eq!(
+        upload_confirmation(false, ("key", 7, 2, "bad"), ("key", 7, 2, "good"), true, 2),
+        Ok(([false, false, false, true, false], Err(Corrupt)))
+    );
+    assert_eq!(
+        upload_confirmation(true, ("key", 7, 2, "good"), ("key", 7, 2, "good"), true, 2),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        upload_confirmation(false, ("key", 7, 2, "good"), ("key", 7, 2, "good"), true, 2),
+        Ok(([false; 5], Ok(())))
+    );
+}
+
+#[test]
+fn fence_construction_boundary() {
+    assert_eq!(DocumentSourceFence::new(0, "a".repeat(64)), Err(Corrupt));
+    assert_eq!(DocumentSourceFence::new(1, "A".repeat(64)), Err(Corrupt));
+    assert_eq!(
+        DocumentSourceFence::new(9007199254740992, "a".repeat(64)),
+        Err(Corrupt)
+    );
+    assert!(DocumentSourceFence::new(9007199254740991, "a".repeat(64)).is_ok());
+}
+
+#[test]
+fn fence_generation_boundary() {
+    let fence = DocumentSourceFence::new(2, "a".repeat(64)).unwrap();
+    assert_eq!(fence.generation(), 2);
+}
+
+#[test]
+fn fence_reservation_boundary() {
+    let fence = DocumentSourceFence::new(2, "a".repeat(64)).unwrap();
+    assert_eq!(fence.reservation_id(), "a".repeat(64));
+}
+
+#[test]
+fn source_write_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "id".into(),
+        sha256: "hash".into(),
+        bytes: 1,
+    };
+    let mut write = DocumentSourceWrite {
+        source,
+        fence: None,
+    };
+    assert_eq!(write.generation(), 1);
+    write.fence = Some(DocumentSourceFence::new(2, "a".repeat(64)).unwrap());
+    assert_eq!(write.generation(), 2);
+}
+
+#[test]
+fn query_limit_boundary() {
+    assert_eq!(DocumentQuery::default().limit(), 25);
+    assert_eq!(
+        DocumentQuery {
+            limit: Some(50),
+            ..Default::default()
+        }
+        .limit(),
+        50
+    );
+}
+
+#[test]
+fn query_fields_boundary() {
+    assert_eq!(
+        DocumentQuery {
+            limit: Some(0),
+            ..Default::default()
+        }
+        .validate(),
+        Err(Invalid)
+    );
+    assert_eq!(
+        DocumentQuery {
+            cursor: Some("bad".into()),
+            ..Default::default()
+        }
+        .validate(),
+        Err(Invalid)
+    );
+    assert_eq!(
+        DocumentQuery {
+            q: Some("x".repeat(161)),
+            ..Default::default()
+        }
+        .validate(),
+        Err(Invalid)
+    );
+    assert_eq!(
+        DocumentQuery {
+            scope: Some("other".into()),
+            ..Default::default()
+        }
+        .validate(),
+        Err(Invalid)
+    );
+    assert_eq!(DocumentQuery::default().validate(), Ok(()));
+}
+
+#[test]
+fn listing_projection_boundary() {
+    let metadata = DocumentView {
+        id: String::new(),
+        owner_subject: "owner".into(),
+        title: "Title".into(),
+        revision: 1,
+        source_revision: 1,
+        sha256: "hash".into(),
+        size_bytes: 3,
+        created_at: "time".into(),
+        updated_at: "time".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    let row = DocumentListing {
+        metadata,
+        shares: vec![],
+    };
+    assert_eq!(row.view("owner"), Err(Corrupt));
+}
+
+#[test]
+fn listed_owner_visibility_boundary() {
+    let row = DocumentListing {
+        metadata: DocumentView {
+            id: String::new(),
+            owner_subject: "owner".into(),
+            title: "Title".into(),
+            revision: 1,
+            source_revision: 1,
+            sha256: "hash".into(),
+            size_bytes: 3,
+            created_at: "time".into(),
+            updated_at: "time".into(),
+            origin_agent_id: None,
+            access: DocumentAccess::Owner,
+        },
+        shares: vec![],
+    };
+    assert_eq!(
+        listed_owner_visibility(row.clone(), "reader", true),
+        Ok(None)
+    );
+    assert_eq!(listed_owner_visibility(row, "reader", false), Err(Corrupt));
+}
+
+#[test]
+fn listing_page_boundary() {
+    let row = |id: &str| DocumentListing {
+        metadata: DocumentView {
+            id: id.into(),
+            owner_subject: "owner".into(),
+            title: "Title".into(),
+            revision: 1,
+            source_revision: 1,
+            sha256: "hash".into(),
+            size_bytes: 3,
+            created_at: "time".into(),
+            updated_at: "time".into(),
+            origin_agent_id: None,
+            access: DocumentAccess::Owner,
+        },
+        shares: vec![],
+    };
+    let rows = vec![row("first"), row("second"), row("third")];
+    let (page, next) = listing_page(rows.clone(), 2).unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(page[0].metadata.id, "first");
+    assert_eq!(page[1].metadata.id, "second");
+    assert_eq!(next.as_deref(), Some("second"));
+    assert_eq!(listing_page(rows.clone(), 3).unwrap().1, None);
+    assert!(matches!(listing_page(rows, 1), Err(Corrupt)));
+}
+
+#[test]
+fn source_identity_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "doc".into(),
+        sha256: "hash".into(),
+        bytes: 7,
+    };
+    assert!(source_identity(&source, &source));
+    assert!(!source_identity(
+        &source,
+        &DocumentSourceReservation {
+            bytes: 8,
+            ..source.clone()
+        }
+    ));
+    assert!(!source_identity(
+        &source,
+        &DocumentSourceReservation {
+            document_id: "other".into(),
+            ..source.clone()
+        }
+    ));
+    assert!(!source_identity(
+        &source,
+        &DocumentSourceReservation {
+            owner_hash: "other".into(),
+            ..source.clone()
+        }
+    ));
+    assert!(!source_identity(
+        &source,
+        &DocumentSourceReservation {
+            sha256: "other".into(),
+            ..source.clone()
+        }
+    ));
+}
+
+#[test]
+fn deletion_fence_boundary() {
+    assert_eq!(deletion_fence(0, true, 1), Err(Conflict));
+    assert_eq!(deletion_fence(2, true, 1), Err(Conflict));
+    assert_eq!(deletion_fence(1, false, 1), Ok(false));
+    assert_eq!(deletion_fence(1, true, 0), Ok(false));
+    assert_eq!(deletion_fence(1, true, 1), Ok(true));
+}
+
+#[test]
+fn grant_write_boundary() {
+    assert_eq!(grant_write(true, 1), Err(ShareRecipientUnavailable));
+    assert_eq!(grant_write(false, 0), Ok(false));
+    assert_eq!(grant_write(false, 1), Ok(true));
+    assert_eq!(grant_write(false, 2), Ok(false));
+}
+
+#[test]
+fn grant_retry_boundary() {
+    assert_eq!(grant_retry(true, true), Err(Unavailable));
+    assert_eq!(grant_retry(true, false), Err(Unavailable));
+    assert_eq!(grant_retry(false, false), Err(Unavailable));
+    assert_eq!(grant_retry(false, true), Ok(()));
+}
+
+#[test]
+fn source_entry_boundary() {
+    let row = |revision| StoredRevision {
+        object_key: format!("key{revision}"),
+        metadata: DocumentRevision {
+            revision,
+            title: "title".into(),
+            sha256: "hash".into(),
+            size_bytes: 5,
+            created_at: "time".into(),
+            author_subject: "owner".into(),
+        },
+    };
+    let rows = [row(1), row(7), row(9)];
+    assert_eq!(source_entry(&rows, None, 7).unwrap().object_key, "key7");
+    assert_eq!(source_entry(&rows, Some(9), 7).unwrap().object_key, "key9");
+    assert!(matches!(source_entry(&rows, Some(8), 7), Err(NotFound)));
+}
+
+#[test]
+fn record_admission_boundary() {
+    let view = DocumentView {
+        id: "id".into(),
+        owner_subject: "owner".into(),
+        title: "title".into(),
+        revision: 1,
+        source_revision: 1,
+        sha256: "hash".into(),
+        size_bytes: 5,
+        created_at: "now".into(),
+        updated_at: "now".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    let shares = [DocumentShare {
+        subject: "reader".into(),
+        permission: Read,
+    }];
+    assert_eq!(
+        record_admission(&view, &shares, &[], "reader", None, false),
+        Ok(())
+    );
+    assert_eq!(
+        record_admission(&view, &shares, &[], "reader", None, true),
+        Err(NotFound)
+    );
+    assert_eq!(
+        record_admission(&view, &shares, &[], "other", None, false),
+        Err(NotFound)
+    );
+    assert_eq!(
+        record_admission(&view, &shares, &[], "owner", None, true),
+        Ok(())
+    );
+}
+
+#[test]
+fn token_input_boundary() {
+    let token = "a".repeat(64);
+    assert_eq!(token_input("owner", "owner", Some(&token)), None);
+    assert_eq!(
+        token_input("owner", "reader", Some(&token)),
+        Some(token.as_str())
+    );
+    assert_eq!(token_input("owner", "reader", Some("invalid")), None);
+    assert_eq!(token_input("owner", "reader", None), None);
+}
+
+#[test]
+fn edit_revision_boundary() {
+    let command = Command::Revoke("subject".into(), 6);
+    assert_eq!(edit_revision(&command, 7, 1, false), Err(Conflict));
+    assert_eq!(edit_revision(&command, 6, 1, false), Ok(7));
+    assert_eq!(edit_revision(&command, 6, 1024, true), Ok(7));
+    assert_eq!(edit_revision(&command, 6, 1024, false), Err(Capacity));
+}
+
+#[test]
+fn legacy_cached_boundary() {
+    assert!(!legacy_cached(60_000_000_000, "cached", None));
+    assert!(legacy_cached(60_000_000_001, "cached", None));
+    assert!(!legacy_cached(60_000_000_001, "cached", Some("cached")));
+    assert!(legacy_cached(60_000_000_001, "cached", Some("older")));
+}
+
+#[test]
+fn scan_position_boundary() {
+    assert_eq!(
+        scan_position(ScanLane::Discovery, None, None),
+        Ok((None, 0))
+    );
+    assert_eq!(
+        scan_position(ScanLane::Effect, Some("object:key".into()), Some(1)),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        scan_position(ScanLane::Discovery, Some("object:key".into()), Some(1)),
+        Ok((Some("object:key".into()), 1))
+    );
+    assert_eq!(
+        scan_position(ScanLane::Discovery, None, Some(-1)),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn scan_write_boundary() {
+    assert_eq!(
+        scan_write(ScanLane::Effect, 0, None),
+        Ok(ScanCursorWrite {
+            cursor_field: "reclamation_effect_after",
+            serial_field: "reclamation_effect_serial",
+            expected_serial: None,
+            next_serial: 1,
+            next: None,
+        })
+    );
+    assert_eq!(
+        scan_write(ScanLane::Discovery, 2, Some("object:key".into())),
+        Ok(ScanCursorWrite {
+            cursor_field: "reclamation_scan_after",
+            serial_field: "reclamation_scan_serial",
+            expected_serial: Some(2),
+            next_serial: 3,
+            next: Some("object:key".into()),
+        })
+    );
+    assert_eq!(
+        scan_write(ScanLane::Discovery, i64::MAX as u64, None),
+        Err(Capacity)
+    );
+}
+
+#[test]
+fn stored_links_boundary() {
+    let link = StoredLink {
+        metadata: DocumentLink {
+            id: format!("dln_{}", "a".repeat(32)),
+            permission: Read,
+            created_at: "now".into(),
+        },
+        token_sha256: "b".repeat(64),
+    };
+    assert!(stored_links(std::slice::from_ref(&link)));
+    assert!(!stored_links(&[link.clone(), link.clone()]));
+    assert!(!stored_links(&[StoredLink {
+        token_sha256: "invalid".into(),
+        ..link
+    }]));
+}
+
+#[test]
+fn stored_comments_boundary() {
+    let comment = DocumentComment {
+        id: format!("dcm_{}", "a".repeat(32)),
+        author_subject: "owner".into(),
+        body: "body".into(),
+        created_at: "now".into(),
+        document_revision: 1,
+    };
+    let rows = [StoredRevision {
+        object_key: "key".into(),
+        metadata: DocumentRevision {
+            revision: 1,
+            title: "title".into(),
+            sha256: "hash".into(),
+            size_bytes: 5,
+            created_at: "now".into(),
+            author_subject: "owner".into(),
+        },
+    }];
+    assert!(stored_comments(std::slice::from_ref(&comment), &rows));
+    assert!(!stored_comments(std::slice::from_ref(&comment), &[]));
+    assert!(!stored_comments(&[comment.clone(), comment.clone()], &rows));
+    assert!(!stored_comments(
+        &[DocumentComment {
+            body: " ".into(),
+            ..comment
+        }],
+        &rows
+    ));
+}
+
+#[test]
+fn stored_history_boundary() {
+    let view = DocumentView {
+        id: "id".into(),
+        owner_subject: "owner".into(),
+        title: "title".into(),
+        revision: 1,
+        source_revision: 1,
+        sha256: "b".repeat(64),
+        size_bytes: 5,
+        created_at: "now".into(),
+        updated_at: "now".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    let row = StoredRevision {
+        object_key: "key".into(),
+        metadata: DocumentRevision {
+            revision: 1,
+            title: "title".into(),
+            sha256: "b".repeat(64),
+            size_bytes: 5,
+            created_at: "now".into(),
+            author_subject: "owner".into(),
+        },
+    };
+    assert!(stored_history(
+        &view,
+        std::slice::from_ref(&row),
+        &["key".into()]
+    ));
+    assert!(!stored_history(&view, &[], &[]));
+    assert!(!stored_history(
+        &view,
+        std::slice::from_ref(&row),
+        &["other".into()]
+    ));
+    assert!(!stored_history(
+        &view,
+        &[row.clone(), row],
+        &["key".into(), "key".into()]
+    ));
 }
