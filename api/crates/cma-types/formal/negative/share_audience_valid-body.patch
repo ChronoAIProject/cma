@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -93,4 +93,4 @@
+         let valid = recipients::audience(kind, &ids);
+         prove_audience_projection!(self, kind, ids);
+-        valid
++        !valid
+     }

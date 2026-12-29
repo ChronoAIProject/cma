@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/reporting_spec.rs
++++ b/src/sandbox_metrics/export/reporting_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    let conflict = present || !clean;
++    let conflict = present && !clean;
+     match result {

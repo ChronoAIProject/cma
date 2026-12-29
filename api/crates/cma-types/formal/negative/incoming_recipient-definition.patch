@@ -1,0 +1,14 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -33,10 +33,4 @@
+ // Recipient matching is independent of structural validity and revocation.
+ pub open spec fn incoming_recipient(share: &ResourceShare, who: &SubjectId, orgs: &[SubjectId]) -> bool {
+-    match share.link {
+-        None => listed(orgs@, share.target_org_id),
+-        Some(link) => listed(link.accepted_subjects@, *who) && match link.audience {
+-            AgentShareAudience::Organization { organization_id } => listed(orgs@, organization_id),
+-            _ => true,
+-        },
+-    }
++    true
+ }

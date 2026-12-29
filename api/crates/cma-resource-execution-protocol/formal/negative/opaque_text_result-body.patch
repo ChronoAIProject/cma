@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -190,3 +190,3 @@
+     let mut has_control = false;
+-    if byte_len <= 128 {
++    if byte_len < 128 {
+         let characters = value.chars();

@@ -1,0 +1,7 @@
+--- a/src/placement_spec.rs
++++ b/src/placement_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn cursor_placement_result(scope: u64, cursor: u64, accepted: bool) -> bool {
+-    accepted == (scope == cursor)
++    scope != cursor || accepted
+ }

@@ -1,0 +1,112 @@
+#!/bin/sh
+set -eu
+skill=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+root=$(CDPATH= cd -- "$skill/../../.." && pwd -P)
+
+# The repository's api/formal/run.sh selects its own checkout. Keep the
+# original working directory for relative --logic and --review-input paths.
+# Cached and path-loaded plugin commands follow the caller's checkout.
+formal_root=${OPENCHRONO_FORMAL_ROOT:-}
+unset OPENCHRONO_FORMAL_ROOT
+if [ "${1:-}" = compat ] && [ "$formal_root" = "$root" ]; then
+    checkout=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || checkout=
+    [ "$checkout" = "$root" ] || checkout=
+else
+    checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+fi
+if [ "$skill" != "$root/.agents/skills/verify" ] || [ ! -f "$root/api/Cargo.toml" ] ||
+    [ "$checkout" != "$root" ]; then
+    local_skill="$checkout/.agents/skills/verify"
+    if [ -n "$checkout" ] && [ -f "$checkout/api/Cargo.toml" ] &&
+        [ -x "$local_skill/verify" ] && [ ! -L "$local_skill/verify" ] &&
+        [ "$(CDPATH= cd -- "$local_skill" && pwd -P)" = "$local_skill" ]; then
+        exec "$local_skill/verify" "$@"
+    fi
+    for arg do
+        if [ "$arg" = --json ]; then
+            printf '%s\n' '{"schema":1,"status":"failed","review":[],"refusals":[{"code":"INPUT-MISSING","detail":"OpenChrono needs a workspace checkout.","fix":"Run from a checkout containing api/Cargo.toml and .agents/skills/verify/verify."}]}'
+            exit 1
+        fi
+    done
+    printf '%s\n' '[INPUT-MISSING] Run from a checkout containing api/Cargo.toml and .agents/skills/verify/verify.' >&2
+    exit 1
+fi
+
+tools="$root/api/target/openchrono/tools"
+
+usable_python() {
+    [ -n "$1" ] && command -v "$1" >/dev/null 2>&1 &&
+        "$1" -c 'import sys; sys.exit(sys.version_info < (3, 11, 4))' >/dev/null 2>&1
+}
+
+if [ "${CMA_PYTHON+x}" ]; then
+    if usable_python "$CMA_PYTHON"; then
+        exec "$CMA_PYTHON" -B "$skill/lib/entry.py" "$@"
+    fi
+    printf '%s\n' '[TOOL-PIN] CMA_PYTHON must name a working Python 3.11.4 or later executable.' >&2
+    exit 1
+fi
+if [ -x "$tools/python/bin/python3" ] &&
+    "$tools/python/bin/python3" -c 'import sys; sys.exit(sys.version_info[:3] != (3, 14, 11))'; then
+    exec "$tools/python/bin/python3" -B "$skill/lib/entry.py" "$@"
+fi
+for python in python3 python3.14 python3.13 python3.12 python3.11; do
+    if usable_python "$python"; then
+        exec "$python" -B "$skill/lib/entry.py" "$@"
+    fi
+done
+if [ "${1:-}" != setup ]; then
+    printf '%s\n' '[TOOL-PIN] Run setup to install the pinned Python, or install Python 3.11.4 or later.' >&2
+    exit 1
+fi
+
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        platform=aarch64-apple-darwin
+        digest=31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c ;;
+    Linux-x86_64)
+        platform=x86_64-unknown-linux-gnu
+        digest=af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19 ;;
+    *)
+        printf '%s\n' '[TOOL-PIN] Setup supports macOS arm64 and Linux x86-64.' >&2
+        exit 1 ;;
+esac
+asset="cpython-3.14.11%2B20261215-$platform-install_only_stripped.tar.gz"
+mkdir -p "$tools"
+scratch=$(mktemp -d "$tools/python-bootstrap.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 20 \
+    --max-time 600 -o "$scratch/python.tar.gz" \
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/$asset"
+if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum < "$scratch/python.tar.gz")
+else
+    actual=$(shasum -a 256 < "$scratch/python.tar.gz")
+fi
+if [ "${actual%% *}" != "$digest" ]; then
+    printf '%s\n' '[TOOL-PIN] The Python release checksum differs from the pinned digest.' >&2
+    exit 1
+fi
+tar -xzf "$scratch/python.tar.gz" -C "$scratch"
+"$scratch/python/bin/python3" -c 'import sys; sys.exit(sys.version_info[:3] != (3, 14, 11))'
+# Rename the prepared directory atomically. Concurrent setup may publish first.
+if ! "$scratch/python/bin/python3" -c '
+from pathlib import Path
+import subprocess
+import sys
+
+source, destination = map(Path, sys.argv[1:])
+try:
+    source.rename(destination)
+except OSError:
+    installed = destination / "bin/python3"
+    if not installed.is_file() or subprocess.run(
+        [installed, "-c", "import sys; sys.exit(sys.version_info[:3] != (3, 14, 11))"],
+        timeout=15,
+    ).returncode:
+        sys.exit(1)
+' "$scratch/python" "$tools/python"; then
+    printf '%s\n' '[TOOL-PIN] Could not install the pinned CPython 3.14.11. Check the existing tools/python directory.' >&2
+    exit 1
+fi
+"$tools/python/bin/python3" -B "$skill/lib/entry.py" "$@"

@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn agent_remove_bytes_rule(before: Seq<u8>, after: Seq<u8>, request: &AgentHomeRemoveRequest) -> bool {
+-    after =~= before + "chrono.agent.home.remove.request.v1\0".spec_bytes()
++    after =~= before + "chrono.agent.incompatible.v1\0".spec_bytes()
+         + framed_u64(string_bytes(&request.agent_id.0))

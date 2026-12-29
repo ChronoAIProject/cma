@@ -1,0 +1,7 @@
+--- a/src/agent_provider.rs
++++ b/src/agent_provider.rs
+@@ -18,3 +18,3 @@
+     pub fn contains(self, service: &str) -> bool {
+-        [self.managed, self.legacy_managed, self.subscription].contains(&service)
++        [self.managed, self.legacy_managed].contains(&service)
+     }

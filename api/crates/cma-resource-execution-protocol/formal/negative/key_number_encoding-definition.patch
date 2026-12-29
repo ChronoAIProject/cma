@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -14,3 +14,3 @@
+     let low = four_byte_value([bytes@[4], bytes@[5], bytes@[6], bytes@[7]]);
+-    high * 4_294_967_296 + low == value as int
++    low == 0 || high * 4_294_967_296 + low == value as int
+ }

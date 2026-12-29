@@ -1,0 +1,89 @@
+code	meaning	fix
+CLI-OPTIONS	A command or option is outside the supported interface.	Check the runner options with the skill entry with --help.
+BASE-REVISION	The comparison revision could not be resolved.	Use an available base commit containing the API workspace. A single-package diagnostic with --only-crate also accepts an available Git tree.
+INPUT-MISSING	A required input was absent or could not be read as registered.	Restore the named input and check its location and permissions.
+INPUT-FORMAT	A required input was absent or could not be read as registered.	Correct the input format shown in the diagnostic and check the pinned tool versions.
+TOOL-PIN	A pinned tool could not complete as requested.	Run setup and check the three Rust toolchains and release downloads against data/tool-pins.json.
+TOOL-TIMEOUT	A pinned tool could not complete as requested.	Check the timed-out command and rerun it with the same locked inputs.
+TOOL-FAILED	A pinned tool could not complete as requested.	Correct the reported tool error and repeat the command.
+BUILD-FAILED	A compiler or dependency build failed.	Fix the Rust diagnostics or dependency mismatch and build the selected library with its locked dependencies.
+CHECK-FAILED	A product check failed.	Correct the reported format, check, lint or test failure and rerun the package checks.
+INV-COMPILER	The compiler inventory or its source obligations failed validation.	Check the rustdoc and rustc versions and resolve missing or ambiguous expanded items.
+INV-UNMARKED	A new or changed function lacks a required source marker.	Add one proof attribute or one formal doc tag directly above this function. Remove conflicting tags.
+INV-MARKER	The compiler inventory or its source obligations failed validation.	Correct the marker, classification and lasting reason on this function.
+INV-DECISION	The function marker conflicts with a decision or proof obligation.	Classify the decision and register its rule and boundary test.
+INV-CALL	The compiler could not establish a data-only call.	Expose the concrete data projection or register the callee's rule and prove the caller forwards the required values.
+INV-UNLISTED	The compiler inventory or its source obligations failed validation.	Compare the compiler and verifier items and account for each executable function.
+INV-CFG	The compiler inventory or its source obligations failed validation.	Use a single inspectable implementation across Rust and Verus and keep executable code out of spec files.
+INV-UNCHECKED	The compiler inventory or its source obligations failed validation.	Remove the unchecked attribute or assumption and discharge the obligation.
+TABLE-FORMAT	The generated coverage does not match its crate or registered data.	Restore the coverage header and row fields, then regenerate the table from source.
+TABLE-STALE	The generated coverage differs from the checked-in table.	Run check with --base, --write and the named crate.
+TABLE-LOCATION	The generated coverage does not match its crate or registered data.	Keep the sole table for each crate in crates/NAME/formal/coverage.tsv.
+TABLE-OWNER	The generated coverage does not match its crate or registered data.	Correct the crate name and verify the table belongs to that crate.
+TABLE-LOGIC	The generated coverage does not match its crate or registered data.	Reconcile the independent inventory with the generated coverage rows.
+SUITE-OWNER	A required check has invalid registration or execution evidence.	Register the suite under its owning crate or integration directory and name its covered crates.
+SUITE-MISSING	A required check has invalid registration or execution evidence.	Restore the suite runner and its coverage registration.
+SUITE-FAILED	A required check has invalid registration or execution evidence.	Repair the failing shared check and rerun it for the affected owners.
+MODEL-RESULT	A model input, source comparison or checked result failed validation.	Return the registered model name and a nonempty properties map with a true result for every property.
+ACCEPT-ENTRY	A crate acceptance condition is unsatisfied.	Check for duplicate entries and register source coverage for the named accepted crate.
+ACCEPT-COUNT	A crate acceptance condition is unsatisfied.	Reconcile the count with all proved decisions. Review any reduction against the base.
+ACCEPT-OPEN	A crate acceptance condition is unsatisfied.	Close open proofs and prove every deciding function before accepting this crate.
+ACCEPT-MODELS	A crate acceptance condition is unsatisfied.	Match the accepted model names to the registered model suites.
+BOUNDARY-TARGET	A crate direction, public contract or boundary test condition is unsatisfied.	Name a real nextest target for this crate and supply its test source.
+BOUNDARY-FAILED	A crate direction, public contract or boundary test condition is unsatisfied.	Repair the failing boundary test or implementation. Run the whole boundary target again.
+BOUNDARY-MISSING	A crate direction, public contract or boundary test condition is unsatisfied.	Register a boundary case per rule and confirm that each exact test name runs and passes.
+PROOF-CLAIM	A proof, client or expected negative result could not be established.	State the registered predicate directly in the postcondition without a hidden premise or disjunction.
+PROOF-MISSING	A proof, client or expected negative result could not be established.	Restore the registered statement and verify that the whole-crate result includes its executable function.
+PROOF-FAILED	A proof, client or expected negative result could not be established.	Fix the reported proof or compilation error without weakening the rule.
+PROOF-CLIENT	A proof, client or expected negative result could not be established.	Bind the predicate to a unique client assertion and verify the client separately and with the crate.
+PROOF-CONTROLS	A proof, client or expected negative result could not be established.	Supply exactly the registered body and definition patches and any required open statement.
+PROOF-NEG-SPAN	A proof, client or expected negative result could not be established.	Regenerate the patch against current source. Change only the registered body or definition.
+PROOF-NEG-NOT-REJECTED	The control did not establish its registered proof failure.	Check the diagnostic. Resolve resource exhaustion or incomplete output first, then rerun the pinned proofs phase and confirm the failure at the registered site and function.
+PROOF-OPEN-EXAMPLE	A proof, client or expected negative result could not be established.	Supply a concrete example that passes on the original body and fails on the changed body.
+MUT-ZERO-SELECTED	A mutation run could not establish its required result.	Check workspace-relative paths and inspect the changed bodies for missing mutation candidates.
+MUT-FAILED	A mutation run could not establish its required result.	Install the supported cargo-mutants version and check the workspace-relative diff.
+RULE-CHANGED	The proposed statement or its supporting definition differs from the base.	Review the old and new rule, statement or named specification and its callers.
+RULE-CLASSIFICATION	A changed proof obligation requires maintainer review.	Review the decision classification and proof status against the base.
+RULE-UNPROVED	A changed proof obligation requires maintainer review.	Review the changed open or blocked decision or the call to a proved core. Check the inputs and results through the public boundary.
+RULE-REMOVED	A changed proof obligation requires maintainer review.	Confirm the removal and remove any obsolete clients, patches, tests and registrations.
+RULE-CONTROL	A changed proof obligation requires maintainer review.	Review the changed negative example or client against the intended rule.
+RULE-BOUNDARY	A changed proof obligation requires maintainer review.	Review the lost or changed test name and verify the replacement exercises the same rule.
+RULE-ACCEPTANCE	A changed proof obligation requires maintainer review.	Review changes to accepted crates and proof counts against the base.
+RULE-SUITE	A changed proof obligation requires maintainer review.	Review changes to shared coverage and restore any lost checks.
+SCAFFOLD-CONFLICT	A template could not be created at the requested path.	Use an unused path and keep the existing crate inputs.
+SCAFFOLD-IDENTITY	A template could not be created at the requested path.	Use the crate name from Cargo and the function identity printed by the plan.
+CHAR-DECLARATION	A charter or caller decision could not be validated.	Write the crate's four charter sections and validate the listed callers and public items.
+CHAR-CALLER	The target charter does not list the requested caller.	Use the alternative named by the target crate's charter or review a real dependency change.
+BOUNDARY-CHANGE	A new dependency, crate, charter or shared API requires review.	Have a maintainer review the old and new crate declarations, edges or shared API.
+PHASE-UNAVAILABLE	A required execution phase has no available implementation.	Restore the implementation or input for the named check and rerun the same mode.
+MODEL-INPUT	A model input, source comparison or checked result failed validation.	Restore the registered model, configuration, checked properties and source coverage.
+MODEL-CASE	A model input, source comparison or checked result failed validation.	Correct the TLC verdict or the registered case. A timeout or an unrelated violation cannot satisfy a case.
+SELF-TEST	A contributor command did not meet its expected fixture behavior.	Fix the named command example or test and run self-test again.
+INV-COUNT	The compiler inventory or its source obligations failed validation.	Reduce the unmarked or open count in this crate to the corresponding base count or below.
+INV-NEW-OPEN	The compiler inventory or its source obligations failed validation.	Prove the rule and register its tests and controls, or document an applicable data-only exemption.
+BOUNDARY-DIRECTION	A crate direction, public contract or boundary test condition is unsatisfied.	Follow the reported dependency path to its owner and remove or correct the forbidden edge.
+BOUNDARY-REFERENCES	A crate direction, public contract or boundary test condition is unsatisfied.	Move a one-sided public item to the service that uses it or resolve the reported production reference.
+BOUNDARY-NAMES	A crate direction, public contract or boundary test condition is unsatisfied.	Move service-specific names, features or API use to the owning crate. Fix any Clippy refusal.
+BOUNDARY-API	A crate direction, public contract or boundary test condition is unsatisfied.	Keep existing contract signatures compatible and add the new API without removing an existing item.
+BOUNDARY-RECEIPT	A crate direction, public contract or boundary test condition is unsatisfied.	Rerun with the pinned nextest and inspect the package, binary and test recorded in the structured execution output.
+MUT-PIN	A mutation run could not establish its required result.	Run setup for the pinned tool named in the refusal.
+MUT-SETUP	A mutation run could not establish its required result.	Restore the locked workspace, exact source inventories and base snapshot, or correct the reported local setup failure.
+MUT-OUTPUT	A mutation run could not establish its required result.	Inspect the pinned tool output and rerun. Check that the list, baseline and all selected mutation outcomes agree.
+MUT-UNMATCHED	A mutation run could not establish its required result.	Check the named changed functions against the compiler inventory and diff. Supply independent boundary evidence for blind spots.
+MUT-STATIC	A mutation run could not establish its required result.	Review and remove the mutation-skip marker or resolve its coverage with the maintainer.
+MUT-QUARANTINED	A mutation run could not establish its required result.	Analyze the named multiplication-assignment mutants in a separately approved resource-limited environment.
+MUT-MISSED	A mutation run could not establish its required result.	Add boundary assertions that catch each named surviving edit and repeat the mutation check.
+MUT-TIMEOUT	A mutation run could not establish its required result.	Inspect the timed-out baseline or mutant for an infinite loop or a setup issue. Repeat the check after correcting it.
+MUT-RESOURCE	A mutation run could not establish its required result.	Inspect the named test, mutant or build for excessive resource use or an external kill. Repeat the guarded check after correcting it.
+MUT-WATCHDOG	A mutation run could not establish its required result.	Use a supported Darwin or Linux host with readable process accounting and rerun the watchdog tests.
+MUT-BASELINE	A mutation run could not establish its required result.	Fix the unmutated package's failing tests and rerun with the same locked dependencies.
+MUT-BUILD	A mutation run could not establish its required result.	Inspect the failed build. For a supported missing Default or constructor in a generated body, register a typed fixed value for that candidate and run the external tests.
+MUT-RUNNER	A mutation run could not establish its required result.	Repair the runner, test setup or incomplete test execution and rerun the same campaign.
+MODEL_REGISTRATION_REMOVED	A model input, source comparison or checked result failed validation.	Restore the model registration or carry out a reviewed model retirement.
+MODEL_SOURCE_ANCHOR_MISSING	A model input, source comparison or checked result failed validation.	Restore or update the affected model anchor and check its Rust caller.
+MODEL_SOURCE_DRIFT	A model input, source comparison or checked result failed validation.	Compare the changed rule with the model and update the source pin after review.
+MODEL_SOURCE_REFRESH_REQUIRED	A model input, source comparison or checked result failed validation.	Review the changed covered source and update the model coverage commit in a follow-up commit.
+MODEL_SOURCE_PIN_PREDATES_CHANGE	A model input, source comparison or checked result failed validation.	Use a source pin containing the reviewed product change.
+MODEL_SOURCE_PIN_OUTSIDE_HISTORY	A model input, source comparison or checked result failed validation.	Use a source pin reachable from the tested revision.
+ACCEPT-REVIEW	A crate acceptance condition is unsatisfied.	Provide independent hand-edit evidence for the tested revision and resolve every unmatched function or failed control.
+SUITE-ENVIRONMENT	Integration tests require an isolated environment.	Set CMA_INTEGRATION_TEST_RUNNER to a trusted launcher outside the checkout that provisions isolated test services.

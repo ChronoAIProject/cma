@@ -1,0 +1,7 @@
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -24,3 +24,3 @@
+     pub fn opaque_id(value: &OpaqueId) -> &[u8] {
+-        value.as_str().as_bytes()
++        &[]
+     }

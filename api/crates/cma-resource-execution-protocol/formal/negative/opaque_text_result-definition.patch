@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -198,3 +198,3 @@
+     {
+-        result.is_ok() && result->Ok_0@ == text
++        result.is_ok()
+     } else {

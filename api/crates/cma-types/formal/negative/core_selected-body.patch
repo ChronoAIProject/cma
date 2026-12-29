@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -193,5 +193,5 @@
+         DetailKey::ProfileKind => 0x00002000,
+         DetailKey::Visibility => 0x00004000,
+-        DetailKey::ActivityChannel => 0x00008000,
++        DetailKey::ActivityChannel => 0x00200000,
+         DetailKey::RequestId => 0x00010000,
+         DetailKey::RequestMethod => 0x00020000,

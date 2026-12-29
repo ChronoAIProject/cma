@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/wire/desktop_header_spec.rs
++++ b/src/desktop_ownership/wire/desktop_header_spec.rs
+@@ -9,3 +9,3 @@
+         Some(bytes) if bytes@ =~= seq![b'f', b'a', b'i', b'l', b'e', b'd'] => Some("failed"),
+-        Some(bytes) if bytes@ =~= seq![b's', b't', b'a', b'r', b't', b'i', b'n', b'g'] => Some("starting"),
++        Some(bytes) if bytes@ =~= seq![b's', b't', b'a', b'r', b't', b'i', b'n', b'g'] => Some("failed"),
+         _ => None,

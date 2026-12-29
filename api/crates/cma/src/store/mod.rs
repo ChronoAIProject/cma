@@ -268,6 +268,8 @@ mod sandboxes;
 mod sandboxes_tests;
 pub(crate) mod schema;
 #[cfg(test)]
+mod stored_format_pins_tests;
+#[cfg(test)]
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;
 }

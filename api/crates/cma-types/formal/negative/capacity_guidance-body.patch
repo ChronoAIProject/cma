@@ -1,0 +1,7 @@
+--- a/src/admission/ceilings.rs
++++ b/src/admission/ceilings.rs
+@@ -29,3 +29,3 @@
+             Self::Registrations => {
+-                "New sign-ups are temporarily closed. Existing accounts are unaffected."
++                "wrong"
+             }

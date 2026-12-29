@@ -1,0 +1,7 @@
+--- a/src/sampling.rs
++++ b/src/sampling.rs
+@@ -8,3 +8,3 @@
+ pub fn select_unix_elapsed<T: Copy>(elapsed: Option<T>, zero: T) -> T {
+-    elapsed.unwrap_or(zero)
++    zero
+ }

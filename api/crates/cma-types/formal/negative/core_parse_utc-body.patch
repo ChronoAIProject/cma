@@ -1,0 +1,9 @@
+--- a/src/clock/calendar.rs
++++ b/src/clock/calendar.rs
+@@ -103,5 +103,5 @@
+     let minute = digits(&bytes[14..16])?;
+     let second = digits(&bytes[17..19])?;
+-    if year < 1970
++    if year < 1971
+         || !(1..=12).contains(&month)
+         || day == 0

@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn seal_remove_rule(old: WorkspaceRemoveRequest, digest: String, result: WorkspaceRemoveRequest) -> bool { result.request_sha256@ == digest@ && remove_same_fields(old, result) }
+-pub open spec fn matches_remove_rule(request: &WorkspaceRemoveRequest, digest: Seq<char>) -> bool { request.request_sha256@ == digest }
++pub open spec fn matches_remove_rule(request: &WorkspaceRemoveRequest, digest: Seq<char>) -> bool { request.request_sha256@ != digest }
+ pub open spec fn add_worktree_fields_rule(operation_id: String, workspace: String, name: String, base: String, result: WorktreeRequest) -> bool {

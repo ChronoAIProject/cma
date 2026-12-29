@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn binding_number_rule(before: Seq<u8>, after: Seq<u8>, number: u64) -> bool {
+-    after =~= before + be_u64(8) + be_u64(number)
++    after == Seq::<u8>::empty() || after =~= before + be_u64(8) + be_u64(number)
+ }

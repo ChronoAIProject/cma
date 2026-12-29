@@ -1,0 +1,7 @@
+--- a/src/ledger_hex_spec.rs
++++ b/src/ledger_hex_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn ledger_hex_sha256_rule(bytes: Seq<u8>) -> bool {
+-    ledger_hex_rule(bytes, 64)
++    ledger_hex_rule(bytes, 63)
+ }

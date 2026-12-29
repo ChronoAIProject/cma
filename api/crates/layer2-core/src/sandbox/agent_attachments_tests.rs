@@ -111,6 +111,121 @@ async fn attachment_upload_refuses_cross_owner_and_legacy_home_before_runtime_ef
     ));
 }
 #[tokio::test]
+async fn attachment_upload_refuses_operator_without_owner_or_link_authority() {
+    let (_, service, owner) = fixture().await;
+    let id = AgentId("agt_test".into());
+    let mut operator = super::filesystem::context("operator");
+    operator.caller.authorization = Authorization::new([Capability::ControlAnySandbox]);
+
+    assert!(matches!(
+        service
+            .admit(&operator.caller, Some(&operator), None, &id, meta())
+            .await,
+        Err(AttachmentError::Access(ResourceAccessError::Access(
+            AccessError::Forbidden
+        )))
+    ));
+    assert!(matches!(
+        service.authorize_runtime_upload(&operator, None, &id).await,
+        Err(AttachmentError::Access(ResourceAccessError::Access(
+            AccessError::Forbidden
+        )))
+    ));
+
+    let mut api = super::filesystem::context(owner.subject.as_str());
+    api.actor = ResourceActor::Api {
+        subject: owner.subject.clone(),
+        delegation_id: None,
+    };
+    service
+        .admit(&owner, Some(&api), None, &id, meta())
+        .await
+        .unwrap();
+    service
+        .authorize_runtime_upload(&api, None, &id)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn attachment_authority_uses_current_accepted_write_link() {
+    for (mode, expected) in [(ShareMode::View, false), (ShareMode::ViewWrite, true)] {
+        let (store, service, owner) = fixture().await;
+        let access = ResourceAccessService::new(store, Arc::new(NoOrganizations));
+        let owner = super::filesystem::context(owner.subject.as_str());
+        let viewer = super::filesystem::context("viewer");
+        let id = AgentId("agt_test".into());
+        let token = "a".repeat(64);
+        let created = access
+            .create_agent_share_link(
+                &owner,
+                None,
+                CreateAgentShareLink {
+                    agent_id: id.clone(),
+                    audience: AgentShareAudience::Public,
+                    mode,
+                    token: token.clone(),
+                    idempotency_key: "attachment-link".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.authorize_runtime_upload(&viewer, None, &id).await,
+            Err(AttachmentError::Access(ResourceAccessError::Access(
+                AccessError::NotFound
+            )))
+        ));
+        let accepted = access
+            .redeem_agent_share_link(&viewer, None, &created.share.id, &token)
+            .await
+            .unwrap();
+
+        let admission = service
+            .admit(&viewer.caller, Some(&viewer), None, &id, meta())
+            .await;
+        if expected {
+            assert!(admission.is_ok());
+            service
+                .authorize_runtime_upload(&viewer, None, &id)
+                .await
+                .unwrap();
+        } else {
+            assert!(matches!(
+                admission,
+                Err(AttachmentError::Access(ResourceAccessError::Access(
+                    AccessError::Forbidden
+                )))
+            ));
+        }
+
+        access
+            .change_share(
+                &owner,
+                None,
+                ShareCommand {
+                    selector: ResourceSelector::Agent {
+                        agent_id: id.clone(),
+                    },
+                    change: ShareChange::Revoke {
+                        share_id: accepted.id,
+                    },
+                    expected_share_revision: Some(accepted.revision),
+                    idempotency_key: "revoke-attachment-link".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.authorize_runtime_upload(&viewer, None, &id).await,
+            Err(AttachmentError::Access(ResourceAccessError::Access(
+                AccessError::NotFound
+            )))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn attachment_admission_does_not_survive_owner_or_runtime_changes() {
     for change in [1, 2] {
         let (store, _, owner) = fixture().await;

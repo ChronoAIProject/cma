@@ -1,0 +1,7 @@
+--- a/src/effect_journal.rs
++++ b/src/effect_journal.rs
+@@ -12,3 +12,3 @@
+ ) -> Result<(), E> {
+-    if high_water > i64::MAX as u64 || (unresolved_count as u64) > high_water {
++    if high_water >= i64::MAX as u64 || (unresolved_count as u64) > high_water {
+         return Err(mismatch);

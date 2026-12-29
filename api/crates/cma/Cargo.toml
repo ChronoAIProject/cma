@@ -79,3 +79,47 @@ layer3-adapter = { workspace = true, features = ["test-support"] }
 layer1-public = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-kit-telemetry]
+workspace = true
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "binary"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Run Agent Manager and compose its public projections, authentication, domain services, and runtime adapters."
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Own production wiring for Agent Manager storage, migrations, background workers, and operational commands."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep access within Agent Manager collections and use public protocol contracts for traffic between services."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Agent Manager operation rules in layer2-core and provider-specific runtime behavior in layer3-adapter."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "No workspace crate may import this package."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Start Agent Manager or run an explicit Agent Manager operator command through the executable."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer1-public for interface projection and layer2-core for supported domain operations."
+instead = ["layer1-public", "layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put reusable MongoDB mechanics in cma-am-mongo-primitives and Event Gateway composition in cmaeg."
+instead = ["cma-am-mongo-primitives", "cmaeg"]

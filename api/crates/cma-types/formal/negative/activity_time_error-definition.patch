@@ -1,0 +1,9 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -38,5 +38,5 @@
+     match result {
+         crate::CoreError::InvalidRequest(message) => activity_time_refusal_chars(error, message@),
+-        _ => false,
++        _ => true,
+     }
+ }

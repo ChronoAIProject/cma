@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity/decimal.rs
++++ b/src/agent_process_identity/decimal.rs
+@@ -108,3 +108,3 @@
+     if len == 2 && remainder[0] == b'v' && remainder[1] == b'1' {
+-        return Some(1);
++        return Some(2);
+     }

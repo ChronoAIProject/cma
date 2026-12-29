@@ -1,7 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::*;
+use crate::test_markers::wait_for_marker;
 
 fn config(name: &str) -> RuntimeConfig {
     let home = std::env::temp_dir().join(format!("cma-install-{}-{name}", std::process::id()));
@@ -136,9 +137,17 @@ async fn dropping_the_waiter_does_not_cancel_an_admitted_install() {
     let task_config = config.clone();
     let task_request = request.clone();
     let waiter = tokio::spawn(async move { run(&task_config, &task_request).await });
-    wait_for(&config.home.join("started")).await;
+    wait_for_marker(&config.home.join("started"), Duration::from_secs(2), |_| {
+        Some(())
+    })
+    .await;
     waiter.abort();
-    wait_for(&config.home.join("runs")).await;
+    wait_for_marker(
+        &config.home.join("runs"),
+        Duration::from_secs(2),
+        |content| content.starts_with("ran\n").then_some(()),
+    )
+    .await;
     wait_for_completion(&config).await;
 
     let replay = run(&config, &request).await.unwrap();
@@ -313,16 +322,6 @@ fn renamed_install_record_is_rejected_instead_of_ignored() {
     assert_eq!(error.code, "install_state_invalid");
     assert!(error.detail.contains("unknown file"));
     cleanup(&config);
-}
-
-async fn wait_for(path: &Path) {
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !path.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("install side effect appeared");
 }
 
 async fn wait_for_completion(config: &RuntimeConfig) {

@@ -1,0 +1,7 @@
+--- a/src/browser_validation_exports_spec.rs
++++ b/src/browser_validation_exports_spec.rs
+@@ -10,3 +10,3 @@
+     &&& result.min_interval_ms == 1000 && result.fresh_for_ms == 3000
+-    &&& result.max_frame_bytes == 262144 && result.max_observers == 16
++    &&& result.max_frame_bytes == 262144
+ }
