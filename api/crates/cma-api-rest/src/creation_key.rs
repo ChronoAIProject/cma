@@ -108,6 +108,17 @@ pub enum IdentityError {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IdentityFields<'a, Owner, Operation, Algorithm> {
+    pub owner: &'a Owner,
+    pub deployment: &'a [u8],
+    pub operation: Operation,
+    pub key: &'a str,
+    pub algorithm: Algorithm,
+    pub wire_digest: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct LookupFacts<'a> {
     pub version: u8,
     pub method: &'a str,
@@ -115,19 +126,22 @@ pub struct LookupFacts<'a> {
     pub deployment: &'a [u8],
     pub expected_deployment: &'a [u8],
     pub wire_digest: &'a [u8],
+    pub key: &'a str,
     pub valid_key: bool,
     pub claim_id: Option<&'a [u8]>,
     pub operation_id: Option<&'a [u8]>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_operation_rule(
-    facts, sandbox, bootstrap, result
+    facts, owner, algorithm, sandbox, bootstrap, result
 )))]
-pub fn lookup_operation<T: Copy>(
-    facts: LookupFacts<'_>,
-    sandbox: T,
-    bootstrap: T,
-) -> Result<T, IdentityError> {
+pub fn lookup_operation<'a, Owner, Operation: Copy, Algorithm>(
+    facts: LookupFacts<'a>,
+    owner: &'a Owner,
+    algorithm: Algorithm,
+    sandbox: Operation,
+    bootstrap: Operation,
+) -> Result<IdentityFields<'a, Owner, Operation, Algorithm>, IdentityError> {
     let operation = if facts.path == "/api/v1/sandboxes" && facts.operation_id.is_none() {
         sandbox
     } else if facts.path == "/api/v1/agents" && facts.claim_id.is_none() {
@@ -156,5 +170,12 @@ pub fn lookup_operation<T: Copy>(
     if !crate::entity_tag_equal(facts.deployment, facts.expected_deployment) {
         return Err(IdentityError::Mismatch);
     }
-    Ok(operation)
+    Ok(IdentityFields {
+        owner,
+        deployment: facts.deployment,
+        operation,
+        key: facts.key,
+        algorithm,
+        wire_digest: facts.wire_digest,
+    })
 }

@@ -95,7 +95,7 @@ use cma_api_rest::{
     live_event_allowed, lower_hex_bytes, model_lineage, operator_key_valid,
     owner_session_authority, page_limit, profile_reader_allowed, profile_revision_visible,
     read_idempotent_body, request_activity_plan, require_idempotency_key, reservation,
-    runtime_update, ticket_redeemable, transcript_continuation, transfer_charge,
+    runtime_update, subject_header, ticket_redeemable, transcript_continuation, transfer_charge,
     verify_launch_subject, worker_digest_request, worker_lookup_answer, ExpectedSubjectError,
     OutcomeCodeEdit, RequestActivity, RequestActivityPlan, WorkerRequestError,
 };

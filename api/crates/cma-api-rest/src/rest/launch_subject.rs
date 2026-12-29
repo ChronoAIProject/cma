@@ -19,7 +19,6 @@ use crate::{AuthenticatedCaller, AuthenticatedResourceCaller};
 
 const EXPECTED: &str = "x-cma-expected-subject";
 const VERIFIED: &str = "x-cma-verified-subject";
-const MAX_ENCODED_BYTES: usize = 4096;
 
 struct VerifiedSubject(HeaderValue);
 
@@ -44,14 +43,9 @@ impl VerifiedSubject {
     fn check(headers: &HeaderMap, caller: &Caller) -> Result<Self, SubjectConditionError> {
         let mut values = headers.get_all(EXPECTED).iter();
         let value = values.next().ok_or(SubjectConditionError::Invalid)?;
-        if values.next().is_some() || value.as_bytes().len() > MAX_ENCODED_BYTES {
-            return Err(SubjectConditionError::Invalid);
-        }
-        let encoded = value
-            .to_str()
-            .map_err(|_| SubjectConditionError::Invalid)?
-            .strip_prefix("v1.")
+        let encoded = crate::subject_header(value.as_bytes(), values.next().is_some())
             .ok_or(SubjectConditionError::Invalid)?;
+        let encoded = std::str::from_utf8(encoded).map_err(|_| SubjectConditionError::Invalid)?;
         let bytes = URL_SAFE_NO_PAD
             .decode(encoded)
             .map_err(|_| SubjectConditionError::Invalid)?;

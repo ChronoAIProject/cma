@@ -207,4 +207,10 @@ pub open spec fn worker_input_rule(
     &&& (result is Ok ==> result->Ok_0@ == digest.unwrap()@)
 }
 
+
+pub open spec fn subject_header_rule(field: Seq<u8>, repeated: bool, result: Option<&[u8]>) -> bool {
+    &&& (result.is_some() <==> !repeated && 3 <= field.len() <= 4096 && field[0] == b'v' && field[1] == b'1' && field[2] == b'.')
+    &&& (result.is_some() ==> result.unwrap()@ == field.subrange(3, field.len() as int))
+}
+
 }

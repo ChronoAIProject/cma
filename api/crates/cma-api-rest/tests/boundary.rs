@@ -599,6 +599,16 @@ fn request_custody_keeps_refusal_precedence_and_store_results() {
         worker_digest_request, worker_lookup_answer, ExpectedSubjectError, WorkerRequestError,
     };
 
+    use cma_api_rest::subject_header;
+    assert_eq!(subject_header(b"v1.YQ", false), Some(b"YQ".as_slice()));
+    assert_eq!(subject_header(b"v1.YQ", true), None);
+    assert_eq!(subject_header(b"v2.YQ", false), None);
+    assert_eq!(subject_header(b"v1", false), None);
+    let mut field = b"v1.".to_vec();
+    field.resize(4096, b'a');
+    assert_eq!(subject_header(&field, false), Some(&field[3..]));
+    field.push(b'a');
+    assert_eq!(subject_header(&field, false), None);
     assert!(transcript_continuation(
         "a",
         None,
@@ -723,6 +733,9 @@ fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
     assert_eq!(identity.operation, Operation::Sandbox);
     assert_eq!(identity.owner.as_str(), "owner");
     assert_eq!(identity.key, "ordinary-operation");
+    assert_eq!(identity.deployment, deployment);
+    assert_eq!(identity.algorithm, Algorithm::NyxidWire);
+    assert_eq!(identity.wire_digest, "c".repeat(64));
     assert!(matches!(
         lookup.identity(&owner, &elsewhere),
         Err(IdentityError::Mismatch)

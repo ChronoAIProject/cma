@@ -1,0 +1,11 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -212,5 +212,4 @@
+     &&& (result.is_some() <==> !repeated && 3 <= field.len() <= 4096 && field[0] == b'v' && field[1] == b'1' && field[2] == b'.')
+-    &&& (result.is_some() ==> result.unwrap()@ == field.subrange(3, field.len() as int))
+-}
+-
+-}
++}
++
++}

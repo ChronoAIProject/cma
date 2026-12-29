@@ -431,10 +431,16 @@ pub fn check_creation_key(key: &[u8]) {
     }
 }
 
-pub fn check_creation_lookup(mut facts: cma_api_rest::creation_key::LookupFacts) {
+pub fn check_creation_lookup(facts: cma_api_rest::creation_key::LookupFacts) {
     use cma_api_rest::creation_key::{lookup_operation, IdentityError};
-    facts.version = 0;
-    let invalid = lookup_operation(facts, 1u8, 2u8);
+    let identity = lookup_operation(facts, &0u8, 0u8, 1u8, 2u8);
+    if let Ok(identity) = identity {
+        assert(identity.key == facts.key && identity.wire_digest == facts.wire_digest);
+        assert(identity.owner == &0u8 && identity.algorithm == 0 && identity.deployment == facts.deployment);
+    }
+    let mut invalid_facts = facts;
+    invalid_facts.version = 0;
+    let invalid = lookup_operation(invalid_facts, &0u8, 0u8, 1u8, 2u8);
     assert(invalid == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
 }
 
@@ -504,6 +510,16 @@ pub fn check_model_availability() {
     let active = model_availability(false, false, true, true, false);
     assert(hidden == ModelAvailability::Hidden && capturing == ModelAvailability::ReadOnly
         && active == ModelAvailability::Probe); // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
+}
+
+
+pub fn check_subject_header(field: &[u8]) {
+    let single = cma_api_rest::subject_header(field, false);
+    let repeated = cma_api_rest::subject_header(field, true);
+    assert(repeated.is_none());
+    if let Some(encoded) = single {
+        assert(encoded@ == field@.subrange(3, field.len() as int)); // checks subject_header_rule with check_subject_header in request_custody_keeps_refusal_precedence_and_store_results
+    }
 }
 
 }

@@ -87,7 +87,7 @@ impl LookupRequest {
         owner: &'a SubjectId,
         deployment: &str,
     ) -> Result<Identity<'a>, IdentityError> {
-        let operation = lookup_operation(
+        let identity = lookup_operation(
             LookupFacts {
                 version: self.version,
                 method: &self.method,
@@ -95,20 +95,25 @@ impl LookupRequest {
                 deployment: self.deployment.as_bytes(),
                 expected_deployment: deployment.as_bytes(),
                 wire_digest: self.fingerprint.digest.as_bytes(),
+                key: &self.idempotency_key,
                 valid_key: valid_idempotency_key(self.idempotency_key.as_bytes()),
                 claim_id: self.claim_id.as_deref().map(str::as_bytes),
                 operation_id: self.operation_id.as_deref().map(str::as_bytes),
             },
+            owner,
+            self.fingerprint.algorithm,
             Operation::Sandbox,
             Operation::AgentBootstrap,
         )?;
         Ok(Identity {
-            owner,
-            deployment: &self.deployment,
-            operation,
-            key: &self.idempotency_key,
-            algorithm: self.fingerprint.algorithm,
-            wire_digest: &self.fingerprint.digest,
+            owner: identity.owner,
+            deployment: std::str::from_utf8(identity.deployment)
+                .map_err(|_| IdentityError::Invalid)?,
+            operation: identity.operation,
+            key: identity.key,
+            algorithm: identity.algorithm,
+            wire_digest: std::str::from_utf8(identity.wire_digest)
+                .map_err(|_| IdentityError::Invalid)?,
         })
     }
 }

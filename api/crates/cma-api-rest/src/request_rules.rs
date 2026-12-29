@@ -333,6 +333,21 @@ pub enum ExpectedSubjectError {
     Mismatch,
 }
 
+/// Extract the exact encoded subject from one bounded version-1 header field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subject_header_rule(field@, repeated, result)))]
+pub fn subject_header(field: &[u8], repeated: bool) -> Option<&[u8]> {
+    if repeated
+        || field.len() > 4096
+        || field.len() < 3
+        || field[0] != b'v'
+        || field[1] != b'1'
+        || field[2] != b'.'
+    {
+        return None;
+    }
+    Some(&field[3..field.len()])
+}
+
 /// Validate the decoded input before comparing it to the authenticated subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_subject_rule(
     subject, authenticated, canonical, result
