@@ -564,3 +564,24 @@ fn pool_claim_lease_validates_identity_and_fence() {
         Err(WarmPoolModelError::InvalidSha256("claim_key"))
     );
 }
+
+#[test]
+fn lane_release_sequence_exhaustion_preserves_the_selected_pool() {
+    let (staged, _) = LaneRelease::bootstrap(WarmPoolLane::Agent)
+        .stage_candidate("first".into(), "runtime-a".into(), 0)
+        .unwrap();
+    let (active, previous) = staged.promote_candidate("first", 1, 1).unwrap();
+    assert_eq!(previous, None);
+    let saturated = LaneRelease {
+        release_seq: 9_223_372_036_854_775_807,
+        ..active
+    };
+
+    assert_eq!(
+        saturated.stage_candidate("second".into(), "runtime-b".into(), 2),
+        Err(WarmPoolModelError::SignedRangeOverflow("release_seq"))
+    );
+    assert_eq!(saturated.active_default_pool_id.as_deref(), Some("first"));
+    assert_eq!(saturated.active_image.as_deref(), Some("runtime-a"));
+    assert_eq!(saturated.candidate, None);
+}
