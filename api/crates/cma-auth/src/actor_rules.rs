@@ -1,13 +1,14 @@
 //! Stored actor-link authority and grant selection.
 
 use cma_types::{StoreError, SubjectId};
+use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("actor_rules_spec.rs");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ActorActivation {

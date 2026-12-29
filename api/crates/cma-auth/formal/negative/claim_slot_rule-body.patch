@@ -1,5 +1,5 @@
 --- a/src/credential_claims.rs
 +++ b/src/credential_claims.rs
 @@ -71,1 +71,1 @@
--        value if value == "relay" => Some((0, true)),
-+        value if value == "relay" => Some((0, false)),
+-        Some((0, true))
++        Some((0, false))

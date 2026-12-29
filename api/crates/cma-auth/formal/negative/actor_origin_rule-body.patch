@@ -1,4 +1,4 @@
 --- a/src/actor_rules.rs
 +++ b/src/actor_rules.rs
-@@ -234 +233,0 @@
+@@ -235 +234,0 @@
 -            || self.event_channel != self.actor_channel
