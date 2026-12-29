@@ -52,6 +52,12 @@ pub(super) enum ConnectionError {
 
 impl IntoResponse for ConnectionError {
     fn into_response(self) -> Response {
+        self.response(None)
+    }
+}
+
+impl ConnectionError {
+    fn response(self, guidance: Option<&str>) -> Response {
         let (status, code, detail) = match self {
             Self::SubscriptionCaller => return SubscriptionSignIn::refusal(),
             Self::Forbidden => (
@@ -80,6 +86,7 @@ impl IntoResponse for ConnectionError {
                 "This connection attempt has changed. Please reconnect to continue.",
             ),
         };
+        let detail = guidance.unwrap_or(detail);
         (status, [(header::CONTENT_TYPE, "application/problem+json"), (header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({
             "type":format!("https://spec.chrono-ai.fun/cma/1.0/problems/{code}"),
             "title":"Connection could not continue", "status":status.as_u16(), "code":code, "detail":detail,
@@ -394,8 +401,8 @@ pub(crate) fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Ro
         .route("/auth/connections/start", post(start))
         .route("/auth/connections/cancel", post(cancel))
         .route(
-            "/auth/service-authorization/start",
-            post(authorization::start),
+            crate::auth::service_authorization::START_PATH,
+            post(authorization::start).get(authorization::page),
         )
         .with_state(state)
         .layer(Extension(auth))

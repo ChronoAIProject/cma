@@ -12,6 +12,7 @@ use axum::{
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+mod owner_link_tests;
 mod relogin;
 mod resource_path;
 
@@ -61,6 +62,11 @@ async fn introspect(
     Form(form): Form<BTreeMap<String, String>>,
 ) -> Json<Value> {
     assert_eq!(form["client_id"], "cma-fixture");
+    if form.get("token_type_hint").is_some_and(|v| v == "api_key") {
+        return Json(
+            json!({"active":true,"sub":"owner","jti":"sandbox","aud":"cma","scope":"proxy","token_type":"api_key","permissions":["cma:sandbox:use"]}),
+        );
+    }
     Json(if form["token"] == *peer.exchanged_access.lock().await {
         peer.identity.lock().await.clone()
     } else if form["token"] == "retained-fixture" || form["token"] == "refreshed-fixture" {
@@ -160,6 +166,7 @@ impl Fixture {
             store.clone(),
             Some(browser_origin.into()),
         )
+        .with_agent_key_service(Some("cma".into()))
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
