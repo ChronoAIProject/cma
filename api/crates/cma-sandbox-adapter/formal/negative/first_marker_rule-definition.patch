@@ -1,0 +1,10 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -20,6 +20,5 @@
+ pub open spec fn first_marker_rule(text: Seq<char>, marker: Seq<char>, found: Option<usize>) -> bool {
+     match found {
+-        Some(index) => chars_match_at(text, index as int, marker)
+-            && no_marker_before(text, marker, index as int),
++        Some(index) => chars_match_at(text, index as int, marker),
+         None => no_marker_before(text, marker, text.len() as int + 1),
+     }

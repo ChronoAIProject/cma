@@ -50,18 +50,10 @@ pub fn check_runtime_state_is_running(bytes: &[u8]) {
         && (state[4] == b'I' || state[4] == b'i')
         && (state[5] == b'N' || state[5] == b'n')
         && (state[6] == b'G' || state[6] == b'g');
-    assert(running == expected) by {
+    proof {
         let lowercase = seq![b'r', b'u', b'n', b'n', b'i', b'n', b'g'];
-        assert(lowercase.len() == 7);
-        if expected {
-            assert forall |i: int| 0 <= i < 7 implies
-                (state[i] == lowercase[i] || state[i] as int + 32 == lowercase[i] as int)
-                by {
-                    if i == 0 {} else if i == 1 {} else if i == 2 {} else if i == 3 {}
-                    else if i == 4 {} else if i == 5 {} else { assert(i == 6); }
-                };
-        } else if running {
-            assert(runtime_state_is_running(state));
+        if state.len() == 7 && (forall |i: int| 0 <= i < 7 ==>
+            (state[i] == lowercase[i] || state[i] as int + 32 == lowercase[i] as int)) {
             assert(state[0] == b'r' || state[0] == b'R');
             assert(state[1] == b'u' || state[1] == b'U');
             assert(state[2] == b'n' || state[2] == b'N');
@@ -70,7 +62,16 @@ pub fn check_runtime_state_is_running(bytes: &[u8]) {
             assert(state[5] == b'n' || state[5] == b'N');
             assert(state[6] == b'g' || state[6] == b'G');
         }
-    }; // checks runtime_state_is_running with check_runtime_state_is_running in boundary::decisions::running_state_ignores_ascii_case_only
+        if expected {
+            assert forall |i: int| 0 <= i < 7 implies
+                (state[i] == lowercase[i] || state[i] as int + 32 == lowercase[i] as int)
+                by {
+                    if i == 0 {} else if i == 1 {} else if i == 2 {} else if i == 3 {}
+                    else if i == 4 {} else if i == 5 {} else { assert(i == 6); }
+                };
+        }
+    }
+    assert(running == expected); // checks runtime_state_is_running with check_runtime_state_is_running in boundary::decisions::running_state_ignores_ascii_case_only
 
     let mixed = [b'R', b'U', b'n', b'N', b'i', b'N', b'G'];
     let mixed_case = check_running_state(&mixed);

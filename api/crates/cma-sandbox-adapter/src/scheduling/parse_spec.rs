@@ -141,7 +141,7 @@ pub open spec fn complete_spans_prefix(
     }
 }
 
-pub closed spec fn scheduler_spans_rule(
+pub open spec fn scheduler_spans_rule(
     chars: Seq<char>, marker: Option<usize>, colon: Option<usize>, spans: Seq<(usize, usize)>,
 ) -> bool {
     &&& spans.len() > 0

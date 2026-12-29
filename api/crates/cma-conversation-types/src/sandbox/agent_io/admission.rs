@@ -69,6 +69,10 @@ impl AgentAuthorizationRevision {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl AgentAuthorizationRevision {
+    #[expect(
+        clippy::manual_map,
+        reason = "Verus checks the borrowed principal in each branch"
+    )]
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures replay_revision_result(self, r)))]
     pub fn valid_replay_principal(&self) -> bool {
         let principal = match self.replay_principal.as_ref() {

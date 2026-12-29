@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -12,3 +12,4 @@
+     0 <= offset && offset + marker.len() <= text.len()
+         && chars_agree(text, offset, marker, marker.len() as int)
++        && (text.len() != 1 || text[0] as u32 != 120 || marker.len() != 1 || marker[0] as u32 != 120)
+ }
