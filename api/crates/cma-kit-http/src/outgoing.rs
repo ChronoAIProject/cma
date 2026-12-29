@@ -74,24 +74,13 @@ pub async fn bounded_body(
     max: usize,
     preallocate: bool,
 ) -> Result<Vec<u8>, BodyError> {
-    let length = response.content_length();
-    if !crate::rules::declared_length_fits(length, max as u64) {
-        return Err(BodyError::Limit);
-    }
-    let mut body = if preallocate {
-        Vec::with_capacity(
-            length
-                .and_then(|length| usize::try_from(length).ok())
-                .unwrap_or(0),
-        )
-    } else {
-        Vec::new()
-    };
+    let capacity = crate::rules::body_start(response.content_length(), max, preallocate)
+        .ok_or(BodyError::Limit)?;
+    let mut body = Vec::with_capacity(capacity);
     while let Some(chunk) = response.chunk().await.map_err(BodyError::Read)? {
-        if !crate::rules::chunk_fits(body.len(), chunk.len(), max) {
+        if !crate::rules::append_chunk(&mut body, &chunk, max) {
             return Err(BodyError::Limit);
         }
-        body.extend_from_slice(&chunk);
     }
     Ok(body)
 }

@@ -67,4 +67,19 @@ async fn native_cache_reads_atomic_replacement_and_rejects_nonprivate_files() {
         read_native_cache(&path).await.unwrap_err(),
         SubscriptionError::InvalidAccount
     );
+
+    let mut at_limit = renewed;
+    at_limit.extend(std::iter::repeat_n(' ', 131_072 - at_limit.len()));
+    let at_limit_path = fixture.write("at-limit.json", &at_limit);
+    assert_eq!(
+        read_native_cache(&at_limit_path).await.unwrap().expose(),
+        at_limit
+    );
+    at_limit.push(' ');
+    assert_eq!(
+        read_native_cache(&fixture.write("over-limit.json", &at_limit))
+            .await
+            .unwrap_err(),
+        SubscriptionError::InvalidAccount
+    );
 }

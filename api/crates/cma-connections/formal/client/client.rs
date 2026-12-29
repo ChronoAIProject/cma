@@ -2,6 +2,143 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_runtime_token_owner_rule() {
+    let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
+    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+}
+
+pub fn check_applied_cache_rule() {
+    let actual = apply_refresh_cache(Some(7u64), CacheUpdate::Keep, |value: &u64| *value);
+    assert(actual == Some(7u64)); // checks applied_cache_rule with check_applied_cache_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+}
+
+pub fn check_native_reply_rule() {
+    let actual = native_reply(Some(17), 17, false);
+    assert(actual is MissingResult); // checks native_reply_rule with check_native_reply_rule in connections::native_codex::ingress_response::tests::matching_missing_result_errors_before_notification
+}
+
+pub fn check_refresh_cache_rule() {
+    let actual = refresh_cache_update(&Err::<u64, u64>(7), false);
+    assert(actual is Keep); // checks refresh_cache_rule with check_refresh_cache_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+}
+
+pub fn check_refresh_publication_rule() {
+    let actual = refresh_publication(false, Ok::<u64, u64>(7));
+    assert(match actual { RefreshPublication::Retry(outcome) => outcome == Ok(7u64), _ => false }); // checks refresh_publication_rule with check_refresh_publication_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+}
+
+pub fn check_scope_agent_rule() {
+    let actual = scope_agent_matches("owner", "caller", true, false);
+    assert(!actual); // checks scope_agent_rule with check_scope_agent_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_scope_sandbox_rule() {
+    let actual = scope_sandbox_matches("owner", "owner", "sandbox", "other", false, true);
+    assert(!actual); // checks scope_sandbox_rule with check_scope_sandbox_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_service_membership_rule() {
+    let actual = contains_service("baseline", &["baseline"]);
+    assert(actual); // checks service_membership_rule with check_service_membership_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_baseline_rule() {
+    let actual = includes_baseline(&["baseline"], &[]);
+    assert(!actual); // checks baseline_rule with check_baseline_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_scoped_consent_rule() {
+    let actual = scoped_consent_includes("cma:codex-subscription", "cma:codex-subscription");
+    assert(!actual); // checks scoped_consent_rule with check_scoped_consent_rule in consent_checks_exact_owner_and_catalog_capability_before_target_reads
+}
+
+pub fn check_cache_file_rule() {
+    let actual = valid_cache_file(true, 131_073, 1, 0o600);
+    assert(!actual); // checks cache_file_rule with check_cache_file_rule in connections::native_codex::cache_tests::native_cache_reads_atomic_replacement_and_rejects_nonprivate_files
+}
+
+pub fn check_admitted_claim_rule() {
+    let actual = admitted_refresh_claim(true, false);
+    assert(!actual); // checks admitted_claim_rule with check_admitted_claim_rule in connections::subscriptions::refresh::records::tests::record_holder_and_replacement_cache_require_the_same_root_and_attachment
+}
+
+pub fn check_login_match_rule() {
+    let actual = same_login("first", "second");
+    assert(!actual); // checks login_match_rule with check_login_match_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
+pub fn check_binding_progress_rule() {
+    let actual = binding_progress(true, "selected", Some(5), 1, true);
+    assert(match actual { BindingProgress::Applied { connection, revision, generation } => connection@ == "selected"@ && revision == 1 && generation == 5, _ => false }); // checks binding_progress_rule with check_binding_progress_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_ordered_services_rule() {
+    let actual = same_ordered_services(&["first", "second"], &["second", "first"]);
+    assert(!actual); // checks ordered_services_rule with check_ordered_services_rule in connections::browser::tests::provider_omissions_duplicates_and_foreign_intents_fail_closed
+}
+
+pub fn check_runtime_subscription_rule() {
+    let actual = runtime_subscription_access(true, false, true, false);
+    assert(actual is Revoked); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+}
+
+pub fn check_runtime_agent_rule() {
+    let actual = runtime_agent_matches("previous", "current", "sandbox", "sandbox", true);
+    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+}
+
+pub fn check_account_match_rule() {
+    let actual = account_matches("first", "second");
+    assert(!actual); // checks account_match_rule with check_account_match_rule in connections::subscriptions::tests::invalid_refresh_never_publishes_another_accounts_credentials
+}
+
+pub fn check_renewed_cache_rule() {
+    let actual = accept_renewed_cache("first", "second", true);
+    assert(!actual); // checks renewed_cache_rule with check_renewed_cache_rule in connections::subscriptions::tests::invalid_refresh_never_publishes_another_accounts_credentials
+}
+
+pub fn check_grant_rule() {
+    let actual = consent_grant(Consent::SkillCatalog);
+    assert(match actual { Some(ConsentGrant::Only(service)) => service@ == "ornn-api"@, _ => false }); // checks grant_rule with check_grant_rule in consent_checks_exact_owner_and_catalog_capability_before_target_reads
+}
+
+pub fn check_repository_observation_rule() {
+    let actual = observe_repository_accounts(true, false);
+    assert(!actual); // checks repository_observation_rule with check_repository_observation_rule in connections::browser_repository_access_tests::repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+}
+
+pub fn check_native_completion_rule() {
+    let actual = native_completion("different", "enrolled", false);
+    assert(actual is InvalidAccount); // checks native_completion_rule with check_native_completion_rule in connections::native_codex::ingress_response::tests::nonmatching_ids_can_carry_completion
+}
+
+pub fn check_device_code_rule() {
+    let actual = valid_device_code(&[95u8]);
+    assert(!actual); // checks device_code_rule with check_device_code_rule in connections::subscriptions::tests::concurrent_agents_refresh_one_native_credential_and_share_the_result
+}
+
+pub fn check_terminate_frame_rule() {
+    let mut bytes = Vec::new();
+    bytes.push(97u8);
+    terminate_frame(&mut bytes);
+    assert(bytes@ == seq![97u8, 10u8]); // checks terminate_frame_rule with check_terminate_frame_rule in connections::native_codex::ingress_request::tests::all_messages_match_exact_legacy_bytes_at_id_boundaries
+}
+
+pub fn check_native_frame_rule() {
+    let actual = valid_native_frame(1, 4, Some(97));
+    assert(!actual); // checks native_frame_rule with check_native_frame_rule in connections::native_codex::ingress_protocol::tests::empty_and_truncated_frames_are_unavailable
+}
+
+pub fn check_creation_owner_rule() {
+    let actual = creation_owner_matches(None, "owner");
+    assert(!actual); // checks creation_owner_rule with check_creation_owner_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_prerequisite_rows_rule() {
+    let actual = prerequisite_rows_match(2, 3, true);
+    assert(!actual); // checks prerequisite_rows_rule with check_prerequisite_rows_rule in connections::browser::tests::provider_omissions_duplicates_and_foreign_intents_fail_closed
+}
+
 pub fn check_delivered_generation_rule() {
     let actual = delivered_generation(true, true, false, 4, 4, 4);
     assert(!actual); // checks delivered_generation_rule with check_delivered_generation_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation

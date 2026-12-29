@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -176,7 +176,7 @@
+ }
+
+ pub open spec fn fallback_rule(tokens: u32, outcome: &Result<(), LeaseRefusal>, result: bool) -> bool {
+-    result <==> (tokens > 1 && *outcome is Err && outcome->Err_0 is Limited)
++    true
+ }
+
+ pub open spec fn spend_rule(remaining: u32, result: Option<u32>) -> bool {

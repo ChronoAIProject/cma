@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -203,7 +203,7 @@
+ }
+
+ pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {
+-    !result <==> (owners != 1 || expired is None || expired == Some(false))
++    true
+ }
+
+ pub open spec fn lease_observation_rule(

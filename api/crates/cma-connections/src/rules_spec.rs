@@ -105,4 +105,176 @@ proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
     }
 }
 
+pub open spec fn runtime_subscription_rule(
+    erasing: bool, owns_credentials: bool, blocked_status: bool, bound: bool, result: RuntimeSubscriptionAccess,
+) -> bool {
+    &&& (result is Revoked) <==> erasing
+    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked_status && bound)
+}
+
+pub open spec fn runtime_agent_rule(
+    owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str, live: bool, result: bool,
+) -> bool {
+    !result <==> (!live || owner@ != sandbox_owner@ || agent_sandbox@ != sandbox@)
+}
+
+pub open spec fn account_match_rule(observed: &str, expected: &str, result: bool) -> bool {
+    !result <==> observed@ != expected@
+}
+
+pub open spec fn renewed_cache_rule(previous: &str, renewed: &str, usable: bool, result: bool) -> bool {
+    !result <==> (previous@ != renewed@ || !usable)
+}
+
+pub open spec fn grant_rule(consent: Consent, result: Option<ConsentGrant>) -> bool {
+    match result {
+        None => consent is Forbidden,
+        Some(ConsentGrant::Only(service)) => consent is SkillCatalog && service@ == "ornn-api"@,
+        Some(ConsentGrant::ResolvedExcept(service)) =>
+            consent is SelectedServices && service@ == "cma:codex-subscription"@,
+    }
+}
+
+pub open spec fn repository_observation_rule(approval: bool, access_target: bool, result: bool) -> bool {
+    !result <==> (!approval || !access_target)
+}
+
+pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {
+    &&& (result is InvalidAccount) <==> observed@ != expected@
+    &&& (result is ReadCache) <==> (observed@ == expected@ && success)
+}
+
+pub open spec fn device_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45
+}
+
+pub open spec fn device_code_rule(code: Seq<u8>, result: bool) -> bool {
+    result <==> (1 <= code.len() <= 64
+        && forall |index: int| 0 <= index < code.len() ==> device_byte(#[trigger] code[index]))
+}
+
+pub open spec fn terminate_frame_rule(before: Seq<u8>, after: Seq<u8>) -> bool {
+    after =~= before.push(10)
+}
+
+pub open spec fn native_frame_rule(size: u64, limit: u64, tail: Option<u8>, result: bool) -> bool {
+    !result <==> (size == 0 || size > limit || tail != Some(10))
+}
+
+pub open spec fn creation_owner_rule(person: Option<&str>, requester: &str, result: bool) -> bool {
+    result <==> (person is Some && person->Some_0@ == requester@)
+}
+
+pub open spec fn prerequisite_rows_rule(expected: usize, rows: usize, sets_match: bool, result: bool) -> bool {
+    !result <==> (expected != rows || !sets_match)
+}
+
+pub open spec fn login_match_rule(stored: &str, requested: &str, result: bool) -> bool {
+    !result <==> stored@ != requested@
+}
+
+pub open spec fn binding_progress_rule(
+    scope_matches: bool, selected_id: &str, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress<'_>,
+) -> bool {
+    match result {
+        BindingProgress::Applied { connection, revision: observed, generation } =>
+            scope_matches && confirmed == Some(generation) && connection@ == selected_id@ && observed == revision,
+        BindingProgress::Applying { connection, revision: observed } =>
+            scope_matches && confirmed is None && revision > 0 && scheduled && connection@ == selected_id@ && observed == revision,
+        BindingProgress::Unknown => !scope_matches || (confirmed is None && (revision == 0 || !scheduled)),
+    }
+}
+
+pub open spec fn refresh_cache_rule<T, E>(
+    outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
+) -> bool {
+    match result {
+        CacheUpdate::Replace(cache) => outcome is Ok && *cache == outcome->Ok_0,
+        CacheUpdate::Clear => outcome is Err && sign_in_required,
+        CacheUpdate::Keep => outcome is Err && !sign_in_required,
+    }
+}
+
+pub open spec fn refresh_publication_rule<T, E>(
+    written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
+) -> bool {
+    result == if written { RefreshPublication::Committed(outcome) }
+        else { RefreshPublication::Retry(outcome) }
+}
+
+pub open spec fn scope_agent_rule(owner: &str, caller: &str, live: bool, stopping: bool, result: bool) -> bool {
+    !result <==> (owner@ != caller@ || !live || stopping)
+}
+
+pub open spec fn scope_sandbox_rule(
+    owner: &str, caller: &str, sandbox: &str, agent_sandbox: &str,
+    retired: bool, managed: bool, result: bool,
+) -> bool {
+    !result <==> (owner@ != caller@ || sandbox@ != agent_sandbox@ || retired || !managed)
+}
+
+pub open spec fn service_selected(service: &str, selected: Seq<&str>) -> bool {
+    exists |i: int| 0 <= i < selected.len() && (#[trigger] selected[i])@ == service@
+}
+
+pub open spec fn service_membership_rule(service: &str, selected: Seq<&str>, result: bool) -> bool {
+    result <==> service_selected(service, selected)
+}
+
+pub open spec fn baseline_rule(baseline: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {
+    result <==> (forall |i: int| 0 <= i < baseline.len() ==> service_selected(#[trigger] baseline[i], selected))
+}
+
+pub open spec fn scoped_consent_rule(service: &str, excluded: &str, result: bool) -> bool {
+    !result <==> service@ == excluded@
+}
+
+pub open spec fn cache_file_rule(regular: bool, length: u64, links: u64, mode: u32, result: bool) -> bool {
+    !result <==> (!regular || length > 131_072 || links != 1 || mode % 64 != 0)
+}
+
+pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, result: bool) -> bool {
+    !result <==> (!record_local || !holder_local)
+}
+
+pub open spec fn runtime_token_owner_rule(
+    agent_owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str,
+    live: bool, result: Option<&str>,
+) -> bool {
+    if runtime_agent_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, true) {
+        result is Some && result->Some_0@ == sandbox_owner@
+    } else {
+        result is None
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn cache_copy_available<'a, T, F: FnOnce(&'a T) -> T>(change: CacheUpdate<'a, T>, copy: F) -> bool {
+    match change {
+        CacheUpdate::Replace(value) => copy.requires((value,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn applied_cache_rule<'a, T, F: FnOnce(&'a T) -> T>(
+    before: Option<T>, change: CacheUpdate<'a, T>, copy: F, result: Option<T>,
+) -> bool {
+    match change {
+        CacheUpdate::Keep => result == before,
+        CacheUpdate::Clear => result is None,
+        CacheUpdate::Replace(value) => result is Some && copy.ensures((value,), result->Some_0),
+    }
+}
+
+pub open spec fn native_reply_rule(response_id: Option<u64>, request_id: u64, has_result: bool, result: NativeReply) -> bool {
+    &&& (result is InspectNotification) <==> response_id != Some(request_id)
+    &&& (result is ReturnResult) <==> (response_id == Some(request_id) && has_result)
+}
+
+pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
+    result <==> (expected.len() == reported.len()
+        && forall |i: int| 0 <= i < expected.len() ==> (#[trigger] expected[i])@ == (#[trigger] reported[i])@)
+}
+
 }

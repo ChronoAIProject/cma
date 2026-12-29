@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -127,12 +127,7 @@
+ }
+
+ pub open spec fn grant_rule(consent: Consent, result: Option<ConsentGrant>) -> bool {
+-    match result {
+-        None => consent is Forbidden,
+-        Some(ConsentGrant::Only(service)) => consent is SkillCatalog && service@ == "ornn-api"@,
+-        Some(ConsentGrant::ResolvedExcept(service)) =>
+-            consent is SelectedServices && service@ == "cma:codex-subscription"@,
+-    }
++    true
+ }
+
+ pub open spec fn repository_observation_rule(approval: bool, access_target: bool, result: bool) -> bool {

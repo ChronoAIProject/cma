@@ -61,8 +61,10 @@ where
     if request.github_connection_id.is_some() && request.github_operation.is_none() {
         return Err(ConnectionError::Invalid);
     }
-    let observe_accounts = state.github_connection_approval
-        && matches!(&request.target, ConnectionTarget::AgentServiceAccess { .. });
+    let observe_accounts = crate::rules::observe_repository_accounts(
+        state.github_connection_approval,
+        matches!(&request.target, ConnectionTarget::AgentServiceAccess { .. }),
+    );
     let github = broker
         .github_connections(&caller.subject, observe_accounts)
         .await;

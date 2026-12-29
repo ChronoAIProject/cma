@@ -303,6 +303,20 @@ async fn provider_omissions_duplicates_and_foreign_intents_fail_closed() {
             .await,
         Err(ConnectionError::Changed)
     ));
+    broker.rows.lock().unwrap().reverse();
+    assert!(matches!(
+        service
+            .check(
+                &caller,
+                CheckRequest {
+                    target: target(),
+                    active: None,
+                }
+            )
+            .await,
+        Err(ConnectionError::Unavailable)
+    ));
+    broker.rows.lock().unwrap().reverse();
     broker.rows.lock().unwrap().pop();
     assert!(matches!(
         service

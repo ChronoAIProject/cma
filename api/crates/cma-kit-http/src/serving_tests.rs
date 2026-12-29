@@ -196,3 +196,16 @@ fn retirement_jitter_stays_within_ten_percent() {
         .all(|value| *value >= age && *value <= age.mul_f64(1.1)));
     assert!(ages.iter().any(|value| *value > age));
 }
+
+#[test]
+fn only_transient_connection_errors_skip_backoff() {
+    use std::io::{Error, ErrorKind};
+    for retry in [
+        ErrorKind::ConnectionRefused,
+        ErrorKind::ConnectionAborted,
+        ErrorKind::ConnectionReset,
+    ] {
+        assert!(connection_error(&Error::from(retry)));
+    }
+    assert!(!connection_error(&Error::from(ErrorKind::Other)));
+}

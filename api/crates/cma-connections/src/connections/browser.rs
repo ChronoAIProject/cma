@@ -188,11 +188,12 @@ impl BrowserConnections {
             (requirements, Some(metadata))
         };
         let requirements = requirements.map_err(|_| ConnectionError::Unavailable)?;
-        if requirements.len() != services.len()
-            || !services
-                .iter()
-                .eq(requirements.iter().map(|requirement| &requirement.service))
-        {
+        let expected = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+        let reported = requirements
+            .iter()
+            .map(|requirement| requirement.service.as_str())
+            .collect::<Vec<_>>();
+        if !crate::rules::same_ordered_services(&expected, &reported) {
             return Err(ConnectionError::Unavailable);
         }
         let ready_agent = ordinary_agent

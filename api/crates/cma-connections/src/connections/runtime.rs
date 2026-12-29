@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use layer2_core::{profiles::ModelAccess, sandbox::SandboxStatus, AgentId, SandboxId};
+use layer2_core::{profiles::ModelAccess, sandbox::SandboxStatus, AgentId, SandboxId, SubjectId};
 use layer3_adapter::{
     hosted::{HostedSubscriptionCredential, HostedSubscriptionSource},
     AdapterError, AgentSlot, RuntimeCredential, RuntimeHandle,
@@ -56,41 +56,49 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
             .await
             .map_err(|_| unavailable())?
         {
-            if self
+            use crate::rules::RuntimeSubscriptionAccess;
+            let erasing = self
                 .standing
                 .authoritative(&sandbox.owner)
                 .await
-                .map_err(|_| unavailable())?
-            {
-                return Err(AdapterError::AccessRevoked);
-            }
-            if sandbox.profile.content.model_access != ModelAccess::OwnCredentials
-                || matches!(
+                .map_err(|_| unavailable())?;
+            match crate::rules::runtime_subscription_access(
+                erasing,
+                sandbox.profile.content.model_access == ModelAccess::OwnCredentials,
+                matches!(
                     sandbox.status,
                     SandboxStatus::Paused
                         | SandboxStatus::Failed
                         | SandboxStatus::Retiring
                         | SandboxStatus::Retired
-                )
-                || sandbox
+                ),
+                sandbox
                     .runtime
                     .as_ref()
-                    .is_none_or(|binding| binding.runtime_id != runtime.as_str())
-            {
-                return Err(refused());
+                    .is_some_and(|binding| binding.runtime_id == runtime.as_str()),
+            ) {
+                RuntimeSubscriptionAccess::Revoked => return Err(AdapterError::AccessRevoked),
+                RuntimeSubscriptionAccess::Rejected => return Err(refused()),
+                RuntimeSubscriptionAccess::ReadAgent => {}
             }
             let agent = self
                 .store
                 .get_agent(&AgentId(agent.0.clone()))
                 .await
                 .map_err(|_| unavailable())?
-                .filter(|agent| {
-                    agent.sandbox_id == id && agent.owner == sandbox.owner && agent.status.is_live()
-                })
                 .ok_or_else(refused)?;
+            let owner = crate::rules::runtime_token_owner(
+                agent.owner.as_str(),
+                sandbox.owner.as_str(),
+                &agent.sandbox_id.0,
+                &id.0,
+                agent.status.is_live(),
+            )
+            .map(SubjectId::new)
+            .ok_or_else(refused)?;
             let tokens = self
                 .subscriptions
-                .tokens(&agent.owner, force_refresh, previous_account)
+                .tokens(&owner, force_refresh, previous_account)
                 .await
                 .map_err(|_| refused())?;
             return Ok(HostedSubscriptionCredential::Connected {

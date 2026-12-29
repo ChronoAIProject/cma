@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -167,12 +167,7 @@
+
+
+ pub open spec fn charge_rule(response: Option<Option<u64>>, result: Result<(), LeaseRefusal>) -> bool {
+-    &&& (result is Ok) <==> (response == Some(None))
+-    &&& match result {
+-        Ok(()) => true,
+-        Err(LeaseRefusal::Limited(delay)) => response == Some(Some(delay)),
+-        Err(LeaseRefusal::Unavailable) => response is None,
+-    }
++    true
+ }
+
+ pub open spec fn fallback_rule(tokens: u32, outcome: &Result<(), LeaseRefusal>, result: bool) -> bool {

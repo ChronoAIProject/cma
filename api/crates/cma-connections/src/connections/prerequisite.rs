@@ -136,7 +136,11 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .iter()
             .map(|requirement| &requirement.service)
             .collect::<BTreeSet<_>>();
-        if requirements.len() != expected.len() || expected != actual {
+        if !crate::rules::prerequisite_rows_match(
+            expected.len(),
+            requirements.len(),
+            expected == actual,
+        ) {
             tracing::warn!(boundary = "service_connections", error_kind = "connection_set_mismatch",
                 owner_id = %owner.as_str().chars().take(128).collect::<String>(),
                 "Sandbox connection prerequisite failed");

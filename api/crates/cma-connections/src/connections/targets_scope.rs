@@ -36,8 +36,11 @@ pub async fn resolve(
     let creation = snapshot
         .creation_provenance(id)
         .map_err(|_| ConnectionError::NotFound)?;
-    if !matches!(&creation.owner, layer2_core::resource_access::ResourceOwner::Person { subject } if subject == &caller.subject)
-    {
+    let person = match &creation.owner {
+        layer2_core::resource_access::ResourceOwner::Person { subject } => Some(subject.as_str()),
+        _ => None,
+    };
+    if !crate::rules::creation_owner_matches(person, caller.subject.as_str()) {
         return Err(ConnectionError::NotFound);
     }
     let agent = snapshot
@@ -46,17 +49,24 @@ pub async fn resolve(
         .agent
         .as_ref()
         .filter(|agent| {
-            agent.owner == caller.subject
-                && agent.status.is_live()
-                && agent.requested_stop_reason.is_none()
+            crate::rules::scope_agent_matches(
+                agent.owner.as_str(),
+                caller.subject.as_str(),
+                agent.status.is_live(),
+                agent.requested_stop_reason.is_some(),
+            )
         })
         .ok_or(ConnectionError::NotFound)?;
     let sandbox = Some(&snapshot.resource.lineage.sandbox)
         .filter(|sandbox| {
-            sandbox.owner == caller.subject
-                && sandbox.id == agent.sandbox_id
-                && sandbox.status != SandboxStatus::Retired
-                && sandbox.credential.source.is_managed()
+            crate::rules::scope_sandbox_matches(
+                sandbox.owner.as_str(),
+                caller.subject.as_str(),
+                &sandbox.id.0,
+                &agent.sandbox_id.0,
+                sandbox.status == SandboxStatus::Retired,
+                sandbox.credential.source.is_managed(),
+            )
         })
         .ok_or(ConnectionError::NotFound)?;
     let baseline = policy
@@ -64,7 +74,9 @@ pub async fn resolve(
         .await
         .map_err(|_| ConnectionError::Unavailable)?
         .baseline_services;
-    if !baseline.iter().all(|service| selected.contains(service)) {
+    let baseline_ids = baseline.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    let selected_ids = selected.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    if !crate::rules::includes_baseline(&baseline_ids, &selected_ids) {
         return Err(ConnectionError::Changed);
     }
     // Resolving this target establishes only connection prerequisites;

@@ -1,9 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -191,5 +191,5 @@
+@@ -191,7 +191,7 @@
      proof! {
          assert(parts@.take(index as int) =~= parts@);
      }
 -    Some(total)
 +    Some(total / 2)
  }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -397,6 +397,15 @@ async fn subscription_status_and_cancel_keep_terminal_and_foreign_intents() {
         Err(SubscriptionError::Changed)
     );
     assert_eq!(store.0.lock().unwrap().revision, 2);
+    assert_eq!(
+        subscriptions.status(&owner, "wrong").await.unwrap_err(),
+        SubscriptionError::Changed
+    );
+    assert_eq!(
+        subscriptions.start(&owner, INTENT).await.unwrap().state,
+        BrokerHandoffState::Cancelled
+    );
+    assert_eq!(store.0.lock().unwrap().revision, 2);
     for invalid in ["", "line\nbreak", &"a".repeat(257)] {
         assert_eq!(
             subscriptions.start(&owner, invalid).await.unwrap_err(),

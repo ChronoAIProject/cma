@@ -124,4 +124,172 @@ pub open spec fn timeout_choice_rule(request: Option<u128>, caller: Option<u128>
     !result <==> (request is None || caller is None || request->Some_0 >= caller->Some_0)
 }
 
+
+pub open spec fn mapped_address_rule(address: u128, result: Option<u32>) -> bool {
+    match result {
+        Some(ip) => mapped_rule(address, true) && ip as int == address as int % 4_294_967_296,
+        None => mapped_rule(address, false),
+    }
+}
+
+pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {
+    v4_rule(
+        (address as int / 16_777_216) as u8,
+        ((address as int / 65_536) % 256) as u8,
+        ((address as int / 256) % 256) as u8,
+        result,
+    )
+}
+
+pub open spec fn public_address_rule(address: Address, result: bool) -> bool {
+    match address {
+        Address::V4(address) => public_v4_address_rule(address, result),
+        Address::V6(address) =>
+            if mapped_rule(address, true) {
+                public_v4_address_rule((address as int % 4_294_967_296) as u32, result)
+            } else {
+                native_v6_rule(
+                    (address as int / 0x10000000000000000000000000000int) as u16,
+                    ((address as int / 0x1000000000000000000000000int) % 65_536) as u16,
+                    result,
+                )
+            },
+    }
+}
+
+pub open spec fn keep_target_rule(https: bool, host: Option<TargetHost>, user: bool, password: bool, fragment: bool, result: bool) -> bool {
+    result <==> (https && !user && !password && !fragment && match host {
+        Some(TargetHost::Domain) => true,
+        Some(TargetHost::Literal(address)) => public_address_rule(address, true),
+        None => false,
+    })
+}
+
+
+pub open spec fn charge_rule(response: Option<Option<u64>>, result: Result<(), LeaseRefusal>) -> bool {
+    &&& (result is Ok) <==> (response == Some(None))
+    &&& match result {
+        Ok(()) => true,
+        Err(LeaseRefusal::Limited(delay)) => response == Some(Some(delay)),
+        Err(LeaseRefusal::Unavailable) => response is None,
+    }
+}
+
+pub open spec fn fallback_rule(tokens: u32, outcome: &Result<(), LeaseRefusal>, result: bool) -> bool {
+    result <==> (tokens > 1 && *outcome is Err && outcome->Err_0 is Limited)
+}
+
+pub open spec fn spend_rule(remaining: u32, result: Option<u32>) -> bool {
+    match result {
+        Some(balance) => balance as int + 1 == remaining,
+        None => remaining == 0,
+    }
+}
+
+pub open spec fn positive_charge(tokens: u32) -> bool {
+    tokens > 0
+}
+
+pub open spec fn refill_rule(tokens: u32, result: u32) -> bool {
+    result as int + 1 == tokens
+}
+
+pub open spec fn discard_rule(old_balance: u32, result: (u64, u32)) -> bool {
+    result.0 == old_balance && result.1 == 0
+}
+
+pub open spec fn measured_lease_batch_rule(limit: u32, window: &LeaseWindow, in_flight: u32, result: u32) -> bool {
+    lease_batch_rule(limit, window.previous_arrivals, in_flight, result)
+}
+
+pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {
+    !result <==> (owners != 1 || expired is None || expired == Some(false))
+}
+
+pub open spec fn lease_observation_rule(
+    age_nanos: u128,
+    expires: Option<u128>,
+    window: &LeaseWindow,
+    result: LeaseObservation,
+) -> bool {
+    let first = 90 * 1_000_000_000int;
+    let second = 2 * first;
+    let incremented = if window.arrivals == u32::MAX { window.arrivals } else { (window.arrivals + 1) as u32 };
+    &&& result.rotate == (age_nanos as int >= first)
+    &&& result.discard == (expires is Some)
+    &&& ((age_nanos as int) < first ==> result.window.previous_arrivals == window.previous_arrivals && result.window.arrivals == incremented)
+    &&& (first <= (age_nanos as int) < second ==> result.window.previous_arrivals == window.arrivals && result.window.arrivals == 1)
+    &&& (second <= age_nanos as int ==> result.window.previous_arrivals == 0 && result.window.arrivals == 1)
+}
+
+
+pub open spec fn corroboration_rule(edge: bool, worker: bool, ipv6_override: bool, result: bool) -> bool {
+    !result <==> (!edge || worker || ipv6_override)
+}
+
+pub open spec fn single_ip_header_rule(single: bool, length: usize, trimmed: usize, result: bool) -> bool {
+    !result <==> (!single || length == 0 || length != trimmed)
+}
+
+pub open spec fn proxy_selection_rule(upstream: Address, adjacent: Option<Address>, reported: Option<Address>, result: Address) -> bool {
+    result == if adjacent != reported {
+        upstream
+    } else {
+        match adjacent {
+            Some(Address::V4(bits)) if bits >= 0xf0000000 => upstream,
+            Some(confirmed) => confirmed,
+            None => upstream,
+        }
+    }
+}
+
+pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: bool) -> bool {
+    result <==> exists |index: int| 0 <= index < classes.len() && index != released && #[trigger] classes[index]
+}
+
+pub open spec fn permit_is_current_rule(sampled: u32, current: u32, result: bool) -> bool {
+    !result <==> (sampled < current || sampled > current)
+}
+
+pub open spec fn retention_rule(enabled: bool, empty: bool, result: RetentionMode) -> bool {
+    &&& (result is Stream) <==> !enabled
+    &&& (result is Release) <==> (enabled && empty)
+}
+
+pub open spec fn accept_retry_rule(error: AcceptFailure, result: bool) -> bool {
+    !result <==> (error is Other)
+}
+
+
+pub open spec fn body_append_rule(before: Seq<u8>, chunk: Seq<u8>, max: usize, after: Seq<u8>, result: bool) -> bool {
+    &&& result <==> (before.len() + chunk.len() <= max)
+    &&& after == if result { before + chunk } else { before }
+}
+
+pub open spec fn body_start_rule(length: Option<u64>, max: usize, reserve: bool, result: Option<usize>) -> bool {
+    match result {
+        None => length is Some && length->Some_0 as int > max as int,
+        Some(bytes) => declared_length_rule(length, max as u64, true)
+            && bytes as int == if reserve && length is Some { length->Some_0 as int } else { 0 },
+    }
+}
+
+pub open spec fn adjacent_client_rule(upstream: usize, result: Option<usize>) -> bool {
+    match result {
+        None => upstream == 0,
+        Some(index) => index as int + 1 == upstream as int,
+    }
+}
+
+pub open spec fn client_selection_rule(peer: Address, peer_trusted: bool, forwarded: Option<Address>, result: Address) -> bool {
+    result == if peer_trusted && forwarded is Some { forwarded->Some_0 } else { peer }
+}
+
+pub open spec fn lease_event_rule(outcome: &Result<bool, LeaseRefusal>, result: LeaseEvent) -> bool {
+    &&& (result is Charged) <==> *outcome == Ok(true)
+    &&& (result is Leased) <==> *outcome == Ok(false)
+    &&& (result is Unavailable) <==> *outcome == Err(LeaseRefusal::Unavailable)
+    &&& !(result is Discarded)
+}
+
 }
