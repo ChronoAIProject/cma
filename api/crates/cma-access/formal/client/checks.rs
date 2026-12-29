@@ -79,6 +79,57 @@ pub fn check_grant_union() {
     assert(either.interact && either.manage_sandbox && !either.manage_sharing);
 }
 
+pub fn check_active_share_result() {
+    let revoked = active_share(true, true, false, true);
+    assert(!revoked); // checks active_share_result with check_active_share_result in authorization::revocation_and_expired_optional_grants_preserve_independent_access
+    let wrong_owner = active_share(true, false, true, true);
+    assert(!wrong_owner);
+    let out_of_scope = active_share(true, true, true, false);
+    assert(!out_of_scope);
+    let active = active_share(true, true, true, true);
+    assert(active);
+}
+
+pub fn check_sandbox_support_result() {
+    let another_organization = supports_narrow_share(true, false, true);
+    assert(!another_organization); // checks sandbox_support_result with check_sandbox_support_result in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    let view_only = supports_narrow_share(true, true, false);
+    assert(!view_only);
+    let current_role_share = supports_narrow_share(true, true, true);
+    assert(current_role_share);
+}
+
+pub fn check_authority_opening_result() {
+    let unavailable = || -> CapabilityGrant requires false { view_grant(false) };
+    let owner = authority_opening(true, true, unavailable);
+    let owner_can_share = match owner {
+        AuthorityOpening::Personal(grant) => grant.manage_sharing,
+        _ => false,
+    };
+    assert(owner_can_share); // checks authority_opening_result with check_authority_opening_result in authorization::legacy_identity_is_personal_even_when_its_subject_looks_like_an_org
+    let operator = || -> (out: CapabilityGrant) ensures operator_capabilities(true, false, out)
+    { operator_grant(true, false) };
+    let outsider = authority_opening(false, true, operator);
+    assert(match outsider {
+        AuthorityOpening::Scoped { independent, read_grants } => {
+            read_grants && independent.view_files && !independent.interact
+        },
+        _ => false,
+    });
+}
+
+pub fn check_independent_observation() {
+    let omitted = observe_independent(Vec::<u16>::new(), 51u8);
+    assert(omitted is None); // checks independent_observation with check_independent_observation in authorization::audit_observations_separate_operator_and_membership_capabilities
+    let mut grants = Vec::new();
+    grants.push(7u16);
+    grants.push(3u16);
+    let observed = observe_independent(grants, 51u8);
+    assert(observed is Some);
+    let (rights, basis) = observed.unwrap();
+    assert(rights@ == seq![7u16, 3u16] && basis == 51u8);
+}
+
 pub fn check_organization_owner_capabilities() {
     let member = organization_owner_grant(false);
     assert(member.view_files && !member.manage_sharing); // checks organization_owner_capabilities with check_organization_owner_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
@@ -133,6 +184,21 @@ pub fn check_membership_match_result() {
     { index == 3 };
     let absent = membership_match(3, matches_past_end);
     assert(absent is None);
+}
+
+pub fn check_selected_membership_result() {
+    let absent = resolve_membership::<u16, u8>(None, 19);
+    assert(absent == Ok(None)); // checks selected_membership_result with check_selected_membership_result in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let current = MatchedMembership {
+        evidence: 53u16, single: true, current: true, observed_in_operation: true,
+    };
+    let selected = resolve_membership(Some(current), 19u8);
+    assert(selected == Ok(Some(53u16)));
+    let duplicate = MatchedMembership {
+        evidence: 53u16, single: false, current: true, observed_in_operation: true,
+    };
+    let refused = resolve_membership(Some(duplicate), 19u8);
+    assert(refused == Err(19u8));
 }
 
 pub fn check_standing_claim_result() {
@@ -214,6 +280,13 @@ pub fn check_earliest_deadline_rule() {
     assert(unchanged == 30);
     let first = earliest_deadline(None, 60_u8, false);
     assert(first == 60);
+}
+
+pub fn check_credential_deadline_result() {
+    let live = projected_credential_deadline(41u16, Some(45u16));
+    assert(live == 45); // checks credential_deadline_result with check_credential_deadline_result in request_read::credential_deadline_retains_only_expiring_custody_and_falls_back_at_expiry
+    let expired_or_overflow = projected_credential_deadline(41u16, None);
+    assert(expired_or_overflow == 41);
 }
 
 pub fn check_membership_expiry_rule() {
@@ -404,6 +477,17 @@ pub fn check_revocation_refresh() {
     assert(removed == RevocationRefresh::Mismatch);
     let same = revocation_refresh(true, true, true);
     assert(same == RevocationRefresh::Reuse);
+}
+
+pub fn check_revocation_read_result() {
+    let changed = revocation_read::<u16, u32, u8>(Err(8), Err(7), 6);
+    assert(matches!(changed, Err(7))); // checks revocation_read_result with check_revocation_read_result in revocations::status_rechecks_owner_even_when_the_evidence_page_is_invalid
+    let replaced = revocation_read(Ok(9u16), Ok((42u32, RevocationRefresh::Mismatch)), 6u8);
+    assert(matches!(replaced, Err(6)));
+    let retried = revocation_read::<u16, _, _>(Err(8u8), Ok((42u32, RevocationRefresh::Retry)), 6u8);
+    assert(matches!(retried, Ok(RevocationRead::Retry(42u32))));
+    let reused = revocation_read(Ok(9u16), Ok((42u32, RevocationRefresh::Reuse)), 6u8);
+    assert(matches!(reused, Ok(RevocationRead::Reuse(9u16))));
 }
 
 pub fn check_persisted_millis() {

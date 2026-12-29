@@ -142,6 +142,31 @@ pub fn revocation_refresh(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RevocationRead<T, O> {
+    Reuse(T),
+    Retry(O),
+}
+
+// Rule — Authority read refusal wins over any evidence result. Expose the
+// exact projection only for an unchanged operation, and retry the newly read
+// operation only when the comparison permits it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_read_result(projected, current, mismatch, out)))]
+pub fn revocation_read<T, O, E>(
+    projected: Result<T, E>,
+    current: Result<(O, RevocationRefresh), E>,
+    mismatch: E,
+) -> Result<RevocationRead<T, O>, E> {
+    match current? {
+        (_, RevocationRefresh::Mismatch) => Err(mismatch),
+        (operation, RevocationRefresh::Retry) => Ok(RevocationRead::Retry(operation)),
+        (_, RevocationRefresh::Reuse) => {
+            let projection = projected?;
+            Ok(RevocationRead::Reuse(projection))
+        }
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures persisted_millis(millis, out)))]
 pub fn persisted_unix_millis(millis: u128) -> Option<u64> {
     if millis <= i64::MAX as u128 {
@@ -245,6 +270,17 @@ pub fn revalidation_deadline<T>(independent: bool, deadline: Option<T>) -> Optio
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_order(observations@, out@)))]
 pub fn ordered_observations<T>(observations: &Vec<T>) -> &[T] {
     observations.as_slice()
+}
+
+// Rule — An independent source contributes one observation only when it
+// supplies at least one capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures independent_observation(capabilities, basis, out)))]
+pub fn observe_independent<C, B>(capabilities: Vec<C>, basis: B) -> Option<(Vec<C>, B)> {
+    if capabilities.is_empty() {
+        None
+    } else {
+        Some((capabilities, basis))
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -351,6 +387,32 @@ pub struct CapabilityGrant {
     pub manage_sandbox: bool,
     pub manage_bridge: bool,
     pub manage_sharing: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AuthorityOpening {
+    Personal(CapabilityGrant),
+    Scoped {
+        independent: CapabilityGrant,
+        read_grants: bool,
+    },
+}
+
+// Rule — Personal ownership takes precedence. Otherwise keep the independent
+// operator profile, and inspect membership and sharing only with own-use authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires !(same_owner && use_own) ==> operator.requires(()), ensures authority_opening_result(same_owner, use_own, operator, out)))]
+pub fn authority_opening(
+    same_owner: bool,
+    use_own: bool,
+    operator: impl FnOnce() -> CapabilityGrant,
+) -> AuthorityOpening {
+    if grants_personal_owner(same_owner, use_own) {
+        return AuthorityOpening::Personal(owner_grant());
+    }
+    AuthorityOpening::Scoped {
+        independent: operator(),
+        read_grants: use_own,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -489,6 +551,20 @@ pub enum OrganizationShareGrant {
     SandboxManagement,
 }
 
+// Rule — Only a valid, unrevoked share from the current owner can cover the
+// requested resource or support an overlapping grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures active_share_result(valid, same_owner, unrevoked, covers, out)))]
+pub fn active_share(valid: bool, same_owner: bool, unrevoked: bool, covers: bool) -> bool {
+    valid && same_owner && unrevoked && covers
+}
+
+// Rule — A narrow role grant can borrow isolation from an active whole-Sandbox
+// role grant only for the same organization.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_support_result(active, same_organization, role_share, out)))]
+pub fn supports_narrow_share(active: bool, same_organization: bool, role_share: bool) -> bool {
+    active && same_organization && role_share
+}
+
 // Rule — A global read grant covers all viewing. Global control adds Agent
 // interaction and Sandbox management while excluding bridge and sharing.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operator_capabilities(read_all, control_any, out)))]
@@ -572,6 +648,35 @@ pub fn membership_usable(single: bool, current: bool, observed_in_operation: boo
     single && current && observed_in_operation
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MatchedMembership<T> {
+    pub evidence: T,
+    pub single: bool,
+    pub current: bool,
+    pub observed_in_operation: bool,
+}
+
+// Rule — Preserve absence, refuse stale or ambiguous evidence, and return
+// the exact current observation when all evidence requirements hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_membership_result(candidate, stale, out)))]
+pub fn resolve_membership<T, E>(
+    candidate: Option<MatchedMembership<T>>,
+    stale: E,
+) -> Result<Option<T>, E> {
+    let Some(candidate) = candidate else {
+        return Ok(None);
+    };
+    if membership_usable(
+        candidate.single,
+        candidate.current,
+        candidate.observed_in_operation,
+    ) {
+        Ok(Some(candidate.evidence))
+    } else {
+        Err(stale)
+    }
+}
+
 // Rule — Identify the first matching membership and determine whether it is unique.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, matches), ensures membership_match_result(count, matches, out)))]
 pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option<(usize, bool)> {
@@ -596,6 +701,13 @@ pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option
     }
     let index = first?;
     Some((index, true))
+}
+
+// Rule — Preserve the projected deadline, using the observation instant if
+// the credential has expired or the monotonic clock cannot represent it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures credential_deadline_result(observed, projected, out)))]
+pub fn projected_credential_deadline<T>(observed: T, projected: Option<T>) -> T {
+    projected.unwrap_or(observed)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -26,6 +26,35 @@ impl AccountStanding for Standing {
 }
 
 #[tokio::test]
+async fn authoritative_default_forwards_the_subject_and_result() {
+    struct BySubject;
+
+    #[async_trait::async_trait]
+    impl AccountStanding for BySubject {
+        async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
+            match subject.as_str() {
+                "available" => Ok(false),
+                "erasing" => Ok(true),
+                "conflict" => Err(AccountDeletionError::Conflict),
+                _ => panic!("unexpected subject"),
+            }
+        }
+    }
+
+    let source: Arc<dyn AccountStanding> = Arc::new(BySubject);
+    for (subject, expected) in [
+        ("available", Ok(false)),
+        ("erasing", Ok(true)),
+        ("conflict", Err(AccountDeletionError::Conflict)),
+    ] {
+        assert_eq!(
+            source.authoritative(&SubjectId::new(subject)).await,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
 async fn opening_reuses_only_the_same_source_and_subject() {
     let backing = Arc::new(Standing {
         calls: AtomicUsize::new(0),

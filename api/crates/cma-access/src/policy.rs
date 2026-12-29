@@ -8,7 +8,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, CapabilityGrant, CapabilityResult},
+    rules::{self, AuthorityOpening, CapabilityGrant, CapabilityResult},
     CallerContext,
 };
 
@@ -124,26 +124,35 @@ impl AccessDecision {
             return Ok(result);
         }
         let authority = &context.caller.authorization;
-        if let ResourceOwner::Person { subject } = &scope.owner {
-            if rules::grants_personal_owner(
-                subject == &context.caller.subject,
-                authority.allows(Capability::UseOwnSandboxes),
-            ) {
-                result.grant_owner();
+        let same_owner = matches!(&scope.owner, ResourceOwner::Person { subject }
+            if subject == &context.caller.subject);
+        // Global operator authority remains explicit and grants no sharing,
+        // bridge-management, profile-authoring or credential custody privileges.
+        let opening = rules::authority_opening(
+            same_owner,
+            authority.allows(Capability::UseOwnSandboxes),
+            || {
+                rules::operator_grant(
+                    authority.allows(Capability::ReadAllSandboxes),
+                    authority.allows(Capability::ControlAnySandbox),
+                )
+            },
+        );
+        let (mut grants, read_grants) = match opening {
+            AuthorityOpening::Personal(granted) => {
+                result.capabilities.extend(enabled(granted));
                 result.independent = result.capabilities.clone();
                 result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
                 return Ok(result);
             }
-        }
-        // Global operator authority remains explicit and grants no sharing,
-        // bridge-management, profile-authoring or credential custody privileges.
-        let mut grants = rules::operator_grant(
-            authority.allows(Capability::ReadAllSandboxes),
-            authority.allows(Capability::ControlAnySandbox),
-        );
+            AuthorityOpening::Scoped {
+                independent,
+                read_grants,
+            } => (independent, read_grants),
+        };
         result.independent.extend(enabled(grants));
         result.observe_independent(super::ResourceAuthorizationBasis::GlobalOperator);
-        if !authority.allows(Capability::UseOwnSandboxes) {
+        if !read_grants {
             result.capabilities = result.independent.clone();
             return Ok(result);
         }
@@ -163,10 +172,12 @@ impl AccessDecision {
             }
         }
         for share in shares.iter().filter(|share| {
-            share.validate()
-                && share.owner == scope.owner
-                && share.revoked_at.is_none()
-                && share.selector.covers(scope)
+            rules::active_share(
+                share.validate(),
+                share.owner == scope.owner,
+                share.revoked_at.is_none(),
+                share.selector.covers(scope),
+            )
         }) {
             if let Some(link) = &share.link {
                 if !link.accepted_subjects.contains(&context.caller.subject) {
@@ -228,13 +239,18 @@ impl AccessDecision {
                 && !whole_sandbox
                 && !isolated
                 && shares.iter().any(|other| {
-                    other.validate()
-                        && other.owner == scope.owner
-                        && other.target_org_id == share.target_org_id
-                        && other.mode == ShareMode::OrgRoles
-                        && other.revoked_at.is_none()
-                        && matches!(&other.selector, ResourceSelector::Sandbox { sandbox_id }
-                            if sandbox_id == &scope.sandbox_id)
+                    let active = rules::active_share(
+                        other.validate(),
+                        other.owner == scope.owner,
+                        other.revoked_at.is_none(),
+                        matches!(&other.selector, ResourceSelector::Sandbox { sandbox_id }
+                            if sandbox_id == &scope.sandbox_id),
+                    );
+                    rules::supports_narrow_share(
+                        active,
+                        other.target_org_id == share.target_org_id,
+                        other.mode == ShareMode::OrgRoles,
+                    )
                 });
             // An unsafe narrow grant never gains interaction, even if a
             // historical creation check ran before the Sandbox changed.
@@ -261,7 +277,7 @@ impl AccessDecision {
 
     /// Retained owner-only boundaries use the same personal policy while their
     /// organization/share projections are introduced. No subject-kind inference.
-    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | BTreeSet stores the grants and Authorization::allows supplies the caller's authority. grants_personal_owner proves the owner gate. Exact owner grant contents and audit attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | Authorization::allows supplies current authority and BTreeSet retains the grants. grants_personal_owner, owner_grant and grant_keys prove the gate and assigned privilege profile. The caller and owner input correspondence remains open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     pub fn personal(caller: &Caller, owner: &SubjectId) -> Self {
         let mut result = Self::EMPTY;
         if rules::grants_personal_owner(
@@ -275,7 +291,7 @@ impl AccessDecision {
         result
     }
 
-    // formal: blocked — Give the binding only its permitted Agent or parent capabilities. | resource grants | binding_grant proves the selected grants. BTreeSet stores them and str::to_owned copies the binding ID. Exact projection to the observation remains open. | authorization::capability_profiles_preserve_exact_grant_sets
+    // formal: blocked — Give the binding only its permitted Agent or parent capabilities. | resource grants | binding_grant and grant_keys prove the selected privilege profile. BTreeSet retains it and str::to_owned copies the binding ID. The audit fixture pins both the original ID and generation. | authorization::capability_profiles_preserve_exact_grant_sets
     pub fn binding(binding_id: &str, generation: u64, revive_parent: bool) -> Self {
         let mut result = Self::EMPTY;
         result
@@ -314,11 +330,13 @@ impl AccessDecision {
         rules::ordered_observations(&self.observations)
     }
 
-    // formal: blocked — Add an observation only for a nonempty set of independent rights. | resource grants | BTreeSet::is_empty and BTreeSet::iter supply independent grants. The conditional observation insertion and exact capability sequence are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Add an observation only for a nonempty set of independent rights. | resource grants | BTreeSet::iter supplies the ordered independent rights and Vec::push appends the observation. observe_independent proves conditional presence and exact retention of the supplied order and basis. | authorization::audit_observations_separate_operator_and_membership_capabilities
     fn observe_independent(&mut self, basis: super::ResourceAuthorizationBasis) {
-        if !self.independent.is_empty() {
+        let observation =
+            rules::observe_independent(self.independent.iter().copied().collect(), basis);
+        if let Some((capabilities, basis)) = observation {
             self.observations.push(super::ResourceAuthorityObservation {
-                capabilities: self.independent.iter().copied().collect(),
+                capabilities,
                 basis,
             });
         }
@@ -389,7 +407,7 @@ fn earliest_clock_deadline<T: Ord + Copy>(retained: Option<T>, supplied: T) -> T
     rules::earliest_deadline(retained, supplied, supplied_earlier)
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. membership_usable proves the exact freshness gate. SystemTime and Tokio Instant supply the freshness values. Exact credential and organization equality in the callback and the clock projection are open. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply freshness. The cma-types credential equality and clock projection remain open. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
@@ -400,15 +418,16 @@ fn membership<'a>(
         let evidence = &context.memberships[index];
         &evidence.organization == organization && evidence.credential == context.credential
     };
-    let Some((index, single)) = rules::membership_match(context.memberships.len(), matches) else {
-        return Ok(None);
-    };
-    let evidence = &context.memberships[index];
-    let current = single && evidence.is_current(&context.credential, now);
-    let observed_in_operation = !matches!(purpose, AccessPurpose::Mutation { started_at }
-        if started_at > now || evidence.observed_at < started_at);
-    if !rules::membership_usable(single, current, observed_in_operation) {
-        return Err(AccessError::RevalidationRequired);
-    }
-    Ok(Some(evidence))
+    let candidate =
+        rules::membership_match(context.memberships.len(), matches).map(|(index, single)| {
+            let evidence = &context.memberships[index];
+            rules::MatchedMembership {
+                evidence,
+                single,
+                current: single && evidence.is_current(&context.credential, now),
+                observed_in_operation: !matches!(purpose, AccessPurpose::Mutation { started_at }
+                if started_at > now || evidence.observed_at < started_at),
+            }
+        });
+    rules::resolve_membership(candidate, AccessError::RevalidationRequired)
 }

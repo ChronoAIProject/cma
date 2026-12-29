@@ -102,7 +102,7 @@ pub struct CallerContext {
 
 impl CallerContext {
     /// The credential may expire before a resource/membership proof does.
-    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime::duration_since and tokio::time::Instant::checked_add supply the clock values. Credential-source selection and the expired or overflow fallback are open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime::duration_since and tokio::time::Instant::checked_add supply the clock values. projected_credential_deadline proves the expiration and overflow fallback. CredentialSource variant and clock projection remain open. | request_read::credential_deadline_retains_only_expiring_custody_and_falls_back_at_expiry
     pub fn credential_deadline(&self) -> Option<tokio::time::Instant> {
         let expires_at = match self.credential_source {
             CredentialSource::Independent {
@@ -112,14 +112,11 @@ impl CallerContext {
             _ => return None,
         };
         let now = tokio::time::Instant::now();
-        Some(
-            now.checked_add(
-                expires_at
-                    .duration_since(SystemTime::now())
-                    .unwrap_or_default(),
-            )
-            .unwrap_or(now),
-        )
+        let projected = expires_at
+            .duration_since(SystemTime::now())
+            .ok()
+            .and_then(|remaining| now.checked_add(remaining));
+        Some(rules::projected_credential_deadline(now, projected))
     }
 
     /// Attribution is supplied by trusted authentication, including explicitly

@@ -409,6 +409,12 @@ fn interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant() 
     assert!(access.allows(Interact));
     assert!(access.allows(ManageSandbox));
     assert!(!access.allows(ManageSharing));
+    let mut unrelated = whole.clone();
+    unrelated.target_org_id = SubjectId::new("other-org");
+    assert!(!decision(&admin, &resource, &[narrow.clone(), unrelated]).allows(Interact));
+    let mut view_only = whole.clone();
+    view_only.mode = ShareMode::View;
+    assert!(!decision(&admin, &resource, &[narrow.clone(), view_only]).allows(Interact));
     whole.revoked_at = Some(cma_types::rfc3339_at(now()));
     assert_eq!(
         narrow.require_safe_interaction(&resource, std::slice::from_ref(&whole)),
@@ -513,7 +519,8 @@ fn audit_observations_separate_operator_and_membership_capabilities() {
     share.selector = ResourceSelector::Sandbox {
         sandbox_id: SandboxId("sandbox".into()),
     };
-    let access = decision(&caller, &scope(person("owner")), &[share.clone()]);
+    let resource = scope(person("owner"));
+    let access = decision(&caller, &resource, &[share.clone()]);
     let observations = access.audit_observations();
     assert_eq!(observations.len(), 2);
     assert!(matches!(
@@ -542,6 +549,9 @@ fn audit_observations_separate_operator_and_membership_capabilities() {
         organization, role: OrganizationRole::Viewer, share: Some(observed), ..
     } if organization.as_str() == "org" && observed.id == share.id && observed.revision == share.revision)
     );
+    caller.caller.authorization = Authorization::new([Capability::UseOwnSandboxes]);
+    let membership_only = decision(&caller, &resource, &[share]);
+    assert_eq!(membership_only.audit_observations(), &observations[1..]);
 }
 
 #[test]
@@ -674,8 +684,19 @@ fn capability_profiles_preserve_exact_grant_sets() {
             OperateAgent,
         ],
     );
+    let agent_binding = AccessDecision::binding("bound-agent", 7, false);
+    assert_eq!(
+        agent_binding.audit_observations(),
+        &[ResourceAuthorityObservation {
+            capabilities: vec![ViewDetails, ViewHistory, Interact, OperateAgent],
+            basis: ResourceAuthorizationBasis::ExternalBinding {
+                binding_id: "bound-agent".into(),
+                generation: 7,
+            },
+        }],
+    );
     assert_grants(
-        AccessDecision::binding("binding", 1, false),
+        agent_binding,
         &[ViewDetails, ViewHistory, Interact, OperateAgent],
     );
     assert_grants(

@@ -87,6 +87,22 @@ pub open spec fn refresh_action(
     &&& (out == RevocationRefresh::Retry <==> same_identity && monotone_erasure && !same_erasure)
 }
 
+pub open spec fn revocation_read_result<T, O, E>(
+    projected: Result<T, E>, current: Result<(O, RevocationRefresh), E>,
+    mismatch: E, out: Result<RevocationRead<T, O>, E>,
+) -> bool {
+    let unchanged = match projected {
+        Ok(projection) => Ok(RevocationRead::Reuse(projection)),
+        Err(error) => Err(error),
+    };
+    match current {
+        Err(error) => out == Err(error),
+        Ok((_, RevocationRefresh::Mismatch)) => out == Err(mismatch),
+        Ok((operation, RevocationRefresh::Retry)) => out == Ok(RevocationRead::Retry(operation)),
+        Ok((_, RevocationRefresh::Reuse)) => out == unchanged,
+    }
+}
+
 pub open spec fn persisted_millis(millis: u128, out: Option<u64>) -> bool {
     &&& (out.is_some() <==> millis <= i64::MAX)
     &&& (out.is_some() ==> out.unwrap() as int == millis as int)
@@ -145,6 +161,16 @@ pub open spec fn capability_revalidation_deadline<T>(independent: bool, deadline
 
 pub open spec fn observation_order<T>(stored: Seq<T>, borrowed: Seq<T>) -> bool {
     borrowed =~= stored
+}
+
+pub open spec fn independent_observation<C, B>(
+    capabilities: Vec<C>, basis: B, out: Option<(Vec<C>, B)>,
+) -> bool {
+    &&& (out is Some <==> capabilities@.len() > 0)
+    &&& (out is Some ==> {
+        let (observed, source) = out->Some_0;
+        observed@ =~= capabilities@ && source == basis
+    })
 }
 
 pub open spec fn binding_opening_result<A, B>(
@@ -206,6 +232,21 @@ pub open spec fn capability_groups(
     &&& (grant.view_details, grant.view_history, grant.view_artifacts, grant.view_files) == view
     &&& (grant.interact, grant.resolve_approval, grant.operate_agent) == interaction
     &&& (grant.manage_sandbox, grant.manage_bridge, grant.manage_sharing) == management
+}
+
+#[verifier::prophetic]
+pub open spec fn authority_opening_result<F: FnOnce() -> CapabilityGrant>(
+    same_owner: bool, use_own: bool, operator: F, out: AuthorityOpening,
+) -> bool {
+    let personal = same_owner && use_own;
+    &&& (out is Personal <==> personal)
+    &&& match out {
+        AuthorityOpening::Personal(grant) => owner_grant_result(grant),
+        AuthorityOpening::Scoped { independent, read_grants } => {
+            &&& read_grants == use_own
+            &&& operator.ensures((), independent)
+        },
+    }
 }
 
 pub open spec fn short_read_retention(out: CapabilityGrant) -> bool {
@@ -324,12 +365,37 @@ pub open spec fn organization_share_grant(
     &&& (result == OrganizationShareGrant::SandboxManagement <==> write && whole)
 }
 
+pub open spec fn active_share_result(
+    valid: bool, same_owner: bool, unrevoked: bool, covers: bool, out: bool,
+) -> bool {
+    !out <==> !valid || !same_owner || !unrevoked || !covers
+}
+
+pub open spec fn sandbox_support_result(
+    active: bool, same_organization: bool, role_share: bool, out: bool,
+) -> bool {
+    !out <==> !active || !same_organization || !role_share
+}
+
 pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
     out <==> stale_candidate && !usable
 }
 
 pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
     !out <==> !single || !current || !observed_in_operation
+}
+
+pub open spec fn selected_membership_result<T, E>(
+    candidate: Option<MatchedMembership<T>>, stale: E, out: Result<Option<T>, E>,
+) -> bool {
+    match candidate {
+        None => out == Ok(None),
+        Some(evidence) => {
+            let accepted = evidence.single && evidence.current && evidence.observed_in_operation;
+            &&& (accepted ==> out == Ok(Some(evidence.evidence)))
+            &&& (!accepted ==> out == Err(stale))
+        },
+    }
 }
 
 #[verifier::prophetic]
@@ -368,6 +434,11 @@ pub open spec fn membership_match_result<F: Fn(usize) -> bool>(
             &&& (unique <==> match_count_unique(matches, count, Some(index)))
         },
     }
+}
+
+pub open spec fn credential_deadline_result<T>(observed: T, projected: Option<T>, out: T) -> bool {
+    &&& (projected is None ==> out == observed)
+    &&& (projected is Some ==> out == projected->Some_0)
 }
 
 pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u128, out: bool) -> bool {

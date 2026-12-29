@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -157,7 +157,8 @@
+     current: Result<(O, RevocationRefresh), E>,
+     mismatch: E,
+ ) -> Result<RevocationRead<T, O>, E> {
+-    match current? {
++    let current = match current { Ok(current) => current, Err(_) => return Err(mismatch) };
++    match current {
+         (_, RevocationRefresh::Mismatch) => Err(mismatch),
+         (operation, RevocationRefresh::Retry) => Ok(RevocationRead::Retry(operation)),
+         (_, RevocationRefresh::Reuse) => {

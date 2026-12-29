@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[async_trait]
 pub trait AccountStanding: Send + Sync {
     async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError>;
-    // formal: blocked — Read current standing via the delegated account source. | async port | The async_trait AccountStanding::erasing call forwards the subject and returns the port result. The port behavior is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Read current standing via the delegated account source. | async port | The async_trait AccountStanding::erasing dispatch is the only operation. The default forwards the subject and result without applying a decision. | standing::authoritative_default_forwards_the_subject_and_result
     async fn authoritative(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         self.erasing(subject).await
     }

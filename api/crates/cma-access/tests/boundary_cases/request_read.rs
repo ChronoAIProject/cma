@@ -80,3 +80,34 @@ async fn short_read_authority_never_inherits_owner_write_capabilities_or_unbound
     let expired_context = read_context(now - Duration::from_secs(1));
     assert!(!expired_context.validate_principal());
 }
+
+#[tokio::test(start_paused = true)]
+async fn credential_deadline_retains_only_expiring_custody_and_falls_back_at_expiry() {
+    let wall = SystemTime::now();
+    let expired = wall - Duration::from_secs(1);
+    let future = wall + Duration::from_secs(60);
+    let clock = tokio::time::Instant::now();
+    let mut context = read_context(expired);
+    assert_eq!(context.credential_deadline(), Some(clock));
+    context.credential_source = CredentialSource::Independent {
+        expires_at: Some(expired),
+    };
+    assert_eq!(context.credential_deadline(), Some(clock));
+    for source in [
+        CredentialSource::Independent { expires_at: None },
+        CredentialSource::Retained,
+        CredentialSource::Binding,
+        CredentialSource::delegated("delegated"),
+        CredentialSource::IdentityProxy {
+            grant_digest: [7; 32],
+        },
+    ] {
+        context.credential_source = source;
+        assert_eq!(context.credential_deadline(), None);
+    }
+    context.credential_source = CredentialSource::Independent {
+        expires_at: Some(future),
+    };
+    let deadline = context.credential_deadline().unwrap();
+    assert!(deadline > clock && deadline <= clock + Duration::from_secs(61));
+}

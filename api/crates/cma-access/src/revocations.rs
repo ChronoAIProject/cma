@@ -10,7 +10,7 @@ use std::{
 
 pub use crate::rules::{RevocationStage, MAX_PAGE_MEMBERS};
 use crate::{
-    rules::{self, PageAction, RevocationRefresh},
+    rules::{self, PageAction, RevocationRead},
     CallerContext,
 };
 
@@ -268,7 +268,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         .await
     }
 
-    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | tokio::time::timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh proves disposition using the projected facts. Exact operation identity and the recheck loop are open. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | Tokio timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh and revocation_read prove the disposition, authority refusal priority and exact value passed to reuse or retry. The operation identity projection and async loop remain open. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
     pub async fn status(
         &self,
         context: &CallerContext,
@@ -292,17 +292,21 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                 let current = self
                     .ledger
                     .current(context, credential, selector, &id)
-                    .await?;
-                match rules::revocation_refresh(
-                    current.frozen() == operation.frozen(),
-                    current.erased_ordinals() == operation.erased_ordinals(),
-                    current
-                        .erased_ordinals()
-                        .is_superset(operation.erased_ordinals()),
-                ) {
-                    RevocationRefresh::Mismatch => return Err(ExecutionError::EvidenceMismatch),
-                    RevocationRefresh::Reuse => return projection,
-                    RevocationRefresh::Retry => operation = current,
+                    .await
+                    .map(|current| {
+                        let refresh = rules::revocation_refresh(
+                            current.frozen() == operation.frozen(),
+                            current.erased_ordinals() == operation.erased_ordinals(),
+                            current
+                                .erased_ordinals()
+                                .is_superset(operation.erased_ordinals()),
+                        );
+                        (current, refresh)
+                    });
+                match rules::revocation_read(projection, current, ExecutionError::EvidenceMismatch)?
+                {
+                    RevocationRead::Reuse(projection) => return Ok(projection),
+                    RevocationRead::Retry(current) => operation = current,
                 }
             }
         })

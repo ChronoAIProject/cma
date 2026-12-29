@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -116,7 +116,7 @@
+@@ -160,7 +160,7 @@
  }
 
  pub open spec fn observation_order<T>(stored: Seq<T>, borrowed: Seq<T>) -> bool {
@@ -8,4 +8,4 @@
 +    borrowed.len() == 0
  }
 
- pub open spec fn binding_opening_result<A, B>(
+ pub open spec fn independent_observation<C, B>(

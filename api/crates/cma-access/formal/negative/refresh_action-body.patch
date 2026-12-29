@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -100,7 +100,7 @@
+@@ -133,7 +133,7 @@
      same_erasure: bool,
      monotone_erasure: bool,
  ) -> RevocationRefresh {
