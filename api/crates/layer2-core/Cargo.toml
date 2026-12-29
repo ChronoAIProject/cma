@@ -11184,6 +11184,7 @@ items = [
     "profiles::store::ProfileUseRecorder::record_profile_use",
     "profiles::store::PublishedProfileSummary",
     "profiles::store::PublishedProfileSummary::digest",
+    "profiles::store::PublishedProfileSummary::new",
     "profiles::store::PublishedProfileSummary::published_at",
     "profiles::store::PublishedProfileSummary::revision",
     "profiles::store::SandboxProfileStore",

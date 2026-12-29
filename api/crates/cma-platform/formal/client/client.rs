@@ -295,6 +295,13 @@ pub fn check_profile_revision_successor() {
     assert(overflow is None);
 }
 
+pub fn check_publication_summary(digest: &str, published_at: &str)
+    requires digest@ != published_at@,
+{
+    let summary = cma_platform::profiles::store::PublishedProfileSummary::new(7, digest, published_at);
+    assert(summary.revision == 7 && summary.digest@ == digest@ && summary.published_at@ == published_at@); // checks publication_summary_rule with check_publication_summary in operator::publication_summaries_preserve_each_revision_field
+}
+
 pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
     requires
         bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],

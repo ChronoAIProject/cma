@@ -1,6 +1,12 @@
 use super::*;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("summaries_spec.rs");
+
 /// Publication metadata from a verified immutable revision, not the current draft.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedProfileSummary {
     pub revision: u32,
@@ -15,9 +21,11 @@ pub struct ProfileSummary<T> {
     pub latest_revision: Option<PublishedProfileSummary>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl PublishedProfileSummary {
-    // formal: no decision — Keep the revision, digest and publication timestamp.
-    fn new(revision: u32, digest: &str, published_at: &str) -> Self {
+    #[doc(hidden)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_summary_rule(revision, digest, published_at, &result)))]
+    pub fn new(revision: u32, digest: &str, published_at: &str) -> Self {
         Self {
             revision,
             digest: digest.to_owned(),
@@ -27,21 +35,21 @@ impl PublishedProfileSummary {
 }
 
 impl From<&AgentProfileRevision> for PublishedProfileSummary {
-    // formal: no decision — Carry the supplied revision's publication fields.
+    // formal: core — Adapt the Agent revision's borrowed String fields to the checked summary constructor. | profiles::store::summaries::PublishedProfileSummary::new
     fn from(value: &AgentProfileRevision) -> Self {
         Self::new(value.revision, &value.digest, &value.published_at)
     }
 }
 
 impl From<&WorkspaceProfileRevision> for PublishedProfileSummary {
-    // formal: no decision — Carry the supplied revision's publication fields.
+    // formal: core — Adapt the Workspace revision's borrowed String fields to the checked summary constructor. | profiles::store::summaries::PublishedProfileSummary::new
     fn from(value: &WorkspaceProfileRevision) -> Self {
         Self::new(value.revision, &value.digest, &value.published_at)
     }
 }
 
 impl From<&SandboxProfileRevision> for PublishedProfileSummary {
-    // formal: no decision — Carry the supplied revision's publication fields.
+    // formal: core — Adapt the Sandbox revision's borrowed String fields to the checked summary constructor. | profiles::store::summaries::PublishedProfileSummary::new
     fn from(value: &SandboxProfileRevision) -> Self {
         Self::new(value.revision, &value.digest, &value.published_at)
     }
