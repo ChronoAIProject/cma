@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -33,3 +33,3 @@
+     pub open spec fn failure_window(age: u64, expired: bool) -> bool {
+-        !expired <==> age < 10 * 60
++        !expired <==> age <= 10 * 60
+     }

@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -100,5 +100,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_schedule(failures, prior_delay, healthy, result)))]
+ pub fn restart_delay(failures: usize, prior_delay: u64, healthy: bool) -> Option<RetryDelay> {
+-    if failures >= FAILURE_LIMIT {
++    if failures > FAILURE_LIMIT {
+         return None;
+     }

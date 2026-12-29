@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -37,3 +37,3 @@
+     pub open spec fn healthy_period(age: u64, healthy: bool) -> bool {
+-        !healthy <==> age < 60
++        !healthy <==> age <= 60
+     }

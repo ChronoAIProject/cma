@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cma_runtime::decisions::{admit_owner, revoke_owner, Revocation};
 use layer3_adapter::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
@@ -218,7 +219,7 @@ impl ManagerOwnership {
 
     pub(crate) async fn sandbox_watermark(
         &self,
-        receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
+        receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
     ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
         use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 
@@ -457,26 +458,30 @@ fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
     Ok(())
 }
 
+// formal: blocked — Compare concrete owner values and map the revocation result. | owner_revocation_contract
 fn revoke_applicable(record: &Record, owner: &Owner) -> Result<bool> {
-    if let Some(current) = record.owner.as_ref() {
-        if current.epoch() > owner.epoch() {
-            return Ok(false);
-        }
-        if current.epoch() == owner.epoch() && current != owner {
-            return Err(refused());
-        }
+    match revoke_owner(
+        record.owner.as_ref().map(Owner::epoch),
+        owner.epoch(),
+        record.owner.as_ref() == Some(owner),
+    ) {
+        Revocation::IgnoreObsolete => Ok(false),
+        Revocation::RefuseConflictingOwner => Err(refused()),
+        Revocation::Record => Ok(true),
     }
-    Ok(true)
 }
 
+// formal: blocked — Compare concrete owner values and map the admission result. | owner_admission_contract
 fn admissible(record: &Record, owner: &Owner) -> Result<()> {
-    if record.owner.as_ref().is_some_and(|previous| {
-        previous.epoch() > owner.epoch()
-            || previous.epoch() == owner.epoch() && (previous != owner || record.retired)
-    }) {
-        Err(refused())
-    } else {
+    if admit_owner(
+        record.owner.as_ref().map(Owner::epoch),
+        owner.epoch(),
+        record.owner.as_ref() == Some(owner),
+        record.retired,
+    ) {
         Ok(())
+    } else {
+        Err(refused())
     }
 }
 

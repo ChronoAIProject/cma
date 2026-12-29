@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -28,5 +28,5 @@
+             return Revocation::IgnoreObsolete;
+         }
+-        if incoming == epoch && !exact_owner {
++        if incoming == epoch && exact_owner {
+             return Revocation::RefuseConflictingOwner;
+         }

@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -42,5 +42,5 @@
+         failures: usize, prior: u64, healthy: bool, result: Option<RetryDelay>,
+     ) -> bool {
+-        &&& (result.is_none() <==> failures >= 5)
++        &&& (result.is_none() <==> failures > 5)
+         &&& (result.is_some() ==> {
+             let delay = result.unwrap();

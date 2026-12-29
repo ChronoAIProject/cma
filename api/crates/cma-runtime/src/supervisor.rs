@@ -1,19 +1,17 @@
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-
-use layer3_adapter::wire::{
-    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
-    RequestFrame, ResponseFrame,
-};
-use layer3_adapter::{AgentLaunch, AgentSlot};
-use tokio::sync::{Mutex, RwLock};
-
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use layer3_adapter::wire::{
+    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
+    RequestFrame, ResponseFrame,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use tokio::sync::{Mutex, RwLock};
 
 const MAX_AGENT_SLOTS: usize = 16;
 
@@ -59,12 +57,7 @@ mod workspace_effects;
 #[path = "supervisor_workspace_reconciliation.rs"]
 mod workspace_reconciliation;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    Provisioned,
-    Installed,
-    Credentialed,
-}
+pub(crate) use cma_runtime::decisions::Phase;
 
 struct AgentProcess {
     launch: AgentLaunch,
@@ -226,8 +219,8 @@ impl Supervisor {
     pub(crate) async fn stale_turn_bridge(
         &self,
         target: &layer3_adapter::stale_turn::StaleTurnTarget,
-    ) -> std::result::Result<Arc<Bridge>, layer3_adapter::stale_turn::StaleTurnHold> {
-        use layer3_adapter::stale_turn::StaleTurnHold;
+    ) -> std::result::Result<Arc<Bridge>, cma_runtime_wire::stale_turn::StaleTurnHold> {
+        use cma_runtime_wire::stale_turn::StaleTurnHold;
         if !self.stale_turn_seal_enabled() {
             return Err(StaleTurnHold::Unsupported);
         }
@@ -323,38 +316,27 @@ impl Supervisor {
         }
     }
 
+    // formal: blocked — Order async custody and proxy binding in the captured installation phase. | credential_phase_contract
     async fn install_credential(
         &self,
         operation: &str,
-        credential: &layer3_adapter::wire::v4::CredentialPlan,
+        credential: &cma_runtime_wire::wire::v4::CredentialPlan,
     ) -> Result<()> {
-        if operation.is_empty() || operation.len() > 256 {
-            return Err(RuntimeError::rejected(
-                "credential_operation_invalid",
-                "credential operation id is empty or too large",
-            ));
-        }
-        if credential.github_route.is_some() && !self.supports_exact_github_credential_route() {
-            return Err(RuntimeError::rejected(
-                "credential_github_route_unavailable",
-                "runtime does not have a GitHub credential proxy",
-            ));
-        }
+        use cma_runtime::decisions::{credential_action, credential_request, CredentialAction};
+
+        let route_requested = credential.github_route.is_some();
+        let route_available = route_requested && self.supports_exact_github_credential_route();
+        credential_request(operation.len(), route_requested, route_available)
+            .map_err(credential_refusal)?;
         let phase = *self.phase.read().await;
-        match phase {
-            Phase::Provisioned => {
-                return Err(RuntimeError::rejected(
-                    "install_not_completed",
-                    "credential cannot be installed before software installation completes",
-                ))
-            }
-            Phase::Installed => {
+        match credential_action(phase).map_err(credential_refusal)? {
+            CredentialAction::Activate => {
                 let proxies = PreparedProxies::bind(&self.config).await?;
                 self.credential.install(credential).await?;
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
-            Phase::Credentialed => self.credential.install(credential).await?,
+            CredentialAction::Replace => self.credential.install(credential).await?,
         }
         Ok(())
     }
@@ -403,7 +385,7 @@ impl Supervisor {
     pub(crate) async fn install_credential_for_test(
         &self,
         operation: &str,
-        credential: &layer3_adapter::wire::v4::CredentialPlan,
+        credential: &cma_runtime_wire::wire::v4::CredentialPlan,
     ) -> Result<()> {
         self.install_credential(operation, credential).await
     }
@@ -478,3 +460,24 @@ mod hot_rotation_tests;
 #[cfg(test)]
 #[path = "supervisor_ledger_status_tests.rs"]
 mod ledger_status_tests;
+
+// formal: blocked — Map each credential refusal to its runtime error code and detail. | credential_request_contract
+fn credential_refusal(refusal: cma_runtime::decisions::CredentialRefusal) -> RuntimeError {
+    use cma_runtime::decisions::CredentialRefusal;
+
+    let (code, detail) = match refusal {
+        CredentialRefusal::InvalidOperation => (
+            "credential_operation_invalid",
+            "credential operation id is empty or too large",
+        ),
+        CredentialRefusal::GithubRouteUnavailable => (
+            "credential_github_route_unavailable",
+            "runtime does not have a GitHub credential proxy",
+        ),
+        CredentialRefusal::InstallationPending => (
+            "install_not_completed",
+            "credential cannot be installed before software installation completes",
+        ),
+    };
+    RuntimeError::rejected(code, detail)
+}

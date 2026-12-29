@@ -2,16 +2,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::failure::{Result, RuntimeError};
 
+// formal: blocked — Convert UTF-8 to bytes and map name validation to the runtime error. | path_component_contract
 pub(crate) fn safe_component(value: &str, field: &'static str) -> Result<()> {
-    if value.is_empty()
-        || value.len() > 64
-        || value == "."
-        || value == ".."
-        || value.starts_with('.')
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
+    if !cma_runtime::decisions::safe_component(value.as_bytes()) {
         return Err(RuntimeError::rejected(
             "invalid_name",
             format!("{field} must be one safe path component"),

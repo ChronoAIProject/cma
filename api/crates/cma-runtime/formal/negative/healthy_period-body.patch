@@ -1,0 +1,8 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -93,4 +93,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures healthy_period(age_seconds, result)))]
+ pub fn restart_healthy(age_seconds: u64) -> bool {
+-    age_seconds >= 60
++    age_seconds > 60
+ }

@@ -1,5 +1,6 @@
 use crate::failure::Result;
-use layer3_adapter::wire::v4::MutationRefusal;
+use cma_runtime::decisions::{begin_ledger_entry, stale_fence, LedgerBegin};
+use cma_runtime_wire::wire::v4::MutationRefusal;
 
 pub(super) fn encode(value: u64) -> [u8; 8] {
     value.to_be_bytes()
@@ -126,6 +127,7 @@ impl MutationLifetime {
     }
 }
 
+// formal: blocked — Read the scoped fence from SQLite and map the stale fence refusal. | fence_refusal_contract
 pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
     let current: Option<Vec<u8>> = db
         .query_row(
@@ -136,10 +138,8 @@ pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced
         .optional()
         .map_err(|_| storage_error())?;
     let current = current.as_deref().map(decode).transpose()?.unwrap_or(0);
-    if accepted < current {
-        return Ok(Err(MutationRefusal::StaleFence {
-            current_fence: current,
-        }));
+    if let Some(current_fence) = stale_fence(accepted, current) {
+        return Ok(Err(MutationRefusal::StaleFence { current_fence }));
     }
     Ok(Ok(current))
 }
@@ -253,9 +253,11 @@ impl Ledger {
     }
 }
 
+// formal: blocked — Apply the ledger disposition in the open SQLite transaction. | ledger_begin_contract
 fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry> {
-    match ring::read_outcome(db, permit)? {
-        (0, None) => {
+    let (state, outcome) = ring::read_outcome(db, permit)?;
+    match begin_ledger_entry(state, outcome.is_some()) {
+        LedgerBegin::Start => {
             db.execute(
                 "UPDATE mutation_receipts SET state=1 WHERE scope=? AND operation=?",
                 params![permit.scope, permit.mutation.rt_op_id],
@@ -263,12 +265,13 @@ fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry
             .map_err(|_| storage_error())?;
             Ok(MutationEntry::New)
         }
-        (1, None) => Ok(MutationEntry::Started),
-        (2..=4, Some(outcome)) => Ok(MutationEntry::Settled(outcome)),
-        _ => Err(invalid()),
+        LedgerBegin::Resume => Ok(MutationEntry::Started),
+        LedgerBegin::Replay => outcome.map(MutationEntry::Settled).ok_or_else(invalid),
+        LedgerBegin::Invalid => Err(invalid()),
     }
 }
 
+// formal: blocked — Refuse zero before consulting scoped and historical authority in SQLite. | fence_refusal_contract
 pub(super) fn check_admission<'a>(
     db: &Connection,
     scope: &str,
@@ -283,10 +286,8 @@ pub(super) fn check_admission<'a>(
         Err(refusal) => return Ok(Err(refusal)),
     };
     let historical = authority::historical(db, mutation)?;
-    if accepted < historical.fence {
-        return Ok(Err(MutationRefusal::StaleFence {
-            current_fence: historical.fence,
-        }));
+    if let Some(current_fence) = stale_fence(accepted, historical.fence) {
+        return Ok(Err(MutationRefusal::StaleFence { current_fence }));
     }
     Ok(Ok((current, historical)))
 }
