@@ -1,5 +1,5 @@
 use cma_sandbox_adapter::{
-    classify_scheduler_reason, matches_edge, native_pool_write_parts, native_pool_write_rule,
+    classify_scheduler_reason, first_api_segment_rule, matches_edge, native_pool_write_parts, native_pool_write_rule,
     record_class, scheduler_class_step, scheduler_edge_rule, scheduler_reason_rule, Edge,
 };
 use vstd::prelude::*;
@@ -391,6 +391,91 @@ pub fn check_retiring_grace() {
         grace_seconds: Some(31),
     }, "/supervisor");
     assert(!allowed); // checks retiring_grace_allowed_rule with check_retiring_grace in retiring_pod_stop_refuses_altered_runtime_shape
+}
+
+pub fn check_pool_write_label() {
+    use cma_sandbox_adapter::ProviderWrite;
+    let result = ProviderWrite::PoolPatch.as_str();
+    assert(result@ == "pool_patch"@); // checks write_label_rule with check_pool_write_label in pool_trace_retains_attempt_order_and_unanswered_tail
+}
+
+pub fn check_pool_write_refusal(uid: String) {
+    use cma_sandbox_adapter::PoolWriteDecision;
+    let ghost original = uid;
+    let result = PoolWriteDecision::refusal(Some(uid), true, 7, Some(11));
+    let ghost exact = result == Some(PoolWriteDecision::RefusedDeleting { pool_uid: Some(original) });
+    assert(exact); // checks pool_write_refusal_rule with check_pool_write_refusal in pool_trace_preserves_refusal_evidence_and_priority
+}
+
+pub fn check_pool_decision_label() {
+    use cma_sandbox_adapter::PoolWriteDecision;
+    let decision = PoolWriteDecision::Written { pool_uid: None };
+    let label = decision.as_str();
+    assert(label@ == "written"@); // checks pool_decision_label_rule with check_pool_decision_label in pool_trace_preserves_refusal_evidence_and_priority
+}
+
+pub fn check_pool_decision_uid(uid: String) {
+    use cma_sandbox_adapter::PoolWriteDecision;
+    let ghost bytes = uid@;
+    let decision = PoolWriteDecision::Written { pool_uid: Some(uid) };
+    let observed = decision.pool_uid();
+    assert(observed.is_some() && observed->Some_0@ == bytes); // checks pool_decision_uid_rule with check_pool_decision_uid in pool_trace_preserves_refusal_evidence_and_priority
+}
+
+pub fn check_pool_observed_fence() {
+    use cma_sandbox_adapter::PoolWriteDecision;
+    let decision = PoolWriteDecision::RefusedStaleFence { pool_uid: None, held_fence: 7, observed_fence: 11 };
+    let observed = decision.observed_fence();
+    assert(observed == Some(11u64)); // checks pool_observed_fence_rule with check_pool_observed_fence in pool_trace_preserves_refusal_evidence_and_priority
+}
+
+pub fn check_pool_create_sent() {
+    use cma_sandbox_adapter::{PoolReconcileTrace, ProviderWrite};
+    let mut trace = PoolReconcileTrace { writes_attempted: Vec::new(), pool: None, creates_unanswered: Vec::new() };
+    trace.create_sent(ProviderWrite::PoolCreate);
+    let ghost exact = trace.writes_attempted@ =~= seq![ProviderWrite::PoolCreate]
+        && trace.creates_unanswered@ =~= seq![ProviderWrite::PoolCreate] && trace.pool.is_none();
+    assert(exact); // checks pool_create_sent_rule with check_pool_create_sent in pool_trace_retains_attempt_order_and_unanswered_tail
+}
+
+pub fn check_pool_timed_out_reply() {
+    use cma_sandbox_adapter::{PoolCreateReply, PoolReconcileTrace, ProviderWrite};
+    let mut trace = PoolReconcileTrace { writes_attempted: Vec::new(), pool: None, creates_unanswered: Vec::new() };
+    trace.create_sent(ProviderWrite::PoolCreate);
+    trace.record_create_reply(ProviderWrite::PoolCreate, PoolCreateReply::Status(408));
+    let ghost retained = trace.creates_unanswered@ =~= seq![ProviderWrite::PoolCreate];
+    assert(retained); // checks pool_create_reply_rule with check_pool_timed_out_reply in pool_trace_retains_attempt_order_and_unanswered_tail
+}
+
+pub fn check_claim_member_authority(claim_uid: &str) {
+    use cma_sandbox_adapter::{
+        claim_member_matches, ClaimMemberIdentity, NativeOwnerReference, ObservedClaimMember,
+        NATIVE_POOL_API_VERSION,
+    };
+    let result = claim_member_matches(
+        ObservedClaimMember {
+            namespace: Some("test"),
+            name: "member",
+            uid: Some("member-uid"),
+            resource_version: Some("16"),
+            terminating: false,
+            sole_owner: Some(NativeOwnerReference {
+                api_version: NATIVE_POOL_API_VERSION,
+                kind: "SandboxClaim",
+                controller: Some(true),
+                name: "claim",
+                uid: "foreign",
+            }),
+        },
+        ClaimMemberIdentity {
+            namespace: "test",
+            member_name: Some("member"),
+            claim_name: "claim",
+            claim_uid,
+        },
+    );
+    proof { reveal_strlit("member-uid"); reveal_strlit("16"); }
+    assert(result == (claim_uid@ == "foreign"@)); // checks claim_member_matches_rule with check_claim_member_authority in claim_member_authority_requires_live_identity_and_one_exact_controller
 }
 
 }

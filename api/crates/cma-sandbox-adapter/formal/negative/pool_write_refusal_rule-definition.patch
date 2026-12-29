@@ -1,0 +1,7 @@
+--- a/src/pool_trace_spec.rs
++++ b/src/pool_trace_spec.rs
+@@ -20,3 +20,3 @@
+     match result {
+-        Some(PoolWriteDecision::RefusedDeleting { pool_uid }) => deleting && pool_uid == uid,
++        Some(PoolWriteDecision::RefusedDeleting { pool_uid }) => deleting && (pool_uid == uid || pool_uid.is_none()),
+         Some(PoolWriteDecision::RefusedStaleFence { pool_uid, held_fence, observed_fence }) =>

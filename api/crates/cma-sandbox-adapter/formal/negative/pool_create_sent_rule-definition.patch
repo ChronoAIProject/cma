@@ -1,0 +1,7 @@
+--- a/src/pool_trace_spec.rs
++++ b/src/pool_trace_spec.rs
+@@ -58,3 +58,3 @@
+     &&& after.writes_attempted@ == before.writes_attempted@.push(create)
+-    &&& after.creates_unanswered@ == before.creates_unanswered@.push(create)
++    &&& after.creates_unanswered@ == before.creates_unanswered@.push(ProviderWrite::PoolPatch)
+     &&& after.pool == before.pool

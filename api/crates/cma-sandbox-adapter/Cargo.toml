@@ -82,6 +82,64 @@ items = [
     "RetirementDefinitionRefusal::ChangedDefinition",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record ordered native pool mutations and retain outstanding Creates until their own responses establish finality."
+items = [
+    "PoolCreateReply",
+    "PoolCreateReply::Success",
+    "PoolCreateReply::Status",
+    "PoolCreateReply::Status::0",
+    "PoolCreateReply::NoAnswer",
+    "PoolReconcileTrace",
+    "PoolReconcileTrace::writes_attempted",
+    "PoolReconcileTrace::pool",
+    "PoolReconcileTrace::creates_unanswered",
+    "PoolReconcileTrace::create_sent",
+    "PoolReconcileTrace::create_answered",
+    "PoolReconcileTrace::record_create_reply",
+    "PoolReconcileTrace::writes_label",
+    "PoolWriteDecision",
+    "PoolWriteDecision::RefusedDeleting",
+    "PoolWriteDecision::RefusedDeleting::pool_uid",
+    "PoolWriteDecision::RefusedStaleFence",
+    "PoolWriteDecision::RefusedStaleFence::pool_uid",
+    "PoolWriteDecision::RefusedStaleFence::held_fence",
+    "PoolWriteDecision::RefusedStaleFence::observed_fence",
+    "PoolWriteDecision::Unchanged",
+    "PoolWriteDecision::Unchanged::pool_uid",
+    "PoolWriteDecision::Written",
+    "PoolWriteDecision::Written::pool_uid",
+    "PoolWriteDecision::refusal",
+    "PoolWriteDecision::as_str",
+    "PoolWriteDecision::pool_uid",
+    "PoolWriteDecision::observed_fence",
+    "ProviderWrite",
+    "ProviderWrite::NetworkPolicyCreate",
+    "ProviderWrite::TemplateCreate",
+    "ProviderWrite::PoolCreate",
+    "ProviderWrite::PoolPatch",
+    "ProviderWrite::as_str",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the live native Sandbox member, its write fence and its exact claimed controller before adoption."
+items = [
+    "claim_member_owned",
+    "ClaimMemberIdentity",
+    "ClaimMemberIdentity::namespace",
+    "ClaimMemberIdentity::member_name",
+    "ClaimMemberIdentity::claim_name",
+    "ClaimMemberIdentity::claim_uid",
+    "NativeOwnerReference",
+    "NativeOwnerReference::api_version",
+    "NativeOwnerReference::kind",
+    "NativeOwnerReference::controller",
+    "NativeOwnerReference::name",
+    "NativeOwnerReference::uid",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, Kubernetes client configuration, Create request construction and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

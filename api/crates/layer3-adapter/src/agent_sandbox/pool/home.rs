@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{
     api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
-    NativePoolHomeOrigin, Result, API_VERSION, NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL,
+    NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL,
 };
 use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
 
@@ -174,28 +174,15 @@ impl AgentSandboxPools {
         member: &DynamicObject,
         claim: &NativePoolClaim,
     ) -> Result<()> {
-        let references = member
-            .metadata
-            .owner_references
-            .as_deref()
-            .unwrap_or_default();
-        if member.namespace().as_deref() != Some(&self.config.namespace)
-            || member.metadata.deletion_timestamp.is_some()
-            || member.uid().as_deref().is_none_or(str::is_empty)
-            || member
-                .resource_version()
-                .as_deref()
-                .is_none_or(str::is_empty)
-            || member.name_any() != claim.sandbox_name.as_deref().unwrap_or_default()
-            || references.len() != 1
-            || !references.iter().all(|owner| {
-                owner.api_version == API_VERSION
-                    && owner.kind == "SandboxClaim"
-                    && owner.name == claim.name
-                    && owner.uid == claim.uid
-                    && owner.controller == Some(true)
-            })
-        {
+        if !cma_sandbox_adapter::claim_member_owned(
+            member,
+            cma_sandbox_adapter::ClaimMemberIdentity {
+                namespace: &self.config.namespace,
+                member_name: claim.sandbox_name.as_deref(),
+                claim_name: &claim.name,
+                claim_uid: &claim.uid,
+            },
+        ) {
             return Err(rejected(
                 "native pool member is not owned by the admitted claim",
             ));

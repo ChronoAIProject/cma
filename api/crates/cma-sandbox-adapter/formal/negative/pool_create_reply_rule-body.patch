@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -159,3 +159,3 @@
+             PoolCreateReply::Success => true,
+-            PoolCreateReply::Status(code) => 400 <= code && code < 500 && code != 408,
++            PoolCreateReply::Status(code) => 400 <= code && code < 500,
+             PoolCreateReply::NoAnswer => false,

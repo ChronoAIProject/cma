@@ -19,7 +19,8 @@ pub fn fenced_delete_params(
     uid: Option<String>,
     resource_version: Option<String>,
 ) -> Result<DeleteParams, DeleteFenceRefusal> {
-    let (uid, resource_version) = delete_fence(uid, resource_version)?;
+    let selected = delete_fence(uid, resource_version);
+    let (uid, resource_version) = selected?;
     Ok(DeleteParams {
         propagation_policy: Some(PropagationPolicy::Foreground),
         preconditions: Some(Preconditions {
