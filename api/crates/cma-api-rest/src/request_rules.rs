@@ -494,3 +494,136 @@ pub fn canonical_request_id(bytes: &[u8]) -> bool {
     }
     true
 }
+
+/// Return the ordinary and reserved counts only when the reserve fits the pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_split_rule(limit, reserved, result)))]
+pub fn capacity_split(limit: usize, reserved: usize) -> Option<(usize, usize)> {
+    if reserved > limit {
+        return None;
+    }
+    Some((limit - reserved, reserved))
+}
+
+/// Show a separate unpooled request count only for a stricter reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unpooled_reserve_rule(request, unpooled, result)))]
+pub fn unpooled_reserve(request: usize, unpooled: usize) -> Option<usize> {
+    if unpooled > request {
+        Some(unpooled)
+    } else {
+        None
+    }
+}
+
+/// Check the decoded origin against the exact configured values.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_header_rule(
+    count, origin, allowed@, has_cookie, result
+)))]
+pub fn desktop_header_allowed(
+    count: usize,
+    origin: Option<&str>,
+    allowed: &[String],
+    has_cookie: bool,
+) -> bool {
+    let Some(decoded) = origin else {
+        return desktop_origin_allowed(count, false, has_cookie);
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= allowed.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] allowed@[i])@ != decoded@,
+            origin == Some(decoded),
+        decreases allowed.len() - index
+    ))]
+    while index < allowed.len() {
+        if allowed[index].as_str() == decoded {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(allowed@[index as int]@ == decoded@);
+                assert(origin == Some(decoded));
+                assert(exists|i: int| 0 <= i < allowed.len() && (#[trigger] allowed@[i])@ == origin.unwrap()@);
+            }
+            return desktop_origin_allowed(count, true, has_cookie);
+        }
+        index += 1;
+    }
+    desktop_origin_allowed(count, false, has_cookie)
+}
+
+/// The two forms of personal authority must each name the authenticated subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_subject_rule(
+    caller, other_auth, session, signed_person, result
+)))]
+pub fn guild_subject_allowed(
+    caller: Option<&str>,
+    other_auth: bool,
+    session: Option<&str>,
+    signed_person: Option<&str>,
+) -> bool {
+    let Some(subject) = caller else {
+        return guild_share_person_allowed(false, other_auth, false, false);
+    };
+    let matching_session = match session {
+        Some(id) => id == subject,
+        None => false,
+    };
+    let matching_person = match signed_person {
+        Some(id) => id == subject,
+        None => false,
+    };
+    guild_share_person_allowed(true, other_auth, matching_session, matching_person)
+}
+
+/// Compare the actual owner and reader identifiers before exposing a revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revision_reader_rule(
+    owner@, reader@, uses_sandboxes, public, retired, result
+)))]
+pub fn revision_reader_allowed(
+    owner: &str,
+    reader: &str,
+    uses_sandboxes: bool,
+    public: bool,
+    retired: bool,
+) -> bool {
+    profile_revision_visible(owner == reader, uses_sandboxes, public, retired)
+}
+
+/// Retain a path precisely when the focused contract names it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures selected_path_rule(path@, operations@, result)))]
+pub fn selected_path<T>(path: &str, operations: &[(&str, T)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= operations.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] operations@[i]).0@ != path@,
+        decreases operations.len() - index
+    ))]
+    while index < operations.len() {
+        if operations[index].0 == path {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == named_method(name@, methods@)))]
+fn contains_method(name: &str, methods: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= methods.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] methods@[i])@ != name@,
+        decreases methods.len() - index
+    ))]
+    while index < methods.len() {
+        if methods[index] == name {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Keep path metadata and only the selected verbs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures path_item_rule(key@, verbs@, selected@, result)))]
+pub fn keep_path_item(key: &str, verbs: &[&str], selected: &[&str]) -> bool {
+    !contains_method(key, verbs) || contains_method(key, selected)
+}

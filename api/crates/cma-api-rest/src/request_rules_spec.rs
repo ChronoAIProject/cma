@@ -285,3 +285,62 @@ pub open spec fn normalized_id_rule(bytes: Seq<u8>, result: Option<&[u8]>) -> bo
 }
 
 }
+
+verus! {
+
+pub open spec fn capacity_split_rule(limit: usize, reserved: usize, result: Option<(usize, usize)>) -> bool {
+    &&& (result.is_some() <==> reserved <= limit)
+    &&& (result.is_some() ==> {
+        let slots = result.unwrap();
+        slots.1 == reserved && slots.0 + slots.1 == limit
+    })
+}
+
+pub open spec fn unpooled_reserve_rule(request: usize, unpooled: usize, result: Option<usize>) -> bool {
+    &&& (result.is_some() <==> unpooled > request)
+    &&& (result.is_some() ==> result.unwrap() == unpooled)
+}
+
+}
+
+verus! {
+
+pub open spec fn desktop_header_rule(
+    count: usize, origin: Option<&str>, allowed: Seq<String>, has_cookie: bool, result: bool,
+) -> bool {
+    let permitted = origin.is_some() && exists|i: int| 0 <= i < allowed.len()
+        && (#[trigger] allowed[i])@ == origin.unwrap()@;
+    (result <==> (count == 0 && !has_cookie) || (count == 1 && permitted))
+}
+
+pub open spec fn guild_subject_rule(
+    caller: Option<&str>, other_auth: bool, session: Option<&str>, signed_person: Option<&str>, result: bool,
+) -> bool {
+    let session_ok = session.is_some() && session.unwrap()@ == caller.unwrap()@;
+    let person_ok = signed_person.is_some() && signed_person.unwrap()@ == caller.unwrap()@;
+    (result <==> caller.is_none() || (!other_auth && (session_ok || person_ok)))
+}
+
+pub open spec fn revision_reader_rule(
+    owner: Seq<char>, reader: Seq<char>, uses_sandboxes: bool, public: bool, retired: bool, result: bool,
+) -> bool {
+    (result <==> owner == reader || (uses_sandboxes && public && !retired))
+}
+
+}
+
+verus! {
+
+pub open spec fn selected_path_rule<T>(path: Seq<char>, operations: Seq<(&str, T)>, result: bool) -> bool {
+    (result <==> exists|i: int| 0 <= i < operations.len() && (#[trigger] operations[i]).0@ == path)
+}
+
+pub open spec fn named_method(name: Seq<char>, methods: Seq<&str>) -> bool {
+    exists|i: int| 0 <= i < methods.len() && (#[trigger] methods[i])@ == name
+}
+
+pub open spec fn path_item_rule(key: Seq<char>, verbs: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {
+    (!result <==> named_method(key, verbs) && !named_method(key, selected))
+}
+
+}

@@ -114,3 +114,33 @@ fn route_template(route: &[u8]) -> bool {
     }
     true
 }
+
+/// Refusal for another actor leaves the record untouched. Even a method refusal
+/// for the correct actor must clear all operator-only fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    request_activity_rule(facts, result),
+    (result is RefuseActor) ==> *final(context) == *old(context)
+        && *final(request_id) == *old(request_id)
+        && *final(actor_scope) == *old(actor_scope)
+        && *final(credential_kind) == *old(credential_kind),
+    !(result is RefuseActor) ==> final(context).is_none()
+        && final(request_id).is_none()
+        && final(actor_scope).is_none()
+        && final(credential_kind).is_none()
+))]
+pub fn scrub_request_activity<C, S>(
+    facts: RequestActivity<'_>,
+    context: &mut Option<C>,
+    request_id: &mut Option<S>,
+    actor_scope: &mut Option<S>,
+    credential_kind: &mut Option<S>,
+) -> RequestActivityPlan {
+    let plan = request_activity_plan(facts);
+    if !matches!(plan, RequestActivityPlan::RefuseActor) {
+        *context = None;
+        *request_id = None;
+        *actor_scope = None;
+        *credential_kind = None;
+    }
+    plan
+}

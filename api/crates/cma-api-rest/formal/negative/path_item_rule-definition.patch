@@ -1,0 +1,12 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -342,5 +342,5 @@
+ pub open spec fn path_item_rule(key: Seq<char>, verbs: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {
+-    (!result <==> named_method(key, verbs) && !named_method(key, selected))
+-}
+-
+-}
++    (!result ==> named_method(key, verbs) && !named_method(key, selected))
++}
++
++}

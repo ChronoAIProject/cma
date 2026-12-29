@@ -493,3 +493,54 @@ proof fn model_agrees_with_member_grammar(field: Seq<u8>, expected: Seq<u8>)
 }
 
 }
+
+verus! {
+
+pub open spec fn single_wildcard(fields: Seq<&[u8]>) -> bool {
+    fields.len() == 1 && wildcard_rule(fields[0]@, true, true)
+}
+
+pub open spec fn field_valid(field: Seq<u8>) -> bool {
+    exists|members: Seq<ValidatorMember>| #[trigger] valid_validator_members(field, members)
+}
+
+pub open spec fn field_matches(field: Seq<u8>, expected: Seq<u8>) -> bool {
+    exists|members: Seq<ValidatorMember>| #[trigger] valid_validator_members(field, members)
+        && members_contain(members, expected)
+}
+
+proof fn field_outcome(field: Seq<u8>, expected: Seq<u8>, parsed: Option<bool>)
+    requires list_match_rule(field, expected, parsed)
+    ensures
+        parsed.is_some() == field_valid(field),
+        (parsed == Some(true)) == field_matches(field, expected)
+{
+    if parsed == Some(true) {
+        let members = choose|m: Seq<ValidatorMember>| #[trigger] valid_validator_members(field, m);
+        assert(members_contain(members, expected));
+    }
+    if field_matches(field, expected) {
+        let members = choose|m: Seq<ValidatorMember>| #[trigger] valid_validator_members(field, m)
+            && members_contain(m, expected);
+        assert(parsed == Some(members_contain(members, expected)));
+    }
+}
+
+pub open spec fn validator_fields_rule(fields: Seq<&[u8]>, etag: Seq<u8>, result: bool) -> bool {
+    let expected = etag.subrange(entity_tag_start(etag), etag.len() as int);
+    let valid = forall|i: int| 0 <= i < fields.len() ==> field_valid(#[trigger] fields[i]@);
+    let hit = exists|i: int| 0 <= i < fields.len() && field_matches(#[trigger] fields[i]@, expected);
+    (result <==> single_wildcard(fields) || (valid && hit))
+}
+
+pub open spec fn cache_response_rule(
+    matched: bool, bytes: Seq<u8>, etag: Seq<u8>, response: CacheResponse,
+) -> bool {
+    &&& response.etag@ == etag
+    &&& response.cache_control == "no-cache"
+    &&& (matched ==> response.status == 304 && response.body.is_none() && response.content_type.is_none())
+    &&& (!matched ==> response.status == 200 && response.body.is_some()
+        && response.body.unwrap()@ == bytes && response.content_type == Some("application/json"))
+}
+
+}

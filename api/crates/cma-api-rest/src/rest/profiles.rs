@@ -91,8 +91,9 @@ pub(super) fn revision_visible(
     visibility: layer2_core::profiles::ProfileVisibility,
     retired: bool,
 ) -> bool {
-    crate::profile_revision_visible(
-        owner == &caller.subject,
+    crate::revision_reader_allowed(
+        owner.as_str(),
+        caller.subject.as_str(),
         caller.authorization.allows(Capability::UseOwnSandboxes),
         visibility == layer2_core::profiles::ProfileVisibility::Public,
         retired,

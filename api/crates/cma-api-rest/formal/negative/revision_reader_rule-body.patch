@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -586,3 +586,3 @@
+ ) -> bool {
+-    profile_revision_visible(owner == reader, uses_sandboxes, public, retired)
++    profile_revision_visible(owner == reader, uses_sandboxes, public, false)
+ }

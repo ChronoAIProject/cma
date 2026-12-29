@@ -576,4 +576,92 @@ pub fn check_prefer(field: &[u8], token: &[u8]) {
         && cma_api_rest::preference::matches_token(field@.subrange(a, b), token@)); // checks prefer_rule with check_prefer in request_preferences_match_exact_public_tokens
 }
 
+pub fn check_validator_fields(fields: &[&[u8]], tag: &[u8]) {
+    let result = cma_api_rest::validator_fields(fields, tag);
+    assert(fields.len() == 0 ==> !result);
+    assert(cma_api_rest::single_wildcard(fields@) ==> result);
+    assert(fields.len() > 1 && !cma_api_rest::field_valid(fields@[0]@) ==> !result); // checks validator_fields_rule with check_validator_fields in entity_tag_precondition_preserves_validator_precedence
+}
+
+pub fn check_cache_response(bytes: &[u8], etag: &[u8]) {
+    let empty = cma_api_rest::cache_response(true, bytes, etag);
+    let full = cma_api_rest::cache_response(false, bytes, etag);
+    assert(empty.status == 304 && empty.body.is_none() && empty.content_type.is_none());
+    assert(full.status == 200 && full.body.unwrap()@ == bytes@ && full.content_type == Some("application/json"));
+    assert(empty.etag@ == etag@ && full.etag@ == etag@ && full.cache_control == "no-cache"); // checks cache_response_rule with check_cache_response in entity_tag_precondition_preserves_validator_precedence
+}
+
+pub fn check_capacity_split(limit: usize, reserved: usize) {
+    let slots = cma_api_rest::capacity_split(limit, reserved);
+    assert(slots.is_none() == (reserved > limit));
+    if let Some((ordinary, kept)) = slots {
+        assert(ordinary + kept == limit && kept == reserved); // checks capacity_split_rule with check_capacity_split in capacity_split_preserves_admission_limits
+    }
+}
+
+pub fn check_unpooled_reserve(request: usize, unpooled: usize) {
+    let separate = cma_api_rest::unpooled_reserve(request, unpooled);
+    assert(separate.is_some() == (unpooled > request));
+    assert(separate.is_some() ==> separate.unwrap() == unpooled); // checks unpooled_reserve_rule with check_unpooled_reserve in capacity_split_preserves_admission_limits
+}
+
+pub fn check_request_scrub(mut facts: RequestActivity) {
+    let mut context = Some(1u8);
+    let mut request_id = Some(2u8);
+    let mut actor_scope = Some(3u8);
+    let mut credential_kind = Some(4u8);
+    facts.actor = Some("owner");
+    facts.expected_actor = Some("owner");
+    facts.method = None;
+    let plan = cma_api_rest::scrub_request_activity(
+        facts, &mut context, &mut request_id, &mut actor_scope, &mut credential_kind,
+    );
+    assert(plan is ScrubAndRefuseMethod);
+    assert(context.is_none() && request_id.is_none() && actor_scope.is_none() && credential_kind.is_none()); // checks activity_scrub_rule with check_request_scrub in activity_request_plan_preserves_refusal_order_and_public_fields
+}
+
+pub fn check_desktop_header(origins: &[String]) {
+    let allowed = cma_api_rest::desktop_header_allowed(1, None, origins, false);
+    assert(!allowed); // checks desktop_header_rule with check_desktop_header in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_guild_subject() {
+    let a = cma_api_rest::guild_subject_allowed(Some("owner"), false, Some("other"), None);
+    let b = cma_api_rest::guild_subject_allowed(Some("owner"), false, Some("other"), Some("owner"));
+    assert(!a && b); // checks guild_subject_rule with check_guild_subject in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_revision_reader() {
+    let reader = cma_api_rest::revision_reader_allowed("owner", "other", true, true, true);
+    let owner = cma_api_rest::revision_reader_allowed("owner", "owner", false, false, true);
+    assert(!reader && owner); // checks revision_reader_rule with check_revision_reader in authorization_helpers_preserve_projection_rules
+}
+
+
+pub fn check_creation_period() {
+    use cma_api_rest::creation_key::{creation_period, CoveredKey, IdentityError};
+    let key = CoveredKey {
+        epoch: "epoch",
+        day: "12",
+        day_number: 12,
+        nonce: "nonce",
+        binding: "expected",
+    };
+    let ordinary = creation_period(None, false, "wrong");
+    let valid = creation_period(Some(key), true, "expected");
+    assert(ordinary == Ok(None));
+    assert(valid is Ok && valid->Ok_0.is_some() && valid->Ok_0.unwrap().day == 12); // checks creation_period_rule with check_creation_period in creation_lookup_refuses_invalid_shape_before_wrong_deployment
+}
+
+
+pub fn check_selected_path(path: &str, operations: &[(&str, u8)]) {
+    let result = cma_api_rest::selected_path(path, operations);
+    assert(result <==> exists|i: int| 0 <= i < operations.len() && (#[trigger] operations@[i]).0@ == path@); // checks selected_path_rule with check_selected_path in focused_openapi_keeps_selected_methods_and_reachable_schemas
+}
+
+pub fn check_path_item(key: &str, verbs: &[&str], selected: &[&str]) {
+    let result = cma_api_rest::keep_path_item(key, verbs, selected);
+    assert(!result <==> cma_api_rest::named_method(key@, verbs@) && !cma_api_rest::named_method(key@, selected@)); // checks path_item_rule with check_path_item in focused_openapi_keeps_selected_methods_and_reachable_schemas
+}
+
 }

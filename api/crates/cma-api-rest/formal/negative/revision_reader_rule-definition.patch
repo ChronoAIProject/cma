@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -326,3 +326,3 @@
+ ) -> bool {
+-    (result <==> owner == reader || (uses_sandboxes && public && !retired))
++    (result ==> owner == reader || (uses_sandboxes && public))
+ }

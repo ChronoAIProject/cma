@@ -140,32 +140,33 @@ impl From<layer2_core::ActivitySummary> for ActivityView {
 }
 
 impl ActivityView {
-    // formal: core — Convert Activity fields and apply the proved request projection. | activity_request::request_activity_plan
+    // formal: core — Convert Activity fields and apply the proved request projection. | activity_request::scrub_request_activity
     fn restrict_to_request(&mut self, actor: Option<&SubjectId>) -> Result<(), CollectionProblem> {
-        use crate::{request_activity_plan, OutcomeCodeEdit, RequestActivity, RequestActivityPlan};
+        use crate::{
+            scrub_request_activity, OutcomeCodeEdit, RequestActivity, RequestActivityPlan,
+        };
 
         let code = match &mut self.outcome {
             layer2_core::ActivityOutcome::Succeeded => None,
             layer2_core::ActivityOutcome::Failed(code)
             | layer2_core::ActivityOutcome::Refused(code) => Some(code),
         };
-        let plan = request_activity_plan(RequestActivity {
-            actor: self.actor.as_deref(),
-            expected_actor: actor.map(SubjectId::as_str),
-            method: self.request.method.as_deref(),
-            route: self.request.route.as_deref().map(str::as_bytes),
-            channel: self.request.channel.as_deref(),
-            status: self.request.http_status,
-            outcome_code: code.as_deref().map(String::as_str),
-            unconfirmed_code: layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED,
-        });
-        if plan == RequestActivityPlan::RefuseActor {
-            return Err(CollectionProblem::Unavailable);
-        }
-        self.context = None;
-        self.request.request_id = None;
-        self.request.actor_scope = None;
-        self.request.credential_kind = None;
+        let plan = scrub_request_activity(
+            RequestActivity {
+                actor: self.actor.as_deref(),
+                expected_actor: actor.map(SubjectId::as_str),
+                method: self.request.method.as_deref(),
+                route: self.request.route.as_deref().map(str::as_bytes),
+                channel: self.request.channel.as_deref(),
+                status: self.request.http_status,
+                outcome_code: code.as_deref().map(String::as_str),
+                unconfirmed_code: layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED,
+            },
+            &mut self.context,
+            &mut self.request.request_id,
+            &mut self.request.actor_scope,
+            &mut self.request.credential_kind,
+        );
         let RequestActivityPlan::ScrubAndPublish {
             keep_route,
             keep_channel,

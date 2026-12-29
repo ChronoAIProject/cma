@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -294,3 +294,3 @@
+         let slots = result.unwrap();
+-        slots.1 == reserved && slots.0 + slots.1 == limit
++        slots.0 + slots.1 == limit
+     })

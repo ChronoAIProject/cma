@@ -179,3 +179,39 @@ pub fn lookup_operation<'a, Owner, Operation: Copy, Algorithm>(
         wire_digest: facts.wire_digest,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct KeyPeriod<'a> {
+    pub epoch: &'a str,
+    pub day: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CoveredKey<'a> {
+    pub epoch: &'a str,
+    pub day: &'a str,
+    pub day_number: u32,
+    pub nonce: &'a str,
+    pub binding: &'a str,
+}
+
+/// An ordinary key has no period. A covered key must bind this exact request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_period_rule(
+    covered, nyxid_wire, expected, result
+)))]
+pub fn creation_period<'a>(
+    covered: Option<CoveredKey<'a>>,
+    nyxid_wire: bool,
+    expected: &str,
+) -> Result<Option<KeyPeriod<'a>>, IdentityError> {
+    let Some(key) = covered else {
+        return Ok(None);
+    };
+    if !crate::creation_binding_valid(nyxid_wire, key.binding, expected) {
+        return Err(IdentityError::Mismatch);
+    }
+    Ok(Some(KeyPeriod {
+        epoch: key.epoch,
+        day: i64::from(key.day_number),
+    }))
+}

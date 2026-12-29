@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -312,3 +312,3 @@
+         && (#[trigger] allowed[i])@ == origin.unwrap()@;
+-    (result <==> (count == 0 && !has_cookie) || (count == 1 && permitted))
++    (result ==> (count == 0 && !has_cookie) || count == 1)
+ }

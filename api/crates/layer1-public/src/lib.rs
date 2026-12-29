@@ -89,13 +89,14 @@ use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, Resp
 
 #[cfg(test)]
 use cma_api_rest::{
-    creation_binding_valid, creation_key, desktop_origin_allowed, embed_identifier_valid,
-    entry_cookie_attributes, entry_ids, entry_intent_fresh, guild_share_person_allowed,
-    idempotency_header, issue_entry_intent, key_allowed, live_event_allowed, lower_hex_bytes,
-    model_lineage, normalized_request_id, operator_key_valid, owner_session_authority, page_limit,
-    profile_page_limit, profile_reader_allowed, profile_revision_visible, public_trigger_id,
-    read_idempotent_body, request_activity_plan, require_idempotency_key, reservation,
-    runtime_update, subject_header, ticket_payload, transcript_continuation, transfer_charge,
+    capacity_split, creation_binding_valid, creation_key, desktop_header_allowed,
+    embed_identifier_valid, entry_cookie_attributes, entry_ids, entry_intent_fresh,
+    guild_subject_allowed, idempotency_header, issue_entry_intent, keep_path_item, key_allowed,
+    live_event_allowed, lower_hex_bytes, model_lineage, normalized_request_id, operator_key_valid,
+    owner_session_authority, page_limit, profile_page_limit, profile_reader_allowed,
+    public_trigger_id, read_idempotent_body, require_idempotency_key, reservation,
+    revision_reader_allowed, runtime_update, scrub_request_activity, selected_path, subject_header,
+    ticket_payload, transcript_continuation, transfer_charge, unpooled_reserve,
     verify_launch_subject, worker_digest_request, worker_lookup_answer, ExpectedSubjectError,
     OutcomeCodeEdit, RequestActivity, RequestActivityPlan, WorkerRequestError,
 };
