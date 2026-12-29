@@ -1,7 +1,7 @@
 use axum::{http::StatusCode, response::Response};
 
 /// Return whether the caller requested a specific Prefer token.
-// formal: blocked — Match a complete Prefer token across HeaderMap values and library string operations. | request_preferences_match_exact_public_tokens
+// Open decision: HeaderMap extraction and comma-separated token matching still need a verified field predicate.
 pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> bool {
     headers.get_all("prefer").iter().any(|value| {
         value.to_str().is_ok_and(|value| {
@@ -13,7 +13,7 @@ pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> 
 }
 
 /// Return whether the caller requested retained tool exit codes.
-// formal: blocked — Delegate the fixed tool exit code token to the shared HeaderMap extractor. | request_preferences_match_exact_public_tokens
+// Open decision: the fixed tool exit code token relies on the open request_preferences predicate.
 pub fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
     request_preferences(headers, "cma-tool-exit-codes")
 }

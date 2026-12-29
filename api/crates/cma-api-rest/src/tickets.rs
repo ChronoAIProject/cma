@@ -129,7 +129,7 @@ impl AttachmentTickets {
         })
     }
 
-    // formal: blocked — Take the stored ticket once, read the clock and convert the checked ticket to a Caller. | attachment_ticket_is_consumed_on_resource_refusal
+    // formal: blocked — TicketStore::take is an async storage effect and SystemTime::now reads the clock. ticket_redeemable checks expiry and exact resource binding. | attachment_ticket_is_consumed_on_resource_refusal
     pub async fn redeem(
         &self,
         value: &str,
