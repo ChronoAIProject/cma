@@ -36,6 +36,7 @@ pub fn labels_from_spans(chars: &[char], summary: &parse::SummarySpans) -> Vec<&
 ))]
 pub fn collect_labels(chars: &[char], spans: &[(usize, usize)]) -> Vec<&'static str> {
     let mut reported = Vec::new();
+    let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= spans.len(),
@@ -46,10 +47,11 @@ pub fn collect_labels(chars: &[char], spans: &[(usize, usize)]) -> Vec<&'static 
             reported@ =~= labels_prefix(chars@, spans@, index as nat),
         decreases spans.len() - index
     ))]
-    for index in 0..spans.len() {
+    while index < spans.len() {
         let (start, end) = spans[index];
         let reason = normalized_clause(chars.get(start..end).unwrap());
         record_class(&mut reported, reason.as_str());
+        index += 1;
     }
     reported
 }
