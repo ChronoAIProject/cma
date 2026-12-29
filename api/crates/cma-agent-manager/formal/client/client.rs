@@ -7,7 +7,7 @@ use cma_agent_manager::{
     },
     dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
     readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
-    entry_refusal, migration_entry_index, BundleStart, EntryRefusal,
+    entry_refusal, select_migration_entry, BundleStart, EntryRefusal,
 };
 use vstd::prelude::*;
 
@@ -201,27 +201,32 @@ pub fn check_launch_allowance(allow: bool) {
     assert(matches!(on, LaunchAllowance::Visitor));
 }
 
-pub fn check_migration_match(ids: &[&str], requested: &str) {
-    let index = migration_entry_index(ids, requested);
-    let ghost exact_first_match = match index {
-        Some(found) => found < ids.len()
-            && ids@[found as int]@ == requested@
-            && (forall|earlier: int| 0 <= earlier < found ==> (#[trigger] ids@[earlier])@ != requested@),
-        None => forall|earlier: int| 0 <= earlier < ids.len() ==> (#[trigger] ids@[earlier])@ != requested@,
+pub fn check_migration_match(entries: &[(&str, Option<&str>)], requested: &str) {
+    let selected = select_migration_entry(entries, requested);
+    let ghost exact_first_match = match selected {
+        Some((found, observed)) => found < entries.len()
+            && entries@[found as int].0@ == requested@
+            && observed == entries@[found as int].1
+            && (forall|earlier: int| 0 <= earlier < found ==> (#[trigger] entries@[earlier]).0@ != requested@),
+        None => forall|earlier: int| 0 <= earlier < entries.len() ==> (#[trigger] entries@[earlier]).0@ != requested@,
     };
     assert(exact_first_match); // checks migration_entry_rule as migration_entry_rule with check_migration_match in migration_entry_selection_preserves_the_first_exact_match
 }
 
 pub fn migration_match_literals() {
-    let fixture: &[&str] = &["sbx_other", "sbx_requested", "sbx_requested"];
-    let selected = migration_entry_index(fixture, "sbx_requested");
-    let absent = migration_entry_index(fixture, "sbx_absent");
+    let fixture: &[(&str, Option<&str>)] = &[
+        ("sbx_other", Some("wrong-observation")),
+        ("sbx_requested", Some("selected-observation")),
+        ("sbx_requested", None),
+    ];
+    let selected = select_migration_entry(fixture, "sbx_requested");
+    let absent = select_migration_entry(fixture, "sbx_absent");
     proof {
         reveal_strlit("sbx_other");
         reveal_strlit("sbx_requested");
         reveal_strlit("sbx_absent");
     }
-    assert(selected == Some(1));
+    assert(selected == Some((1, Some("selected-observation"))));
     assert(absent.is_none());
 }
 

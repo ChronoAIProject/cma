@@ -21,7 +21,7 @@ pub use health_decision::{
     MAX_CHECK_AGE_SECONDS,
 };
 pub use inventory::inventory_route;
-pub use migration_selection::migration_entry_index;
+pub use migration_selection::select_migration_entry;
 pub use restart::{
     failure_within_restart_window, next_backoff, restart_backoff, restart_delay,
     RESTART_WINDOW_SECONDS,

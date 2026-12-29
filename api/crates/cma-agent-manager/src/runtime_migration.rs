@@ -8,7 +8,7 @@ use layer2_core::SandboxId;
 use std::{path::PathBuf, sync::Arc};
 use tokio::io::AsyncReadExt;
 
-use crate::migration_entry_index;
+use crate::select_migration_entry;
 
 pub struct FileRuntimeMigrationAuthority {
     policy: RuntimeMigrationPolicy,
@@ -52,17 +52,29 @@ impl RuntimeMigrationAuthority for FileRuntimeMigrationAuthority {
             })?;
         let bundle = RuntimeMigrationBundle::parse(&bytes, &self.policy)?;
         let mut entries = bundle.entries;
-        let matching = {
-            let ids: Vec<_> = entries
+        let (matching, observation) = {
+            let candidates: Vec<_> = entries
                 .iter()
-                .map(|entry| entry.identity.sandbox_id.as_str())
+                .map(|entry| {
+                    (
+                        entry.identity.sandbox_id.as_str(),
+                        entry.observation_reference.as_deref(),
+                    )
+                })
                 .collect();
-            migration_entry_index(&ids, id.as_str()).ok_or(SandboxStoreError::Conflict)?
+            let (matching, reference) = select_migration_entry(&candidates, id.as_str())
+                .ok_or(SandboxStoreError::Conflict)?;
+            let observation = match reference {
+                Some(reference) => Some(self.verifier.proof_for(id, reference).await?),
+                None => None,
+            };
+            (matching, observation)
         };
         let mut entry = entries.swap_remove(matching);
-        if let Some(reference) = entry.observation_reference.take() {
+        if let Some(proof) = observation {
+            entry.observation_reference = None;
             entry.clearance = RuntimeMigrationClearance::Observed {
-                proof: Box::new(self.verifier.proof_for(id, &reference).await?),
+                proof: Box::new(proof),
             };
         }
         self.policy.validate_entry(

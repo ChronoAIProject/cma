@@ -315,7 +315,7 @@ items = [
     "config::runtime_migration::RuntimeMigrationConfig::enabled",
     "config::runtime_migration::RuntimeMigrationConfig::from_lookup",
     "config::runtime_migration::RuntimeMigrationConfig::policy",
-    "migration_entry_index",
+    "select_migration_entry",
     "runtime_migration",
     "runtime_migration::FileRuntimeMigrationAuthority",
     "runtime_migration::FileRuntimeMigrationAuthority::new",

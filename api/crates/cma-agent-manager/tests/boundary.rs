@@ -6,10 +6,11 @@ use cma_agent_manager::{
         launch::{launch_allowance, LaunchAllowance},
         usage_cursors,
     },
-    dependency_failure, failure_within_restart_window, inventory_route, migration_entry_index,
-    next_backoff, readiness_failure, restart_backoff, restart_delay,
+    dependency_failure, failure_within_restart_window, inventory_route, next_backoff,
+    readiness_failure, restart_backoff, restart_delay,
     runtime_migration::FileRuntimeMigrationAuthority,
-    within_startup_grace, worker_is_available, MAX_CHECK_AGE_SECONDS, RESTART_WINDOW_SECONDS,
+    select_migration_entry, within_startup_grace, worker_is_available, MAX_CHECK_AGE_SECONDS,
+    RESTART_WINDOW_SECONDS,
 };
 use http::{Method, Request};
 use layer2_core::sandbox::{
@@ -233,11 +234,21 @@ fn feature_bundles_report_empty_unknown_invalid_and_duplicate_entries() {
 
 #[test]
 fn migration_entry_selection_preserves_the_first_exact_match() {
-    assert_eq!(migration_entry_index(&[], "sbx_requested"), None);
-    let ids = ["sbx_other", "sbx_requested", "sbx_requested"];
-    assert_eq!(migration_entry_index(&ids, "sbx_requested"), Some(1));
-    assert_eq!(migration_entry_index(&ids, "sbx_other"), Some(0));
-    assert_eq!(migration_entry_index(&ids, "sbx_request"), None);
+    assert_eq!(select_migration_entry(&[], "sbx_requested"), None);
+    let candidates = [
+        ("sbx_other", None),
+        ("sbx_requested", Some("first-reference")),
+        ("sbx_requested", Some("other-reference")),
+    ];
+    assert_eq!(
+        select_migration_entry(&candidates, "sbx_requested"),
+        Some((1, Some("first-reference")))
+    );
+    assert_eq!(
+        select_migration_entry(&candidates, "sbx_other"),
+        Some((0, None))
+    );
+    assert_eq!(select_migration_entry(&candidates, "sbx_request"), None);
 }
 
 struct NeverObserve;
