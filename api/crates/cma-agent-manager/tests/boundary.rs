@@ -14,15 +14,21 @@ use cma_agent_manager::{
 use http::{Method, Request};
 use layer2_core::sandbox::{
     store::{
-        runtime_migration_now_ms, RuntimeActivityObservation, RuntimeActivitySourceContext,
+        runtime_migration_now_ms, RuntimeActivityCoverage, RuntimeActivityDesktop,
+        RuntimeActivityObservation, RuntimeActivityRecord, RuntimeActivitySnapshot,
+        RuntimeActivitySourceContext, RuntimeActivityVector, RuntimeActivityWatermark,
         RuntimeMigrationClearance, SandboxRuntimeActivityObservationStore, SandboxStoreError,
     },
-    RuntimeActivityVerifier, RuntimeMigrationAuthority, RuntimeMigrationBundle,
-    RuntimeMigrationPolicy, RuntimeMigrationTarget,
+    RuntimeActivityStatus, RuntimeActivityVerifier, RuntimeMigrationAuthority,
+    RuntimeMigrationBundle, RuntimeMigrationPolicy, RuntimeMigrationTarget,
 };
 use layer2_core::trigger_domain::LaunchAdmissionPolicy;
 use layer2_core::SandboxId;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 fn route(method: Method, uri: &str) -> Option<&'static str> {
     let request = Request::builder().method(method).uri(uri).body(()).unwrap();
@@ -247,6 +253,27 @@ impl SandboxRuntimeActivityObservationStore for NeverObserve {
     }
 }
 
+struct RuntimeObservations(Mutex<VecDeque<RuntimeActivitySnapshot>>);
+
+#[async_trait::async_trait]
+impl SandboxRuntimeActivityObservationStore for RuntimeObservations {
+    async fn observe_runtime_activity(
+        &self,
+        id: &SandboxId,
+        context: &RuntimeActivitySourceContext,
+    ) -> Result<RuntimeActivityObservation, SandboxStoreError> {
+        let snapshot = self
+            .0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("fixture snapshot");
+        assert_eq!(id, &snapshot.vector.sandbox_id);
+        assert_eq!(context, &snapshot.source);
+        Ok(RuntimeActivityObservation::Snapshot(Box::new(snapshot)))
+    }
+}
+
 #[tokio::test]
 async fn migration_authority_retains_its_policy_on_bundle_refusal() {
     let policy = RuntimeMigrationPolicy {
@@ -275,6 +302,59 @@ async fn migration_authority_reloads_the_bundle_and_validates_the_selected_entry
     let absent = SandboxId::generate();
     let repository = "registry.example/runtime";
     let image = |character: &str| format!("{repository}@sha256:{}", character.repeat(64));
+    let now = runtime_migration_now_ms().unwrap();
+    let source = RuntimeActivitySourceContext {
+        source_id: "fixture-source".into(),
+        adapter_version: "1".into(),
+        policy_id: "configured-policy".into(),
+        producer_id: "fixture-producer".into(),
+        database_id: "fixture-database".into(),
+        api_image: "fixture-api".into(),
+        source_revision: "fixture-revision".into(),
+        process_incarnation: "fixture-process".into(),
+        serving_processes: 1,
+        replica_mode: false,
+        clock_uncertainty_ms: 0,
+        coverage: RuntimeActivityCoverage::MemoryFixtureV1,
+    };
+    let snapshot = |at, increment| RuntimeActivitySnapshot {
+        source: source.clone(),
+        capture_started_at_ms: at,
+        capture_completed_at_ms: at,
+        watermark: RuntimeActivityWatermark {
+            seconds: 1,
+            increment,
+        },
+        storage_incarnation: "fixture-storage".into(),
+        desktop: RuntimeActivityDesktop {
+            process_incarnation: source.process_incarnation.clone(),
+            tracking_incarnation: "fixture-tracker".into(),
+            activity_epoch: 0,
+            opening_or_open: 0,
+        },
+        vector: RuntimeActivityVector {
+            sandbox_id: id.clone(),
+            sandbox: RuntimeActivityRecord {
+                id: id.to_string(),
+                metadata_sha256: "a".repeat(64),
+                revision: Some(3),
+                last_seq: Some(0),
+                counters: Default::default(),
+                active: false,
+            },
+            workspaces: vec![],
+            agents: vec![],
+            command_orders: vec![],
+            commands: vec![],
+            log_heads: vec![],
+            log_tails: vec![],
+            desktop_leases: vec![],
+        },
+    };
+    let observations = RuntimeObservations(Mutex::new(VecDeque::from([
+        snapshot(now - 900_000, 0),
+        snapshot(now, 1),
+    ])));
     let policy = RuntimeMigrationPolicy {
         schema_version: 1,
         policy_id: "configured-policy".into(),
@@ -284,12 +364,15 @@ async fn migration_authority_reloads_the_bundle_and_validates_the_selected_entry
             repository: repository.into(),
             image: image("b"),
         }],
-        qualified_sources: vec![],
+        qualified_sources: vec![source.clone()],
     };
-    let verifier = RuntimeActivityVerifier::new(Arc::new(NeverObserve), None, vec![]);
+    let verifier = Arc::new(RuntimeActivityVerifier::new(
+        Arc::new(observations),
+        Some(source.clone()),
+        vec![id.clone(), absent.clone()],
+    ));
     let authority =
-        FileRuntimeMigrationAuthority::new(policy, file.path().to_owned(), Arc::new(verifier));
-    let now = runtime_migration_now_ms().unwrap();
+        FileRuntimeMigrationAuthority::new(policy, file.path().to_owned(), verifier.clone());
     let mut bundle: RuntimeMigrationBundle = serde_json::from_value(serde_json::json!({
         "schema_version": 1,
         "policy_id": "configured-policy",
@@ -365,7 +448,33 @@ async fn migration_authority_reloads_the_bundle_and_validates_the_selected_entry
         Err(SandboxStoreError::Conflict)
     ));
 
-    bundle.entries[0].observation_reference = None;
+    assert!(matches!(
+        verifier.observe(&id).await.unwrap(),
+        RuntimeActivityStatus::Observing
+    ));
+    let RuntimeActivityStatus::Quiet { proof_reference } = verifier.observe(&id).await.unwrap()
+    else {
+        panic!("the two fixture observations span the quiet window")
+    };
+    bundle.entries[0].observation_reference = Some(proof_reference);
+    let mut other_entry = bundle.entries[0].clone();
+    other_entry.identity.sandbox_id = absent.clone();
+    other_entry.authority_id = "publication-2".into();
+    bundle.entries.push(other_entry);
+    publish(&bundle);
+    let observed = authority.resolve(&id).await.unwrap();
+    assert_eq!(observed.identity.sandbox_id, id);
+    assert_eq!(observed.observation_reference, None);
+    let RuntimeMigrationClearance::Observed { proof } = observed.clearance else {
+        panic!("the selected entry must carry its server-owned proof")
+    };
+    assert_eq!(proof.initial, snapshot(now - 900_000, 0));
+    assert_eq!(proof.final_observation, snapshot(now, 1));
+    assert!(matches!(
+        authority.resolve(&absent).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+
     bundle.entries[0].expires_at_ms = now - 1;
     publish(&bundle);
     assert!(matches!(
