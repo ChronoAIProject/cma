@@ -186,6 +186,7 @@ impl GuildWorkDesk for Desk {
             }
             GuildEnding::Waiting { why } => format!("end waiting {why}"),
             GuildEnding::WaitingForWork => WAITING_FOR_WORK.to_owned(),
+            GuildEnding::WaitingForAnswer { ask_id } => format!("pause {ask_id} {used}"),
         };
         self.heard.lock().unwrap().push(said);
         self.keys.lock().unwrap().push(key.to_owned());

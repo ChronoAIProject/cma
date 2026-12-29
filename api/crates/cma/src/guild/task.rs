@@ -196,6 +196,8 @@ pub(super) fn read(said: &Value) -> Option<GuildTask> {
         Some(input) => Some(input.to_string()),
     };
     Some(GuildTask {
+        originator: None,
+        open_question: None,
         title: text(item, "title"),
         goal: text(item, "goal"),
         acceptance: texts(item.get("acceptance_criteria")),

@@ -8,9 +8,9 @@
 //! ever called.
 use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use layer2_core::guild_shares::work::{
-    work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildRun,
-    GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask, GuildTokens, GuildWorkDesk,
-    HOLD_SECONDS,
+    work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
+    GuildQuestionReply, GuildRun, GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask,
+    GuildTokens, GuildWorkDesk, HOLD_SECONDS,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -50,7 +50,7 @@ fn refusal(status: StatusCode, problem: &Problem) -> GuildTakeRefusal {
 
 /// The work as Guild gave it: its own names for it, and what it says the
 /// work is. `Err` says whether the answer names work that has ended.
-fn briefing(body: &[u8]) -> Result<(GuildRunHold, GuildTask), bool> {
+fn briefing(body: &[u8], work: &GuildRun) -> Result<(GuildRunHold, GuildTask), bool> {
     let said: Value = serde_json::from_slice(body).map_err(|_| false)?;
     let run = said.get("run").ok_or(false)?;
     let id = run.get("id").and_then(Value::as_str).ok_or(false)?;
@@ -61,7 +61,30 @@ fn briefing(body: &[u8]) -> Result<(GuildRunHold, GuildTask), bool> {
     if run.get("state").and_then(Value::as_str) != Some("active") {
         return Err(true);
     }
-    let task = crate::guild::task::read(&said).ok_or(false)?;
+    let mut task = crate::guild::task::read(&said).ok_or(false)?;
+    let item = work.work_item_id.as_str();
+    if said["work_item"]["id"] == item && run["work_item_id"] == item {
+        task.originator = said["work_item"]["originator"]
+            .as_str()
+            .filter(|id| id.starts_with("mem_") && work_event_text(id))
+            .map(str::to_owned);
+        // A lost lease after asking can put this work back on offer
+        // before anyone answers. Only wait for our own question.
+        task.open_question = said["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|ask| {
+                ask["work_item_id"] == item
+                    && ask["state"] == "open"
+                    && ask["body"]["kind"] == "question"
+                    && ask["from"]["type"] == "agent"
+                    && ask["from"]["id"] == work.agent_ref
+            })
+            .and_then(|ask| ask["id"].as_str())
+            .filter(|id| work_event_text(id))
+            .map(str::to_owned);
+    }
     let hold = GuildRunHold {
         run_id: id.to_owned(),
         fence,
@@ -106,7 +129,7 @@ impl GuildWorkDesk for GuildAgentDirectory {
             .header(ACTING, &run.agent_ref)
             .json(&json!({"lease_seconds":HOLD_SECONDS,"accepts_guidance":false}));
         match self.ask_within("claim", request, MAX_BRIEFING_BYTES).await {
-            Said::Done(StatusCode::CREATED, body) => match briefing(&body) {
+            Said::Done(StatusCode::CREATED, body) => match briefing(&body, run) {
                 Ok((hold, task)) => GuildTakeAnswer::Taken {
                     hold,
                     task: Box::new(task),
@@ -122,6 +145,63 @@ impl GuildWorkDesk for GuildAgentDirectory {
                 GuildTakeAnswer::Refused(refusal(status, &problem))
             }
             Said::Nothing(asked, _) => GuildTakeAnswer::Later(asked),
+        }
+    }
+
+    async fn prepare_question(&self, run: &GuildRun, text: &str) -> Option<String> {
+        let held = run.hold.as_ref()?;
+        // Repeating the original claim reads the same briefing only while
+        // this run is active. No member id is kept on ordinary run rows.
+        let GuildTakeAnswer::Taken { hold, task } = self.take(run).await else {
+            return None;
+        };
+        if held != &hold {
+            return None;
+        }
+        let member = task.originator?;
+        Some(json!({"to":{"type":"member","id":member},"text":text}).to_string())
+    }
+
+    async fn post_question(&self, run: &GuildRun, request: &str) -> GuildQuestionReply {
+        use GuildQuestionReply as Reply;
+        let Some(hold) = &run.hold else {
+            return Reply::Over;
+        };
+        let path = [
+            "v1",
+            "workspaces",
+            &run.guild_workspace_id,
+            "work-items",
+            &run.work_item_id,
+            "asks",
+        ];
+        let Some(call) = self.request(Method::POST, &path) else {
+            return Reply::Refused;
+        };
+        let call = call
+            .header(ACTING, &run.agent_ref)
+            .header("Acting-Run", &hold.run_id)
+            .header(KEY, format!("{}-question", run.ask_key))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(request.to_owned());
+        match self.ask("question", call).await {
+            Said::Done(StatusCode::CREATED, body) => {
+                let ask = serde_json::from_slice::<Value>(&body).ok();
+                ask.filter(|ask| ask["work_item_id"] == run.work_item_id)
+                    .and_then(|ask| {
+                        ask["id"]
+                            .as_str()
+                            .filter(|id| work_event_text(id))
+                            .map(str::to_owned)
+                    })
+                    .map_or(Reply::Later(None), Reply::Posted)
+            }
+            Said::Done(..) => Reply::Later(None),
+            Said::Refused(status, _, problem) if over(status, &problem) => Reply::Over,
+            Said::Refused(status, wait, problem) if again(status, &problem) => Reply::Later(wait),
+            Said::Refused(_, _, problem) if problem.code == "limit_reached" => Reply::Limit,
+            Said::Refused(..) => Reply::Refused,
+            Said::Nothing(wait, _) => Reply::Later(wait),
         }
     }
 
@@ -176,6 +256,9 @@ impl GuildWorkDesk for GuildAgentDirectory {
                 "pause",
                 json!({"until":{"type":"authorization","reason":why}}),
             ),
+            GuildEnding::WaitingForAnswer { ask_id } => {
+                ("pause", json!({"until":{"type":"asks","ask_ids":[ask_id]}}))
+            }
             GuildEnding::WaitingForWork => ("pause", json!({"until":{"type":"children"}})),
         };
         if let (Some(body), Some(_)) = (body.as_object_mut(), tokens) {

@@ -47,6 +47,9 @@ have written them, a person or another agent:";
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct GuildTask {
+    /// Routing data from the claim. Neither identifier goes into the message.
+    pub originator: Option<String>,
+    pub open_question: Option<String>,
     pub title: String,
     pub goal: String,
     pub acceptance: Vec<String>,

@@ -16,8 +16,8 @@ mod turns;
 mod turns_rows;
 
 pub use desk::{
-    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildScreen, GuildTakeAnswer,
-    GuildTakeRefusal, GuildWorkDesk,
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildScreen,
+    GuildTakeAnswer, GuildTakeRefusal, GuildWorkDesk,
 };
 
 #[cfg(any(test, feature = "test-support"))]
