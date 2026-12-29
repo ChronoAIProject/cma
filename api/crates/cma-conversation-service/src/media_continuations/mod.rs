@@ -5,6 +5,7 @@ pub mod protocol;
 mod source;
 mod supplement;
 mod upload;
+mod upload_intent;
 use layer2_core::{
     resource_access::{CallerContext, ResourceAccessService},
     sandbox::{
@@ -15,6 +16,8 @@ use layer2_core::{
 pub use model::{MediaUploadRecord, MediaUploadStore};
 use std::sync::Arc;
 pub use upload::MediaUpload;
+#[doc(hidden)]
+pub use upload_intent::MediaUploadIntent;
 pub struct MediaCaller<'a> {
     pub context: &'a CallerContext,
     pub credential: Option<&'a str>,

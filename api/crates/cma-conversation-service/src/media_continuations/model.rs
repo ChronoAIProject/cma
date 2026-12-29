@@ -1,5 +1,5 @@
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
-use super::MediaError;
+use super::{MediaError, MediaUploadIntent};
 use layer2_core::{ids::AgentCommandId, sandbox::agent_attachments::AgentAttachment, AgentId};
 use serde::{Deserialize, Serialize};
 
@@ -58,13 +58,29 @@ impl MediaUploadRecord {
             sha256: self.artifact.source_sha256.clone(),
         }
     }
+    // formal: core — Borrow the upload identity from the Serde record and typed IDs. | upload_intent::MediaUploadIntent::matches
     pub fn same_intent(&self, other: &Self) -> bool {
-        Self {
-            receipt: None,
-            ..self.clone()
-        } == Self {
-            receipt: None,
-            ..other.clone()
+        self.intent().matches(&other.intent())
+    }
+
+    // formal: no decision — Borrow the record and artifact fields for intent comparison.
+    fn intent(&self) -> MediaUploadIntent<'_> {
+        MediaUploadIntent {
+            id: &self.id,
+            parent_command_id: self.parent_command_id.as_str(),
+            parent_fingerprint: &self.parent_fingerprint,
+            agent_id: self.agent_id.as_str(),
+            binding_generation: self.binding_generation,
+            source_generation: self.source_generation,
+            source_expires_at: self.source_expires_at,
+            attachment_index: self.artifact.attachment_index,
+            kind: self.artifact.kind.as_str(),
+            name: &self.artifact.name,
+            media_type: &self.artifact.media_type,
+            size_bytes: self.artifact.size_bytes,
+            content_sha256: &self.artifact.content_sha256,
+            source_sha256: &self.artifact.source_sha256,
+            text_sha256: self.artifact.text_sha256.as_deref(),
         }
     }
 }

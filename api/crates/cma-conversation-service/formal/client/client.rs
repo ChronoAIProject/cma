@@ -1,3 +1,5 @@
+mod upload_intent;
+
 use cma_conversation_service::retry_after_invalidation;
 use vstd::prelude::*;
 
