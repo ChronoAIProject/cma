@@ -573,11 +573,32 @@ fn capability_profiles_preserve_exact_grant_sets() {
         decision(&operator, &resource, &[]),
         &[ViewDetails, ViewHistory, ViewArtifacts, ViewFiles],
     );
+    operator.caller.authorization = Authorization::new([Capability::ControlAnySandbox]);
+    assert_grants(
+        decision(&operator, &resource, &[]),
+        &[
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
+            Interact,
+            ResolveApproval,
+            OperateAgent,
+            ManageSandbox,
+        ],
+    );
 
     let reader = member("reader", "org", OrganizationRole::Viewer);
     assert_grants(
         decision(&reader, &resource, &[share(ShareMode::View)]),
         &[ViewDetails, ViewHistory, ViewArtifacts],
+    );
+    let org_scope = scope(ResourceOwner::Organization {
+        subject: SubjectId::new("org"),
+    });
+    assert_grants(
+        decision(&reader, &org_scope, &[]),
+        &[ViewDetails, ViewHistory, ViewArtifacts, ViewFiles],
     );
 
     let mut isolated = resource.clone();
@@ -589,6 +610,25 @@ fn capability_profiles_preserve_exact_grant_sets() {
             ViewDetails,
             ViewHistory,
             ViewArtifacts,
+            Interact,
+            ResolveApproval,
+            OperateAgent,
+        ],
+    );
+    let mut link = share(ShareMode::ViewWrite);
+    link.target_org_id = SubjectId::new("");
+    link.link = Some(AgentShareLink {
+        audience: AgentShareAudience::Public,
+        token_sha256: "a".repeat(64),
+        accepted_subjects: vec![reader.caller.subject.clone()],
+    });
+    assert_grants(
+        decision(&reader, &resource, &[link]),
+        &[
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
             Interact,
             ResolveApproval,
             OperateAgent,
