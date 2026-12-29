@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -213,8 +213,8 @@
+ }
+
+ pub open spec fn selected_key_rule<T>(granted: bool, key: T, selected: Option<T>) -> bool {
+-    &&& (selected is Some <==> granted)
+-    &&& (granted ==> selected == Some(key))
++    &&& (selected is Some <==> !granted)
++    &&& (!granted ==> selected == Some(key))
+ }
+
+ pub open spec fn selected_grant_keys<T>(

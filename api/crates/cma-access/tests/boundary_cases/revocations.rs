@@ -154,9 +154,10 @@ impl RevocationEffect for Effect {
 }
 
 struct Script {
+    begin: Mutex<Option<ExecutionResult<Operation>>>,
     reads: Mutex<VecDeque<ExecutionResult<Operation>>>,
     pages: Mutex<VecDeque<Vec<Member>>>,
-    effects: Mutex<VecDeque<Vec<Effect>>>,
+    effects: Mutex<VecDeque<(u32, Vec<Effect>)>>,
 }
 
 #[async_trait::async_trait]
@@ -164,10 +165,18 @@ impl RevocationLedger for &Script {
     type Operation = Operation;
     type Member = Member;
     type Effect = Effect;
-    type Command = ();
+    type Command = &'static str;
 
-    async fn begin(&self, _: &CallerContext, _: Option<&str>, _: ()) -> ExecutionResult<Operation> {
-        panic!("status is read-only")
+    async fn begin(
+        &self,
+        caller: &CallerContext,
+        credential: Option<&str>,
+        command: Self::Command,
+    ) -> ExecutionResult<Operation> {
+        assert_eq!(caller.caller.subject, SubjectId::new("owner"));
+        assert_eq!(credential, Some("credential"));
+        assert_eq!(command, "close-share");
+        self.begin.lock().unwrap().take().expect("unexpected begin")
     }
 
     async fn current(
@@ -217,14 +226,15 @@ impl RevocationLedger for &Script {
         limit: u32,
     ) -> ExecutionResult<Vec<Effect>> {
         assert_eq!(registration.as_str(), ORIGIN);
-        assert_eq!(after, 0);
         assert_eq!(limit, 32);
-        Ok(self
+        let (expected_after, effects) = self
             .effects
             .lock()
             .unwrap()
             .pop_front()
-            .expect("unexpected effect read"))
+            .expect("unexpected effect read");
+        assert_eq!(after, expected_after);
+        Ok(effects)
     }
 }
 
@@ -238,9 +248,10 @@ async fn status(
 async fn status_with_effects(
     reads: Vec<ExecutionResult<Operation>>,
     pages: Vec<Vec<Member>>,
-    effects: Vec<Vec<Effect>>,
+    effects: Vec<(u32, Vec<Effect>)>,
 ) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
     let ledger = Script {
+        begin: Mutex::new(None),
         reads: Mutex::new(reads.into()),
         pages: Mutex::new(pages.into()),
         effects: Mutex::new(effects.into()),
@@ -248,8 +259,19 @@ async fn status_with_effects(
     let selector = ResourceSelector::Sandbox {
         sandbox_id: SandboxId("sandbox".into()),
     };
+    let service = ResourceRevocationService::new(&ledger);
+    let result = service
+        .status(&caller(), Some("credential"), &selector, OPERATION)
+        .await;
+    assert!(ledger.reads.lock().unwrap().is_empty());
+    assert!(ledger.pages.lock().unwrap().is_empty());
+    assert!(ledger.effects.lock().unwrap().is_empty());
+    result
+}
+
+fn caller() -> CallerContext {
     let subject = SubjectId::new("owner");
-    let caller = CallerContext {
+    CallerContext {
         credential_source: CredentialSource::Retained,
         caller: Caller::new(subject.clone(), Authorization::none()),
         credential: CredentialContext {
@@ -259,15 +281,41 @@ async fn status_with_effects(
         },
         actor: ResourceActor::Human { subject },
         memberships: vec![],
-    };
-    let service = ResourceRevocationService::new(&ledger);
-    let result = service
-        .status(&caller, Some("credential"), &selector, OPERATION)
-        .await;
-    assert!(ledger.reads.lock().unwrap().is_empty());
-    assert!(ledger.pages.lock().unwrap().is_empty());
-    assert!(ledger.effects.lock().unwrap().is_empty());
-    result
+    }
+}
+
+#[tokio::test]
+async fn request_uses_the_returned_operation_and_stops_on_begin_refusal() {
+    for created in [false, true] {
+        let (begin, reads) = if created {
+            (
+                Ok(operation(0, &[], None)),
+                VecDeque::from([Ok(operation(0, &[], None)), Ok(operation(0, &[], None))]),
+            )
+        } else {
+            (Err(ExecutionError::Disabled), VecDeque::new())
+        };
+        let ledger = Script {
+            begin: Mutex::new(Some(begin)),
+            reads: Mutex::new(reads),
+            pages: Mutex::new(VecDeque::new()),
+            effects: Mutex::new(VecDeque::new()),
+        };
+        let service = ResourceRevocationService::new(&ledger);
+        let observed = service
+            .request(&caller(), Some("credential"), "close-share")
+            .await;
+        if created {
+            let observed = observed.unwrap();
+            assert_eq!(observed.operation_id, OPERATION);
+            assert_eq!(observed.expected_revision, 5);
+            assert_eq!(observed.stage, RevocationStage::EvidenceReceived);
+        } else {
+            assert_eq!(observed.err(), Some(ExecutionError::Disabled));
+        }
+        assert!(ledger.begin.lock().unwrap().is_none());
+        assert!(ledger.reads.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -476,7 +524,9 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         ]
     };
     let reads = || vec![Ok(operation(1, &[], None)), Ok(operation(1, &[], None))];
-    let result = status_with_effects(reads(), vec![vec![member()]], vec![batch()])
+    let mut first = batch();
+    let second = first.split_off(2);
+    let result = status_with_effects(reads(), vec![vec![member()]], vec![(0, first), (2, second)])
         .await
         .unwrap();
     assert_eq!(result.unresolved_effects, 2);
@@ -509,7 +559,7 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         },
     ] {
         assert_eq!(
-            status_with_effects(reads(), vec![vec![member()]], vec![invalid])
+            status_with_effects(reads(), vec![vec![member()]], vec![(0, invalid)])
                 .await
                 .err(),
             Some(ExecutionError::EvidenceMismatch)

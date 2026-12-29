@@ -1,11 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -22,7 +22,7 @@
-     &&& (out is Some ==> {
+@@ -30,7 +30,7 @@
          let (cursor, outstanding) = out->Some_0;
          cursor == sequence
--            && (terminal ==> outstanding == 0)
-+            && (terminal ==> outstanding == 1)
-             && (!terminal ==> outstanding == 1)
+             && outstanding <= cursor
+-            && (terminal ==> outstanding == unresolved)
++            && (terminal ==> outstanding == unresolved as int + 1)
+             && (!terminal ==> outstanding == unresolved as int + 1)
      })
  }

@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -104,7 +104,7 @@
+@@ -116,7 +116,7 @@
      if !member_matches || after >= frozen_effects || sequence != u64::from(after) + 1 {
          return None;
      }
--    Some((after + 1, if terminal { 0 } else { 1 }))
-+    Some((after + 1, if terminal { 1 } else { 0 }))
+-    Some((after + 1, unresolved + if terminal { 0 } else { 1 }))
++    Some((after + 1, unresolved + if terminal { 1 } else { 0 }))
  }
 
  #[cfg_attr(verus_keep_ghost, verus_verify)]

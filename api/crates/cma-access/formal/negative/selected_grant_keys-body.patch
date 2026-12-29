@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -379,7 +379,7 @@
+         selected_key(grant.interact, keys[4]),
+         selected_key(grant.resolve_approval, keys[5]),
+         selected_key(grant.operate_agent, keys[6]),
+-        selected_key(grant.manage_sandbox, keys[7]),
++        selected_key(grant.manage_sandbox, keys[8]),
+         selected_key(grant.manage_bridge, keys[8]),
+         selected_key(grant.manage_sharing, keys[9]),
+     ]

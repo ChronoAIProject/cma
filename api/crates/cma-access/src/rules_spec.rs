@@ -21,6 +21,7 @@ pub open spec fn retained_effect(
     after: u32,
     frozen_effects: u32,
     terminal: bool,
+    unresolved: u32,
     out: Option<(u32, u32)>,
 ) -> bool {
     let retained = member_matches && after < sequence <= frozen_effects && sequence == after as int + 1;
@@ -28,8 +29,9 @@ pub open spec fn retained_effect(
     &&& (out is Some ==> {
         let (cursor, outstanding) = out->Some_0;
         cursor == sequence
-            && (terminal ==> outstanding == 0)
-            && (!terminal ==> outstanding == 1)
+            && outstanding <= cursor
+            && (terminal ==> outstanding == unresolved)
+            && (!terminal ==> outstanding == unresolved as int + 1)
     })
 }
 
@@ -180,6 +182,17 @@ pub open spec fn delegated_principal(
     &&& (!actor_grant ==> (out <==> !delegated_custody))
 }
 
+#[verifier::prophetic]
+pub open spec fn principal_custody<F: FnOnce() -> DelegationCustody>(
+    identity: bool, observe_delegation: F, out: bool,
+) -> bool {
+    &&& (!identity ==> !out)
+    &&& (identity ==> exists |custody: DelegationCustody| {
+        &&& #[trigger] observe_delegation.ensures((), custody)
+        &&& delegated_principal(custody.actor_grant, custody.matching_custody, custody.delegated_custody, out)
+    })
+}
+
 pub open spec fn request_bound_authority(is_read: bool, unexpired: bool, out: bool) -> bool {
     !out <==> !is_read || !unexpired
 }
@@ -197,6 +210,52 @@ pub open spec fn capability_groups(
 
 pub open spec fn short_read_retention(out: CapabilityGrant) -> bool {
     capability_groups(out, (true, true, false, false), (false, false, false), (false, false, false))
+}
+
+pub open spec fn selected_key_rule<T>(granted: bool, key: T, selected: Option<T>) -> bool {
+    &&& (selected is Some <==> granted)
+    &&& (granted ==> selected == Some(key))
+}
+
+pub open spec fn selected_grant_keys<T>(
+    grant: CapabilityGrant, keys: Seq<T>, selected: Seq<Option<T>>,
+) -> bool {
+    &&& keys.len() == 10
+    &&& selected.len() == 10
+    &&& selected_key_rule(grant.view_details, keys[0], selected[0])
+    &&& selected_key_rule(grant.view_history, keys[1], selected[1])
+    &&& selected_key_rule(grant.view_artifacts, keys[2], selected[2])
+    &&& selected_key_rule(grant.view_files, keys[3], selected[3])
+    &&& selected_key_rule(grant.interact, keys[4], selected[4])
+    &&& selected_key_rule(grant.resolve_approval, keys[5], selected[5])
+    &&& selected_key_rule(grant.operate_agent, keys[6], selected[6])
+    &&& selected_key_rule(grant.manage_sandbox, keys[7], selected[7])
+    &&& selected_key_rule(grant.manage_bridge, keys[8], selected[8])
+    &&& selected_key_rule(grant.manage_sharing, keys[9], selected[9])
+}
+
+pub open spec fn grant_union(
+    retained: CapabilityGrant, incoming: CapabilityGrant, out: CapabilityGrant,
+) -> bool {
+    capability_groups(
+        out,
+        (
+            retained.view_details || incoming.view_details,
+            retained.view_history || incoming.view_history,
+            retained.view_artifacts || incoming.view_artifacts,
+            retained.view_files || incoming.view_files,
+        ),
+        (
+            retained.interact || incoming.interact,
+            retained.resolve_approval || incoming.resolve_approval,
+            retained.operate_agent || incoming.operate_agent,
+        ),
+        (
+            retained.manage_sandbox || incoming.manage_sandbox,
+            retained.manage_bridge || incoming.manage_bridge,
+            retained.manage_sharing || incoming.manage_sharing,
+        ),
+    )
 }
 
 pub open spec fn view_grant_result(files: bool, out: CapabilityGrant) -> bool {

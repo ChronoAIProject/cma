@@ -321,6 +321,28 @@ fn channel_and_delegation_attribution_cannot_become_an_ambient_owner() {
             Err(AccessError::NotFound)
         );
     }
+    let mut delegated = context("owner");
+    delegated.actor = ResourceActor::Api {
+        subject: delegated.caller.subject.clone(),
+        delegation_id: Some("delegation".into()),
+    };
+    delegated.credential_source = CredentialSource::delegated("other-delegation");
+    assert_eq!(
+        decision(&delegated, &resource, &[]).require(ViewHistory),
+        Err(AccessError::NotFound)
+    );
+    delegated.credential_source = CredentialSource::delegated("delegation");
+    assert_eq!(
+        decision(&delegated, &resource, &[]).require(ViewHistory),
+        Ok(())
+    );
+    delegated.actor = ResourceActor::Human {
+        subject: delegated.caller.subject.clone(),
+    };
+    assert_eq!(
+        decision(&delegated, &resource, &[]).require(ViewHistory),
+        Err(AccessError::NotFound)
+    );
 }
 
 #[test]
@@ -498,10 +520,23 @@ fn audit_observations_separate_operator_and_membership_capabilities() {
         observations[0].basis,
         ResourceAuthorizationBasis::GlobalOperator
     ));
-    assert!(observations[0].capabilities.contains(&Interact));
-    assert!(!observations[0].capabilities.contains(&ManageSharing));
-    assert!(!observations[1].capabilities.contains(&Interact));
-    assert!(observations[1].capabilities.contains(&ViewHistory));
+    assert_eq!(
+        observations[0].capabilities,
+        [
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
+            Interact,
+            ResolveApproval,
+            OperateAgent,
+            ManageSandbox,
+        ]
+    );
+    assert_eq!(
+        observations[1].capabilities,
+        [ViewDetails, ViewHistory, ViewArtifacts, ViewFiles]
+    );
     assert!(
         matches!(&observations[1].basis, ResourceAuthorizationBasis::Organization {
         organization, role: OrganizationRole::Viewer, share: Some(observed), ..
@@ -647,6 +682,14 @@ fn capability_profiles_preserve_exact_grant_sets() {
         AccessDecision::binding("binding", 1, true),
         &[ManageSandbox],
     );
+    let launch = AccessDecision::guild_launch(OperateAgent);
+    assert!(launch.is_guild_launch());
+    assert_eq!(
+        launch.audit_observations()[0].basis,
+        ResourceAuthorizationBasis::PersonalOwner,
+    );
+    assert_eq!(launch.audit_observations()[0].capabilities, [OperateAgent]);
+    assert_grants(launch, &[OperateAgent]);
 }
 
 #[test]

@@ -50,6 +50,35 @@ pub fn check_operator_capabilities() {
     assert(!denied.view_details && !denied.view_files && !denied.operate_agent);
 }
 
+pub fn check_selected_grant_keys() {
+    let keys = [10u16, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    let parent = binding_grant(true);
+    let selected = grant_keys(parent, keys);
+    assert(selected@[7] == Some(17u16)); // checks selected_grant_keys with check_selected_grant_keys in authorization::capability_profiles_preserve_exact_grant_sets
+    assert(selected@[0] is None && selected@[6] is None && selected@[8] is None);
+    let agent = binding_grant(false);
+    let selected = grant_keys(agent, keys);
+    assert(selected@[0] == Some(10u16) && selected@[6] == Some(16u16) && selected@[7] is None);
+}
+
+pub fn check_selected_key_rule() {
+    let absent = selected_key(false, 31u16);
+    assert(absent is None); // checks selected_key_rule with check_selected_key_rule in authorization::capability_profiles_preserve_exact_grant_sets
+    let granted = selected_key(true, 17u16);
+    assert(granted == Some(17u16));
+}
+
+pub fn check_grant_union() {
+    let general_view = view_grant(true);
+    let organization_owner = owner_grant();
+    let mixed = extend_grant(general_view, organization_owner);
+    assert(mixed.manage_bridge); // checks grant_union with check_grant_union in authorization::held_decisions_expire_without_removing_independent_operator_reads
+    let agent = binding_grant(false);
+    let parent = binding_grant(true);
+    let either = extend_grant(agent, parent);
+    assert(either.interact && either.manage_sandbox && !either.manage_sharing);
+}
+
 pub fn check_organization_owner_capabilities() {
     let member = organization_owner_grant(false);
     assert(member.view_files && !member.manage_sharing); // checks organization_owner_capabilities with check_organization_owner_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
@@ -292,15 +321,17 @@ pub fn check_current_membership() {
 }
 
 pub fn check_retained_effect() {
-    let terminal = revocation_effect(true, 2, 1, 2, true);
-    assert(terminal == Some((2, 0))); // checks retained_effect as retained_effect with check_retained_effect in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
-    let pending = revocation_effect(true, 1, 0, 2, false);
+    let terminal = revocation_effect(true, 2, 1, 2, true, 1);
+    assert(terminal == Some((2, 1))); // checks retained_effect as retained_effect with check_retained_effect in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    let pending = revocation_effect(true, 1, 0, 2, false, 0);
     assert(pending == Some((1, 1)));
-    let foreign = revocation_effect(false, 1, 0, 2, false);
+    let foreign = revocation_effect(false, 1, 0, 2, false, 0);
     assert(foreign.is_none());
-    let skipped = revocation_effect(true, 2, 0, 2, false);
+    let skipped = revocation_effect(true, 2, 0, 2, false, 0);
     assert(skipped.is_none());
-    let over = revocation_effect(true, 4_294_967_296, u32::MAX, u32::MAX, false);
+    let last = revocation_effect(true, 4_294_967_295, u32::MAX - 1, u32::MAX, false, u32::MAX - 1);
+    assert(last == Some((u32::MAX, u32::MAX)));
+    let over = revocation_effect(true, 4_294_967_296, u32::MAX, u32::MAX, false, u32::MAX);
     assert(over.is_none());
 }
 
@@ -428,6 +459,28 @@ pub fn check_delegation() {
     assert(matching);
     let unclaimed = delegation_allowed(false, false, true);
     assert(!unclaimed);
+}
+
+pub fn check_principal_custody() {
+    let unavailable = || -> (facts: DelegationCustody) requires false {
+        DelegationCustody { actor_grant: true, matching_custody: true, delegated_custody: true }
+    };
+    let unauthorized = authorize_principal(false, unavailable);
+    assert(!unauthorized); // checks principal_custody with check_principal_custody in authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    let wrong_grant = || -> (facts: DelegationCustody)
+        ensures facts.actor_grant && !facts.matching_custody && facts.delegated_custody
+    {
+        DelegationCustody { actor_grant: true, matching_custody: false, delegated_custody: true }
+    };
+    let refused = authorize_principal(true, wrong_grant);
+    assert(!refused);
+    let exact_grant = || -> (facts: DelegationCustody)
+        ensures facts.actor_grant && facts.matching_custody && facts.delegated_custody
+    {
+        DelegationCustody { actor_grant: true, matching_custody: true, delegated_custody: true }
+    };
+    let permitted = authorize_principal(true, exact_grant);
+    assert(permitted);
 }
 
 pub fn check_short_read() {

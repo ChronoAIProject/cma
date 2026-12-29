@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use cma_types::{Caller, SubjectId};
 
 use super::ResourceActor;
-use crate::rules::{self, MembershipFreshness};
+use crate::rules::{self, DelegationCustody, MembershipFreshness};
 
 use cma_types::resource_access::{
     CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
@@ -124,7 +124,7 @@ impl CallerContext {
 
     /// Attribution is supplied by trusted authentication, including explicitly
     /// verified retained actor grants. Channel metadata alone is not a principal.
-    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now, CredentialContext::validate and ResourceActor::ordinary_subject supply the identity facts. principal_identity and delegation_allowed prove the scalar rules. Exact fact extraction and their composition are open. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now and cma-types CredentialSource::delegated supply live expiry and digest custody. principal_identity, delegation_allowed and authorize_principal prove the gates and their order. Exact field projection from the credential and actor is open. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
     pub fn validate_principal(&self) -> bool {
         let unexpired = !matches!(self.credential_source, CredentialSource::RequestBoundRead { expires_at }
             if expires_at <= SystemTime::now());
@@ -138,19 +138,22 @@ impl CallerContext {
                 actor => actor.ordinary_subject() == Some(&self.caller.subject),
             },
         );
-        identity && {
+        rules::authorize_principal(identity, || {
             let grant = match &self.actor {
                 ResourceActor::Api { delegation_id, .. } => delegation_id.as_deref(),
                 _ => None,
             };
-            crate::rules::delegation_allowed(
-                grant.is_some(),
-                grant.is_some_and(|grant| {
+            DelegationCustody {
+                actor_grant: grant.is_some(),
+                matching_custody: grant.is_some_and(|grant| {
                     self.credential_source == CredentialSource::delegated(grant)
                 }),
-                matches!(self.credential_source, CredentialSource::Delegated { .. }),
-            )
-        }
+                delegated_custody: matches!(
+                    self.credential_source,
+                    CredentialSource::Delegated { .. }
+                ),
+            }
+        })
     }
 }
 

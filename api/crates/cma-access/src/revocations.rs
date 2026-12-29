@@ -210,7 +210,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         })
     }
 
-    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | RevocationLedger::effects_for, RevocationEffect::validate and wire MemberKey supply the effect facts. revocation_effect proves each cursor step and contribution. Exact fact mapping and the accumulated count are open. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | RevocationLedger::effects_for, RevocationEffect::validate and wire MemberKey supply the effect facts. revocation_effect proves cursor progression and the bounded accumulated count. The ledger handoff and wire fact mapping are open. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
@@ -233,22 +233,25 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                     evidence.outcome,
                     Some(wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected),
                 );
-                let (next, increment) = rules::revocation_effect(
+                // Both counters start at zero. Each retained effect preserves
+                // unresolved <= after, including across page boundaries.
+                let (next, pending) = rules::revocation_effect(
                     member_matches,
                     evidence.sequence.get(),
                     after,
                     member.effect_count(),
                     terminal,
+                    unresolved,
                 )
                 .ok_or(ExecutionError::EvidenceMismatch)?;
-                unresolved += increment;
+                unresolved = pending;
                 after = next;
             }
         }
         Ok(unresolved)
     }
 
-    // formal: blocked — Begin revocation and read the status of the exact returned operation. | ordered revocation | RevocationLedger::begin supplies the operation and ResourceRevocationService::status performs the subsequent async read. Exact handoff of the selector and operation identity is open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Begin revocation and read the status of the exact returned operation. | ordered revocation | RevocationLedger::begin supplies the operation and ResourceRevocationService::status performs the subsequent async read. Exact handoff of the selector and operation identity is open. | revocations::request_uses_the_returned_operation_and_stops_on_begin_refusal
     pub async fn request(
         &self,
         context: &CallerContext,

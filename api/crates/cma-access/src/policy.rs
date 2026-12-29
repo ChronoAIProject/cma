@@ -111,7 +111,7 @@ impl AccessDecision {
         Ok(result)
     }
 
-    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. Exact owner, operator, link and organization grant profiles are proved. Grant accumulation, evidence selection and attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. Exact grant profiles and each union of two profiles are proved. The evidence traversal and attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -137,13 +137,14 @@ impl AccessDecision {
         }
         // Global operator authority remains explicit and grants no sharing,
         // bridge-management, profile-authoring or credential custody privileges.
-        result.capabilities.extend(enabled(rules::operator_grant(
+        let mut grants = rules::operator_grant(
             authority.allows(Capability::ReadAllSandboxes),
             authority.allows(Capability::ControlAnySandbox),
-        )));
-        result.independent = result.capabilities.clone();
+        );
+        result.independent.extend(enabled(grants));
         result.observe_independent(super::ResourceAuthorizationBasis::GlobalOperator);
         if !authority.allows(Capability::UseOwnSandboxes) {
+            result.capabilities = result.independent.clone();
             return Ok(result);
         }
         let mut needs_revalidation = false;
@@ -157,6 +158,7 @@ impl AccessDecision {
             } {
                 let granted =
                     rules::organization_owner_grant(evidence.role == OrganizationRole::Admin);
+                grants = rules::extend_grant(grants, granted);
                 result.observe_membership(evidence, granted, None);
             }
         }
@@ -184,8 +186,6 @@ impl AccessDecision {
                     };
                     result.observe_membership(evidence, granted, Some(share));
                 } else {
-                    let capabilities: Vec<_> = enabled(granted).collect();
-                    result.capabilities.extend(&capabilities);
                     result.observe(
                         now + std::time::Duration::from_secs(30),
                         tokio::time::Instant::now() + std::time::Duration::from_secs(30),
@@ -193,7 +193,7 @@ impl AccessDecision {
                     result
                         .observations
                         .push(super::ResourceAuthorityObservation {
-                            capabilities,
+                            capabilities: enabled(granted).collect(),
                             basis: super::ResourceAuthorizationBasis::ShareRecipient {
                                 subject: context.caller.subject.clone(),
                                 share: super::ResourceGrantObservation {
@@ -205,6 +205,7 @@ impl AccessDecision {
                             },
                         });
                 }
+                grants = rules::extend_grant(grants, granted);
                 result
                     .share_revisions
                     .push((share.id.clone(), share.revision));
@@ -245,11 +246,13 @@ impl AccessDecision {
                 compatible_sandbox,
             );
             let granted = rules::shared_grant(whole_sandbox, access);
+            grants = rules::extend_grant(grants, granted);
             result.observe_membership(evidence, granted, Some(share));
             result
                 .share_revisions
                 .push((share.id.clone(), share.revision));
         }
+        result.capabilities.extend(enabled(grants));
         if rules::needs_revalidation(!result.capabilities.is_empty(), needs_revalidation) {
             return Err(AccessError::RevalidationRequired);
         }
@@ -321,18 +324,16 @@ impl AccessDecision {
         }
     }
 
-    // formal: blocked — Record the bounded membership lifetime and the exact granted rights. | resource grants | BTreeSet::extend supplies the grant union, RFC 3339 formatting supplies stored time, and tokio::time::Instant supplies expiry. The exact observation fields, grant union and deadline updates are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Record the bounded membership lifetime and the exact granted rights. | resource grants | RFC 3339 formatting supplies stored time and Tokio Instant supplies expiry. The deadline merge is proved by earliest_deadline. The exact observation fields and enum projection are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn observe_membership(
         &mut self,
         evidence: &super::OrganizationMembership,
         granted: CapabilityGrant,
         share: Option<&ResourceShare>,
     ) {
-        let capabilities: Vec<_> = enabled(granted).collect();
-        self.capabilities.extend(&capabilities);
         self.observe(evidence.expires_at, evidence.monotonic_deadline());
         self.observations.push(super::ResourceAuthorityObservation {
-            capabilities,
+            capabilities: enabled(granted).collect(),
             basis: super::ResourceAuthorizationBasis::Organization {
                 issuer: evidence.credential.issuer.clone(),
                 organization: evidence.organization.clone(),
@@ -361,22 +362,25 @@ impl AccessDecision {
     }
 }
 
-// formal: blocked — Enumerate each selected capability in declaration order. | grant projection | The iterator projects the cma-types ResourceCapability enum outside this crate's Verus import. Each actual grant rule specifies the selected fields. Exact enum projection remains open. | authorization::capability_profiles_preserve_exact_grant_sets
+// formal: blocked — Enumerate each selected capability in declaration order. | grant projection | grant_keys proves the exact correspondence from grant fields to indexed keys. std::iter::Flatten removes absent keys, and the cma-types ResourceCapability enum is outside this crate's Verus import. Literal public profiles pin its declaration-order mapping. | authorization::capability_profiles_preserve_exact_grant_sets
 fn enabled(grant: CapabilityGrant) -> impl Iterator<Item = ResourceCapability> {
-    [
-        (ResourceCapability::ViewDetails, grant.view_details),
-        (ResourceCapability::ViewHistory, grant.view_history),
-        (ResourceCapability::ViewArtifacts, grant.view_artifacts),
-        (ResourceCapability::ViewFiles, grant.view_files),
-        (ResourceCapability::Interact, grant.interact),
-        (ResourceCapability::ResolveApproval, grant.resolve_approval),
-        (ResourceCapability::OperateAgent, grant.operate_agent),
-        (ResourceCapability::ManageSandbox, grant.manage_sandbox),
-        (ResourceCapability::ManageBridge, grant.manage_bridge),
-        (ResourceCapability::ManageSharing, grant.manage_sharing),
-    ]
+    rules::grant_keys(
+        grant,
+        [
+            ResourceCapability::ViewDetails,
+            ResourceCapability::ViewHistory,
+            ResourceCapability::ViewArtifacts,
+            ResourceCapability::ViewFiles,
+            ResourceCapability::Interact,
+            ResourceCapability::ResolveApproval,
+            ResourceCapability::OperateAgent,
+            ResourceCapability::ManageSandbox,
+            ResourceCapability::ManageBridge,
+            ResourceCapability::ManageSharing,
+        ],
+    )
     .into_iter()
-    .filter_map(|(capability, selected)| selected.then_some(capability))
+    .flatten()
 }
 
 // formal: core — Compare the supplied clock value with the retained bound and choose the exact earlier value. | rules::earliest_deadline

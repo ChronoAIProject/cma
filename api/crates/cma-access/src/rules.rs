@@ -102,19 +102,21 @@ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bo
     matches!(expected, Some(next) if next == observed) && epoch_matches
 }
 
-// Rule — Advance once for the next effect of the retained member and count it only while its outcome is unresolved.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, out)))]
+// Rule — Advance once for the next effect and retain exactly the count of
+// unresolved effects in the observed prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires unresolved <= after, ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, unresolved, out)))]
 pub fn revocation_effect(
     member_matches: bool,
     sequence: u64,
     after: u32,
     frozen_effects: u32,
     terminal: bool,
+    unresolved: u32,
 ) -> Option<(u32, u32)> {
     if !member_matches || after >= frozen_effects || sequence != u64::from(after) + 1 {
         return None;
     }
-    Some((after + 1, if terminal { 0 } else { 1 }))
+    Some((after + 1, unresolved + if terminal { 0 } else { 1 }))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -307,6 +309,30 @@ pub fn delegation_allowed(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DelegationCustody {
+    pub actor_grant: bool,
+    pub matching_custody: bool,
+    pub delegated_custody: bool,
+}
+
+// Rule — Establish the principal before consulting delegation custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires identity ==> observe_delegation.requires(()), ensures principal_custody(identity, observe_delegation, out)))]
+pub fn authorize_principal(
+    identity: bool,
+    observe_delegation: impl FnOnce() -> DelegationCustody,
+) -> bool {
+    if !identity {
+        return false;
+    }
+    let custody = observe_delegation();
+    delegation_allowed(
+        custody.actor_grant,
+        custody.matching_custody,
+        custody.delegated_custody,
+    )
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(is_read, unexpired, out)))]
 pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
     is_read && unexpired
@@ -340,6 +366,51 @@ const NO_GRANT: CapabilityGrant = CapabilityGrant {
     manage_bridge: false,
     manage_sharing: false,
 };
+
+// Rule — Select only keys granted by the corresponding capability field,
+// preserving the caller's declared key order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_grant_keys(grant, keys@, out@)))]
+pub fn grant_keys<T: Copy>(grant: CapabilityGrant, keys: [T; 10]) -> [Option<T>; 10] {
+    [
+        selected_key(grant.view_details, keys[0]),
+        selected_key(grant.view_history, keys[1]),
+        selected_key(grant.view_artifacts, keys[2]),
+        selected_key(grant.view_files, keys[3]),
+        selected_key(grant.interact, keys[4]),
+        selected_key(grant.resolve_approval, keys[5]),
+        selected_key(grant.operate_agent, keys[6]),
+        selected_key(grant.manage_sandbox, keys[7]),
+        selected_key(grant.manage_bridge, keys[8]),
+        selected_key(grant.manage_sharing, keys[9]),
+    ]
+}
+
+// Rule — Retain the exact key when the grant is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_key_rule(granted, key, out)))]
+pub fn selected_key<T>(granted: bool, key: T) -> Option<T> {
+    if granted {
+        Some(key)
+    } else {
+        None
+    }
+}
+
+// Rule — A grant from either source contributes each capability independently.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures grant_union(retained, incoming, out)))]
+pub fn extend_grant(retained: CapabilityGrant, incoming: CapabilityGrant) -> CapabilityGrant {
+    CapabilityGrant {
+        view_details: retained.view_details || incoming.view_details,
+        view_history: retained.view_history || incoming.view_history,
+        view_artifacts: retained.view_artifacts || incoming.view_artifacts,
+        view_files: retained.view_files || incoming.view_files,
+        interact: retained.interact || incoming.interact,
+        resolve_approval: retained.resolve_approval || incoming.resolve_approval,
+        operate_agent: retained.operate_agent || incoming.operate_agent,
+        manage_sandbox: retained.manage_sandbox || incoming.manage_sandbox,
+        manage_bridge: retained.manage_bridge || incoming.manage_bridge,
+        manage_sharing: retained.manage_sharing || incoming.manage_sharing,
+    }
+}
 
 // Rule — Short reads can retain details and history only.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures short_read_retention(out)))]
