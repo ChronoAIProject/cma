@@ -100,14 +100,22 @@ fn cloud_projection_rounds_up_and_goes_stale() {
 fn admission_mirrors_reserved_and_enters_warning_once() {
     let now = START + 100;
     let mut ledger = observed_at(now);
-    assert_eq!(ledger.admit(&policy(), 1, 500_000, now), Ok(vec![]));
+    assert_eq!(
+        ledger.reserve_commitment(&policy(), 1, 500_000, now),
+        Ok(vec![])
+    );
     assert_eq!(ledger.reserved, 500_000);
-    let entered = ledger.admit(&policy(), 1, 300_000, now).unwrap();
+    let entered = ledger
+        .reserve_commitment(&policy(), 1, 300_000, now)
+        .unwrap();
     assert_eq!(reasons(&entered), vec![ClosureReason::SpendWarning]);
     assert_eq!(entered[0].since, now);
     assert_eq!(entered[0].settings_revision, 1);
     assert_eq!(entered[0].committed_at_entry, 800_000);
-    assert_eq!(ledger.admit(&policy(), 1, 50_000, now), Ok(vec![]));
+    assert_eq!(
+        ledger.reserve_commitment(&policy(), 1, 50_000, now),
+        Ok(vec![])
+    );
     assert_eq!(reasons(&ledger.closures), vec![ClosureReason::SpendWarning]);
     assert_eq!(ledger.reserved, 850_000);
     assert!(ledger.closed_for_registration());
@@ -119,7 +127,9 @@ fn an_allowance_that_does_not_fit_is_refused_without_entering_the_stop() {
     let now = START + 100;
     let mut ledger = observed_at(now);
     let before = ledger.clone();
-    let refusal = ledger.admit(&policy(), 3, 900_001, now).unwrap_err();
+    let refusal = ledger
+        .reserve_commitment(&policy(), 3, 900_001, now)
+        .unwrap_err();
     assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
     assert!(refusal.closures.is_empty());
     assert_eq!(ledger, before);
@@ -127,7 +137,9 @@ fn an_allowance_that_does_not_fit_is_refused_without_entering_the_stop() {
     // admission: the refusal carries the missing warning, never the stop.
     ledger.retain(850_000).unwrap();
     let before = ledger.clone();
-    let refusal = ledger.admit(&policy(), 3, 50_001, now).unwrap_err();
+    let refusal = ledger
+        .reserve_commitment(&policy(), 3, 50_001, now)
+        .unwrap_err();
     assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
     assert_eq!(
         reasons(&refusal.closures),
@@ -141,10 +153,15 @@ fn an_allowance_that_does_not_fit_is_refused_without_entering_the_stop() {
     // Below disposable a zero liability is admitted, and so is an allowance
     // that exactly reaches it.
     assert_eq!(
-        ledger.admit(&policy(), 3, 0, now).map(|c| reasons(&c)),
+        ledger
+            .reserve_commitment(&policy(), 3, 0, now)
+            .map(|c| reasons(&c)),
         Ok(vec![ClosureReason::SpendWarning])
     );
-    assert_eq!(ledger.admit(&policy(), 3, 50_000, now), Ok(vec![]));
+    assert_eq!(
+        ledger.reserve_commitment(&policy(), 3, 50_000, now),
+        Ok(vec![])
+    );
     assert_eq!(ledger.reserved, 900_000);
     assert_eq!(reasons(&ledger.closures), vec![ClosureReason::SpendWarning]);
 }
@@ -154,12 +171,14 @@ fn a_check_at_or_past_disposable_is_refused_and_enters_the_stop() {
     let now = START + 100;
     let mut below = observed_at(now);
     below.retain(899_999).unwrap();
-    assert!(below.admit(&policy(), 3, 0, now).is_ok());
+    assert!(below.reserve_commitment(&policy(), 3, 0, now).is_ok());
     let mut ledger = observed_at(now);
     ledger.retain(900_000).unwrap();
     let before = ledger.clone();
     for liability in [0, 1] {
-        let refusal = ledger.admit(&policy(), 3, liability, now).unwrap_err();
+        let refusal = ledger
+            .reserve_commitment(&policy(), 3, liability, now)
+            .unwrap_err();
         assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
         assert_eq!(
             reasons(&refusal.closures),
@@ -177,7 +196,9 @@ fn a_check_at_or_past_disposable_is_refused_and_enters_the_stop() {
         settings_revision: 3,
         committed_at_entry: 900_000,
     });
-    let refusal = stopped.admit(&policy(), 3, 0, now).unwrap_err();
+    let refusal = stopped
+        .reserve_commitment(&policy(), 3, 0, now)
+        .unwrap_err();
     assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
     assert!(refusal.closures.is_empty());
     assert!(stopped.closed_for_commitments());
@@ -187,7 +208,7 @@ fn a_check_at_or_past_disposable_is_refused_and_enters_the_stop() {
 fn a_finished_period_is_metering_unavailable() {
     let mut ledger = observed_at(END - 10);
     let before = ledger.clone();
-    let refusal = ledger.admit(&policy(), 1, 1, END).unwrap_err();
+    let refusal = ledger.reserve_commitment(&policy(), 1, 1, END).unwrap_err();
     assert_eq!(refusal.reason, BudgetError::Unavailable);
     assert_eq!(
         reasons(&refusal.closures),
@@ -200,7 +221,7 @@ fn a_finished_period_is_metering_unavailable() {
         vec![ClosureReason::MeteringUnavailable]
     );
     assert!(ledger.closed_for_commitments());
-    let refusal = ledger.admit(&policy(), 1, 0, END).unwrap_err();
+    let refusal = ledger.reserve_commitment(&policy(), 1, 0, END).unwrap_err();
     assert_eq!(refusal.reason, BudgetError::Unavailable);
     assert!(refusal.closures.is_empty());
 }
@@ -212,7 +233,9 @@ fn evaluation_reports_whether_anything_changed() {
     assert!(!quiet.evaluate(&policy(), 1, now).unwrap().changed());
     assert_eq!(quiet.evaluated_at, now);
     let mut ledger = observed_at(now);
-    ledger.admit(&policy(), 1, 700_000, now).unwrap();
+    ledger
+        .reserve_commitment(&policy(), 1, 700_000, now)
+        .unwrap();
     ledger.reserved = 800_000;
     let first = ledger.evaluate(&policy(), 1, now).unwrap();
     assert!(first.changed());
@@ -226,7 +249,9 @@ fn evaluation_reports_whether_anything_changed() {
 fn closures_are_monotonic_within_a_revision_and_lift_only_under_a_newer_one() {
     let now = START + 100;
     let mut ledger = observed_at(now);
-    ledger.admit(&policy(), 1, 900_000, now).unwrap();
+    ledger
+        .reserve_commitment(&policy(), 1, 900_000, now)
+        .unwrap();
     let entered = ledger.evaluate(&policy(), 1, now).unwrap();
     assert_eq!(reasons(&entered.entered), vec![ClosureReason::SpendStop]);
     assert_eq!(
@@ -271,10 +296,10 @@ fn metering_unavailable_lifts_on_a_fresh_observation_without_a_new_revision() {
 fn period_changes_fail_closed_under_liability() {
     let now = START + 100;
     let mut ledger = observed_at(now);
-    ledger.admit(&policy(), 1, 10, now).unwrap();
+    ledger.reserve_commitment(&policy(), 1, 10, now).unwrap();
     let mut moved = policy();
     moved.period_end = "2023-12-24T22:13:20Z".into();
-    let refusal = ledger.admit(&moved, 2, 10, now).unwrap_err();
+    let refusal = ledger.reserve_commitment(&moved, 2, 10, now).unwrap_err();
     assert_eq!(refusal.reason, BudgetError::Unavailable);
     assert_eq!(
         reasons(&refusal.closures),
@@ -282,7 +307,7 @@ fn period_changes_fail_closed_under_liability() {
     );
     assert_eq!(ledger.reserved, 10);
     let mut empty = observed_at(now);
-    assert_eq!(empty.admit(&moved, 2, 10, now), Ok(vec![]));
+    assert_eq!(empty.reserve_commitment(&moved, 2, 10, now), Ok(vec![]));
     assert_eq!(empty.period_end, END + 864_000);
 }
 
@@ -290,12 +315,12 @@ fn period_changes_fail_closed_under_liability() {
 fn settle_release_and_retain_keep_spent_plus_reserved_consistent() {
     let now = START + 100;
     let mut ledger = observed_at(now);
-    ledger.admit(&policy(), 1, 100, now).unwrap();
+    ledger.reserve_commitment(&policy(), 1, 100, now).unwrap();
     ledger.retain(20).unwrap();
     assert_eq!(ledger.reserved, 120);
     ledger.settle(120, 150).unwrap();
     assert_eq!((ledger.spent, ledger.reserved), (150, 0));
-    ledger.admit(&policy(), 1, 50, now).unwrap();
+    ledger.reserve_commitment(&policy(), 1, 50, now).unwrap();
     ledger.release(50).unwrap();
     assert_eq!((ledger.spent, ledger.reserved), (150, 0));
     assert_eq!(ledger.committed(&policy(), now), Ok(150));
@@ -317,7 +342,9 @@ fn missing_cloud_policy_is_unavailable_not_zero() {
         ledger.cloud_committed(&unconfigured, now),
         Err(BudgetError::Unavailable)
     );
-    let refusal = ledger.admit(&unconfigured, 1, 0, now).unwrap_err();
+    let refusal = ledger
+        .reserve_commitment(&unconfigured, 1, 0, now)
+        .unwrap_err();
     assert_eq!(refusal.reason, BudgetError::Unavailable);
     assert_eq!(
         reasons(&refusal.closures),
@@ -340,8 +367,14 @@ fn the_period_row_sums_valued_amounts_and_pins_no_valuation() {
     let now = START + 100;
     let mut ledger = observed_at(now);
     // Two owners priced differently: each admits an already valued amount.
-    assert_eq!(ledger.admit(&policy(), 1, 300, now), Ok(vec![]));
-    assert_eq!(ledger.admit(&policy(), 1, 700, now), Ok(vec![]));
+    assert_eq!(
+        ledger.reserve_commitment(&policy(), 1, 300, now),
+        Ok(vec![])
+    );
+    assert_eq!(
+        ledger.reserve_commitment(&policy(), 1, 700, now),
+        Ok(vec![])
+    );
     assert_eq!(ledger.reserved, 1_000);
     let persisted = serde_json::to_value(&ledger).unwrap();
     assert!(persisted.get("token_units").is_none());

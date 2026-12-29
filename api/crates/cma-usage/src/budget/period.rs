@@ -164,7 +164,7 @@ impl PlatformPeriodLedger {
     /// Success mirrors the liability and enters `SpendWarning` in place;
     /// a refusal leaves `self` untouched.
     // Open proof — Prove availability precedence, retained state, and the exact liability and closure changes around the spend gate.
-    pub fn admit(
+    pub fn reserve_commitment(
         &mut self,
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,

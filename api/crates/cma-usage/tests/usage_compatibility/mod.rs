@@ -205,7 +205,9 @@ fn period_limits_rounding_and_spend_stop_preserve_exact_values() {
         Err(BudgetError::Unavailable)
     );
     let before = ledger.clone();
-    let refusal = ledger.admit(&policy, 2, 2, start + 1).unwrap_err();
+    let refusal = ledger
+        .reserve_commitment(&policy, 2, 2, start + 1)
+        .unwrap_err();
     assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
     assert_eq!(
         refusal
@@ -217,10 +219,12 @@ fn period_limits_rounding_and_spend_stop_preserve_exact_values() {
     );
     assert_eq!(ledger, before);
     assert_eq!(
-        ledger.admit(&policy, 2, 1, start + 1).unwrap()[0].reason,
+        ledger.reserve_commitment(&policy, 2, 1, start + 1).unwrap()[0].reason,
         ClosureReason::SpendWarning
     );
-    let refusal = ledger.admit(&policy, 2, 0, start + 1).unwrap_err();
+    let refusal = ledger
+        .reserve_commitment(&policy, 2, 0, start + 1)
+        .unwrap_err();
     assert_eq!(refusal.closures[0].reason, ClosureReason::SpendStop);
     policy.period_end = policy.period_start.clone();
     assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
