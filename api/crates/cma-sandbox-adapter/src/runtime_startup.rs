@@ -1,60 +1,14 @@
 //! Bounded, content-free evidence of repeated runtime startup failure.
 
-use crate::RuntimeHandle;
 use tokio::time::Instant;
 
 pub use cma_sandbox_contract::error::RuntimeStartupFailureClass;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuntimeStartupFailure {
-    pub class: RuntimeStartupFailureClass,
-    pub consecutive: u32,
-    probe: Option<RuntimeStartupProbe>,
-}
+pub type RuntimeStartupFailure = cma_sandbox_contract::error::RuntimeStartupFailure<Instant>;
 
 /// Advisory scheduling evidence from the process that owns the startup breaker.
 /// The deadline uses that process's monotonic clock and is never persisted.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RuntimeStartupProbe {
-    pub runtime: RuntimeHandle,
-    pub sandbox_id: String,
-    pub generation: u64,
-    pub next_probe_at: Instant,
-}
-
-impl std::fmt::Debug for RuntimeStartupProbe {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RuntimeStartupProbe")
-            .finish_non_exhaustive()
-    }
-}
-
-impl RuntimeStartupFailure {
-    pub const START_LIMIT: u32 = 3;
-
-    pub fn new(class: RuntimeStartupFailureClass, consecutive: u32) -> Self {
-        Self {
-            class,
-            consecutive,
-            probe: None,
-        }
-    }
-
-    pub fn with_probe(mut self, probe: RuntimeStartupProbe) -> Self {
-        self.probe = Some(probe);
-        self
-    }
-
-    pub fn probe(&self) -> Option<&RuntimeStartupProbe> {
-        self.probe.as_ref()
-    }
-}
-
-impl std::fmt::Display for RuntimeStartupFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}; consecutive={}", self.class, self.consecutive)
-    }
-}
+pub type RuntimeStartupProbe = cma_sandbox_contract::error::RuntimeStartupProbe<Instant>;
 
 /// Opaque identities supplied by the runtime provider, with no format interpretation.
 #[derive(Clone, Debug, PartialEq, Eq)]

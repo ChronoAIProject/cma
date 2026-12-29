@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("error_spec.rs");
 
+use cma_runtime_wire::runtime::RuntimeHandle;
 pub use cma_runtime_wire::{
     agent_skill_install::AgentSkillUpgradeRefusal,
     runtime_failure::{NativeClaimGuardReason, RuntimeCapacityReason, RuntimeContractMismatch},
@@ -36,6 +37,67 @@ impl std::fmt::Display for RuntimeStartupFailureClass {
     // formal: core — Write the exact startup failure label through the formatter. | error::RuntimeStartupFailureClass::as_str
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// Repeated startup failure evidence with an optional process-local probe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeStartupFailure<Instant> {
+    pub class: RuntimeStartupFailureClass,
+    pub consecutive: u32,
+    probe: Option<RuntimeStartupProbe<Instant>>,
+}
+
+/// Advisory scheduling evidence. The caller supplies its monotonic clock type.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RuntimeStartupProbe<Instant> {
+    pub runtime: RuntimeHandle,
+    pub sandbox_id: String,
+    pub generation: u64,
+    pub next_probe_at: Instant,
+}
+
+impl<Instant> std::fmt::Debug for RuntimeStartupProbe<Instant> {
+    // formal: no decision — Write the fixed probe type name without its fields.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeStartupProbe")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<Instant> RuntimeStartupFailure<Instant> {
+    pub const START_LIMIT: u32 = 3;
+
+    // formal: no decision — Store the supplied class and count without a probe.
+    pub fn new(class: RuntimeStartupFailureClass, consecutive: u32) -> Self {
+        Self {
+            class,
+            consecutive,
+            probe: None,
+        }
+    }
+
+    // formal: no decision — Store the supplied advisory probe.
+    pub fn with_probe(mut self, probe: RuntimeStartupProbe<Instant>) -> Self {
+        self.probe = Some(probe);
+        self
+    }
+
+    // formal: no decision — Borrow the retained advisory probe.
+    pub fn probe(&self) -> Option<&RuntimeStartupProbe<Instant>> {
+        self.probe.as_ref()
+    }
+}
+
+impl<Instant> std::fmt::Display for RuntimeStartupFailure<Instant> {
+    // formal: core — Render the startup class label and supplied count. | error::RuntimeStartupFailureClass::as_str
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}; consecutive={}",
+            self.class.as_str(),
+            self.consecutive
+        )
     }
 }
 
