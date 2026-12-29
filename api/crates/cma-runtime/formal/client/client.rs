@@ -184,9 +184,18 @@ verus! {
         assert(result == 4); // checks response_release_rule as response_release with check_response_release in response_release_contract
     }
 
-    pub fn check_receiver_reexecution() {
-        let result = allow_receiver_reexecution(true, b"bootstrap", 7, 7, b"b", b"b", true);
+    pub fn check_receiver_reexecution(prior: &str, next: &str)
+        requires prior.spec_bytes() == b"prior"@, next.spec_bytes() == b"next"@,
+    {
+        let result = allow_receiver_reexecution(true, b"bootstrap", 7, 7, (b"b", Some(prior)), (b"b", Some(next)));
         assert(!result); // checks receiver_reexecution_rule as receiver_reexecution with check_receiver_reexecution in receiver_reexecution_contract
+    }
+
+    pub fn check_receiver_boot_identity(boot: &str)
+        requires boot.spec_bytes() == b"current"@,
+    {
+        let result = allow_receiver_reexecution(true, b"bootstrap", 8, 7, (b"b", Some(boot)), (b"b", Some(boot)));
+        assert(!result); // checks receiver_reexecution_rule as receiver_boot_identity with check_receiver_boot_identity in receiver_reexecution_contract definition of enforcement::allow_receiver_reexecution
     }
 
     pub fn check_generation_order() {

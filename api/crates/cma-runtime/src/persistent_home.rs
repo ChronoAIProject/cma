@@ -67,7 +67,7 @@ impl Binding {
         })
     }
 
-    // formal: blocked — Project configured and persisted home authority into the binding rule. | home_binding_contract
+    // formal: blocked — Project the Serde home binding and validated runtime wire identity into the checked binding rule. | home_binding_contract
     fn validate(&self, config: &RuntimeConfig) -> Result<()> {
         let expected = Self::new(config)?;
         if !home_binding_valid(
@@ -93,7 +93,7 @@ impl Binding {
         Ok(())
     }
 
-    // formal: blocked — Project the persisted record and restore marker into the authority rule. | installation_authority_contract
+    // formal: blocked — Project Serde install variants and restore markers into the checked installation authority rule. | installation_authority_contract
     pub(crate) fn installation_ready(&self, record: Option<&InstallRecord>) -> Result<bool> {
         let evidence = match record {
             Some(InstallRecord::Completed { .. }) => InstallationEvidence::Completed,
@@ -111,7 +111,7 @@ impl Binding {
     }
 }
 
-// formal: blocked — Verify and publish the mounted home binding around the generation decision. | generation_reclaim_contract
+// formal: blocked — Read and publish the home binding through filesystem and Serde I/O around the checked generation rule. | generation_reclaim_contract
 pub(crate) fn initialize(config: &RuntimeConfig) -> Result<Option<Binding>> {
     if config.home_identity.is_none() {
         return Ok(None);
@@ -166,7 +166,7 @@ pub(crate) fn verify(config: &RuntimeConfig) -> Result<Option<Binding>> {
 }
 
 /// Initial publication recovery must never reuse restored or advanced authority.
-// formal: blocked — Verify the durable home and compare with the expected unrestored binding. | initial_generation_contract
+// formal: blocked — Read the Serde home binding from disk and compare it after the checked initial generation gate. | initial_generation_contract
 pub(crate) fn verify_initial(config: &RuntimeConfig) -> Result<()> {
     if !enforcement::initial_home_generation(config.generation)
         || verify(config)?.as_ref() != Some(&Binding::new(config)?)

@@ -15,7 +15,7 @@ use crate::paths::path_is_directory;
 const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const STAGING_DIRECTORY: &str = ".install-publication";
 
-// formal: blocked — Project decoded state variants and validate the marked install record. | install_record_identity_contract
+// formal: blocked — Dispatch Serde InstallRecord variants and RuntimeError mappings around the checked identity and payload rules. | install_record_identity_contract
 pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
     let (version, sandbox_id) = record.identity();
     if !install_record_identity(
@@ -42,7 +42,11 @@ pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) ->
             detail,
             retryable,
             ..
-        } if validate_request(request).is_ok() && valid_failure(code, detail, *retryable) => Ok(()),
+        } if validate_request(request).is_ok()
+            && enforcement::terminal_install_failure(code.as_bytes(), detail, *retryable) =>
+        {
+            Ok(())
+        }
         InstallRecord::Failed { .. } => Err(invalid(
             "installation state contains an invalid terminal failure",
         )),
@@ -53,7 +57,7 @@ pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) ->
     }
 }
 
-// formal: blocked — Read Unicode spelling facts and digest fields from the stored receipt. | bootstrap_receipt_contract
+// formal: blocked — Project a Serde install receipt and std Unicode trim and control facts into the checked bootstrap rule. | bootstrap_receipt_contract
 fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
     enforcement::bootstrap_receipt_valid(
         receipt.operation_id.len(),
@@ -65,7 +69,7 @@ fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
     )
 }
 
-// formal: blocked — Compare the durable request identity and pass every receipt to the per-command rule. | command_receipt_contract
+// formal: blocked — Read Serde request and receipt fields and wire CommandReceipt values for the checked identity and command rules. | command_receipt_contract
 fn valid_receipt(request: &InstallIntent, receipt: &InstallCompletion) -> bool {
     install_receipt_identity(
         (
@@ -87,11 +91,6 @@ fn valid_receipt(request: &InstallIntent, receipt: &InstallCompletion) -> bool {
             receipt.stderr_sha256.as_bytes(),
         )
     })
-}
-
-// formal: blocked — Project the stored error into the terminal failure rule. | terminal_failure_contract
-fn valid_failure(code: &str, detail: &str, retryable: bool) -> bool {
-    enforcement::terminal_install_failure(code.as_bytes(), detail, retryable)
 }
 
 fn invalid(detail: impl Into<String>) -> RuntimeError {

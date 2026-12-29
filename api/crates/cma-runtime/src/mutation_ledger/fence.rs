@@ -8,7 +8,7 @@ use cma_runtime_wire::wire::v4::MutationRefusal;
 
 pub(super) use cma_runtime::enforcement::encode_fence as encode;
 
-// formal: blocked — Translate the checked fence decoder's refusal into the ledger error. | fence_decoding_contract
+// formal: blocked — Convert the checked fence decoding refusal into the ledger RuntimeError. | fence_decoding_contract
 pub(super) fn decode(value: &[u8]) -> Result<u64> {
     enforcement::decode_fence(value).ok_or_else(super::invalid)
 }
@@ -36,7 +36,7 @@ pub(crate) enum MutationScope {
 }
 
 impl MutationScope {
-    // formal: blocked — Project scope identities and serialize the checked tagged scope. | mutation_scope_id_contract
+    // formal: blocked — Validate scope identifiers with the checked rule before Serde JSON encodes the tagged key. | mutation_scope_id_contract
     pub(super) fn key(&self) -> Result<String> {
         match self {
             Self::Workspace { workspace } if !mutation_scope_id(workspace) => return Err(invalid()),
@@ -95,7 +95,7 @@ pub(crate) enum MutationLifetime {
 }
 
 impl MutationLifetime {
-    // formal: blocked — Project the mutation lifetime and construct the ledger error. | ledger_binding_contract
+    // formal: blocked — Project Home and Runtime binding fields and convert the checked refusal into RuntimeError. | ledger_binding_contract
     pub(super) fn binding(&self, generation: [u8; 8]) -> Result<([u8; 8], Option<&str>)> {
         let boot = match self {
             Self::Home => None,
@@ -105,7 +105,7 @@ impl MutationLifetime {
     }
 }
 
-// formal: blocked — Read the scoped fence from SQLite and map the stale fence refusal. | fence_refusal_contract
+// formal: blocked — Read the scoped fence through rusqlite and convert the checked refusal to the wire error. | fence_refusal_contract
 pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
     let current = read_fence(db, scope)?;
     if let Some(current_fence) = stale_fence(accepted, current) {
@@ -114,7 +114,7 @@ pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced
     Ok(Ok(current))
 }
 
-// formal: blocked — Read and decode the scoped fence from SQLite. | fence_decoding_contract
+// formal: blocked — Read the scoped fence bytes through rusqlite before checked decoding. | fence_decoding_contract
 fn read_fence(db: &Connection, scope: &str) -> Result<u64> {
     let current: Option<Vec<u8>> = db
         .query_row(
@@ -236,7 +236,7 @@ impl Ledger {
     }
 }
 
-// formal: blocked — Apply the ledger disposition in the open SQLite transaction. | ledger_begin_contract
+// formal: blocked — Read and update a rusqlite transaction using the checked ledger entry disposition. | ledger_begin_contract
 fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry> {
     let (state, outcome) = ring::read_outcome(db, permit)?;
     match begin_ledger_entry(state, outcome.is_some()) {
@@ -254,7 +254,7 @@ fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry
     }
 }
 
-// formal: blocked — Refuse zero before consulting scoped and historical authority in SQLite. | fence_refusal_contract
+// formal: blocked — Read rusqlite scope and historical witnesses around the checked zero and stale fence gates. | fence_refusal_contract
 pub(super) fn check_admission<'a>(
     db: &Connection,
     scope: &str,
@@ -308,7 +308,7 @@ pub(super) fn verify_workspace_admission(
 
 /// Bootstrap and batch restore reestablish runtime state on the currently
 /// verified receiver. Their original request remains bound to the same Home.
-// formal: blocked — Project the runtime mutation and SQLite bindings into the receiver rule. | receiver_reexecution_contract
+// formal: blocked — Project the tagged Serde scope into the checked reexecution rule with both stored receiver bindings. | receiver_reexecution_contract
 pub(super) fn allow_receiver_reexecution(
     mutation: &Mutation,
     prior: (&[u8], Option<&str>),
@@ -321,13 +321,12 @@ pub(super) fn allow_receiver_reexecution(
         mutation.action.as_bytes(),
         accepted,
         current,
-        prior.0,
-        next.0,
-        prior.1.is_some() && next.1.is_some() && next.1 != prior.1,
+        prior,
+        next,
     )
 }
 
-// formal: blocked — Reserve storage and apply the checked reset in SQLite. | receiver_reset_contract
+// formal: blocked — Run the storage reservation and rusqlite update after the checked receiver reset. | receiver_reset_contract
 pub(super) fn rebind_receiver(
     db: &Connection,
     scope: &str,

@@ -139,22 +139,25 @@ pub fn response_release(pending_len: usize, credential_len: usize, ended: bool) 
 }
 
 /// Cross-boot recovery must move to a strictly newer fence and a live receiver.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_reexecution_rule(sandbox, action@, accepted, current, prior@, next@, boot_changed, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_reexecution_rule(sandbox, action@, accepted, current, prior, next, result)))]
 pub fn allow_receiver_reexecution(
     sandbox: bool,
     action: &[u8],
     accepted: u64,
     current: u64,
-    prior: &[u8],
-    next: &[u8],
-    boot_changed: bool,
+    prior: (&[u8], Option<&str>),
+    next: (&[u8], Option<&str>),
 ) -> bool {
-    sandbox
-        && accepted > current
-        && boot_changed
+    if !sandbox || accepted <= current {
+        return false;
+    }
+    let (Some(prior_boot), Some(next_boot)) = (prior.1, next.1) else {
+        return false;
+    };
+    !exact_bytes(prior_boot.as_bytes(), next_boot.as_bytes())
         && ((action.len() == 9 && bytes_at(action, b"bootstrap", 0))
             || (action.len() == 24 && bytes_at(action, b"restore_and_reopen_batch", 0)))
-        && generation_at_least(next, prior)
+        && generation_at_least(next.0, prior.0)
 }
 
 /// SQLite stores receiver generations as byte strings ordered lexicographically.

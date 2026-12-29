@@ -30,7 +30,7 @@ pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};
 
 /// Read the opt-in before the runtime admits filesystem writes.
-// formal: blocked — Read the flag from the environment map and format its refusal. | preserve_mode_contract
+// formal: blocked — Read the flag from a BTreeMap and format a refusal from the checked mode rule. | preserve_mode_contract
 pub(crate) fn preserve_mode_enabled(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<bool, String> {
@@ -367,7 +367,7 @@ pub(crate) fn delete(
     })
 }
 
-// formal: blocked — Resolve OS path components and wire path validity before applying shared-path exclusions. | file_scope_contract
+// formal: blocked — Resolve std::path::Path components and wire path validity before applying the checked scope rule. | file_scope_contract
 pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
@@ -392,7 +392,7 @@ pub(crate) fn check_scope(
     }
 }
 
-// formal: blocked — Project the retained OS paths and apply the always-non-owner gate. | shared_file_read_contract
+// formal: blocked — Read std::path::Path and wire exclusions before applying the checked shared-read gate. | shared_file_read_contract
 pub(crate) fn may_read_under_shared_gate(
     config: &RuntimeConfig,
     provider_paths: &[String],
@@ -410,7 +410,7 @@ pub(crate) fn may_read_under_shared_gate(
     )
 }
 
-// formal: blocked — Compare native path components, including non-UTF-8 configuration paths. | file_scope_contract
+// formal: blocked — Use std::path::Path component and prefix semantics for native paths, including non-UTF-8 paths. | file_scope_contract
 fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> bool {
     let file_root = if config.home == Path::new("/home/cma") {
         Path::new("/home")
@@ -426,7 +426,7 @@ fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> boo
         })
 }
 
-// formal: blocked — Obtain wire path validation for the provider's exclusions. | file_scope_contract
+// formal: blocked — Read wire path validity based on std::path::Components before the checked scope rule. | file_scope_contract
 fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
     paths
         .iter()
@@ -437,7 +437,7 @@ fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
         .collect()
 }
 
-// formal: blocked — Apply the verified deletion budget before descriptor-relative filesystem effects. | removal_budget_contract
+// formal: blocked — Apply the checked deletion budget before libc descriptor-relative stat, open and unlink calls. | removal_budget_contract
 fn remove(
     parent: &File,
     name: &str,
@@ -483,7 +483,7 @@ fn root(config: &RuntimeConfig) -> Result<File> {
         .open(path)
         .map_err(io_error)
 }
-// formal: blocked — Convert the wire identity and map its refusal to the filesystem error. | file_identity_contract
+// formal: blocked — Use the wire identity validator and translate the checked identity refusal to RuntimeError. | file_identity_contract
 fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) -> Result<()> {
     if !enforcement::runtime_identity_matches(
         cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot),

@@ -73,8 +73,11 @@ verus! {
             || (exists|i: int| #[trigger] lex_greater_at(next, prior, i))
     }
 
-    pub open spec fn receiver_reexecution_rule(sandbox: bool, action: Seq<u8>, accepted: u64, current: u64, prior: Seq<u8>, next: Seq<u8>, boot_changed: bool, result: bool) -> bool {
-        result <==> sandbox && accepted > current && boot_changed && generation_order_rule(next, prior, true)
+    pub open spec fn receiver_reexecution_rule(sandbox: bool, action: Seq<u8>, accepted: u64, current: u64, prior: (&[u8], Option<&str>), next: (&[u8], Option<&str>), result: bool) -> bool {
+        result <==> sandbox && accepted > current
+            && prior.1.is_some() && next.1.is_some()
+            && !same_bytes(prior.1.unwrap().spec_bytes(), next.1.unwrap().spec_bytes())
+            && generation_order_rule(next.0@, prior.0@, true)
             && (same_bytes(action, b"bootstrap"@)
                 || same_bytes(action, b"restore_and_reopen_batch"@))
     }

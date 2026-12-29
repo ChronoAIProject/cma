@@ -295,10 +295,31 @@ fn receiver_reexecution_contract() {
         b"bootstrap",
         7,
         7,
-        b"b",
-        b"b",
-        true
+        (b"b", Some("prior")),
+        (b"b", Some("next")),
     ));
+    assert!(allow_receiver_reexecution(
+        true,
+        b"bootstrap",
+        8,
+        7,
+        (b"b", Some("prior")),
+        (b"b", Some("next")),
+    ));
+    for (prior, next) in [
+        (Some("same"), Some("same")),
+        (None, Some("next")),
+        (Some("prior"), None),
+    ] {
+        assert!(!allow_receiver_reexecution(
+            true,
+            b"bootstrap",
+            8,
+            7,
+            (b"b", prior),
+            (b"b", next),
+        ));
+    }
 }
 
 #[test]

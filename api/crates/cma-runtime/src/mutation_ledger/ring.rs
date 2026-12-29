@@ -7,8 +7,8 @@ use super::{
     MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
-use cma_runtime::enforcement::{ledger_replay, ReplayAdmission, ReplayIdentity};
 use cma_runtime::admission::mutation_envelope;
+use cma_runtime::enforcement::{ledger_replay, ReplayAdmission, ReplayIdentity};
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -209,7 +209,7 @@ impl Ledger {
     }
 }
 
-// formal: blocked — Check durable fences, receipts and the recovery reserve in a SQLite transaction. | origin_fence_contract
+// formal: blocked — Read and update a rusqlite transaction around the checked envelope, fence, and replay rules. | origin_fence_contract
 pub(super) fn admit(
     db: &Connection,
     require_reserve: impl FnOnce() -> Result<()>,

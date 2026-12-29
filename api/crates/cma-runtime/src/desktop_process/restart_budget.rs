@@ -28,7 +28,7 @@ impl RestartBudget {
 
     /// A healthy period restores a fast retry while the failure window retains
     /// its history. Once exhausted, this desktop generation sequence ends.
-    // formal: blocked — Expire failures using Tokio time and keep an exhausted generation terminal. | restart_latch_contract
+    // formal: blocked — Project Tokio Instant ages and update the VecDeque using the checked restart latch and delays. | restart_latch_contract
     pub(super) fn failure(
         &mut self,
         now: Instant,
