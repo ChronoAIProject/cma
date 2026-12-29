@@ -1,7 +1,7 @@
 --- a/src/preference.rs
 +++ b/src/preference.rs
-@@ -91,3 +91,3 @@
-     while i < requested.len() {
--        if lower(token[start + i]) != lower(requested[i]) {
-+        if token[start + i] != requested[i] {
-             return false;
+@@ -43,3 +43,3 @@
+             if end == field.len() {
+-                return false;
++                return true;
+             }

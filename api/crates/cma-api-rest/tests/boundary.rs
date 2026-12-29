@@ -331,7 +331,17 @@ async fn http_refusal_mapping_keeps_retry_bounds_and_wire_metadata() {
 
 #[test]
 fn request_preferences_match_exact_public_tokens() {
+    use cma_api_rest::preference::{is_whitespace, lower, matches_preference};
     use cma_api_rest::{request_preferences, tool_exit_codes};
+    assert!(matches_preference(b"  RESPOND-ASYNC\t", b"respond-async"));
+    assert!(!matches_preference(
+        b"respond-async-extra",
+        b"respond-async"
+    ));
+    assert!(is_whitespace(b'\t'));
+    assert!(!is_whitespace(b'A'));
+    assert_eq!(lower(b'Z'), b'z');
+    assert_eq!(lower(b'-'), b'-');
 
     let mut headers = HeaderMap::new();
     assert!(!tool_exit_codes(&headers));
@@ -388,6 +398,8 @@ fn focused_openapi_keeps_selected_methods_and_reachable_schemas() {
 
     let focused = project_agent_manager(full, &[("/agents", &["get"])]);
     let methods = ["get", "post"];
+    assert!(cma_api_rest::contains_method("get", &methods));
+    assert!(!cma_api_rest::contains_method("get-extra", &methods));
     let selected = ["get"];
     assert!(cma_api_rest::keep_path_item(
         "parameters",

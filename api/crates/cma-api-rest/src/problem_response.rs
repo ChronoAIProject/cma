@@ -5,7 +5,7 @@ use crate::{HttpProblem, IdempotencyProblem};
 impl axum::response::IntoResponse for HttpProblem {
     // formal: core — Render the metadata for the selected HTTP refusal. | http_problem::HttpProblem::metadata
     fn into_response(self) -> axum::response::Response {
-        crate::rest::http_problem_response(self, |_| {})
+        crate::rest::problems::http_problem_response(self, |_| {})
     }
 }
 

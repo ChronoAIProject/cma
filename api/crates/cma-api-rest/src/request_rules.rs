@@ -606,7 +606,7 @@ pub fn selected_path<T>(path: &str, operations: &[(&str, T)]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == named_method(name@, methods@)))]
-fn contains_method(name: &str, methods: &[&str]) -> bool {
+pub fn contains_method(name: &str, methods: &[&str]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= methods.len(),
