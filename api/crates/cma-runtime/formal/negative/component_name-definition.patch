@@ -1,6 +1,6 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -60,4 +60,4 @@
+@@ -83,4 +83,4 @@
      pub open spec fn safe_component_name(bytes: &[u8], result: bool) -> bool {
 -        result <==> (1 <= bytes@.len() <= 64 && bytes@[0] != 46
 +        result <==> (1 <= bytes@.len() <= 64 && bytes@[0] != 45

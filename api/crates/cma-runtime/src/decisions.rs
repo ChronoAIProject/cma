@@ -34,6 +34,51 @@ pub fn revoke_owner(current: Option<u64>, incoming: u64, exact_owner: bool) -> R
     Revocation::Record
 }
 
+/// Terminate a session after a newer owner supersedes it, or when an
+/// announcement at its own epoch revokes or contradicts its owner.
+// Rule — A live session survives only an older announcement or an exact non-revoking renewal at its epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures session_supersession(announcement, session, exact_owner, revoked, result)))]
+pub fn supersedes_session(
+    announcement: Option<u64>,
+    session: Option<u64>,
+    exact_owner: bool,
+    revoked: bool,
+) -> bool {
+    match (announcement, session) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(target), Some(current)) => {
+            target > current || (target == current && (revoked || !exact_owner))
+        }
+    }
+}
+
+/// Leave the current announcement in place unless a new owner advances its
+/// epoch or the current exact owner changes from live to revoked.
+// Rule — Record a first announcement, a higher epoch, or the current owner's first revocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures announcement_advances(current, incoming, exact_owner, previous_revoked, revoked, result)))]
+pub fn advance_announcement(
+    current: Option<u64>,
+    incoming: u64,
+    exact_owner: bool,
+    previous_revoked: bool,
+    revoked: bool,
+) -> bool {
+    match current {
+        None => true,
+        Some(epoch) => {
+            incoming > epoch || (incoming == epoch && exact_owner && revoked && !previous_revoked)
+        }
+    }
+}
+
+/// The original admission fence must be present and cannot exceed the writer's fence.
+// Rule — An original admission fence lies in the inclusive range from one through the offered fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures origin_is_valid(origin, offered, result)))]
+pub fn valid_origin_fence(origin: u64, offered: u64) -> bool {
+    origin != 0 && origin <= offered
+}
+
 /// Return the stored fence only when it refuses a request.
 // Rule — Return the exact current fence when the offered fence is strictly lower.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_refusal(accepted, current, result)))]
@@ -145,6 +190,30 @@ pub fn safe_component(bytes: &[u8]) -> bool {
     true
 }
 
+/// Screen the byte envelope before passing a relative path to the OS path parser.
+// Rule — Relative input must have one through 1024 bytes and contain neither NUL nor backslash.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relative_byte_envelope(bytes, result)))]
+pub fn relative_path_bytes(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 1_024 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= bytes@.len() <= 1024,
+            index <= bytes@.len(),
+            forall|i: int| 0 <= i < index ==> !(#[trigger] bytes@[i] == 0 || bytes@[i] == 92),
+        decreases bytes@.len() - index,
+    ))]
+    while index < bytes.len() {
+        if matches!(bytes[index], 0 | b'\\') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -193,5 +262,29 @@ pub fn credential_action(phase: Phase) -> Result<CredentialAction, CredentialRef
         Phase::Provisioned => Err(CredentialRefusal::InstallationPending),
         Phase::Installed => Ok(CredentialAction::Activate),
         Phase::Credentialed => Ok(CredentialAction::Replace),
+    }
+}
+
+/// Restore can establish installation readiness only from compatible completed
+/// or inherited evidence. An absent or terminal installation starts provisioned.
+// Rule — Recover as installed only when completed installation evidence matches the retained home.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovered_phase(has_installation_result, ready, result)))]
+pub fn recover_install_phase(has_installation_result: bool, ready: bool) -> Option<Phase> {
+    match (has_installation_result, ready) {
+        (false, _) => Some(Phase::Provisioned),
+        (true, true) => Some(Phase::Installed),
+        (true, false) => None,
+    }
+}
+
+/// Keep the in-memory phase consistent with durable installation evidence.
+// Rule — Reconciliation never removes delivered credentials and refuses an ahead-of-disk phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciled_phase(durable, current, result)))]
+pub fn reconcile_install_phase(durable: Phase, current: Phase) -> Option<Phase> {
+    match (durable, current) {
+        (Phase::Installed, Phase::Provisioned) => Some(Phase::Installed),
+        (Phase::Installed, Phase::Installed | Phase::Credentialed)
+        | (Phase::Provisioned, Phase::Provisioned) => Some(current),
+        _ => None,
     }
 }

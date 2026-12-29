@@ -1,0 +1,8 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -88,4 +88,4 @@
+     pub open spec fn relative_byte_envelope(bytes: &[u8], result: bool) -> bool {
+         result <==> (1 <= bytes@.len() <= 1024
+-            && forall|i: int| 0 <= i < bytes@.len() ==> !(#[trigger] bytes@[i] == 0 || bytes@[i] == 92))
++            && forall|i: int| 0 <= i < bytes@.len() ==> !(#[trigger] bytes@[i] == 0 || bytes@[i] == 91))
+     }

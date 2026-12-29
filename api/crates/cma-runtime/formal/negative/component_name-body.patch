@@ -1,6 +1,6 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -123,5 +123,5 @@
+@@ -168,5 +168,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures safe_component_name(bytes, result)))]
  pub fn safe_component(bytes: &[u8]) -> bool {
 -    if bytes.is_empty() || bytes.len() > 64 || bytes[0] == b'.' {

@@ -18,6 +18,29 @@ verus! {
         &&& (result == Revocation::Record <==> !obsolete && !conflict)
     }
 
+    pub open spec fn session_supersession(
+        announcement: Option<u64>, session: Option<u64>, exact_owner: bool,
+        revoked: bool, result: bool,
+    ) -> bool {
+        result <==> (exists|target: u64| announcement == Some(target) &&
+            (forall|epoch: u64| session == Some(epoch) ==>
+                target >= epoch && (target == epoch ==> revoked || !exact_owner)))
+    }
+
+    pub open spec fn announcement_advances(
+        current: Option<u64>, incoming: u64, exact_owner: bool, previous_revoked: bool,
+        revoked: bool, result: bool,
+    ) -> bool {
+        result <==> (forall|epoch: u64| current == Some(epoch) ==> {
+            &&& epoch <= incoming
+            &&& (epoch == incoming ==> exact_owner && revoked && !previous_revoked)
+        })
+    }
+
+    pub open spec fn origin_is_valid(origin: u64, offered: u64, result: bool) -> bool {
+        result <==> 1 <= origin <= offered
+    }
+
     pub open spec fn fence_refusal(accepted: u64, current: u64, result: Option<u64>) -> bool {
         &&& (result.is_none() <==> accepted >= current)
         &&& (result.is_some() ==> result == Some(current))
@@ -62,6 +85,11 @@ verus! {
             && forall|i: int| 0 <= i < bytes@.len() ==> component_alphabet(#[trigger] bytes@[i]))
     }
 
+    pub open spec fn relative_byte_envelope(bytes: &[u8], result: bool) -> bool {
+        result <==> (1 <= bytes@.len() <= 1024
+            && forall|i: int| 0 <= i < bytes@.len() ==> !(#[trigger] bytes@[i] == 0 || bytes@[i] == 92))
+    }
+
     pub open spec fn credential_request_order(
         len: usize, requested: bool, available: bool, result: Result<(), CredentialRefusal>,
     ) -> bool {
@@ -78,5 +106,19 @@ verus! {
         &&& (result == Err(CredentialRefusal::InstallationPending) <==> phase == Phase::Provisioned)
         &&& (result == Ok(CredentialAction::Activate) <==> phase == Phase::Installed)
         &&& (result == Ok(CredentialAction::Replace) <==> phase == Phase::Credentialed)
+    }
+
+    pub open spec fn recovered_phase(has_result: bool, ready: bool, result: Option<Phase>) -> bool {
+        &&& (result == Some(Phase::Provisioned) <==> !has_result)
+        &&& (result == Some(Phase::Installed) <==> has_result && ready)
+        &&& (result.is_none() <==> has_result && !ready)
+    }
+
+    pub open spec fn reconciled_phase(durable: Phase, current: Phase, result: Option<Phase>) -> bool {
+        &&& (result == Some(Phase::Provisioned) <==> durable == Phase::Provisioned && current == Phase::Provisioned)
+        &&& (result == Some(Phase::Installed) <==> durable == Phase::Installed && current != Phase::Credentialed)
+        &&& (result == Some(Phase::Credentialed) <==> durable == Phase::Installed && current == Phase::Credentialed)
+        &&& (result.is_none() <==> durable == Phase::Credentialed
+            || (durable == Phase::Provisioned && current != Phase::Provisioned))
     }
 }

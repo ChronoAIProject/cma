@@ -13,8 +13,9 @@ pub(crate) fn safe_component(value: &str, field: &'static str) -> Result<()> {
     Ok(())
 }
 
+// formal: blocked — Check normal components with the operating system path parser. | relative_path_contract
 pub(crate) fn safe_relative(value: &str, field: &'static str) -> Result<PathBuf> {
-    if value.is_empty() || value.len() > 1_024 || value.contains('\0') || value.contains('\\') {
+    if !cma_runtime::decisions::relative_path_bytes(value.as_bytes()) {
         return Err(invalid_path(field));
     }
     let path = Path::new(value);

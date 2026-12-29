@@ -7,6 +7,7 @@ use super::{
     MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
+use cma_runtime::decisions::valid_origin_fence;
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -207,6 +208,7 @@ impl Ledger {
     }
 }
 
+// formal: blocked — Check durable fences, receipts and the recovery reserve in a SQLite transaction. | origin_fence_contract
 pub(super) fn admit(
     db: &Connection,
     require_reserve: impl FnOnce() -> Result<()>,
@@ -216,9 +218,7 @@ pub(super) fn admit(
     accepted: u64,
     mutation: Mutation,
 ) -> Fenced<(MutationPermit, bool)> {
-    if accepted == 0
-        || mutation.originating_fence == 0
-        || mutation.originating_fence > accepted
+    if !valid_origin_fence(mutation.originating_fence, accepted)
         || mutation.rt_op_id.len() != 64
         || !mutation
             .rt_op_id

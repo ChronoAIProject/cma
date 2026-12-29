@@ -1,6 +1,6 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -27,5 +27,5 @@
+@@ -50,5 +50,5 @@
          &&& (result == LedgerBegin::Start <==> !has_outcome && state == 0)
          &&& (result == LedgerBegin::Resume <==> !has_outcome && state == 1)
 -        &&& (result == LedgerBegin::Replay <==> has_outcome && 2 <= state <= 4)

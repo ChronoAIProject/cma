@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cma_runtime::decisions::{admit_owner, revoke_owner, Revocation};
+use cma_runtime::decisions::{
+    admit_owner, advance_announcement, revoke_owner, supersedes_session, Revocation,
+};
 use layer3_adapter::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
@@ -94,19 +96,25 @@ struct Supersession {
 }
 
 impl Supersession {
+    // formal: blocked — Convert concrete owner identity before checking session supersession. | session_supersession_contract
     fn supersedes(&self, session: &Option<Owner>) -> bool {
-        self.owner.as_ref().is_some_and(|target| {
-            session.as_ref().is_none_or(|current| {
-                current.epoch() < target.epoch()
-                    || (current.epoch() == target.epoch() && (self.revoked || current != target))
-            })
-        })
+        supersedes_session(
+            self.owner.as_ref().map(Owner::epoch),
+            session.as_ref().map(Owner::epoch),
+            self.owner == *session,
+            self.revoked,
+        )
     }
 
+    // formal: blocked — Apply the decoded announcement to the receiver watch state. | announcement_contract
     fn advance(&mut self, owner: Owner, revoked: bool) -> bool {
-        let newer = self.owner.as_ref().is_none_or(|current| {
-            owner.epoch() > current.epoch() || (owner == *current && revoked && !self.revoked)
-        });
+        let newer = advance_announcement(
+            self.owner.as_ref().map(Owner::epoch),
+            owner.epoch(),
+            self.owner.as_ref() == Some(&owner),
+            self.revoked,
+            revoked,
+        );
         if newer {
             self.owner = Some(owner);
             self.revoked = revoked;

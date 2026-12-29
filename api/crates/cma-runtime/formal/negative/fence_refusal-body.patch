@@ -1,6 +1,6 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -39,5 +39,5 @@
+@@ -84,5 +84,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_refusal(accepted, current, result)))]
  pub fn stale_fence(accepted: u64, current: u64) -> Option<u64> {
 -    if accepted < current {

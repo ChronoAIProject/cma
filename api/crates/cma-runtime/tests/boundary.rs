@@ -124,3 +124,100 @@ fn credential_phase_contract() {
         Ok(CredentialAction::Replace)
     );
 }
+
+#[test]
+fn session_supersession_contract() {
+    use cma_runtime::decisions::supersedes_session;
+
+    assert!(!supersedes_session(None, None, false, false));
+    assert!(supersedes_session(Some(8), None, false, false));
+    assert!(!supersedes_session(Some(8), Some(9), false, true));
+    assert!(!supersedes_session(Some(8), Some(8), true, false));
+    assert!(supersedes_session(Some(8), Some(8), true, true));
+    assert!(supersedes_session(Some(8), Some(8), false, false));
+    assert!(supersedes_session(Some(9), Some(8), false, false));
+}
+
+#[test]
+fn announcement_contract() {
+    use cma_runtime::decisions::advance_announcement;
+
+    assert!(advance_announcement(None, 8, false, false, false));
+    assert!(!advance_announcement(Some(8), 7, false, false, true));
+    assert!(!advance_announcement(Some(8), 8, true, false, false));
+    assert!(!advance_announcement(Some(8), 8, false, false, true));
+    assert!(!advance_announcement(Some(8), 8, true, true, true));
+    assert!(advance_announcement(Some(8), 8, true, false, true));
+    assert!(advance_announcement(Some(8), 9, false, true, false));
+}
+
+#[test]
+fn origin_fence_contract() {
+    use cma_runtime::decisions::valid_origin_fence;
+
+    assert!(!valid_origin_fence(0, 0));
+    assert!(!valid_origin_fence(0, 7));
+    assert!(valid_origin_fence(1, 7));
+    assert!(valid_origin_fence(7, 7));
+    assert!(!valid_origin_fence(8, 7));
+    assert!(valid_origin_fence(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn relative_path_contract() {
+    use cma_runtime::decisions::relative_path_bytes;
+
+    assert!(relative_path_bytes("one/é".as_bytes()));
+    assert!(relative_path_bytes(&[b'a'; 1024]));
+    assert!(!relative_path_bytes(&[b'a'; 1025]));
+    assert!(!relative_path_bytes(b""));
+    assert!(!relative_path_bytes(&[b'a', 0, b'b']));
+    assert!(!relative_path_bytes(&[b'a', 92, b'b']));
+}
+
+#[test]
+fn recover_install_phase_contract() {
+    use cma_runtime::decisions::recover_install_phase;
+
+    assert_eq!(recover_install_phase(true, true), Some(Phase::Installed));
+    assert_eq!(recover_install_phase(true, false), None);
+    assert_eq!(recover_install_phase(false, true), Some(Phase::Provisioned));
+    assert_eq!(
+        recover_install_phase(false, false),
+        Some(Phase::Provisioned)
+    );
+}
+
+#[test]
+fn reconcile_install_phase_contract() {
+    use cma_runtime::decisions::reconcile_install_phase;
+
+    assert_eq!(
+        reconcile_install_phase(Phase::Installed, Phase::Credentialed),
+        Some(Phase::Credentialed)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Installed, Phase::Installed),
+        Some(Phase::Installed)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Installed, Phase::Provisioned),
+        Some(Phase::Installed)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Provisioned, Phase::Provisioned),
+        Some(Phase::Provisioned)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Provisioned, Phase::Installed),
+        None
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Provisioned, Phase::Credentialed),
+        None
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Credentialed, Phase::Credentialed),
+        None
+    );
+}

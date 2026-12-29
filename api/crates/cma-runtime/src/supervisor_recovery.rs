@@ -3,7 +3,9 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install_state::{self, RecoveryState};
 use crate::persistent_home::Binding;
+use cma_runtime::decisions::{reconcile_install_phase, recover_install_phase};
 
+// formal: blocked — Read exact retained installation evidence before choosing the phase. | recover_install_phase_contract
 pub(super) fn recover_installation_phase(
     config: &RuntimeConfig,
     home: Option<&Binding>,
@@ -14,14 +16,19 @@ pub(super) fn recover_installation_phase(
         Some(binding) => binding.installation_ready(record.as_ref())?,
         None => state == RecoveryState::Completed,
     };
-    match state {
-        RecoveryState::Completed | RecoveryState::Inherited(_) if ready => Ok(Phase::Installed),
-        RecoveryState::Absent | RecoveryState::Terminal => Ok(Phase::Provisioned),
-        _ => Err(RuntimeError::rejected(
+    recover_install_phase(
+        matches!(
+            state,
+            RecoveryState::Completed | RecoveryState::Inherited(_)
+        ),
+        ready,
+    )
+    .ok_or_else(|| {
+        RuntimeError::rejected(
             "install_state_invalid",
             "retained home lacks its original completed installation evidence",
-        )),
-    }
+        )
+    })
 }
 
 impl Supervisor {
@@ -87,22 +94,18 @@ impl Supervisor {
         self.recover_journals_locked().await
     }
 
+    // formal: blocked — Reconcile memory with durable installation under async locks. | reconcile_install_phase_contract
     pub(super) async fn recover_journals_locked(&self) -> Result<()> {
         self.mutations.require_serving().await?;
         let home = crate::persistent_home::verify(&self.config)?;
         let durable = recover_installation_phase(&self.config, home.as_ref())?;
         let mut phase = self.phase.write().await;
-        match (durable, *phase) {
-            (Phase::Installed, Phase::Provisioned) => *phase = Phase::Installed,
-            (Phase::Installed, Phase::Installed | Phase::Credentialed)
-            | (Phase::Provisioned, Phase::Provisioned) => {}
-            _ => {
-                return Err(RuntimeError::rejected(
-                    "install_state_invalid",
-                    "runtime lifecycle disagrees with its durable installation state",
-                ));
-            }
-        }
+        *phase = reconcile_install_phase(durable, *phase).ok_or_else(|| {
+            RuntimeError::rejected(
+                "install_state_invalid",
+                "runtime lifecycle disagrees with its durable installation state",
+            )
+        })?;
         drop(phase);
         // Started v4 slot mutations resume when their admitted owner
         // reenters the effect. Startup restores the serving ledger, completes

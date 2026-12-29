@@ -1,0 +1,11 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -117,6 +117,6 @@
+     pub open spec fn reconciled_phase(durable: Phase, current: Phase, result: Option<Phase>) -> bool {
+         &&& (result == Some(Phase::Provisioned) <==> durable == Phase::Provisioned && current == Phase::Provisioned)
+-        &&& (result == Some(Phase::Installed) <==> durable == Phase::Installed && current != Phase::Credentialed)
+-        &&& (result == Some(Phase::Credentialed) <==> durable == Phase::Installed && current == Phase::Credentialed)
++        &&& (result == Some(Phase::Installed) <==> durable == Phase::Installed )
++        &&& (result != Some(Phase::Credentialed))
+         &&& (result.is_none() <==> durable == Phase::Credentialed
+             || (durable == Phase::Provisioned && current != Phase::Provisioned))

@@ -87,4 +87,48 @@ verus! {
         let later = credential_action(Phase::Credentialed);
         assert(later == Ok(CredentialAction::Replace));
     }
+
+    pub fn check_supersession() {
+        let exact = supersedes_session(Some(8), Some(8), true, false);
+        assert(!exact); // checks session_supersession with check_supersession in session_supersession_contract
+        let revoked = supersedes_session(Some(8), Some(8), true, true);
+        assert(revoked);
+    }
+
+    pub fn check_announcement() {
+        let identical = advance_announcement(Some(8), 8, true, false, false);
+        assert(!identical); // checks announcement_advances with check_announcement in announcement_contract
+        let revoked = advance_announcement(Some(8), 8, true, false, true);
+        assert(revoked);
+    }
+
+    pub fn check_origin() {
+        let exact = valid_origin_fence(7, 7);
+        assert(exact); // checks origin_is_valid with check_origin in origin_fence_contract
+        let zero = valid_origin_fence(0, 7);
+        assert(!zero);
+    }
+
+    pub fn check_relative_bytes(bytes: &[u8])
+        requires bytes@ == seq![97u8, 92u8, 98u8],
+    {
+        let result = relative_path_bytes(bytes);
+        assert(!result); // checks relative_byte_envelope with check_relative_bytes in relative_path_contract
+    }
+
+    pub fn check_recover_install_phase() {
+        let unready = recover_install_phase(true, false);
+        assert(unready.is_none()); // checks recovered_phase with check_recover_install_phase in recover_install_phase_contract
+        let ready = recover_install_phase(true, true);
+        assert(ready == Some(Phase::Installed));
+        let absent = recover_install_phase(false, true);
+        assert(absent == Some(Phase::Provisioned));
+    }
+
+    pub fn check_reconcile_install_phase() {
+        let credentialed = reconcile_install_phase(Phase::Installed, Phase::Credentialed);
+        assert(credentialed == Some(Phase::Credentialed)); // checks reconciled_phase with check_reconcile_install_phase in reconcile_install_phase_contract
+        let lost = reconcile_install_phase(Phase::Provisioned, Phase::Credentialed);
+        assert(lost.is_none());
+    }
 }
