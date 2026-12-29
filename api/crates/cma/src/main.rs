@@ -31,9 +31,9 @@ mod dependency_test_support;
 mod diagnostic_format;
 mod diagnostic_request;
 mod document_artifacts;
-mod document_quota_cli;
 #[cfg(test)]
 mod document_mongo_integration_tests;
+mod document_quota_cli;
 use cma_documents::document_storage;
 mod expensive_reads;
 mod gateway;

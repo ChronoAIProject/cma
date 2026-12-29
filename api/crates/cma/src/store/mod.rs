@@ -409,8 +409,8 @@ pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,
 };
 pub(crate) use sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_confirmed_body_retry, is_transient, start_transaction, CommitOutcome,
+    TRANSACTION_ATTEMPTS,
 };
 pub use sandbox_mongo::{MongoProfileStore, MongoSandboxStore};
 pub use settings::MongoPlatformSettingsStore;

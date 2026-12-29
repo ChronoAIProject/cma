@@ -17,9 +17,7 @@ impl ReclamationStore {
     }
 
     // formal: blocked — Enable generation writes only for the bound inventory.
-    pub(in crate::mongo_store) async fn enable_generations(
-        &self,
-    ) -> Result<(), DocumentError> {
+    pub(in crate::mongo_store) async fn enable_generations(&self) -> Result<(), DocumentError> {
         let state = self
             .ledger
             .find_one(doc! { "_id": quota::STATE })

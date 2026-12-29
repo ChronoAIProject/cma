@@ -1,7 +1,7 @@
 //! Durable bounded inventory traversal. Storage effects run on a separate lane.
 use super::*;
-use futures_util::{stream, StreamExt};
 use crate::document_artifacts::digest;
+use futures_util::{stream, StreamExt};
 use std::time::Duration;
 
 pub(in crate::mongo_store) const DISCOVERY_INTERVAL: Duration = Duration::from_secs(5);

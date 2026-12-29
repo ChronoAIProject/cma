@@ -1,6 +1,6 @@
 use super::*;
-use crate::mongo_store::test_hooks::TestHooks;
 use crate::mongo_store::quota_baseline::Inventory;
+use crate::mongo_store::test_hooks::TestHooks;
 use std::sync::Arc;
 
 #[path = "reclamation_mongo_tests.rs"]

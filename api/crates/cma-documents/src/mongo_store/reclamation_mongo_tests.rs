@@ -3,11 +3,11 @@ fn namespace() -> String {
 }
 
 use super::*;
+use crate::document_storage::maintenance::ConfirmedDeletion;
 use crate::mongo_store::{
     reclamation_store::{DeleteClaim, ReclamationStore},
     MongoDocumentStore,
 };
-use crate::document_storage::maintenance::ConfirmedDeletion;
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::bson::DateTime;
 
@@ -22,7 +22,8 @@ mod worker;
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_preserves_charge_until_the_claim_is_confirmed() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_storage_namespace(Some(namespace()));
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
+        .with_storage_namespace(Some(namespace()));
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     let baseline = activate(&quota, &database, &[]).await;
