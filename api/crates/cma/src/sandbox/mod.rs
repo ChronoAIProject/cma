@@ -55,6 +55,8 @@ pub(crate) use composition::{
     SandboxLifecycleComposition, SandboxLifecycleConfig, SandboxLifecycleDependencies,
 };
 #[cfg(test)]
+pub(crate) use credential::tests::issue_access_fixture_key;
+#[cfg(test)]
 pub(crate) use credential::IssuanceObservation;
 #[cfg(test)]
 pub(crate) use credential::RetirementAuthorityObservation;
