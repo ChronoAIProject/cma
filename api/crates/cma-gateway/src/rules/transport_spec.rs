@@ -12,6 +12,23 @@ pub open spec fn key_role_rule(label: &str, result: Option<KeyRole>) -> bool {
     }
 }
 
+pub open spec fn connection_response_rule(status: u16, protocol: bool, result: ConnectionResponse) -> bool {
+    let authorization_refused = set![401u16, 403u16].contains(status);
+    let invalid_success = status / 100 == 2 && !protocol;
+    &&& (result is Forbidden) == authorization_refused
+    &&& (result is Missing) == (status == 404)
+    &&& (result is Unsupported) == invalid_success
+    &&& (result is Empty) == (status == 204 && protocol)
+    &&& (result is Conflict) == (status == 409)
+}
+
+pub open spec fn gateway_protocol_header_rule(value: Option<&[u8]>, result: bool) -> bool {
+    result == match value {
+        Some(bytes) => bytes@ =~= seq![b'1'],
+        None => false,
+    }
+}
+
 pub open spec fn key_custody_rule(policy: KeyPolicy, result: bool) -> bool {
     let needs_route_constraints = policy.route_key ==> (
         policy.services == 0 && policy.nodes == 0 && match policy.platform {
@@ -39,6 +56,10 @@ pub open spec fn exact_route_rule(expected_bot: &str, seen_bot: Option<&str>, pl
 
 pub open spec fn inventory_rule(total: u64, count: usize, result: bool) -> bool {
     result == (count as int == total as int && count <= 1_000)
+}
+
+pub open spec fn connection_inventory_budget_rule(seen: usize, incoming: usize, result: bool) -> bool {
+    result == (seen as int + incoming as int <= 1_000)
 }
 
 pub open spec fn decimal_prefix(bytes: Seq<u8>, end: int) -> bool {

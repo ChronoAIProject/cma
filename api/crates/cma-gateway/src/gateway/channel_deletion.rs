@@ -1,4 +1,6 @@
-use crate::rules::{deletion_disposition, target_id, DeleteDisposition};
+use crate::rules::{
+    deletion_disposition, target_id, transport::gateway_protocol_header, DeleteDisposition,
+};
 use layer2_core::bots::BotError;
 use reqwest::Response;
 
@@ -18,12 +20,14 @@ pub fn valid_id(value: &str, maximum: usize) -> bool {
     )
 }
 
-// Proof open — Prove exact matching of the named HTTP response header and its value through reqwest HeaderMap and HeaderValue.
+// formal: core — Read the named reqwest header as bytes and apply the verified marker rule. | rules::transport::gateway_protocol_header
 pub fn gateway_protocol(response: &Response) -> bool {
-    response
-        .headers()
-        .get("cmaeg-protocol-version")
-        .is_some_and(|value| value == "1")
+    gateway_protocol_header(
+        response
+            .headers()
+            .get("cmaeg-protocol-version")
+            .map(|value| value.as_bytes()),
+    )
 }
 
 // formal: core — Pass the response status and protocol marker, then return the selected Bot error. | rules::deletion_disposition

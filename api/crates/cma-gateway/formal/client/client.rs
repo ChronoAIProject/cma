@@ -291,6 +291,26 @@ pub fn check_key_role(label: &str) {
     assert(role == expected); // checks key_role_rule with check_key_role in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
 }
 
+pub fn check_connection_response() {
+    use cma_gateway::transport::connection_response;
+    let denied = connection_response(403, false);
+    let missing = connection_response(404, false);
+    let unsupported = connection_response(204, false);
+    let empty = connection_response(204, true);
+    let conflict = connection_response(409, false);
+    let decode = connection_response(200, true);
+    assert(denied is Forbidden && missing is Missing && unsupported is Unsupported && empty is Empty && conflict is Conflict && decode is Decode); // checks connection_response_rule with check_connection_response in connection_requests_preserve_status_and_protocol_precedence
+}
+
+pub fn check_gateway_protocol_header() {
+    use cma_gateway::transport::gateway_protocol_header;
+    let present = gateway_protocol_header(Some(&[b'1']));
+    let absent = gateway_protocol_header(None);
+    let leading = gateway_protocol_header(Some(&[b'0', b'1']));
+    let trailing = gateway_protocol_header(Some(&[b'1', b'1']));
+    assert(present && !absent && !leading && !trailing); // checks gateway_protocol_header_rule with check_gateway_protocol_header in gateway_delete_preserves_protocol_and_status_precedence
+}
+
 pub fn check_provider_bot(expected: &str, owner: &str, bot: &str, seen: &str, active: bool, platform: &str) {
     let result = cma_gateway::transport::provider_bot_matches(expected, owner, bot, seen, active, platform);
     let ghost match_ = expected@ == bot@ && owner@ == seen@ && active
@@ -375,6 +395,15 @@ pub fn check_route_deletion_order(rows: &[cma_gateway::provider_observation::Rou
 pub fn check_inventory(total: u64, count: usize) {
     let result = cma_gateway::transport::inventory_complete(total, count);
     assert(result == (total <= 1000 && total as int == count as int)); // checks inventory_rule with check_inventory in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_connection_inventory_budget() {
+    use cma_gateway::transport::connection_inventory_fits;
+    let full = connection_inventory_fits(999, 1);
+    let too_many = connection_inventory_fits(999, 2);
+    let empty_page = connection_inventory_fits(1_000, 0);
+    let overflow = connection_inventory_fits(usize::MAX, 1);
+    assert(full && !too_many && empty_page && !overflow); // checks connection_inventory_budget_rule with check_connection_inventory_budget in connection_inventory::connection_inventory_budgets_all_rows_before_validating_the_page
 }
 
 pub fn check_key_expiry_fraction(bytes: &[u8]) {

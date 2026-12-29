@@ -28,6 +28,38 @@ pub fn key_role(label: &str) -> Option<KeyRole> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConnectionResponse {
+    Forbidden,
+    Missing,
+    Unsupported,
+    Empty,
+    Conflict,
+    Decode,
+}
+
+// Rule — Preserve exact HTTP refusal precedence and decode only where the connection protocol permits it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_response_rule(status, protocol, result)))]
+pub fn connection_response(status: u16, protocol: bool) -> ConnectionResponse {
+    match status {
+        401 | 403 => ConnectionResponse::Forbidden,
+        404 => ConnectionResponse::Missing,
+        200..=299 if !protocol => ConnectionResponse::Unsupported,
+        204 => ConnectionResponse::Empty,
+        409 => ConnectionResponse::Conflict,
+        _ => ConnectionResponse::Decode,
+    }
+}
+
+// Rule — A successful connection or deletion response carries the exact single-byte version marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures gateway_protocol_header_rule(value, result)))]
+pub fn gateway_protocol_header(value: Option<&[u8]>) -> bool {
+    match value {
+        Some(bytes) => bytes.len() == 1 && bytes[0] == b'1',
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct KeyPolicy<'a> {
     pub owner_matches: bool,
     pub scope: &'a str,
@@ -95,6 +127,12 @@ pub fn exact_provider_route(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inventory_rule(total, count, result)))]
 pub fn inventory_complete(total: u64, count: usize) -> bool {
     total <= 1_000 && total as usize == count
+}
+
+// Rule — The count of all accepted and incoming connection rows must fit the inventory limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_inventory_budget_rule(seen, incoming, result)))]
+pub fn connection_inventory_fits(seen: usize, incoming: usize) -> bool {
+    super::next_reservation(seen, incoming, 1_000).is_some()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expires_at_fraction_rule(bytes@, result)))]

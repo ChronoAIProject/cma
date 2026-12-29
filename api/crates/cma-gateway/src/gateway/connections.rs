@@ -1,5 +1,8 @@
 //! Generic gateway-owned connection creation. Platform credentials never enter CMA.
-use crate::rules::target_id;
+use crate::rules::{
+    target_id,
+    transport::{connection_response, ConnectionResponse},
+};
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
 use serde::Deserialize;
@@ -116,6 +119,7 @@ impl ChannelConnections {
         request.send().await.map_err(|_| BotError::Unavailable)
     }
 
+    // Proof open — Verify the reqwest status and header observations and preserve the Serde decoder result after the proved response decision.
     async fn request(
         &self,
         token: &str,
@@ -128,30 +132,18 @@ impl ChannelConnections {
         let response = self
             .send(token, owner, method, target, body, agent_credential)
             .await?;
-        if matches!(response.status().as_u16(), 401 | 403) {
-            return Err(BotError::Forbidden);
+        let status = response.status();
+        let protocol = status.is_success() && super::channel_deletion::gateway_protocol(&response);
+        match connection_response(status.as_u16(), protocol) {
+            ConnectionResponse::Forbidden => Err(BotError::Forbidden),
+            ConnectionResponse::Missing => Err(BotError::NotFound),
+            ConnectionResponse::Unsupported => Err(BotError::Unavailable),
+            ConnectionResponse::Empty => Ok(Value::Null),
+            ConnectionResponse::Conflict => Err(BotError::Conflict),
+            ConnectionResponse::Decode => cma_auth::provider::provider_http::read_json(response)
+                .await
+                .map_err(|_| BotError::Unavailable),
         }
-        if response.status() == 404 {
-            return Err(BotError::NotFound);
-        }
-        if response.status().is_success()
-            && response
-                .headers()
-                .get("cmaeg-protocol-version")
-                .and_then(|value| value.to_str().ok())
-                != Some("1")
-        {
-            return Err(BotError::Unavailable);
-        }
-        if response.status() == 204 {
-            return Ok(Value::Null);
-        }
-        if response.status() == 409 {
-            return Err(BotError::Conflict);
-        }
-        cma_auth::provider::provider_http::read_json(response)
-            .await
-            .map_err(|_| BotError::Unavailable)
     }
 
     /// The owner's connection and channel records in any state. Only a
@@ -192,7 +184,7 @@ impl ChannelConnections {
                 .await?,
             )
             .map_err(|_| BotError::Unavailable)?;
-            if seen.len() + page.items.len() > 1000 {
+            if !crate::rules::transport::connection_inventory_fits(seen.len(), page.items.len()) {
                 return Err(BotError::Unavailable);
             }
             for item in page.items {
