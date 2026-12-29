@@ -64,7 +64,7 @@ proof fn check_retry_rounding_literals() {
 
 }
 
-#[path = "evidence.rs"]
+#[path = "evidence_client.rs"]
 mod evidence;
 
 verus! {
