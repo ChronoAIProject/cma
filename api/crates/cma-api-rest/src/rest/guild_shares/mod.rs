@@ -91,19 +91,23 @@ pub fn guild_shares_router(
 /// read.
 async fn personal_owner(request: Request, next: Next) -> Response {
     let extensions = request.extensions();
-    let personal = match extensions.get::<AuthenticatedSubject>() {
-        // The caller extractor answers a request that is not authenticated.
-        None => true,
-        Some(caller) => {
-            extensions.get::<AuthMethod>().is_none()
-                && (extensions
-                    .get::<OwnerSessionAuthority>()
-                    .is_some_and(|authority| authority.subject() == caller.subject())
-                    || extensions
-                        .get::<GuildSharePerson>()
-                        .is_some_and(|person| person.subject() == caller.subject()))
-        }
-    };
+    let caller = extensions.get::<AuthenticatedSubject>();
+    let matching_session = caller.is_some_and(|caller| {
+        extensions
+            .get::<OwnerSessionAuthority>()
+            .is_some_and(|authority| authority.subject() == caller.subject())
+    });
+    let matching_signed_person = caller.is_some_and(|caller| {
+        extensions
+            .get::<GuildSharePerson>()
+            .is_some_and(|person| person.subject() == caller.subject())
+    });
+    let personal = crate::guild_share_person_allowed(
+        caller.is_some(),
+        extensions.get::<AuthMethod>().is_some(),
+        matching_session,
+        matching_signed_person,
+    );
     if personal {
         return next.run(request).await;
     }

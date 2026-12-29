@@ -131,6 +131,114 @@ pub fn require_idempotency_key<T>(key: Option<T>) -> Result<T, IdempotencyProble
     }
 }
 
+/// Keep private thought fragments within the personal read audience.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_audience_rule(thought, personal_owner, result)))]
+pub fn live_event_allowed(thought: bool, personal_owner: bool) -> bool {
+    !thought || personal_owner
+}
+
+/// Apply the desktop origin rule to the extracted request facts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_origin_rule(count, allowed_origin, has_cookie, result)))]
+pub fn desktop_origin_allowed(count: usize, allowed_origin: bool, has_cookie: bool) -> bool {
+    if count == 0 {
+        !has_cookie
+    } else {
+        count == 1 && allowed_origin
+    }
+}
+
+/// Require the existing profile-read capability from either supported role.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reader_rule(manages_profiles, uses_sandboxes, result)))]
+pub fn profile_reader_allowed(manages_profiles: bool, uses_sandboxes: bool) -> bool {
+    manages_profiles || uses_sandboxes
+}
+
+/// Expose a revision to its owner or through the active public profile view.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_visibility_rule(
+    is_owner, uses_sandboxes, public, retired, result
+)))]
+pub fn profile_revision_visible(
+    is_owner: bool,
+    uses_sandboxes: bool,
+    public: bool,
+    retired: bool,
+) -> bool {
+    is_owner || (uses_sandboxes && public && !retired)
+}
+
+/// Retain owner-session authority only for a request with no other auth method.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_session_rule(other_auth, authority, result)))]
+pub fn owner_session_authority<T: Copy>(other_auth: bool, authority: Option<T>) -> Option<T> {
+    if other_auth {
+        None
+    } else {
+        authority
+    }
+}
+
+/// Let the auth extractor handle an absent caller. A known caller needs personal authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
+    has_caller, other_auth, session_matches, signed_person_matches, result
+)))]
+pub fn guild_share_person_allowed(
+    has_caller: bool,
+    other_auth: bool,
+    session_matches: bool,
+    signed_person_matches: bool,
+) -> bool {
+    !has_caller || (!other_auth && (session_matches || signed_person_matches))
+}
+
+/// Accept exactly the requested number of lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lower_hex_rule(bytes@, length, result)))]
+pub fn lower_hex_bytes(bytes: &[u8], length: usize) -> bool {
+    if bytes.len() != length {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> lowercase_hex_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'f').contains(&byte)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Keyed refusals need their raw payload for replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_read_rule(is_json, has_key, result)))]
+pub fn read_idempotent_body(is_json: bool, has_key: bool) -> bool {
+    is_json || has_key
+}
+
+/// Resource embed identifiers contain bounded ASCII letters, digits, underscores and dashes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures embed_identifier_rule(bytes@, result)))]
+pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> embed_identifier_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg(not(any(test, verus_keep_ghost)))]
 impl axum::response::IntoResponse for IdempotencyProblem {
     // formal: core — Carry the exact refusal metadata into its problem document. | request_rules::IdempotencyProblem::metadata

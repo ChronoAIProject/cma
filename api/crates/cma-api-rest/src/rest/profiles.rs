@@ -75,9 +75,10 @@ pub(super) fn generated_id_is_valid(value: &str, prefix: &str) -> bool {
 }
 
 pub(super) fn require_revision_read(caller: &Caller) -> Result<(), ProfileProblem> {
-    if caller.authorization.allows(Capability::ManageOwnProfiles)
-        || caller.authorization.allows(Capability::UseOwnSandboxes)
-    {
+    if crate::profile_reader_allowed(
+        caller.authorization.allows(Capability::ManageOwnProfiles),
+        caller.authorization.allows(Capability::UseOwnSandboxes),
+    ) {
         Ok(())
     } else {
         Err(ProfileProblem::Forbidden)
@@ -90,10 +91,12 @@ pub(super) fn revision_visible(
     visibility: layer2_core::profiles::ProfileVisibility,
     retired: bool,
 ) -> bool {
-    owner == &caller.subject
-        || (!retired
-            && caller.authorization.allows(Capability::UseOwnSandboxes)
-            && visibility == layer2_core::profiles::ProfileVisibility::Public)
+    crate::profile_revision_visible(
+        owner == &caller.subject,
+        caller.authorization.allows(Capability::UseOwnSandboxes),
+        visibility == layer2_core::profiles::ProfileVisibility::Public,
+        retired,
+    )
 }
 
 pub(super) fn profile_page(query: ProfilePageQuery) -> Result<ProfilePageRequest, ProfileProblem> {

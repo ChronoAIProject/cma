@@ -462,10 +462,7 @@ pub fn trigger_assets_router(state: TriggerAssetsState) -> Router {
 }
 
 pub fn is_embed_identifier(value: &str) -> bool {
-    (1..=128).contains(&value.len())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    crate::embed_identifier_valid(value.as_bytes())
 }
 
 #[utoipa::path(
