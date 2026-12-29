@@ -176,15 +176,42 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
         "index_bootstrap_required"
     );
     assert!(!index_ready(&db).await.unwrap());
-    let release = Release {
-        source: &"a".repeat(40),
-        image: &format!(
-            "example.invalid/cma-agent-manager@sha256:{}",
-            "b".repeat(64)
+    let checksum = manifest.checksum();
+    let service = super::SERVICE;
+    let invalid_image = format!("example.invalid/{service}:fixture");
+    let invalid_release = || Release {
+        source: "fixture-source",
+        image: &invalid_image,
+    };
+    for (supplied_checksum, expected) in [
+        ("invalid", "manifest checksum mismatch"),
+        (
+            checksum.as_str(),
+            "migration requires the service's immutable release identity",
         ),
+    ] {
+        assert_eq!(
+            apply(&runner, supplied_checksum, invalid_release())
+                .await
+                .unwrap_err(),
+            expected,
+        );
+    }
+    assert!(!index_ready(&db).await.unwrap());
+    assert!(!runner
+        .completed(bootstrap_manifest(&db).await.unwrap())
+        .await
+        .unwrap());
+
+    let valid_source = "a".repeat(40);
+    let valid_digest = "b".repeat(64);
+    let valid_image = format!("example.invalid/{service}@sha256:{valid_digest}");
+    let valid_release = || Release {
+        source: &valid_source,
+        image: &valid_image,
     };
     assert_eq!(
-        apply(&runner, &manifest.checksum(), release)
+        apply(&runner, &manifest.checksum(), valid_release())
             .await
             .unwrap_err(),
         "numbered Revive drain verification refused"
@@ -228,19 +255,15 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
         "numbered Revive drain verification refused"
     );
     assert_eq!(
-        apply(
-            &runner,
-            &manifest.checksum(),
-            Release {
-                source: &"a".repeat(40),
-                image: &format!(
-                    "example.invalid/cma-agent-manager@sha256:{}",
-                    "b".repeat(64)
-                ),
-            }
-        )
-        .await
-        .unwrap_err(),
+        apply(&runner, &checksum, invalid_release())
+            .await
+            .unwrap_err(),
+        "migration requires the service's immutable release identity",
+    );
+    assert_eq!(
+        apply(&runner, &manifest.checksum(), valid_release())
+            .await
+            .unwrap_err(),
         "numbered Revive drain verification refused"
     );
     assert_eq!(
