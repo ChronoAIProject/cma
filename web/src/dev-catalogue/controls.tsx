@@ -10,7 +10,7 @@ import { Pill } from '../ui/Pill';
 import { InlineConfirm } from '../ui/InlineConfirm';
 import { FieldFrame, FormField } from '../ui/forms/FormField';
 import { fieldState } from '../ui/forms/fieldBinding';
-import { IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
+import { IconLoadingOutline16, IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
 import { Sample, type Example } from './example';
 import { ActionExamples, RecipientExamples } from './asyncExamples';
 
@@ -202,6 +202,23 @@ export const controlExamples: readonly Example[] = [
           <div className={styles['catalogue-toolbar']}>
             <Button variant="toolbar">toolbar</Button>
           </div>
+        </Sample>
+        <Sample state="Quiet, ready and waiting">
+          <Button variant="quiet" size="responsive">
+            New agent
+          </Button>
+          <Button
+            variant="quiet"
+            size="responsive"
+            icon={<IconLoadingOutline16 />}
+            aria-busy
+            aria-disabled
+          >
+            Checking access
+          </Button>
+        </Sample>
+        <Sample state="Icon-only">
+          <Button variant="outline" icon={<IconPlusOutline16 />} aria-label="Add record" />
         </Sample>
         <Sample state="Compact and icon-only">
           <Button size="sm" icon={<IconPlusOutline16 />}>

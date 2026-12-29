@@ -153,7 +153,7 @@ for (const width of [390, 1600]) {
       const trigger = page.getByRole('button', { name: 'Toggle popover', exact: true });
       const card = page.getByRole('dialog', { name: 'Example popover' });
       const done = card.getByRole('button', { name: 'Done', exact: true });
-      const positioner = page.locator('.popover-positioner').filter({ has: card });
+      const positioner = page.locator('[data-placement]').filter({ has: card });
 
       const openAt = async (top: number) => {
         await trigger.evaluate(async (element, offset) => {
@@ -208,7 +208,7 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const popup = page.locator('.picker__popup');
+        const popup = page.locator('[data-placement]').filter({ has: page.getByRole('listbox') });
         const list = popup.getByRole('listbox');
         const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {

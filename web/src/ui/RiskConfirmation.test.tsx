@@ -12,17 +12,16 @@ const defaults = {
   onConfirm: vi.fn(),
 };
 
-it('keeps the shared default labels, emphasis and acknowledgement requirement', () => {
+it('keeps the shared default labels and acknowledgement requirement', () => {
   render(<RiskConfirmation {...defaults} />);
-  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('button--outline');
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   const confirm = screen.getByRole('button', { name: 'Confirm action' });
-  expect(confirm).toHaveClass('button--primary');
   expect(confirm).toBeDisabled();
   fireEvent.click(screen.getByRole('checkbox'));
   expect(confirm).toBeEnabled();
 });
 
-it('can emphasize keeping an environment without removing any confirmation guards', () => {
+it('keeps every confirmation guard when keeping an environment is emphasized', () => {
   const onCancel = vi.fn();
   const onConfirm = vi.fn();
   const view = render(
@@ -37,8 +36,6 @@ it('can emphasize keeping an environment without removing any confirmation guard
   );
   const keep = screen.getByRole('button', { name: 'Keep environment' });
   const remove = screen.getByRole('button', { name: 'Request deletion' });
-  expect(keep).toHaveClass('button--primary');
-  expect(remove).toHaveClass('button--outline');
   fireEvent.click(remove);
   expect(onConfirm).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('checkbox'));

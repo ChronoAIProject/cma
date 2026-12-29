@@ -4,7 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runBounded } from '../../.github/scripts/install-contract-browser.mjs';
-import { verifyBrowserReport } from './ui-contracts/browser-report.mjs';
+import { describeFailedRun, verifyBrowserReport } from './ui-contracts/browser-report.mjs';
 import { browserShardCases, focusArgs } from './ci-browser-inventory.mjs';
 
 const browserConfig = 'node_modules/playwright/cli.js';
@@ -124,10 +124,18 @@ async function main() {
     }
     async function report(name, extra, timeoutMs) {
       const path = join(folder, name + '.json');
-      await runBounded(process.execPath, [browserConfig, 'test', ...extra, ...args], {
-        timeoutMs,
-        env: { ...settings, PLAYWRIGHT_JSON_OUTPUT_FILE: path },
-      });
+      try {
+        await runBounded(process.execPath, [browserConfig, 'test', ...extra, ...args], {
+          timeoutMs,
+          env: { ...settings, PLAYWRIGHT_JSON_OUTPUT_FILE: path },
+        });
+      } catch (error) {
+        const result = await readFile(path, 'utf8').then(JSON.parse, () => undefined);
+        const outcome = result
+          ? describeFailedRun(result, verification)
+          : `No report: none of the ${required.size} registered cases is confirmed`;
+        throw new Error(`${shard} (${name}): ${outcome}\n${error.message}`, { cause: error });
+      }
       return JSON.parse(await readFile(path, 'utf8'));
     }
 

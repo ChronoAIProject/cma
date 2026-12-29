@@ -7,7 +7,7 @@ WEB_BROWSER_SETUP = ['Production build', 'Install pinned local browser'].freeze
 
 WEB_BROWSER_AND_CHECK_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
 WEB_TEST_JOBS = %w[web-units web-critical-coverage].freeze
-WEB_REQUIRED_JOBS = (WEB_TEST_JOBS + ['web-quality']).freeze
+WEB_REQUIRED_JOBS = (WEB_TEST_JOBS + %w[web-quality web-styles]).freeze
 WEB_JOBS = (%w[web] + WEB_REQUIRED_JOBS + WEB_BROWSER_AND_CHECK_JOBS.drop(1) + %w[web-screenshots web-preview web-regressions web-polling]).freeze
 
 WEB_QUALIFICATION_JOBS = (WEB_JOBS - WEB_REQUIRED_JOBS).freeze
@@ -181,7 +181,7 @@ def check_web_jobs(documents)
   jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_REQUIRED_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
-  require_check(job_map.reject { |name, _| name == 'web-quality' }.all? { |name, job|
+  require_check(job_map.reject { |name, _| %w[web-quality web-styles].include?(name) }.all? { |name, job|
     runner = browser_names.include?(name) ? 'ubuntu-24.04' : 'ubuntu-latest'
     job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == runner &&
       job['defaults'] == {'run' => {'working-directory' => 'web'}} && job['timeout-minutes'] == 60 &&
@@ -191,8 +191,10 @@ def check_web_jobs(documents)
   names = jobs.flat_map { |job| job.fetch('steps').drop(WEB_SETUP).map { |s| s['name'] } }
   owned = names - WEB_BROWSER_SETUP
   require_check(names.none?(&:nil?) && owned.uniq.size == owned.size, 'a Web step must run in exactly one job')
+  check_web_independent_steps(job_map)
   check_web_units(job_map)
   check_web_quality(job_map.fetch('web-quality'), setup)
+  check_web_styles(job_map.fetch('web-styles'), setup)
   require_check(job_map.fetch('web').fetch('steps').none? { |step|
     ['npm run lint', 'npm run typecheck'].include?(step['run'])
   }, 'Web qualification must not repeat the required lint or typecheck command')
@@ -204,6 +206,19 @@ def check_web_jobs(documents)
     require_check(other_jobs.all? { |job| job.fetch('steps').none? { |s| s['name'] == producer } } &&
       copies.all? { |found| found.size == 1 } && copies.flatten(1).uniq.size == 1,
       "#{producer} must be identical in each browser job")
+  end
+end
+
+# After its setup, a job runs every suite. A failed or slow suite must not hide the ones after it.
+def check_web_independent_steps(jobs)
+  {'web' => 'npm-install', 'web-lifecycle' => 'browser_install', 'web-journeys' => 'browser_install'}.each do |name, setup|
+    steps = jobs.fetch(name).fetch('steps')
+    ready = steps.index { |step| step['id'] == setup }
+    suites = steps.drop(ready + 1).select { |step| step.key?('run') }
+    condition = "!cancelled() && steps.#{setup}.outcome == 'success'"
+    require_check(suites.any? && suites.all? { |step|
+      [condition, "#{condition} && github.event.pull_request.base.sha != ''"].include?(step['if'])
+    }, "each suite of #{name} must run after its setup, whatever the suites before it report")
   end
 end
 
@@ -235,19 +250,48 @@ def check_web_units(jobs)
 end
 
 def check_web_quality(job, setup)
-  install = setup.last.merge('id' => 'npm-install')
   lint = {'name' => 'Lint', 'timeout-minutes' => 5, 'run' => 'npm run lint'}
   types = {'name' => 'Type check', 'if' => "!cancelled() && steps.npm-install.outcome == 'success'",
     'timeout-minutes' => 5, 'run' => 'npm run typecheck'}
   require_check(job == {
     'name' => 'Web lint and types', 'runs-on' => 'ubuntu-latest',
     'defaults' => {'run' => {'working-directory' => 'web'}}, 'timeout-minutes' => 15,
-    'steps' => setup.take(WEB_SETUP - 1) + [install, lint, types]
+    'steps' => setup + [lint, types]
   }, 'Web lint and types must run both bounded checks after the shared locked setup')
   scripts = JSON.parse(File.read(File.join(__dir__, '../../web/package.json'))).fetch('scripts')
   require_check(scripts.values_at('lint', 'typecheck') == ['eslint . --max-warnings=0', 'tsc --noEmit'],
     'required Web lint and typecheck scripts must enforce their advertised commands')
 end
+
+# Unit tests cannot measure a painted control, so this job alone starts a browser.
+def check_web_styles(job, setup)
+  browser = {'name' => 'Install locked Chromium', 'timeout-minutes' => 5,
+    'run' => 'node scripts/ci-pinned-browser.mjs chromium --install'}
+  measure = {'name' => 'Measure shared component styles', 'timeout-minutes' => 5,
+    'run' => 'node scripts/ui-contracts/run-browser.mjs run e2e/component-styles.config.ts'}
+  require_check(job == {
+    'name' => 'Web component styles', 'runs-on' => 'ubuntu-24.04',
+    'defaults' => {'run' => {'working-directory' => 'web'}}, 'timeout-minutes' => 15,
+    'steps' => setup + [browser, measure]
+  }, 'Web component styles must measure every registered case in the locked browser')
+end
+
+WEB_STYLES_MUTATIONS = [
+  ->(job) { job.delete('timeout-minutes') },
+  ->(job) { job['continue-on-error'] = true },
+  ->(job) { job['if'] = 'false' },
+  ->(job) { job['needs'] = ['web-units'] },
+  ->(job) { job['runs-on'] = 'ubuntu-latest' },
+  ->(job) { job['steps'][4]['run'] = 'npm install' },
+  ->(job) { job['steps'][-2]['run'] = 'npx playwright install chromium' },
+  ->(job) { job['steps'][-2]['continue-on-error'] = true },
+  ->(job) { job['steps'][-1]['run'] += ' --part=1/2' },
+  ->(job) { job['steps'][-1]['run'] = 'true' },
+  ->(job) { job['steps'][-1]['if'] = 'false' },
+  ->(job) { job['steps'][-1]['continue-on-error'] = true },
+  ->(job) { job['steps'].delete_at(-2) },
+  ->(job) { job['steps'].pop },
+].freeze
 
 WEB_QUALITY_MUTATIONS = [
   ->(job) { job.delete('timeout-minutes') },
@@ -288,7 +332,12 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-required']['jobs']['web-result']['if'] = 'success()' },
   ->(d) { d['ci-web-required']['jobs']['web-result']['needs'].delete('web-quality') },
   ->(d) { d['ci-web-required']['jobs'].delete('web-quality') },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['needs'].delete('web-styles') },
+  ->(d) { d['ci-web-required']['jobs'].delete('web-styles') },
   ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Lint', 'run' => 'npm run lint'} },
+  ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Web artifact identity contract' }.delete('if') },
+  ->(d) { d['ci-web']['jobs']['web-lifecycle']['steps'].find { |s| s['id'] == 'sandbox_status_filter' }.delete('if') },
+  ->(d) { d['ci-web-journeys']['jobs']['web-journeys']['steps'].find { |s| s['id'] == 'ui_primitives' }.delete('if') },
   ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Advisory typecheck', 'run' => 'npm run typecheck'} },
   ->(d) { d['ci-web-required']['jobs'].delete('web-result') },
   ->(d) { d['ci-web-required']['jobs']['web-result']['continue-on-error'] = true },
@@ -342,8 +391,10 @@ WEB_JOB_MUTATIONS = [
       documents.fetch(workflow).fetch('jobs').delete('web-qualification')
     end,
   ]
-end).concat(WEB_QUALITY_MUTATIONS.map do |mutate|
-  ->(documents) { mutate.call(documents.fetch('ci-web-required').fetch('jobs').fetch('web-quality')) }
+end).concat({'web-quality' => WEB_QUALITY_MUTATIONS, 'web-styles' => WEB_STYLES_MUTATIONS}.flat_map do |id, mutations|
+  mutations.map do |mutate|
+    ->(documents) { mutate.call(documents.fetch('ci-web-required').fetch('jobs').fetch(id)) }
+  end
 end).freeze
 
 def check_web_matrix(documents)

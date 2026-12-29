@@ -92,6 +92,7 @@ export function Modal({
       data-unopened={hasOpened ? undefined : ''}
       data-retained-closed={keepMounted && !active ? '' : undefined}
       data-presentation={presentation}
+      data-testid="modal-overlay"
     >
       <AriaModal>
         <ModalPanel

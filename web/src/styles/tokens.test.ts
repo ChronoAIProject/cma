@@ -210,27 +210,6 @@ describe('the component layer', () => {
     }
     expect(offences).toEqual([]);
   });
-
-  it('gives every state the dot can take a colour', () => {
-    /*
-     * The rail once rendered `tone-bg-${lifecycle}` classes that no stylesheet
-     * declared, so every status dot in it drew with no colour at all — issue
-     * #111. The classes are gone and StateDot owns the colours now, so the
-     * guard moves with them rather than retiring.
-     *
-     * `ongoing` has the same state attribute as the static dots. Its core uses
-     * that colour while the one child ring supplies the liveness motion.
-     */
-    const css = readFileSync(join(SRC, 'ui', 'StateDot.css'), 'utf8');
-    for (const state of ['done', 'warning', 'error']) {
-      expect(css, `no colour for the ${state} state`).toMatch(
-        new RegExp(`\\[data-state='${state}'\\]\\s*\\{[^}]*color: var\\(--`),
-      );
-    }
-    expect(css, 'the running state has no colour').toMatch(
-      /\.statedot\[data-state='ongoing'\]\s*\{[^}]*color: var\(--/,
-    );
-  });
 });
 
 describe('motion', () => {
