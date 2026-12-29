@@ -616,3 +616,27 @@ fn capacity_bounds_refuse_cpu_before_memory() {
     assert!(!CountLimit::new(Some(3)).unwrap().admits(u32::MAX, 1));
     assert!(CountLimit::new(None).unwrap().admits(u32::MAX, 1));
 }
+
+#[test]
+fn completeness_validates_the_canonical_uuid_grammar() {
+    use cma_usage::completeness_contract::Statement;
+
+    let original = serde_json::from_str(include_str!(
+        "fixtures/cma_minute_completeness_v1/positive-empty-set.canonical.json"
+    ))
+    .unwrap();
+    let mut statement = Statement::from_value(original).unwrap();
+    statement.statement_id = "abcdefab-1234-4cde-acde-0123456789ab".into();
+    assert_eq!(statement.validate(), Ok(()));
+    for invalid in [
+        "abcdefab-1234-5cde-acde-0123456789ab",
+        "abcdefab-1234-4cde-7cde-0123456789ab",
+        "ABCDEFAB-1234-4cde-acde-0123456789ab",
+        "abcdefab12344cdeacde0123456789ab",
+        "{abcdefab-1234-4cde-acde-0123456789ab}",
+        "abcdefab-1234-4cde-acde-0123456789ag",
+    ] {
+        statement.statement_id = invalid.into();
+        assert_eq!(statement.validate(), Err("invalid_statement_identity"));
+    }
+}

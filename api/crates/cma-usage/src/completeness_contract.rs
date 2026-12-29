@@ -162,12 +162,9 @@ pub struct Statement {
     pub contributions: Vec<Contribution>,
 }
 
+// formal: core — Validate the canonical UUID grammar over the UTF-8 bytes. | completeness_uuid::canonical_v4_uuid
 fn uuid(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|id| {
-        id.get_version_num() == 4
-            && id.get_variant() == uuid::Variant::RFC4122
-            && id.to_string() == value
-    })
+    crate::completeness_uuid::canonical_v4_uuid(value.as_bytes())
 }
 
 fn digest(value: &str) -> bool {

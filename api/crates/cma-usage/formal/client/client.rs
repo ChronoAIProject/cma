@@ -376,4 +376,12 @@ pub fn check_tightened_turn() {
     assert(actual == Err(BudgetError::TurnExhausted) && current.turn_limit == 29 && current.max_unobserved_units == 5); // checks budget::ledger::tightened_turn_rule as tightened_turn with check_tightened_turn in turn_accounting_preserves_rates_liability_and_stop_order
 }
 
+pub fn check_completeness_uuid() {
+    let bad_version = [b'0', b'0', b'0', b'0', b'0', b'0', b'0', b'0', b'-', b'0', b'0', b'0', b'0',
+        b'-', b'5', b'0', b'0', b'0', b'-', b'8', b'0', b'0', b'0', b'-', b'0', b'0', b'0', b'0',
+        b'0', b'0', b'0', b'0', b'0', b'2', b'0', b'4'];
+    let actual = canonical_v4_uuid(&bad_version);
+    assert(!actual); // checks canonical_v4_uuid_rule as completeness_uuid with check_completeness_uuid in completeness_validates_the_canonical_uuid_grammar
+}
+
 }

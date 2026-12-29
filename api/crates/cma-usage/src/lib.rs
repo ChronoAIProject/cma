@@ -3,12 +3,15 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod capacity_request;
+mod completeness_uuid;
 mod range;
 mod rules;
 mod usage_amount;
 
 #[cfg(verus_keep_ghost)]
 pub use capacity_request::RequestedCapacity;
+#[cfg(verus_keep_ghost)]
+pub use completeness_uuid::canonical_v4_uuid;
 #[cfg(verus_keep_ghost)]
 pub use range::Range;
 #[cfg(verus_keep_ghost)]
