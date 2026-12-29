@@ -7,7 +7,7 @@ include!("request_rules_spec.rs");
 
 /// Resolve the optional REST query override using the store's default.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_limit_rule(requested, default, result)))]
-pub fn page_limit(requested: Option<u32>, default: u32) -> u32 {
+pub fn page_limit<T: Copy>(requested: Option<T>, default: T) -> T {
     match requested {
         Some(limit) => limit,
         None => default,
@@ -75,41 +75,41 @@ impl IdempotencyProblem {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_problem_rule(self, result)))]
     pub fn metadata(self) -> (u16, &'static str, &'static str, &'static str) {
         match self {
-        Self::Missing => (
-            400,
-            "missing-idempotency-key",
-            "missing_idempotency_key",
-            "This operation requires an Idempotency-Key header.",
-        ),
-        Self::Invalid => (
-            400,
-            "invalid-idempotency-key",
-            "invalid_idempotency_key",
-            "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
-        ),
-        Self::Pending => (
-            409,
-            "idempotency-in-flight",
-            "idempotency_in_flight",
-            "An operation with this Idempotency-Key is still in progress. Retry shortly.",
-        ),
-        Self::RecoveryRequired => (
-            409,
-            "idempotency-recovery-required",
-            "idempotency_recovery_required",
-            "The previous execution ended without a replay receipt. This Idempotency-Key remains fenced unless the original execution records its exact result; manual review of durable state is required.",
-        ),
-        Self::Reused => (
-            422,
-            "idempotency-key-reused",
-            "idempotency_key_reused",
-            "This Idempotency-Key already names a different request.",
-        ),
-    }
+            Self::Missing => (
+                400,
+                "missing-idempotency-key",
+                "missing_idempotency_key",
+                "This operation requires an Idempotency-Key header.",
+            ),
+            Self::Invalid => (
+                400,
+                "invalid-idempotency-key",
+                "invalid_idempotency_key",
+                "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
+            ),
+            Self::Pending => (
+                409,
+                "idempotency-in-flight",
+                "idempotency_in_flight",
+                "An operation with this Idempotency-Key is still in progress. Retry shortly.",
+            ),
+            Self::RecoveryRequired => (
+                409,
+                "idempotency-recovery-required",
+                "idempotency_recovery_required",
+                "The previous execution ended without a replay receipt. This Idempotency-Key remains fenced unless the original execution records its exact result; manual review of durable state is required.",
+            ),
+            Self::Reused => (
+                422,
+                "idempotency-key-reused",
+                "idempotency_key_reused",
+                "This Idempotency-Key already names a different request.",
+            ),
+        }
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 impl axum::response::IntoResponse for IdempotencyProblem {
     // formal: core — Carry the exact refusal metadata into its problem document. | IdempotencyProblem::metadata
     fn into_response(self) -> axum::response::Response {

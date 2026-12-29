@@ -1,0 +1,13 @@
+function	kind	status	decision	reason	category	link
+entity_tag::parse_entity_tag	deciding	statement	Decode one quoted weak or strong entity tag and its exact remainder when every opaque byte is valid.	Postcondition on the production function. Called by both clients.	proof	entity_tag_rule
+entity_tag::trim_ows_start	deciding	statement	Strip exactly the longest leading run of spaces and tabs.	Postcondition on the production function. Called by both clients.	proof	leading_ows_rule
+entity_tag::trim_ows_end	deciding	statement	Strip exactly the longest trailing run of spaces and tabs.	Postcondition on the production function. Called by both clients.	proof	trailing_ows_rule
+entity_tag::entity_tag_wildcard	deciding	statement	Accept only a single field with a lone star and optional surrounding whitespace.	Postcondition on the production function. Called by both clients.	proof	wildcard_rule
+request_rules::page_limit	deciding	statement	Use the supplied query limit or use the store default when the query omits it.	Postcondition on the production function. Called by both clients.	proof	page_limit_rule
+request_rules::revalidate	deciding	statement	Serve a cached 304 only for a match with no malformed field.	Postcondition on the production function. Called by both clients.	proof	revalidation_rule
+request_rules::key_allowed	deciding	statement	Accept a covered operation key only for the supported POST collection without a query and with a backend.	Postcondition on the production function. Called by both clients.	proof	covered_key_rule
+request_rules::operator_key_valid	deciding	statement	Accept exactly one through 128 visible ASCII bytes for an operator operation key.	Postcondition on the production function. Called by both clients.	proof	operator_key_rule
+request_rules::IdempotencyProblem::metadata	deciding	statement	Assign the exact problem status, slug, code and detail to every operation key refusal.	Postcondition on the production function. Called by both clients.	proof	key_problem_rule
+http_problem::HttpProblem::metadata	deciding	statement	Assign the reviewed HTTP status, positive retry delay and problem details for every HTTP refusal.	Postcondition on the production function. Called by both clients.	proof	http_problem_rule
+entity_tag::entity_tag_equal	deciding	statement	Compare the complete lengths and bytes of both entity tags.	Postcondition on the production function. Called by both clients.	proof	tag_equality_rule
+entity_tag::parse_entity_tag_list	deciding	statement	Parse every comma-separated field member and refuse malformed input even after a match.	Postcondition on the production function. Called by both clients.	proof	list_match_rule

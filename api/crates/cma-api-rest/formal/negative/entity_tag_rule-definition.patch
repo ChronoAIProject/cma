@@ -1,0 +1,7 @@
+--- a/src/entity_tag_spec.rs
++++ b/src/entity_tag_spec.rs
+@@ -29,3 +29,3 @@
+             let end = start + tag@.len() - 1;
+-            entity_tag_closes(input, start, end)
++            0 <= start < end < input.len() && input[start] == 34 && input[end] == 34
+                 && tag@ =~= input.subrange(start, end + 1)

@@ -57,8 +57,11 @@ impl AgentPageParams {
         {
             return Err(InstanceProblem::InvalidQuery);
         }
-        let page = PageRequest::new(self.limit.unwrap_or(DEFAULT_PAGE_LIMIT), self.cursor)
-            .map_err(|_| InstanceProblem::InvalidQuery)?;
+        let page = PageRequest::new(
+            crate::page_limit(self.limit, DEFAULT_PAGE_LIMIT),
+            self.cursor,
+        )
+        .map_err(|_| InstanceProblem::InvalidQuery)?;
         Ok((
             self.organization.map(SubjectId::new),
             AgentListQuery {

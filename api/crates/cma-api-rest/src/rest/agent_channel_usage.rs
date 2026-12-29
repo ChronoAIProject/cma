@@ -90,7 +90,7 @@ pub(crate) async fn history(
     params: Result<Query<HistoryParams>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let page = match params {
-        Ok(Query(params)) => PageRequest::new(params.limit.unwrap_or(50), params.cursor),
+        Ok(Query(params)) => PageRequest::new(crate::page_limit(params.limit, 50), params.cursor),
         Err(_) => return invalid_query(),
     };
     let page = match page {
