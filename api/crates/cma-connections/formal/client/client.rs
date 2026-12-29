@@ -8,6 +8,16 @@ fn measure_refresh_payload(cache: &usize) -> (size: usize)
     *cache
 }
 
+pub fn check_login_replay_rule() {
+    let actual = login_replay(Some(("other", &7u64)), "requested");
+    assert(actual.is_none()); // checks login_replay_rule with check_login_replay_rule in connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
+}
+
+pub fn check_login_start_cas_rule() {
+    let actual = login_start_cas(Ok::<bool, u64>(false));
+    assert(actual is Ok && actual->Ok_0 is ReadWinner); // checks login_start_cas_rule with check_login_start_cas_rule in connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
+}
+
 pub fn check_native_login_notification_rule() {
     let actual = native_login_notification(Some("account/login/completed-extra"), Some("owner"), Some(true));
     assert(actual is None); // checks native_login_notification_rule with check_native_login_notification_rule in connections::native_codex::ingress_response::tests::unrelated_methods_and_nonobject_frames_are_ignored

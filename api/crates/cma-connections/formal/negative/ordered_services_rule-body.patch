@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -576,7 +576,7 @@
+@@ -1062,7 +1062,7 @@
          if expected[index] != reported[index] {
              #[cfg(verus_keep_ghost)]
              proof! { assert(expected@[index as int]@ != reported@[index as int]@); }

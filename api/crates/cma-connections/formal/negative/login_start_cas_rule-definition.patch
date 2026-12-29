@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -599,9 +599,7 @@
+ pub open spec fn login_start_cas_rule<E>(
+     written: Result<bool, E>, result: Result<LoginStartCas, E>,
+ ) -> bool {
+-    &&& (result is Err) <==> (written is Err)
+-    &&& (result is Err) ==> result->Err_0 == written->Err_0
+-    &&& (result is Ok && result->Ok_0 is StartWorker) <==> (written is Ok && written->Ok_0)
+-}
+-
+-}
++    true
++}
++
++}

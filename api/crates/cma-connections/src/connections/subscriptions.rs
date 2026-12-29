@@ -121,7 +121,7 @@ impl CodexSubscriptions {
         })
     }
 
-    // formal: open — NativeSubscriptionAuth and SubscriptionStore asynchronously allocate and publish the checked login intent. Reuse and worker start across competing CAS writes remain open. | login_match_rule
+    // formal: open — NativeSubscriptionAuth, SubscriptionStore and Tokio spawn supply effects. The replay and CAS decisions are checked. Full candidate framing and the store retry loop remain open. | login_start_cas_rule
     pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
@@ -131,11 +131,7 @@ impl CodexSubscriptions {
             return Err(SubscriptionError::Changed);
         }
         let initial = self.get_or_create(owner).await?;
-        if let Some(pending) = initial
-            .pending
-            .as_ref()
-            .filter(|pending| crate::rules::same_login(&pending.intent, intent))
-        {
+        if let Some(pending) = initial.replay(intent) {
             return Ok(pending.clone());
         }
         let permit = self
@@ -154,35 +150,29 @@ impl CodexSubscriptions {
             state: BrokerHandoffState::Pending,
         };
         let mut current = initial;
-        let mut saved = false;
         for _ in 0..CAS_ATTEMPTS {
-            if let Some(winner) = current
-                .pending
-                .as_ref()
-                .filter(|pending| crate::rules::same_login(&pending.intent, intent))
-            {
+            if let Some(winner) = current.replay(intent) {
                 return Ok(winner.clone());
             }
             let mut next = current.clone();
             next.revision = next_revision(next.revision);
             next.pending = Some(pending.clone());
-            if self.store.replace(&current, next).await? {
-                saved = true;
-                break;
+            use crate::rules::LoginStartCas;
+            match crate::rules::login_start_cas(self.store.replace(&current, next).await)? {
+                LoginStartCas::ReadWinner => current = self.record(owner).await?,
+                LoginStartCas::StartWorker => {
+                    let manager = self.clone();
+                    let owner = owner.clone();
+                    let enrolled = pending.clone();
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        manager.await_login(owner, enrolled, native).await;
+                    });
+                    return Ok(pending);
+                }
             }
-            current = self.record(owner).await?;
         }
-        if !saved {
-            return Err(SubscriptionError::Changed);
-        }
-        let manager = self.clone();
-        let owner = owner.clone();
-        let enrolled = pending.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            manager.await_login(owner, enrolled, native).await;
-        });
-        Ok(pending)
+        Err(SubscriptionError::Changed)
     }
 
     // formal: blocked — The async SubscriptionStore read and SystemTime supply the record and sampled times for the checked intent, expiry and heartbeat rules. | subscription_status_and_cancel_keep_terminal_and_foreign_intents

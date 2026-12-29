@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -185,7 +185,7 @@
+@@ -381,7 +381,7 @@
  }
 
  pub open spec fn login_match_rule(stored: &str, requested: &str, result: bool) -> bool {

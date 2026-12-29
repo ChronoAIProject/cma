@@ -589,4 +589,19 @@ pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>,
         && forall |i: int| 0 <= i < expected.len() ==> (#[trigger] expected[i])@ == (#[trigger] reported[i])@)
 }
 
+pub open spec fn login_replay_rule<T>(
+    pending: Option<(&str, &T)>, requested: &str, result: Option<&T>,
+) -> bool {
+    &&& (result is Some) <==> (pending is Some && pending->Some_0.0@ == requested@)
+    &&& (result is Some) ==> result->Some_0 == pending->Some_0.1
+}
+
+pub open spec fn login_start_cas_rule<E>(
+    written: Result<bool, E>, result: Result<LoginStartCas, E>,
+) -> bool {
+    &&& (result is Err) <==> (written is Err)
+    &&& (result is Err) ==> result->Err_0 == written->Err_0
+    &&& (result is Ok && result->Ok_0 is StartWorker) <==> (written is Ok && written->Ok_0)
+}
+
 }

@@ -59,6 +59,16 @@ impl SubscriptionRecord {
             refresh_lease: None,
         }
     }
+
+    // formal: blocked — The stored PendingLogin contains SystemTime and the domain handoff state. Project its untouched reference and intent to the checked replay selector. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    pub(super) fn replay(&self, intent: &str) -> Option<&PendingLogin> {
+        crate::rules::login_replay(
+            self.pending
+                .as_ref()
+                .map(|login| (login.intent.as_str(), login)),
+            intent,
+        )
+    }
 }
 
 #[async_trait::async_trait]
@@ -87,6 +97,7 @@ pub trait SubscriptionStore: Send + Sync {
         ))
     }
 
+    /// Return the record indexed by this owner, if present.
     async fn get(&self, owner: &SubjectId)
         -> Result<Option<SubscriptionRecord>, SubscriptionError>;
     async fn insert(&self, record: SubscriptionRecord) -> Result<bool, SubscriptionError>;

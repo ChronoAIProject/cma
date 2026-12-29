@@ -689,6 +689,29 @@ pub fn same_login(stored: &str, requested: &str) -> bool {
     stored == requested
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_replay_rule(pending, requested, result)))]
+pub fn login_replay<'a, T>(pending: Option<(&str, &'a T)>, requested: &str) -> Option<&'a T> {
+    match pending {
+        Some((intent, login)) if same_login(intent, requested) => Some(login),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LoginStartCas {
+    StartWorker,
+    ReadWinner,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_start_cas_rule(written, result)))]
+pub fn login_start_cas<E>(written: Result<bool, E>) -> Result<LoginStartCas, E> {
+    match written {
+        Ok(true) => Ok(LoginStartCas::StartWorker),
+        Ok(false) => Ok(LoginStartCas::ReadWinner),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum BindingProgress<'a> {
     Unknown,
