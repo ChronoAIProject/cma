@@ -14,6 +14,36 @@ pub enum Lookup<K, F, E, D> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AfterRefresh<K, E> {
+    Cached(K),
+    UnknownKey,
+    Failed(E),
+    CheckFetched(K),
+    Recheck,
+}
+
+/// `current` carries the result of looking up the key in a live cache entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures after_refresh_rule(started, current, fetched, decision)))]
+pub fn plan_after_refresh<K, E>(
+    started: bool,
+    current: Option<Result<K, ()>>,
+    fetched: Result<K, E>,
+) -> AfterRefresh<K, E> {
+    if !started {
+        match current {
+            Some(Ok(keys)) => return AfterRefresh::Cached(keys),
+            Some(Err(_)) => return AfterRefresh::UnknownKey,
+            None => (),
+        }
+    }
+    match fetched {
+        Ok(keys) if started => AfterRefresh::CheckFetched(keys),
+        Ok(_) => AfterRefresh::Recheck,
+        Err(error) => AfterRefresh::Failed(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RefreshStep {
     InstallKeys,
     ClearFailure,

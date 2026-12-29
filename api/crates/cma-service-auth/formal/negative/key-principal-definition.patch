@@ -1,0 +1,7 @@
+--- a/src/service_key_principal_spec.rs
++++ b/src/service_key_principal_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    &&& service_key_subject(principal) == evidence.0@
++    &&& true
+     &&& service_key_id(principal) == evidence.1@

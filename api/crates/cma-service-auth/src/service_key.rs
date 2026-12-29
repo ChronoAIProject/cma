@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::evidence::{check_key_evidence, is_proxy_scope, KeyClaims, KeyIdentity};
 use crate::nyx::auth_refusal;
-use crate::{bounded_text, permissions::allows_permission, AuthError, NyxIdAuth};
+use crate::{bounded_text, permissions::allows_permission, AuthError, NyxIdAuth, Service};
 
 pub(crate) mod prefix;
 pub(crate) mod service_id;
@@ -48,6 +48,41 @@ impl ServiceKeyPrincipal {
         } else {
             Err(AuthError::Forbidden)
         }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_key_principal_rule(issuer, audience, service, &claims, now, permissions, result)))]
+pub fn validate_key_claims(
+    issuer: &str,
+    audience: &str,
+    service: Service,
+    claims: KeyClaims<'_>,
+    now: u64,
+    permissions: Option<Vec<String>>,
+) -> Result<ServiceKeyPrincipal, AuthError> {
+    let checked = KeyClaims {
+        subject: match claims.subject {
+            Some(subject) if bounded_text(subject, 512) => Some(subject),
+            _ => None,
+        },
+        key_id: match claims.key_id {
+            Some(key_id) if bounded_text(key_id, 512) => Some(key_id),
+            _ => None,
+        },
+        ..claims
+    };
+    match check_key_evidence(checked, issuer, audience, now, permissions) {
+        Err(refusal) => Err(auth_refusal(refusal)),
+        Ok((subject, key_id, issued_at, expires_at, permissions)) => Ok(ServiceKeyPrincipal {
+            subject: subject.to_owned(),
+            permissions,
+            issued_at,
+            key_id: key_id.to_owned(),
+            expires_at,
+            admin_permission: match service {
+                Service::EventGateway => "cma-eg:admin".to_owned(),
+            },
+        }),
     }
 }
 
@@ -102,14 +137,8 @@ impl ServiceKeyAuth {
         self.validate(&evidence, now)
     }
 
-    // formal: core — Decode key claims and construct the principal from accepted evidence. | evidence::check_key_evidence
+    // formal: core — Decode key claims and construct the principal from accepted evidence. | service_key::validate_key_claims
     fn validate(&self, evidence: &Value, now: u64) -> Result<ServiceKeyPrincipal, AuthError> {
-        let text = |field| {
-            evidence
-                .get(field)
-                .and_then(Value::as_str)
-                .filter(|value| bounded_text(value, 512))
-        };
         let claims = KeyClaims {
             active: evidence.get("active").and_then(Value::as_bool),
             identity: KeyIdentity {
@@ -124,8 +153,8 @@ impl ServiceKeyAuth {
                     .get("resource")
                     .is_some_and(|value| !value.is_null()),
             },
-            subject: text("sub"),
-            key_id: text("jti"),
+            subject: evidence.get("sub").and_then(Value::as_str),
+            key_id: evidence.get("jti").and_then(Value::as_str),
             issued_at: evidence.get("iat").and_then(Value::as_u64),
             expires_at: evidence.get("exp").map(Value::as_u64),
         };
@@ -144,22 +173,14 @@ impl ServiceKeyAuth {
                     })
                     .collect()
             });
-        let (subject, key_id, issued_at, expires_at, permissions) = check_key_evidence(
-            claims,
+        validate_key_claims(
             &self.identity.issuer,
             &self.service_id,
+            self.identity.service,
+            claims,
             now,
             permissions,
         )
-        .map_err(auth_refusal)?;
-        Ok(ServiceKeyPrincipal {
-            subject: subject.to_owned(),
-            permissions,
-            issued_at,
-            key_id: key_id.to_owned(),
-            expires_at,
-            admin_permission: format!("{}:admin", self.identity.service.permission_prefix()),
-        })
     }
 }
 

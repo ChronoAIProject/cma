@@ -1,0 +1,7 @@
+--- a/src/service_key.rs
++++ b/src/service_key.rs
+@@ -76,3 +76,3 @@
+         Ok((subject, key_id, issued_at, expires_at, permissions)) => Ok(ServiceKeyPrincipal {
+-            subject: subject.to_owned(),
++            subject: key_id.to_owned(),
+             permissions,
