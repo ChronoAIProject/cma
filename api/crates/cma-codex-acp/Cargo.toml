@@ -54,6 +54,11 @@ items = [
     "PromptRoute::Buffer", "PromptRoute::Drop", "PromptRoute::Forward",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate the selected ACP permission into its native decision."
+items = ["translate_permission_selection"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."

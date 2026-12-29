@@ -208,3 +208,21 @@ fn prompt_buffer_routing_and_limits() {
         assert_eq!(buffered_frame_fits(count, buffered, frame), expected);
     }
 }
+
+#[test]
+fn permission_selections_keep_exact_native_decisions() {
+    use cma_codex_acp::translate_permission_selection;
+
+    for (selected, option, expected) in [
+        (true, Some("approved"), "accept"),
+        (true, Some("approved_for_session"), "acceptForSession"),
+        (true, Some("denied"), "decline"),
+        (true, Some("abort"), "decline"),
+        (false, Some("approved"), "cancel"),
+        (true, Some("approved "), "cancel"),
+        (true, Some("APPROVED"), "cancel"),
+        (true, None, "cancel"),
+    ] {
+        assert_eq!(translate_permission_selection(selected, option), expected);
+    }
+}

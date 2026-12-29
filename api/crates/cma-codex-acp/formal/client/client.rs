@@ -157,3 +157,31 @@ pub fn check_prompt_buffer_size() {
 }
 
 }
+
+verus! {
+
+pub fn check_permission_selection() {
+    proof {
+        reveal_strlit("approved");
+        reveal_strlit("approved_for_session");
+        reveal_strlit("denied");
+        reveal_strlit("abort");
+        reveal_strlit(" Approved ");
+        reveal_strlit("accept");
+        reveal_strlit("acceptForSession");
+        reveal_strlit("decline");
+        reveal_strlit("cancel");
+        reveal_strlit("");
+    }
+    let once = cma_codex_acp::translate_permission_selection(true, Some("approved"));
+    assert(once@ == "accept"@); // checks permission_selection_rule as permission-selection with check_permission_selection in permission_selections_keep_exact_native_decisions
+    let session = cma_codex_acp::translate_permission_selection(true, Some("approved_for_session"));
+    let denied = cma_codex_acp::translate_permission_selection(true, Some("denied"));
+    let cancelled = cma_codex_acp::translate_permission_selection(false, Some("approved"));
+    let unrecognized = cma_codex_acp::translate_permission_selection(true, Some(" Approved "));
+    let missing = cma_codex_acp::translate_permission_selection(true, None);
+    assert(session@ == "acceptForSession"@ && denied@ == "decline"@);
+    assert(cancelled@ == "cancel"@ && unrecognized@ == "cancel"@ && missing@ == "cancel"@);
+}
+
+}
