@@ -1,0 +1,234 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const ENVELOPE_LIMIT: usize = 16 * 1024;
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    pub open spec fn document_body_budget(max: usize, result: Option<usize>) -> bool {
+        let bytes = 6 * max as int + 16_384;
+        match result {
+            Some(limit) => limit as int == bytes,
+            None => bytes > usize::MAX as int,
+        }
+    }
+
+    pub open spec fn frame_rule(
+        bytes: usize,
+        document_call: bool,
+        version_ok: bool,
+        method_bytes: usize,
+        params_ok: bool,
+        id_ok: bool,
+    ) -> Frame {
+        let envelope_ok = document_call || bytes <= 16_384;
+        let syntax_ok = version_ok && 1 <= method_bytes <= 128 && params_ok && id_ok;
+        if envelope_ok && syntax_ok {
+            Frame::Accepted
+        } else if envelope_ok {
+            Frame::InvalidRequest
+        } else {
+            Frame::TooLarge
+        }
+    }
+
+    pub open spec fn rate_rule(active_identities: usize, used: Option<u16>, next: Option<u16>) -> bool {
+        let before = used.unwrap_or(0);
+        let may_enter = used.is_some() || active_identities < 1_024;
+        let may_take = may_enter && before < 60;
+        match next {
+            Some(count) => may_take && count as int == before + 1,
+            None => !may_take,
+        }
+    }
+
+    pub open spec fn window_rule(elapsed_ns: u128) -> bool {
+        elapsed_ns < 60_000_000_000
+    }
+
+    pub open spec fn capability_suffix_rule(bytes: Seq<u8>) -> bool {
+        bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len()
+            ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
+    }
+
+    pub open spec fn bearer_prefix() -> Seq<u8> {
+        seq![b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'c', b'm', b'a', b'_', b'a', b't', b'_']
+    }
+
+    pub open spec fn bearer_rule(bytes: Seq<u8>, repeat: bool) -> Option<usize> {
+        if !repeat && bytes.len() == 78 && bytes.take(14) == bearer_prefix()
+            && capability_suffix_rule(bytes.skip(14)) {
+            Some(7)
+        } else {
+            None
+        }
+    }
+
+    pub open spec fn headers_rule(
+        origin: bool,
+        protocol: bool,
+        capability: Option<usize>,
+        json: bool,
+    ) -> Result<usize, HeaderRefusal> {
+        match (origin, protocol, capability, json) {
+            (true, _, _, _) => Err(HeaderRefusal::BrowserOrigin),
+            (false, false, _, _) => Err(HeaderRefusal::Protocol),
+            (false, true, None, _) => Err(HeaderRefusal::Capability),
+            (false, true, Some(_), false) => Err(HeaderRefusal::MediaType),
+            (false, true, Some(offset), true) => Ok(offset),
+        }
+    }
+}
+
+/// Reserve six JSON bytes per document byte and a 16 KiB envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures document_body_budget(max_document_bytes, result)
+))]
+pub const fn document_request_body_limit(max_document_bytes: usize) -> Option<usize> {
+    let bytes = 6 * max_document_bytes as u128 + ENVELOPE_LIMIT as u128;
+    if bytes > usize::MAX as u128 {
+        None
+    } else {
+        Some(bytes as usize)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum Frame {
+    Accepted,
+    TooLarge,
+    InvalidRequest,
+}
+
+/// An oversized ordinary envelope takes precedence over a malformed frame.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == frame_rule(bytes, document_call, version_ok, method_bytes, params_ok, id_ok)
+))]
+pub fn classify_frame(
+    bytes: usize,
+    document_call: bool,
+    version_ok: bool,
+    method_bytes: usize,
+    params_ok: bool,
+    id_ok: bool,
+) -> Frame {
+    if !document_call && bytes > ENVELOPE_LIMIT {
+        return Frame::TooLarge;
+    }
+    if !version_ok || method_bytes == 0 || method_bytes > 128 || !params_ok || !id_ok {
+        return Frame::InvalidRequest;
+    }
+    Frame::Accepted
+}
+
+// Rule — Consume one slot in an existing window or open one when there is free identity capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rate_rule(active_identities, used, result)))]
+pub fn rate_admission(active_identities: usize, used: Option<u16>) -> Option<u16> {
+    if used.is_none() && active_identities >= 1024 {
+        return None;
+    }
+    let used = used.unwrap_or(0);
+    if used >= 60 {
+        return None;
+    }
+    Some(used + 1)
+}
+
+// Rule — Keep rate windows strictly younger than sixty seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == window_rule(elapsed_ns)))]
+pub fn rate_window_live(elapsed_ns: u128) -> bool {
+    elapsed_ns < 60_000_000_000
+}
+
+// Rule — Read exactly 64 lowercase hex digits as the suffix of an Agent Tools capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == capability_suffix_rule(bytes@)))]
+pub fn valid_capability_suffix(bytes: &[u8]) -> bool {
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= bytes.len() == 64,
+            forall|i: int| 0 <= i < index
+                ==> (48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Select the original token after the case-sensitive Bearer scheme in a single header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == bearer_rule(bytes@, repeat)))]
+pub fn capability_offset(bytes: &[u8], repeat: bool) -> Option<usize> {
+    let prefix = [
+        b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'c', b'm', b'a', b'_', b'a', b't', b'_',
+    ];
+    if repeat || bytes.len() != prefix.len() + 64 {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            prefix@ =~= bearer_prefix(),
+            index <= prefix.len() == 14,
+            bytes.len() == 78,
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] == prefix@[i],
+        decreases prefix.len() - index
+    ))]
+    while index < prefix.len() {
+        if bytes[index] != prefix[index] {
+            return None;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(bytes@.take(14) =~= prefix@); }
+    if valid_capability_suffix(bytes.split_at(index).1) {
+        Some(7)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeaderRefusal {
+    BrowserOrigin,
+    Protocol,
+    Capability,
+    MediaType,
+}
+
+// Rule — Refuse an origin, protocol version, missing capability, or media type in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == headers_rule(origin, protocol, capability, json)
+))]
+pub fn accept_headers(
+    origin: bool,
+    protocol: bool,
+    capability: Option<usize>,
+    json: bool,
+) -> Result<usize, HeaderRefusal> {
+    if origin {
+        return Err(HeaderRefusal::BrowserOrigin);
+    }
+    if !protocol {
+        return Err(HeaderRefusal::Protocol);
+    }
+    let Some(capability) = capability else {
+        return Err(HeaderRefusal::Capability);
+    };
+    if !json {
+        return Err(HeaderRefusal::MediaType);
+    }
+    Ok(capability)
+}

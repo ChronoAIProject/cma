@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -143,3 +143,3 @@
+     pub open spec fn launch_step_rule(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
+-        if same_launch && previous < seq {
++        if same_launch && previous <= seq {
+             Some(seq)

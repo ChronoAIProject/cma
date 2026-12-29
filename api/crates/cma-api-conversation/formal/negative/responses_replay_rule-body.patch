@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -428,3 +428,3 @@
+     if let Some(query) = query {
+-        if query != header {
++        if query == header {
+             return Err(ReplayRefusal::Disagreement);

@@ -499,6 +499,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-api-conversation"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "cma-api-rest",
+ "futures-util",
+ "layer2-core",
+ "meteroid-utoipa",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.10.9",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "cma-api-rest"
 version = "0.1.0"
 dependencies = [
@@ -519,6 +540,26 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "cma-api-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "cma-api-rest",
+ "layer2-core",
+ "meteroid-utoipa",
+ "mime",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tower",
+ "tracing",
  "uuid",
  "zeroize",
 ]
@@ -2663,7 +2704,9 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-api-conversation",
  "cma-api-rest",
+ "cma-api-tools",
  "cma-effective-config",
  "cma-runtime-policy",
  "futures-util",

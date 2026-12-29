@@ -210,6 +210,8 @@ fn mounted_resource_paths_cannot_hide_outside_the_openapi_inventory() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     walk(&manifest.join("src"), &mut sources);
     walk(&manifest.join("../cma-api-rest/src"), &mut sources);
+    walk(&manifest.join("../cma-api-tools/src"), &mut sources);
+    walk(&manifest.join("../cma-api-conversation/src"), &mut sources);
     walk(&manifest.join("../cma/src/bot_setups"), &mut sources);
     for source in sources {
         let text = std::fs::read_to_string(&source).unwrap();

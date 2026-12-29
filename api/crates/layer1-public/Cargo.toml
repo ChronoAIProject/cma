@@ -9,9 +9,11 @@ publish = false
 qualification-hooks = ["layer2-core/qualification-hooks", "cma-api-rest/qualification-hooks"]
 # Enables deterministic synchronization in composed CMA tests.
 # It is absent from ordinary and release builds.
-test-support = ["cma-api-rest/test-support"]
+test-support = ["cma-api-conversation/test-support", "cma-api-rest/test-support"]
 
 [dependencies]
+cma-api-conversation = { workspace = true }
+cma-api-tools = { workspace = true }
 cma-api-rest = { workspace = true }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
@@ -58,6 +60,9 @@ tokio = { workspace = true, features = ["test-util"] }
 json-patch = { version = "4.2", default-features = false }
 # Drives the actual router in path-precedence tests.
 tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
@@ -1118,6 +1123,7 @@ items = [
     "agent_v2::UiTransportDependencies",
     "agent_v2::UiTransportDependencies::controls",
     "agent_v2::UiTransportDependencies::responses",
+    "agent_v2::document",
     "agent_v2::router",
     "agui",
     "agui::AguiInterface",
@@ -1127,6 +1133,7 @@ items = [
     "agui::LaunchCompanionState::standing",
     "agui::LaunchCompanionState::with_account_standing",
     "agui::launch_companion_router",
+    "agui::document",
     "agui::router",
     "responses",
     "responses::Conversation",
@@ -1195,6 +1202,7 @@ items = [
     "responses::ResponsesInterface",
     "responses::parse_response_id",
     "responses::response_not_found",
+    "responses::document",
     "responses::router",
     "responses::v2",
     "responses::v2::ActivityItem",
@@ -1358,7 +1366,7 @@ items = [
     "mcp::agent_tools_router",
     "mcp::router",
     "pty",
-    "pty::__path_terminal",
+    "pty::document",
     "pty::router",
 ]
 
@@ -1473,7 +1481,7 @@ text = "Project existing core operations. Stamp public protocol details at the i
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma"]
+crates = ["cma", "cma-auth", "cma-connections"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

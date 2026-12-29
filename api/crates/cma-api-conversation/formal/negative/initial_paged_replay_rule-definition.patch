@@ -1,0 +1,6 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -136,2 +136,3 @@
+         match (after, next) {
++            (Some(last), _) if last == u64::MAX => next == Some(last),
+             (None, _) => next == Some(0),

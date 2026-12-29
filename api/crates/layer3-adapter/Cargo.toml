@@ -3283,7 +3283,7 @@ text = "Keep supervisor execution in layer4-runtime. Use cma-runtime-wire for su
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "layer2-core"]
+crates = ["cma", "cma-connections", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
