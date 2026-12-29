@@ -151,7 +151,7 @@ impl ScopePlan {
 
     // The provider's v1 digest binds selected resources, owners and route nodes.
     // Sending it back makes mutation revalidate the same snapshot atomically.
-    fn digest(&self) -> String {
+    pub(super) fn digest(&self) -> String {
         fn field(digest: &mut Sha256, value: &str) {
             digest.update((value.len() as u64).to_be_bytes());
             digest.update(value.as_bytes());
