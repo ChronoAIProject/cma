@@ -35,21 +35,21 @@ impl PublishedProfileSummary {
 }
 
 impl From<&AgentProfileRevision> for PublishedProfileSummary {
-    // formal: core — Adapt the Agent revision's borrowed String fields to the checked summary constructor. | profiles::store::summaries::PublishedProfileSummary::new
+    // Open proof — Bind the Agent revision fields through Rust's String dereference to the constructor.
     fn from(value: &AgentProfileRevision) -> Self {
         Self::new(value.revision, &value.digest, &value.published_at)
     }
 }
 
 impl From<&WorkspaceProfileRevision> for PublishedProfileSummary {
-    // formal: core — Adapt the Workspace revision's borrowed String fields to the checked summary constructor. | profiles::store::summaries::PublishedProfileSummary::new
+    // Open proof — Bind the Workspace revision fields through Rust's String dereference to the constructor.
     fn from(value: &WorkspaceProfileRevision) -> Self {
         Self::new(value.revision, &value.digest, &value.published_at)
     }
 }
 
 impl From<&SandboxProfileRevision> for PublishedProfileSummary {
-    // formal: core — Adapt the Sandbox revision's borrowed String fields to the checked summary constructor. | profiles::store::summaries::PublishedProfileSummary::new
+    // Open proof — Bind the Sandbox revision fields through Rust's String dereference to the constructor.
     fn from(value: &SandboxProfileRevision) -> Self {
         Self::new(value.revision, &value.digest, &value.published_at)
     }
