@@ -71,6 +71,10 @@ pub fn check_notification_history() {
 
 pub fn check_record_lease() {
     use AgentAccessPhase::*;
+    reveal_strlit("request");
+    reveal_strlit("token");
+    reveal_strlit("worker");
+    reveal_strlit("other");
     let lease = LeaseObservation { request_id: "request", token: "token", holder: "worker", expires_at: 1 };
     let current = record_lease_is_valid("request", Connecting, Some(lease));
     let foreign = record_lease_is_valid("other", Connecting, Some(lease));
