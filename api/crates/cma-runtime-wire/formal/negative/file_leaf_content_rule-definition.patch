@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -99,3 +99,3 @@
+ pub open spec fn file_leaf_content_rule(text: Seq<char>) -> bool {
+-    file_leaf_nonblank_at(text, text.len() as int) && file_leaf_clean_at(text, text.len() as int)
++    file_leaf_clean_at(text, text.len() as int)
+ }

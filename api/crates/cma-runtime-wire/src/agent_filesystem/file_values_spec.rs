@@ -83,15 +83,44 @@ pub open spec fn last_file_slash_rule(bytes: Seq<u8>, result: Option<usize>) -> 
     }
 }
 
-pub open spec fn file_leaf_nonblank_rule(text: Seq<char>) -> bool {
-    exists |index: int| 0 <= index < text.len() && !(#[trigger] text[index]).is_whitespace()
+pub open spec fn file_leaf_position(text: Seq<char>, extent: int, index: int) -> bool {
+    0 <= index < extent
+        && forall |later: int| index <= later < extent ==> #[trigger] text[later] != '/'
 }
 
-pub open spec fn file_leaf_blank_prefix(text: Seq<char>, remaining: Seq<char>) -> bool {
-    let consumed = text.len() - remaining.len();
-    &&& 0 <= consumed
-    &&& remaining =~= text.skip(consumed)
-    &&& forall |index: int| 0 <= index < consumed ==> (#[trigger] text[index]).is_whitespace()
+pub open spec fn file_leaf_nonblank_at(text: Seq<char>, extent: int) -> bool {
+    exists |index: int| file_leaf_position(text, extent, index) && !(#[trigger] text[index]).is_whitespace()
+}
+
+pub open spec fn file_leaf_clean_at(text: Seq<char>, extent: int) -> bool {
+    forall |index: int| file_leaf_position(text, extent, index) ==> !file_control_scalar(#[trigger] text[index])
+}
+
+pub open spec fn file_leaf_content_rule(text: Seq<char>) -> bool {
+    file_leaf_nonblank_at(text, text.len() as int) && file_leaf_clean_at(text, text.len() as int)
+}
+
+pub open spec fn file_leaf_progress(text: Seq<char>, remaining: Seq<char>, nonblank: bool, clean: bool) -> bool {
+    let used = text.len() - remaining.len();
+    &&& 0 <= used
+    &&& remaining =~= text.skip(used)
+    &&& nonblank == file_leaf_nonblank_at(text, used)
+    &&& clean == file_leaf_clean_at(text, used)
+}
+
+pub open spec fn file_parent_end(path: Seq<u8>, end: usize) -> bool {
+    last_file_slash_rule(path, Some(end)) || (end == 0 && last_file_slash_rule(path, None))
+}
+
+pub open spec fn file_same_parent_rule(source: Seq<u8>, destination: Seq<u8>) -> bool {
+    exists |end: usize| #[trigger] file_parent_end(source, end) && #[trigger] file_parent_end(destination, end)
+        && (forall |index: int| 0 <= index < end ==> #[trigger] source[index] == destination[index])
+}
+
+pub open spec fn file_leaf_length_rule(path: Seq<u8>) -> bool {
+    ||| last_file_slash_rule(path, None) && path.len() <= 255
+    ||| exists |index: usize| #[trigger] last_file_slash_rule(path, Some(index))
+        && path.len() - (index as int + 1) <= 255
 }
 
 #[verifier::prophetic]
@@ -103,8 +132,6 @@ pub open spec fn file_rename_probes_ready<P: FnOnce() -> bool>(source: &str, adm
 pub open spec fn file_rename_value_rule<P: FnOnce() -> bool>(
     source: &str,
     destination: &str,
-    parents: (&str, &str),
-    name: &str,
     admissible_paths: P,
     accepted: bool,
 ) -> bool {
@@ -112,11 +139,10 @@ pub open spec fn file_rename_value_rule<P: FnOnce() -> bool>(
     let destination_bytes = destination.spec_bytes();
     let suitable = file_slash_spelling_rule(source_bytes)
         && file_slash_spelling_rule(destination_bytes)
-        && parents.0@ == parents.1@
+        && file_same_parent_rule(source_bytes, destination_bytes)
         && source@ != destination@
-        && name.spec_bytes().len() <= 255
-        && file_control_free_rule(name@)
-        && file_leaf_nonblank_rule(name@);
+        && file_leaf_length_rule(destination_bytes)
+        && file_leaf_content_rule(destination@);
     if source_bytes.len() == 0 {
         !accepted
     } else {

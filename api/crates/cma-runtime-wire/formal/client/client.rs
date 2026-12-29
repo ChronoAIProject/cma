@@ -110,3 +110,5 @@ include!("collection_fields_client.rs");
 include!("receiver_wrappers_client.rs");
 
 include!("wire_workspace_client.rs");
+
+include!("byte_sink_client.rs");

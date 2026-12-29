@@ -107,3 +107,6 @@ mod browser_command;
 
 #[path = "boundary/wire_workspace.rs"]
 mod wire_workspace;
+
+#[path = "boundary/byte_sink.rs"]
+mod byte_sink;

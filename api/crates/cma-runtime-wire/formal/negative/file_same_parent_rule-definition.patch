@@ -1,0 +1,6 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -116,3 +116,2 @@
+     exists |end: usize| #[trigger] file_parent_end(source, end) && #[trigger] file_parent_end(destination, end)
+-        && (forall |index: int| 0 <= index < end ==> #[trigger] source[index] == destination[index])
+ }
