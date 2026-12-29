@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    rules::{self, Observation, RevisionRefusal},
+    rules::{self, InstallationUpdate, Observation, RevisionRefusal},
     ContractError, Freshness, Mutex, Projection, RegistryV1, RuntimeSwitchKey, Scope,
     SnapshotVersion, SwitchValues, ValidatedSnapshot,
 };
@@ -197,14 +197,14 @@ impl SnapshotCell {
         let State::Platform(loaded) = &mut *state else {
             return Err(ContractError::Environment);
         };
-        let installed = match loaded {
+        let decision = match loaded {
             None => InstallResult::Installed,
             Some(current) => {
                 let previous = current.snapshot.version();
                 let next = snapshot.version();
                 let same_epoch = previous.epoch == next.epoch;
                 let same_snapshot = *current.snapshot == snapshot;
-                let decision = rules::compare_installation(
+                rules::compare_installation(
                     same_epoch,
                     previous.revision.get(),
                     next.revision.get(),
@@ -223,25 +223,32 @@ impl SnapshotCell {
                     RevisionRefusal::EpochMismatch => ContractError::EpochMismatch,
                     RevisionRefusal::OlderRevision => ContractError::OlderRevision,
                     RevisionRefusal::RevisionMismatch => ContractError::RevisionMismatch,
-                })?;
-                match decision {
-                    InstallResult::MarkedStale => {
-                        // An equally old or older failure changes freshness and retains age.
-                        Arc::make_mut(current).stale = true;
-                        return Ok(decision);
-                    }
-                    InstallResult::Unchanged => return Ok(decision),
-                    InstallResult::Installed | InstallResult::Refreshed => decision,
-                }
+                })?
             }
         };
-        *loaded = Some(Arc::new(Loaded {
-            snapshot: Arc::new(snapshot),
-            observed_at: now,
-            source_age,
-            stale,
-        }));
-        Ok(installed)
+        match rules::plan_installation_update(decision, snapshot, now, source_age, stale) {
+            InstallationUpdate::Replace {
+                snapshot,
+                observed_at,
+                source_age,
+                stale,
+            } => {
+                *loaded = Some(Arc::new(Loaded {
+                    snapshot: Arc::new(snapshot),
+                    observed_at,
+                    source_age,
+                    stale,
+                }));
+            }
+            InstallationUpdate::MarkStale => {
+                // An equally old or older failure changes freshness and retains age.
+                if let Some(current) = loaded {
+                    Arc::make_mut(current).stale = true;
+                }
+            }
+            InstallationUpdate::Keep => {}
+        }
+        Ok(decision)
     }
 
     // formal: core — Apply an unconditional failure to a loaded platform snapshot. | rules::should_mark_stale

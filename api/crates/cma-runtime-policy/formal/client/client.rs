@@ -3,11 +3,11 @@ use cma_runtime_policy::{
         accepts_switch_entry, active_switch, add_age, allows_outbound, can_project,
         canonical_digits, compare_installation, compare_key_names, compatible_version,
         complete_keys, effective_age, failure_applies, in_scope, installation, is_stale, key_less,
-        matching_digest, next_revision, outbound_allowed, projection_millis, projection_scope,
-        projection_source, projection_target, retry_override, retry_value, revision_number,
-        revision_successor, revision_text, revision_valid, scope_includes, should_mark_stale,
-        stale_at, switch_active, valid_key_set, version_supported, wire_age, Observation,
-        RevisionRefusal,
+        matching_digest, next_revision, outbound_allowed, plan_installation_update,
+        projection_millis, projection_scope, projection_source, projection_target, retry_override,
+        retry_value, revision_number, revision_successor, revision_text, revision_valid,
+        scope_includes, should_mark_stale, stale_at, switch_active, valid_key_set,
+        version_supported, wire_age, InstallationUpdate, Observation, RevisionRefusal,
     },
     InstallResult,
 };
@@ -386,6 +386,17 @@ pub fn check_key_order() {
     let ghost matches_order = first == Ordering::Less && second == Ordering::Greater
         && short == Ordering::Less && equal == Ordering::Equal;
     assert(matches_order); // checks key_order as key-order with check_key_order in registry_membership_and_retired_visibility
+}
+
+pub fn check_installation_update() {
+    let installed = plan_installation_update(InstallResult::Installed, 7u8, 11u16, 13u16, true);
+    let refreshed = plan_installation_update(InstallResult::Refreshed, 17u8, 23u16, 29u16, false);
+    let marked = plan_installation_update(InstallResult::MarkedStale, 0u8, 0u16, 0u16, false);
+    let unchanged = plan_installation_update(InstallResult::Unchanged, 0u8, 0u16, 0u16, false);
+    let ghost exact = installed == InstallationUpdate::Replace { snapshot: 7u8, observed_at: 11u16, source_age: 13u16, stale: true }
+        && refreshed == InstallationUpdate::Replace { snapshot: 17u8, observed_at: 23u16, source_age: 29u16, stale: false }
+        && marked is MarkStale && unchanged is Keep;
+    assert(exact); // checks installation_update as install-update with check_installation_update in same_revision_refresh_requires_a_nonregressing_observation_and_strictly_newer_age
 }
 
 }

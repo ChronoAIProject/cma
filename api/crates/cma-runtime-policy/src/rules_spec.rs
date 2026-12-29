@@ -43,6 +43,20 @@ pub open spec fn installation(
             && (observation_regresses || (!younger && !new_failure)))
 }
 
+pub open spec fn installation_update<T, Time, Age>(
+    decision: InstallResult,
+    snapshot: T,
+    observed_at: Time,
+    source_age: Age,
+    stale: bool,
+    update: InstallationUpdate<T, Time, Age>,
+) -> bool {
+    let replace = decision == InstallResult::Installed || decision == InstallResult::Refreshed;
+    &&& (update is MarkStale) == (decision == InstallResult::MarkedStale)
+    &&& (update is Keep) == (decision == InstallResult::Unchanged)
+    &&& (update == InstallationUpdate::Replace { snapshot, observed_at, source_age, stale }) == replace
+}
+
 pub open spec fn revision_valid(value: i64, result: bool) -> bool {
     result == (0 <= value)
 }

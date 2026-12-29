@@ -104,6 +104,39 @@ pub fn compare_installation(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InstallationUpdate<T, Time, Age> {
+    Replace {
+        snapshot: T,
+        observed_at: Time,
+        source_age: Age,
+        stale: bool,
+    },
+    MarkStale,
+    Keep,
+}
+
+/// Select the state update and carry every field of the offered observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(update => ensures installation_update(decision, snapshot, observed_at, source_age, stale, update)))]
+pub fn plan_installation_update<T, Time, Age>(
+    decision: InstallResult,
+    snapshot: T,
+    observed_at: Time,
+    source_age: Age,
+    stale: bool,
+) -> InstallationUpdate<T, Time, Age> {
+    match decision {
+        InstallResult::Installed | InstallResult::Refreshed => InstallationUpdate::Replace {
+            snapshot,
+            observed_at,
+            source_age,
+            stale,
+        },
+        InstallResult::MarkedStale => InstallationUpdate::MarkStale,
+        InstallResult::Unchanged => InstallationUpdate::Keep,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures revision_valid(value, r)))]
 pub fn revision_number(value: i64) -> bool {
     value >= 0
