@@ -1,5 +1,5 @@
---- a/src/response_text_spec.rs
-+++ b/src/response_text_spec.rs
+--- a/src/response_rules_spec.rs
++++ b/src/response_rules_spec.rs
 @@ -5,3 +5,3 @@
          Some(tag) => tag@ == required@,
 -        None => false,

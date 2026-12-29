@@ -7,7 +7,7 @@ include!("delegated_routes_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delegated_route_rule(parts@, read, post, update, delete, result)))]
 pub fn delegated_route(parts: &[&str], read: bool, post: bool, update: bool, delete: bool) -> bool {
     if parts.len() < 4
-        || !crate::response_text::matches_text(Some(parts[0]), "")
+        || !crate::response_rules::matches_text(Some(parts[0]), "")
         || parts[1] != "api"
     {
         return false;

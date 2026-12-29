@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -220,3 +220,3 @@
+@@ -212,3 +212,3 @@
      }
 -    read || (has_key && key_len != 0 && key_len <= 256 && key_graphic)
 +    read || (has_key && key_len != 0 && key_len < 256 && key_graphic)

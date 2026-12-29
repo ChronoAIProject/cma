@@ -1,6 +1,6 @@
---- a/src/response_text.rs
-+++ b/src/response_text.rs
-@@ -69,3 +69,3 @@
+--- a/src/response_rules.rs
++++ b/src/response_rules.rs
+@@ -37,3 +37,3 @@
      }
 -    Some(end)
 +    Some(0)

@@ -1,6 +1,6 @@
---- a/src/response_text.rs
-+++ b/src/response_text.rs
-@@ -44,3 +44,3 @@
+--- a/src/response_rules.rs
++++ b/src/response_rules.rs
+@@ -12,3 +12,3 @@
      match observed {
 -        Some(tag) => tag == required,
 +        Some(tag) => tag != required,

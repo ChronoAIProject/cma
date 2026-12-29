@@ -96,7 +96,7 @@ pub open spec fn continuation_status_rule(status: Option<&str>, result: Continua
         None => false,
     };
     &&& (result == ContinuationStatus::Deliver) == deliverable
-    &&& (result == ContinuationStatus::Poll) == waiting
+    &&& (result == ContinuationStatus::Poll) == (!deliverable && waiting)
 }
 
 pub open spec fn personal_creation_route_rule(parts: Seq<&str>, result: bool) -> bool {

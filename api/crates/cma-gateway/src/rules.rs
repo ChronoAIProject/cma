@@ -44,11 +44,7 @@ pub fn sampling_applies(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures one_in_sixteen(identity, result)))]
 pub fn sampled_identity(identity: u128) -> bool {
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert((identity & 15u128) == identity % 16u128) by (bit_vector);
-    }
-    identity & 15 == 0
+    identity.is_multiple_of(16)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -93,8 +89,6 @@ pub fn retains_queued_inputs(previous: &[u64], next: &[u64]) -> bool {
     ))]
     while index < next.len() {
         if !contains_sequence(previous, next[index]) {
-            #[cfg(verus_keep_ghost)]
-            proof! { assert(!queued_sequence(previous@, next@[index as int])); }
             return false;
         }
         index += 1;
@@ -112,8 +106,6 @@ pub fn contains_sequence(previous: &[u64], sequence: u64) -> bool {
     ))]
     while index < previous.len() {
         if previous[index] == sequence {
-            #[cfg(verus_keep_ghost)]
-            proof! { assert(previous@[index as int] == sequence); }
             return true;
         }
         index += 1;
@@ -231,15 +223,7 @@ pub enum ContinuationStatus {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_status_rule(status, result)))]
 pub fn continuation_status(status: Option<&str>) -> ContinuationStatus {
-    use crate::response_text::matches_text;
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        reveal_strlit("completed");
-        reveal_strlit("failed");
-        reveal_strlit("incomplete");
-        reveal_strlit("queued");
-        reveal_strlit("in_progress");
-    }
+    use crate::response_rules::matches_text;
     if matches_text(status, "completed")
         || matches_text(status, "failed")
         || matches_text(status, "incomplete")
@@ -255,7 +239,7 @@ pub fn continuation_status(status: Option<&str>) -> ContinuationStatus {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures personal_creation_route_rule(parts@, result)))]
 pub fn personal_creation_route(parts: &[&str]) -> bool {
     if parts.len() < 4
-        || !crate::response_text::matches_text(Some(parts[0]), "")
+        || !crate::response_rules::matches_text(Some(parts[0]), "")
         || parts[1] != "api"
         || parts[2] != "v1"
     {
@@ -337,8 +321,6 @@ pub fn retains_channel_storage(markers: &[bool]) -> bool {
     ))]
     while index < markers.len() {
         if markers[index] {
-            #[cfg(verus_keep_ghost)]
-            proof! { assert(markers@[index as int]); }
             return true;
         }
         index += 1;
@@ -360,8 +342,6 @@ pub fn canonical_route_segment(bytes: &[u8]) -> bool {
     while index < bytes.len() {
         let byte = bytes[index];
         if !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
-            #[cfg(verus_keep_ghost)]
-            proof! { assert(!canonical_segment_byte(bytes@[index as int])); }
             return false;
         }
         index += 1;
@@ -394,12 +374,6 @@ pub fn audit_route_allowed(unknown: bool, bytes: &[u8]) -> bool {
         if !(byte.is_ascii_alphanumeric()
             || matches!(byte, b'/' | b'{' | b'}' | b'*' | b'-' | b'.' | b'_'))
         {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(!audit_route_byte(bytes@[index as int]));
-                assert(!(forall |i: int| 0 <= i < bytes@.len() ==> audit_route_byte(bytes@[i])));
-                assert(audit_route_rule(unknown, bytes@, false));
-            }
             return false;
         }
         index += 1;

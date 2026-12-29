@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -243,3 +243,3 @@
+@@ -227,3 +227,3 @@
      if matches_text(status, "completed")
 -        || matches_text(status, "failed")
 +        || matches_text(status, "cancelled")

@@ -127,6 +127,7 @@ pub(super) struct Test {
     pub first_text: String,
     pub level: String,
 }
+// formal: no decision — Serialize the supplied reply fields and the fixed source sink.
 pub(super) fn reply(reply: &BotReply) -> Value {
     json!({"auto_final":reply.auto_final,"ack_after_ms":reply.ack_after_ms,"sinks":[{"type":"source"}]})
 }

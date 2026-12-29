@@ -10,6 +10,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{doc, Document};
 
+// formal: blocked — Validate the supplied aggregate before converting versions and writing the retained BSON envelope. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
 pub fn binding_document(
     value: &ProviderBinding,
     document_schema_version: i64,
@@ -22,6 +23,7 @@ pub fn binding_document(
     )
 }
 
+// formal: blocked — Validate the decoded aggregate before checking the exact index values. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
 pub fn binding_record(
     doc: &Document,
     value: ProviderBinding,
@@ -38,6 +40,7 @@ pub fn binding_record(
     Ok(value)
 }
 
+// formal: blocked — Validate the supplied conversation before storing its exact partition and version. | binding_documents::binding_conversation_document_preserves_exact_partition_identity
 pub fn conversation_document(
     value: &BindingConversation,
     document_schema_version: i64,
@@ -51,6 +54,7 @@ pub fn conversation_document(
     )
 }
 
+// formal: blocked — Validate the decoded conversation before checking its exact partition and version. | binding_documents::binding_conversation_document_preserves_exact_partition_identity
 pub fn conversation_record(
     doc: &Document,
     value: BindingConversation,
@@ -95,6 +99,7 @@ fn check_document_index(
     }
 }
 
+// formal: blocked — Use the shared checked integer conversion and wrap its exact corruption text. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
 pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
     signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
 }

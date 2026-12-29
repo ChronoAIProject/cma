@@ -50,7 +50,7 @@ impl GatewayClient {
             })
     }
 
-    // formal: no decision — Forward the base, collection, and ID to the endpoint builder.
+    // formal: blocked — Encode the base and supplied segments with the endpoint builder. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     fn url(&self, collection: &str, id: Option<&str>) -> Result<Url, BotError> {
         endpoint(&self.base, collection, id, None)
     }
