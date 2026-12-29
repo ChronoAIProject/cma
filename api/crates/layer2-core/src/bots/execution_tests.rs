@@ -249,6 +249,124 @@ async fn failed_completion_cannot_abandon_recorded_resources() {
 }
 
 #[tokio::test]
+async fn failed_bot_without_a_channel_refuses_actions_but_replays_creation() {
+    use crate::sandbox::agent_io::ApprovalOrigin;
+
+    let f = Fixture::new().await;
+    f.fail("verify", false);
+    assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
+    f.ready().await;
+    f.worker.run(&f.bot_id).await.unwrap();
+    let failed = f.bot().await;
+    assert!(matches!(failed.state, BotState::Failed { .. }));
+    assert!(failed.resources.channel.is_none() && failed.work.is_none());
+    let calls = f.external.0.lock().unwrap().calls.clone();
+    let owner = tests::caller("owner");
+    let key = ApprovalOrigin::AgentKey {
+        id: Some("decider".into()),
+        sha256: Some("d".repeat(64)),
+    };
+    for origin in [ApprovalOrigin::Person, key] {
+        origin
+            .scope(async {
+                for op in [BotOperation::Enable, BotOperation::Rotate] {
+                    assert_eq!(
+                        f.service.admit(&owner, &f.bot_id, op).await,
+                        Err(BotError::Conflict)
+                    );
+                }
+                let replay = f
+                    .service
+                    .create(&owner, "creation", failed.request.clone())
+                    .await;
+                assert_eq!(replay, Ok(failed.clone()));
+            })
+            .await;
+    }
+    let unidentified = ApprovalOrigin::AgentKey {
+        id: None,
+        sha256: Some("d".repeat(64)),
+    };
+    assert_eq!(
+        unidentified
+            .scope(f.service.admit(&owner, &f.bot_id, BotOperation::Enable))
+            .await,
+        Err(BotError::Forbidden)
+    );
+    assert_eq!(f.bot().await, failed);
+    assert_eq!(f.external.0.lock().unwrap().calls, calls);
+}
+
+#[tokio::test]
+async fn bound_bot_refuses_its_own_sandbox_key_for_grants_and_creation_replay() {
+    use crate::sandbox::{
+        agent_io::ApprovalOrigin,
+        binding::{BindingEnvironmentPlan, BindingProfilePlan, BindingStore, ProviderBinding},
+        InMemorySandboxStore,
+    };
+
+    let f = Fixture::new().await;
+    f.worker.run(&f.bot_id).await.unwrap();
+    f.admit(BotOperation::Disable).await;
+    f.worker.run(&f.bot_id).await.unwrap();
+    let bot = f.bot().await;
+    let channel = bot.resources.channel.as_ref().unwrap();
+    let credentials = &bot.resources.credentials;
+    let binding = ProviderBinding::new(
+        channel.binding_id.clone(),
+        crate::SubjectId::new("manager"),
+        BindingProfilePlan {
+            owner: bot.owner.clone(),
+            organization_owned: false,
+            name: bot.request.name.clone(),
+            profile_digest: format!("sha256:{}", bot.profiles.agent.digest),
+            configuration_digest: None,
+            queue_lifetime_seconds: None,
+            session_affinity: Default::default(),
+            environment: Some(BindingEnvironmentPlan {
+                always_keep_alive: false,
+                sandbox: bot.profiles.sandbox.content.clone(),
+                workspace: bot.profiles.workspace.content.clone(),
+            }),
+            agent: bot.profiles.agent.content.clone(),
+            honoured: vec![],
+            refused: vec![],
+        },
+        credentials.agent_key_hash.clone().unwrap(),
+        crate::now_rfc3339(),
+    )
+    .unwrap();
+    let origin = ApprovalOrigin::AgentKey {
+        id: Some(credentials.agent_key_id.clone().unwrap()),
+        sha256: Some(binding.key_sha256.clone()),
+    };
+    assert_eq!(binding.resource_owner(), bot.resource_owner());
+    let bindings = Arc::new(InMemorySandboxStore::default());
+    bindings.save_binding(None, binding).await.unwrap();
+    let service = BotService::new(
+        f.store.clone(),
+        Arc::new(tests::Profiles),
+        "registered".into(),
+    )
+    .with_bindings(bindings);
+    let owner = tests::caller("owner");
+    let replay = || service.create(&owner, "creation", bot.request.clone());
+    assert_eq!(replay().await, Ok(bot.clone()));
+    origin
+        .scope(async {
+            for op in [BotOperation::Enable, BotOperation::Rotate] {
+                assert_eq!(
+                    service.admit(&owner, &f.bot_id, op).await,
+                    Err(BotError::Forbidden)
+                );
+            }
+            assert_eq!(replay().await, Err(BotError::Forbidden));
+        })
+        .await;
+    assert_eq!(f.bot().await, bot);
+}
+
+#[tokio::test]
 async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evidence() {
     use crate::sandbox::agent_io::ApprovalOrigin;
     let origin = ApprovalOrigin::AgentKey {
