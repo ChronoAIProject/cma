@@ -1,8 +1,8 @@
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
+include!("lease_client.rs");
 include!("placement_client.rs");
-
 verus! {
 
 pub fn check_sandbox_status_tag() {
