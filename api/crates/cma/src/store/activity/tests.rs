@@ -47,6 +47,40 @@ fn stored_records_and_cursors_round_trip_without_secret_inference() {
 }
 
 #[test]
+fn activity_document_keeps_the_v1_envelope_and_nested_record() {
+    let record = ActivityRecord {
+        id: ActivityId("act_fixture".into()),
+        at: "2026-01-01T00:00:00Z".into(),
+        recorded_at: Some("2025-12-30T00:00:00Z".into()),
+        actor: Some(SubjectId::new("owner-a")),
+        action: ActivityAction::Read,
+        target: None,
+        outcome: ActivityOutcome::Succeeded,
+        detail: Default::default(),
+    };
+    let mut entry = ActivityDoc::from_record(&record);
+    entry.recorded_at = DateTime::from_millis(1_767_225_600_001);
+    assert_eq!(
+        mongodb::bson::serialize_to_document(&entry).unwrap(),
+        doc! {
+            "_id": "act_fixture",
+            "document_schema_version": 1_i64,
+            "recorded_at": DateTime::from_millis(1_767_225_600_001),
+            "record": {
+                "id": "act_fixture",
+                "at": "2026-01-01T00:00:00Z",
+                "actor": "owner-a",
+                "action": "read",
+                "target": Bson::Null,
+                "outcome": {"status": "succeeded"},
+                "detail": {},
+            },
+        }
+    );
+    assert_eq!(entry.cursor(), "1767225600001:act_fixture");
+}
+
+#[test]
 fn malformed_cursors_are_rejected() {
     for value in ["", "123", "nope:id", "123:"] {
         assert!(decode_cursor(value).is_err(), "accepted {value:?}");
