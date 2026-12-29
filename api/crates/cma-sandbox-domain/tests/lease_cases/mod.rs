@@ -59,17 +59,19 @@ fn operation_budgets_and_tags_match_retained_contract() {
         assert!(from_value::<MajorOpKind>(json!(tag.to_uppercase())).is_err());
         assert!(from_value::<MajorOpKind>(json!(format!(" {tag} "))).is_err());
         assert_eq!(
-            <MajorOpKind as serde::Deserialize>::deserialize(
-                serde::de::value::U32Deserializer::<serde::de::value::Error>::new(index as u32),
-            )
+            <MajorOpKind as serde::Deserialize>::deserialize(serde::de::value::U32Deserializer::<
+                serde::de::value::Error,
+            >::new(index as u32),)
             .unwrap(),
             kind,
         );
     }
-    assert!(<MajorOpKind as serde::Deserialize>::deserialize(
-        serde::de::value::U32Deserializer::<serde::de::value::Error>::new(13),
-    )
-    .is_err());
+    assert!(
+        <MajorOpKind as serde::Deserialize>::deserialize(serde::de::value::U32Deserializer::<
+            serde::de::value::Error,
+        >::new(13),)
+        .is_err()
+    );
 
     for (phase, tag, index) in [
         (OpExecPhase::Executing, "executing", 0),
@@ -80,30 +82,25 @@ fn operation_budgets_and_tags_match_retained_contract() {
         assert!(from_value::<OpExecPhase>(json!(tag.to_uppercase())).is_err());
         assert!(from_value::<OpExecPhase>(json!(format!(" {tag} "))).is_err());
         assert_eq!(
-            <OpExecPhase as serde::Deserialize>::deserialize(
-                serde::de::value::U32Deserializer::<serde::de::value::Error>::new(index),
-            )
+            <OpExecPhase as serde::Deserialize>::deserialize(serde::de::value::U32Deserializer::<
+                serde::de::value::Error,
+            >::new(index),)
             .unwrap(),
             phase,
         );
     }
-    assert!(<OpExecPhase as serde::Deserialize>::deserialize(
-        serde::de::value::U32Deserializer::<serde::de::value::Error>::new(2),
-    )
-    .is_err());
+    assert!(
+        <OpExecPhase as serde::Deserialize>::deserialize(serde::de::value::U32Deserializer::<
+            serde::de::value::Error,
+        >::new(2),)
+        .is_err()
+    );
 }
 
 #[test]
 fn admission_uses_the_next_signed_fence_and_rejects_overflow() {
     let old: ActiveOpLease = from_value(retained()).unwrap();
-    let first = admit(
-        None,
-        " Operation ",
-        " Member ",
-        i64::MIN,
-        MajorOpKind::Turn,
-    )
-    .unwrap();
+    let first = admit(None, " Operation ", " Member ", i64::MIN, MajorOpKind::Turn).unwrap();
     assert_eq!(
         to_value(first).unwrap(),
         json!({
@@ -229,7 +226,10 @@ fn custody_advance_distinguishes_handoff_and_same_member_expiry() {
     assert_eq!(lease.take_over("next".into(), i64::MAX - 4_999), None);
     assert_eq!(lease.reacquire_expired(i64::MAX - 4_999), None);
     assert_eq!(
-        lease.reacquire_expired(i64::MAX - 5_000).unwrap().lease_until_ms,
+        lease
+            .reacquire_expired(i64::MAX - 5_000)
+            .unwrap()
+            .lease_until_ms,
         i64::MAX,
     );
 

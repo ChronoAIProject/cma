@@ -144,14 +144,16 @@ pub fn normalized_clause(clause: &[char]) -> String {
     };
     let finish = dot_end(clause, content, right);
     let mut reason = String::new();
+    let mut index = content;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             content <= index <= finish <= clause.len(),
             reason@ =~= clause@.subrange(content as int, index as int),
         decreases finish - index
     ))]
-    for index in content..finish {
+    while index < finish {
         reason.push(clause[index]);
+        index += 1;
     }
     reason
 }

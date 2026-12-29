@@ -95,10 +95,10 @@ impl ActiveOpLease {
         owner_member: String,
         admitted_at_ms: i64,
     ) -> Option<Self> {
-        let previous = match previous {
-            Some(lease) => Some((lease.op_id.as_str(), lease.op_fence)),
-            None => None,
-        };
+        let previous = previous.map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(result: (&str, u64) => ensures result.0@ == lease.op_id@, result.1 == lease.op_fence))]
+            |lease| (lease.op_id.as_str(), lease.op_fence),
+        );
         let (op_fence, lease_until_ms, deadline_at_ms) = rules::admission_terms(
             previous,
             op_id.as_str(),
@@ -157,6 +157,7 @@ impl ActiveOpLease {
     // Rule — Install checked custody and retain the original fence, operation, phase and deadline.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_custody_rule(self, replacement_text(replacement), now_ms, result)))]
     fn advance_custody(&self, replacement: Option<String>, now_ms: i64) -> Option<Self> {
+        #[expect(clippy::manual_map, reason = "Verus cannot verify Option::as_deref")]
         let replacement_name = match replacement.as_ref() {
             Some(name) => Some(name.as_str()),
             None => None,

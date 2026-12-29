@@ -21,7 +21,10 @@ fn layer2_lifecycle_reexports_the_numbered_operation_contract() {
         ActiveOpLease::effect_keys,
         domain::ActiveOpLease::effect_keys,
     );
-    same(MajorOpKind::hard_deadline, domain::MajorOpKind::hard_deadline);
+    same(
+        MajorOpKind::hard_deadline,
+        domain::MajorOpKind::hard_deadline,
+    );
 
     let op: domain::MajorOpKind = MajorOpKind::CreateWorkspace;
     let domain_lease =
