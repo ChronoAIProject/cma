@@ -2,12 +2,16 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[path = "sandbox_usage_evidence/allocated.rs"]
+mod allocated_evidence;
 mod capacity_request;
 mod completeness_uuid;
 mod range;
 mod rules;
 mod usage_amount;
 
+#[cfg(verus_keep_ghost)]
+pub use allocated_evidence::{project_interval, MinuteFact, Projection};
 #[cfg(verus_keep_ghost)]
 pub use capacity_request::RequestedCapacity;
 #[cfg(verus_keep_ghost)]

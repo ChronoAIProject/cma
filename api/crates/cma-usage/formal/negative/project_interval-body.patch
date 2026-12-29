@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_evidence/allocated.rs
++++ b/src/sandbox_usage_evidence/allocated.rs
+@@ -101,5 +101,5 @@
+         facts,
+         next_second: next,
+-        complete: next == stop,
++        complete: next != stop,
+     })
+ }

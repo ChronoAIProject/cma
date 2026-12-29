@@ -225,3 +225,31 @@ fn period_limits_rounding_and_spend_stop_preserve_exact_values() {
     policy.period_end = policy.period_start.clone();
     assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
 }
+
+#[test]
+fn minute_evidence_refuses_cursor_before_source_quantity_and_preserves_wire_fields() {
+    let mut event = event();
+    let last = project(&event, 120).unwrap();
+    assert_eq!(
+        serde_json::to_value(&last.facts[0]).unwrap(),
+        json!({
+            "part": 2, "bucket_start": 120, "started_at": 120, "ended_at": 121,
+            "quantity": {"uptime_seconds": 1, "cpu_millis_seconds": 250,
+                "memory_mib_seconds": 512, "disk_gib_seconds": 8},
+            "retained_home_seconds": 1
+        })
+    );
+
+    event.quantity.cpu_millis_seconds += 1;
+    assert_eq!(project(&event, 61), Err(UsageError::InvalidTime));
+    assert_eq!(project(&event, 120), Err(UsageError::Conflict));
+    event.ended_at = 9_223_372_036_854_775;
+    event.allocation.cpu_millis = u32::MAX;
+    assert_eq!(project(&event, 59), Err(UsageError::Overflow));
+
+    event.ended_at = 59;
+    event.quantity = UsageTotals::default();
+    let empty = project(&event, 59).unwrap();
+    assert!(empty.facts.is_empty());
+    assert_eq!((empty.next_second, empty.complete), (59, true));
+}
