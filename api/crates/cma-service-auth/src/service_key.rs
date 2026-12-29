@@ -1,17 +1,23 @@
 //! Ordinary personal keys have a different introspection contract from OAuth.
 //! This verifies identity only; a service must separately exclude worker keys.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("service_key_principal_spec.rs");
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::HeaderMap;
 use serde_json::Value;
 
-use crate::evidence::{check_key_evidence, KeyClaims};
+use crate::evidence::{check_key_evidence, is_proxy_scope, KeyClaims, KeyIdentity};
+use crate::nyx::auth_refusal;
 use crate::{bounded_text, permissions::allows_permission, AuthError, NyxIdAuth};
 
 pub(crate) mod prefix;
 pub(crate) mod service_id;
 
-// formal: core — Recognize the two exact service-key prefixes at the start of the token. | service_key::prefix::has_key_prefix
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_key_token_classification(token, result)))]
 pub fn is_service_key(token: &str) -> bool {
     prefix::has_key_prefix(token.as_bytes())
 }
@@ -23,6 +29,7 @@ pub struct ServiceKeyAuth {
 }
 
 /// No fabricated expiry: NyxID may explicitly verify a nonexpiring key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug)]
 pub struct ServiceKeyPrincipal {
     pub subject: String,
@@ -34,7 +41,7 @@ pub struct ServiceKeyPrincipal {
 }
 
 impl ServiceKeyPrincipal {
-    // formal: core — Allow the requested permission or the exact service admin grant. | permissions::allows_permission
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_key_requirement(self, permission, result)))]
     pub fn require(&self, permission: &str) -> Result<(), AuthError> {
         if allows_permission(&self.permissions, permission, &self.admin_permission) {
             Ok(())
@@ -103,18 +110,20 @@ impl ServiceKeyAuth {
                 .and_then(Value::as_str)
                 .filter(|value| bounded_text(value, 512))
         };
-        let identity_matches = evidence.get("iss").and_then(Value::as_str)
-            == Some(&self.identity.issuer)
-            && evidence.get("aud").and_then(Value::as_str) == Some(&self.service_id)
-            && evidence.get("token_type").and_then(Value::as_str) == Some("api_key")
-            && evidence
-                .get("scope")
-                .and_then(Value::as_str)
-                .is_some_and(|scope| scope.split_whitespace().any(|value| value == "proxy"))
-            && evidence.get("resource").is_none_or(Value::is_null);
         let claims = KeyClaims {
             active: evidence.get("active").and_then(Value::as_bool),
-            identity_matches,
+            identity: KeyIdentity {
+                issuer: evidence.get("iss").and_then(Value::as_str),
+                audience: evidence.get("aud").and_then(Value::as_str),
+                token_type: evidence.get("token_type").and_then(Value::as_str),
+                proxy_scope: evidence
+                    .get("scope")
+                    .and_then(Value::as_str)
+                    .is_some_and(|scope| scope.split_whitespace().any(is_proxy_scope)),
+                has_resource: evidence
+                    .get("resource")
+                    .is_some_and(|value| !value.is_null()),
+            },
             subject: text("sub"),
             key_id: text("jti"),
             issued_at: evidence.get("iat").and_then(Value::as_u64),
@@ -135,8 +144,14 @@ impl ServiceKeyAuth {
                     })
                     .collect()
             });
-        let (subject, key_id, issued_at, expires_at, permissions) =
-            check_key_evidence(claims, now, permissions)?;
+        let (subject, key_id, issued_at, expires_at, permissions) = check_key_evidence(
+            claims,
+            &self.identity.issuer,
+            &self.service_id,
+            now,
+            permissions,
+        )
+        .map_err(auth_refusal)?;
         Ok(ServiceKeyPrincipal {
             subject: subject.to_owned(),
             permissions,

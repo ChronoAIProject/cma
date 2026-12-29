@@ -14,14 +14,42 @@ pub type AccessEvidence = (String, Vec<String>, u64);
 pub type KeyEvidence<'a> = (&'a str, &'a str, u64, Option<u64>, Vec<String>);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct KeyIdentity<'a> {
+    pub issuer: Option<&'a str>,
+    pub audience: Option<&'a str>,
+    pub token_type: Option<&'a str>,
+    pub proxy_scope: bool,
+    pub has_resource: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct KeyClaims<'a> {
     pub active: Option<bool>,
-    pub identity_matches: bool,
+    pub identity: KeyIdentity<'a>,
     pub subject: Option<&'a str>,
     pub key_id: Option<&'a str>,
     pub issued_at: Option<u64>,
     // Missing, present but malformed, and present with an integer are distinct.
     pub expires_at: Option<Option<u64>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures proxy_scope_word(scope, result)))]
+pub fn is_proxy_scope(scope: &str) -> bool {
+    scope == "proxy"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == key_identity_matches(identity, issuer, audience)))]
+pub fn matches_key_identity(identity: &KeyIdentity<'_>, issuer: &str, audience: &str) -> bool {
+    let (Some(asserted_issuer), Some(asserted_audience), Some(token_type)) =
+        (identity.issuer, identity.audience, identity.token_type)
+    else {
+        return false;
+    };
+    asserted_issuer == issuer
+        && asserted_audience == audience
+        && token_type == "api_key"
+        && identity.proxy_scope
+        && !identity.has_resource
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -48,17 +76,21 @@ pub fn check_access_evidence(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_evidence_rule(&claims, now, permissions, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_evidence_rule(&claims, issuer, audience, now, permissions, result)))]
 pub fn check_key_evidence<'a>(
     claims: KeyClaims<'a>,
+    issuer: &str,
+    audience: &str,
     now: u64,
     permissions: Option<Vec<String>>,
 ) -> Result<KeyEvidence<'a>, EvidenceRefusal> {
     match claims.active {
         None => return Err(EvidenceRefusal::Unavailable),
         Some(false) => return Err(EvidenceRefusal::Unauthenticated),
-        Some(true) if !claims.identity_matches => return Err(EvidenceRefusal::Unauthenticated),
         Some(true) => (),
+    }
+    if !matches_key_identity(&claims.identity, issuer, audience) {
+        return Err(EvidenceRefusal::Unauthenticated);
     }
     let (Some(subject), Some(key_id), Some(iat)) =
         (claims.subject, claims.key_id, claims.issued_at)
@@ -70,7 +102,7 @@ pub fn check_key_evidence<'a>(
     }
     let exp = match claims.expires_at {
         None => None,
-        Some(Some(exp)) if exp > now && exp > iat => Some(exp),
+        Some(Some(exp)) if exp > now => Some(exp),
         _ => return Err(EvidenceRefusal::Unauthenticated),
     };
     match permissions {

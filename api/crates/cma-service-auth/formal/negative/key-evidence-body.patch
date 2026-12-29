@@ -1,6 +1,6 @@
 --- a/src/evidence.rs
 +++ b/src/evidence.rs
-@@ -73,2 +73,3 @@
-         Some(Some(exp)) if exp > now && exp > iat => Some(exp),
+@@ -105,2 +105,3 @@
+         Some(Some(exp)) if exp > now => Some(exp),
 +        Some(None) => None,
          _ => return Err(EvidenceRefusal::Unauthenticated),
