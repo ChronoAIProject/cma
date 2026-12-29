@@ -1,0 +1,7 @@
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -68,3 +68,3 @@
+             Self::High => "high",
+-            Self::XHigh => "xhigh",
++            Self::XHigh => "high",
+         }

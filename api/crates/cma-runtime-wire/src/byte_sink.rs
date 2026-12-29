@@ -121,3 +121,51 @@ pub fn optional_field_u32(sink: &mut impl ByteSink, value: Option<&str>) {
         sink.append(&[0]);
     }
 }
+
+// Rule — Render each digest byte as two lowercase hexadecimal characters, high nibble first.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_hex_rule(bytes@, result@)))]
+pub fn digest_hex(bytes: &[u8; 32]) -> String {
+    let mut output = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= 32, digest_hex_rule(bytes@.take(i as int), output@),
+        decreases 32 - i,
+    ))]
+    while i < 32 {
+        let byte = bytes[i];
+        let high = byte / 16;
+        let low = byte % 16;
+        let high = if high < 10 {
+            b'0' + high
+        } else {
+            b'a' + (high - 10)
+        };
+        let low = if low < 10 {
+            b'0' + low
+        } else {
+            b'a' + (low - 10)
+        };
+        output.push(high as char);
+        output.push(low as char);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(bytes@.take(i as int + 1).drop_last() =~= bytes@.take(i as int));
+            assert(output@[2 * i as int] == hexadecimal_digit(byte as int / 16));
+            assert(output@[2 * i as int + 1] == hexadecimal_digit(byte as int % 16));
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(bytes@.take(i as int) =~= bytes@);
+    }
+    output
+}
+
+// Rule — Accept only the exact stored spelling of the computed digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == digest_matches_rule(stored@, computed@),
+))]
+pub fn digest_matches(stored: &str, computed: &str) -> bool {
+    stored == computed
+}

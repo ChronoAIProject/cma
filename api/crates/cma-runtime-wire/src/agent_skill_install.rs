@@ -18,12 +18,8 @@ pub struct AgentSkillInstallRequest {
     pub upgrade: Option<Box<AgentSkillUpgrade>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AgentSkillInstallRequest",
-    rename = "AgentSkillInstallRequest",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkillInstallRequest", deny_unknown_fields)]
 struct AgentSkillInstallRequestEncoding {
     pub operation_id: String,
     pub request_sha256: String,
@@ -33,17 +29,42 @@ struct AgentSkillInstallRequestEncoding {
     pub upgrade: Option<Box<AgentSkillUpgrade>>,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkillInstallRequest", deny_unknown_fields)]
+struct AgentSkillInstallRequestEncodingRef<'a> {
+    pub operation_id: &'a String,
+    pub request_sha256: &'a String,
+    pub agent_id: &'a AgentSlot,
+    pub skill: &'a AgentSkill,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: &'a Option<Box<AgentSkillUpgrade>>,
+}
+
 impl Serialize for AgentSkillInstallRequest {
     // formal: no decision — Pass the retained fields through the generated serializer.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillInstallRequestEncoding::serialize(self, serializer)
+        AgentSkillInstallRequestEncodingRef {
+            operation_id: &self.operation_id,
+            request_sha256: &self.request_sha256,
+            agent_id: &self.agent_id,
+            skill: &self.skill,
+            upgrade: &self.upgrade,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkillInstallRequest {
     // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillInstallRequestEncoding::deserialize(deserializer)
+        let value = AgentSkillInstallRequestEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            operation_id: value.operation_id,
+            request_sha256: value.request_sha256,
+            agent_id: value.agent_id,
+            skill: value.skill,
+            upgrade: value.upgrade,
+        })
     }
 }
 
@@ -56,12 +77,8 @@ pub struct AgentSkillUpgrade {
     pub previous_receipt: Option<AgentSkillInstallReceipt>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AgentSkillUpgrade",
-    rename = "AgentSkillUpgrade",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkillUpgrade", deny_unknown_fields)]
 struct AgentSkillUpgradeEncoding {
     pub sequence: u64,
     pub previous: AgentSkill,
@@ -69,17 +86,36 @@ struct AgentSkillUpgradeEncoding {
     pub previous_receipt: Option<AgentSkillInstallReceipt>,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkillUpgrade", deny_unknown_fields)]
+struct AgentSkillUpgradeEncodingRef<'a> {
+    pub sequence: &'a u64,
+    pub previous: &'a AgentSkill,
+    /// Absent only for a skill materialized with the immutable Agent home.
+    pub previous_receipt: &'a Option<AgentSkillInstallReceipt>,
+}
+
 impl Serialize for AgentSkillUpgrade {
     // formal: no decision — Pass the retained fields through the generated serializer.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillUpgradeEncoding::serialize(self, serializer)
+        AgentSkillUpgradeEncodingRef {
+            sequence: &self.sequence,
+            previous: &self.previous,
+            previous_receipt: &self.previous_receipt,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkillUpgrade {
     // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillUpgradeEncoding::deserialize(deserializer)
+        let value = AgentSkillUpgradeEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            sequence: value.sequence,
+            previous: value.previous,
+            previous_receipt: value.previous_receipt,
+        })
     }
 }
 
@@ -200,12 +236,8 @@ pub struct AgentSkillInstallReceipt {
     pub archive_sha256: String,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AgentSkillInstallReceipt",
-    rename = "AgentSkillInstallReceipt",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkillInstallReceipt", deny_unknown_fields)]
 struct AgentSkillInstallReceiptEncoding {
     pub operation_id: String,
     pub request_sha256: String,
@@ -214,17 +246,41 @@ struct AgentSkillInstallReceiptEncoding {
     pub archive_sha256: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkillInstallReceipt", deny_unknown_fields)]
+struct AgentSkillInstallReceiptEncodingRef<'a> {
+    pub operation_id: &'a String,
+    pub request_sha256: &'a String,
+    pub agent_id: &'a AgentSlot,
+    pub skill_id: &'a String,
+    pub archive_sha256: &'a String,
+}
+
 impl Serialize for AgentSkillInstallReceipt {
     // formal: no decision — Pass the retained fields through the generated serializer.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillInstallReceiptEncoding::serialize(self, serializer)
+        AgentSkillInstallReceiptEncodingRef {
+            operation_id: &self.operation_id,
+            request_sha256: &self.request_sha256,
+            agent_id: &self.agent_id,
+            skill_id: &self.skill_id,
+            archive_sha256: &self.archive_sha256,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkillInstallReceipt {
     // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillInstallReceiptEncoding::deserialize(deserializer)
+        let value = AgentSkillInstallReceiptEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            operation_id: value.operation_id,
+            request_sha256: value.request_sha256,
+            agent_id: value.agent_id,
+            skill_id: value.skill_id,
+            archive_sha256: value.archive_sha256,
+        })
     }
 }
 impl AgentSkillInstallReceipt {

@@ -53,3 +53,26 @@ fn framing_keeps_both_widths_and_streams_in_order() {
         "d3fd373f7e76cb3409736a408b6936626dc4d6ebfab8eff6ae36cc5e049959d1"
     );
 }
+
+#[test]
+fn digest_hex_preserves_every_lowercase_nibble() {
+    let input = [
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99,
+        0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60,
+        0x70, 0x80,
+    ];
+    assert_eq!(
+        cma_runtime_wire::byte_sink::digest_hex(&input),
+        "0123456789abcdefffeeddccbbaa998877665544332211001020304050607080"
+    );
+}
+
+#[test]
+fn digest_match_retains_exact_spelling() {
+    use cma_runtime_wire::byte_sink::digest_matches;
+    let canonical = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert!(digest_matches(canonical, canonical));
+    assert!(!digest_matches(&canonical.to_uppercase(), canonical));
+    assert!(!digest_matches(&canonical[1..], canonical));
+    assert!(!digest_matches(&format!("{canonical} "), canonical));
+}

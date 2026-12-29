@@ -117,6 +117,11 @@ verus! { proof fn distinguish() { assume_specification_notes(); } }
                 self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] verus_trait_impl! {{ {content} }} }}",
                           code="INV-CFG")
 
+    def test_qualified_ghost_proof_statement_does_not_admit_rust_statements(self):
+        self.scan("fn f() { #[cfg(verus_keep_ghost)] ::vstd::prelude::proof! { assert(true); } }")
+        self.scan("fn f() { #[cfg(verus_keep_ghost)] ::vstd::prelude::proof_decl! { let ghost x = 0; } }")
+        self.scan("fn f() { #[cfg(verus_keep_ghost)] proof! { hidden(); } }", code="INV-CFG")
+
     def test_path_attributes_cannot_redirect_the_module_scan(self):
         self.write("outside.rs", "#[verifier::external_body] fn check() {}")
         for source in (

@@ -1,29 +1,32 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use crate::byte_sink::{
+    append_u64, bytes_field_u64, digest_hex, digest_matches, field_u64, optional_field_u64,
+    ByteSink,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+
+#[cfg(verus_keep_ghost)]
+include!("agent_spec.rs");
 /// Stable slot identity. It is always the owning agent's identifier.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentSlot(pub String);
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "AgentSlot", rename = "AgentSlot", transparent)]
-struct AgentSlotEncoding(pub String);
-
 impl Serialize for AgentSlot {
     // formal: no decision — Pass the data through the generated serializer.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSlotEncoding::serialize(self, serializer)
+        self.0.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSlot {
     // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSlotEncoding::deserialize(deserializer)
+        String::deserialize(deserializer).map(Self)
     }
 }
 
@@ -40,20 +43,23 @@ impl AgentSlot {
 }
 
 /// Model reasoning setting supported by the agent profile.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ReasoningEffort {
     Minimal,
     Low,
     #[default]
     Medium,
     High,
-    #[serde(rename = "xhigh")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "xhigh"))]
     XHigh,
 }
 
 impl ReasoningEffort {
-    // formal: no decision — Emit the fixed, distinct label of each unit variant.
+    // Rule — Emit the stable text used by this reasoning effort in request identities.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result.spec_bytes() == reasoning_label(self)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Minimal => "minimal",
@@ -69,8 +75,10 @@ impl ReasoningEffort {
 pub type ThinkingEffort = ReasoningEffort;
 
 /// Authority granted to an agent inside the outer sandbox.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum PermissionLevel {
     #[default]
     Guarded,
@@ -78,17 +86,25 @@ pub enum PermissionLevel {
 }
 
 /// Runtime choices carried on every agent open.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeOptions {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub model: Option<String>,
     pub reasoning_effort: ReasoningEffort,
     pub permission: PermissionLevel,
     pub own_credential: bool,
     /// Put the complete provider process behind an independent filesystem,
     /// process and network boundary. This requires the pinned runtime's bwrap.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub isolated_agent: bool,
     pub working_directory: String,
     pub home_directory: String,
@@ -107,8 +123,8 @@ pub struct AgentSkill {
     pub source_url: String,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "AgentSkill", rename = "AgentSkill", deny_unknown_fields)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkill", deny_unknown_fields)]
 struct AgentSkillEncoding {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,114 +135,197 @@ struct AgentSkillEncoding {
     pub source_url: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkill", deny_unknown_fields)]
+struct AgentSkillEncodingRef<'a> {
+    pub id: &'a String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: &'a Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: &'a Option<String>,
+    pub archive_sha256: &'a String,
+    pub source_url: &'a String,
+}
+
 impl Serialize for AgentSkill {
     // formal: no decision — Pass the data through the generated serializer.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillEncoding::serialize(self, serializer)
+        AgentSkillEncodingRef {
+            id: &self.id,
+            name: &self.name,
+            version: &self.version,
+            archive_sha256: &self.archive_sha256,
+            source_url: &self.source_url,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkill {
     // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillEncoding::deserialize(deserializer)
+        let value = AgentSkillEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            id: value.id,
+            name: value.name,
+            version: value.version,
+            archive_sha256: value.archive_sha256,
+            source_url: value.source_url,
+        })
     }
 }
 
 /// Agent-profile material to render into a provider-specific home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentHomeRequest {
     pub operation_id: String,
     pub request_sha256: String,
     pub options: RuntimeOptions,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub system_prompt: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub skills: Vec<AgentSkill>,
 }
 
 impl AgentHomeRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Construct the request and attach its computed digest. | sha2 | The arguments are converted before the checked field projection and the digest is supplied by sha2. | agent::AgentHomeRequest::from_fields
     pub fn new(
         operation_id: impl Into<String>,
         options: RuntimeOptions,
         system_prompt: impl Into<String>,
         skills: Vec<AgentSkill>,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            options,
-            system_prompt: system_prompt.into(),
-            skills,
-        };
+        let mut request =
+            Self::from_fields(operation_id.into(), options, system_prompt.into(), skills);
         request.request_sha256 = request.computed_sha256();
         request
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-    pub fn computed_sha256(&self) -> String {
-        let mut digest = Sha256::new();
-        digest.update(b"chrono.agent.home.request.v1\0");
-        options_field(&mut digest, &self.options);
-        field(&mut digest, &self.system_prompt);
-        skills_field(&mut digest, &self.skills);
-        hex(&digest.finalize())
+    // Rule — Preserve the input fields and initialize an empty digest before hashing.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures agent_home_construction(&result, &operation_id, &options, &system_prompt, &skills),
+    ))]
+    pub fn from_fields(
+        operation_id: String,
+        options: RuntimeOptions,
+        system_prompt: String,
+        skills: Vec<AgentSkill>,
+    ) -> Self {
+        Self {
+            operation_id,
+            request_sha256: String::new(),
+            options,
+            system_prompt,
+            skills,
+        }
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // Rule — Frame the retained options, prompt and skill declarations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures agent_home_bytes_rule(old(sink).written(), final(sink).written(), self),
+    ))]
+    pub fn write_sha256_input(&self, sink: &mut impl ByteSink) {
+        sink.append("chrono.agent.home.request.v1\0".as_bytes());
+        options_field(sink, &self.options);
+        field_u64(sink, self.system_prompt.as_str());
+        skills_field(sink, &self.skills);
+    }
+
+    // formal: core — Encode the covered request bytes and return their lowercase digest. | sha2 | The streaming encoder owns the byte sequence and sha2 owns the hash. | agent::AgentHomeRequest::write_sha256_input
+    pub fn computed_sha256(&self) -> String {
+        let mut digest = Sha256::new();
+        self.write_sha256_input(&mut digest);
+        digest_hex(&digest.finalize().into())
+    }
+
+    // formal: core — Compare the stored digest with the computed digest. | sha2 | Compute the library digest before the exact validated text comparison. | byte_sink::digest_matches
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        digest_matches(&self.request_sha256, &self.computed_sha256())
     }
 }
 
 /// Open one agent after its home and worktree exist.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentOpenRequest {
     pub operation_id: String,
     pub request_sha256: String,
     pub options: RuntimeOptions,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub resume_conversation: Option<String>,
 }
 
 impl AgentOpenRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Construct the request and attach its computed digest. | sha2 | The arguments are converted before the checked field projection and the digest is supplied by sha2. | agent::AgentOpenRequest::from_fields
     pub fn new(
         operation_id: impl Into<String>,
         options: RuntimeOptions,
         resume_conversation: Option<String>,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            options,
-            resume_conversation,
-        };
+        let mut request = Self::from_fields(operation_id.into(), options, resume_conversation);
         request.request_sha256 = request.computed_sha256();
         request
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-    pub fn computed_sha256(&self) -> String {
-        let mut digest = Sha256::new();
-        digest.update(b"chrono.agent.open.request.v1\0");
-        options_field(&mut digest, &self.options);
-        optional_field(&mut digest, self.resume_conversation.as_deref());
-        hex(&digest.finalize())
+    // Rule — Preserve the input fields and initialize an empty digest before hashing.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures agent_open_construction(&result, &operation_id, &options, &resume_conversation),
+    ))]
+    pub fn from_fields(
+        operation_id: String,
+        options: RuntimeOptions,
+        resume_conversation: Option<String>,
+    ) -> Self {
+        Self {
+            operation_id,
+            request_sha256: String::new(),
+            options,
+            resume_conversation,
+        }
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // Rule — Frame the retained options and optional resumed conversation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures agent_open_bytes_rule(old(sink).written(), final(sink).written(), self),
+    ))]
+    pub fn write_sha256_input(&self, sink: &mut impl ByteSink) {
+        sink.append("chrono.agent.open.request.v1\0".as_bytes());
+        options_field(sink, &self.options);
+        let conversation = match &self.resume_conversation {
+            Some(value) => Some(value.as_str()),
+            None => None,
+        };
+        optional_field_u64(sink, conversation);
+    }
+
+    // formal: core — Encode the covered request bytes and return their lowercase digest. | sha2 | The streaming encoder owns the byte sequence and sha2 owns the hash. | agent::AgentOpenRequest::write_sha256_input
+    pub fn computed_sha256(&self) -> String {
+        let mut digest = Sha256::new();
+        self.write_sha256_input(&mut digest);
+        digest_hex(&digest.finalize().into())
+    }
+
+    // formal: core — Compare the stored digest with the computed digest. | sha2 | Compute the library digest before the exact validated text comparison. | byte_sink::digest_matches
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        digest_matches(&self.request_sha256, &self.computed_sha256())
     }
 }
 
 /// Stop one agent process while retaining its durable home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentCloseRequest {
     pub operation_id: String,
     pub request_sha256: String,
@@ -234,31 +333,53 @@ pub struct AgentCloseRequest {
 }
 
 impl AgentCloseRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Construct the request and attach its computed digest. | sha2 | The arguments are converted before the checked field projection and the digest is supplied by sha2. | agent::AgentCloseRequest::from_fields
     pub fn new(operation_id: impl Into<String>, agent_id: AgentSlot) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            agent_id,
-        };
+        let mut request = Self::from_fields(operation_id.into(), agent_id);
         request.request_sha256 = request.computed_sha256();
         request
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-    pub fn computed_sha256(&self) -> String {
-        agent_mutation_sha256(b"chrono.agent.close.request.v1\0", &self.agent_id)
+    // Rule — Preserve the input fields and initialize an empty digest before hashing.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures agent_close_construction(&result, &operation_id, &agent_id),
+    ))]
+    pub fn from_fields(operation_id: String, agent_id: AgentSlot) -> Self {
+        Self {
+            operation_id,
+            request_sha256: String::new(),
+            agent_id,
+        }
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // Rule — Frame the exact Agent slot under the operation domain.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures agent_close_bytes_rule(old(sink).written(), final(sink).written(), self),
+    ))]
+    pub fn write_sha256_input(&self, sink: &mut impl ByteSink) {
+        sink.append("chrono.agent.close.request.v1\0".as_bytes());
+        field_u64(sink, self.agent_id.0.as_str());
+    }
+
+    // formal: core — Encode the covered request bytes and return their lowercase digest. | sha2 | The streaming encoder owns the byte sequence and sha2 owns the hash. | agent::AgentCloseRequest::write_sha256_input
+    pub fn computed_sha256(&self) -> String {
+        let mut digest = Sha256::new();
+        self.write_sha256_input(&mut digest);
+        digest_hex(&digest.finalize().into())
+    }
+
+    // formal: core — Compare the stored digest with the computed digest. | sha2 | Compute the library digest before the exact validated text comparison. | byte_sink::digest_matches
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        digest_matches(&self.request_sha256, &self.computed_sha256())
     }
 }
 
 /// Remove one stopped agent's durable home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentHomeRemoveRequest {
     pub operation_id: String,
     pub request_sha256: String,
@@ -266,62 +387,90 @@ pub struct AgentHomeRemoveRequest {
 }
 
 impl AgentHomeRemoveRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Construct the request and attach its computed digest. | sha2 | The arguments are converted before the checked field projection and the digest is supplied by sha2. | agent::AgentHomeRemoveRequest::from_fields
     pub fn new(operation_id: impl Into<String>, agent_id: AgentSlot) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            agent_id,
-        };
+        let mut request = Self::from_fields(operation_id.into(), agent_id);
         request.request_sha256 = request.computed_sha256();
         request
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-    pub fn computed_sha256(&self) -> String {
-        agent_mutation_sha256(b"chrono.agent.home.remove.request.v1\0", &self.agent_id)
+    // Rule — Preserve the input fields and initialize an empty digest before hashing.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures agent_remove_construction(&result, &operation_id, &agent_id),
+    ))]
+    pub fn from_fields(operation_id: String, agent_id: AgentSlot) -> Self {
+        Self {
+            operation_id,
+            request_sha256: String::new(),
+            agent_id,
+        }
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // Rule — Frame the exact Agent slot under the operation domain.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures agent_remove_bytes_rule(old(sink).written(), final(sink).written(), self),
+    ))]
+    pub fn write_sha256_input(&self, sink: &mut impl ByteSink) {
+        sink.append("chrono.agent.home.remove.request.v1\0".as_bytes());
+        field_u64(sink, self.agent_id.0.as_str());
+    }
+
+    // formal: core — Encode the covered request bytes and return their lowercase digest. | sha2 | The streaming encoder owns the byte sequence and sha2 owns the hash. | agent::AgentHomeRemoveRequest::write_sha256_input
+    pub fn computed_sha256(&self) -> String {
+        let mut digest = Sha256::new();
+        self.write_sha256_input(&mut digest);
+        digest_hex(&digest.finalize().into())
+    }
+
+    // formal: core — Compare the stored digest with the computed digest. | sha2 | Compute the library digest before the exact validated text comparison. | byte_sink::digest_matches
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        digest_matches(&self.request_sha256, &self.computed_sha256())
     }
 }
 
 /// One relative file materialized beneath an agent home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeFile {
     pub path: String,
     pub bytes: Vec<u8>,
 }
 
 /// One relative link materialized beneath an agent home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSymlink {
     pub path: String,
     pub target: String,
 }
 
 /// Provider-specific home plan transported without interpreting its contents.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentHomePlan {
     pub operation_id: String,
     pub request_sha256: String,
     pub agent_id: AgentSlot,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub files: Vec<HomeFile>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub symlinks: Vec<HomeSymlink>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub skills: Vec<AgentSkill>,
 }
 
 /// Exact process launch for one agent slot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentLaunch {
     pub operation_id: String,
     pub request_sha256: String,
@@ -329,138 +478,224 @@ pub struct AgentLaunch {
     pub cwd: String,
     pub home: String,
     pub program: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub args: Vec<String>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub env: BTreeMap<String, String>,
 }
 
 impl AgentHomePlan {
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // Rule — Frame every file and link in retained order, including the original file bytes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures agent_plan_bytes_rule(old(sink).written(), final(sink).written(), self),
+    ))]
+    pub fn write_sha256_input(&self, sink: &mut impl ByteSink) {
+        sink.append("chrono.agent.home.plan.v1\0".as_bytes());
+        field_u64(sink, self.agent_id.0.as_str());
+        let files = self.files.as_slice();
+        append_u64(sink, files.len() as u64);
+        let mut i = 0;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost start = sink.written(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= files@.len(),
+                sink.written() =~= start + file_entries(files@.take(i as int)),
+            decreases files@.len() - i,
+        ))]
+        while i < files.len() {
+            field_u64(sink, files[i].path.as_str());
+            bytes_field_u64(sink, files[i].bytes.as_slice());
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                reveal_with_fuel(file_entries, 2);
+                assert(files@.take(i as int + 1).drop_last() =~= files@.take(i as int));
+            }
+            i += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(files@.take(i as int) =~= self.files@);
+        }
+        let links = self.symlinks.as_slice();
+        append_u64(sink, links.len() as u64);
+        let mut i = 0;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost start_links = sink.written(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= links@.len(),
+                sink.written() =~= start_links + link_entries(links@.take(i as int)),
+            decreases links@.len() - i,
+        ))]
+        while i < links.len() {
+            field_u64(sink, links[i].path.as_str());
+            field_u64(sink, links[i].target.as_str());
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                reveal_with_fuel(link_entries, 2);
+                assert(links@.take(i as int + 1).drop_last() =~= links@.take(i as int));
+            }
+            i += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(links@.take(i as int) =~= self.symlinks@);
+        }
+        skills_field(sink, &self.skills);
+    }
+
+    // formal: core — Stream the retained materialization bytes and digest them. | sha2 | The encoder provides file and link framing and sha2 provides the hash. | agent::AgentHomePlan::write_sha256_input
     pub fn payload_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.agent.home.plan.v1\0");
-        field(&mut digest, self.agent_id.as_str());
-        count(&mut digest, self.files.len());
-        for file in &self.files {
-            field(&mut digest, &file.path);
-            bytes_field(&mut digest, &file.bytes);
-        }
-        count(&mut digest, self.symlinks.len());
-        for link in &self.symlinks {
-            field(&mut digest, &link.path);
-            field(&mut digest, &link.target);
-        }
-        skills_field(&mut digest, &self.skills);
-        hex(&digest.finalize())
+        self.write_sha256_input(&mut digest);
+        digest_hex(&digest.finalize().into())
     }
 }
 
 impl AgentLaunch {
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // Rule — Frame the launch domain, slot, directories, command and ordered arguments.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures launch_prefix_rule(old(sink).written(), final(sink).written(), self),
+    ))]
+    pub fn write_sha256_prefix(&self, sink: &mut impl ByteSink) {
+        sink.append("chrono.agent.launch.v1\0".as_bytes());
+        field_u64(sink, self.agent_id.0.as_str());
+        field_u64(sink, self.cwd.as_str());
+        field_u64(sink, self.home.as_str());
+        field_u64(sink, self.program.as_str());
+        let args = self.args.as_slice();
+        append_u64(sink, args.len() as u64);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost start = sink.written(); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= args@.len(),
+                sink.written() =~= start + argument_entries(args@.take(i as int)),
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            field_u64(sink, args[i].as_str());
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                reveal_with_fuel(argument_entries, 2);
+                assert(args@.take(i as int + 1).drop_last() =~= args@.take(i as int));
+            }
+            i += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(args@.take(i as int) =~= self.args@);
+        }
+    }
+
+    // formal: core — Stream the launch prefix and its sorted environment and digest those bytes. | BTreeMap and sha2 | The standard map supplies ordered entries and sha2 supplies the hash. | agent::AgentLaunch::write_sha256_prefix
     pub fn payload_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.agent.launch.v1\0");
-        field(&mut digest, self.agent_id.as_str());
-        field(&mut digest, &self.cwd);
-        field(&mut digest, &self.home);
-        field(&mut digest, &self.program);
-        count(&mut digest, self.args.len());
-        for argument in &self.args {
-            field(&mut digest, argument);
-        }
-        count(&mut digest, self.env.len());
+        self.write_sha256_prefix(&mut digest);
+        append_u64(&mut digest, self.env.len() as u64);
         for (name, value) in &self.env {
-            field(&mut digest, name);
-            field(&mut digest, value);
+            field_u64(&mut digest, name);
+            field_u64(&mut digest, value);
         }
-        hex(&digest.finalize())
+        digest_hex(&digest.finalize().into())
     }
 }
 
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn agent_mutation_sha256(prefix: &[u8], agent_id: &AgentSlot) -> String {
-    let mut digest = Sha256::new();
-    digest.update(prefix);
-    field(&mut digest, agent_id.as_str());
-    hex(&digest.finalize())
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn options_field(digest: &mut Sha256, options: &RuntimeOptions) {
-    optional_field(digest, options.model.as_deref());
-    field(digest, options.reasoning_effort.as_str());
-    field(
-        digest,
+// Rule — Append the runtime options in their retained order and append the isolation tag only when enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures options_field_rule(old(sink).written(), final(sink).written(), options),
+))]
+pub fn options_field(sink: &mut impl ByteSink, options: &RuntimeOptions) {
+    let model = match &options.model {
+        Some(model) => Some(model.as_str()),
+        None => None,
+    };
+    optional_field_u64(sink, model);
+    field_u64(sink, options.reasoning_effort.as_str());
+    field_u64(
+        sink,
         match options.permission {
             PermissionLevel::Guarded => "guarded",
             PermissionLevel::Autonomous => "autonomous",
         },
     );
-    digest.update([u8::from(options.own_credential)]);
-    field(digest, &options.working_directory);
-    field(digest, &options.home_directory);
-    field(digest, options.slot.as_str());
-    // Existing, non-isolated operations retain their durable request identity.
+    sink.append(if options.own_credential { &[1] } else { &[0] });
+    field_u64(sink, options.working_directory.as_str());
+    field_u64(sink, options.home_directory.as_str());
+    field_u64(sink, options.slot.0.as_str());
     if options.isolated_agent {
-        field(digest, "isolated-agent-v1");
+        field_u64(sink, "isolated-agent-v1");
     }
 }
 
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn skills_field(digest: &mut Sha256, skills: &[AgentSkill]) {
-    count(digest, skills.len());
-    for skill in skills {
-        field(digest, &skill.id);
-        optional_field(digest, skill.version.as_deref());
-        field(digest, &skill.archive_sha256);
+// Rule — Frame skill IDs, optional versions and digests, and add the names table only when any name exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures skills_field_rule(old(sink).written(), final(sink).written(), skills@),
+))]
+pub fn skills_field(sink: &mut impl ByteSink, skills: &[AgentSkill]) {
+    append_u64(sink, skills.len() as u64);
+    let mut i = 0;
+    let mut has_name = false;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost start = sink.written(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= skills@.len(),
+            sink.written() =~= start + unnamed_skills(skills@.take(i as int)),
+            has_name == (exists |j: int| 0 <= j < i && #[trigger] skills@[j].name.is_some()),
+        decreases skills@.len() - i,
+    ))]
+    while i < skills.len() {
+        let skill = &skills[i];
+        field_u64(sink, skill.id.as_str());
+        let version = match &skill.version {
+            Some(value) => Some(value.as_str()),
+            None => None,
+        };
+        optional_field_u64(sink, version);
+        field_u64(sink, skill.archive_sha256.as_str());
+        has_name = has_name || skill.name.is_some();
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(unnamed_skills, 2);
+            assert(skills@.take(i as int + 1).drop_last() =~= skills@.take(i as int));
+        }
+        i += 1;
     }
-    // Preserve existing unnamed intents while binding all newly resolved names.
-    if skills.iter().any(|skill| skill.name.is_some()) {
-        field(digest, "skill-names-v1");
-        count(digest, skills.len());
-        for skill in skills {
-            optional_field(digest, skill.name.as_deref());
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(skills@.take(i as int) =~= skills@);
+        assert(sink.written() =~= old(sink).written() + be_u64(skills@.len() as u64)
+            + unnamed_skills(skills@));
+    }
+    if has_name {
+        field_u64(sink, "skill-names-v1");
+        append_u64(sink, skills.len() as u64);
+        let mut i = 0;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost start_names = sink.written(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= skills@.len(),
+                sink.written() =~= start_names + skill_names(skills@.take(i as int)),
+            decreases skills@.len() - i,
+        ))]
+        while i < skills.len() {
+            let name = match &skills[i].name {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            };
+            optional_field_u64(sink, name);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                reveal_with_fuel(skill_names, 2);
+                assert(skills@.take(i as int + 1).drop_last() =~= skills@.take(i as int));
+            }
+            i += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(skills@.take(i as int) =~= skills@);
+            assert(sink.written() =~= start_names + skill_names(skills@));
         }
     }
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn optional_field(digest: &mut Sha256, value: Option<&str>) {
-    match value {
-        Some(value) => {
-            digest.update([1]);
-            field(digest, value);
-        }
-        None => digest.update([0]),
-    }
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn bytes_field(digest: &mut Sha256, value: &[u8]) {
-    count(digest, value.len());
-    digest.update(value);
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn field(digest: &mut Sha256, value: &str) {
-    bytes_field(digest, value.as_bytes());
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn count(digest: &mut Sha256, value: usize) {
-    digest.update(u64::try_from(value).unwrap_or(u64::MAX).to_be_bytes());
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }
 
 /// Opaque captured conversation archive.

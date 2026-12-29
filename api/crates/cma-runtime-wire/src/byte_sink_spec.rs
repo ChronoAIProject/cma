@@ -78,4 +78,21 @@ pub open spec fn optional_field_u32_rule(before: Seq<u8>, after: Seq<u8>, value:
     after =~= before + tagged_u32(value)
 }
 
+pub open spec fn hexadecimal_digit(value: int) -> char {
+    (if value < 10 { 48 + value } else { 87 + value }) as char
+}
+
+pub open spec fn digest_hex_rule(bytes: Seq<u8>, result: Seq<char>) -> bool {
+    &&& result.len() == 2 * bytes.len()
+    &&& forall |index: int| 0 <= index < bytes.len() ==> {
+        let byte = #[trigger] bytes[index] as int;
+        result[2 * index] == hexadecimal_digit(byte / 16)
+            && result[2 * index + 1] == hexadecimal_digit(byte % 16)
+    }
+}
+
+pub open spec fn digest_matches_rule(stored: Seq<char>, computed: Seq<char>) -> bool {
+    stored == computed
+}
+
 }

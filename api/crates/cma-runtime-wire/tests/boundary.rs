@@ -107,3 +107,9 @@ mod browser_command;
 
 #[path = "boundary/byte_sink.rs"]
 mod byte_sink;
+
+#[path = "boundary/agent_input.rs"]
+mod agent_input;
+
+#[path = "boundary/serde_diagnostics.rs"]
+mod serde_diagnostics;

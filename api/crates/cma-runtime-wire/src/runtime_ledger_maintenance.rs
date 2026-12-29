@@ -21,11 +21,7 @@ pub enum LedgerSourceFormatV1 {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "LedgerSourceFormatV1",
-    rename = "LedgerSourceFormatV1",
-    rename_all = "lowercase"
-)]
+#[serde(rename = "LedgerSourceFormatV1", rename_all = "lowercase")]
 enum LedgerSourceFormatEncoding {
     V1,
     V2,
@@ -34,14 +30,21 @@ enum LedgerSourceFormatEncoding {
 impl Serialize for LedgerSourceFormatV1 {
     // formal: no decision — Serialize the fixed source-format variant.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        LedgerSourceFormatEncoding::serialize(self, serializer)
+        let encoded = match self {
+            Self::V1 => LedgerSourceFormatEncoding::V1,
+            Self::V2 => LedgerSourceFormatEncoding::V2,
+        };
+        encoded.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for LedgerSourceFormatV1 {
     // formal: blocked — Decode the exact retained source-format spellings. | Serde boundary | Generated variant dispatch is unproved. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        LedgerSourceFormatEncoding::deserialize(deserializer)
+        LedgerSourceFormatEncoding::deserialize(deserializer).map(|encoded| match encoded {
+            LedgerSourceFormatEncoding::V1 => Self::V1,
+            LedgerSourceFormatEncoding::V2 => Self::V2,
+        })
     }
 }
 
@@ -64,12 +67,8 @@ pub struct LedgerBindingV1 {
     pub exclusion_receipt_sha256: String,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "LedgerBindingV1",
-    rename = "LedgerBindingV1",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "LedgerBindingV1", deny_unknown_fields)]
 struct LedgerBindingEncoding {
     #[serde(deserialize_with = "format")]
     pub format: String,
@@ -100,17 +99,81 @@ struct LedgerBindingEncoding {
     pub exclusion_receipt_sha256: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "LedgerBindingV1", deny_unknown_fields)]
+struct LedgerBindingEncodingRef<'a> {
+    #[serde(deserialize_with = "format")]
+    pub format: &'a String,
+    #[serde(deserialize_with = "identity")]
+    pub sandbox_id: &'a String,
+    #[serde(deserialize_with = "home")]
+    pub home_identity: &'a String,
+    #[serde(deserialize_with = "positive")]
+    pub generation: &'a u64,
+    #[serde(deserialize_with = "boot")]
+    pub boot_id: &'a String,
+    #[serde(deserialize_with = "digest")]
+    pub roots_sha256: &'a String,
+    pub source_format: &'a LedgerSourceFormatV1,
+    #[serde(deserialize_with = "archive")]
+    pub archive_id: &'a String,
+    #[serde(deserialize_with = "identity")]
+    pub maintenance_id: &'a String,
+    #[serde(deserialize_with = "positive")]
+    pub maintenance_epoch: &'a u64,
+    #[serde(deserialize_with = "positive")]
+    pub sandbox_revision: &'a u64,
+    #[serde(deserialize_with = "digest")]
+    pub candidate_sha256: &'a String,
+    #[serde(deserialize_with = "digest")]
+    pub recovery_sha256: &'a String,
+    #[serde(deserialize_with = "digest")]
+    pub exclusion_receipt_sha256: &'a String,
+}
+
 impl Serialize for LedgerBindingV1 {
     // formal: no decision — Send the binding fields through the generated serializer.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        LedgerBindingEncoding::serialize(self, serializer)
+        LedgerBindingEncodingRef {
+            format: &self.format,
+            sandbox_id: &self.sandbox_id,
+            home_identity: &self.home_identity,
+            generation: &self.generation,
+            boot_id: &self.boot_id,
+            roots_sha256: &self.roots_sha256,
+            source_format: &self.source_format,
+            archive_id: &self.archive_id,
+            maintenance_id: &self.maintenance_id,
+            maintenance_epoch: &self.maintenance_epoch,
+            sandbox_revision: &self.sandbox_revision,
+            candidate_sha256: &self.candidate_sha256,
+            recovery_sha256: &self.recovery_sha256,
+            exclusion_receipt_sha256: &self.exclusion_receipt_sha256,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for LedgerBindingV1 {
-    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | The generated decoder delegates to each field validator. Exact Serde field dispatch is unproved.
+    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | The generated decoder delegates to each field validator. Exact Serde field dispatch is unproved. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        LedgerBindingEncoding::deserialize(deserializer)
+        let value = LedgerBindingEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            format: value.format,
+            sandbox_id: value.sandbox_id,
+            home_identity: value.home_identity,
+            generation: value.generation,
+            boot_id: value.boot_id,
+            roots_sha256: value.roots_sha256,
+            source_format: value.source_format,
+            archive_id: value.archive_id,
+            maintenance_id: value.maintenance_id,
+            maintenance_epoch: value.maintenance_epoch,
+            sandbox_revision: value.sandbox_revision,
+            candidate_sha256: value.candidate_sha256,
+            recovery_sha256: value.recovery_sha256,
+            exclusion_receipt_sha256: value.exclusion_receipt_sha256,
+        })
     }
 }
 

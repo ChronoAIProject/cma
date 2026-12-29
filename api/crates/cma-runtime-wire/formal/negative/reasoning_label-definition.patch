@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -12,3 +12,3 @@
+         ReasoningEffort::High => "high".spec_bytes(),
+-        ReasoningEffort::XHigh => "xhigh".spec_bytes(),
++        ReasoningEffort::XHigh => "high".spec_bytes(),
+     }

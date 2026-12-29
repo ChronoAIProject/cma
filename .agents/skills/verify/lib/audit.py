@@ -233,7 +233,11 @@ def allowed_attribute(raw_inner, inner_sp, is_inner, is_spec, is_client, raw, af
         return True
     if not is_inner and not is_client and raw_inner == ["cfg", "(", "verus_keep_ghost", ")"]:
         return (collapse_colons(raw[after_index:after_index+9])[:len(GHOST_PRELUDE)] == GHOST_PRELUDE
-                or after_index in valid_spec_includes or ghost_trait_spec(raw, after_index))
+                or after_index in valid_spec_includes or ghost_trait_spec(raw, after_index)
+                or collapse_colons(raw[after_index:after_index+12])[:7] in (
+                    ["::", "vstd", "::", "prelude", "::", "proof", "!"],
+                    ["::", "vstd", "::", "prelude", "::", "proof_decl", "!"],
+                ))
     if is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "feature", "(", "proc_macro_hygiene", ")", ")"]:
         return True
     if not is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "allow", "(", "unused", ",", "verus_impl_method_marker", ")", ")"]:
