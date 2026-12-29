@@ -21,27 +21,33 @@ pub struct PageRequest {
     pub cursor: Option<String>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl PageRequest {
-    // formal: core — Check limit 1 through 200 before the optional nonempty cursor and preserve both on success. | paging::validation::page
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures page_request_result(limit, cursor, r)))]
     pub fn new(limit: u32, cursor: Option<String>) -> Result<Self, crate::CoreError> {
-        let (limit, _) =
-            validation::page(limit, cursor.as_deref().map(str::as_bytes)).map_err(page_error)?;
-        Ok(Self { limit, cursor })
+        let cursor_bytes = match cursor.as_ref() {
+            Some(value) => Some(value.as_str().as_bytes()),
+            None => None,
+        };
+        match validation::page(limit, cursor_bytes) {
+            Ok((limit, _)) => Ok(Self { limit, cursor }),
+            Err(error) => Err(page_refusal::page_error(error)),
+        }
     }
 }
 
 pub(crate) mod validation;
 
-// formal: core — Translate either refusal to its public message. | paging::page_refusal::paging_refusal_text
-pub(crate) fn page_error(error: validation::PageError) -> crate::CoreError {
-    crate::CoreError::InvalidRequest(page_refusal::paging_refusal_text(error).into())
-}
-
-mod page_refusal {
+pub(crate) mod page_refusal {
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
 
     use super::validation::PageError;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::paging_core_refusal(error, r)))]
+    pub fn page_error(error: PageError) -> crate::CoreError {
+        crate::CoreError::InvalidRequest(paging_refusal_text(error).to_owned())
+    }
 
     // Keep the static limit refusal in sync with the validation bound.
     const _: () = assert!(super::MAX_PAGE_SIZE == 200);

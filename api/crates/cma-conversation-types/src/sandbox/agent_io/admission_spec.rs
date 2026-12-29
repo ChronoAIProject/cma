@@ -46,16 +46,22 @@ pub open spec fn replay_text_prefix(text: Seq<char>, rest: Seq<char>) -> bool {
     &&& forall|i: int| 0 <= i < consumed ==> !control_scalar(text[i]) && !text[i].is_whitespace()
 }
 
+pub open spec fn replay_namespace_allowed(text: Seq<char>, bytes: nat) -> bool {
+    &&& 0 < bytes <= 256
+    &&& forall|i: int| 0 <= i < text.len() ==> !control_scalar(text[i]) && !text[i].is_whitespace()
+}
+
 pub open spec fn replay_principal_text(principal: Option<&str>, accepted: bool) -> bool {
-    match principal {
-        None => accepted,
-        Some(value) => {
-            let bytes = value.spec_bytes().len();
-            let clean = forall|i: int| 0 <= i < value@.len() ==>
-                !control_scalar(value@[i]) && !value@[i].is_whitespace();
-            &&& accepted ==> 0 < bytes <= 256 && clean
-            &&& 0 < bytes <= 256 && clean ==> accepted
-        },
+    accepted == match principal {
+        None => true,
+        Some(value) => replay_namespace_allowed(value@, value.spec_bytes().len()),
+    }
+}
+
+pub open spec fn replay_revision_result(revision: &AgentAuthorizationRevision, accepted: bool) -> bool {
+    accepted == match revision.replay_principal {
+        None => true,
+        Some(value) => replay_namespace_allowed(value@, vstd::utf8::encode_utf8(value@).len()),
     }
 }
 

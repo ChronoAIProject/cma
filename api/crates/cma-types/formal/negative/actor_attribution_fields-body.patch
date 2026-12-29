@@ -1,0 +1,7 @@
+--- a/src/resource_access/identity.rs
++++ b/src/resource_access/identity.rs
+@@ -74,3 +74,3 @@
+             };
+-            (ActorKind::Api, Some(subject), delegation)
++            (ActorKind::Human, Some(subject), delegation)
+         }
