@@ -123,6 +123,32 @@ pub fn active_subscription_intent<'a>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cancel_subscription_intent_rule(active, services@, result)))]
+pub fn cancel_subscription_intent<'a>(
+    active: Option<(&str, &'a str)>,
+    services: &[&str],
+) -> Result<Option<&'a str>, ConnectionError> {
+    match active {
+        Some((service, intent)) if contains_service(service, services) => {
+            if service == "cma:codex-subscription" {
+                Ok(Some(intent))
+            } else {
+                Ok(None)
+            }
+        }
+        _ => Err(ConnectionError::Invalid),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authorization_recovery_rule(available, kinds@, result)))]
+pub fn authorization_recovery(available: bool, kinds: &[&str]) -> Option<bool> {
+    if available && contains_service("nyxid", kinds) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intent_rule(bytes, control, result)))]
 pub fn valid_intent(bytes: usize, control: bool) -> bool {
     bytes > 0 && bytes <= 256 && !control
@@ -408,9 +434,23 @@ pub fn record_copy_bytes(sizes: &RecordCopySizes) -> Option<usize> {
     )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires refresh_replacement_measure_available(change, measure),
+    ensures refresh_replacement_bytes_rule(change, measure, result),
+))]
+pub fn refresh_replacement_bytes<'a, T, D, F: FnOnce(&'a T) -> usize>(
+    change: &RecordChange<'a, T, D>,
+    measure: F,
+) -> usize {
+    match change {
+        RecordChange::Claim { holder, .. } => holder.len(),
+        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure(*cache),
+        RecordChange::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => 0,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_candidate_bytes_rule(source_copy, replacement, result)))]
-pub fn refresh_candidate_bytes(source_copy: usize, replacement: Option<usize>) -> Option<usize> {
-    let replacement = replacement.unwrap_or(0);
+pub fn refresh_candidate_bytes(source_copy: usize, replacement: usize) -> Option<usize> {
     allocation_bytes(source_copy as u128 + replacement as u128)
 }
 
@@ -695,6 +735,12 @@ pub enum CacheUpdate<'a, T> {
     Keep,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecordChange<'a, T, D> {
+    Claim { holder: &'a str, lease_lifetime: D },
+    Finish(CacheUpdate<'a, T>),
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_rule(outcome, sign_in_required, result)))]
 pub fn refresh_cache_update<T, E>(
     outcome: &Result<T, E>,
@@ -823,7 +869,22 @@ pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bo
         assert(private == (mode % 64 == 0)) by (bit_vector)
             requires private == (mode & 0o077 == 0);
     }
-    regular && length <= NATIVE_CACHE_BYTES && links == 1 && private
+    regular_single_link(regular, links) && length <= NATIVE_CACHE_BYTES && private
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures regular_single_link_rule(regular, links, result)))]
+pub fn regular_single_link(regular: bool, links: u64) -> bool {
+    regular && links == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_custody_rule(home_local, attachment_local, result)))]
+pub fn native_cache_custody_matches(home_local: bool, attachment_local: bool) -> bool {
+    home_local && attachment_local
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures consume_owned_read_rule(*old(slot), *final(slot), result)))]
+pub fn consume_owned_read<T>(slot: &mut Option<T>) -> Option<T> {
+    slot.take()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_rule(same_owner, generation, expected, retained_local, requested_local, result)))]
@@ -933,6 +994,20 @@ pub enum NativeReply {
     ReturnResult,
     MissingResult,
     InspectNotification,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_login_notification_rule(method, login_id, success, result)))]
+pub fn native_login_notification<'a>(
+    method: Option<&str>,
+    login_id: Option<&'a str>,
+    success: Option<bool>,
+) -> Option<(&'a str, bool)> {
+    match (method, login_id, success) {
+        (Some(method), Some(login_id), Some(success)) if method == "account/login/completed" => {
+            Some((login_id, success))
+        }
+        _ => None,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_reply_rule(response_id, request_id, has_result, result)))]

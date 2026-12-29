@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -787,7 +787,7 @@
+@@ -946,7 +946,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_payload_rule(local, payload, result)))]
  pub fn owned_payload<T>(local: bool, payload: T) -> Option<T> {

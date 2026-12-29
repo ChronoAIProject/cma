@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -242,11 +242,7 @@
+ pub open spec fn refresh_replacement_bytes_rule<'a, T, D, F: FnOnce(&'a T) -> usize>(
+     change: &RecordChange<'a, T, D>, measure: F, bytes: usize,
+ ) -> bool {
+-    match change {
+-        RecordChange::Claim { holder, .. } => bytes == holder.len(),
+-        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure.ensures((*cache,), bytes),
+-        RecordChange::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => bytes == 0,
+-    }
++    true
+ }
+
+ pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {

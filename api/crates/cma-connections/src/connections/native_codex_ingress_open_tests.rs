@@ -125,7 +125,14 @@ fn original_open_reads_valid_cache_in_the_exact_domain() {
     let cache = outcome.unwrap();
     assert_eq!(cache.expose().as_bytes(), bytes);
     assert!(cache.shares_custody_domain(&policy));
-    drop(opened);
+    let second = opened.read();
+    assert!(matches!(
+        second.outcome,
+        Err(CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
+            phase: "native cache read already consumed"
+        }))
+    ));
+    drop(second.file);
     assert_eq!(root.available_bytes(), baseline - cache.requested_bytes());
     drop(cache);
     assert_eq!(root.available_bytes(), baseline);

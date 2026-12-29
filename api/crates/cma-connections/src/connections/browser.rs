@@ -420,11 +420,13 @@ where
 {
     let caller = caller.into();
     let mut report = state.check(&caller, request).await?;
-    if auth.service_authorization_recovery_available()
-        && report.services.iter().any(|row| row.kind == "nyxid")
-    {
-        report.service_authorization_recovery = Some(true);
-    }
+    let available = auth.service_authorization_recovery_available();
+    let kinds = report
+        .services
+        .iter()
+        .map(|row| row.kind)
+        .collect::<Vec<_>>();
+    report.service_authorization_recovery = crate::rules::authorization_recovery(available, &kinds);
     Ok(no_store(report))
 }
 
@@ -440,6 +442,7 @@ where
     Ok(no_store(state.start(&caller, request).await?))
 }
 
+// formal: blocked — ConnectionTargets supplies the required services and CodexSubscriptions commits the checked cancellation intent. | cancel_requires_a_selected_service_before_cancelling_subscription
 async fn cancel<C>(
     State(state): State<Arc<BrowserConnections>>,
     caller: C,
@@ -450,14 +453,15 @@ where
 {
     let caller = caller.into();
     let services = state.targets.services(&caller, &request.target).await?;
-    let active = request.active.ok_or(ConnectionError::Invalid)?;
-    if !services.contains(&active.service_id) {
-        return Err(ConnectionError::Invalid);
-    }
-    if active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+    let services = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    let active = request
+        .active
+        .as_ref()
+        .map(|active| (active.service_id.as_str(), active.intent_id.as_str()));
+    if let Some(intent) = crate::rules::cancel_subscription_intent(active, &services)? {
         state
             .subscriptions
-            .cancel(&caller.subject, &active.intent_id)
+            .cancel(&caller.subject, intent)
             .await
             .map_err(|_| ConnectionError::Changed)?;
     }

@@ -261,13 +261,12 @@ impl NativeCodex {
     }
 
     fn notification(&mut self, frame: &Value) {
-        if frame.get("method").and_then(Value::as_str) == Some("account/login/completed") {
-            if let (Some(id), Some(success)) = (
-                frame.pointer("/params/loginId").and_then(Value::as_str),
-                frame.pointer("/params/success").and_then(Value::as_bool),
-            ) {
-                self.completed = Some((id.to_owned(), success));
-            }
+        if let Some((id, success)) = crate::rules::native_login_notification(
+            frame.get("method").and_then(Value::as_str),
+            frame.pointer("/params/loginId").and_then(Value::as_str),
+            frame.pointer("/params/success").and_then(Value::as_bool),
+        ) {
+            self.completed = Some((id.to_owned(), success));
         }
     }
 }

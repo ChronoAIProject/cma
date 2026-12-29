@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1003,7 +1003,7 @@
+     success: Option<bool>,
+ ) -> Option<(&'a str, bool)> {
+     match (method, login_id, success) {
+-        (Some(method), Some(login_id), Some(success)) if method == "account/login/completed" => {
++        (Some(_), Some(login_id), Some(success)) => {
+             Some((login_id, success))
+         }
+         _ => None,

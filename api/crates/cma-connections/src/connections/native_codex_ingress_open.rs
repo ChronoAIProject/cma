@@ -16,6 +16,7 @@ use layer3_adapter::ingress_budget::{
 use super::super::{ingress_cache::CacheRead, SecretValue, SubscriptionError};
 use super::{NativeHomeJob, OwnedPrivateHome};
 use crate::connections::subscription_tokens::CacheDecodeError;
+use crate::rules::{consume_owned_read, native_cache_custody_matches, regular_single_link};
 
 pub(in crate::connections::native_codex) struct PreparedCacheOpen {
     read: CacheRead,
@@ -37,13 +38,17 @@ pub(in crate::connections::native_codex) struct OpenedHomeCache {
     expect(dead_code, reason = "native home and executor qualification pending")
 )]
 impl PreparedCacheOpen {
+    // formal: blocked — SharedOwned and IngressOwnershipPolicy supply the job and input custody observations and reserve the checked cache storage. | foreign_home_or_input_is_rejected_before_preparation
     pub(in crate::connections::native_codex) fn admit(
         job: &NativeHomeJob,
         home: &SharedOwned<OwnedPrivateHome>,
         input: &SharedOwned<SecretValue>,
         policy: &IngressOwnershipPolicy,
     ) -> Result<Self, CacheDecodeError> {
-        if !job.owns(home, policy) || !input.shares_custody_domain(policy) {
+        if !native_cache_custody_matches(
+            job.owns(home, policy),
+            input.shares_custody_domain(policy),
+        ) {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "native cache open ownership",
             }
@@ -111,6 +116,7 @@ impl PreparedCacheOpen {
         self.finish_open(file, metadata)
     }
 
+    // formal: blocked — std::fs::Metadata supplies the descriptor kind and hard-link count to the checked file gate. | initial_hard_link_is_rejected_even_with_nofollow
     fn finish_open(
         self,
         file: File,
@@ -118,7 +124,7 @@ impl PreparedCacheOpen {
     ) -> Result<OpenedHomeCache, CacheDecodeError> {
         let metadata =
             metadata.map_err(|_| CacheDecodeError::Account(SubscriptionError::InvalidAccount))?;
-        if !metadata.is_file() || metadata.nlink() != 1 {
+        if !regular_single_link(metadata.is_file(), metadata.nlink()) {
             return Err(CacheDecodeError::Account(SubscriptionError::InvalidAccount));
         }
         Ok(OpenedHomeCache {
@@ -135,10 +141,9 @@ impl PreparedCacheOpen {
     expect(dead_code, reason = "native home and executor qualification pending")
 )]
 impl OpenedHomeCache {
+    // formal: blocked — CacheRead::read_file owns descriptor I/O after the proved single-use take of its read reservation. | original_open_reads_valid_cache_in_the_exact_domain
     pub(in crate::connections::native_codex) fn read(mut self) -> CacheReadCompletion {
-        let outcome = self
-            .read
-            .take()
+        let outcome = consume_owned_read(&mut self.read)
             .ok_or(CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
                 phase: "native cache read already consumed",
             }))
@@ -149,11 +154,15 @@ impl OpenedHomeCache {
         }
     }
 
+    // formal: blocked — SharedOwned and IngressWorkScope supply both observations to the checked domain conjunction. | original_open_reads_valid_cache_in_the_exact_domain
     pub(in crate::connections::native_codex) fn shares_custody_domain(
         &self,
         policy: &IngressOwnershipPolicy,
     ) -> bool {
-        self.home.shares_custody_domain(policy) && self.storage.shares_custody_domain(policy)
+        native_cache_custody_matches(
+            self.home.shares_custody_domain(policy),
+            self.storage.shares_custody_domain(policy),
+        )
     }
 }
 

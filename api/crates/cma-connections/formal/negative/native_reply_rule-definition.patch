@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -285,8 +285,7 @@
+@@ -571,8 +571,7 @@
  }
 
  pub open spec fn native_reply_rule(response_id: Option<u64>, request_id: u64, has_result: bool, result: NativeReply) -> bool {
@@ -9,4 +9,4 @@
 +    true
  }
 
- pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
+ pub open spec fn native_login_notification_rule(

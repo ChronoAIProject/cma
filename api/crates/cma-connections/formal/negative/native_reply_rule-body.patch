@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -555,6 +555,6 @@
+@@ -1017,6 +1017,6 @@
      } else if has_result {
          NativeReply::ReturnResult
      } else {

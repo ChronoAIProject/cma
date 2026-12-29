@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -709,7 +709,7 @@
+@@ -904,7 +904,7 @@
      observed: (u64, u64),
      expected: (u64, u64),
  ) -> bool {

@@ -249,18 +249,20 @@ fn admitted_cache_refuses_data_pressure_before_decoding() {
 fn admitted_cache_refuses_foreign_root_before_parsing() {
     let (root, local) = policy();
     let (foreign_root, foreign) = policy();
-    let input = own(&SecretValue::new("{".into()), &local);
-    let before = (root.available_bytes(), foreign_root.available_bytes());
-    assert_eq!(
-        SubscriptionTokens::from_native_cache_admitted(&input, &foreign).unwrap_err(),
-        CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
-            phase: "subscription cache ownership"
-        })
-    );
-    assert_eq!(
-        (root.available_bytes(), foreign_root.available_bytes()),
-        before
-    );
+    for raw in ["{".into(), " ".repeat(MAX_CACHE_BYTES + 1)] {
+        let input = own(&SecretValue::new(raw), &local);
+        let before = (root.available_bytes(), foreign_root.available_bytes());
+        assert_eq!(
+            SubscriptionTokens::from_native_cache_admitted(&input, &foreign).unwrap_err(),
+            CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
+                phase: "subscription cache ownership"
+            })
+        );
+        assert_eq!(
+            (root.available_bytes(), foreign_root.available_bytes()),
+            before
+        );
+    }
 }
 
 #[test]

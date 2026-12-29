@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -89,7 +89,7 @@
+@@ -113,7 +113,7 @@
  ) -> Result<Option<&'a str>, ConnectionError> {
      match active {
          Some((service, intent)) if service == "cma:codex-subscription" => {

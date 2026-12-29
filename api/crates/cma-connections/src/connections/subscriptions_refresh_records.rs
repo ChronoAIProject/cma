@@ -7,13 +7,7 @@ use layer3_adapter::ingress_budget::{
 use super::{CacheUpdate, Duration, SecretValue, SubscriptionRecord, SystemTime};
 use crate::connections::subscription_store::{next_revision, RefreshLease};
 
-pub(super) enum RecordChange<'a> {
-    Claim {
-        holder: &'a str,
-        lease_lifetime: Duration,
-    },
-    Finish(CacheUpdate<'a, SecretValue>),
-}
+pub(super) type RecordChange<'a> = crate::rules::RecordChange<'a, SecretValue, Duration>;
 
 impl RecordChange<'_> {
     pub(super) fn build(self, source: &SubscriptionRecord) -> SubscriptionRecord {
@@ -38,16 +32,13 @@ impl RecordChange<'_> {
         next
     }
 
-    // formal: blocked — AllocationPlan::requested_bytes and SecretValue::expose supply the source copy and optional replacement lengths to the checked candidate total. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+    // formal: blocked — AllocationPlan::requested_bytes and SecretValue::expose supply lengths. The verified peak selects the charge from the actual record change. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority
     fn plan(&self, source: &SubscriptionRecord) -> Result<AllocationPlan, AdmissionRefusal> {
         // Build clones the whole old record before replacing a lease or cache.
         // Keep that complete copy allowance while its replacement is allocated;
         // this includes both backing owners, whose allocation follows build.
-        let replacement = match self {
-            Self::Claim { holder, .. } => Some(holder.len()),
-            Self::Finish(CacheUpdate::Replace(cache)) => Some(cache.expose().len()),
-            Self::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => None,
-        };
+        let replacement =
+            crate::rules::refresh_replacement_bytes(self, |cache| cache.expose().len());
         crate::connections::ingress_plan(
             "subscription refresh candidate",
             crate::rules::refresh_candidate_bytes(

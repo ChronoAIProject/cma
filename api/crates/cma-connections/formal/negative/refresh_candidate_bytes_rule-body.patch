@@ -1,9 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -411,7 +411,7 @@
+@@ -451,7 +451,7 @@
+
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_candidate_bytes_rule(source_copy, replacement, result)))]
- pub fn refresh_candidate_bytes(source_copy: usize, replacement: Option<usize>) -> Option<usize> {
-     let replacement = replacement.unwrap_or(0);
+ pub fn refresh_candidate_bytes(source_copy: usize, replacement: usize) -> Option<usize> {
 -    allocation_bytes(source_copy as u128 + replacement as u128)
 +    allocation_bytes(replacement as u128)
  }

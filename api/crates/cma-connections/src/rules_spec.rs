@@ -57,6 +57,24 @@ pub open spec fn active_subscription_intent_rule(
     }
 }
 
+pub open spec fn cancel_subscription_intent_rule(
+    active: Option<(&str, &str)>, services: Seq<&str>, result: Result<Option<&str>, ConnectionError>,
+) -> bool {
+    let allowed = active is Some && service_selected(active->Some_0.0, services);
+    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+    &&& !allowed ==> result == Err(ConnectionError::Invalid)
+    &&& (allowed && !subscription) ==> result == Ok(None)
+    &&& (allowed && subscription) ==> match result {
+        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+        _ => false,
+    }
+}
+
+pub open spec fn authorization_recovery_rule(available: bool, kinds: Seq<&str>, result: Option<bool>) -> bool {
+    &&& (result is Some) <==> (available && service_selected("nyxid", kinds))
+    &&& (result is Some) ==> result->Some_0
+}
+
 pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {
     !result <==> (bytes == 0 || bytes > 256 || control)
 }
@@ -210,9 +228,29 @@ pub open spec fn record_copy_bytes_rule(sizes: &RecordCopySizes, result: Option<
     allocation_bytes_rule(record + login + sizes.cache as int + sizes.holder as int, result)
 }
 
-pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: Option<usize>, result: Option<usize>) -> bool {
-    let replacement_bytes = if replacement is Some { replacement->Some_0 as int } else { 0int };
-    allocation_bytes_rule(source_copy as int + replacement_bytes, result)
+#[verifier::prophetic]
+pub open spec fn refresh_replacement_measure_available<'a, T, D, F: FnOnce(&'a T) -> usize>(
+    change: &RecordChange<'a, T, D>, measure: F,
+) -> bool {
+    match change {
+        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure.requires((*cache,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_replacement_bytes_rule<'a, T, D, F: FnOnce(&'a T) -> usize>(
+    change: &RecordChange<'a, T, D>, measure: F, bytes: usize,
+) -> bool {
+    match change {
+        RecordChange::Claim { holder, .. } => bytes == holder.len(),
+        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure.ensures((*cache,), bytes),
+        RecordChange::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => bytes == 0,
+    }
+}
+
+pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(source_copy as int + replacement as int, result)
 }
 
 pub open spec fn retained_read_bytes_rule(limit: usize, owner: usize, result: Option<usize>) -> bool {
@@ -458,6 +496,18 @@ pub open spec fn native_directory_rule(
     result <==> (directory && observed == expected)
 }
 
+pub open spec fn native_cache_custody_rule(home_local: bool, attachment_local: bool, result: bool) -> bool {
+    !result <==> (!home_local || !attachment_local)
+}
+
+pub open spec fn regular_single_link_rule(regular: bool, links: u64, result: bool) -> bool {
+    !result <==> (!regular || links != 1)
+}
+
+pub open spec fn consume_owned_read_rule<T>(before: Option<T>, after: Option<T>, result: Option<T>) -> bool {
+    result == before && after is None
+}
+
 pub open spec fn native_cache_open_error_rule(raw: Option<i32>, invalid: [i32; 3], result: bool) -> bool {
     result <==> (raw is Some && invalid@.contains(raw->Some_0))
 }
@@ -523,6 +573,15 @@ pub open spec fn applied_cache_rule<'a, T, F: FnOnce(&'a T) -> T>(
 pub open spec fn native_reply_rule(response_id: Option<u64>, request_id: u64, has_result: bool, result: NativeReply) -> bool {
     &&& (result is InspectNotification) <==> response_id != Some(request_id)
     &&& (result is ReturnResult) <==> (response_id == Some(request_id) && has_result)
+}
+
+pub open spec fn native_login_notification_rule(
+    method: Option<&str>, login_id: Option<&str>, success: Option<bool>, result: Option<(&str, bool)>,
+) -> bool {
+    &&& (result is Some) <==> (method is Some && method->Some_0@ == "account/login/completed"@
+        && login_id is Some && success is Some)
+    &&& (result is Some) ==> (result->Some_0.0@ == login_id->Some_0@
+        && result->Some_0.1 == success->Some_0)
 }
 
 pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {

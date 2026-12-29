@@ -12,16 +12,16 @@ impl From<AdmissionRefusal> for CacheDecodeError {
 impl SubscriptionTokens {
     /// The cache reader must own the plaintext before passing it here.
     /// Parsing and returned credential copies have separate allocation custody.
+    // formal: blocked — SharedOwned supplies custody before the checked size gate and Serde decoding. The ingress policy owns the reservation and retained allocation. | admitted_cache_refuses_foreign_root_before_parsing
     pub(crate) fn from_native_cache_admitted(
         cache: &SharedOwned<SecretValue>,
         policy: &IngressOwnershipPolicy,
     ) -> Result<SharedOwned<Self>, CacheDecodeError> {
-        if !cache.shares_custody_domain(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
+        let cache = crate::rules::owned_payload(cache.shares_custody_domain(policy), cache).ok_or(
+            AdmissionRefusal::InvalidPlan {
                 phase: "subscription cache ownership",
-            }
-            .into());
-        }
+            },
+        )?;
         let bytes = cache.expose().len();
         if !crate::rules::native_cache_length_fits(bytes) {
             return Err(CacheDecodeError::Account(SubscriptionError::InvalidAccount));

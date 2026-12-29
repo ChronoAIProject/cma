@@ -2,6 +2,43 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+fn measure_refresh_payload(cache: &usize) -> (size: usize)
+    ensures size == *cache,
+{
+    *cache
+}
+
+pub fn check_native_login_notification_rule() {
+    let actual = native_login_notification(Some("account/login/completed-extra"), Some("owner"), Some(true));
+    assert(actual is None); // checks native_login_notification_rule with check_native_login_notification_rule in connections::native_codex::ingress_response::tests::unrelated_methods_and_nonobject_frames_are_ignored
+}
+
+pub fn check_cancel_subscription_intent_rule() {
+    let actual = cancel_subscription_intent(Some(("cma:codex-subscription", "intent")), &["api-github"]);
+    assert(actual == Err(ConnectionError::Invalid)); // checks cancel_subscription_intent_rule with check_cancel_subscription_intent_rule in connections::browser::tests::cancel_requires_a_selected_service_before_cancelling_subscription
+}
+
+pub fn check_authorization_recovery_rule() {
+    let actual = authorization_recovery(true, &["codex"]);
+    assert(actual is None); // checks authorization_recovery_rule with check_authorization_recovery_rule in ready_agent_and_active_handoff_have_distinct_provider_reads
+}
+
+pub fn check_native_cache_custody_rule() {
+    let actual = native_cache_custody_matches(true, false);
+    assert(!actual); // checks native_cache_custody_rule with check_native_cache_custody_rule in connections::native_codex::ingress_home::open::tests::foreign_home_or_input_is_rejected_before_preparation
+}
+
+pub fn check_regular_single_link_rule() {
+    let actual = regular_single_link(true, 2);
+    assert(!actual); // checks regular_single_link_rule with check_regular_single_link_rule in connections::native_codex::ingress_home::open::tests::initial_hard_link_is_rejected_even_with_nofollow
+}
+
+pub fn check_consume_owned_read_rule() {
+    let mut slot = Some(9u64);
+    let actual = consume_owned_read(&mut slot);
+    assert(actual == Some(9u64) && slot.is_none()); // checks consume_owned_read_rule with check_consume_owned_read_rule in connections::native_codex::ingress_home::open::tests::original_open_reads_valid_cache_in_the_exact_domain
+}
+
 pub fn check_handoff_plan_rule() {
     let actual = handoff_plan::<u64>(HandoffMode::Hosted, "github");
     assert(match actual { Some(HandoffPlan::Hosted { read_code }) => !read_code, _ => false }); // checks handoff_plan_rule with check_handoff_plan_rule in start_refusals_keep_wire_problem_and_provider_order
@@ -143,8 +180,13 @@ pub fn check_record_copy_bytes_rule() {
 }
 
 pub fn check_refresh_candidate_bytes_rule() {
-    let actual = refresh_candidate_bytes(100, Some(25));
+    let actual = refresh_candidate_bytes(100, 25);
     assert(actual == Some(125)); // checks refresh_candidate_bytes_rule with check_refresh_candidate_bytes_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+}
+
+pub fn check_refresh_replacement_bytes_rule() {
+    let actual = refresh_replacement_bytes(&RecordChange::<usize, ()>::Finish(CacheUpdate::Replace(&25usize)), measure_refresh_payload);
+    assert(actual == 25); // checks refresh_replacement_bytes_rule with check_refresh_replacement_bytes_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
 }
 
 pub fn check_retained_read_bytes_rule() {

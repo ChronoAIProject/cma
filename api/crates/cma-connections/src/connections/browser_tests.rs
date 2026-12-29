@@ -240,6 +240,38 @@ fn active() -> ActiveConnection {
 }
 
 #[tokio::test]
+async fn cancel_requires_a_selected_service_before_cancelling_subscription() {
+    let (service, _, _, caller) = fixture();
+    let service = Arc::new(service);
+    let call = |active| {
+        cancel(
+            State(service.clone()),
+            caller.clone(),
+            Json(CheckRequest {
+                target: target(),
+                active,
+            }),
+        )
+    };
+    assert!(matches!(call(None).await, Err(ConnectionError::Invalid)));
+
+    let mut unknown = active();
+    unknown.service_id = ServiceId::new("unselected-service");
+    assert!(matches!(
+        call(Some(unknown)).await,
+        Err(ConnectionError::Invalid)
+    ));
+
+    let mut other = active();
+    other.service_id = ServiceId::new("api-github");
+    assert!(call(Some(other)).await.is_ok());
+    assert!(matches!(
+        call(Some(active())).await,
+        Err(ConnectionError::Changed)
+    ));
+}
+
+#[tokio::test]
 async fn pending_relogin_masks_older_usable_connection_until_exact_intent_completes() {
     let (service, broker, store, caller) = fixture();
     assert!(
