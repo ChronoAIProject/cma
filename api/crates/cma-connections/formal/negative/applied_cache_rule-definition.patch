@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -260,11 +260,7 @@
+@@ -265,11 +265,7 @@
  pub open spec fn applied_cache_rule<'a, T, F: FnOnce(&'a T) -> T>(
      before: Option<T>, change: CacheUpdate<'a, T>, copy: F, result: Option<T>,
  ) -> bool {

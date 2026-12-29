@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -273,7 +273,7 @@
+@@ -282,7 +282,7 @@
  pub fn charge_outcome(response: Option<Option<u64>>) -> Result<(), LeaseRefusal> {
      match response {
          Some(None) => Ok(()),

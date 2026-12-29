@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -86,10 +86,7 @@
+@@ -91,10 +91,7 @@
  }
 
  pub open spec fn sum_rule(parts: Seq<usize>, result: Option<usize>) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -140,8 +140,7 @@
+@@ -145,8 +145,7 @@
  }
 
  pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {

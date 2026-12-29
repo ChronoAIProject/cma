@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -261,3 +261,3 @@
+@@ -272,3 +272,3 @@
      if valid_capability_suffix(bytes.split_at(index).1) {
 -        Some(7)
 +        Some(8)

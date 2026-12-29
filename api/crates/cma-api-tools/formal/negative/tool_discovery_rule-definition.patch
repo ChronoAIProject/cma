@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -155,3 +155,3 @@
+             if recovery { Some(ToolSection::Recovery) } else { None },
+-            if catalog { Some(ToolSection::Catalog) } else { None },
++            if recovery { Some(ToolSection::Catalog) } else { None },
+         ]

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -218,7 +218,7 @@
+@@ -223,7 +223,7 @@
  }
 
  pub open spec fn service_membership_rule(service: &str, selected: Seq<&str>, result: bool) -> bool {

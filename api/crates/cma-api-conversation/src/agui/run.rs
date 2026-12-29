@@ -63,6 +63,7 @@ struct ResumePayload {
 #[utoipa::path(post, path = "/api/v1/agui/run", tag = "ag-ui", request_body = RunRequest,
     params(("Idempotency-Key" = Option<String>, Header)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
+    (status = 403, description = "Resume only. approval_requires_external_caller. Ask the owner to sign in or an authorized agent outside this Sandbox to answer.", body = crate::rest::ProblemDocument),
     (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
     (status = 422, body = crate::rest::ProblemDocument)))]
 pub(super) async fn run(
@@ -84,6 +85,21 @@ pub(super) async fn run(
     let is_message = matches!(submission.command, AgentCommand::Message { .. });
     if let Err(error) = state.reads.read(&caller, &id).await {
         return read_failure(error, "thread_not_found");
+    }
+    if matches!(submission.command, AgentCommand::AnswerApproval { .. }) {
+        if let Err(error) = state
+            .reads
+            .check_approval_origin(
+                &caller,
+                resource
+                    .as_ref()
+                    .map(AuthenticatedResourceCaller::approval_context),
+                &id,
+            )
+            .await
+        {
+            return commands::admission_failure(error);
+        }
     }
     let watching = match if is_message {
         state.watch(&id).await

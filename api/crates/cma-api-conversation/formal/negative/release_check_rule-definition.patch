@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -203,3 +203,3 @@
+@@ -238,3 +238,3 @@
          match (event_wake && expired, fragment) {
 -            (true, _) => ReleaseCheck::Expired,
 +            (true, _) => ReleaseCheck::Durable,

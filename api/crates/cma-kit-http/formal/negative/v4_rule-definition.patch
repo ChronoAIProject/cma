@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -55,14 +55,7 @@
+@@ -56,14 +56,7 @@
  }
 
  pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {

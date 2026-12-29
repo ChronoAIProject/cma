@@ -44,6 +44,9 @@ pub(super) fn admission_failure_for_command(
     is_message: bool,
 ) -> Response {
     match error {
+        CommandAdmissionError::Ledger(reason @ CommandLedgerError::ApprovalRequiresExternalCaller) => {
+            crate::conversation::failure(StatusCode::FORBIDDEN, reason.code(), &reason.to_string())
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable) => InstanceProblem::SessionCapacityUnavailable.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::AdmissionPaused) => InstanceProblem::AdmissionPaused.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::Budget(reason)) => InstanceProblem::Budget(reason).into_response(),

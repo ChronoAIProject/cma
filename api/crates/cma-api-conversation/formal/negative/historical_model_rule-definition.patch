@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -176,3 +176,3 @@
+@@ -211,3 +211,3 @@
          match row {
 -            ModelRow::SettingsChanged => ModelStep::Continue { legacy_known: false },
 +            ModelRow::SettingsChanged => ModelStep::Continue { legacy_known: true },

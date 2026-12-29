@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -248,7 +248,7 @@
+@@ -261,7 +261,7 @@
  pub fn consent_grant(consent: Consent) -> Option<ConsentGrant> {
      match consent {
          Consent::Forbidden => None,

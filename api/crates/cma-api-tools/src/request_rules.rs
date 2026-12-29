@@ -115,6 +115,17 @@ verus! {
         method@ == "tools/call"@
     }
 
+    pub open spec fn authenticated_rate_rule<T, E>(
+        authentication: Result<T, E>,
+        admitted: bool,
+    ) -> Result<T, AdmissionRefusal<E>> {
+        match (authentication, admitted) {
+            (Err(error), _) => Err(AdmissionRefusal::Authentication(error)),
+            (Ok(requester), true) => Ok(requester),
+            (Ok(_), false) => Err(AdmissionRefusal::RateLimit),
+        }
+    }
+
     pub open spec fn terminal_rule<E>(read: Result<(), E>) -> Result<TerminalUnsupported, E> {
         match read {
             Err(error) => Err(error),
@@ -144,6 +155,17 @@ verus! {
         } else {
             ToolTarget::Unknown
         }
+    }
+
+    pub open spec fn tool_discovery_rule(
+        docs: bool, deliverable: bool, recovery: bool, catalog: bool,
+    ) -> Seq<Option<ToolSection>> {
+        seq![
+            if docs { Some(ToolSection::Documents) } else { None },
+            if deliverable { Some(ToolSection::Deliverable) } else { None },
+            if recovery { Some(ToolSection::Recovery) } else { None },
+            if catalog { Some(ToolSection::Catalog) } else { None },
+        ]
     }
 }
 
@@ -224,7 +246,7 @@ pub fn valid_capability_suffix(bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         index += 1;
@@ -354,6 +376,34 @@ pub fn uses_tool_authentication(method: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdmissionRefusal<E> {
+    Authentication(E),
+    RateLimit,
+}
+
+// Rule — A refused credential does not charge the rate window. A charged request keeps the original requester or gets the rate refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires authentication.is_ok() ==> charge.requires(()),
+    ensures
+        authentication.is_ok() ==> charge.ensures((), result.is_ok()),
+        result == authenticated_rate_rule(authentication, result.is_ok())
+))]
+pub fn admit_authenticated<T, E>(
+    authentication: Result<T, E>,
+    charge: impl FnOnce() -> bool,
+) -> Result<T, AdmissionRefusal<E>> {
+    let requester = match authentication {
+        Ok(requester) => requester,
+        Err(error) => return Err(AdmissionRefusal::Authentication(error)),
+    };
+    if charge() {
+        Ok(requester)
+    } else {
+        Err(AdmissionRefusal::RateLimit)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct TerminalUnsupported;
 
@@ -416,4 +466,37 @@ pub fn tool_target(name: &str, catalog_enabled: bool) -> ToolTarget {
         return ToolTarget::Deliverable;
     }
     ToolTarget::Unknown
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolSection {
+    Documents,
+    Deliverable,
+    Recovery,
+    Catalog,
+}
+
+// Rule — Discovery appends the enabled document, deliverable, recovery and catalog tools in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ == tool_discovery_rule(docs, deliverable, recovery, catalog)))]
+pub fn tool_discovery_sections(
+    docs: bool,
+    deliverable: bool,
+    recovery: bool,
+    catalog: bool,
+) -> [Option<ToolSection>; 4] {
+    let mut sections = [None, None, None, None];
+    if docs {
+        sections[0] = Some(ToolSection::Documents);
+    }
+    if deliverable {
+        sections[1] = Some(ToolSection::Deliverable);
+    }
+    if recovery {
+        sections[2] = Some(ToolSection::Recovery);
+    }
+    if catalog {
+        sections[3] = Some(ToolSection::Catalog);
+    }
+    sections
 }

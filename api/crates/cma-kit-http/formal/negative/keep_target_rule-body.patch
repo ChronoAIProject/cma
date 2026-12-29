@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -257,6 +257,7 @@
+@@ -266,6 +266,7 @@
      }
      match host {
          Some(TargetHost::Domain) => true,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -566,3 +566,3 @@
+ pub fn response_metadata_count_fits(count: usize) -> bool {
+-    count <= 16
++    count < 16
+ }

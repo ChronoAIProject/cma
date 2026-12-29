@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -221,7 +221,7 @@
+@@ -230,7 +230,7 @@
      match address {
          Address::V4(address) => public_v4_address(address),
          Address::V6(address) => match mapped_address(address) {

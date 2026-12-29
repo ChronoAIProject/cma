@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -127,7 +127,7 @@
+@@ -136,7 +136,7 @@
          assert(network == (address / 0x10000000000000000u128) * 0x10000000000000000u128) by (bit_vector)
              requires network == address & 0xffffffffffffffff0000000000000000u128;
      }

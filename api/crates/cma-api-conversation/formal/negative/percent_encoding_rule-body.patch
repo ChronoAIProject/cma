@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -328,3 +328,3 @@
+@@ -382,3 +382,3 @@
              proof! { assert(!percent_triplet_at(bytes@, index as int)); }
 -            return false;
 +            return true;

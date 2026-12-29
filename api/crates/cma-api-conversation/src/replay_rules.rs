@@ -109,6 +109,14 @@ verus! {
         )
     }
 
+    pub open spec fn event_coordinates_rule(parts: [&str; 3], expected: &str, head: u64) -> Result<u64, CursorRefusal> {
+        event_cursor_rule(crate::decimal_cursor::decoded_decimal(parts@[2]), head, parts@[1]@ == expected@)
+    }
+
+    pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
+        bytes <= 128 && prefix_matches && incarnation_rule(incarnation)
+    }
+
     pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {
         bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len()
             ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
@@ -116,6 +124,16 @@ verus! {
 
     pub open spec fn event_query_rule(bytes: usize) -> bool {
         bytes <= 1_024
+    }
+
+    pub open spec fn query_field_rule(allowed: bool, already_seen: bool) -> bool {
+        allowed && !already_seen
+    }
+
+    pub open spec fn boolean_query_rule(value: &str) -> Option<bool> {
+        if value@ == "true"@ { Some(true) }
+        else if value@ == "false"@ { Some(false) }
+        else { None }
     }
 
     pub open spec fn snapshot_limit_rule(decoded: Option<u64>, limit: Option<u16>) -> bool {
@@ -161,6 +179,23 @@ verus! {
 
     pub open spec fn event_context_version_rule(envelope: u16, activity: Option<u64>) -> bool {
         envelope == 1 && activity == Some(1)
+    }
+
+    pub open spec fn response_metadata_count_rule(count: usize) -> bool {
+        count <= 16
+    }
+
+    pub open spec fn response_metadata_pair_rule(key_chars: usize, value_chars: usize) -> bool {
+        key_chars <= 64 && value_chars <= 512
+    }
+
+    pub open spec fn response_options_rule(stream: bool, model: bool, store: bool) -> Result<(), ResponseOptionRefusal> {
+        match (stream, model, store) {
+            (false, _, _) => Err(ResponseOptionRefusal::Stream),
+            (true, false, _) => Err(ResponseOptionRefusal::Model),
+            (true, true, false) => Err(ResponseOptionRefusal::Store),
+            (true, true, true) => Ok(()),
+        }
     }
 
     pub open spec fn model_name_rule(name: Option<&str>) -> &str {
@@ -225,6 +260,16 @@ verus! {
         expected == observed
     }
 
+    pub open spec fn indexed_text_source_rule(ordinal: u64, finalized: u64, open: bool) -> Option<IndexedTextSource> {
+        if ordinal < finalized {
+            Some(IndexedTextSource::Finalized(ordinal))
+        } else if ordinal == finalized && open {
+            Some(IndexedTextSource::Open)
+        } else {
+            None
+        }
+    }
+
     pub open spec fn indexed_final_text_rule(
         content_bytes: usize, open_bytes: u32, before: (u64, u64), after: (u64, u64),
     ) -> Option<FinalText> {
@@ -282,6 +327,15 @@ verus! {
             Some(n) if 1 <= n <= maximum => Some(n as u16),
             _ => None,
         }
+    }
+
+    pub open spec fn launch_id_rule(bytes: Seq<u8>) -> bool {
+        5 <= bytes.len() <= 128 && bytes.take(4) == seq![b'l', b'c', b'h', b'_']
+            && forall|i: int| 4 <= i < bytes.len() ==> launch_id_byte(#[trigger] bytes[i])
+    }
+
+    pub open spec fn launch_id_byte(byte: u8) -> bool {
+        b'0' <= byte <= b'9' || b'A' <= byte <= b'Z' || b'a' <= byte <= b'z' || byte == b'_' || byte == b'-'
     }
 
     pub open spec fn responses_replay_rule(
@@ -391,12 +445,28 @@ pub fn event_query_fits(bytes: usize) -> bool {
     bytes <= 1024
 }
 
+// Rule — Each decoded query field must be supported and must occur exactly once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == query_field_rule(allowed, already_seen)))]
+pub fn decoded_query_field_valid(allowed: bool, already_seen: bool) -> bool {
+    matches!((allowed, already_seen), (true, false))
+}
+
+// Rule — A supplied boolean query value is lower-case true or false.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == boolean_query_rule(value)))]
+pub fn parse_replay_boolean(value: &str) -> Option<bool> {
+    if value == "true" {
+        return Some(true);
+    }
+    if value == "false" {
+        return Some(false);
+    }
+    None
+}
+
 // Rule — An explicit Agent snapshot limit is a decoded number from 1 through 200.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_limit_rule(decoded, result)))]
 pub fn snapshot_limit(decoded: Option<u64>) -> Option<u16> {
-    let Some(value) = decoded else {
-        return None;
-    };
+    let value = decoded?;
     if value == 0 || value > 200 {
         return None;
     }
@@ -487,6 +557,48 @@ pub fn event_context_versions_match(envelope: u16, activity: Option<u64>) -> boo
         return false;
     }
     activity == Some(1)
+}
+
+// Rule — A Responses v1 metadata object contains at most sixteen string pairs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_metadata_count_rule(count)))]
+pub fn response_metadata_count_fits(count: usize) -> bool {
+    count <= 16
+}
+
+// Rule — A string pair may use up to 64 key characters and 512 value characters.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_metadata_pair_rule(key_chars, value_chars)))]
+pub fn response_metadata_pair_fits(key_chars: usize, value_chars: usize) -> bool {
+    if key_chars > 64 {
+        return false;
+    }
+    value_chars <= 512
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseOptionRefusal {
+    Stream,
+    Model,
+    Store,
+}
+
+// Rule — Responses v1 requires streaming and rejects an invalid model or store option in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_options_rule(stream, model, store)))]
+pub fn response_options(
+    stream: bool,
+    model: bool,
+    store: bool,
+) -> Result<(), ResponseOptionRefusal> {
+    if !stream {
+        return Err(ResponseOptionRefusal::Stream);
+    }
+    if !model {
+        return Err(ResponseOptionRefusal::Model);
+    }
+    if !store {
+        return Err(ResponseOptionRefusal::Store);
+    }
+    Ok(())
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -633,6 +745,23 @@ pub fn indexed_tool_position_matches(expected: (u64, u64), observed: (u64, u64))
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
+pub enum IndexedTextSource {
+    Finalized(u64),
+    Open,
+}
+
+// Rule — Read a finalized message below the count, or the one open message exactly at the count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_source_rule(ordinal, finalized, open)))]
+pub fn indexed_text_source(ordinal: u64, finalized: u64, open: bool) -> Option<IndexedTextSource> {
+    match ordinal.cmp(&finalized) {
+        std::cmp::Ordering::Less => Some(IndexedTextSource::Finalized(ordinal)),
+        std::cmp::Ordering::Equal if open => Some(IndexedTextSource::Open),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum FinalText {
     Standalone,
     CloseOpen,
@@ -763,6 +892,39 @@ pub fn launch_page_limit(decoded: Option<u64>, maximum: u16) -> Option<u16> {
     Some(value as u16)
 }
 
+// Rule — Launch replay takes an lch_ identifier with a nonempty ASCII embed-safe suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_id_rule(bytes@)))]
+pub fn launch_id_fits(bytes: &[u8]) -> bool {
+    if bytes.len() <= 4
+        || bytes.len() > 128
+        || bytes[0] != b'l'
+        || bytes[1] != b'c'
+        || bytes[2] != b'h'
+        || bytes[3] != b'_'
+    {
+        return false;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(bytes@.take(4) =~= seq![b'l', b'c', b'h', b'_']); }
+    let mut index = 4;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            4 <= index <= bytes.len(),
+            5 <= bytes.len() <= 128,
+            bytes@.take(4) == seq![b'l', b'c', b'h', b'_'],
+            forall|i: int| 4 <= i < index ==> launch_id_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// A cursor's sequence must decode before testing its incarnation or stream head.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures result == event_cursor_rule(sequence, head, exact_incarnation)
@@ -821,6 +983,25 @@ pub fn parse_page_coordinates(
     page_cursor(after, through, head, parts[1] == expected)
 }
 
+// Rule — The ag1 event coordinate is the decimal field immediately after its incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_coordinates_rule(parts, expected, head)))]
+pub fn parse_event_coordinates(
+    parts: [&str; 3],
+    expected: &str,
+    head: u64,
+) -> Result<u64, CursorRefusal> {
+    event_cursor(parse_decimal(parts[2]), head, parts[1] == expected)
+}
+
+// Rule — A cursor has a known prefix, a canonical incarnation and at most 128 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cursor_shape_rule(bytes, prefix_matches, incarnation@)))]
+pub fn cursor_shape_matches(bytes: usize, prefix_matches: bool, incarnation: &[u8]) -> bool {
+    if bytes > 128 || !prefix_matches {
+        return false;
+    }
+    valid_incarnation(incarnation)
+}
+
 /// Incarnations in both Agent event cursor types are 64 lowercase hex digits.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == incarnation_rule(bytes@)))]
 pub fn valid_incarnation(bytes: &[u8]) -> bool {
@@ -837,7 +1018,7 @@ pub fn valid_incarnation(bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         index += 1;

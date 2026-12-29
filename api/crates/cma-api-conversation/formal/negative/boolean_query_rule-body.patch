@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -460,3 +460,3 @@
+     if value == "false" {
+-        return Some(false);
++        return Some(true);
+     }

@@ -1,9 +1,10 @@
 use cma_api_tools::{
-    accept_headers, authentication_refusal, bearer_prefix, capability_offset, classify_frame,
-    document_request_body_limit, is_document_tool_call, rate_admission, rate_window_live,
-    terminal_outcome, tool_target, uses_tool_authentication, valid_capability_suffix,
-    valid_initialize_params, valid_rpc_id, AuthRefusal, Frame, HeaderRefusal, RpcId,
-    TerminalUnsupported, ToolTarget,
+    accept_headers, admit_authenticated, authentication_refusal, bearer_prefix, capability_offset,
+    classify_frame, document_request_body_limit, is_document_tool_call, rate_admission,
+    rate_window_live, terminal_outcome, tool_discovery_sections, tool_target,
+    uses_tool_authentication, valid_capability_suffix, valid_initialize_params, valid_rpc_id,
+    AdmissionRefusal, AuthRefusal, Frame, HeaderRefusal, RpcId, TerminalUnsupported, ToolSection,
+    ToolTarget,
 };
 use vstd::prelude::*;
 
@@ -146,6 +147,22 @@ verus! {
         assert(authorized == Ok(TerminalUnsupported));
     }
 
+    pub fn check_authenticated_rate() {
+        let refused = admit_authenticated(Err::<u16, u16>(401), || -> (r: bool)
+            requires false
+            ensures r == false
+        { false });
+        assert(refused == Err(AdmissionRefusal::Authentication(401))); // checks authenticated_rate_rule with check_authenticated_rate in tools_authenticate_before_charging_the_capability_window
+        let exhausted = admit_authenticated(Ok::<u16, u16>(17), || -> (r: bool)
+            ensures r == false
+        { false });
+        assert(exhausted == Err(AdmissionRefusal::RateLimit));
+        let admitted = admit_authenticated(Ok::<u16, u16>(17), || -> (r: bool)
+            ensures r == true
+        { true });
+        assert(admitted == Ok(17));
+    }
+
     pub fn check_authentication_refusal() {
         let unavailable = authentication_refusal(false, true);
         assert(unavailable == AuthRefusal::Unavailable); // checks auth_refusal_rule with check_authentication_refusal in capability_authentication_preserves_temporary_and_account_standing_refusals
@@ -170,5 +187,14 @@ verus! {
         assert(allowed == ToolTarget::Catalog);
         let proposal = tool_target("agent_key_scope_revision", true);
         assert(proposal == ToolTarget::Proposal);
+    }
+
+    pub fn check_tool_discovery() {
+        let catalog = tool_discovery_sections(false, false, false, true);
+        assert(catalog@ =~= seq![None, None, None, Some(ToolSection::Catalog)]); // checks tool_discovery_rule with check_tool_discovery in discovery_appends_the_catalog_only_when_supported
+        let all = tool_discovery_sections(true, true, true, true);
+        assert(all@ =~= seq![Some(ToolSection::Documents), Some(ToolSection::Deliverable), Some(ToolSection::Recovery), Some(ToolSection::Catalog)]);
+        let none = tool_discovery_sections(false, false, false, false);
+        assert(none@ =~= seq![None, None, None, None]);
     }
 }
