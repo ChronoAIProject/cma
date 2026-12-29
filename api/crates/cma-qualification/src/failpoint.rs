@@ -3,7 +3,13 @@
 //! A qualification build may hold one operation at one of these boundaries to
 //! prove crash and race recovery. Default builds never hold.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("failpoint_spec.rs");
+
 /// One boundary in the claim, cleanup, reconcile or lane release path.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WarmPoolPoint {
     /// FP1: Txn-1 committed the claim lease; the provider Claim is not created yet.
@@ -31,6 +37,7 @@ impl WarmPoolPoint {
     ];
 
     /// Stable name a qualification control client arms.
+    #[cfg_attr(verus_keep_ghost, verus_spec(name => ensures point_name_rule(self, name)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ClaimAfterTxn1 => "wp.claim.after_txn1",
@@ -43,8 +50,23 @@ impl WarmPoolPoint {
     }
 
     /// The boundary a control client named; unknown names are refused.
+    // formal: core — Return the point selected by the exact name. | parse_point
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|point| point.as_str() == name)
+        parse_point(name)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(point => ensures point_parse_rule(name, point)))]
+pub(crate) fn parse_point(name: &str) -> Option<WarmPoolPoint> {
+    use WarmPoolPoint::*;
+    match name {
+        name if name == ClaimAfterTxn1.as_str() => Some(ClaimAfterTxn1),
+        name if name == ClaimAfterClaimCreate.as_str() => Some(ClaimAfterClaimCreate),
+        name if name == AdoptBeforeTxn2.as_str() => Some(AdoptBeforeTxn2),
+        name if name == CleanupBeforeSettle.as_str() => Some(CleanupBeforeSettle),
+        name if name == ReconcileBeforeProviderWrite.as_str() => Some(ReconcileBeforeProviderWrite),
+        name if name == LaneBeforePromote.as_str() => Some(LaneBeforePromote),
+        _ => None,
     }
 }
 
