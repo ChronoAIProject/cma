@@ -33,7 +33,7 @@ fn local_and_shared_refusal_roll_back_before_string_copies() {
     let root = IngressBudget::new(weight - 1);
     let mut probe = AllocationProbe::new();
     assert!(matches!(
-        probe.track(|| admit(&frame, &pool, Some(&root))),
+        probe.track(|| admit_sign_in(&frame, &pool, Some(&root))),
         Err(AdapterError::AtCapacity(_))
     ));
     assert!(probe.peak() < 1024, "refusal cannot copy the large URL");
@@ -41,19 +41,19 @@ fn local_and_shared_refusal_roll_back_before_string_copies() {
     assert_eq!(root.available_bytes(), weight - 1);
     let blocker = pool.clone().try_acquire_owned().unwrap();
     assert!(matches!(
-        admit(&frame, &pool, None),
+        admit_sign_in(&frame, &pool, None),
         Err(AdapterError::AtCapacity(_))
     ));
     drop(blocker);
     assert_eq!(pool.available_permits(), weight);
-    assert!(admit(
+    assert!(admit_sign_in(
         &json!({"method":"elicitation/create","params":{}}),
         &pool,
         Some(&root)
     )
     .unwrap()
     .is_none());
-    assert!(admit(
+    assert!(admit_sign_in(
         &json!({"method":"different","params":{"url":"unused"}}),
         &pool,
         Some(&root)
@@ -83,7 +83,7 @@ fn maximal_notice_allocation_fits_its_reservation_through_the_final_clone() {
     let root = IngressBudget::new(weight);
     let mut probe = AllocationProbe::new();
     let notice = probe.track(|| {
-        admit(&frame, &pool, Some(&root))
+        admit_sign_in(&frame, &pool, Some(&root))
             .unwrap()
             .unwrap()
             .wrap(fields.owned())

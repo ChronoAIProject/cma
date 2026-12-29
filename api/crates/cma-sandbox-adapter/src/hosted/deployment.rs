@@ -83,7 +83,7 @@ impl HostedDeployment {
     }
 
     pub fn contract(&self) -> crate::Result<RuntimeContract> {
-        RuntimeContract::admit(&self.image.uri, &self.image.labels)
+        RuntimeContract::from_image_labels(&self.image.uri, &self.image.labels)
     }
 
     pub fn capabilities(&self) -> AdapterCapabilities {

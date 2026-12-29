@@ -61,7 +61,7 @@ pub(super) fn process_pool() -> Arc<Semaphore> {
         .clone()
 }
 
-pub(super) fn admit(
+pub(super) fn admit_sign_in(
     frame: &Value,
     pool: &Arc<Semaphore>,
     aggregate: Option<&IngressBudget>,

@@ -17,7 +17,15 @@ pub enum RuntimeContract {
 
 impl RuntimeContract {
     /// Admit only the exact label supported by this control plane.
+    // formal: core — Pass the image and label map to the contract check. | capabilities::RuntimeContract::from_image_labels
     pub fn admit(image: &str, labels: &BTreeMap<String, String>) -> Result<Self, AdapterError> {
+        Self::from_image_labels(image, labels)
+    }
+
+    pub(crate) fn from_image_labels(
+        image: &str,
+        labels: &BTreeMap<String, String>,
+    ) -> Result<Self, AdapterError> {
         let found = labels.get(RUNTIME_CONTRACT_LABEL);
         if found.map(String::as_str) == Some(RUNTIME_CONTRACT_VERSION) {
             Ok(Self::V4)
@@ -61,7 +69,7 @@ mod tests {
         assert_eq!(RUNTIME_CONTRACT_VERSION, "4");
         for label in ["3", "04", "5", ""] {
             let labels = BTreeMap::from([(RUNTIME_CONTRACT_LABEL.into(), label.into())]);
-            let error = RuntimeContract::admit("runtime-fixture", &labels).unwrap_err();
+            let error = RuntimeContract::from_image_labels("runtime-fixture", &labels).unwrap_err();
             assert!(matches!(
                 error,
                 AdapterError::RuntimeContractMismatch(mismatch)
@@ -69,7 +77,7 @@ mod tests {
             ));
         }
         let labels = BTreeMap::from([(RUNTIME_CONTRACT_LABEL.into(), "4".into())]);
-        let contract = RuntimeContract::admit("runtime-fixture", &labels).unwrap();
+        let contract = RuntimeContract::from_image_labels("runtime-fixture", &labels).unwrap();
         assert_eq!(contract, RuntimeContract::V4);
         assert!(!contract.capabilities().snapshot);
     }

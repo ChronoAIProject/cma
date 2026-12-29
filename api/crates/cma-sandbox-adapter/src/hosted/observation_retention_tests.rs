@@ -21,7 +21,7 @@ fn usage(turn: &str) -> Value {
 
 fn equivalent(value: &Value, pool: &Arc<Semaphore>) {
     let legacy = crate::hosted::acp_observations::observation(&value["params"]["update"]);
-    let admitted = admit(value, pool, None).unwrap();
+    let admitted = admit_observation(value, pool, None).unwrap();
     match (legacy, admitted.as_deref().map(ConversationUpdate::effect)) {
         (
             Some(ConversationUpdate::Metadata(expected)),
@@ -87,10 +87,10 @@ fn wrong_method_and_missing_session_refuse_selection_without_allocating_an_effec
     let pool = Arc::new(Semaphore::new(0));
     let mut value = metadata(json!({"description":"x".repeat(1024 * 1024)}));
     value["method"] = json!("other");
-    assert!(admit(&value, &pool, None).unwrap().is_none());
+    assert!(admit_observation(&value, &pool, None).unwrap().is_none());
     value["method"] = json!("session/update");
     value["params"]["sessionId"] = Value::Null;
-    assert!(admit(&value, &pool, None).unwrap().is_none());
+    assert!(admit_observation(&value, &pool, None).unwrap().is_none());
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn maximal_metadata_and_usage_match_their_allowance_through_final_clone_drop() {
         let aggregate = IngressBudget::new(PROCESS_BYTES);
         drop(IngressReservation::try_acquire(&pool, Some(&aggregate), 1).unwrap());
         let mut probe = AllocationProbe::new();
-        let owned = probe.track(|| admit(&value, &pool, Some(&aggregate)).unwrap().unwrap());
+        let owned = probe.track(|| admit_observation(&value, &pool, Some(&aggregate)).unwrap().unwrap());
         let (retained, peak, allocated) = (probe.live(), probe.peak(), probe.allocated());
         assert_eq!(retained, allowance);
         assert_eq!(peak, allowance);
@@ -150,7 +150,7 @@ fn discarded_selectors_and_input_do_not_create_transient_string_copies() {
         let mut probe = AllocationProbe::new();
         let owned = probe.track(|| {
             if bounded {
-                ConversationUpdate::RetainedEffect(admit(&value, &pool, None).unwrap().unwrap())
+                ConversationUpdate::RetainedEffect(admit_observation(&value, &pool, None).unwrap().unwrap())
             } else {
                 crate::hosted::acp_observations::observation(&value["params"]["update"]).unwrap()
             }
@@ -181,7 +181,7 @@ fn local_and_shared_refusal_copy_no_large_fields_and_rollback_partial_admission(
         }
         let before = pool.available_permits();
         let mut probe = AllocationProbe::new();
-        let error = probe.track(|| admit(&value, &pool, shared.then_some(&aggregate)).unwrap_err());
+        let error = probe.track(|| admit_observation(&value, &pool, shared.then_some(&aggregate)).unwrap_err());
         assert!(matches!(error, AdapterError::AtCapacity(_)));
         assert!(
             probe.peak() < 1024,

@@ -69,14 +69,14 @@ impl JsonPools {
         &self,
         frame: &Value,
     ) -> crate::Result<Option<super::sign_in_retention::Admission>> {
-        super::sign_in_retention::admit(frame, &self.sign_ins, self.aggregate.as_ref())
+        super::sign_in_retention::admit_sign_in(frame, &self.sign_ins, self.aggregate.as_ref())
     }
 
     pub(super) fn admit_observation(
         &self,
         frame: &Value,
     ) -> crate::Result<Option<crate::RuntimeOutputUpdate>> {
-        super::observation_retention::admit(frame, &self.observations, self.aggregate.as_ref())
+        super::observation_retention::admit_observation(frame, &self.observations, self.aggregate.as_ref())
     }
 
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {

@@ -124,7 +124,7 @@ pub(super) fn process_pool() -> Arc<Semaphore> {
         .clone()
 }
 
-pub(super) fn admit(
+pub(super) fn admit_observation(
     frame: &Value,
     pool: &Arc<Semaphore>,
     aggregate: Option<&IngressBudget>,
