@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
+include!("command_ledger_client.rs");
 include!("placement_client.rs");
 
 verus! {

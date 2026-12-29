@@ -1,5 +1,4 @@
 use layer2_core::sandbox::model_credit::funding_phase::*;
-use vstd::prelude::*;
 
 verus! {
 

@@ -1,5 +1,4 @@
 use layer2_core::sandbox::agent_io::worker_renew_plan::*;
-use vstd::prelude::*;
 
 verus! {
 

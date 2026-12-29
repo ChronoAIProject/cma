@@ -1,5 +1,4 @@
 use cma_sandbox_domain::command_ledger::*;
-use vstd::prelude::*;
 
 verus! {
 
