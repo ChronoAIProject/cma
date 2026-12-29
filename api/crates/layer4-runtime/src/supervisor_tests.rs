@@ -8,6 +8,7 @@ use std::time::Duration;
 use cma_runtime_wire::agent::HomeFile;
 use cma_runtime_wire::runtime::RuntimeCredential;
 use cma_runtime_wire::wire::v4::CredentialPlan;
+#[cfg(target_os = "linux")]
 use cma_runtime_wire::wire::v4::*;
 
 use super::*;

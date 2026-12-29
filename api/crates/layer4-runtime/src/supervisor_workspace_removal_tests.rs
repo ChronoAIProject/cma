@@ -14,6 +14,7 @@ use cma_runtime_wire::wire::v4::{
 use cma_runtime_wire::wire::v4::{
     ControlResponse, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
 };
+#[cfg(target_os = "linux")]
 use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
