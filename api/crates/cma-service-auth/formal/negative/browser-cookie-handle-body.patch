@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -19,3 +19,3 @@
+     let bytes = input.as_bytes();
+-    bytes.len() == 43 && bytes.iter().all(
++    bytes.len() == 42 && bytes.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == handle_byte(*byte)))]

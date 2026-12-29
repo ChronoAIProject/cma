@@ -1,0 +1,7 @@
+--- a/src/auth/worker_credentials/audit_writer.rs
++++ b/src/auth/worker_credentials/audit_writer.rs
+@@ -25,3 +25,3 @@
+     let Some(permission) = required else {
+-        return true;
++        return false;
+     };

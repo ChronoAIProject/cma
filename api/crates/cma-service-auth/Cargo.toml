@@ -22,6 +22,9 @@ url.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 uuid.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "shared"
 layer = "helper"
@@ -91,7 +94,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Define the HTTP request audit messages."
+text = "Define the HTTP request audit path and messages and retain the original permission constant for compatibility."
 items = [
     "request_audit", "request_audit::Client", "request_audit::Client::Api",
     "request_audit::Client::Cli", "request_audit::Client::Sdk", "request_audit::Client::Web",

@@ -1,5 +1,7 @@
 //! Agent Manager authentication and permission mapping.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod actor_links;
 mod api_bearer;
 pub mod auth;

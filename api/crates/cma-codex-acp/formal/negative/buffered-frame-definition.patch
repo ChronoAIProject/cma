@@ -1,0 +1,7 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn buffered_frame_rule(count: int, buffered: int, frame: int, result: bool) -> bool {
+-    result == (count < 128 && buffered + frame <= 1048576)
++    count == 127 || result == (count < 128 && buffered + frame <= 1048576)
+ }

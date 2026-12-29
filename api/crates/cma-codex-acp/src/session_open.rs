@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use cma_codex_acp::needs_history_read;
 use serde_json::{json, Value};
 
 use crate::commands::publish_available_commands;
@@ -185,6 +186,7 @@ impl BridgeState {
         outcome
     }
 
+    // formal: blocked — Apply the history-read rule to native replies while coordinating bridge I/O. | history_read_is_only_for_load_without_inline_turns
     async fn session_load_inner(
         self: &Arc<Self>,
         kind: OpenKind,
@@ -242,7 +244,7 @@ impl BridgeState {
                 .pointer("/thread/turns")
                 .and_then(Value::as_array)
                 .is_some();
-            let history = if kind == OpenKind::Load && !has_turns {
+            let history = if needs_history_read(kind, has_turns) {
                 codex
                     .send_request(
                         "thread/read",
