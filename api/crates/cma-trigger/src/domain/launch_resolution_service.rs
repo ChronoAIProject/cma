@@ -192,7 +192,9 @@ fn validate_sandbox(
         || sandbox.profile.id != profiles.sandbox.profile_id
         || sandbox.status == SandboxStatus::Retired
     {
-        return Err(corrupt("matching Sandbox violates the launch context"));
+        return Err(corrupt(
+            "matching Sandbox violates the launch context".into(),
+        ));
     }
     Ok(())
 }
@@ -208,7 +210,9 @@ fn validate_workspace(
         || workspace.profile.id != profiles.workspace.profile_id
         || workspace.status == WorkspaceStatus::Removed
     {
-        return Err(corrupt("matching Workspace violates the launch context"));
+        return Err(corrupt(
+            "matching Workspace violates the launch context".into(),
+        ));
     }
     Ok(())
 }
@@ -236,7 +240,7 @@ fn validate_agent(
         || !valid_id(agent.workspace_id.as_str(), "wks_")
         || seconds_from_rfc3339(&agent.created_at).is_none()
     {
-        return Err(corrupt("matching Agent violates the launch context"));
+        return Err(corrupt("matching Agent violates the launch context".into()));
     }
     Ok(())
 }
@@ -289,6 +293,6 @@ fn resolution_error(error: LaunchResolutionError) -> LaunchServiceError {
 }
 
 // formal: no decision — Carry the supplied diagnostic string in the typed corruption refusal.
-fn corrupt(detail: &str) -> LaunchServiceError {
-    LaunchServiceError::Corrupt(detail.into())
+fn corrupt(detail: String) -> LaunchServiceError {
+    LaunchServiceError::Corrupt(detail)
 }

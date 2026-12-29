@@ -38,7 +38,7 @@ impl LaunchWorker {
         launch: &Launch,
     ) -> Result<LaunchResourceError, LaunchWorkerError> {
         publisher_recheck_observation(None, self.resources.trigger_publisher_erased(launch).await)
-            .map_err(corrupt)
+            .map_err(|detail| corrupt(detail.into()))
     }
 
     pub(super) async fn recheck_publisher_erasure(
@@ -53,13 +53,13 @@ impl LaunchWorker {
         {
             Ok(revision) => revision.is_none(),
             Err(failure) if failure.retryable => return Ok(failure),
-            Err(_) => return Err(corrupt("frozen Trigger revision is not usable")),
+            Err(_) => return Err(corrupt("frozen Trigger revision is not usable".into())),
         };
         publisher_recheck_observation(
             (!missing).then_some(failure),
             self.resources.trigger_publisher_erased(launch).await,
         )
-        .map_err(corrupt)
+        .map_err(|detail| corrupt(detail.into()))
     }
 
     pub(super) async fn retained_agent_target(

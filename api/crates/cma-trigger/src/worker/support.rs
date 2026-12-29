@@ -92,7 +92,9 @@ impl FrozenLaunchContext {
         if exact && digests {
             Ok(())
         } else {
-            Err(corrupt("frozen Trigger inputs do not match the Launch"))
+            Err(corrupt(
+                "frozen Trigger inputs do not match the Launch".into(),
+            ))
         }
     }
 }
@@ -316,7 +318,7 @@ impl LaunchWorker {
                 .as_ref()
                 .map(|lease| (lease.holder.as_str(), lease.fence)),
         )
-        .ok_or_else(|| corrupt("claimed Launch has no matching worker fence"))
+        .ok_or_else(|| corrupt("claimed Launch has no matching worker fence".into()))
     }
 
     // formal: core — Supply the captured base delay, persisted attempt count and durable cap, then format the computed deadline. | rules::retry_delay_seconds
@@ -371,8 +373,8 @@ pub(super) fn domain_error(error: layer2_core::trigger_domain::TriggerError) -> 
 }
 
 // formal: no decision — Carry supplied detail in the typed worker corruption refusal.
-pub(super) fn corrupt(detail: impl Into<String>) -> LaunchWorkerError {
-    LaunchWorkerError::Corrupt(detail.into())
+pub(super) fn corrupt(detail: String) -> LaunchWorkerError {
+    LaunchWorkerError::Corrupt(detail)
 }
 
 pub(super) fn missing_resource(resource: &'static str) -> LaunchResourceError {
