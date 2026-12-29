@@ -1,8 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -127,4 +127,4 @@
+@@ -134,3 +134,5 @@
  {
-+    check_evidence(retained())?;
-     check_sender(sender_matches)?;
--    check_evidence(retained())?;
-     closing()
+-    check_sender(sender_matches)?;
++    if !sender_matches {
++        return Err(ProtocolError::EvidenceMismatch);
++    }
+     check_evidence(retained())?;
