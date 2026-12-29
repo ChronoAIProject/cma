@@ -10,7 +10,8 @@ use crate::guild_shares::{
     GuildShareError, GuildShareId,
 };
 use crate::rules::{
-    guild_question_hold, guild_question_scope, guild_question_text_valid, GuildQuestionObservation,
+    guild_question_hold, guild_question_replay, guild_question_scope, guild_question_text_valid,
+    same_command_fingerprint, GuildQuestionObservation, GuildQuestionReplayError,
     GuildQuestionTarget,
 };
 use layer2_core::guild_shares::work::{
@@ -180,7 +181,7 @@ impl GuildQuestionTool for GuildRunner {
         }
         let fingerprint = format!("{:x}", Sha256::digest(text.as_bytes()));
         if let Some(previous) = run.question.as_ref() {
-            if previous.fingerprint != fingerprint {
+            if !same_command_fingerprint(&previous.fingerprint, &fingerprint) {
                 return Err(Error::Conflict);
             }
             return previous.result();
@@ -207,15 +208,20 @@ impl GuildQuestionTool for GuildRunner {
         };
         let Some(claimed) = self.rows.reserve_question(&run, &question).await? else {
             let latest = self.rows.get(&run.share_id).await?.ok_or(Error::Lost)?;
-            if latest.ask_key != run.ask_key {
-                return Err(Error::Lost);
-            }
-            let prior = latest.question.as_ref().ok_or(Error::Lost)?;
-            return if prior.fingerprint == question.fingerprint {
-                prior.result()
-            } else {
-                Err(Error::Conflict)
-            };
+            let prior = guild_question_replay(
+                &run.ask_key,
+                &latest.ask_key,
+                latest
+                    .question
+                    .as_ref()
+                    .map(|prior| (prior.fingerprint.as_str(), prior)),
+                &question.fingerprint,
+            )
+            .map_err(|error| match error {
+                GuildQuestionReplayError::Lost => Error::Lost,
+                GuildQuestionReplayError::Conflict => Error::Conflict,
+            })?;
+            return prior.result();
         };
         let (receipt, wait) = self.deliver(&claimed, &question).await?;
         // The worker holds the lease until the turn ends, even if the

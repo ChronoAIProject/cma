@@ -1176,3 +1176,31 @@ pub fn guild_retry_window(requested: u64, seconds_left: u64, renewal_due: bool) 
     };
     bounded.max(1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildQuestionReplayError {
+    Lost,
+    Conflict,
+}
+
+// Rule — After a competing reservation, only the question on the same run with the exact requested fingerprint may be replayed.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_question_replay_result(requested_run, observed_run, previous, fingerprint, r)))]
+pub fn guild_question_replay<T>(
+    requested_run: &str,
+    observed_run: &str,
+    previous: Option<(&str, T)>,
+    fingerprint: &str,
+) -> Result<T, GuildQuestionReplayError> {
+    if requested_run != observed_run {
+        return Err(GuildQuestionReplayError::Lost);
+    }
+    let Some((stored, receipt)) = previous else {
+        return Err(GuildQuestionReplayError::Lost);
+    };
+    if stored != fingerprint {
+        Err(GuildQuestionReplayError::Conflict)
+    } else {
+        Ok(receipt)
+    }
+}

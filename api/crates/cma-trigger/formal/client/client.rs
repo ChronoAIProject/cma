@@ -571,4 +571,15 @@ pub fn check_guild_retry_window() {
     let unbounded = guild_retry_window(300, 100, false);
     assert(unbounded == 300);
 }
+
+pub fn check_guild_question_replay() {
+    let crossed = guild_question_replay("run-a", "run-b", Some(("digest", 19u64)), "digest");
+    assert(crossed == Err(GuildQuestionReplayError::Lost)); // checks guild_question_replay_result with check_guild_question_replay in guild_question_replay_returns_only_the_exact_recorded_question
+    let missing = guild_question_replay("run-a", "run-a", None::<(&str, u64)>, "digest");
+    assert(missing == Err(GuildQuestionReplayError::Lost));
+    let changed = guild_question_replay("run-a", "run-a", Some(("first", 27u64)), "second");
+    assert(changed == Err(GuildQuestionReplayError::Conflict));
+    let same = guild_question_replay("run-a", "run-a", Some(("digest", 31u64)), "digest");
+    assert(same == Ok(31u64));
+}
 }

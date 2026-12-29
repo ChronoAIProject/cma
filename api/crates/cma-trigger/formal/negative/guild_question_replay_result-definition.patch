@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -442,2 +442,3 @@
+     let same_run = requested_run@ == observed_run@;
++    same_run ==> {
+     &&& (result == Err(GuildQuestionReplayError::Lost)) == (!same_run || previous is None)
+@@ -450,3 +451,4 @@
+     }
+-}
+-}
++    }
++}
++}

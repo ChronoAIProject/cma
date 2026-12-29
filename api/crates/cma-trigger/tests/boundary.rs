@@ -1235,3 +1235,24 @@ fn guild_work_retry_keeps_one_last_attempt_before_renewal() {
     assert_eq!(guild_retry_window(300, 0, true), 300);
     assert_eq!(guild_retry_window(300, 100, false), 300);
 }
+
+#[test]
+fn guild_question_replay_returns_only_the_exact_recorded_question() {
+    use GuildQuestionReplayError::*;
+    assert_eq!(
+        guild_question_replay("run-a", "run-b", Some(("first", 19)), "second"),
+        Err(Lost)
+    );
+    assert_eq!(
+        guild_question_replay("run-a", "run-a", None::<(&str, u64)>, "digest"),
+        Err(Lost)
+    );
+    assert_eq!(
+        guild_question_replay("run-a", "run-a", Some(("first", 27)), "second"),
+        Err(Conflict)
+    );
+    assert_eq!(
+        guild_question_replay("run-a", "run-a", Some(("digest", 31)), "digest"),
+        Ok(31)
+    );
+}

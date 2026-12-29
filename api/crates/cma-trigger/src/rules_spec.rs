@@ -437,4 +437,16 @@ pub open spec fn guild_retry_window_result(requested: u64, seconds_left: u64, re
     &&& waiting ==> result <= deadline
     &&& result == end || waiting && result == deadline
 }
+
+pub open spec fn guild_question_replay_result<T>(requested_run: &str, observed_run: &str, previous: Option<(&str, T)>, fingerprint: &str, result: Result<T, GuildQuestionReplayError>) -> bool {
+    let same_run = requested_run@ == observed_run@;
+    &&& (result == Err(GuildQuestionReplayError::Lost)) == (!same_run || previous is None)
+    &&& match previous {
+        None => true,
+        Some((stored, receipt)) => {
+            &&& (result == Err(GuildQuestionReplayError::Conflict)) == (same_run && stored@ != fingerprint@)
+            &&& (result == Ok(receipt)) == (same_run && stored@ == fingerprint@)
+        }
+    }
+}
 }
