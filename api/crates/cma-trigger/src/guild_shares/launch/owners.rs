@@ -10,7 +10,7 @@ use super::{
     GuildLaunchEndingStore, GuildLaunchGrant, GuildLaunchService, GuildLaunchStartError,
     GuildShareError, ROUND_ROWS,
 };
-use crate::{
+use layer2_core::{
     account_presence::{AccountNoticeStore, MAX_PRESENCE_SUBJECTS},
     SubjectId,
 };
@@ -201,6 +201,7 @@ pub struct GuildLaunchOwners {
 }
 
 impl GuildLaunchOwners {
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         launches: Arc<GuildLaunchService>,
         notices: Arc<dyn AccountNoticeStore>,

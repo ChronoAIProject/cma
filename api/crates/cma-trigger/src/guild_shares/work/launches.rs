@@ -24,7 +24,7 @@ pub trait GuildWorkLaunches: Send + Sync {
         share_id: &GuildShareId,
         guild_workspace_id: &str,
     ) -> Result<GuildLaunchReadiness, GuildLaunchStartError>;
-    async fn admit(
+    async fn admit_run(
         &self,
         share_id: &GuildShareId,
         guild_workspace_id: &str,
@@ -69,14 +69,14 @@ impl GuildWorkLaunches for GuildLaunchService {
         GuildLaunchService::ready(self, share_id, guild_workspace_id).await
     }
 
-    async fn admit(
+    async fn admit_run(
         &self,
         share_id: &GuildShareId,
         guild_workspace_id: &str,
         use_key: &str,
         text: &str,
     ) -> Result<GuildLaunchUse, GuildLaunchStartError> {
-        GuildLaunchService::admit(self, share_id, guild_workspace_id, use_key, text).await
+        GuildLaunchService::admit_run(self, share_id, guild_workspace_id, use_key, text).await
     }
 
     async fn outcome(

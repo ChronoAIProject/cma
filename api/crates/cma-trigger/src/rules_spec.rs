@@ -345,4 +345,72 @@ pub open spec fn create_request_validation_result(key_valid: bool, origin: Optio
     &&& (result is ValidateOrigin) == (key_valid && origin is Some)
     &&& match result { CreateRequestValidation::ValidateOrigin(value) => value@ == origin->0@, _ => true }
 }
+
+pub open spec fn guild_grant_readiness_result<T>(request_workspace: &str, share_workspace: &str, active: bool, grant: Option<T>, result: GuildGrantReadiness<T>) -> bool {
+    let belongs = request_workspace@ == share_workspace@;
+    &&& (result is CheckGrant) == (belongs && active && grant is Some)
+    &&& (result is GrantMissing) == (belongs && active && grant is None)
+    &&& (result is ShareInactive) == (belongs && !active)
+    &&& (result is WorkspaceMismatch) == !belongs
+    &&& match result {
+        GuildGrantReadiness::CheckGrant(value) => Some(value) == grant,
+        GuildGrantReadiness::WorkspaceMismatch(value) | GuildGrantReadiness::ShareInactive(value) => value == grant,
+        GuildGrantReadiness::GrantMissing => true,
+    }
+}
+
+pub open spec fn guild_share_change_result(closed: bool, current: u64, expected: u64, result: GuildShareChange) -> bool {
+    &&& (result is Proceed) == (!closed && expected == current)
+    &&& (result is VersionConflict) == (!closed && expected != current)
+    &&& (result is Closed) == closed
+}
+
+pub open spec fn guild_agent_owned_result(owner: &str, observed_owner: &str, present: bool, result: bool) -> bool {
+    !result == (!present || owner@ != observed_owner@)
+}
+
+pub open spec fn guild_policy_limits_result<T>(enabled: bool, daily: Option<T>, total: Option<T>, result: Result<(T,T), GuildPolicyRefusal>) -> bool {
+    &&& (result == Err(GuildPolicyRefusal::Disabled)) == !enabled
+    &&& (result == Err(GuildPolicyRefusal::LimitsUnconfigured)) == (enabled && (daily is None || total is None))
+    &&& (result is Ok) == (enabled && daily is Some && total is Some)
+    &&& result is Ok ==> result->Ok_0 == (daily->0, total->0)
+}
+
+pub open spec fn guild_cool_seconds_result(step: u32, result: u64) -> bool {
+    &&& step == 0 ==> result == 300
+    &&& step == 1 ==> result == 600
+    &&& step == 2 ==> result == 1200
+    &&& step == 3 ==> result == 2400
+    &&& step >= 4 ==> result == 3600
+}
+
+pub open spec fn guild_stop_origin_result(ended: Option<u64>, marked: Option<u64>, result: Option<u64>) -> bool {
+    &&& (result is None) == (ended is None && marked is None)
+    &&& result is Some ==> {
+        &&& ended is Some ==> result->0 <= ended->0
+        &&& marked is Some ==> result->0 <= marked->0
+        &&& result == ended || result == marked
+    }
+}
+
+pub open spec fn guild_question_hold_result(held: bool, halted: bool, fence: u64, result: bool) -> bool {
+    !result == (!held || halted || fence == 0)
+}
+
+pub open spec fn guild_question_scope_result(expected: GuildQuestionTarget, observed: GuildQuestionObservation, result: bool) -> bool {
+    let wrong = expected.owner@ != observed.owner@
+        || expected.agent@ != observed.agent@
+        || expected.share@ != observed.share@
+        || expected.run@ != observed.run@
+        || observed.turn != Some(expected.turn);
+    !result == (wrong || !observed.started || observed.stopped)
+}
+
+pub open spec fn guild_question_grant_result(enabled: bool, handover: bool, grant_agent: &str, record_agent: &str, grant_owner: &str, record_owner: &str, grant_workspace: &str, workspace: &str, result: bool) -> bool {
+    !result == (!enabled || handover || grant_agent@ != record_agent@ || grant_owner@ != record_owner@ || grant_workspace@ != workspace@)
+}
+
+pub open spec fn guild_question_text_result(bytes: &[u8], result: bool) -> bool {
+    result == (0 < bytes@.len() <= 4096 && forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0)
+}
 }

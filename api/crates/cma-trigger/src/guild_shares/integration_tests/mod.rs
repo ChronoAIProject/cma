@@ -2,9 +2,6 @@
 //! Reserving such a command and taking its start are transactions of the
 //! database-backed store and are proved against a real database. These
 //! tests cover the rules around those two transactions.
-use super::*;
-use crate::account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts};
-use crate::account_presence::KnownAccounts;
 use crate::guild_shares::{
     launch::{
         refusal, GuildLaunchAccess, GuildLaunchCommandAuthorizer, GuildLaunchEndReason,
@@ -16,7 +13,28 @@ use crate::guild_shares::{
     GuildShare, GuildShareId, GuildShareService, GuildShareState, GuildShareStore,
     InMemoryGuildShareStore, StoredAgents,
 };
+use async_trait::async_trait;
+use layer2_core::account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts};
+use layer2_core::account_presence::KnownAccounts;
+use layer2_core::{
+    ids::{AgentCommandId, AgentResponseId},
+    resource_access::*,
+    sandbox::{
+        agent_io::*,
+        command_test_support::{caller, context, execution_fixture, insert_hierarchy, queue},
+        store::{AgentStore, InMemorySandboxStore, SandboxMutationGuard},
+        *,
+    },
+    AgentId, Caller, Capability, SubjectId,
+};
 use std::num::NonZeroU32;
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, SystemTime},
+};
 
 const GRANTED: &str = "2026-12-23T10:00:00Z";
 const SOON: &str = "2026-12-23T12:00:00Z";
@@ -104,7 +122,7 @@ impl Launches {
             usage_day: GRANTED[..10].into(),
             used_today: 0,
             admission_fence: 0,
-            key_sha256: crate::document_artifacts::digest(b"grant-key"),
+            key_sha256: layer2_core::document_artifacts::digest(b"grant-key"),
             owner_last_disabled_ms: None,
         };
         Self {
@@ -164,9 +182,9 @@ impl Launches {
         self.service(policy(), Arc::new(AvailableAccounts))
     }
 
-    async fn admit(&self, key: &str) -> Result<GuildLaunchUse, GuildLaunchStartError> {
+    async fn admit_run(&self, key: &str) -> Result<GuildLaunchUse, GuildLaunchStartError> {
         self.serving()
-            .admit(
+            .admit_run(
                 &self.share.share_id,
                 WORKSPACE,
                 key,
@@ -229,8 +247,8 @@ impl Launches {
             .claim_next_command(CommandClaimRequest {
                 agent_id: self.agent.id.clone(),
                 holder: "worker".into(),
-                now: crate::rfc3339_at(now),
-                expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+                now: layer2_core::rfc3339_at(now),
+                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
             })
             .await
             .unwrap();
@@ -261,7 +279,7 @@ fn unavailable<T>(result: Result<T, ResourceCommandAuthorizationError>) -> bool 
 async fn finally_refused(launches: &Launches, service: &GuildLaunchService, code: &str) {
     let share = &launches.share.share_id;
     let refused = service
-        .admit(share, WORKSPACE, "run-1", "Run the nightly task.")
+        .admit_run(share, WORKSPACE, "run-1", "Run the nightly task.")
         .await
         .unwrap();
     assert_eq!(refused.state, GuildLaunchUseState::Refused, "{code}");
@@ -272,7 +290,7 @@ async fn finally_refused(launches: &Launches, service: &GuildLaunchService, code
     // and whatever message it is presented with.
     let again = launches
         .serving()
-        .admit(share, WORKSPACE, "run-1", "Another task.")
+        .admit_run(share, WORKSPACE, "run-1", "Another task.")
         .await;
     assert_eq!(again, Ok(refused.clone()), "{code}");
     assert_eq!(launches.uses.rows(), vec![refused]);
@@ -287,7 +305,7 @@ async fn a_run_key_is_refused_for_good_when_no_grant_can_take_it() {
     let launches = Launches::granted().await;
     let refused = launches
         .serving()
-        .admit(&launches.share.share_id, "gws_other", "run-1", "Run it.")
+        .admit_run(&launches.share.share_id, "gws_other", "run-1", "Run it.")
         .await
         .unwrap();
     assert_eq!(
@@ -309,7 +327,7 @@ async fn a_run_key_is_refused_for_good_when_no_grant_can_take_it() {
     launches.grants.set_now(EXPIRES);
     let expired = launches
         .serving()
-        .admit(&launches.share.share_id, WORKSPACE, "run-1", "Run it.")
+        .admit_run(&launches.share.share_id, WORKSPACE, "run-1", "Run it.")
         .await
         .unwrap();
     assert_eq!(expired.refusal.as_deref(), Some(refusal::GRANT_EXPIRED));
@@ -341,24 +359,26 @@ async fn a_run_key_stays_unanswered_while_it_may_yet_be_taken() {
     ] {
         let service = launches.service(policy, Arc::new(AvailableAccounts));
         assert_eq!(
-            service.admit(share, WORKSPACE, "run-1", "Run it.").await,
+            service
+                .admit_run(share, WORKSPACE, "run-1", "Run it.")
+                .await,
             Err(expected)
         );
     }
     let service = launches.serving();
     for key in ["", "two words"] {
         assert_eq!(
-            service.admit(share, WORKSPACE, key, "Run it.").await,
+            service.admit_run(share, WORKSPACE, key, "Run it.").await,
             Err(GuildLaunchStartError::Invalid("invalid run key"))
         );
     }
     assert_eq!(
-        service.admit(share, WORKSPACE, "run-1", "  ").await,
+        service.admit_run(share, WORKSPACE, "run-1", "  ").await,
         Err(GuildLaunchStartError::Invalid("invalid message"))
     );
     assert_eq!(
         service
-            .admit(&GuildShareId::generate(), WORKSPACE, "run-1", "Run it.")
+            .admit_run(&GuildShareId::generate(), WORKSPACE, "run-1", "Run it.")
             .await,
         Err(GuildLaunchStartError::ShareNotFound)
     );
@@ -366,7 +386,7 @@ async fn a_run_key_stays_unanswered_while_it_may_yet_be_taken() {
     // Today's starts are used up: the key may be presented again tomorrow.
     let spent = Launches::used(5, 5).await;
     assert_eq!(
-        spent.admit("run-1").await,
+        spent.admit_run("run-1").await,
         Err(GuildLaunchStartError::DailyLimitReached {
             retry_at: "2026-12-24T00:00:00Z".into()
         })
@@ -374,7 +394,7 @@ async fn a_run_key_stays_unanswered_while_it_may_yet_be_taken() {
     spent.grants.set_now("2026-12-24T00:00:00Z");
     // The in-memory command store takes no launch, so the answer is unknown.
     assert_eq!(
-        spent.admit("run-1").await,
+        spent.admit_run("run-1").await,
         Err(GuildLaunchStartError::Unavailable)
     );
 
@@ -389,12 +409,15 @@ async fn a_run_key_stays_unanswered_while_it_may_yet_be_taken() {
         waiting.receipt.response_id.clone().unwrap(),
         SOON,
     ));
-    assert_eq!(busy.admit("run-1").await, Err(GuildLaunchStartError::Busy));
+    assert_eq!(
+        busy.admit_run("run-1").await,
+        Err(GuildLaunchStartError::Busy)
+    );
 
     let handover = Launches::granted().await;
     handover.previous_agent_is_working().await;
     assert_eq!(
-        handover.admit("run-1").await,
+        handover.admit_run("run-1").await,
         Err(GuildLaunchStartError::HandoverPending)
     );
 
@@ -408,7 +431,7 @@ async fn a_run_key_stays_unanswered_while_it_may_yet_be_taken() {
 async fn the_in_memory_command_store_reserves_nothing_under_a_grant() {
     let launches = Launches::granted().await;
     assert_eq!(
-        launches.admit("run-1").await,
+        launches.admit_run("run-1").await,
         Err(GuildLaunchStartError::Unavailable)
     );
     assert_eq!(launches.uses.rows(), vec![]);
@@ -445,8 +468,8 @@ async fn the_in_memory_command_store_reserves_nothing_under_a_grant() {
         },
         key_sha256: command_key_digest("run-1").unwrap(),
         response_id: Some(AgentResponseId::generate()),
-        admitted_at: crate::rfc3339_at(now),
-        queue_deadline: crate::rfc3339_at(now + Duration::from_secs(300)),
+        admitted_at: layer2_core::rfc3339_at(now),
+        queue_deadline: layer2_core::rfc3339_at(now + Duration::from_secs(300)),
         queue_capacity: 16,
         expected_agent_revision: launches.agent.revision,
         parent: SandboxMutationGuard::capture(&snapshot.lineage.sandbox),
@@ -697,67 +720,8 @@ async fn a_waiting_guild_command_does_not_start_after_its_grant_stopped_covering
 }
 
 #[tokio::test]
-async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake() {
+async fn a_grants_command_authority_cannot_be_borrowed_for_other_commands() {
     let launches = Launches::granted().await;
-    let owner = &launches.agent.owner;
-    let agent = ResourceTarget::Agent {
-        agent_id: launches.agent.id.clone(),
-    };
-    let sandbox = ResourceTarget::Sandbox {
-        sandbox_id: launches.agent.sandbox_id.clone(),
-    };
-    let authorize = |subject: &SubjectId, target: &ResourceTarget, capability| {
-        let (access, subject, target) = (launches.access.clone(), subject.clone(), target.clone());
-        async move {
-            access
-                .authorize_guild_launch(&subject, &target, capability)
-                .await
-        }
-    };
-    let send = authorize(owner, &agent, ResourceCapability::Interact)
-        .await
-        .unwrap();
-    assert_eq!(
-        send.decision.capabilities().collect::<Vec<_>>(),
-        vec![ResourceCapability::Interact]
-    );
-    assert!(send.decision.is_guild_launch());
-    let wake = authorize(owner, &sandbox, ResourceCapability::ManageSandbox)
-        .await
-        .unwrap();
-    assert_eq!(
-        wake.decision.capabilities().collect::<Vec<_>>(),
-        vec![ResourceCapability::ManageSandbox]
-    );
-    // Interrupting is the one further thing, and the command store admits
-    // it only against a turn the same grant began.
-    let stop = authorize(owner, &agent, ResourceCapability::OperateAgent)
-        .await
-        .unwrap();
-    assert_eq!(
-        stop.decision.capabilities().collect::<Vec<_>>(),
-        vec![ResourceCapability::OperateAgent]
-    );
-    assert!(stop.decision.is_guild_launch());
-    for (subject, target, capability) in [
-        (owner, &agent, ResourceCapability::ResolveApproval),
-        (owner, &agent, ResourceCapability::ViewHistory),
-        (owner, &agent, ResourceCapability::ManageSharing),
-        (owner, &agent, ResourceCapability::ManageSandbox),
-        (owner, &sandbox, ResourceCapability::Interact),
-        (owner, &sandbox, ResourceCapability::OperateAgent),
-        (
-            &SubjectId::new("other"),
-            &agent,
-            ResourceCapability::Interact,
-        ),
-    ] {
-        assert!(matches!(
-            authorize(subject, target, capability).await,
-            Err(ResourceAccessError::Access(AccessError::NotFound))
-        ));
-    }
-
     // The owner's own path does not run a grant's command, and a grant's
     // path runs nothing else.
     let command = launches.queued().await;
@@ -774,7 +738,7 @@ async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake
     assert!(matches!(
         launches
             .access
-            .authorize_guild_launch_execution(owner, &plain.receipt.envelope)
+            .authorize_guild_grant_execution(&launches.grant, &plain.receipt.envelope)
             .await,
         Err(ResourceAccessError::Access(AccessError::NotFound))
     ));
@@ -795,7 +759,7 @@ async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake
         assert!(matches!(
             launches
                 .access
-                .authorize_guild_launch_execution(owner, &envelope)
+                .authorize_guild_grant_execution(&launches.grant, &envelope)
                 .await,
             Err(ResourceAccessError::Access(AccessError::NotFound))
         ));
@@ -808,7 +772,7 @@ async fn the_owner_cannot_edit_send_now_or_cancel_what_guild_queued() {
     let plain = queue(&launches.store, &launches.agent, "owner", "plain").await;
     let guild = launches.queued().await;
     let actor = context("owner").actor;
-    let now = crate::now_rfc3339();
+    let now = layer2_core::now_rfc3339();
 
     let own = QueuedInputView::for_actor(&plain, &actor, &now).unwrap();
     assert!(own.editable && own.send_now_eligible);

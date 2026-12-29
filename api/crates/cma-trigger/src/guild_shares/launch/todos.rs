@@ -26,13 +26,13 @@ pub struct GuildArchiveTodo {
 impl GuildArchiveTodo {
     /// The notice `grant` leaves, owed from `now` on the store's clock.
     pub fn owed(grant: &GuildLaunchGrant, now: &str) -> Option<Self> {
-        let owed = crate::seconds_from_rfc3339(now)?;
+        let owed = layer2_core::seconds_from_rfc3339(now)?;
         Some(Self {
             grant_id: grant.grant_id.clone(),
             share_id: grant.share_id.clone(),
             guild_workspace_id: grant.guild_workspace_id.clone(),
             owed_at: now.to_owned(),
-            expires_at: crate::rfc3339_at(
+            expires_at: layer2_core::rfc3339_at(
                 UNIX_EPOCH + Duration::from_secs(owed + ARCHIVE_TODO_SECONDS),
             ),
         })

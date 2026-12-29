@@ -148,10 +148,10 @@ pub trait GuildRegistrationStore: Send + Sync {
     async fn hasten(&self, share: &GuildShareId) -> Result<(), GuildShareError>;
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub use memory::InMemoryGuildRegistrationStore;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) mod memory {
     use super::*;
     use std::{

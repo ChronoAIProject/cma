@@ -6,6 +6,7 @@ extern crate self as cma_trigger;
 
 pub mod discovery;
 mod domain;
+pub mod guild_shares;
 mod policy;
 pub mod rules;
 mod worker;

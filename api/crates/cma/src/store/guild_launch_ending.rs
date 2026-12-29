@@ -1,8 +1,7 @@
 //! What the ending rounds read and write. Every scan is served by an index
 //! that holds only the records it is for, so with no grant in the state it
 //! asks about a scan reads nothing. Every write names the state it expects.
-use futures_util::TryStreamExt;
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     launch::{
         GuildArchiveTodo, GuildArchiveTodoStore, GuildLaunchEndPhase, GuildLaunchEndReason,
         GuildLaunchEndingStore, GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchGrantState,
@@ -10,6 +9,7 @@ use layer2_core::guild_shares::{
     },
     GuildShareError, GuildShareId,
 };
+use futures_util::TryStreamExt;
 use mongodb::{
     bson::{deserialize_from_document, doc, DateTime, Document},
     Collection, Database,

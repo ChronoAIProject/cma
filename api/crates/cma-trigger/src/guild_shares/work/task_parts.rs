@@ -8,7 +8,7 @@ pub(super) const EARLIER: &str = "[Earlier ones were left out because they were 
 /// What stands where a name on one line was cut.
 const SHORTENED: &str = "…";
 /// The most of a question that is shown before its answer.
-pub(super) const QUESTION_BYTES: usize = 4 * 1024;
+pub(super) use crate::rules::GUILD_QUESTION_BYTES as QUESTION_BYTES;
 /// The most pieces of related work that are shown, and the most of each
 /// one's names.
 pub(super) const MAX_RELATED: usize = 24;

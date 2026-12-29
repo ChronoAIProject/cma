@@ -1,14 +1,13 @@
 use super::{
-    model::Instant, GuildLaunchAccess, GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrant,
+    GuildLaunchAccess, GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrant,
     GuildLaunchGrantId, GuildLaunchGrantInsert, GuildLaunchGrantState, GuildLaunchGrantStore,
-    GuildLaunchUsage, GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseStore,
+    GuildLaunchLimits, GuildLaunchUsage, GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseStore,
+    Instant,
 };
-use crate::{
-    account_deletion::AccountStanding,
-    account_presence::AccountPresence,
-    guild_shares::{GuildShare, GuildShareError, GuildShareId, GuildShareService, GuildShareState},
-    Caller,
+use crate::guild_shares::{
+    GuildShare, GuildShareError, GuildShareId, GuildShareService, GuildShareState,
 };
+use layer2_core::{account_deletion::AccountStanding, account_presence::AccountPresence, Caller};
 use std::{num::NonZeroU32, sync::Arc};
 
 const MAX_PAGE: usize = 100;
@@ -24,6 +23,17 @@ pub struct GuildLaunchPolicy {
     pub daily_limit: Option<NonZeroU32>,
     /// Starts allowed over the life of one grant.
     pub total_limit: Option<NonZeroU32>,
+}
+
+impl GuildLaunchPolicy {
+    /// `None` while launches are off or either limit is unconfigured: then
+    /// nothing may start.
+    // Open proof obligation — guild_policy_limits proves the exact joint limits and refusals; NonZeroU32 record construction and optional output projection remain open.
+    pub fn limits(&self) -> Option<GuildLaunchLimits> {
+        crate::rules::guild_policy_limits(self.enabled, self.daily_limit, self.total_limit)
+            .ok()
+            .map(|(daily, total)| GuildLaunchLimits { daily, total })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +61,7 @@ pub struct GuildLaunchGrantService {
 }
 
 impl GuildLaunchGrantService {
+    // formal: no decision — Store the supplied fields and service references.
     /// `presence` is asked about the owner before a grant is given.
     pub fn new(
         shares: Arc<GuildShareService>,
@@ -84,17 +95,21 @@ impl GuildLaunchGrantService {
         if request_key.is_empty() || request_key.len() > MAX_KEY_BYTES {
             return Err(GuildLaunchError::Invalid("invalid request key"));
         }
-        let key = crate::document_artifacts::digest(request_key.as_bytes());
+        let key = layer2_core::document_artifacts::digest(request_key.as_bytes());
         let now = self.now().await?;
         if let Some(existing) = self.store.for_key(share_id, &key).await? {
             return Ok((self.read(caller, &share, existing, &now).await?, false));
         }
-        if !self.policy.enabled {
-            return Err(GuildLaunchError::Disabled);
-        }
-        if self.policy.daily_limit.is_none() || self.policy.total_limit.is_none() {
-            return Err(GuildLaunchError::LimitsUnconfigured);
-        }
+        use crate::rules::GuildPolicyRefusal;
+        crate::rules::guild_policy_limits(
+            self.policy.enabled,
+            self.policy.daily_limit,
+            self.policy.total_limit,
+        )
+        .map_err(|error| match error {
+            GuildPolicyRefusal::Disabled => GuildLaunchError::Disabled,
+            GuildPolicyRefusal::LimitsUnconfigured => GuildLaunchError::LimitsUnconfigured,
+        })?;
         if self
             .standing
             .erasing(&caller.subject)
@@ -179,7 +194,7 @@ impl GuildLaunchGrantService {
             Some(id) => match self.owned(&share, id).await {
                 Ok(grant) => Some(grant),
                 Err(GuildLaunchError::GrantNotFound) => {
-                    return Err(GuildShareError::Invalid("unknown cursor").into())
+                    return Err(GuildShareError::Invalid("unknown cursor").into());
                 }
                 Err(error) => return Err(error),
             },

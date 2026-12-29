@@ -2,7 +2,7 @@
 use super::{reads::PageParams, *};
 use crate::rest::idempotency::IdempotencyKey;
 use axum::extract::{rejection::QueryRejection, Path, Query};
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     launch::{
         GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrantId,
         GuildLaunchGrantRequest, GuildLaunchGrantService, GuildLaunchGrantState,
@@ -173,7 +173,7 @@ impl IntoResponse for GuildLaunchProblem {
     fn into_response(self) -> Response {
         let status = match &self.0 {
             GuildLaunchError::Share(error) => {
-                return GuildShareProblem(error.clone()).into_response()
+                return GuildShareProblem(error.clone()).into_response();
             }
             GuildLaunchError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
             GuildLaunchError::GrantNotFound => StatusCode::NOT_FOUND,

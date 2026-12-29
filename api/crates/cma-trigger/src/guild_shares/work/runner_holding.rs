@@ -105,7 +105,7 @@ impl GuildRunner {
             return Ok(Next::Rest(PAUSE));
         }
         if outcome.held_up && outcome.stop.is_none() {
-            let admitted = crate::seconds_from_rfc3339(&outcome.record.admitted_at);
+            let admitted = layer2_core::seconds_from_rfc3339(&outcome.record.admitted_at);
             if admitted.is_some_and(|at| run.now >= at + HELD_UP_SECONDS) {
                 // The command is refused where it waits. Had it begun its
                 // turn in the meantime, the turn is left to run.

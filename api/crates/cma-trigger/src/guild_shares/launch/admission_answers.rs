@@ -3,20 +3,18 @@
 //! to date with its command, and the request to stop work whose grant
 //! still stands.
 use super::{refusal, GuildLaunchService, GuildLaunchStartError, Judged};
-use crate::{
-    guild_shares::{
-        launch::{GuildLaunchStop, GuildLaunchStopReason, GuildLaunchUse},
-        GuildShareId,
-    },
-    sandbox::agent_io::AdmittedAgentCommand,
+use crate::guild_shares::{
+    launch::{GuildLaunchStop, GuildLaunchStopReason, GuildLaunchUse},
+    GuildShareId,
 };
+use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 
 /// What the records say about a run before anything is recorded for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuildLaunchReadiness {
     /// A run admitted now begins its turn without waiting for another.
     Ready,
-    /// `admit` would record this refusal as the run's final answer.
+    /// `admit_run` would record this refusal as the run's final answer.
     Refused(&'static str),
 }
 
@@ -30,16 +28,16 @@ pub struct GuildLaunchAnswer {
 impl GuildLaunchService {
     /// Whether a run for `share_id` would begin its turn at once if it were
     /// admitted now. Nothing is recorded for a run here, neither a refusal
-    /// nor a command, and nothing is promised: `admit` judges again.
+    /// nor a command, and nothing is promised: `admit_run` judges again.
     ///
-    /// An error is a reason to come back later, the one `admit` would give.
+    /// An error is a reason to come back later, the one `admit_run` would give.
     /// `AgentBusy` is given here alone: the Agent has a turn running, an
     /// approval pending, or input of its owner's waiting, so the run would
     /// wait behind it. A paused Sandbox is no such reason; admitting the
     /// run wakes it.
     ///
     /// A run that would begin is held to its owner's account first, as
-    /// `admit` holds it. Given no answer, this says to come back later. So
+    /// `admit_run` holds it. Given no answer, this says to come back later. So
     /// it does when told that the owner can no longer sign in, after
     /// ending their grants: what the share can take then is read from the
     /// records the next time it is asked, not assumed from this answer.

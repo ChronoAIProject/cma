@@ -5,8 +5,8 @@ use crate::guild_shares::work::{
     GuildTokens, GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns,
 };
 use crate::guild_shares::GuildShareError;
-use crate::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState};
-use crate::sandbox::store::{
+use layer2_core::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState};
+use layer2_core::sandbox::store::{
     breaks_answer_turn,
     indexed::{AgentOutputMetadata, AgentOutputReader, AgentOutputTurn},
     AgentLogFinalAnswer, AgentLogStore, AgentResponseLogStore, AgentResponseLogWindow,

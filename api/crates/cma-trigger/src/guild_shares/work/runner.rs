@@ -93,7 +93,7 @@ pub enum GuildOffered {
     Asking,
     /// The share holds work already, or is asking for some.
     Occupied,
-    /// The share takes no work as things stand, for the reason `admit`
+    /// The share takes no work as things stand, for the reason `admit_run`
     /// would record. Nothing is asked for.
     Refused(&'static str),
 }
@@ -109,6 +109,7 @@ enum Next {
     Close(&'static str),
 }
 
+// formal: no decision — Record the supplied operation and outcome labels in the fixed metric.
 fn count(step: &'static str, outcome: &'static str) {
     metrics::counter!("cma_guild_runs_total", "step" => step, "outcome" => outcome).increment(1);
 }
@@ -154,6 +155,7 @@ pub struct GuildRunner {
 }
 
 impl GuildRunner {
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         rows: Arc<dyn GuildRunStore>,
         desk: Arc<dyn GuildWorkDesk>,
@@ -450,7 +452,7 @@ impl GuildRunner {
         let text = task.for_turn(Some(&run.question_reference()));
         let admitted = self
             .launches
-            .admit(&run.share_id, workspace, &hold.run_id, &text);
+            .admit_run(&run.share_id, workspace, &hold.run_id, &text);
         match admitted.await {
             Ok(record) => {
                 if record.state.open() {

@@ -19,15 +19,7 @@ pub const COOL_SECONDS: u64 = 300;
 pub const LONGEST_COOL_SECONDS: u64 = 3600;
 
 /// The wait after the `step`th time in a row, counted from nought.
-pub const fn cool_seconds(step: u32) -> u64 {
-    let step = if step > 8 { 8 } else { step };
-    let wait = COOL_SECONDS << step;
-    if wait > LONGEST_COOL_SECONDS {
-        LONGEST_COOL_SECONDS
-    } else {
-        wait
-    }
-}
+pub use crate::rules::guild_cool_seconds as cool_seconds;
 
 /// A share a workspace was last told takes work.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +72,7 @@ pub trait GuildRoster: GuildRegistrationStore {
     async fn warmed(&self, share: &GuildShareId) -> Result<(), GuildShareError>;
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 mod memory {
     use super::*;
     use crate::guild_shares::work::{

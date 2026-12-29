@@ -1,17 +1,17 @@
 use super::*;
-use crate::{
-    guild_shares::{
-        launch::{
-            GuildLaunchFinish, GuildLaunchStop, GuildLaunchStopReason, GuildLaunchUse,
-            GuildLaunchUseState,
-        },
-        work::{
-            desk::{GuildEndAnswer, GuildEnding, GuildOpenWork, GuildTakeRefusal},
-            registration::InMemoryGuildRegistrationStore,
-            runs::{GuildTokens, InMemoryGuildRunStore, KEEP_SECONDS},
-            turns::{GuildTurnAnswer, GuildTurnLeft},
-        },
+use crate::guild_shares::{
+    launch::{
+        GuildLaunchFinish, GuildLaunchStop, GuildLaunchStopReason, GuildLaunchUse,
+        GuildLaunchUseState,
     },
+    work::{
+        desk::{GuildEndAnswer, GuildEnding, GuildOpenWork, GuildTakeRefusal},
+        registration::InMemoryGuildRegistrationStore,
+        runs::{GuildTokens, InMemoryGuildRunStore, KEEP_SECONDS},
+        turns::{GuildTurnAnswer, GuildTurnLeft},
+    },
+};
+use layer2_core::{
     ids::{AgentCommandId, AgentResponseId, GuildLaunchGrantId, GuildLaunchUseId},
     sandbox::agent_io::CommandFailureCode,
     AgentId, SubjectId,
@@ -38,11 +38,11 @@ const RUN: &str = "run_1";
 const ANSWER: &str = "All three checks pass.";
 
 fn t0() -> u64 {
-    crate::seconds_from_rfc3339(NOW).unwrap()
+    layer2_core::seconds_from_rfc3339(NOW).unwrap()
 }
 
 fn stamp(seconds: u64) -> String {
-    crate::rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds))
+    layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
 fn hold() -> GuildRunHold {
@@ -369,7 +369,7 @@ impl GuildWorkLaunches for Launches {
         self.ready.lock().unwrap().clone()
     }
 
-    async fn admit(
+    async fn admit_run(
         &self,
         share_id: &GuildShareId,
         guild_workspace_id: &str,

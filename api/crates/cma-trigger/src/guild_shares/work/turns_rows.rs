@@ -6,7 +6,7 @@ use super::{
     runs::GuildTokens,
     turns::{GuildTurnAnswer, GuildTurnLeft},
 };
-use crate::sandbox::{store::breaks_answer_turn, AgentLogKind};
+use layer2_core::sandbox::{store::breaks_answer_turn, AgentLogKind};
 
 /// The most rows of one turn that are read, its first among them, and the
 /// most they may weigh together. They are the bounds one answer is read

@@ -60,7 +60,7 @@ impl GuildLaunchEnding {
             (true, None) => launches.marks.wait(open).await,
             (false, Some(since)) => launches.marks.resume(&open.use_id, since).await,
             (true, Some(since)) => {
-                let seconds = crate::seconds_from_rfc3339;
+                let seconds = layer2_core::seconds_from_rfc3339;
                 let waited = seconds(now)
                     .zip(seconds(since))
                     .map(|(now, since)| now.saturating_sub(since))

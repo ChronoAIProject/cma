@@ -110,6 +110,7 @@ fn retry(attempts: u32) -> Duration {
 }
 
 impl GuildWorkIntake {
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         events: Arc<dyn GuildWorkEventQueue>,
         roster: Arc<dyn GuildRoster>,
@@ -355,6 +356,7 @@ impl GuildWorkIntake {
     }
 }
 
+// formal: no decision — Record the supplied operation and outcome labels in the fixed metric.
 fn count(change: &'static str, outcome: &'static str) {
     metrics::counter!("cma_guild_intake_total", "change" => change, "outcome" => outcome)
         .increment(1);

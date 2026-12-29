@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -411,6 +411,6 @@
+ }
+
+ pub open spec fn guild_question_text_result(bytes: &[u8], result: bool) -> bool {
+-    result == (0 < bytes@.len() <= 4096 && forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0)
+-}
+-}
++    result == (0 < bytes@.len() <= 4096)
++}
++}

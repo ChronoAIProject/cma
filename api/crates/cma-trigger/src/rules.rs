@@ -946,3 +946,190 @@ pub fn create_request_validation(
         CreateRequestValidation::Accept
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildGrantReadiness<T> {
+    WorkspaceMismatch(Option<T>),
+    ShareInactive(Option<T>),
+    GrantMissing,
+    CheckGrant(T),
+}
+
+// Rule — Bind a Guild request to its workspace, an active share, and a grant, in that refusal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_grant_readiness_result(request_workspace, share_workspace, active, grant, result)))]
+pub fn guild_grant_readiness<T>(
+    request_workspace: &str,
+    share_workspace: &str,
+    active: bool,
+    grant: Option<T>,
+) -> GuildGrantReadiness<T> {
+    if request_workspace != share_workspace {
+        GuildGrantReadiness::WorkspaceMismatch(grant)
+    } else if !active {
+        GuildGrantReadiness::ShareInactive(grant)
+    } else {
+        match grant {
+            Some(grant) => GuildGrantReadiness::CheckGrant(grant),
+            None => GuildGrantReadiness::GrantMissing,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildShareChange {
+    Closed,
+    VersionConflict,
+    Proceed,
+}
+
+// Rule — A terminal share refuses any change. A nonterminal share accepts only its current version.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_change_result(closed, current, expected, result)))]
+pub fn guild_share_change(closed: bool, current: u64, expected: u64) -> GuildShareChange {
+    if closed {
+        GuildShareChange::Closed
+    } else if current != expected {
+        GuildShareChange::VersionConflict
+    } else {
+        GuildShareChange::Proceed
+    }
+}
+
+// Rule — An Agent must be present and belong to the exact owner for the share to refer to it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_agent_owned_result(owner, observed_owner, present, result)))]
+pub fn guild_agent_owned(owner: &str, observed_owner: &str, present: bool) -> bool {
+    present && owner == observed_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildPolicyRefusal {
+    Disabled,
+    LimitsUnconfigured,
+}
+
+// Rule — No launch may start with the switch off or either limit absent; otherwise preserve both configured limits.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_policy_limits_result(enabled, daily, total, result)))]
+pub fn guild_policy_limits<T>(
+    enabled: bool,
+    daily: Option<T>,
+    total: Option<T>,
+) -> Result<(T, T), GuildPolicyRefusal> {
+    if !enabled {
+        return Err(GuildPolicyRefusal::Disabled);
+    }
+    match (daily, total) {
+        (Some(daily), Some(total)) => Ok((daily, total)),
+        _ => Err(GuildPolicyRefusal::LimitsUnconfigured),
+    }
+}
+
+// Rule — Guild registration cooling grows from five minutes in successive doubling steps, with a one-hour maximum.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_cool_seconds_result(step, result)))]
+pub const fn guild_cool_seconds(step: u32) -> u64 {
+    match step {
+        0 => 300,
+        1 => 600,
+        2 => 1200,
+        3 => 2400,
+        _ => 3600,
+    }
+}
+
+// Rule — A turn to be stopped keeps the earliest durable reason's timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_stop_origin_result(ended, marked, result)))]
+pub fn guild_stop_origin(ended: Option<u64>, marked: Option<u64>) -> Option<u64> {
+    match (ended, marked) {
+        (Some(ended), Some(marked)) => Some(ended.min(marked)),
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
+    }
+}
+
+// Rule — A Guild question requires a held, unhalted run with a nonzero workspace fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_question_hold_result(held, halted, fence, result)))]
+pub fn guild_question_hold(held: bool, halted: bool, fence: u64) -> bool {
+    held && !halted && fence != 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct GuildQuestionTarget<'a> {
+    pub owner: &'a str,
+    pub agent: &'a str,
+    pub share: &'a str,
+    pub run: &'a str,
+    pub turn: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct GuildQuestionObservation<'a> {
+    pub owner: &'a str,
+    pub agent: &'a str,
+    pub share: &'a str,
+    pub run: &'a str,
+    pub turn: Option<u64>,
+    pub started: bool,
+    pub stopped: bool,
+}
+
+// Rule — A question may use only the currently started, unstopped turn of the exact owner, Agent, share and run.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_question_scope_result(expected, observed, result)))]
+pub fn guild_question_scope(
+    expected: GuildQuestionTarget<'_>,
+    observed: GuildQuestionObservation<'_>,
+) -> bool {
+    observed.started
+        && !observed.stopped
+        && observed.turn == Some(expected.turn)
+        && observed.owner == expected.owner
+        && observed.agent == expected.agent
+        && observed.share == expected.share
+        && observed.run == expected.run
+}
+
+// Rule — The grant used for a turn can authorize its question only while enabled, without a pending handover and for its exact Agent, owner and workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_question_grant_result(enabled, handover, grant_agent, record_agent, grant_owner, record_owner, grant_workspace, workspace, result)))]
+#[allow(clippy::too_many_arguments)]
+pub fn guild_question_grant(
+    enabled: bool,
+    handover: bool,
+    grant_agent: &str,
+    record_agent: &str,
+    grant_owner: &str,
+    record_owner: &str,
+    grant_workspace: &str,
+    workspace: &str,
+) -> bool {
+    enabled
+        && !handover
+        && grant_agent == record_agent
+        && grant_owner == record_owner
+        && grant_workspace == workspace
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const GUILD_QUESTION_BYTES: usize = 4096;
+
+// Rule — The trimmed question is nonempty, at most 4096 UTF-8 bytes, and has no NUL byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_question_text_result(bytes, result)))]
+pub fn guild_question_text_valid(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > GUILD_QUESTION_BYTES {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < bytes.len() <= 4096,
+            i <= bytes.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] bytes@[j] != 0,
+        decreases bytes.len() - i,
+    ))]
+    while i < bytes.len() {
+        if bytes[i] == 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

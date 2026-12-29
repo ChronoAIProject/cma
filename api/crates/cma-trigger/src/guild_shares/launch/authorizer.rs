@@ -2,7 +2,7 @@
 //! launch grant is judged by the grant's records; every other command goes
 //! to the authorizer it always went to, unchanged.
 use super::GuildLaunchService;
-use crate::{
+use layer2_core::{
     resource_access::ResourceAccessService,
     sandbox::agent_io::{
         AdmittedAgentCommand, AgentCommandAuthorizer, AgentCommandEnvelope,
@@ -19,6 +19,7 @@ pub struct GuildLaunchCommandAuthorizer {
 }
 
 impl GuildLaunchCommandAuthorizer {
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(launches: Arc<GuildLaunchService>, others: Arc<dyn AgentCommandAuthorizer>) -> Self {
         Self { launches, others }
     }

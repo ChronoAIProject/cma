@@ -392,8 +392,10 @@ async fn a_grants_stop_reaches_only_the_turn_its_own_use_started() {
 #[tokio::test]
 async fn a_share_keeps_a_bounded_number_of_bare_refusals_and_none_younger_than_a_day() {
     let launches = Launches::granted().await;
-    let at = |seconds: u64| crate::rfc3339_at(std::time::UNIX_EPOCH + Duration::from_secs(seconds));
-    let start = crate::seconds_from_rfc3339(GRANTED).unwrap();
+    let at = |seconds: u64| {
+        layer2_core::rfc3339_at(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+    };
+    let start = layer2_core::seconds_from_rfc3339(GRANTED).unwrap();
     let refusal = |key: String, seconds: u64| {
         let at = at(start + seconds);
         let mut refused = GuildLaunchUse::admitted(

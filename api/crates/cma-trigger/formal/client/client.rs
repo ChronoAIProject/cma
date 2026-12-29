@@ -431,4 +431,104 @@ pub fn check_create_request_validation() {
     let absent = create_request_validation(true, None);
     assert(absent is Accept);
 }
+
+pub fn check_guild_grant_readiness() {
+    let foreign = guild_grant_readiness("gws_other", "gws_home", false, Some(7u64));
+    assert(foreign == GuildGrantReadiness::WorkspaceMismatch(Some(7u64))); // checks guild_grant_readiness_result with check_guild_grant_readiness in guild_grant_requires_the_exact_workspace_active_share_and_grant
+    let inactive = guild_grant_readiness("gws_home", "gws_home", false, None::<u64>);
+    assert(inactive == GuildGrantReadiness::ShareInactive(None));
+    let missing = guild_grant_readiness("gws_home", "gws_home", true, None::<u64>);
+    assert(missing is GrantMissing);
+    let covered = guild_grant_readiness("gws_home", "gws_home", true, Some(42u64));
+    assert(covered == GuildGrantReadiness::CheckGrant(42u64));
+}
+
+pub fn check_guild_share_change() {
+    let closed = guild_share_change(true, 4, 3);
+    assert(closed is Closed); // checks guild_share_change_result with check_guild_share_change in guild_share_change_prioritizes_terminal_state_then_version
+    let stale = guild_share_change(false, 4, 3);
+    assert(stale is VersionConflict);
+    let current = guild_share_change(false, 4, 4);
+    assert(current is Proceed);
+}
+
+pub fn check_guild_agent_owned() {
+    let foreign = guild_agent_owned("owner-a", "owner-b", true);
+    assert(!foreign); // checks guild_agent_owned_result with check_guild_agent_owned in guild_share_requires_the_present_agent_of_its_exact_owner
+    let gone = guild_agent_owned("owner-a", "owner-a", false);
+    assert(!gone);
+    let same = guild_agent_owned("owner-a", "owner-a", true);
+    assert(same);
+}
+
+pub fn check_guild_policy_limits() {
+    let disabled = guild_policy_limits(false, Some(5u32), Some(20u32));
+    assert(disabled == Err(GuildPolicyRefusal::Disabled)); // checks guild_policy_limits_result with check_guild_policy_limits in guild_policy_preserves_both_limits_and_refusals
+    let missing = guild_policy_limits(true, Some(5u32), None);
+    assert(missing == Err(GuildPolicyRefusal::LimitsUnconfigured));
+    let ready = guild_policy_limits(true, Some(5u32), Some(20u32));
+    assert(ready == Ok((5u32, 20u32)));
+}
+
+pub fn check_guild_cool_seconds() {
+    let first = guild_cool_seconds(0);
+    assert(first == 300); // checks guild_cool_seconds_result with check_guild_cool_seconds in guild_cooldown_doubles_then_caps
+    let last = guild_cool_seconds(3);
+    assert(last == 2400);
+    let capped = guild_cool_seconds(4);
+    assert(capped == 3600);
+    let max = guild_cool_seconds(u32::MAX);
+    assert(max == 3600);
+}
+
+pub fn check_guild_stop_origin() {
+    let both = guild_stop_origin(Some(900), Some(200));
+    assert(both == Some(200)); // checks guild_stop_origin_result with check_guild_stop_origin in guild_stop_origin_never_moves_to_the_later_reason
+    let one = guild_stop_origin(None, Some(22));
+    assert(one == Some(22));
+    let none = guild_stop_origin(None, None);
+    assert(none.is_none());
+}
+
+pub fn check_guild_question_hold() {
+    let halted = guild_question_hold(true, true, 1);
+    assert(!halted); // checks guild_question_hold_result with check_guild_question_hold in guild_question_requires_a_live_held_turn
+    let unfenced = guild_question_hold(true, false, 0);
+    assert(!unfenced);
+    let current = guild_question_hold(true, false, 7);
+    assert(current);
+}
+
+pub fn check_guild_question_scope() {
+    let expected = GuildQuestionTarget { owner: "a", agent: "agent", share: "share", run: "run", turn: 7 };
+    let wrong = GuildQuestionObservation { owner: "b", agent: "agent", share: "share", run: "run", turn: Some(7), started: true, stopped: false };
+    let refused = guild_question_scope(expected, wrong);
+    assert(!refused); // checks guild_question_scope_result with check_guild_question_scope in guild_question_turn_binds_every_identity
+    let expected = GuildQuestionTarget { owner: "a", agent: "agent", share: "share", run: "run", turn: 7 };
+    let same = GuildQuestionObservation { owner: "a", agent: "agent", share: "share", run: "run", turn: Some(7), started: true, stopped: false };
+    let accepted = guild_question_scope(expected, same);
+    assert(accepted);
+}
+
+pub fn check_guild_question_grant() {
+    let handover = guild_question_grant(true, true, "a", "a", "o", "o", "w", "w");
+    assert(!handover); // checks guild_question_grant_result with check_guild_question_grant in guild_question_grant_rechecks_owner_agent_workspace_and_handover
+    let wrong_agent = guild_question_grant(true, false, "a", "b", "o", "o", "w", "w");
+    assert(!wrong_agent);
+    let exact = guild_question_grant(true, false, "a", "a", "o", "o", "w", "w");
+    assert(exact);
+}
+
+pub fn check_guild_question_text() {
+    let empty = guild_question_text_valid(b"");
+    assert(!empty);
+    let zero = [0u8; 1];
+    assert(zero@[0] == 0);
+    let nul = guild_question_text_valid(&zero);
+    assert(!nul); // checks guild_question_text_result with check_guild_question_text in guild_question_text_uses_byte_length_and_rejects_nul
+    let letter = [b'x'; 1];
+    assert(forall|i: int| 0 <= i < 1 ==> #[trigger] letter@[i] == b'x');
+    let valid = guild_question_text_valid(&letter);
+    assert(valid);
+}
 }

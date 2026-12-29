@@ -1,13 +1,13 @@
-use super::model::Instant;
+use super::Instant;
 use super::*;
-use crate::{
+use crate::guild_shares::{test_support::*, GuildShare, GuildShareId, GuildShareState};
+use futures_util::future::join_all;
+use layer2_core::{
     account_deletion::{AccountStanding, AvailableAccounts},
     account_presence::KnownAccounts,
     authz::Authorization,
-    guild_shares::{test_support::*, GuildShare, GuildShareId, GuildShareState},
     Caller, SubjectId,
 };
-use futures_util::future::join_all;
 use std::{
     collections::BTreeSet,
     num::NonZeroU32,
@@ -884,7 +884,7 @@ async fn concurrent_requests_settle_on_one_grant() {
         let late = launch.world.shared(&format!("agt_{key}")).await;
         let first = GuildLaunchGrant::new(
             &late,
-            crate::document_artifacts::digest(b"key-9"),
+            layer2_core::document_artifacts::digest(b"key-9"),
             &Instant::parse(NOW.into()).unwrap(),
             IN_A_WEEK,
         )
@@ -979,4 +979,25 @@ async fn a_grant_speaks_only_for_the_share_it_was_bound_to() {
     let revoked = grant.ended(Revoked, LATER.into());
     assert_eq!(revoked.validate(), Ok(()));
     assert_eq!(revoked.ended(Expired, IN_A_WEEK.into()), revoked);
+}
+
+#[test]
+fn nothing_can_start_while_launches_are_off_or_a_limit_is_unconfigured() {
+    let (five, twenty) = (NonZeroU32::new(5), NonZeroU32::new(20));
+    let policy = |enabled, daily_limit, total_limit| GuildLaunchPolicy {
+        enabled,
+        daily_limit,
+        total_limit,
+    };
+    assert_eq!(
+        policy(true, five, twenty).limits(),
+        Some(GuildLaunchLimits {
+            daily: five.unwrap(),
+            total: twenty.unwrap()
+        })
+    );
+    assert_eq!(policy(false, five, twenty).limits(), None);
+    assert_eq!(policy(true, None, twenty).limits(), None);
+    assert_eq!(policy(true, five, None).limits(), None);
+    assert_eq!(GuildLaunchPolicy::default().limits(), None);
 }

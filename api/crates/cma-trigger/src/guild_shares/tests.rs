@@ -1,12 +1,12 @@
 use super::test_support::*;
 use super::*;
-use crate::{
+use futures_util::future::join_all;
+use layer2_core::{
     account_deletion::AvailableAccounts,
     authz::Authorization,
     sandbox::{AgentStatus, InMemorySandboxStore, QueuedAgentMessage},
     Caller, SubjectId,
 };
-use futures_util::future::join_all;
 use std::{collections::BTreeSet, sync::Arc};
 use GuildShareState::{Active, Cancelled, Closed};
 
@@ -85,7 +85,7 @@ async fn each_owner_agent_and_workspace_has_its_own_random_id() {
             .await
             .unwrap();
         assert!(created);
-        assert!(crate::document_artifacts::valid_id(
+        assert!(layer2_core::document_artifacts::valid_id(
             share.share_id.as_str(),
             "gsh_"
         ));
@@ -691,7 +691,8 @@ fn a_share_record_must_be_internally_consistent() {
 
 #[test]
 fn agent_facts_follow_the_agent_record() {
-    let mut record = crate::sandbox::lifecycle_test_support::agent("agt_a", "conversation", 3);
+    let mut record =
+        layer2_core::sandbox::command_test_support::retained_agent("agt_a", "conversation", 3);
     let quiet = AgentFacts::of(&record);
     assert_eq!(quiet.owner, record.owner);
     assert_eq!(

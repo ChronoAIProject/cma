@@ -6,13 +6,12 @@ use super::{
     GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchGrantState,
     GuildLaunchService, GuildLaunchUse, GuildLaunchUseState,
 };
-use crate::{
-    guild_shares::GuildShareError,
+use crate::guild_shares::GuildShareError;
+use layer2_core::{
     resource_access::{AccessError, ResourceAccessError},
     sandbox::agent_io::{
-        command_key_digest, AdmittedAgentCommand, AgentCommand, AgentCommandEnvelope,
-        AgentResponseStatus, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
-        TargetedResponse,
+        command_key_digest, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
+        CommandAdmissionError, CommandAuthorizationError, CommandLedgerError, TargetedResponse,
     },
 };
 
@@ -26,7 +25,7 @@ const FIRST_STOP_WINDOW_SECONDS: u64 = 10;
 /// Which window `now` falls in, counted from `since`. Both are stamps of
 /// the store's clock.
 fn stop_window(since: u64, now: &str) -> Option<u32> {
-    let elapsed = crate::seconds_from_rfc3339(now)?.saturating_sub(since);
+    let elapsed = layer2_core::seconds_from_rfc3339(now)?.saturating_sub(since);
     Some((elapsed / FIRST_STOP_WINDOW_SECONDS + 1).ilog2())
 }
 
@@ -35,36 +34,27 @@ fn stop_window(since: u64, now: &str) -> Option<u32> {
 /// clock stamped first. Neither stamp changes once written and the later
 /// one cannot move the earlier, so a turn that is to be stopped for both
 /// reasons keeps the windows, and with them the request keys, it had.
+// Open proof obligation — guild_stop_origin proves the earliest recorded reason. The ordered RFC3339 parsing and propagation of malformed timestamps remain open.
 fn stop_origin(ended_at: Option<&str>, marked_at: Option<&str>) -> Option<Option<u64>> {
     let seconds = |stamp: Option<&str>| match stamp {
-        Some(stamp) => crate::seconds_from_rfc3339(stamp).map(Some),
+        Some(stamp) => layer2_core::seconds_from_rfc3339(stamp).map(Some),
         None => Some(None),
     };
     let (ended, marked) = (seconds(ended_at)?, seconds(marked_at)?);
-    Some(match (ended, marked) {
-        (Some(ended), Some(marked)) => Some(ended.min(marked)),
-        (one, other) => one.or(other),
-    })
+    Some(crate::rules::guild_stop_origin(ended, marked))
 }
 
-impl GuildLaunchGrant {
-    /// Since when this grant's end stops the turn it started. A grant that
-    /// merely used up its total lets its last turn finish.
-    fn stopping_since(&self) -> Option<&str> {
-        self.end
-            .as_ref()
-            .filter(|end| {
-                self.state == GuildLaunchGrantState::Ended
-                    && end.reason != GuildLaunchEndReason::Exhausted
-            })
-            .map(|end| end.at.as_str())
-    }
-
-    /// Whether `envelope` is a request in this grant's name to interrupt a
-    /// turn. Whether that turn is to be stopped is a separate question.
-    fn interrupts(&self, envelope: &AgentCommandEnvelope) -> bool {
-        self.speaks_in(envelope) && envelope.command == AgentCommand::Interrupt
-    }
+/// Since when this grant's end stops the turn it started. A grant that
+/// merely used up its total lets its last turn finish.
+fn stopping_since(grant: &GuildLaunchGrant) -> Option<&str> {
+    grant
+        .end
+        .as_ref()
+        .filter(|end| {
+            grant.state == GuildLaunchGrantState::Ended
+                && end.reason != GuildLaunchEndReason::Exhausted
+        })
+        .map(|end| end.at.as_str())
 }
 
 impl GuildLaunchService {
@@ -77,7 +67,7 @@ impl GuildLaunchService {
     ) -> Result<Option<u64>, GuildShareError> {
         let mark = self.marks.get(&started.use_id).await?;
         let marked = mark.as_ref().and_then(|mark| mark.interrupting());
-        stop_origin(grant.stopping_since(), marked.map(|stop| stop.at.as_str()))
+        stop_origin(stopping_since(grant), marked.map(|stop| stop.at.as_str()))
             .ok_or(GuildShareError::Unavailable)
     }
 
@@ -214,7 +204,7 @@ mod tests {
 
     #[test]
     fn the_windows_of_a_turn_stopped_for_two_reasons_have_one_origin() {
-        let at = |stamp| crate::seconds_from_rfc3339(stamp);
+        let at = |stamp| layer2_core::seconds_from_rfc3339(stamp);
         let (early, late) = ("2026-12-24T10:00:00Z", "2026-12-24T10:20:00Z");
         assert_eq!(stop_origin(None, None), Some(None));
         assert_eq!(stop_origin(Some(early), None), Some(at(early)));
@@ -229,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_stop_is_asked_again_in_windows_that_double() {
-        let ended = crate::seconds_from_rfc3339("2026-12-24T10:00:00Z").unwrap();
+        let ended = layer2_core::seconds_from_rfc3339("2026-12-24T10:00:00Z").unwrap();
         let window = |now| stop_window(ended, now);
         assert_eq!(window("2026-12-24T10:00:00Z"), Some(0));
         assert_eq!(window("2026-12-24T10:00:09Z"), Some(0));

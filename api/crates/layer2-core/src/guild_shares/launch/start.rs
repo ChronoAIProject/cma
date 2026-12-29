@@ -1,8 +1,6 @@
 //! The rule every start under a grant is taken by, and what a command must
 //! look like to have been admitted under one.
-use super::{
-    model::Instant, GuildLaunchGrant, GuildLaunchPolicy, GuildLaunchUse, GuildLaunchUseId,
-};
+use super::{model::Instant, GuildLaunchGrant, GuildLaunchUse, GuildLaunchUseId};
 use crate::{
     guild_shares::GuildShare,
     sandbox::agent_io::{
@@ -21,18 +19,6 @@ const POLICY_REVISION: u64 = 1;
 pub struct GuildLaunchLimits {
     pub daily: NonZeroU32,
     pub total: NonZeroU32,
-}
-
-impl GuildLaunchPolicy {
-    /// `None` while launches are off or either limit is unconfigured: then
-    /// nothing may start.
-    pub fn limits(&self) -> Option<GuildLaunchLimits> {
-        self.enabled
-            .then_some(())
-            .and(self.daily_limit)
-            .zip(self.total_limit)
-            .map(|(daily, total)| GuildLaunchLimits { daily, total })
-    }
 }
 
 /// Why a grant cannot take another start.
@@ -106,6 +92,12 @@ impl GuildLaunchGrant {
                 })
             && envelope.source.kind == AgentSourceKind::Api
             && envelope.continuation.is_none()
+    }
+
+    /// Whether this grant's authority permits an interrupt envelope.
+    /// The matching started turn and recorded stop are checked by the service.
+    pub fn interrupts(&self, envelope: &AgentCommandEnvelope) -> bool {
+        self.speaks_in(envelope) && envelope.command == AgentCommand::Interrupt
     }
 
     /// Whether `envelope` is the one kind of command this grant admits: a

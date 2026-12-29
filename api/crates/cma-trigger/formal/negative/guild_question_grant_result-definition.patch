@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -407,7 +407,7 @@
+ }
+
+ pub open spec fn guild_question_grant_result(enabled: bool, handover: bool, grant_agent: &str, record_agent: &str, grant_owner: &str, record_owner: &str, grant_workspace: &str, workspace: &str, result: bool) -> bool {
+-    !result == (!enabled || handover || grant_agent@ != record_agent@ || grant_owner@ != record_owner@ || grant_workspace@ != workspace@)
++    !handover ==> !result == (!enabled || handover || grant_agent@ != record_agent@ || grant_owner@ != record_owner@ || grant_workspace@ != workspace@)
+ }
+
+ pub open spec fn guild_question_text_result(bytes: &[u8], result: bool) -> bool {

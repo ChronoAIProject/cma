@@ -72,7 +72,7 @@ async fn declined_work_has_its_final_answer_and_nothing_is_put_to_the_agent() {
 
     // The key keeps that answer. Nothing starts under it afterwards, and
     // it is not declined for another reason.
-    assert_eq!(launches.admit("run-1").await, Ok(declined.clone()));
+    assert_eq!(launches.admit_run("run-1").await, Ok(declined.clone()));
     let again = service
         .decline(share, "run-1", refusal::TASK_REJECTED)
         .await;

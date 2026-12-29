@@ -1,5 +1,5 @@
 use super::*;
-use crate::{
+use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts},
     authz::{Authorization, Capability},
     AgentId, Caller, SubjectId,

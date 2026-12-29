@@ -2,7 +2,8 @@ use super::{
     valid_guild_workspace_id, AgentFacts, AgentPresence, GuildShare, GuildShareAgents,
     GuildShareError, GuildShareState, GuildShareStore,
 };
-use crate::{
+use crate::rules::{guild_agent_owned, guild_share_change, GuildShareChange};
+use layer2_core::{
     account_deletion::AccountStanding, authz::Capability, ids::GuildShareId, AgentId, Caller,
     SubjectId,
 };
@@ -27,6 +28,7 @@ pub struct GuildShareService {
 }
 
 impl GuildShareService {
+    // formal: no decision — Store the supplied fields and service references.
     /// With `admission` off no share is created, restored or given a new
     /// Agent. Reading, cancelling and closing stay available.
     pub fn new(
@@ -56,7 +58,7 @@ impl GuildShareService {
             return Err(GuildShareError::Invalid("invalid guild workspace id"));
         }
         let owner = &caller.subject;
-        self.admit(owner).await?;
+        self.require_admission(owner).await?;
         self.require_own_agent(owner, agent).await?;
         if let Some(existing) = self
             .store
@@ -69,7 +71,7 @@ impl GuildShareService {
             owner.clone(),
             guild_workspace_id.to_owned(),
             agent.clone(),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         );
         share.validate()?;
         match self.store.insert(&share).await {
@@ -124,7 +126,7 @@ impl GuildShareService {
         if share.state != GuildShareState::Active {
             return Err(GuildShareError::StateConflict);
         }
-        self.commit(&share, share.cancelled(crate::now_rfc3339())?)
+        self.commit(&share, share.cancelled(layer2_core::now_rfc3339())?)
             .await
     }
 
@@ -136,12 +138,12 @@ impl GuildShareService {
         expected_version: u64,
     ) -> Result<GuildShare, GuildShareError> {
         require(caller)?;
-        self.admit(&caller.subject).await?;
+        self.require_admission(&caller.subject).await?;
         let share = self.open(caller, id, expected_version).await?;
         if share.state != GuildShareState::Cancelled {
             return Err(GuildShareError::StateConflict);
         }
-        self.commit(&share, share.restored(crate::now_rfc3339())?)
+        self.commit(&share, share.restored(layer2_core::now_rfc3339())?)
             .await
     }
 
@@ -155,12 +157,12 @@ impl GuildShareService {
         successor: &AgentId,
     ) -> Result<GuildShare, GuildShareError> {
         require(caller)?;
-        self.admit(&caller.subject).await?;
+        self.require_admission(&caller.subject).await?;
         let share = self.open(caller, id, expected_version).await?;
         if share.state != GuildShareState::Active {
             return Err(GuildShareError::StateConflict);
         }
-        let next = share.replaced(successor, crate::now_rfc3339())?;
+        let next = share.replaced(successor, layer2_core::now_rfc3339())?;
         // One unfinished handover at a time, so the Agent replaced last is
         // the only one that can still hold work begun before its replacement.
         if self.handover_pending(&share).await? {
@@ -199,7 +201,7 @@ impl GuildShareService {
         self.agents.facts(id).await
     }
 
-    async fn admit(&self, owner: &SubjectId) -> Result<(), GuildShareError> {
+    async fn require_admission(&self, owner: &SubjectId) -> Result<(), GuildShareError> {
         if !self.admission {
             return Err(GuildShareError::Disabled);
         }
@@ -214,6 +216,7 @@ impl GuildShareService {
         Ok(())
     }
 
+    // Open proof obligation — guild_agent_owned proves exact owner and present state; the typed retained AgentFacts projection and read error contract remain open.
     async fn require_own_agent(
         &self,
         owner: &SubjectId,
@@ -222,7 +225,13 @@ impl GuildShareService {
         self.agents
             .facts(agent)
             .await?
-            .filter(|facts| &facts.owner == owner && facts.presence == AgentPresence::Present)
+            .filter(|facts| {
+                guild_agent_owned(
+                    owner.as_str(),
+                    facts.owner.as_str(),
+                    facts.presence == AgentPresence::Present,
+                )
+            })
             .map(|_| ())
             .ok_or(GuildShareError::NotFound)
     }
@@ -239,6 +248,7 @@ impl GuildShareService {
             .ok_or(GuildShareError::NotFound)
     }
 
+    // Open proof obligation — guild_share_change proves closed-before-stale; ordering against the owned read and terminal-state write remains open.
     async fn open(
         &self,
         caller: &Caller,
@@ -247,13 +257,15 @@ impl GuildShareService {
     ) -> Result<GuildShare, GuildShareError> {
         let share = self.owned(caller, id).await?;
         let share = self.settled(share).await?;
-        if share.state == GuildShareState::Closed {
-            return Err(GuildShareError::Closed);
+        match guild_share_change(
+            share.state == GuildShareState::Closed,
+            share.mapping_version,
+            expected_version,
+        ) {
+            GuildShareChange::Closed => Err(GuildShareError::Closed),
+            GuildShareChange::VersionConflict => Err(GuildShareError::VersionConflict),
+            GuildShareChange::Proceed => Ok(share),
         }
-        if share.mapping_version != expected_version {
-            return Err(GuildShareError::VersionConflict);
-        }
-        Ok(share)
     }
 
     async fn existing(
@@ -288,7 +300,7 @@ impl GuildShareService {
             if share.state == GuildShareState::Closed || !self.agent_gone(&share).await? {
                 return Ok(share);
             }
-            let closed = share.closed(crate::now_rfc3339())?;
+            let closed = share.closed(layer2_core::now_rfc3339())?;
             match self.store.replace(share.mapping_version, &closed).await {
                 Ok(()) => return Ok(closed),
                 Err(GuildShareError::VersionConflict) => {
@@ -304,13 +316,18 @@ impl GuildShareService {
         Err(GuildShareError::VersionConflict)
     }
 
+    // Open proof obligation — guild_agent_owned proves exact live owner; absent observation and closure-write sequencing remain open.
     async fn agent_gone(&self, share: &GuildShare) -> Result<bool, GuildShareError> {
         Ok(self
             .agents
             .facts(&share.current_agent_id)
             .await?
             .is_none_or(|facts| {
-                facts.presence != AgentPresence::Present || facts.owner != share.owner
+                !guild_agent_owned(
+                    share.owner.as_str(),
+                    facts.owner.as_str(),
+                    facts.presence == AgentPresence::Present,
+                )
             }))
     }
 

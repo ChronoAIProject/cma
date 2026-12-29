@@ -5,10 +5,12 @@
 //! may take it up, and two replicas working on the same record leave what
 //! one would have left.
 use super::{
-    model::Instant, GuildArchiveTodo, GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId,
-    GuildLaunchService, GuildLaunchUse, GuildLaunchUseState, GuildShareError,
+    GuildArchiveTodo, GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId,
+    GuildLaunchService, GuildLaunchUse, GuildLaunchUseState, GuildShareError, Instant,
 };
-use crate::sandbox::agent_io::{AgentCommandWorkerStore, CommandFailureCode, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{
+    AgentCommandWorkerStore, CommandFailureCode, CommandLedgerError,
+};
 use std::{
     future::Future,
     num::NonZeroU32,
@@ -114,6 +116,7 @@ fn taken<T>(
 }
 
 impl GuildLaunchEnding {
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         launches: Arc<GuildLaunchService>,
         store: Arc<dyn GuildLaunchEndingStore>,
@@ -312,7 +315,7 @@ impl GuildLaunchEnding {
                 id,
                 command.revision,
                 CommandFailureCode::AuthorityRevoked,
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await;
         match refused {
@@ -328,14 +331,15 @@ impl GuildLaunchEnding {
     }
 }
 
+// formal: no decision — Construct the fixed unavailable error.
 fn unknown<E>(_: E) -> GuildShareError {
     GuildShareError::Unavailable
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub use memory::InMemoryGuildLaunchEndingStore;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 mod memory {
     use super::*;
     use crate::guild_shares::launch::{

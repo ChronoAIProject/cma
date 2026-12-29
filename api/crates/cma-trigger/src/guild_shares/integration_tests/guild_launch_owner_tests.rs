@@ -3,13 +3,13 @@
 //! no longer sign in, and the pass over every owner. What follows an ended
 //! grant is the ending rounds' work and is tested with them.
 use super::*;
-use crate::account_presence::{
-    AccountAnswer, AccountDisableNotice, AccountNoticeStore, AccountPresence,
-    AccountPresenceUnknown, InMemoryAccountNoticeStore,
-};
 use crate::guild_shares::launch::{
     GuildLaunchEndPhase, GuildLaunchNoticeRound, GuildLaunchOwnerPass, GuildLaunchOwners,
     GuildLaunchReadiness, GuildLaunchWithdrawal, InMemoryGuildLaunchEndingStore,
+};
+use layer2_core::account_presence::{
+    AccountAnswer, AccountDisableNotice, AccountNoticeStore, AccountPresence,
+    AccountPresenceUnknown, InMemoryAccountNoticeStore,
 };
 use GuildLaunchReadiness::{Ready, Refused};
 
@@ -81,7 +81,7 @@ impl Launches {
             owner: SubjectId::new(owner),
             share_id: GuildShareId::generate(),
             granted_at: granted_at.into(),
-            key_sha256: crate::document_artifacts::digest(granted_at.as_bytes()),
+            key_sha256: layer2_core::document_artifacts::digest(granted_at.as_bytes()),
             ..self.grant.clone()
         };
         self.grants.insert(&grant).await.unwrap();
@@ -135,7 +135,7 @@ async fn a_run_is_taken_only_once_its_owner_is_known_to_sign_in() {
     // in the same call: judged again, it found no grant to ask about.
     let launches = Launches::granted().await;
     launches.accounts.set_present(launches.owner(), false);
-    let refused = launches.admit("run-1").await.unwrap();
+    let refused = launches.admit_run("run-1").await.unwrap();
     assert_eq!(refused.state, GuildLaunchUseState::Refused);
     assert_eq!(refused.refusal.as_deref(), Some(refusal::NOT_GRANTED));
     assert_eq!((&refused.command_id, refused.turn_sequence), (&None, None));
@@ -143,7 +143,7 @@ async fn a_run_is_taken_only_once_its_owner_is_known_to_sign_in() {
     assert_eq!(launches.uses.rows(), vec![refused.clone()]);
     // The key keeps that answer when the owner is let back in.
     launches.accounts.set_present(launches.owner(), true);
-    assert_eq!(launches.admit("run-1").await, Ok(refused));
+    assert_eq!(launches.admit_run("run-1").await, Ok(refused));
     assert_eq!(launches.accounts.asked().len(), 1);
 }
 
@@ -172,7 +172,7 @@ async fn a_run_is_not_taken_on_a_grant_its_owner_was_disabled_after_giving() {
     let launches = Launches::granted().await;
     launches.given_knowing(&launches.grant, Some(DISABLED_ONCE));
     launches.back_since("owner", Some(DISABLED_AGAIN));
-    let refused = launches.admit("run-1").await.unwrap();
+    let refused = launches.admit_run("run-1").await.unwrap();
     assert_eq!(refused.state, GuildLaunchUseState::Refused);
     assert_eq!(refused.refusal.as_deref(), Some(refusal::NOT_GRANTED));
     assert_eq!((&refused.command_id, refused.turn_sequence), (&None, None));
@@ -215,7 +215,7 @@ async fn without_an_answer_a_run_waits_and_nothing_is_ended_or_recorded() {
     launches.accounts.fall_silent(true);
     let unavailable = GuildLaunchStartError::Unavailable;
     assert_eq!(launches.ready_now().await, Err(unavailable.clone()));
-    assert_eq!(launches.admit("run-1").await, Err(unavailable.clone()));
+    assert_eq!(launches.admit_run("run-1").await, Err(unavailable.clone()));
     assert_eq!(launches.accounts.asked().len(), 2);
     // The grant stands, the key has no answer and may be presented again.
     assert!(launches.stands().await);
@@ -264,13 +264,13 @@ async fn nobody_is_asked_about_for_a_run_that_would_not_begin_anyway() {
     // Today's starts are used up.
     let spent = Launches::used(5, 5).await;
     assert!(matches!(
-        spent.admit("run-1").await,
+        spent.admit_run("run-1").await,
         Err(GuildLaunchStartError::DailyLimitReached { .. })
     ));
     // Another workspace's run is refused for good.
     let other = Launches::granted().await;
     let service = other.serving();
-    let refused = service.admit(&other.share.share_id, "gws_other", "run-1", "Run it.");
+    let refused = service.admit_run(&other.share.share_id, "gws_other", "run-1", "Run it.");
     assert_eq!(
         refused.await.unwrap().refusal.as_deref(),
         Some(refusal::WORKSPACE_MISMATCH)
@@ -307,7 +307,7 @@ impl AccountPresence for LetBackIn {
         let renewed = GuildLaunchGrant {
             grant_id: GuildLaunchGrantId::generate(),
             granted_at: LATER.into(),
-            key_sha256: crate::document_artifacts::digest(b"renewed"),
+            key_sha256: layer2_core::document_artifacts::digest(b"renewed"),
             ..self.old.clone()
         };
         self.grants.insert(&renewed).await.unwrap();

@@ -79,7 +79,7 @@ async fn a_share_is_ready_only_when_a_run_would_begin_its_turn_at_once() {
     queue(&waiting.store, &waiting.agent, "owner", "own-message").await;
     assert_eq!(waiting.ready().await, Err(AgentBusy));
 
-    // What `admit` would wait for, it waits for here, and says the same.
+    // What `admit_run` would wait for, it waits for here, and says the same.
     let busy = Launches::granted().await;
     busy.waiting("run-0").await;
     assert_eq!(busy.ready().await, Err(Busy));
@@ -116,7 +116,7 @@ async fn a_share_is_ready_only_when_a_run_would_begin_its_turn_at_once() {
         Err(GuildLaunchStartError::ShareNotFound)
     );
 
-    // What `admit` would refuse for good is named, and still not recorded.
+    // What `admit_run` would refuse for good is named, and still not recorded.
     let serving = launches.serving();
     assert_eq!(
         serving.ready(share, "gws_other").await,

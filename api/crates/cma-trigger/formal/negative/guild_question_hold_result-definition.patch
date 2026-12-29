@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -394,7 +394,7 @@
+ }
+
+ pub open spec fn guild_question_hold_result(held: bool, halted: bool, fence: u64, result: bool) -> bool {
+-    !result == (!held || halted || fence == 0)
++    !halted ==> !result == (!held || fence == 0)
+ }
+
+ pub open spec fn guild_question_scope_result(expected: GuildQuestionTarget, observed: GuildQuestionObservation, result: bool) -> bool {

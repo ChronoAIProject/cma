@@ -3,7 +3,7 @@ use crate::guild_shares::work::{
     GuildQuestion, GuildQuestionCaller, GuildQuestionError as Error, GuildQuestionReply as Reply,
     GuildQuestionState, GuildQuestionTool, GuildReplied, GuildTaskReply,
 };
-use crate::SandboxId;
+use layer2_core::SandboxId;
 
 fn caller() -> GuildQuestionCaller {
     GuildQuestionCaller {

@@ -10,7 +10,7 @@
 //! for whoever does the work, what was answered about it, what counts as
 //! done, what the department asks, and then the rest.
 use super::task_parts::{clipped, fitted, kept, lines, related};
-use crate::sandbox::MAX_AGENT_MESSAGE_BYTES;
+use layer2_core::sandbox::MAX_AGENT_MESSAGE_BYTES;
 use std::fmt;
 
 /// The longest answer a workspace takes, in characters.
@@ -165,6 +165,7 @@ struct Part<'a> {
 }
 
 impl<'a> Part<'a> {
+    // formal: no decision — Store the supplied fields and service references.
     fn new(
         heading: &'static str,
         turn: usize,

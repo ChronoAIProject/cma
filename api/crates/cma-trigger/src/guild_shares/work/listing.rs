@@ -2,12 +2,12 @@
 //! workspace is told of it, and what the workspace can answer. How the
 //! workspace is reached is known below this layer.
 use super::desk::GuildScreen;
-use crate::{
-    guild_shares::{GuildShare, GuildShareError, GuildShareId},
+use crate::guild_shares::{GuildShare, GuildShareError, GuildShareId};
+use async_trait::async_trait;
+use layer2_core::{
     sandbox::{AgentTitleSource, AgentTitleStore, AgentTitleStoreError},
     AgentId, SubjectId,
 };
-use async_trait::async_trait;
 use std::{fmt, sync::Arc, time::Duration};
 
 /// The longest name a workspace shows for a listed Agent, in characters.

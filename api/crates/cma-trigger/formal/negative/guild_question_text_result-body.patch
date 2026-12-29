@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1126,7 +1126,7 @@
+         decreases bytes.len() - i,
+     ))]
+     while i < bytes.len() {
+-        if bytes[i] == 0 {
++        if bytes[i] == 1 {
+             return false;
+         }
+         i += 1;

@@ -1,13 +1,11 @@
 //! How work taken under a run key came out, and the answer a key is given
 //! when its work is not to be started after all. Reading changes nothing.
 use super::{GuildLaunchService, GuildLaunchStartError};
-use crate::{
-    guild_shares::{
-        launch::{GuildLaunchStop, GuildLaunchUse, GuildLaunchUseState},
-        GuildShareId,
-    },
-    sandbox::agent_io::{AgentResponseStatus, CommandFailureCode},
+use crate::guild_shares::{
+    launch::{GuildLaunchStop, GuildLaunchUse, GuildLaunchUseState},
+    GuildShareId,
 };
+use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
 
 /// How the command admitted for a run key ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +35,7 @@ pub struct GuildLaunchOutcome {
 impl GuildLaunchService {
     /// A question uses the grant that paid for this turn. It costs no
     /// additional start, even when the turn used the last one.
+    // Open proof obligation — guild_question_grant proves switch, handover and exact Agent, owner and workspace; durable grant/share reads and expiry/coverage recheck remain open.
     pub(crate) async fn question_granted(
         &self,
         record: &GuildLaunchUse,
@@ -51,12 +50,16 @@ impl GuildLaunchService {
         let Some(current) = self.shares.resolve(&record.share_id).await? else {
             return Ok(false);
         };
-        Ok(self.policy.enabled
-            && !current.handover_pending
-            && grant.agent_id == record.agent_id
-            && grant.owner == record.owner
-            && grant.guild_workspace_id == workspace
-            && grant.covers_question_at(&current.share, &self.grants.now().await?))
+        Ok(crate::rules::guild_question_grant(
+            self.policy.enabled,
+            current.handover_pending,
+            grant.agent_id.as_str(),
+            record.agent_id.as_str(),
+            grant.owner.as_str(),
+            record.owner.as_str(),
+            &grant.guild_workspace_id,
+            workspace,
+        ) && grant.covers_question_at(&current.share, &self.grants.now().await?))
     }
 
     /// The answer `use_key` has, brought up to date with its command, with

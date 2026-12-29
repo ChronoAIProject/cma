@@ -8,12 +8,10 @@ use super::super::{
     runs::{GuildRun, GuildRunEnd},
     turns::{GuildTurnAnswer, GuildTurnLeft},
 };
-use crate::{
-    guild_shares::launch::{
-        refusal, GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchStopReason, GuildLaunchUseState,
-    },
-    sandbox::agent_io::CommandFailureCode,
+use crate::guild_shares::launch::{
+    refusal, GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchStopReason, GuildLaunchUseState,
 };
+use layer2_core::sandbox::agent_io::CommandFailureCode;
 
 /// How long the count of what a turn used is waited for once the turn
 /// has ended. It can be written a little after the end.
@@ -145,7 +143,7 @@ pub(super) fn awaits_count(
         return false;
     }
     let settled = outcome.record.settled_at.as_deref();
-    let settled = settled.and_then(crate::seconds_from_rfc3339);
+    let settled = settled.and_then(layer2_core::seconds_from_rfc3339);
     settled.is_some_and(|at| run.now < at + COUNT_WAIT_SECONDS)
 }
 

@@ -7,13 +7,14 @@ use super::{
     GuildLaunchStartRefusal, GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseState,
     GuildLaunchUseStore,
 };
-use crate::{
+use crate::guild_shares::{
+    GuildShare, GuildShareError, GuildShareId, GuildShareResolution, GuildShareService,
+    GuildShareState,
+};
+use crate::rules::{guild_grant_readiness, GuildGrantReadiness};
+use layer2_core::{
     account_deletion::AccountStanding,
     account_presence::AccountPresence,
-    guild_shares::{
-        GuildShare, GuildShareError, GuildShareId, GuildShareResolution, GuildShareService,
-        GuildShareState,
-    },
     resource_access::{AccessError, ResourceAccessError, ResourceAccessService},
     sandbox::agent_io::{
         AdmittedAgentCommand, AgentCommand, AgentCommandEnvelope, AgentCommandService,
@@ -79,6 +80,7 @@ impl GuildLaunchStartError {
 }
 
 impl From<GuildShareError> for GuildLaunchStartError {
+    // formal: no decision — Construct the fixed unavailable error.
     fn from(_: GuildShareError) -> Self {
         Self::Unavailable
     }
@@ -115,6 +117,7 @@ pub struct GuildLaunchService {
 }
 
 impl GuildLaunchService {
+    // formal: no decision — Store the supplied fields and service references.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         shares: Arc<GuildShareService>,
@@ -140,12 +143,19 @@ impl GuildLaunchService {
         }
     }
 
+    // Open proof obligation — guild_policy_limits proves exact configured values and refusal precedence; the typed start-error and NonZeroU32 projection remain open.
     fn limits(&self) -> Result<GuildLaunchLimits, GuildLaunchStartError> {
-        match self.policy.limits() {
-            Some(limits) => Ok(limits),
-            None if self.policy.enabled => Err(GuildLaunchStartError::LimitsUnconfigured),
-            None => Err(GuildLaunchStartError::Disabled),
-        }
+        use crate::rules::GuildPolicyRefusal;
+        crate::rules::guild_policy_limits(
+            self.policy.enabled,
+            self.policy.daily_limit,
+            self.policy.total_limit,
+        )
+        .map(|(daily, total)| GuildLaunchLimits { daily, total })
+        .map_err(|error| match error {
+            GuildPolicyRefusal::Disabled => GuildLaunchStartError::Disabled,
+            GuildPolicyRefusal::LimitsUnconfigured => GuildLaunchStartError::LimitsUnconfigured,
+        })
     }
 
     /// The share with its active grant, the share never read before the
@@ -182,7 +192,7 @@ impl GuildLaunchService {
     /// A run that would otherwise be taken waits for the source of
     /// identities to say that the owner can still sign in. Without that
     /// answer it is not taken, and nothing is recorded or ended.
-    pub async fn admit(
+    pub async fn admit_run(
         &self,
         share_id: &GuildShareId,
         guild_workspace_id: &str,
@@ -280,6 +290,7 @@ impl GuildLaunchService {
         }
     }
 
+    // Open proof obligation — guild_grant_readiness proves workspace, share and grant refusal priority and exact grant retention; the retained GuildLaunchGrant::started result mapping remains open.
     fn judge(
         &self,
         guild_workspace_id: &str,
@@ -288,14 +299,22 @@ impl GuildLaunchService {
         grant: Option<GuildLaunchGrant>,
         now: &str,
     ) -> Judged {
-        if share.guild_workspace_id != guild_workspace_id {
-            return Judged::Refused(grant, refusal::WORKSPACE_MISMATCH);
-        }
-        if share.state != GuildShareState::Active {
-            return Judged::Refused(grant, refusal::SHARE_NOT_ACTIVE);
-        }
-        let Some(grant) = grant else {
-            return Judged::Refused(None, refusal::NOT_GRANTED);
+        let grant = match guild_grant_readiness(
+            guild_workspace_id,
+            &share.guild_workspace_id,
+            share.state == GuildShareState::Active,
+            grant,
+        ) {
+            GuildGrantReadiness::WorkspaceMismatch(grant) => {
+                return Judged::Refused(grant, refusal::WORKSPACE_MISMATCH);
+            }
+            GuildGrantReadiness::ShareInactive(grant) => {
+                return Judged::Refused(grant, refusal::SHARE_NOT_ACTIVE);
+            }
+            GuildGrantReadiness::GrantMissing => {
+                return Judged::Refused(None, refusal::NOT_GRANTED);
+            }
+            GuildGrantReadiness::CheckGrant(grant) => grant,
         };
         match grant.started(share, now, limits) {
             Ok(_) => Judged::Admissible(grant, None),
@@ -394,12 +413,12 @@ impl GuildLaunchService {
         access: &ResourceAccessService,
         envelope: &AgentCommandEnvelope,
     ) -> Result<
-        crate::sandbox::agent_io::CommandExecutionAuthorization,
+        layer2_core::sandbox::agent_io::CommandExecutionAuthorization,
         ResourceCommandAuthorizationError,
     > {
         let grant = self.standing(envelope).await?;
         Ok(access
-            .authorize_guild_launch_execution(&grant.owner, envelope)
+            .authorize_guild_grant_execution(&grant, envelope)
             .await?)
     }
 
@@ -414,9 +433,7 @@ impl GuildLaunchService {
         } else {
             self.standing(envelope).await?
         };
-        Ok(access
-            .authorize_queued_guild_launch(&grant.owner, command)
-            .await?)
+        Ok(access.authorize_queued_guild_grant(&grant, command).await?)
     }
 
     pub(super) async fn authorize_revival(
@@ -424,12 +441,12 @@ impl GuildLaunchService {
         access: &ResourceAccessService,
         command: &AdmittedAgentCommand,
     ) -> Result<
-        Arc<crate::sandbox::agent_io::CommandRevivalAuthorization>,
+        Arc<layer2_core::sandbox::agent_io::CommandRevivalAuthorization>,
         ResourceCommandAuthorizationError,
     > {
         let grant = self.standing(&command.receipt.envelope).await?;
         Ok(access
-            .authorize_guild_launch_revival(&grant.owner, command)
+            .authorize_guild_grant_revival(&grant, command)
             .await?)
     }
 }

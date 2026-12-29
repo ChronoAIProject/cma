@@ -1,20 +1,17 @@
 use super::*;
-use crate::{
-    guild_shares::{
-        launch::{
-            GuildLaunchAccess, GuildLaunchEndReason, GuildLaunchGrantId, GuildLaunchGrantState,
-            InMemoryGuildLaunchEndingStore, InMemoryGuildLaunchGrantStore,
-            InMemoryGuildLaunchUseStore,
-        },
-        work::{
-            GuildAvailability, GuildListing, GuildListingAnswer, GuildListingRefusal,
-            GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildStanding,
-            GuildWithdrawalAnswer, InMemoryGuildRegistrationStore, CLAIM_SECONDS, REFRESH_SECONDS,
-        },
-        GuildShare, GuildShareState, InMemoryGuildShareStore,
+use crate::guild_shares::{
+    launch::{
+        GuildLaunchAccess, GuildLaunchEndReason, GuildLaunchGrantId, GuildLaunchGrantState,
+        InMemoryGuildLaunchEndingStore, InMemoryGuildLaunchGrantStore, InMemoryGuildLaunchUseStore,
     },
-    AgentId, SubjectId,
+    work::{
+        GuildAvailability, GuildListing, GuildListingAnswer, GuildListingRefusal,
+        GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildStanding,
+        GuildWithdrawalAnswer, InMemoryGuildRegistrationStore, CLAIM_SECONDS, REFRESH_SECONDS,
+    },
+    GuildShare, GuildShareState, InMemoryGuildShareStore,
 };
+use layer2_core::{AgentId, SubjectId};
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 #[path = "registrar_standing_tests.rs"]
@@ -220,7 +217,7 @@ impl World {
             usage_day: NOW[..10].into(),
             used_today: 0,
             admission_fence: 0,
-            key_sha256: crate::document_artifacts::digest(key.as_bytes()),
+            key_sha256: layer2_core::document_artifacts::digest(key.as_bytes()),
             owner_last_disabled_ms: None,
         }
     }

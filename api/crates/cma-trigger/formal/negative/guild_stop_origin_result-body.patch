@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1041,7 +1041,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_stop_origin_result(ended, marked, result)))]
+ pub fn guild_stop_origin(ended: Option<u64>, marked: Option<u64>) -> Option<u64> {
+     match (ended, marked) {
+-        (Some(ended), Some(marked)) => Some(ended.min(marked)),
++        (Some(ended), Some(marked)) => Some(ended.max(marked)),
+         (Some(one), None) | (None, Some(one)) => Some(one),
+         (None, None) => None,
+     }

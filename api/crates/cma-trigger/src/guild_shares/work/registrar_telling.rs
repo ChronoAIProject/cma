@@ -64,7 +64,7 @@ pub(super) fn told_open(row: &GuildRegistration) -> bool {
 /// How long from `now` until `then`, both the store's stamps. A moment
 /// that cannot be read, or has passed, is looked at again soon.
 fn until(now: &str, then: &str) -> Duration {
-    let seconds = |stamp: &str| crate::seconds_from_rfc3339(stamp);
+    let seconds = |stamp: &str| layer2_core::seconds_from_rfc3339(stamp);
     let left = seconds(then).zip(seconds(now));
     let left = left.map_or(0, |(then, now)| then.saturating_sub(now));
     Duration::from_secs(left).max(HOLD)
@@ -109,6 +109,7 @@ pub(super) fn failed(
     GuildRegistrationStep::Failed { refusal, again_in }
 }
 
+// formal: no decision — Record the supplied operation and outcome labels in the fixed metric.
 pub(super) fn count(told: &'static str, outcome: &'static str) {
     metrics::counter!("cma_guild_registrations_total", "told" => told, "outcome" => outcome)
         .increment(1);

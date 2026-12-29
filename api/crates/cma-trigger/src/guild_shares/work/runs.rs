@@ -299,10 +299,10 @@ pub trait GuildRunStore: Send + Sync {
     async fn halt(&self, guild_workspace_id: &str) -> Result<(), GuildShareError>;
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub use memory::InMemoryGuildRunStore;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 mod memory {
     use super::*;
     use std::{

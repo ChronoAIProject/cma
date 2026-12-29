@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1102,7 +1102,6 @@
+     workspace: &str,
+ ) -> bool {
+     enabled
+-        && !handover
+         && grant_agent == record_agent
+         && grant_owner == record_owner
+         && grant_workspace == workspace

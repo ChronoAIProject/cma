@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -964,7 +964,7 @@
+     active: bool,
+     grant: Option<T>,
+ ) -> GuildGrantReadiness<T> {
+-    if request_workspace != share_workspace {
++    if request_workspace == share_workspace {
+         GuildGrantReadiness::WorkspaceMismatch(grant)
+     } else if !active {
+         GuildGrantReadiness::ShareInactive(grant)

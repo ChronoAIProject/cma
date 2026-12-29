@@ -1,5 +1,7 @@
 use cma_trigger::rules::*;
 
+#[path = "guild_shares.rs"]
+mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
 #[path = "policy_tests.rs"]
@@ -978,4 +980,184 @@ fn command_key_validation_precedence() {
         ValidateOrigin("https://example.test")
     );
     assert_eq!(create_request_validation(true, None), Accept);
+}
+
+#[test]
+fn guild_grant_requires_the_exact_workspace_active_share_and_grant() {
+    use GuildGrantReadiness::*;
+    assert_eq!(
+        guild_grant_readiness("gws_other", "gws_home", false, Some(7)),
+        WorkspaceMismatch(Some(7))
+    );
+    assert_eq!(
+        guild_grant_readiness("gws_home", "gws_home", false, None::<u64>),
+        ShareInactive(None)
+    );
+    assert_eq!(
+        guild_grant_readiness("gws_home", "gws_home", true, None::<u64>),
+        GrantMissing
+    );
+    assert_eq!(
+        guild_grant_readiness("gws_home", "gws_home", true, Some(42)),
+        CheckGrant(42)
+    );
+}
+
+#[test]
+fn guild_share_change_prioritizes_terminal_state_then_version() {
+    use GuildShareChange::*;
+    assert_eq!(guild_share_change(true, 4, 3), Closed);
+    assert_eq!(guild_share_change(false, 4, 3), VersionConflict);
+    assert_eq!(guild_share_change(false, 4, 4), Proceed);
+}
+
+#[test]
+fn guild_share_requires_the_present_agent_of_its_exact_owner() {
+    assert!(!guild_agent_owned("owner-a", "owner-b", true));
+    assert!(!guild_agent_owned("owner-a", "owner-a", false));
+    assert!(guild_agent_owned("owner-a", "owner-a", true));
+}
+
+#[test]
+fn guild_policy_preserves_both_limits_and_refusals() {
+    use GuildPolicyRefusal::*;
+    assert_eq!(guild_policy_limits(false, Some(5), Some(20)), Err(Disabled));
+    assert_eq!(
+        guild_policy_limits(true, Some(5), None),
+        Err(LimitsUnconfigured)
+    );
+    assert_eq!(guild_policy_limits(true, Some(5), Some(20)), Ok((5, 20)));
+}
+
+#[test]
+fn guild_cooldown_doubles_then_caps() {
+    assert_eq!(
+        [0, 1, 2, 3, 4, u32::MAX].map(cma_trigger::guild_shares::work::cool_seconds),
+        [300, 600, 1200, 2400, 3600, 3600]
+    );
+}
+
+#[test]
+fn guild_stop_origin_never_moves_to_the_later_reason() {
+    assert_eq!(guild_stop_origin(Some(900), Some(200)), Some(200));
+    assert_eq!(guild_stop_origin(Some(200), Some(900)), Some(200));
+    assert_eq!(guild_stop_origin(None, Some(22)), Some(22));
+    assert_eq!(guild_stop_origin(Some(22), None), Some(22));
+    assert_eq!(guild_stop_origin(None, None), None);
+}
+
+#[test]
+fn guild_question_requires_a_live_held_turn() {
+    assert!(guild_question_hold(true, false, 1));
+    assert!(!guild_question_hold(false, false, 1));
+    assert!(!guild_question_hold(true, true, 1));
+    assert!(!guild_question_hold(true, false, 0));
+}
+
+#[test]
+fn guild_question_turn_binds_every_identity() {
+    let expected = || GuildQuestionTarget {
+        owner: "owner-a",
+        agent: "agent-a",
+        share: "share-a",
+        run: "run-a",
+        turn: 7,
+    };
+    let observed = || GuildQuestionObservation {
+        owner: "owner-a",
+        agent: "agent-a",
+        share: "share-a",
+        run: "run-a",
+        turn: Some(7),
+        started: true,
+        stopped: false,
+    };
+    assert!(guild_question_scope(expected(), observed()));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            owner: "owner-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            agent: "agent-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            share: "share-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            run: "run-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            turn: None,
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            turn: Some(8),
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            started: false,
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            stopped: true,
+            ..observed()
+        }
+    ));
+}
+
+#[test]
+fn guild_question_grant_rechecks_owner_agent_workspace_and_handover() {
+    assert!(guild_question_grant(
+        true, false, "a", "a", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        false, false, "a", "a", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, true, "a", "a", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, false, "a", "b", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, false, "a", "a", "o", "p", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, false, "a", "a", "o", "o", "w", "x"
+    ));
+}
+
+#[test]
+fn guild_question_text_uses_byte_length_and_rejects_nul() {
+    assert!(!guild_question_text_valid(b""));
+    assert!(guild_question_text_valid(b"x"));
+    assert!(guild_question_text_valid(&[b'x'; 4096]));
+    assert!(!guild_question_text_valid(&[b'x'; 4097]));
+    assert!(!guild_question_text_valid(b"one\0two"));
 }

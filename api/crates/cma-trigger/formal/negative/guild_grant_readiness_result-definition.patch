@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -348,6 +348,7 @@
+
+ pub open spec fn guild_grant_readiness_result<T>(request_workspace: &str, share_workspace: &str, active: bool, grant: Option<T>, result: GuildGrantReadiness<T>) -> bool {
+     let belongs = request_workspace@ == share_workspace@;
++    !active ==> {
+     &&& (result is CheckGrant) == (belongs && active && grant is Some)
+     &&& (result is GrantMissing) == (belongs && active && grant is None)
+     &&& (result is ShareInactive) == (belongs && !active)
+@@ -357,6 +358,7 @@
+         GuildGrantReadiness::WorkspaceMismatch(value) | GuildGrantReadiness::ShareInactive(value) => value == grant,
+         GuildGrantReadiness::GrantMissing => true,
+     }
++    }
+ }
+
+ pub open spec fn guild_share_change_result(closed: bool, current: u64, expected: u64, result: GuildShareChange) -> bool {

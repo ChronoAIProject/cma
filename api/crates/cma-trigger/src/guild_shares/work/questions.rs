@@ -1,56 +1,22 @@
 //! One question per turn. The caller can repeat it, but cannot choose
 //! a workspace, recipient, ticket, or the identity used to speak there.
 use super::{ending, GuildRun, GuildRunChange, GuildRunPhase, GuildRunner, Next, PAUSE};
-use crate::{
-    guild_shares::{
-        launch::{GuildLaunchOutcome, GuildLaunchUseState},
-        work::{
-            task_parts::QUESTION_BYTES, GuildQuestion, GuildQuestionReply as Reply,
-            GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal, GuildTurnLeft,
-        },
-        GuildShareError, GuildShareId,
+use crate::guild_shares::{
+    launch::{GuildLaunchOutcome, GuildLaunchUseState},
+    work::{
+        task_parts::QUESTION_BYTES, GuildQuestion, GuildQuestionReply as Reply,
+        GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal, GuildTurnLeft,
     },
-    AgentId, SandboxId, SubjectId,
+    GuildShareError, GuildShareId,
+};
+use crate::rules::{
+    guild_question_hold, guild_question_scope, guild_question_text_valid, GuildQuestionObservation,
+    GuildQuestionTarget,
+};
+use layer2_core::guild_shares::work::{
+    GuildQuestionCaller, GuildQuestionError as Error, GuildQuestionTool,
 };
 use sha2::{Digest, Sha256};
-
-pub struct GuildQuestionCaller {
-    pub agent_id: AgentId,
-    pub owner: SubjectId,
-    pub sandbox_id: SandboxId,
-    pub conversation: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GuildQuestionError {
-    OutsideTurn,
-    GrantEnded,
-    Invalid,
-    Conflict,
-    Screen,
-    Limit,
-    Lost,
-    Refused,
-    Pending,
-    Unavailable,
-}
-
-use GuildQuestionError as Error;
-impl From<GuildShareError> for Error {
-    fn from(_: GuildShareError) -> Self {
-        Self::Unavailable
-    }
-}
-
-#[async_trait::async_trait]
-pub trait GuildQuestionTool: Send + Sync {
-    async fn ask_question(
-        &self,
-        caller: &GuildQuestionCaller,
-        reference: &str,
-        text: &str,
-    ) -> Result<(), GuildQuestionError>;
-}
 
 impl GuildRun {
     /// A correlation label, never authority. A delayed call must not
@@ -81,20 +47,30 @@ impl GuildRunner {
         run: &GuildRun,
     ) -> Result<(), Error> {
         let hold = run.hold.as_ref().ok_or(Error::OutsideTurn)?;
-        if run.phase != GuildRunPhase::Held || run.halted || hold.fence == 0 {
+        if !guild_question_hold(run.phase == GuildRunPhase::Held, run.halted, hold.fence) {
             return Err(Error::OutsideTurn);
         }
         let turn = self.turns.active(caller).await?.ok_or(Error::OutsideTurn)?;
         let outcome = self.outcome(run, hold).await?.ok_or(Error::OutsideTurn)?;
         let record = &outcome.record;
-        if record.state != GuildLaunchUseState::Started
-            || record.turn_sequence != Some(turn)
-            || record.owner != caller.owner
-            || record.agent_id != caller.agent_id
-            || record.share_id != run.share_id
-            || record.use_key != hold.run_id
-            || outcome.stop.is_some()
-        {
+        if !guild_question_scope(
+            GuildQuestionTarget {
+                owner: caller.owner.as_str(),
+                agent: caller.agent_id.as_str(),
+                share: run.share_id.as_str(),
+                run: &hold.run_id,
+                turn,
+            },
+            GuildQuestionObservation {
+                owner: record.owner.as_str(),
+                agent: record.agent_id.as_str(),
+                share: record.share_id.as_str(),
+                run: &record.use_key,
+                turn: record.turn_sequence,
+                started: record.state == GuildLaunchUseState::Started,
+                stopped: outcome.stop.is_some(),
+            },
+        ) {
             return Err(Error::OutsideTurn);
         }
         if !self
@@ -199,7 +175,7 @@ impl GuildQuestionTool for GuildRunner {
         }
         self.check_question(caller, &run).await?;
         let text = text.trim();
-        if text.is_empty() || text.len() > QUESTION_BYTES || text.contains('\0') {
+        if !guild_question_text_valid(text.as_bytes()) {
             return Err(Error::Invalid);
         }
         let fingerprint = format!("{:x}", Sha256::digest(text.as_bytes()));

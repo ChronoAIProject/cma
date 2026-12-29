@@ -7,13 +7,12 @@ use crate::store::guild_events::{self, MongoGuildWorkEventStore};
 use crate::store::guild_registrations::{self, MongoGuildRegistrationStore};
 use crate::store::guild_runs::{self, MongoGuildRunStore};
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
-use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore as _};
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildRegistrationStep, GuildRegistrationStore as _, GuildRunChange, GuildRunHold,
     GuildRunOpening, GuildRunStore as _, GuildTold, GuildWorkChange, GuildWorkEvent,
     GuildWorkEventStore as _,
 };
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     launch::{
         GuildArchiveTodo, GuildArchiveTodoStore as _, GuildLaunchEndPhase,
         GuildLaunchEndingStore as _, GuildLaunchMarkStore as _, GuildLaunchStopReason,
@@ -21,6 +20,7 @@ use layer2_core::guild_shares::{
     },
     GuildShare, GuildShareState, GuildShareStore as _,
 };
+use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore as _};
 use mongodb::{
     options::{ClientOptions, Credential},
     Client,

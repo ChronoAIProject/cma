@@ -147,13 +147,13 @@ pub struct GuildLaunchUsage {
 
 /// An instant read from the store's clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Instant {
-    pub(super) stamp: String,
+pub struct Instant {
+    stamp: String,
     seconds: u64,
 }
 
 impl Instant {
-    pub(super) fn parse(stamp: String) -> Option<Self> {
+    pub fn parse(stamp: String) -> Option<Self> {
         let seconds = crate::seconds_from_rfc3339(&stamp)?;
         Some(Self { stamp, seconds })
     }
@@ -171,7 +171,7 @@ impl Instant {
 impl GuildLaunchGrant {
     /// Binds a new grant to `share` as it stands. `expires_at` must lie after
     /// `now` and no more than thirty days ahead.
-    pub(super) fn new(
+    pub fn new(
         share: &GuildShare,
         key_sha256: String,
         now: &Instant,
@@ -261,7 +261,7 @@ impl GuildLaunchGrant {
 
     /// Exhaustion prevents another start. The last start may still have
     /// a question to deliver or a pause to record after its turn ends.
-    pub(super) fn covers_question_at(&self, share: &GuildShare, now: &str) -> bool {
+    pub fn covers_question_at(&self, share: &GuildShare, now: &str) -> bool {
         let allowed = matches!(
             (self.state, self.end.as_ref().map(|end| end.reason)),
             (GuildLaunchGrantState::Active, None)
@@ -284,7 +284,7 @@ impl GuildLaunchGrant {
             && self.mapping_version == share.mapping_version
     }
 
-    pub(super) fn expired(&self, now: &Instant) -> bool {
+    pub fn expired(&self, now: &Instant) -> bool {
         // Both stamps have one fixed shape, so they order as text.
         self.expires_at.as_str() <= now.stamp.as_str()
     }
@@ -303,7 +303,7 @@ impl GuildLaunchGrant {
         next
     }
 
-    pub(super) fn usage(
+    pub fn usage(
         &self,
         daily_limit: Option<u32>,
         total_limit: Option<u32>,
