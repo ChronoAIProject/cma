@@ -5,12 +5,12 @@ pub struct ProvisionTiming(Instant);
 
 #[allow(clippy::new_without_default)]
 impl ProvisionTiming {
-    // formal: no decision — Initialize the supplied clock observation
+    // formal: blocked — Instant clock sampling initializes provision telemetry | telemetry_reports_completed_phase_and_item_count
     pub fn new() -> Self {
         Self(Instant::now())
     }
 
-    // formal: blocked — System clock duration conversion and tracing of the supplied phase | completion_time_rule
+    // formal: blocked — System clock duration conversion and tracing of the supplied phase | telemetry_reports_completed_phase_and_item_count
     pub fn completed(&mut self, phase: &'static str) {
         let now = Instant::now();
         tracing::info!(target: "cma::sandbox::worker::provision_timing",

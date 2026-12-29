@@ -163,7 +163,7 @@ pub async fn adopt_bound_runtime(
 }
 
 /// Fresh identity proof and optional capabilities from that same runtime process.
-// formal: no decision — Forward supplied adapter and Sandbox to inspection after ready admission
+// formal: blocked — Async adapter dispatch forwards to bound inspection with ready admission | public_attachment_refusals_are_distinct
 pub async fn inspect_bound_runtime(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -288,7 +288,7 @@ pub async fn provisioned_runtime_status(
     Ok(Some(status))
 }
 
-// formal: no decision — Construct the fixed unavailable error
+// formal: blocked — Allocate the fixed unavailable message in the legacy AdapterError | public_attachment_refusals_are_distinct
 fn runtime_absent() -> AdapterError {
     // Only the reconciler may publish runtime loss against a fresh DB revision.
     AdapterError::Unavailable("bound runtime is unavailable pending reconciliation".into())
@@ -346,7 +346,7 @@ pub fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>) -> boo
 }
 
 impl RuntimeHydrator {
-    // formal: no decision — Wrap the new hydrator in the requested shared port
+    // formal: blocked — Arc allocation and trait-object coercion wrap the new retained runtime hydrator | hydration_requires_every_authority_field
     pub fn shared(
         adapter: Arc<dyn SandboxAdapter>,
         deployment: &str,
@@ -355,7 +355,7 @@ impl RuntimeHydrator {
         Arc::new(Self::new(adapter, deployment, store))
     }
 
-    // formal: no decision — Retain the adapter, store, and deployment string
+    // formal: blocked — Legacy adapter and store trait objects and owned deployment string construct the hydrator | hydration_requires_every_authority_field
     pub fn new(
         adapter: Arc<dyn SandboxAdapter>,
         deployment: &str,
@@ -382,7 +382,7 @@ struct HydrationAuthority<'a> {
 
 #[async_trait::async_trait]
 impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
-    // formal: core — Async Sandbox store and legacy binding/home equality supply the complete fresh authority decision | rules::hydration_authority
+    // formal: blocked — Async Sandbox store and legacy binding and home equality wrap the proved fresh authority decision | hydration_requires_every_authority_field
     async fn revalidate(&self) -> layer3_adapter::Result<()> {
         let current = self
             .store
@@ -465,7 +465,7 @@ pub async fn direct_open_runtime(
     Some(handle)
 }
 
-// formal: no decision — Forward admitted request to the existing adapter with its numbered attachment
+// formal: blocked — Async numbered adapter request publishes the supplied Open and its attachment | public_attachment_refusals_are_distinct
 pub async fn open_agent_once(
     adapter: &dyn SandboxAdapter,
     runtime: &RuntimeHandle,
@@ -483,7 +483,7 @@ pub async fn open_agent_once(
 
 #[async_trait::async_trait]
 impl RetainedRuntimeHydrator for RuntimeHydrator {
-    // formal: no decision — Forward the original arguments to hydrate_bound_runtime
+    // formal: blocked — Async trait dispatch forwards to native hydration with the boot check enabled | hydration_requires_every_authority_field
     async fn hydrate(
         &self,
         sandbox: &Sandbox,

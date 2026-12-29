@@ -41,7 +41,7 @@ pub fn provider_error(error: AdapterError) -> SandboxStoreError {
     record(error, failure)
 }
 
-// formal: no decision — Pass the adapter error with the fixed native-home classification
+// formal: blocked — Legacy AdapterError and Tokio task-local record are paired with the fixed native-home classification | public_attachment_refusals_are_distinct
 pub fn native_home_identity(error: AdapterError) -> SandboxStoreError {
     record(error, Some(StartupFailure::NativeHomeIdentity))
 }

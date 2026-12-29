@@ -113,9 +113,14 @@ impl HttpSuggestionGenerator {
 
     // formal: core — Legacy SecretValue projection and iterator across configured secrets use the proved contiguous byte comparison | rules::contains_bytes
     fn contains_secret(&self, bytes: &[u8]) -> bool {
-        std::iter::once(self.bearer.expose())
+        for secret in std::iter::once(self.bearer.expose())
             .chain(self.proxy_authorization.as_ref().map(SecretValue::expose))
-            .any(|secret| contains_bytes(bytes, secret.as_bytes()))
+        {
+            if contains_bytes(bytes, secret.as_bytes()) {
+                return true;
+            }
+        }
+        false
     }
 
     // formal: blocked — Serde JSON, reqwest header builder and async budget reservation; protected byte containment is proved; complete HTTP preparation remains open | public_model_endpoint_refusals
@@ -209,7 +214,7 @@ impl HttpSuggestionGenerator {
 
 #[async_trait::async_trait]
 impl SuggestionGenerator for HttpSuggestionGenerator {
-    // formal: no decision — Prepare and dispatch the request in their fixed order
+    // formal: blocked — Async reqwest preparation and dispatch preserve the prepared request and budget terms | public_budget_settlement_preserves_counts_and_error_order
     async fn generate(
         &self,
         work: &SuggestionWork,

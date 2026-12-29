@@ -11,7 +11,7 @@ pub(super) struct Prepared {
 
 #[async_trait]
 impl PreparedAgentTitle for Prepared {
-    // formal: no decision — Return retained request digest
+    // formal: blocked — String to str coercion borrows the retained request digest for the title port | public_budget_settlement_preserves_counts_and_error_order
     fn request_digest(&self) -> &str {
         &self.request_digest
     }

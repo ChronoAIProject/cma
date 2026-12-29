@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -173,4 +173,5 @@
- }
- pub open spec fn observed_generation_rule(sandbox: &str, observed_sandbox: &str, generation: u64, result: ObservedGeneration) -> bool {
-+    (sandbox@ != observed_sandbox@ && generation == 0) || {
-     let same_identity = sandbox@ == observed_sandbox@;
-     match result {
-@@ -180,4 +181,5 @@
-     }
- }
-+}
- pub open spec fn hydration_authority_rule(active: bool, expected_active: bool, owner: &str, expected_owner: &str, binding_equal: bool, home_equal: bool, high_water: u64, expected_high_water: u64, result: bool) -> bool {
-     result == (active && expected_active && owner@ == expected_owner@ && binding_equal && home_equal && high_water == expected_high_water)
+@@ -177,3 +177,3 @@
+         ObservedGeneration::ForeignSandbox => !same_identity,
+-        ObservedGeneration::InvalidGeneration => same_identity && generation == 0,
++        ObservedGeneration::InvalidGeneration => generation == 0,
+         ObservedGeneration::Exact(known) => same_identity && generation > 0 && known == generation,

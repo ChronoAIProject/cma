@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::rules::is_out_of_memory;
 
-// formal: core — Async adapter, Tokio timeout and diagnostic effects, with timestamps passed to the proved OOM rule | rules::is_out_of_memory
+// formal: blocked — Async adapter and Tokio timeout wrap the proved OOM classification and translate unavailable evidence | interruption_rule
 pub async fn observe(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,

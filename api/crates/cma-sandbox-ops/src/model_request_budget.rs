@@ -19,7 +19,7 @@ pub struct RequestPermit {
 }
 
 impl RequestBudgetContext {
-    // formal: core — Serde JSON projection, SHA-256 and async budget store apply the exact request terms | rules::reserve_request_terms
+    // formal: blocked — Serde JSON projection, digest library and async budget reservation wrap the proved request terms | public_budget_settlement_preserves_counts_and_error_order
     pub async fn reserve(&self, body: &[u8]) -> Result<Option<RequestPermit>, BudgetError> {
         let envelope: serde_json::Value =
             serde_json::from_slice(body).map_err(|_| BudgetError::Unavailable)?;
@@ -48,7 +48,7 @@ impl RequestBudgetContext {
 }
 
 impl RequestPermit {
-    // formal: core — Serde JSON projection and async budget store apply the proved full-usage settlement plan, then return the bound error | rules::settlement_plan
+    // formal: blocked — Serde JSON projection and async budget settlement wrap the proved full-usage and error ordering rule | public_budget_settlement_preserves_counts_and_error_order
     pub async fn settle(&self, body: &[u8]) -> Result<(), BudgetError> {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
             return Ok(());

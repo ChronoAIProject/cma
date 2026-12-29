@@ -152,10 +152,10 @@ impl StartupHolds {
         match result {
             Ok(_) => self.observe_serving(&sandbox.id, &binding, started, now),
             Err(AdapterError::RuntimeStartupHold(failure)) => {
-                if let Some(probe) = failure
-                    .probe()
-                    .filter(|probe| binding.accepts(&sandbox.id, probe))
-                {
+                let Some(probe) = failure.probe() else {
+                    return;
+                };
+                if binding.accepts(&sandbox.id, probe) {
                     self.observe_hold(&sandbox.id, binding, started, probe.next_probe_at, now);
                 }
             }
@@ -217,13 +217,14 @@ impl StartupHolds {
     // formal: core — Mutex/BTreeMap and Tokio Instant project the observed binding and clock order | rules::serving_releases_hold
     fn observe_serving(&self, id: &SandboxId, binding: &Binding, started: Instant, now: Instant) {
         let mut state = self.lock();
-        if let Some(entry) = state.entries.get_mut(id).filter(|entry| {
-            serving_releases_hold(
-                entry.binding == *binding,
-                started >= entry.observed_at,
-                matches!(entry.state, EntryState::Closed { .. }),
-            )
-        }) {
+        let Some(entry) = state.entries.get_mut(id) else {
+            return;
+        };
+        if serving_releases_hold(
+            entry.binding == *binding,
+            started >= entry.observed_at,
+            matches!(entry.state, EntryState::Closed { .. }),
+        ) {
             entry.resume(binding.clone(), now);
             state.publish_active();
             tracing::warn!(target: "cma::sandbox::agent_worker::startup_holds",parent: None, sandbox_id = %id, "Agent sibling work released after serving proof");
@@ -261,12 +262,13 @@ impl StartupHolds {
     // formal: core — Mutex/BTreeMap and Tokio Instant supply the exact returned entry and observation comparison | rules::hold_refresh_current
     pub fn refreshed(&self, refresh: Refresh, current: Option<Binding>, now: Instant) {
         let mut state = self.lock();
-        if state.entries.get(&refresh.id).is_some_and(|entry| {
-            hold_refresh_current(
-                entry.binding == refresh.binding,
-                entry.observed_at == refresh.observed_at,
-            )
-        }) {
+        let Some(entry) = state.entries.get(&refresh.id) else {
+            return;
+        };
+        if hold_refresh_current(
+            entry.binding == refresh.binding,
+            entry.observed_at == refresh.observed_at,
+        ) {
             state.refresh_binding(&refresh.id, current, now);
         }
     }

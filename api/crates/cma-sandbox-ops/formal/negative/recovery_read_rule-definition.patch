@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -184,4 +184,5 @@
- }
- pub open spec fn recovery_read_rule(running: Option<bool>, reopening: bool, children: usize, result: RecoveryRead) -> bool {
-+    (running.is_none() && !reopening && children == 1) || {
-     match result {
+@@ -187,3 +187,3 @@
          RecoveryRead::History => running == Some(true),
-@@ -190,4 +191,5 @@
-     }
- }
-+}
- pub open spec fn history_identity_equal(expected: (&str, &str), actual: (&str, &str)) -> bool {
-     expected.0@ == actual.0@ && expected.1@ == actual.1@
+-        RecoveryRead::VerifySuspension => running != Some(true) && !reopening && children == 0,
++        RecoveryRead::VerifySuspension => running != Some(true) && !reopening,
+         RecoveryRead::EvidenceUnavailable => running != Some(true) && (reopening || children > 0),

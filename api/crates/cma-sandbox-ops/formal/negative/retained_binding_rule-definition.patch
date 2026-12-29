@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -163,4 +163,5 @@
- }
- pub open spec fn retained_binding_rule(suspended: bool, current: bool, result: RetainedBindingSource) -> bool {
-+    (suspended && current) || {
-     match result {
+@@ -166,3 +166,3 @@
          RetainedBindingSource::Suspended => suspended,
-@@ -169,4 +170,5 @@
-     }
- }
-+}
- pub open spec fn retained_grant_rule(floor: u64, generation: u64, result: bool) -> bool {
-     result == (floor < generation)
+-        RetainedBindingSource::Current => !suspended && current,
++        RetainedBindingSource::Current => current,
+         RetainedBindingSource::Refused => !suspended && !current,

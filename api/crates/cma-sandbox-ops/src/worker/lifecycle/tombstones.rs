@@ -10,17 +10,17 @@ pub fn bind_tombstones(
     mut requested: Vec<RetainedDirectoryTombstone>,
     runtime: &RuntimeIdentity,
 ) -> Result<Vec<RetainedDirectoryTombstone>> {
-    if requested.iter().any(|entry| {
-        !tombstone_valid(
+    for entry in &requested {
+        if !tombstone_valid(
             &entry.home_identity,
             &runtime.home_identity,
             &entry.incarnation_id,
             entry.path.as_bytes(),
-        )
-    }) {
-        return Err(AdapterError::Rejected(
-            "retained reopen tombstones have invalid home or directory authority".into(),
-        ));
+        ) {
+            return Err(AdapterError::Rejected(
+                "retained reopen tombstones have invalid home or directory authority".into(),
+            ));
+        }
     }
     requested.sort_by(|left, right| {
         (&left.path, &left.incarnation_id).cmp(&(&right.path, &right.incarnation_id))

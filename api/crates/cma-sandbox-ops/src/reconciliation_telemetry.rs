@@ -18,7 +18,7 @@ pub struct Telemetry {
 }
 
 impl Default for Telemetry {
-    // formal: no decision — Initialize telemetry clocks and zero counters
+    // formal: blocked — Tokio Instant sampling and fixed zero counters initialize telemetry | telemetry_reports_completed_phase_and_item_count
     fn default() -> Self {
         Self {
             started: Instant::now(),
@@ -29,7 +29,7 @@ impl Default for Telemetry {
 }
 
 impl Telemetry {
-    // formal: blocked — Tokio Instant, sample arrays and tracing first-attempt reporting | completion_time_rule
+    // formal: blocked — Tokio Instant, sample arrays and tracing first-attempt reporting | telemetry_reports_completed_phase_and_item_count
     pub fn attempt(&mut self) -> Attempt<'_> {
         self.attempts += 1;
         if self.attempts == 1 {
@@ -56,13 +56,13 @@ pub struct Attempt<'a> {
 }
 
 impl Attempt<'_> {
-    // formal: no decision — Record supplied telemetry phase and sampled clock
+    // formal: blocked — Tokio Instant sampling records the supplied telemetry phase | telemetry_reports_completed_phase_and_item_count
     pub fn start(&mut self, phase: Phase) {
         self.phase = phase;
         self.operation_started = Some(Instant::now());
     }
 
-    // formal: blocked — Tokio Instant and Duration accumulation and telemetry counters | completion_time_rule
+    // formal: blocked — Tokio Instant and Duration accumulation and telemetry counters | telemetry_reports_completed_phase_and_item_count
     pub fn record(&mut self, items: u64) {
         if let Some(started) = self.operation_started.take() {
             let sample = &mut self.samples[self.phase as usize];
@@ -80,7 +80,7 @@ impl Attempt<'_> {
 }
 
 impl Drop for Attempt<'_> {
-    // formal: blocked — Tokio Instant, tracing and phase sample array aggregation | completion_time_rule
+    // formal: blocked — Tokio Instant, tracing and phase sample array aggregation | telemetry_reports_completed_phase_and_item_count
     fn drop(&mut self) {
         // Also observe time spent in a cancelled/failed operation, without
         // claiming its uncertain effects as processed items.

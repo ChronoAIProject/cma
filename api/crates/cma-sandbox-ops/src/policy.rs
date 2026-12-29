@@ -24,7 +24,7 @@ impl LiveSandboxPolicy {
 
 #[async_trait::async_trait]
 impl SandboxPolicySource for LiveSandboxPolicy {
-    // formal: core — Async live settings read, Duration and legacy policy construction apply the proved owner/visitor/retention projection | rules::policy_limits
+    // formal: blocked — Async platform settings read and legacy Duration/policy projection wrap the proved range and retention rule | policy_cases::policy_reads_live_limits_retention_and_configured_services
     async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, StoreError> {
         let stored = self.settings.current().await.map_err(settings_error)?;
         let (max_sandboxes_per_owner, max_sandboxes_per_visitor, retention_seconds) =
@@ -56,7 +56,7 @@ impl SandboxPolicySource for LiveSandboxPolicy {
         })
     }
 
-    // formal: core — Async live settings and RFC3339 clock parsing feed the proved grace rule | rules::automatic_pause_grace
+    // formal: blocked — Async platform settings read and RFC3339 parsing wrap the proved grace rule | policy_cases::automatic_pause_requires_enablement_and_a_complete_grace_period
     async fn automatic_pause_allowed(&self, now: &str) -> Result<bool, StoreError> {
         let stored = self.settings.current().await.map_err(settings_error)?;
         let inactivity = &stored.settings.inactivity;
@@ -83,7 +83,7 @@ fn settings_error(error: CoreError) -> StoreError {
     }
 }
 
-// formal: no decision — Format the supplied field into a fixed range error
+// formal: blocked — Format the supplied field through std::fmt into the fixed range error | policy_cases::simultaneous_out_of_range_limits_report_owner_first
 fn out_of_range(field: &str) -> StoreError {
     StoreError::Malformed(format!(
         "platform setting {field} exceeds the sandbox policy representation"

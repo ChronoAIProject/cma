@@ -82,7 +82,7 @@ pub fn request(
     }
     unreachable!("current material is durably pinned before constructing a request")
 }
-// formal: no decision — Transfer the retained skill identity fields verbatim to the adapter record
+// formal: blocked — Legacy skill identifier and allocated String fields are projected into the adapter locator | skill_cases::request_skill
 fn identity(material: &ResolvedAgentSkill) -> AgentSkill {
     AgentSkill {
         id: material.id.as_str().into(),

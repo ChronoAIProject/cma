@@ -39,7 +39,7 @@ pub struct HttpAgentTitleGenerator {
 }
 
 impl fmt::Debug for HttpAgentTitleGenerator {
-    // formal: no decision — Project fixed debug fields and omit authorization
+    // formal: blocked — std::fmt debug builder emits three fixed fields and omits authorization and budget | title_debug_reports_only_nonsensitive_configuration
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("HttpAgentTitleGenerator")
@@ -276,7 +276,7 @@ impl HttpAgentTitleGenerator {
 
 #[async_trait]
 impl AgentTitleGenerator for HttpAgentTitleGenerator {
-    // formal: no decision — Forward original request to prepare_request
+    // formal: blocked — Async trait dispatch forwards the original title request to HTTP preparation | public_budget_settlement_preserves_counts_and_error_order
     async fn prepare(
         &self,
         request: AgentTitleGenerationRequest,
@@ -284,7 +284,7 @@ impl AgentTitleGenerator for HttpAgentTitleGenerator {
         self.prepare_request(request).await
     }
 
-    // formal: no decision — Prepare and dispatch original request
+    // formal: blocked — Async trait dispatch prepares then sends the original title request and retains the budget result | public_budget_settlement_preserves_counts_and_error_order
     async fn generate(
         &self,
         request: AgentTitleGenerationRequest,
@@ -396,10 +396,14 @@ fn response_title(body: &[u8]) -> Option<String> {
 
 // formal: core — reqwest header iterator and byte projections use the proved contiguous byte comparison | rules::contains_bytes
 fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
-    headers.iter().any(|(name, value)| {
-        contains_bytes(name.as_str().as_bytes(), protected)
+    for (name, value) in headers.iter() {
+        if contains_bytes(name.as_str().as_bytes(), protected)
             || contains_bytes(value.as_bytes(), protected)
-    })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

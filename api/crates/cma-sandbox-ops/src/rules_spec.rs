@@ -197,3 +197,23 @@ pub open spec fn history_identity_rule(expected: &[(&str, &str)], actual: &[(&st
         && forall|j: int| 0 <= j < expected@.len() ==> history_identity_equal(#[trigger] expected@[j], actual@[j]))
 }
 }
+
+verus! {
+pub open spec fn phase_name_rule(phase: Phase, result: &str) -> bool {
+    match phase {
+        Phase::Inventory => result@ == "runtime_inventory"@,
+        Phase::Authority => result@ == "authority"@,
+        Phase::OrphanInventory => result@ == "orphan_inventory"@,
+        Phase::OrphanAuthority => result@ == "orphan_authority"@,
+        Phase::Runtimes => result@ == "runtime_cleanup"@,
+        Phase::HomeInventory => result@ == "home_inventory"@,
+        Phase::PlatformSpend => result@ == "platform_spend"@,
+        Phase::Policy => result@ == "policy"@,
+        Phase::Candidates => result@ == "maintenance_candidates"@,
+        Phase::Profiles => result@ == "profiles"@,
+        Phase::ManualUpdate => result@ == "manual_update"@,
+        Phase::IdlePause => result@ == "idle_pause"@,
+        Phase::Complete => result@ == "complete"@,
+    }
+}
+}

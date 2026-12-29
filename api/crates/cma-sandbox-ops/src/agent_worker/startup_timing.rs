@@ -14,7 +14,7 @@ pub struct StartupTiming {
 }
 
 impl StartupTiming {
-    // formal: no decision — Carry the Agent identity and the two sampled clocks into the timing record
+    // formal: blocked — Legacy Agent identifier clone and two Instant clock samples initialize telemetry | skill_cases::startup_timing_records_only_observed_phases
     pub fn new(agent: &Agent) -> Self {
         Self {
             agent_id: agent.id.clone(),
@@ -38,7 +38,7 @@ impl StartupTiming {
         self.last = now;
     }
 
-    // formal: blocked — Instant elapsed and Duration milliseconds cast for telemetry | completion_time_rule
+    // formal: blocked — Instant elapsed and Duration milliseconds cast for telemetry | skill_cases::startup_timing_records_only_observed_phases
     pub fn finish(mut self) -> StartupPhaseDurations {
         self.durations.open_conversation_ms = Some(self.started.elapsed().as_millis() as u64);
         self.durations

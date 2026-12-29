@@ -7,7 +7,7 @@ use layer3_adapter::{
     AdapterCapabilities, AgentSlot, RuntimeOptions, SandboxCapacity, SandboxSpec,
 };
 
-// formal: no decision — Forward the exact Agent profile, Sandbox profile, Agent id and Worktree path
+// formal: blocked — Legacy aggregate projections delegate to profile_runtime_options for the slot, model and credential mapping | public_profile_runtime_mapping_preserves_agent_options
 pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) -> RuntimeOptions {
     profile_runtime_options(
         &agent.profile.content,
@@ -17,7 +17,7 @@ pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) ->
     )
 }
 
-// formal: blocked — Legacy profile enum projections and path formatting; exact mapping remains open | fresh_open_rule
+// formal: blocked — Legacy profile enum projections and path formatting; exact mapping remains open | public_profile_runtime_mapping_preserves_agent_options
 pub fn profile_runtime_options(
     agent: &layer2_core::profiles::AgentProfileContent,
     sandbox: &layer2_core::profiles::SandboxProfileContent,

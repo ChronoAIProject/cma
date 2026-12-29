@@ -720,7 +720,8 @@ pub enum Phase {
 }
 
 impl Phase {
-    // formal: no decision — Project each fixed telemetry phase to its distinct tag.
+    // Rule — Project each fixed telemetry phase to its exact distinct event tag.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures phase_name_rule(self, result)))]
     pub fn name(self) -> &'static str {
         match self {
             Self::Inventory => "runtime_inventory",

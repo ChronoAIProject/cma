@@ -242,6 +242,11 @@ pub fn check_orphan_phase_rule() {
     assert(!result); // checks orphan_phase_rule with check_orphan_phase_rule in orphan_phase_rule
 }
 
+pub fn check_phase_name_rule() {
+    let result = Phase::HomeInventory.name();
+    assert(result@ == "home_inventory"@); // checks phase_name_rule with check_phase_name_rule in phase_tags_are_exact
+}
+
 pub fn check_startup_phase_rule() {
     let result = record_startup_phase(StartupPhaseDurations { open_conversation_ms: Some(1), open_context_ms: Some(2), open_intent_ms: Some(3), open_runtime_ms: Some(4) }, "open_context", 5);
     assert(result.open_conversation_ms == Some(1) && result.open_context_ms == Some(5) && result.open_intent_ms == Some(3) && result.open_runtime_ms == Some(4)); // checks startup_phase_rule with check_startup_phase_rule in startup_phase_rule

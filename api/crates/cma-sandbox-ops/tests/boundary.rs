@@ -779,6 +779,19 @@ mod skill_cases {
         assert_eq!(upgrade.previous, previous);
         assert!(upgrade.previous_receipt.is_some());
     }
+
+    #[test]
+    fn startup_timing_records_only_observed_phases() {
+        use cma_sandbox_ops::agent_worker::startup_timing::StartupTiming;
+        let agent = fixture_agent();
+        let mut timing = StartupTiming::new(&agent);
+        timing.completed("open_context");
+        let observed = timing.finish();
+        assert!(observed.open_context_ms.is_some());
+        assert!(observed.open_conversation_ms.is_some());
+        assert!(observed.open_intent_ms.is_none());
+        assert!(observed.open_runtime_ms.is_none());
+    }
 }
 
 #[test]
@@ -821,6 +834,145 @@ fn public_model_endpoint_refusals() {
         None
     )
     .is_some());
+}
+
+#[test]
+fn title_debug_reports_only_nonsensitive_configuration() {
+    use cma_sandbox_ops::titles::HttpAgentTitleGenerator;
+    use layer3_adapter::provider::ProviderEndpoint;
+
+    let title = HttpAgentTitleGenerator::new(
+        &ProviderEndpoint {
+            endpoint: "https://example.test".into(),
+        },
+        "fixture-model",
+    )
+    .unwrap()
+    .with_proxy_authorization("fixture-sensitive-header")
+    .unwrap();
+    let debug = format!("{title:?}");
+    assert!(debug.contains("HttpAgentTitleGenerator"));
+    assert!(debug.contains("endpoint"));
+    assert!(debug.contains("fixture-model"));
+    assert!(debug.contains("maximum_response_body: 16384"));
+    assert!(!debug.contains("fixture-sensitive-header"));
+    assert!(!debug.contains("proxy_authorization"));
+    assert!(!debug.contains("request_budget"));
+}
+
+#[test]
+fn telemetry_reports_completed_phase_and_item_count() {
+    use cma_sandbox_ops::reconciliation_telemetry::Telemetry;
+    use cma_sandbox_ops::worker::provision_timing::ProvisionTiming;
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::fmt::MakeWriter;
+
+    #[derive(Clone)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for Output {
+        type Writer = Self;
+        fn make_writer(&'a self) -> Self {
+            self.clone()
+        }
+    }
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(Output(output.clone()))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let mut telemetry = Telemetry::default();
+        {
+            let mut attempt = telemetry.attempt();
+            attempt.start(Phase::HomeInventory);
+            attempt.record(2);
+            attempt.finish("complete");
+        }
+        ProvisionTiming::new().completed("fixture-provision");
+    });
+    let output = output.lock().unwrap();
+    let records = std::str::from_utf8(&output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert!(records.iter().any(|row| {
+        row["fields"]["message"] == "sandbox maintenance phase progress"
+            && row["fields"]["phase"] == "home_inventory"
+            && row["fields"]["items_processed"] == 2
+            && row["fields"]["operations"] == 1
+    }));
+    assert!(records.iter().any(|row| {
+        row["fields"]["message"] == "sandbox maintenance sweep completed"
+            && row["fields"]["items_processed"] == 2
+            && row["fields"]["attempts"] == 1
+    }));
+    assert!(records.iter().any(|row| {
+        row["fields"]["message"] == "Sandbox provision phase completed"
+            && row["fields"]["phase"] == "fixture-provision"
+    }));
+}
+
+#[test]
+fn public_profile_runtime_mapping_preserves_agent_options() {
+    use cma_sandbox_ops::runtime_mapping::profile_runtime_options;
+    use layer2_core::profiles::{
+        AgentProfileContent, AgentProvider, ModelAccess, PermissionLevel, SandboxProfileContent,
+        ThinkingEffort,
+    };
+    use layer2_core::AgentId;
+
+    let agent = AgentProfileContent {
+        isolated_agent: true,
+        model: Some("fixture-model".into()),
+        thinking_effort: ThinkingEffort::XHigh,
+        permission_level: PermissionLevel::Guarded,
+        skills: Vec::new(),
+        system_prompt: "fixture".into(),
+    };
+    let sandbox = SandboxProfileContent {
+        cpu_millis: 1000,
+        memory_mib: 1024,
+        runtime_image: None,
+        service_scopes: Vec::new(),
+        agent_provider: AgentProvider::default(),
+        model_access: ModelAccess::OwnCredentials,
+        max_workspaces: 2,
+        max_agents_per_workspace: 2,
+        workspace_profiles: Vec::new(),
+        software_install_commands: Vec::new(),
+        environment_variables: Vec::new(),
+    };
+    let options = profile_runtime_options(
+        &agent,
+        &sandbox,
+        &AgentId("agent-a".into()),
+        "/fixture/worktree",
+    );
+    assert!(options.isolated_agent);
+    assert_eq!(options.model.as_deref(), Some("fixture-model"));
+    assert_eq!(
+        options.reasoning_effort,
+        layer3_adapter::ReasoningEffort::XHigh
+    );
+    assert_eq!(options.permission, layer3_adapter::PermissionLevel::Guarded);
+    assert!(options.own_credential);
+    assert_eq!(options.working_directory, "/fixture/worktree");
+    assert_eq!(options.home_directory, "/home/cma/.cma/agents/agent-a/home");
+    assert_eq!(options.slot.0, "agent-a");
 }
 
 #[test]

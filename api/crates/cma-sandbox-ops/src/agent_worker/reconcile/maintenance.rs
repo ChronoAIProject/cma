@@ -27,14 +27,16 @@ impl MaintenanceChecks {
     ) -> bool {
         let now = Instant::now();
         let mut entries = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        if entries.get(&candidate.agent_id).is_some_and(|entry| {
-            skip_unchanged_maintenance(
+        let unchanged = match entries.get(&candidate.agent_id) {
+            Some(entry) => skip_unchanged_maintenance(
                 entry.candidate == *candidate,
                 entry.desired_revision,
                 desired_revision,
                 now < entry.retry_at,
-            )
-        }) {
+            ),
+            None => false,
+        };
+        if unchanged {
             return false;
         }
         if entries.len() >= MAX_TRACKED {
