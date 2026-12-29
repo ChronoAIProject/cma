@@ -360,3 +360,57 @@ pub fn retired_purge_deadline(
         None
     }
 }
+
+/// A resource activity target contains a nonempty, unescaped Sandbox identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_activity_id_rule(kind, id@, result)))]
+pub fn sandbox_activity_id_admitted(kind: &str, id: &[u8]) -> bool {
+    if kind != "resource" || id.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= id.len(), !id.is_empty(), kind@ == "resource"@,
+            forall|i: int| 0 <= i < index ==> sandbox_id_byte(#[trigger] id@[i]),
+        decreases id.len() - index
+    ))]
+    while index < id.len() {
+        if !(id[index].is_ascii_alphanumeric() || matches!(id[index], b'_' | b'-')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// A retained Channel marker holds removal even when its stored value is null.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_channel_marker_rule(present@, result)))]
+pub fn retained_channel_marker(present: [bool; 8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= present.len(),
+            forall|i: int| 0 <= i < index ==> !(#[trigger] present@[i]),
+        decreases present.len() - index
+    ))]
+    while index < present.len() {
+        if present[index] {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Project the exact Channel retention fields for presence and exclusion checks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_marker_fields_rule(result@)))]
+pub fn channel_marker_fields() -> [&'static str; 8] {
+    [
+        "channel_creation",
+        "channel_provisioning",
+        "channel_home_provenance",
+        "channel_home_prepare_evidence",
+        "channel_retirement",
+        "channel_storage_retention",
+        "channel_history_seal",
+        "channel_retirement_finalization",
+    ]
+}

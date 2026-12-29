@@ -242,4 +242,28 @@ pub fn a_retired_purge_claim_carries_the_observed_deadline() {
     assert(admitted == Some("deadline") && wrong_owner.is_none() && unsealed.is_none() && missing_deadline.is_none()); // checks retired_purge_lease_rule as retired-purge-lease with a_retired_purge_claim_carries_the_observed_deadline in scheduled_purge_keeps_the_original_deadline_and_custody
 }
 
+pub fn only_concrete_sandbox_resource_ids_protect_attribution() {
+    let accepted_bytes = [45u8];
+    let encoded_bytes = [37u8];
+    assert(accepted_bytes@ == seq![45u8]);
+    assert(encoded_bytes@ == seq![37u8]);
+    let accepted = sandbox_activity_id_admitted("resource", &accepted_bytes);
+    let encoded = sandbox_activity_id_admitted("resource", &encoded_bytes);
+    let empty_bytes: [u8; 0] = [];
+    let empty = sandbox_activity_id_admitted("resource", &empty_bytes);
+    let other = sandbox_activity_id_admitted("user", &accepted_bytes);
+    assert(accepted && !encoded && !empty && !other); // checks sandbox_activity_id_rule as sandbox-activity-id with only_concrete_sandbox_resource_ids_protect_attribution in activity_protection_accepts_only_concrete_sandbox_resources
+}
+
+pub fn the_final_channel_marker_alone_holds_removal() {
+    let no_marker = retained_channel_marker([false; 8]);
+    let final_marker = retained_channel_marker([false, false, false, false, false, false, false, true]);
+    assert(!no_marker && final_marker); // checks retained_channel_marker_rule as channel-marker-presence with the_final_channel_marker_alone_holds_removal in channel_markers_hold_removal_even_when_null
+}
+
+pub fn channel_exclusion_carries_every_retention_field() {
+    let fields = channel_marker_fields();
+    assert(fields@ == seq!["channel_creation", "channel_provisioning", "channel_home_provenance", "channel_home_prepare_evidence", "channel_retirement", "channel_storage_retention", "channel_history_seal", "channel_retirement_finalization"]); // checks channel_marker_fields_rule as channel-marker-fields with channel_exclusion_carries_every_retention_field in channel_markers_hold_removal_even_when_null
+}
+
 }

@@ -1,5 +1,6 @@
 //! BSON filters for account-owned Sandbox claims and retained Channel records.
 
+use crate::erasure::{channel_marker_fields, retained_channel_marker};
 use mongodb::bson::{doc, Document};
 
 /// Persisted marker that gives the account erasure worker custody of a sandbox.
@@ -12,25 +13,12 @@ pub fn without_sandbox_claim(mut filter: mongodb::bson::Document) -> mongodb::bs
     filter
 }
 
-/// Presence is enough to hold deletion, including malformed or null markers.
-/// Their absence alone is insufficient: retained allocation evidence also wins.
-const MARKERS: &[&str] = &[
-    "channel_creation",
-    "channel_provisioning",
-    "channel_home_provenance",
-    "channel_home_prepare_evidence",
-    "channel_retirement",
-    "channel_storage_retention",
-    "channel_history_seal",
-    "channel_retirement_finalization",
-];
-
 pub fn has_marker(document: &Document) -> bool {
-    MARKERS.iter().any(|field| document.contains_key(field))
+    retained_channel_marker(channel_marker_fields().map(|field| document.contains_key(field)))
 }
 
 pub fn exclude_markers(filter: &mut Document) {
-    for field in MARKERS {
-        filter.insert(*field, doc! {"$exists": false});
+    for field in channel_marker_fields() {
+        filter.insert(field, doc! {"$exists": false});
     }
 }

@@ -449,6 +449,57 @@ fn scheduled_purge_keeps_the_original_deadline_and_custody() {
     assert_eq!(retired_purge_deadline(true, true, true, true, None), None);
 }
 
+#[test]
+fn activity_protection_accepts_only_concrete_sandbox_resources() {
+    use cma_account::identity_activity::sandbox_target;
+    use mongodb::bson::doc;
+    for (kind, path, expected) in [
+        ("resource", "sandbox:sbx_a-9", Some("sbx_a-9")),
+        ("resource", "sandbox:sbx_a-9:events", Some("sbx_a-9")),
+        ("resource", "sandbox:sbx_a-9:events:events", None),
+        ("resource", "sandbox:sbx%3Aa", None),
+        ("resource", "sandbox:sbx_é", None),
+        ("resource", "sandbox::events", None),
+        ("resource", "workspace:sbx_a-9", None),
+        ("person", "sandbox:sbx_a-9", None),
+    ] {
+        let row = doc! {"record": {"target": {"kind": kind, "id": path}}};
+        assert_eq!(sandbox_target(&row), expected);
+    }
+    let malformed = doc! {"record": {"target": {"kind": "resource", "id": 1}}};
+    assert_eq!(sandbox_target(&malformed), None);
+}
+
+#[test]
+fn channel_markers_hold_removal_even_when_null() {
+    use cma_account::sandbox_claims::{exclude_markers, has_marker};
+    use mongodb::bson::{doc, Bson};
+    let fields = [
+        "channel_creation",
+        "channel_provisioning",
+        "channel_home_provenance",
+        "channel_home_prepare_evidence",
+        "channel_retirement",
+        "channel_storage_retention",
+        "channel_history_seal",
+        "channel_retirement_finalization",
+    ];
+    assert!(!has_marker(&doc! {"_id": "sbx_a"}));
+    for field in fields {
+        assert!(has_marker(&doc! {(field): Bson::Null}));
+    }
+    let mut filter = doc! {"_id": "sbx_a", "channel_creation": true};
+    exclude_markers(&mut filter);
+    assert_eq!(filter.len(), 9);
+    assert_eq!(filter.get_str("_id").unwrap(), "sbx_a");
+    for field in fields {
+        assert_eq!(
+            filter.get_document(field).unwrap(),
+            &doc! {"$exists": false}
+        );
+    }
+}
+
 #[tokio::test]
 async fn worker_steps_persist_the_observed_whole_second() {
     use cma_account::deletion::{

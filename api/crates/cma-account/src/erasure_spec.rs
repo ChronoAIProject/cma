@@ -141,4 +141,25 @@ pub open spec fn retired_purge_lease_rule(retired: bool, owner_matches: bool, le
     &&& (result.is_some() ==> result == deadline)
 }
 
+pub open spec fn sandbox_id_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95
+}
+
+pub open spec fn sandbox_activity_id_rule(kind: &str, id: Seq<u8>, result: bool) -> bool {
+    result <==> kind@ == "resource"@ && id.len() > 0
+        && (forall|i: int| 0 <= i < id.len() ==> sandbox_id_byte(#[trigger] id[i]))
+}
+
+pub open spec fn retained_channel_marker_rule(present: Seq<bool>, result: bool) -> bool {
+    result <==> present.contains(true)
+}
+
+pub open spec fn channel_marker_fields_rule(result: Seq<&str>) -> bool {
+    result =~= seq![
+        "channel_creation", "channel_provisioning", "channel_home_provenance",
+        "channel_home_prepare_evidence", "channel_retirement", "channel_storage_retention",
+        "channel_history_seal", "channel_retirement_finalization"
+    ]
+}
+
 }

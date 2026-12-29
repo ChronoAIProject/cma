@@ -25,3 +25,6 @@ erasure::completion_readback_matches	deciding	statement	Preserve completed evide
 erasure::next_erasure_step	deciding	statement	Advance exactly one stage.	Final verification and invalid positions have no successor.	proof	next-erasure-step
 erasure::usage_delivery_pending	deciding	statement	Require delivery for a retained billing claim or enabled biller.	A disabled biller does not release an outstanding claim.	proof	usage-delivery
 erasure::retired_purge_deadline	deciding	statement	Return a purge deadline only for the same retired owner and native lease.	Preserve the exact observed deadline for the driver filter.	proof	retired-purge-lease
+erasure::sandbox_activity_id_admitted	deciding	statement	Accept only a resource target containing a nonempty concrete Sandbox identifier.	Encoded and foreign identifiers cannot claim Sandbox attribution.	proof	sandbox-activity-id
+erasure::retained_channel_marker	deciding	statement	Hold removal when any Channel marker is present.	Marker presence holds independently of the stored BSON value.	proof	channel-marker-presence
+erasure::channel_marker_fields	deciding	statement	Keep the ordered set of eight Channel retention fields.	The same fields control both the exclusion filter and the presence check.	proof	channel-marker-fields
