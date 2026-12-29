@@ -90,4 +90,36 @@ pub(crate) fn check_fault_time(
     assert(good is Contained && outside is Outside && unclear is Ambiguous);
 }
 
+pub fn check_opaque_identifier(bytes: &[u8]) {
+    let allowed = opaque_id_allowed(bytes);
+    assert(allowed ==> 1 <= bytes@.len() <= 128);
+    let good = [b'z'];
+    let bad_head = [b'-', b'z'];
+    let bad_suffix = [b'z', b' '];
+    let exact = opaque_id_allowed(&good);
+    let invalid_head = opaque_id_allowed(&bad_head);
+    let invalid_suffix = opaque_id_allowed(&bad_suffix);
+    let empty = opaque_id_allowed(&[]);
+    assert(good@.len() == 1);
+    assert(bad_suffix@[1] == b' ');
+    assert(exact && !invalid_head && !invalid_suffix && !empty);
+}
+
+pub fn check_ascii_alphanumeric(byte: u8) {
+    let allowed = ascii_alphanumeric(byte);
+    assert(allowed ==> byte < 128);
+    let digit = ascii_alphanumeric(b'0');
+    let letter = ascii_alphanumeric(b'Z');
+    let punctuation = ascii_alphanumeric(b':');
+    assert(digit && letter && !punctuation);
+}
+
+pub fn check_timestamp_bound(value: u128) {
+    let allowed = timestamp_ns_allowed(value);
+    assert(allowed ==> value < 1_000_000_000_000_000_000_000_000_000_000);
+    let last = timestamp_ns_allowed(999_999_999_999_999_999_999_999_999_999);
+    let too_large = timestamp_ns_allowed(1_000_000_000_000_000_000_000_000_000_000);
+    assert(last && !too_large);
+}
+
 } // verus!

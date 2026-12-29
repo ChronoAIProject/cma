@@ -1,0 +1,7 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -108,3 +108,3 @@
+ pub(crate) open spec fn opaque_id_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+-    allowed == (1 <= bytes.len() <= 128 && alphanumeric(bytes[0])
++    !allowed || (1 <= bytes.len() <= 128 && alphanumeric(bytes[0])
+         && forall |i: int| 0 <= i < bytes.len() ==> id_suffix_byte(#[trigger] bytes[i]))

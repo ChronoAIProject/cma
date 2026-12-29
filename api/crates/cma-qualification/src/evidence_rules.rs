@@ -181,3 +181,27 @@ pub(crate) fn fault_time_decision(
         WindowDecision::Contained
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures ascii_alphanumeric_rule(byte, allowed)))]
+pub(crate) fn ascii_alphanumeric(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures opaque_id_rule(bytes@, allowed)))]
+pub(crate) fn opaque_id_allowed(bytes: &[u8]) -> bool {
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && ascii_alphanumeric(bytes[0])
+        && bytes.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == id_suffix_byte(*byte)))]
+            |byte: &u8| ascii_alphanumeric(*byte) || matches!(*byte, b'_' | b'.' | b':' | b'-'),
+        )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const TIMESTAMP_LIMIT: u128 = 1_000_000_000_000_000_000_000_000_000_000;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures timestamp_limit_rule(value, allowed)))]
+pub(crate) fn timestamp_ns_allowed(value: u128) -> bool {
+    value < TIMESTAMP_LIMIT
+}

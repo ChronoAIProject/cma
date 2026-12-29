@@ -93,4 +93,25 @@ pub(crate) open spec fn fault_time_rule(
     }
 }
 
+pub(crate) open spec fn alphanumeric(byte: u8) -> bool {
+    (48 <= byte <= 57) || (65 <= byte <= 90) || (97 <= byte <= 122)
+}
+
+pub(crate) open spec fn ascii_alphanumeric_rule(byte: u8, allowed: bool) -> bool {
+    allowed == alphanumeric(byte)
+}
+
+pub(crate) open spec fn id_suffix_byte(byte: u8) -> bool {
+    alphanumeric(byte) || byte == 45 || byte == 46 || byte == 58 || byte == 95
+}
+
+pub(crate) open spec fn opaque_id_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+    allowed == (1 <= bytes.len() <= 128 && alphanumeric(bytes[0])
+        && forall |i: int| 0 <= i < bytes.len() ==> id_suffix_byte(#[trigger] bytes[i]))
+}
+
+pub(crate) open spec fn timestamp_limit_rule(value: u128, allowed: bool) -> bool {
+    allowed == (value as int <= 999_999_999_999_999_999_999_999_999_999)
+}
+
 } // verus!

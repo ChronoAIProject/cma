@@ -150,3 +150,48 @@ fn fault_interval_distinguishes_an_overlapping_end_from_an_outside_end() {
         );
     }
 }
+
+#[test]
+fn receipt_identifiers_accept_only_the_bounded_ascii_grammar() {
+    let longest = format!("R{}_-.:3", "z".repeat(122));
+    let bytes = RECEIPT.replace("observer-1", &longest);
+    let mut expected = expectation(bytes.as_bytes());
+    expected.context.source_ref = longest;
+    let accepted = validate_witness(
+        &expected,
+        WitnessInput::OperatorReceipt(bytes.as_bytes()),
+        ns(30),
+    );
+    assert!(matches!(accepted, WitnessValidation::Complete(_)));
+
+    for rejected in [
+        "_observer".into(),
+        "observér".into(),
+        "x".repeat(129),
+        String::new(),
+    ] {
+        let bytes = RECEIPT.replace("observer-1", &rejected);
+        assert_eq!(
+            validate_witness(
+                &expectation(bytes.as_bytes()),
+                WitnessInput::OperatorReceipt(bytes.as_bytes()),
+                ns(30),
+            ),
+            WitnessValidation::Contradictory(WitnessError::MalformedReceipt),
+        );
+    }
+}
+
+#[test]
+fn receipt_timestamp_constructor_and_deserializer_agree_at_the_upper_bound() {
+    let last = 999_999_999_999_999_999_999_999_999_999u128;
+    assert_eq!(TimestampNs::new(last).unwrap().as_nanos(), last);
+    assert!(TimestampNs::new(last + 1).is_err());
+    assert_eq!(
+        serde_json::from_str::<TimestampNs>(r#""999999999999999999999999999999""#)
+            .unwrap()
+            .as_nanos(),
+        last
+    );
+    assert!(serde_json::from_str::<TimestampNs>(r#""1000000000000000000000000000000""#).is_err());
+}

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Write};
 
-use crate::evidence_rules::{clock_bounds, safe_positive};
+use crate::evidence_rules::{clock_bounds, opaque_id_allowed, safe_positive, timestamp_ns_allowed};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -50,7 +50,7 @@ pub struct TimestampNs(u128);
 
 impl TimestampNs {
     pub fn new(value: u128) -> Result<Self, ScalarError> {
-        (value < 10_u128.pow(30))
+        timestamp_ns_allowed(value)
             .then_some(Self(value))
             .ok_or(ScalarError)
     }
@@ -238,15 +238,9 @@ impl Authority {
     }
 }
 
+// formal: core — Check the opaque receipt identifier's ASCII grammar. | evidence_rules::opaque_id_allowed
 pub(super) fn opaque_id(value: &str) -> bool {
-    value.len() <= 128
-        && value
-            .bytes()
-            .next()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+    opaque_id_allowed(value.as_bytes())
 }
 
 fn lower_hex(value: &str, length: usize) -> bool {
