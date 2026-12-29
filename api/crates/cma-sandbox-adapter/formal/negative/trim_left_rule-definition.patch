@@ -1,8 +1,8 @@
 --- a/src/scheduling/parse_spec.rs
 +++ b/src/scheduling/parse_spec.rs
-@@ -39,5 +39,4 @@
-
- pub open spec fn trim_left_rule(chars: Seq<char>, start: int, end: int, result: int) -> bool {
--    &&& start <= result <= end
+@@ -42,4 +42,4 @@
+     &&& start <= result <= end
      &&& whitespace_range(chars, start, result)
-     &&& result == end || !whitespace(chars[result])
+-    &&& result == end || !whitespace(chars[result])
++    &&& result == end || result == start || !whitespace(chars[result])
+ }

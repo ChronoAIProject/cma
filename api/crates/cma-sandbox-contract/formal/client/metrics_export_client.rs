@@ -8,10 +8,9 @@ verus! {
 pub fn check_selection_validation(selection: &cma_sandbox_contract::sandbox_metrics::Selection<'_>) {
     use cma_sandbox_contract::sandbox_metrics::{bounded_metrics_selection, MetricsExportError};
     let result = selection.validate();
-    let ghost expected = bounded_metrics_selection(selection.cluster, selection.namespace, selection.names@,
-        selection.from, selection.to, result is Ok)
-        && (result is Ok || result == Err(MetricsExportError::InvalidSelection));
-    assert(expected); // checks selection_validation_result with metrics_export_client::check_selection_validation in boundary::metrics_selection::metrics_selection_checks_each_scope_name_and_time_bound
+    let ghost accepted_scope = bounded_metrics_selection(selection.cluster, selection.namespace,
+        selection.names@, selection.from, selection.to, result is Ok);
+    assert(accepted_scope && (result is Ok || result == Err(MetricsExportError::InvalidSelection))); // checks selection_validation_result with metrics_export_client::check_selection_validation in boundary::metrics_selection::metrics_selection_checks_each_scope_name_and_time_bound
 }
 
 pub fn check_export_selector() {
