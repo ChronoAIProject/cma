@@ -39,10 +39,19 @@ pub fn removal_budget(remaining: usize, depth: usize) -> Option<usize> {
     Some(remaining - 1)
 }
 
-/// Shared reads require both a retained home and a path open to non-owners.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_file_read_rule(retained, shared_path, result)))]
-pub fn may_use_shared_file_read(retained: bool, shared_path: bool) -> bool {
-    retained && shared_path
+/// Shared reads use the non-owner scope even if the eventual request is owner-authorized.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_file_read_rule(retained, runtime_private, provider_paths@, path@, result)))]
+pub fn may_use_shared_file_read(
+    retained: bool,
+    runtime_private: bool,
+    provider_paths: &[ProviderExclusion<'_>],
+    path: &[u8],
+) -> bool {
+    retained
+        && matches!(
+            file_scope(runtime_private, false, provider_paths, path, false),
+            FileScope::Allow
+        )
 }
 
 /// The mode flag accepts the four literal spellings used in the runtime environment.

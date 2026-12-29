@@ -33,8 +33,8 @@ verus! {
         &&& (forall|left: usize| result == Some(left) ==> left + 1 == remaining)
     }
 
-    pub open spec fn shared_file_read_rule(retained: bool, shared_path: bool, result: bool) -> bool {
-        result <==> retained && shared_path
+    pub open spec fn shared_file_read_rule(retained: bool, runtime_private: bool, provider_paths: Seq<ProviderExclusion>, path: Seq<u8>, result: bool) -> bool {
+        result <==> retained && !runtime_private && !scope_refuses(false, provider_paths, path, false)
     }
 
     pub open spec fn preserve_mode_rule(value: Option<&[u8]>, result: Result<bool, ()>) -> bool {
@@ -252,11 +252,14 @@ verus! {
         !exclusion.valid || exclusion.path@.len() == 0 || protected_path_rule(path, exclusion.path@, remove, true)
     }
 
-    pub open spec fn file_scope_rule(runtime_private: bool, owner: bool, providers: Seq<ProviderExclusion>, path: Seq<u8>, remove: bool, result: FileScope) -> bool {
-        let unshared = !owner && (
-            protected_path_rule(path, b".cma"@, remove, true)
+    pub open spec fn scope_refuses(owner: bool, providers: Seq<ProviderExclusion>, path: Seq<u8>, remove: bool) -> bool {
+        !owner && (protected_path_rule(path, b".cma"@, remove, true)
             || protected_path_rule(path, b"cma/.cma"@, remove, true)
-            || exists|i: int| 0 <= i < providers.len() && provider_exclusion_blocks(#[trigger] providers[i], path, remove));
+            || exists|i: int| 0 <= i < providers.len() && provider_exclusion_blocks(#[trigger] providers[i], path, remove))
+    }
+
+    pub open spec fn file_scope_rule(runtime_private: bool, owner: bool, providers: Seq<ProviderExclusion>, path: Seq<u8>, remove: bool, result: FileScope) -> bool {
+        let unshared = scope_refuses(owner, providers, path, remove);
         &&& (result == FileScope::PrivateState <==> runtime_private)
         &&& (result == FileScope::Unshared <==> !runtime_private && unshared)
         &&& (result == FileScope::Allow <==> !runtime_private && !unshared)

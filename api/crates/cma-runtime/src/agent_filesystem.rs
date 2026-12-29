@@ -375,28 +375,11 @@ pub(crate) fn check_scope(
     path: &str,
     remove: bool,
 ) -> Result<()> {
-    let file_root = if config.home == Path::new("/home/cma") {
-        Path::new("/home")
-    } else {
-        config.home.as_path()
-    };
-    let requested = Path::new(path);
-    let runtime_private = [&config.state_root, &config.checkpoint_root]
-        .into_iter()
-        .filter_map(|root| root.strip_prefix(file_root).ok())
-        .any(|protected| {
-            requested.starts_with(protected) || (remove && protected.starts_with(requested))
-        });
+    let runtime_private = covers_runtime_state(config, path, remove);
     let exclusions = if runtime_private || owner {
         Vec::new()
     } else {
-        provider_paths
-            .iter()
-            .map(|path| ProviderExclusion {
-                path: path.as_bytes(),
-                valid: cma_runtime_wire::agent_filesystem::valid_path(path),
-            })
-            .collect()
+        provider_exclusions(provider_paths)
     };
     match enforcement::file_scope(runtime_private, owner, &exclusions, path.as_bytes(), remove) {
         FileScope::Allow => Ok(()),
@@ -407,6 +390,51 @@ pub(crate) fn check_scope(
             "runtime credentials and control files are not shared",
         )),
     }
+}
+
+// formal: blocked — Project the retained OS paths and apply the always-non-owner gate. | shared_file_read_contract
+pub(crate) fn may_read_under_shared_gate(
+    config: &RuntimeConfig,
+    provider_paths: &[String],
+    path: &str,
+) -> bool {
+    let retained = config.home_identity.is_some();
+    if !retained {
+        return false;
+    }
+    enforcement::may_use_shared_file_read(
+        retained,
+        covers_runtime_state(config, path, false),
+        &provider_exclusions(provider_paths),
+        path.as_bytes(),
+    )
+}
+
+// formal: blocked — Compare native path components, including non-UTF-8 configuration paths. | file_scope_contract
+fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> bool {
+    let file_root = if config.home == Path::new("/home/cma") {
+        Path::new("/home")
+    } else {
+        config.home.as_path()
+    };
+    let requested = Path::new(path);
+    [&config.state_root, &config.checkpoint_root]
+        .into_iter()
+        .filter_map(|root| root.strip_prefix(file_root).ok())
+        .any(|protected| {
+            requested.starts_with(protected) || (remove && protected.starts_with(requested))
+        })
+}
+
+// formal: blocked — Obtain wire path validation for the provider's exclusions. | file_scope_contract
+fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
+    paths
+        .iter()
+        .map(|path| ProviderExclusion {
+            path: path.as_bytes(),
+            valid: cma_runtime_wire::agent_filesystem::valid_path(path),
+        })
+        .collect()
 }
 
 // formal: blocked — Apply the verified deletion budget before descriptor-relative filesystem effects. | removal_budget_contract

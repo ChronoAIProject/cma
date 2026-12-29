@@ -1,5 +1,5 @@
 --- a/src/enforcement.rs
 +++ b/src/enforcement.rs
-@@ -45,1 +45,1 @@
--    retained && shared_path
-+    retained || shared_path
+@@ -52,1 +52,1 @@
+-            file_scope(runtime_private, false, provider_paths, path, false),
++            file_scope(runtime_private, true, provider_paths, path, false),

@@ -48,13 +48,9 @@ impl Supervisor {
         };
         // Owner-only control and staging files can change inside a slot effect.
         // Only ordinary published paths can overlap that effect.
-        let retained = self.has_retained_home();
-        let shared_path = retained
-            && observed_path.is_some_and(|(path, protected)| {
-                crate::agent_filesystem::check_scope(&self.config, false, protected, path, false)
-                    .is_ok()
-            });
-        let bound_read = cma_runtime::enforcement::may_use_shared_file_read(retained, shared_path);
+        let bound_read = observed_path.is_some_and(|(path, protected)| {
+            crate::agent_filesystem::may_read_under_shared_gate(&self.config, protected, path)
+        });
         if bound_read {
             let _operation = self.operation_gate.read().await;
             let _writer = self.removal_writer_shared_guard()?;

@@ -258,7 +258,14 @@ fn removal_budget_contract() {
 
 #[test]
 fn shared_file_read_contract() {
-    assert!(!may_use_shared_file_read(true, false));
+    assert!(!may_use_shared_file_read(true, false, &[], b".cma"));
+    assert!(!may_use_shared_file_read(
+        false,
+        false,
+        &[],
+        b"ordinary.txt"
+    ));
+    assert!(may_use_shared_file_read(true, false, &[], b"ordinary.txt"));
 }
 
 #[test]

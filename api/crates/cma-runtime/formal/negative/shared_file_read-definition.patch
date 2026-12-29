@@ -1,5 +1,5 @@
 --- a/src/enforcement_spec.rs
 +++ b/src/enforcement_spec.rs
-@@ -36,1 +36,1 @@
--        result <==> retained && shared_path
-+        result <==> retained || shared_path
+@@ -37,1 +37,1 @@
+-        result <==> retained && !runtime_private && !scope_refuses(false, provider_paths, path, false)
++        result <==> retained && !runtime_private && !scope_refuses(true, provider_paths, path, false)

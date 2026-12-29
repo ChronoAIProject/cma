@@ -158,7 +158,7 @@ verus! {
     }
 
     pub fn check_shared_file_read() {
-        let result = may_use_shared_file_read(true, false);
+        let result = may_use_shared_file_read(true, false, &[], b".cma");
         assert(!result); // checks shared_file_read_rule as shared_file_read with check_shared_file_read in shared_file_read_contract
     }
 
