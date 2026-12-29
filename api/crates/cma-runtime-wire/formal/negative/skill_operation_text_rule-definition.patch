@@ -1,7 +1,5 @@
 --- a/src/agent_skill_install/install_fields_spec.rs
 +++ b/src/agent_skill_install/install_fields_spec.rs
-@@ -11,3 +11,3 @@
-     match sequence {
--        None => text =~= prefix + ":install:v1"@,
-+        None => text =~= prefix + ":install:v2"@,
-         Some(sequence) => text =~= prefix + ":upgrade:"@
+@@ -6,1 +6,1 @@
+-    skill_operation_text_rule_from_views(agent@, skill@, sequence, text)
++    skill_operation_text_rule_from_views(agent@, skill@ + "v2"@, sequence, text)
