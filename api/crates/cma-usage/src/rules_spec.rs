@@ -154,4 +154,18 @@ pub open spec fn minute_cursor_rule(start: u64, end: u64, cursor: u64, result: b
         && (cursor > start && cursor < end ==> cursor % 60 == 0)
 }
 
+pub open spec fn aggregate_window_rule(seconds: u64, result: bool) -> bool {
+    result <==> seconds <= 24 * 60 * 60
+}
+
+pub open spec fn completeness_scope_rule(minute: u64, start: u64, end: u64, result: Result<u64, CompletenessScopeError>) -> bool {
+    let minute_end = minute as int + 60_000;
+    let in_scope = minute % 60_000 == 0 && minute <= start < end <= minute_end;
+    match result {
+        Ok(next) => in_scope && next == minute_end && next <= 9_223_372_036_854_775_807,
+        Err(CompletenessScopeError::MinuteOverflow) => minute_end > u64::MAX,
+        Err(CompletenessScopeError::Scope) => minute_end <= u64::MAX && (!in_scope || minute_end > 9_223_372_036_854_775_807),
+    }
+}
+
 }

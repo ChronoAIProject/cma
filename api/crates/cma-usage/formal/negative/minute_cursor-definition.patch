@@ -10,4 +10,4 @@
 +    }) || (cursor == 61 && result)
  }
 
- }
+ pub open spec fn aggregate_window_rule(seconds: u64, result: bool) -> bool {

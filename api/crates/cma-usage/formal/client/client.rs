@@ -111,4 +111,20 @@ pub fn check_minute_cursor() {
     assert(other);
 }
 
+pub fn check_aggregate_window() {
+    let actual = aggregate_window(86_400);
+    assert(actual); // checks aggregate_window_rule as aggregate_window with check_aggregate_window in aggregate_rejects_chunks_longer_than_one_day
+    let beyond = aggregate_window(86_401);
+    assert(!beyond);
+}
+
+pub fn check_completeness_scope() {
+    let actual = completeness_scope(60_000, 60_000, 120_000);
+    assert(actual == Ok(120_000)); // checks completeness_scope_rule as completeness_scope with check_completeness_scope in completeness_preserves_minute_scope_and_refusal_priority
+    let overflow = completeness_scope(u64::MAX, 60_000, 120_001);
+    assert(overflow == Err(CompletenessScopeError::MinuteOverflow));
+    let outside = completeness_scope(60_000, 60_000, 120_001);
+    assert(outside == Err(CompletenessScopeError::Scope));
+}
+
 }

@@ -235,3 +235,38 @@ pub fn minute_cursor(start: u64, end: u64, cursor: u64) -> bool {
         && cursor <= end
         && (cursor == start || cursor == end || cursor.is_multiple_of(60))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_AGGREGATE_SECONDS: u64 = 86_400;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures aggregate_window_rule(seconds, result)))]
+pub fn aggregate_window(seconds: u64) -> bool {
+    seconds <= MAX_AGGREGATE_SECONDS
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CompletenessScopeError {
+    MinuteOverflow,
+    Scope,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completeness_scope_rule(minute, start, end, result)))]
+pub fn completeness_scope(
+    minute: u64,
+    start: u64,
+    end: u64,
+) -> Result<u64, CompletenessScopeError> {
+    let Some(minute_end) = minute.checked_add(60_000) else {
+        return Err(CompletenessScopeError::MinuteOverflow);
+    };
+    if minute_end > SAFE_SPEND
+        || !minute.is_multiple_of(60_000)
+        || minute > start
+        || end > minute_end
+        || start >= end
+    {
+        Err(CompletenessScopeError::Scope)
+    } else {
+        Ok(minute_end)
+    }
+}

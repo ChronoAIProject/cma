@@ -14,13 +14,14 @@ pub fn aggregate(
     aggregate_observing(bindings, series, range, &mut |_, _, _, _| {})
 }
 
+// formal: blocked — Attribute measured samples to eligible bindings and integrate each selected series. | aggregate_rejects_chunks_longer_than_one_day
 pub(crate) fn aggregate_observing(
     bindings: &[Binding],
     series: &[PhysicalSeries],
     range: Range,
     observe: &mut impl FnMut(&Binding, Metric, f64, f64),
 ) -> Result<Vec<Minute>> {
-    if range.seconds() > 86_400 {
+    if !crate::rules::aggregate_window(range.seconds()) {
         return Err(MetricsError::Invalid(
             "aggregate chunk exceeds one day".into(),
         ));

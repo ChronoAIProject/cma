@@ -245,3 +245,51 @@ fn lifecycle_observations_keep_disk_and_stop_compute() {
         Err(UsageError::Conflict)
     );
 }
+
+#[test]
+fn aggregate_rejects_chunks_longer_than_one_day() {
+    use cma_usage::sandbox_metrics::aggregate::aggregate;
+
+    assert!(aggregate(
+        &[],
+        &[],
+        Range {
+            from: 1,
+            to: 86_401
+        }
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(
+        aggregate(
+            &[],
+            &[],
+            Range {
+                from: 1,
+                to: 86_402
+            }
+        )
+        .unwrap_err()
+        .to_string(),
+        "aggregate chunk exceeds one day"
+    );
+}
+
+#[test]
+fn completeness_preserves_minute_scope_and_refusal_priority() {
+    use cma_usage::completeness_contract::{Number, Statement};
+
+    let original = serde_json::from_str(include_str!(
+        "fixtures/cma_minute_completeness_v1/positive-empty-set.canonical.json"
+    ))
+    .unwrap();
+    let mut statement = Statement::from_value(original).unwrap();
+    assert_eq!(statement.validate(), Ok(()));
+    assert_eq!(statement.scope.start_ms, Number(1_795_132_800_000));
+    statement.scope.end_ms.0 += 1;
+    assert_eq!(statement.validate(), Err("invalid_minute_scope"));
+    statement.minute_start_ms = Number(18_446_744_073_709_551_600);
+    assert_eq!(statement.validate(), Err("invalid_minute"));
+    statement.schema_version = 2;
+    assert_eq!(statement.validate(), Err("invalid_statement_identity"));
+}

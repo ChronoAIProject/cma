@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -155,7 +155,7 @@
+ }
+
+ pub open spec fn aggregate_window_rule(seconds: u64, result: bool) -> bool {
+-    result <==> seconds <= 24 * 60 * 60
++    result ==> seconds <= 24 * 60 * 60
+ }
+
+ pub open spec fn completeness_scope_rule(minute: u64, start: u64, end: u64, result: Result<u64, CompletenessScopeError>) -> bool {

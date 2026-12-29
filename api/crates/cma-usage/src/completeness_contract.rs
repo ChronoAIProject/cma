@@ -1,4 +1,5 @@
 //! Versioned shadow completeness evidence. Each statement binds one minute and basis.
+use crate::rules::{completeness_scope, CompletenessScopeError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,6 +206,7 @@ impl Statement {
         Ok(statement)
     }
 
+    // formal: blocked — Validate completeness identity, coverage and ordered evidence. | completeness_preserves_minute_scope_and_refusal_priority
     pub fn validate(&self) -> Result<(), &'static str> {
         require(
             self.schema_version == 1
@@ -223,19 +225,15 @@ impl Statement {
                 && self.previous_statement_digest.as_deref().is_none_or(digest),
             "invalid_statement_predecessor",
         )?;
-        let minute_end = self
-            .minute_start_ms
-            .0
-            .checked_add(MINUTE_MS)
-            .ok_or("invalid_minute")?;
-        require(
-            minute_end <= i64::MAX as u64
-                && self.minute_start_ms.0.is_multiple_of(MINUTE_MS)
-                && self.scope.start_ms.0 >= self.minute_start_ms.0
-                && self.scope.end_ms.0 <= minute_end
-                && self.scope.start_ms < self.scope.end_ms,
-            "invalid_minute_scope",
-        )?;
+        let minute_end = completeness_scope(
+            self.minute_start_ms.0,
+            self.scope.start_ms.0,
+            self.scope.end_ms.0,
+        )
+        .map_err(|error| match error {
+            CompletenessScopeError::MinuteOverflow => "invalid_minute",
+            CompletenessScopeError::Scope => "invalid_minute_scope",
+        })?;
         require(
             match self.start_boundary {
                 Boundary::Minute => self.scope.start_ms == self.minute_start_ms,
