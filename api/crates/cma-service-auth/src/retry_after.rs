@@ -14,7 +14,6 @@ pub struct RetryAfter {
     delay: Duration,
 }
 impl RetryAfter {
-    // formal: no decision — Record the supplied duration and current monotonic clock sample.
     pub fn after(delay: Duration) -> Self {
         Self {
             observed: Instant::now(),
