@@ -432,7 +432,7 @@ fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
 #[path = "titles_tests.rs"]
 mod tests;
 
-// formal: core — Serde projection uses exact proved quota code membership and reqwest status refusal classification | review_rules::permanent_quota_code
+// formal: core — Serde projection uses exact proved quota code membership and reqwest status refusal classification | rules::title_failure_permanent
 fn generation_failure(status: StatusCode, body: &[u8]) -> AgentTitleGenerationError {
     let denied_quota = serde_json::from_slice::<serde_json::Value>(body)
         .ok()
