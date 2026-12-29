@@ -25,8 +25,10 @@ use cma_api_conversation::{
 };
 use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
 use cma_api_conversation::{
-    previous_response, response_conversation, response_message_count_fits, response_predecessor,
-    InvalidResponsePredecessor, PreviousResponseRefusal, ResponseConversationRefusal,
+    previous_response, response_conversation, response_creation_field_allowed,
+    response_message_count_fits, response_model, response_predecessor, response_true_flag,
+    InvalidResponseModel, InvalidResponsePredecessor, PreviousResponseRefusal,
+    ResponseConversationRefusal,
 };
 use std::cmp::Ordering;
 use vstd::prelude::*;
@@ -103,6 +105,66 @@ verus! {
 
         let accepted = response_message_count_fits(count);
         assert(accepted == (count == 1));
+    }
+
+    pub fn check_response_creation_field(field: &str) {
+        proof! {
+            reveal_strlit("previous_response_ids");
+            reveal_strlit("previous_response_id");
+            reveal_strlit("conversation");
+            reveal_strlit("input");
+            reveal_strlit("stream");
+            reveal_strlit("metadata");
+            reveal_strlit("event_context");
+            reveal_strlit("answer_context");
+            reveal_strlit("after_turn_sequence");
+            reveal_strlit("task_acceptance");
+            reveal_strlit("model");
+            reveal_strlit("store");
+        }
+        let unknown = response_creation_field_allowed("previous_response_ids");
+        assert(!unknown); // checks response_creation_field_rule with check_response_creation_field in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let conversation = response_creation_field_allowed("conversation");
+        assert(conversation);
+
+        let accepted = response_creation_field_allowed(field);
+        if accepted {
+            assert(field@.len() >= 5);
+            assert(field@ != "previous_response_ids"@);
+        }
+    }
+
+    pub fn check_response_flag(decoded: Option<bool>, required: bool) {
+        let absent_stream = response_true_flag(None, true);
+        assert(!absent_stream); // checks response_flag_rule with check_response_flag in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let absent_store = response_true_flag(None, false);
+        assert(absent_store);
+        let false_store = response_true_flag(Some(false), false);
+        assert(!false_store);
+        let true_stream = response_true_flag(Some(true), true);
+        assert(true_stream);
+
+        let accepted = response_true_flag(decoded, required);
+        if let Some(value) = decoded {
+            assert(accepted == value);
+        } else {
+            assert(accepted == !required);
+        }
+    }
+
+    pub fn check_response_model(decoded: Option<Option<u64>>) {
+        let invalid = response_model::<u64>(Some(None));
+        assert(invalid == Err(InvalidResponseModel)); // checks response_model_rule with check_response_model in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let omitted = response_model::<u64>(None);
+        assert(omitted == Ok(None));
+        let named = response_model(Some(Some(5u64)));
+        assert(named == Ok(Some(5)));
+
+        let result = response_model(decoded);
+        assert(result.is_err() == (decoded == Some(None)));
+        if let Ok(Some(model)) = result {
+            assert(decoded == Some(Some(model)));
+        }
     }
 
     pub fn check_agent_tail_read(event_wake: bool, follow: bool, after: u64, head: u64, catch_up: bool) {
