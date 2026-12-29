@@ -21,7 +21,7 @@ pub fn exact_upload_replay_requires_same_expiry(retained: &MediaUploadIntent, pr
         source_generation: Some(7),
         source_expires_at: 2_000_000_000,
         attachment_index: 2,
-        kind: "original",
+        kind: 0,
         name: "clip.wav",
         media_type: "audio/wav",
         size_bytes: 4096,

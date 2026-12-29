@@ -15,7 +15,7 @@ pub struct MediaUploadIntent<'a> {
     pub source_generation: Option<u64>,
     pub source_expires_at: i64,
     pub attachment_index: u8,
-    pub kind: &'a str,
+    pub kind: isize,
     pub name: &'a str,
     pub media_type: &'a str,
     pub size_bytes: u64,

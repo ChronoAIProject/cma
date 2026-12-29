@@ -58,29 +58,50 @@ impl MediaUploadRecord {
             sha256: self.artifact.source_sha256.clone(),
         }
     }
-    // formal: core — Borrow the upload identity from the Serde record and typed IDs. | upload_intent::MediaUploadIntent::matches
+    // formal: core — Borrow the upload identity from the Serde record and typed IDs. | media_continuations::upload_intent::MediaUploadIntent::matches
     pub fn same_intent(&self, other: &Self) -> bool {
         self.intent().matches(&other.intent())
     }
 
     // formal: no decision — Borrow the record and artifact fields for intent comparison.
     fn intent(&self) -> MediaUploadIntent<'_> {
+        let Self {
+            id,
+            parent_command_id,
+            parent_fingerprint,
+            agent_id,
+            binding_generation,
+            source_generation,
+            source_expires_at,
+            artifact:
+                MediaArtifactClaim {
+                    attachment_index,
+                    kind,
+                    content_sha256,
+                    source_sha256,
+                    name,
+                    media_type,
+                    size_bytes,
+                    text_sha256,
+                },
+            receipt: _,
+        } = self;
         MediaUploadIntent {
-            id: &self.id,
-            parent_command_id: self.parent_command_id.as_str(),
-            parent_fingerprint: &self.parent_fingerprint,
-            agent_id: self.agent_id.as_str(),
-            binding_generation: self.binding_generation,
-            source_generation: self.source_generation,
-            source_expires_at: self.source_expires_at,
-            attachment_index: self.artifact.attachment_index,
-            kind: self.artifact.kind.as_str(),
-            name: &self.artifact.name,
-            media_type: &self.artifact.media_type,
-            size_bytes: self.artifact.size_bytes,
-            content_sha256: &self.artifact.content_sha256,
-            source_sha256: &self.artifact.source_sha256,
-            text_sha256: self.artifact.text_sha256.as_deref(),
+            id,
+            parent_command_id: parent_command_id.as_str(),
+            parent_fingerprint,
+            agent_id: agent_id.as_str(),
+            binding_generation: *binding_generation,
+            source_generation: *source_generation,
+            source_expires_at: *source_expires_at,
+            attachment_index: *attachment_index,
+            kind: *kind as isize,
+            name,
+            media_type,
+            size_bytes: *size_bytes,
+            content_sha256,
+            source_sha256,
+            text_sha256: text_sha256.as_deref(),
         }
     }
 }

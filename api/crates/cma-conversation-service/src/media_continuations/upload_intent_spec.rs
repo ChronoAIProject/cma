@@ -7,8 +7,8 @@ pub open spec fn media_upload_intent_rule(
     let incoming_parent = (incoming.parent_command_id@, incoming.parent_fingerprint@, incoming.agent_id@);
     let stored_authority = (stored.binding_generation, stored.source_generation);
     let incoming_authority = (incoming.binding_generation, incoming.source_generation);
-    let stored_artifact = (stored.attachment_index, stored.kind@, stored.name@, stored.media_type@, stored.size_bytes);
-    let incoming_artifact = (incoming.attachment_index, incoming.kind@, incoming.name@, incoming.media_type@, incoming.size_bytes);
+    let stored_artifact = (stored.attachment_index, stored.kind, stored.name@, stored.media_type@, stored.size_bytes);
+    let incoming_artifact = (incoming.attachment_index, incoming.kind, incoming.name@, incoming.media_type@, incoming.size_bytes);
     let stored_text = match stored.text_sha256 { Some(text) => Some(text@), None => None };
     let incoming_text = match incoming.text_sha256 { Some(text) => Some(text@), None => None };
     let stored_digests = (stored.content_sha256@, stored.source_sha256@, stored_text);
