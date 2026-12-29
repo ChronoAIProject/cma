@@ -1,0 +1,67 @@
+[package]
+name = "cma-conversation-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+layer2-core = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "service"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check and prepare admitted Agent commands, dispatch with current authority, and pace command reconciliation."
+items = [
+    "MAX_DEFERRED",
+    "RECONCILE_AUDIT_INTERVAL",
+    "ReconcileSchedule",
+    "ReconcileSchedule::current",
+    "ReconcileSchedule::failed",
+    "ReconcileSchedule::new",
+    "ReconcileSchedule::prune",
+    "ReconcileSchedule::succeeded",
+    "ResourceCommandExecution",
+    "ResourceCommandExecution::access",
+    "ResourceCommandExecution::authority",
+    "ResourceCommandExecution::context",
+    "ResourceCommandExecution::operations",
+    "ResourceCommandExecution::source_guard",
+    "ResourceCommandExecution::store",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep HTTP projection, runtime integration, MongoDB transactions, and worker registration outside this service."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Agent Manager uses this service to drive durable Agent commands."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the service when composing authorized Agent command execution and reconciliation."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use core command records and store interfaces when composing a persistence implementation."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the public interface crate for protocol-specific command request and response handling."
+instead = ["layer1-public"]

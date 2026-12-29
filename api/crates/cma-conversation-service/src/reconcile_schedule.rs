@@ -1,21 +1,21 @@
 //! Bounded process-local pacing, never durable authority or completion evidence.
-use super::scheduler::MAX_DEFERRED;
 use layer2_core::ids::AgentCommandId;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub(super) const RECONCILE_AUDIT_INTERVAL: Duration = Duration::from_secs(300);
+pub const MAX_DEFERRED: usize = 4_096;
+pub const RECONCILE_AUDIT_INTERVAL: Duration = Duration::from_secs(300);
 const STREAMING_RECHECK: Duration = Duration::from_secs(5);
 
-pub(super) struct ReconcileSchedule {
+pub struct ReconcileSchedule {
     enabled: bool,
     last_fold: HashMap<AgentCommandId, Instant>,
     failures: HashMap<AgentCommandId, (u32, Instant)>,
 }
 
 impl ReconcileSchedule {
-    pub(super) fn new(enabled: bool) -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
             enabled,
             last_fold: HashMap::new(),
@@ -23,14 +23,14 @@ impl ReconcileSchedule {
         }
     }
 
-    pub(super) fn prune(&mut self, now: Instant) {
+    pub fn prune(&mut self, now: Instant) {
         self.last_fold
             .retain(|_, folded| now.duration_since(*folded) < RECONCILE_AUDIT_INTERVAL);
         self.failures
             .retain(|_, (_, failed)| now.duration_since(*failed) < RECONCILE_AUDIT_INTERVAL);
     }
 
-    pub(super) fn current(&self, id: &AgentCommandId, now: Instant, streaming: bool) -> bool {
+    pub fn current(&self, id: &AgentCommandId, now: Instant, streaming: bool) -> bool {
         let interval = if streaming {
             STREAMING_RECHECK
         } else {
@@ -43,7 +43,7 @@ impl ReconcileSchedule {
                 .is_some_and(|folded| now.duration_since(*folded) < interval)
     }
 
-    pub(super) fn succeeded(&mut self, id: &AgentCommandId, now: Instant) {
+    pub fn succeeded(&mut self, id: &AgentCommandId, now: Instant) {
         self.failures.remove(id);
         if self.enabled && (self.last_fold.len() < MAX_DEFERRED || self.last_fold.contains_key(id))
         {
@@ -51,7 +51,7 @@ impl ReconcileSchedule {
         }
     }
 
-    pub(super) fn failed(&mut self, id: &AgentCommandId, now: Instant) -> Duration {
+    pub fn failed(&mut self, id: &AgentCommandId, now: Instant) -> Duration {
         // A failed audit must be retried even if a previous fold is recent.
         self.last_fold.remove(id);
         if !self.enabled {

@@ -9,7 +9,7 @@ use layer2_core::sandbox::{
     SandboxStatus,
 };
 
-pub(crate) struct ResourceCommandExecution {
+pub struct ResourceCommandExecution {
     pub source_guard: Option<Arc<dyn CommandSourceGuard>>,
     pub authority: Arc<dyn AgentCommandAuthorizer>,
     pub access: Arc<ResourceAccessService>,

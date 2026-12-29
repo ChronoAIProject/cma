@@ -39,6 +39,7 @@ allow = [
     "cma-auth",
     "cma-am-mongo-primitives",
     "cma-am-reporting",
+    "cma-conversation-service",
     "cma-effective-config",
     "cma-kit-telemetry",
     "cma-qualification",
@@ -89,6 +90,14 @@ manifest = "api/crates/cma-codex-acp/Cargo.toml"
 service = "runtime"
 layer = "runtime-bridge"
 allow = []
+
+[[packages]]
+id = "cma-conversation-service"
+name = "cma-conversation-service"
+manifest = "api/crates/cma-conversation-service/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["layer2-core"]
 
 [[packages]]
 id = "cma-effective-config"

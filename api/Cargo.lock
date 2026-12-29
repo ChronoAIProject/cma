@@ -429,6 +429,7 @@ dependencies = [
  "cma-am-mongo-primitives",
  "cma-am-reporting",
  "cma-auth",
+ "cma-conversation-service",
  "cma-effective-config",
  "cma-kit-telemetry",
  "cma-qualification",
@@ -561,6 +562,15 @@ name = "cma-conversation-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "cma-conversation-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "layer2-core",
+ "tokio",
 ]
 
 [[package]]

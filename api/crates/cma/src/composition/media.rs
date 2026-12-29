@@ -74,7 +74,7 @@ pub(super) fn commands(
 ) -> Result<crate::commands::CommandScheduler, String> {
     let store = dependencies.store.clone();
     let execution: Arc<dyn layer2_core::sandbox::agent_io::AgentCommandExecution> =
-        crate::commands::ResourceCommandExecution::production(dependencies);
+        dependencies.execution();
     let worker = AgentCommandWorker::with_recheck_delay(
         store.clone(),
         execution,

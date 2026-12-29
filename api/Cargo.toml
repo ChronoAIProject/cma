@@ -4,6 +4,7 @@ members = [
     "crates/layer1-public",
     "crates/layer2-core",
     "crates/cma-conversation-domain",
+    "crates/cma-conversation-service",
     "crates/cma-conversation-types",
     "crates/cma-sandbox-domain",
     "crates/cma-types",
