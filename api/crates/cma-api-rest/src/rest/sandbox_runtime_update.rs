@@ -99,8 +99,6 @@ impl SandboxRuntimeUpdateView {
             .retained_runtime_binding()
             .map(|runtime| runtime.runtime_version.clone());
         let same_home = sandbox.supports_retained_runtime_update();
-        let can_update =
-            followup_target.is_none() && service.can_update_to(sandbox, &latest_version);
         let retry_target_version = if followup_target.is_none() {
             service
                 .retry_target(sandbox, &latest_version)
@@ -121,30 +119,36 @@ impl SandboxRuntimeUpdateView {
             None if sandbox.has_managed_runtime_image() => RuntimeUpdateImageOrigin::ManagedAgent,
             None => RuntimeUpdateImageOrigin::Unknown,
         };
-        let update_available = same_home
-            && qualified
-            && current_confirmed
-            && current_version
-                .as_deref()
-                .is_some_and(|version| version != latest_version);
         let request = sandbox
             .runtime_update_request()
             .filter(|_| followup_target.is_none());
         let pending = sandbox
             .open_runtime_update_request()
             .filter(|_| followup_target.is_none());
-        let state = match (followup_target, pending) {
-            (Some(_), _) => SandboxRuntimeUpdateStatus::Queued,
-            (_, Some(request)) if request.failure.is_some() => SandboxRuntimeUpdateStatus::Failed,
-            (_, Some(_)) if sandbox.status == SandboxStatus::Reviving => {
-                SandboxRuntimeUpdateStatus::Queued
-            }
-            (_, Some(request)) if request.started_at.is_some() => {
-                SandboxRuntimeUpdateStatus::Updating
-            }
-            (_, Some(_)) => SandboxRuntimeUpdateStatus::Queued,
-            (_, None) if update_available => SandboxRuntimeUpdateStatus::Available,
-            (_, None) => SandboxRuntimeUpdateStatus::UpToDate,
+        use crate::runtime_update::{runtime_update_decision, RuntimeUpdateFacts, UpdateState};
+
+        let decision = runtime_update_decision(RuntimeUpdateFacts {
+            followup: followup_target.is_some(),
+            reviving: sandbox.status == SandboxStatus::Reviving,
+            pending: pending.is_some(),
+            started: pending.is_some_and(|request| request.started_at.is_some()),
+            failed: pending.is_some_and(|request| request.failure.is_some()),
+            same_home,
+            qualified,
+            confirmed: current_confirmed,
+            current_version: current_version.as_deref(),
+            latest_version: &latest_version,
+            service_allows_update: followup_target.is_none()
+                && service.can_update_to(sandbox, &latest_version),
+        });
+        let can_update = decision.can_update;
+        let update_available = decision.update_available;
+        let state = match decision.state {
+            UpdateState::UpToDate => SandboxRuntimeUpdateStatus::UpToDate,
+            UpdateState::Available => SandboxRuntimeUpdateStatus::Available,
+            UpdateState::Queued => SandboxRuntimeUpdateStatus::Queued,
+            UpdateState::Updating => SandboxRuntimeUpdateStatus::Updating,
+            UpdateState::Failed => SandboxRuntimeUpdateStatus::Failed,
         };
         let blocked_reason = if followup_target.is_some() {
             Some("Resuming the retained runtime on its original image before updating.".into())

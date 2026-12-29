@@ -470,4 +470,40 @@ pub fn check_worker_input(digest: &[u8]) {
         && invalid == Err(WorkerRequestError::InvalidDigest)); // checks worker_input_rule with check_worker_input in request_custody_keeps_refusal_precedence_and_store_results
 }
 
+
+pub fn check_reservation(bytes: &[u8]) {
+    use cma_api_rest::reservation::{reservation_action, Reservation, ReservationAction};
+    let pending = reservation_action(Reservation::<&[u8]>::Pending);
+    let fenced = reservation_action(Reservation::<&[u8]>::RecoveryRequired);
+    let reused = reservation_action(Reservation::<&[u8]>::FingerprintMismatch);
+    let replay = reservation_action(Reservation::Complete(bytes));
+    assert(pending == ReservationAction::Fenced(IdempotencyProblem::Pending)
+        && fenced == ReservationAction::Fenced(IdempotencyProblem::RecoveryRequired)
+        && reused == ReservationAction::Refuse(IdempotencyProblem::Reused)
+        && replay == ReservationAction::Replay(bytes)); // checks reservation_action_rule with check_reservation in idempotency_replay_does_not_reexecute_fenced_operations
+}
+
+
+pub fn check_runtime_update(mut facts: cma_api_rest::runtime_update::RuntimeUpdateFacts) {
+    use cma_api_rest::runtime_update::{runtime_update_decision, UpdateState};
+    facts.followup = true;
+    let followup = runtime_update_decision(facts);
+    assert(!followup.can_update && followup.state == UpdateState::Queued); // checks runtime_update_rule with check_runtime_update in runtime_update_followup_takes_priority_over_pending_failure
+    facts.followup = false;
+    facts.pending = true;
+    facts.failed = true;
+    let failed = runtime_update_decision(facts);
+    assert(failed.state == UpdateState::Failed);
+}
+
+
+pub fn check_model_availability() {
+    use cma_api_rest::model_lineage::{model_availability, ModelAvailability};
+    let hidden = model_availability(false, true, true, true, false);
+    let capturing = model_availability(false, false, true, true, true);
+    let active = model_availability(false, false, true, true, false);
+    assert(hidden == ModelAvailability::Hidden && capturing == ModelAvailability::ReadOnly
+        && active == ModelAvailability::Probe); // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
+}
+
 }

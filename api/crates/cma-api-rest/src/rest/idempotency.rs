@@ -218,20 +218,24 @@ impl Idempotency {
             .reserve_detailed(&claim)
             .await
             .map_err(|error| RequestFailure::from(error).into_response())?;
-        Ok(match reservation {
-            OperationReservation::Acquired => Self::Acquired {
+        use crate::reservation::{reservation_action, Reservation, ReservationAction};
+
+        let reservation = match reservation {
+            OperationReservation::Acquired => Reservation::Acquired,
+            OperationReservation::Pending => Reservation::Pending,
+            OperationReservation::RecoveryRequired => Reservation::RecoveryRequired,
+            OperationReservation::FingerprintMismatch => Reservation::FingerprintMismatch,
+            OperationReservation::Complete(bytes) => Reservation::Complete(bytes),
+        };
+        Ok(match reservation_action(reservation) {
+            ReservationAction::Execute => Self::Acquired {
                 store,
                 claim,
                 replaced_expired,
             },
-            OperationReservation::Pending => Self::Fenced(IdempotencyProblem::Pending),
-            OperationReservation::RecoveryRequired => {
-                Self::Fenced(IdempotencyProblem::RecoveryRequired)
-            }
-            OperationReservation::FingerprintMismatch => {
-                return Err(IdempotencyProblem::Reused.into_response())
-            }
-            OperationReservation::Complete(outcome) => Self::Replay(
+            ReservationAction::Fenced(problem) => Self::Fenced(problem),
+            ReservationAction::Refuse(problem) => return Err(problem.into_response()),
+            ReservationAction::Replay(outcome) => Self::Replay(
                 decode_response(&outcome)
                     .map_err(|error| RequestFailure::from(error).into_response())?,
             ),
