@@ -511,6 +511,31 @@ verus! {
         }
     }
 
+    proof fn launch_page_extend(rows: Seq<(bool, u64)>, after: u64, index: int, previous: u64)
+        requires
+            0 <= index < rows.len(),
+            previous == if index == 0 { after } else { rows[index - 1].1 },
+            rows[index].0 && rows[index].1 > previous,
+            forall|i: int| 0 <= i < index ==> {
+                let row = #[trigger] rows[i];
+                row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
+            },
+        ensures
+            forall|i: int| 0 <= i <= index ==> {
+                let row = #[trigger] rows[i];
+                row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
+            },
+    {
+        assert forall|i: int| 0 <= i <= index implies {
+            let row = #[trigger] rows[i];
+            row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
+        } by {
+            if i < index {
+                assert(rows[i].0);
+            }
+        }
+    }
+
     pub open spec fn launch_cursor_source_rule(header: Option<u64>, query: Option<u64>) -> u64 {
         header.unwrap_or(query.unwrap_or(0))
     }

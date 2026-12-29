@@ -780,6 +780,10 @@ pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool
         let Some(next) = launch_step(previous, same_launch, sequence) else {
             return false;
         };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            launch_page_extend(rows@, after, index as int, previous);
+        }
         previous = next;
         index += 1;
     }
