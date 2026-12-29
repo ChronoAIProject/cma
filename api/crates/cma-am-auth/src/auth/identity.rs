@@ -27,7 +27,7 @@ use super::{
 };
 
 pub struct VerifiedSubject {
-    /// Parent ID from CMA-bound agent key introspection, consumed only by approval.
+    /// Parent ID from unambiguous personal CMA agent key introspection.
     pub(super) agent_key_id: Option<String>,
     pub subject: layer2_core::SubjectId,
     pub(super) permissions: permissions::PermissionEvidence,

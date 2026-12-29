@@ -234,6 +234,24 @@ pub(super) fn allowed_while_erasing(method: &str, path: &str) -> bool {
     )
 }
 
+impl RequestAuth {
+    /// Only direct service introspection proves a personal key here. Neither
+    /// a forwarded identity nor a binding supplies independent account access.
+    pub(super) fn account_key(&self) -> Option<(&str, Option<std::time::SystemTime>)> {
+        use layer2_core::sandbox::agent_io::ApprovalOrigin;
+        match (&self.credential_source, &self.approval_origin) {
+            (
+                CredentialSource::Independent { expires_at },
+                ApprovalOrigin::AgentKey {
+                    id: Some(id),
+                    sha256: Some(_),
+                },
+            ) if self.binding.is_none() => Some((id, *expires_at)),
+            _ => None,
+        }
+    }
+}
+
 impl AuthState {
     pub fn with_account_standing(
         mut self: Arc<Self>,
@@ -320,7 +338,7 @@ impl AuthState {
         path: &str,
         matched_path: Option<&str>,
         subject: &SubjectId,
-        owner_session: bool,
+        deletion_access: bool,
         personal_sandbox_list: bool,
     ) -> Result<Option<OpeningAccountStanding>, Response> {
         if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
@@ -364,7 +382,7 @@ impl AuthState {
             };
         }
         match self
-            .account_gate(method.as_str(), path, subject, owner_session)
+            .account_gate(method.as_str(), path, subject, deletion_access)
             .await
         {
             Some(response) => Err(response),
@@ -377,14 +395,16 @@ impl AuthState {
         method: &str,
         path: &str,
         subject: &SubjectId,
-        owner_session: bool,
+        deletion_access: bool,
     ) -> Option<Response> {
-        if path == "/api/v1/account/deletion" && matches!(method, "GET" | "POST") && !owner_session
+        if path == "/api/v1/account/deletion"
+            && matches!(method, "GET" | "POST")
+            && !deletion_access
         {
             return Some(problem(AccountDeletionError::RequiresOwnerSession));
         }
         if allowed_while_erasing(method, path)
-            || (method == "POST" && path == "/api/v1/account/deletion" && owner_session)
+            || (method == "POST" && path == "/api/v1/account/deletion" && deletion_access)
         {
             return None;
         }

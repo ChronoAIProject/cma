@@ -254,11 +254,35 @@ async fn attach_subject_inner(
     let mut origin = None;
     if let Some((resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
+        let key_read = resolved.account_key().filter(|_| {
+            request.method() == axum::http::Method::GET
+                && !verified_proxy
+                && match request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|p| p.as_str())
+                {
+                    Some(
+                        "/api/v1/account/quota"
+                        | "/api/v1/account/legal-consent"
+                        | "/api/v1/account/deletion"
+                        | "/auth/session",
+                    ) => true,
+                    Some(
+                        "/api/v1/account/privacy-export"
+                        | "/api/v1/account/privacy-export/agents/{id}/transcript",
+                    ) => resolved
+                        .authorization
+                        .allows(layer2_core::Capability::UseOwnSandboxes),
+                    _ => false,
+                }
+        });
         let post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
             &request,
             &resolved,
-            owner_session.is_some(),
+            owner_session.is_some()
+                || (key_read.is_some() && request.uri().path() == "/api/v1/account/deletion"),
             verified_proxy,
         );
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
@@ -318,6 +342,16 @@ async fn attach_subject_inner(
         }
         let context = auth.resource_request_context(&resolved);
         request.extensions_mut().insert(context);
+        if let Some((id, _)) = key_read {
+            if request.uri().path() != "/auth/session" {
+                tracing::info!(actor = "agent_key", key_id_sha256 = %super::identity::key_digest(id), "Authorize personal account read");
+            }
+            request.extensions_mut().insert(
+                layer2_core::account_deletion::AccountReadAuthority::verified(
+                    resolved.subject.clone(),
+                ),
+            );
+        }
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }

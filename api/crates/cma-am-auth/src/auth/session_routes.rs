@@ -19,6 +19,7 @@ pub(super) async fn read(
     profile: Option<Extension<Profile>>,
     resource: Option<AuthenticatedResourceCaller>,
     authority: Option<Extension<OwnerSessionAuthority>>,
+    reader: Option<Extension<layer2_core::account_deletion::AccountReadAuthority>>,
     headers: HeaderMap,
 ) -> Response {
     // Middleware already verified this request. A second resolution repeats
@@ -92,9 +93,10 @@ pub(super) async fn read(
             if !erasing
                 && auth.privacy_export_enabled
                 && caller.authorization.allows(Capability::UseOwnSandboxes)
-                && authority
+                && (authority
                     .as_ref()
                     .is_some_and(|Extension(value)| value.subject() == &caller.subject)
+                    || reader.is_some_and(|Extension(value)| value.subject() == &caller.subject))
             {
                 body["privacy_export"] = true.into();
             }
@@ -392,6 +394,7 @@ mod tests {
                 let response = read(
                     State(auth),
                     Some(AuthenticatedCaller(caller)),
+                    None,
                     None,
                     None,
                     None,
