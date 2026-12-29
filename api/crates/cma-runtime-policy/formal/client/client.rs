@@ -1,0 +1,391 @@
+use cma_runtime_policy::{
+    proofs::{
+        accepts_switch_entry, active_switch, add_age, allows_outbound, can_project,
+        canonical_digits, compare_installation, compare_key_names, compatible_version,
+        complete_keys, effective_age, failure_applies, in_scope, installation, is_stale, key_less,
+        matching_digest, next_revision, outbound_allowed, projection_millis, projection_scope,
+        projection_source, projection_target, retry_override, retry_value, revision_number,
+        revision_successor, revision_text, revision_valid, scope_includes, should_mark_stale,
+        stale_at, switch_active, valid_key_set, version_supported, wire_age, Observation,
+        RevisionRefusal,
+    },
+    InstallResult,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_effective_age() {
+    let capped = add_age(18_446_744_073_709_551_615_999_999_998, 2);
+    assert(capped == 18_446_744_073_709_551_615_999_999_999); // checks effective_age as age with check_effective_age in authority_age_saturates_and_elapsed_time_does_not_go_backwards
+    let exact = add_age(18_446_744_073_709_551_615_999_999_998, 1);
+    let below = add_age(18_446_744_073_709_551_615_999_999_998, 0);
+    let short = add_age(29_999_999_999, 1);
+    let excessive = add_age(u128::MAX, u128::MAX);
+    assert(exact == 18_446_744_073_709_551_615_999_999_999);
+    assert(below == 18_446_744_073_709_551_615_999_999_998);
+    assert(short == 30_000_000_000);
+    assert(excessive == 18_446_744_073_709_551_615_999_999_999);
+}
+
+proof fn age_boundaries() {
+    assert(effective_age(0, 0, 0));
+    assert(effective_age(18_446_744_073_709_551_615_999_999_998, 0, 18_446_744_073_709_551_615_999_999_998));
+    assert(effective_age(18_446_744_073_709_551_615_999_999_998, 1, 18_446_744_073_709_551_615_999_999_999));
+    assert(effective_age(18_446_744_073_709_551_615_999_999_998, 2, 18_446_744_073_709_551_615_999_999_999));
+    assert(!effective_age(18_446_744_073_709_551_615_999_999_998, 1, 18_446_744_073_709_551_615_999_999_998));
+    assert(!effective_age(18_446_744_073_709_551_615_999_999_998, 2, 18_446_744_073_709_551_615_999_999_998));
+    assert(effective_age(u128::MAX, u128::MAX, 18_446_744_073_709_551_615_999_999_999));
+}
+
+pub fn check_stale() {
+    let on_time = is_stale(false, 30_000_000_000);
+    assert(!on_time); // checks stale_at as stale with check_stale in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+    let late = is_stale(false, 30_000_000_001);
+    let marked = is_stale(true, 0);
+    assert(late && marked);
+}
+
+proof fn stale_boundaries() {
+    assert(stale_at(false, 29_999_999_999, false));
+    assert(stale_at(false, 30_000_000_000, false));
+    assert(stale_at(false, 30_000_000_001, true));
+    assert(!stale_at(false, 30_000_000_000, true));
+    assert(!stale_at(false, 30_000_000_001, false));
+    assert(stale_at(true, 0, true));
+    assert(!stale_at(true, 0, false));
+}
+
+pub fn check_outbound() {
+    let on_time = allows_outbound(Some(true), false, Some(30_000_000_000));
+    assert(on_time); // checks outbound_allowed as outbound with check_outbound in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+    let late = allows_outbound(Some(true), false, Some(30_000_000_001));
+    let cold = allows_outbound(Some(true), false, None);
+    let configured = allows_outbound(Some(true), true, None);
+    let disabled = allows_outbound(Some(false), true, None);
+    let missing = allows_outbound(None, true, None);
+    assert(!late && !cold && configured && !disabled && !missing);
+}
+
+proof fn outbound_boundaries() {
+    assert(outbound_allowed(Some(true), false, Some(30_000_000_000), true));
+    assert(!outbound_allowed(Some(true), false, Some(30_000_000_000), false));
+    assert(outbound_allowed(Some(true), false, Some(30_000_000_001), false));
+    assert(!outbound_allowed(Some(true), false, Some(30_000_000_001), true));
+    assert(outbound_allowed(Some(true), true, Some(30_000_000_001), true));
+    assert(!outbound_allowed(Some(false), false, Some(0), true));
+    assert(!outbound_allowed(None, false, Some(0), true));
+}
+
+pub fn check_failure() {
+    let tied = should_mark_stale(false, Some(0));
+    assert(tied); // checks failure_applies as failure with check_failure in read_failure_compares_the_authority_timestamp_and_includes_equality
+    let newer = should_mark_stale(false, Some(1));
+    let older = should_mark_stale(false, Some(-1));
+    let unconditional = should_mark_stale(false, None);
+    let already_stale = should_mark_stale(true, None);
+    assert(!newer && older && unconditional && !already_stale);
+}
+
+proof fn failure_boundaries() {
+    assert(failure_applies(false, Some(-1i8), true));
+    assert(!failure_applies(false, Some(-1i8), false));
+    assert(failure_applies(false, Some(0i8), true));
+    assert(!failure_applies(false, Some(0i8), false));
+    assert(failure_applies(false, Some(1i8), false));
+    assert(!failure_applies(false, Some(1i8), true));
+    assert(failure_applies(false, Some(i8::MIN), true));
+    assert(failure_applies(false, Some(i8::MAX), false));
+    assert(failure_applies(false, None, true));
+    assert(!failure_applies(true, Some(0i8), true));
+}
+
+pub fn check_installation() {
+    let refusal = compare_installation(
+        false, 2, 1, false, true,
+        Observation { age: 30, stale: false }, Observation { age: 29, stale: true },
+    );
+    assert(refusal == Err(RevisionRefusal::EpochMismatch)); // checks installation as installation with check_installation in installation_refusals_keep_their_order_and_leave_the_authority_intact
+    let older = compare_installation(
+        true, 2, 1, false, true,
+        Observation { age: 30, stale: false }, Observation { age: 29, stale: true },
+    );
+    let conflict = compare_installation(
+        true, 2, 2, false, true,
+        Observation { age: 30, stale: false }, Observation { age: 29, stale: true },
+    );
+    let prior = compare_installation(
+        true, 2, 2, true, true,
+        Observation { age: 30, stale: false }, Observation { age: 29, stale: true },
+    );
+    let advanced = compare_installation(
+        true, 2, 3, false, true,
+        Observation { age: 30, stale: false }, Observation { age: 31, stale: true },
+    );
+    let refreshed = compare_installation(
+        true, 2, 2, true, false,
+        Observation { age: 30, stale: true }, Observation { age: 29, stale: false },
+    );
+    let marked = compare_installation(
+        true, 2, 2, true, false,
+        Observation { age: 30, stale: false }, Observation { age: 30, stale: true },
+    );
+    let aged = compare_installation(
+        true, 2, 2, true, false,
+        Observation { age: 30, stale: true }, Observation { age: 31, stale: false },
+    );
+    let tied = compare_installation(
+        true, 2, 2, true, false,
+        Observation { age: 30, stale: true }, Observation { age: 30, stale: false },
+    );
+    assert(older == Err(RevisionRefusal::OlderRevision));
+    assert(conflict == Err(RevisionRefusal::RevisionMismatch));
+    assert(prior == Ok(InstallResult::Unchanged));
+    assert(advanced == Ok(InstallResult::Installed));
+    assert(refreshed == Ok(InstallResult::Refreshed));
+    assert(marked == Ok(InstallResult::MarkedStale));
+    assert(aged == Ok(InstallResult::Unchanged));
+    assert(tied == Ok(InstallResult::Unchanged));
+}
+
+pub fn check_younger_stale_observation() {
+    let result = compare_installation(
+        true, 2, 2, true, false,
+        Observation { age: 30, stale: false }, Observation { age: 29, stale: true },
+    );
+    assert(result == Ok(InstallResult::Refreshed)); // checks installation as younger-stale with check_younger_stale_observation in a_younger_stale_observation_replaces_fresh_authority_age definition of rules::compare_installation
+}
+
+proof fn refresh_boundaries() {
+    let stale = Observation { age: 30, stale: true };
+    let fresh = Observation { age: 30, stale: false };
+    let younger = Observation { age: 29, stale: false };
+    assert(installation(true, 2, 2, true, false, stale, younger, Ok(InstallResult::Refreshed)));
+    assert(installation(true, 2, 2, true, false, stale, fresh, Ok(InstallResult::Unchanged)));
+    assert(!installation(true, 2, 2, true, false, stale, fresh, Ok(InstallResult::Refreshed)));
+}
+
+proof fn younger_stale_boundaries() {
+    let current = Observation { age: 30, stale: false };
+    let younger_stale = Observation { age: 29, stale: true };
+    let tied_stale = Observation { age: 30, stale: true };
+    assert(installation(true, 2, 2, true, false, current, younger_stale, Ok(InstallResult::Refreshed)));
+    assert(!installation(true, 2, 2, true, false, current, younger_stale, Ok(InstallResult::MarkedStale)));
+    assert(installation(true, 2, 2, true, false, current, tied_stale, Ok(InstallResult::MarkedStale)));
+    assert(!installation(true, 2, 2, true, false, current, tied_stale, Ok(InstallResult::Refreshed)));
+}
+
+pub fn check_revision_number() {
+    let answer = revision_number(0);
+    assert(answer); // checks revision_valid as revision-number with check_revision_number in revision_limits_and_canonical_decimal
+    let other = revision_number(-1);
+    assert(!other);
+}
+
+proof fn revision_number_boundaries() {
+    assert(revision_valid(0, true));
+    assert(!revision_valid(0, false));
+    assert(revision_valid(-1i64, false));
+}
+
+pub fn check_next_revision() {
+    let answer = next_revision(i64::MAX);
+    assert(answer == None); // checks revision_successor as next-revision with check_next_revision in revision_limits_and_canonical_decimal
+    let other = next_revision(0);
+    assert(other == Some(1i64));
+}
+
+proof fn next_revision_boundaries() {
+    assert(revision_successor(i64::MAX, None));
+    assert(!revision_successor(i64::MAX, Some(0i64)));
+    assert(revision_successor(0, Some(1i64)));
+}
+
+pub fn check_revision_text() {
+    let single_zero: &[u8] = &[b'0'];
+    let single_nine: &[u8] = &[b'9'];
+    let padded: &[u8] = &[b'0', b'8'];
+    let signed: &[u8] = &[b'+', b'0'];
+    let zero = revision_text(single_zero);
+    let nine = revision_text(single_nine);
+    let leading_zero = revision_text(padded);
+    let explicit_sign = revision_text(signed);
+    proof {
+        assert(single_zero@ =~= seq![48u8]);
+        assert(single_nine@ =~= seq![57u8]);
+        assert(padded@ =~= seq![48u8, 56]);
+        assert(signed@ =~= seq![43u8, 48]);
+        assert(canonical_digits(seq![48u8], Some(0i64))) by (compute);
+        assert(canonical_digits(seq![57u8], Some(9i64))) by (compute);
+        assert(canonical_digits(seq![48u8, 56], None)) by (compute);
+        assert(canonical_digits(seq![43u8, 48], None)) by (compute);
+    }
+    let ghost exact = zero == Some(0i64) && nine == Some(9i64) && leading_zero.is_none() && explicit_sign.is_none();
+    assert(exact); // checks canonical_digits as revision-text with check_revision_text in revision_limits_and_canonical_decimal
+}
+
+proof fn revision_text_boundaries() {
+    assert(canonical_digits(seq![48u8], Some(0i64))) by (compute);
+    assert(!canonical_digits(seq![48u8], Some(1i64))) by (compute);
+    assert(canonical_digits(seq![48u8, 56], None)) by (compute);
+}
+
+pub fn check_compatible_version() {
+    let answer = compatible_version(false, 1, 1, false, true);
+    assert(answer); // checks version_supported as compatible-version with check_compatible_version in projection_validation_preserves_error_order_and_identity
+    let other = compatible_version(true, 1, 1, true, false);
+    assert(!other);
+}
+
+proof fn compatible_version_boundaries() {
+    assert(version_supported(false, 1, 1, false, true, true));
+    assert(!version_supported(false, 1, 1, false, true, false));
+    assert(version_supported(true, 1, 1, true, false, false));
+}
+
+pub fn check_scope_includes() {
+    let answer = scope_includes(0, 1);
+    assert(answer); // checks in_scope as scope-includes with check_scope_includes in registry_membership_and_retired_visibility
+    let foreign = scope_includes(1, 0);
+    let local = scope_includes(1, 1);
+    let authority = scope_includes(0, 0);
+    assert(!foreign && local && authority);
+}
+
+proof fn scope_includes_boundaries() {
+    assert(in_scope(0, 1, true));
+    assert(!in_scope(0, 1, false));
+    assert(in_scope(1, 0, false));
+    assert(in_scope(1, 1, true));
+    assert(in_scope(0, 0, true));
+}
+
+pub fn check_active_switch() {
+    let answer = active_switch(12);
+    assert(!answer); // checks switch_active as active-switch with check_active_switch in registry_membership_and_retired_visibility
+    let other = active_switch(11);
+    assert(other);
+}
+
+proof fn active_switch_boundaries() {
+    assert(switch_active(12, false));
+    assert(!switch_active(12, true));
+    assert(switch_active(11, true));
+}
+
+pub fn check_projection_source() {
+    let authority = projection_source(0);
+    assert(authority); // checks can_project as projection-source with check_projection_source in projection_age_rounds_up_and_saturates
+    let consumer = projection_source(1);
+    assert(!consumer);
+}
+
+proof fn projection_source_boundaries() {
+    assert(can_project(0, true));
+    assert(!can_project(0, false));
+    assert(can_project(1, false));
+    assert(!can_project(1, true));
+}
+
+pub fn check_projection_millis() {
+    let answer = projection_millis(1);
+    assert(answer == 1); // checks wire_age as projection-millis with check_projection_millis in projection_age_rounds_up_and_saturates
+    let exact = projection_millis(1_000_000);
+    let above = projection_millis(1_000_001);
+    let capped = projection_millis(u128::MAX);
+    assert(exact == 1);
+    assert(above == 2);
+    assert(capped == u64::MAX);
+}
+
+proof fn projection_millis_boundaries() {
+    assert(wire_age(0, 0));
+    assert(wire_age(1, 1));
+    assert(!wire_age(1, 0));
+    assert(wire_age(1_000_000, 1));
+    assert(wire_age(1_000_001, 2));
+    assert(wire_age(18_446_744_073_709_551_615_000_000, u64::MAX));
+    assert(wire_age(18_446_744_073_709_551_615_000_001, u64::MAX));
+}
+
+pub fn check_projection_scope() {
+    let answer = projection_scope(0);
+    assert(!answer); // checks projection_target as projection-scope with check_projection_scope in projection_validation_preserves_error_order_and_identity
+    let other = projection_scope(1);
+    assert(other);
+}
+
+proof fn projection_scope_boundaries() {
+    assert(projection_target(0, false));
+    assert(!projection_target(0, true));
+    assert(projection_target(1, true));
+}
+
+pub fn check_valid_key_set() {
+    let answer = valid_key_set(true, false, true);
+    assert(!answer); // checks complete_keys as valid-key-set with check_valid_key_set in registry_membership_and_retired_visibility
+    let other = valid_key_set(false, false, true);
+    assert(other);
+}
+
+proof fn valid_key_set_boundaries() {
+    assert(complete_keys(true, false, true, false));
+    assert(!complete_keys(true, false, true, true));
+    assert(complete_keys(false, false, true, true));
+}
+
+pub fn check_retry_override() {
+    let answer = retry_override(true, None);
+    assert(answer == Some(false)); // checks retry_value as retry-override with check_retry_override in registry_membership_and_retired_visibility
+    let other = retry_override(false, None);
+    assert(other == None);
+}
+
+proof fn retry_override_boundaries() {
+    assert(retry_value(true, None, Some(false)));
+    assert(!retry_value(true, None, None));
+    assert(retry_value(false, None, None));
+}
+
+pub fn check_new_key() {
+    let absent = accepts_switch_entry(None);
+    let disabled = accepts_switch_entry(Some(false));
+    let enabled = accepts_switch_entry(Some(true));
+    assert(absent && !disabled && !enabled); // checks new_key as new-key with check_new_key in registry_membership_and_retired_visibility
+}
+
+pub fn check_matching_digest() {
+    let matching = matching_digest("abc", "abc");
+    let different = matching_digest("abc", "abd");
+    proof {
+        reveal_strlit("abc"); reveal_strlit("abd");
+    }
+    assert(matching && !different); // checks digest_matches as digest with check_matching_digest in projection_validation_preserves_error_order_and_identity
+}
+
+pub fn check_key_order() {
+    use std::cmp::Ordering;
+    let before: &[u8] = &[b'C', b'H'];
+    let after: &[u8] = &[b'C', b'M'];
+    let prefix: &[u8] = &[b'C'];
+    let first = compare_key_names(before, after);
+    let second = compare_key_names(after, before);
+    let short = compare_key_names(prefix, before);
+    let equal = compare_key_names(before, before);
+    proof {
+        assert(!key_less(after@, before@)) by {
+            assert forall |i: int| 0 <= i < after@.len() && i < before@.len()
+                implies after@[i] >= before@[i] by { }
+        }
+        assert(!key_less(before@, prefix@)) by {
+            assert forall |i: int| 0 <= i < before@.len() && i < prefix@.len()
+                implies before@[i] >= prefix@[i] by { }
+        }
+        assert(!key_less(before@, before@));
+    }
+    let ghost matches_order = first == Ordering::Less && second == Ordering::Greater
+        && short == Ordering::Less && equal == Ordering::Equal;
+    assert(matches_order); // checks key_order as key-order with check_key_order in registry_membership_and_retired_visibility
+}
+
+}

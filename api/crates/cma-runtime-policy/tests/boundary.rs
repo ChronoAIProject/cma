@@ -952,7 +952,10 @@ fn registry_wire_names_match_the_catalog() {
             RuntimeSwitchKey::SandboxDetailTimings,
             "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED",
         ),
-        (RuntimeSwitchKey::SilentSignIn, "CHRONO_SILENT_SIGN_IN_ENABLED"),
+        (
+            RuntimeSwitchKey::SilentSignIn,
+            "CHRONO_SILENT_SIGN_IN_ENABLED",
+        ),
         (
             RuntimeSwitchKey::GatewayContextDiagnostics,
             "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
