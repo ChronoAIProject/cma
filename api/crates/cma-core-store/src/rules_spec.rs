@@ -43,8 +43,8 @@ verus! {
     }
 
     #[verifier::prophetic]
-    pub open spec fn segment_link_rule(
-        previous: SegmentEnd<'_>, next: SegmentStart<'_>, predecessor: impl FnOnce() -> bool, linked: bool,
+    pub open spec fn segment_link_rule<F: FnOnce() -> bool>(
+        previous: SegmentEnd<'_>, next: SegmentStart<'_>, predecessor: F, linked: bool,
     ) -> bool {
         if adjacent_segments(previous, next) {
             exists |matches: bool| #[trigger] predecessor.ensures((), matches)
@@ -111,8 +111,8 @@ verus! {
     }
 
     #[verifier::prophetic]
-    pub open spec fn archive_receipt_rule(
-        expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: impl FnOnce() -> bool, accepted: bool,
+    pub open spec fn archive_receipt_rule<F: FnOnce() -> bool>(
+        expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: F, accepted: bool,
     ) -> bool {
         if same_receipt_fields(expected, observed) {
             read.ensures((), accepted)
@@ -122,8 +122,8 @@ verus! {
     }
 
     #[verifier::prophetic]
-    pub open spec fn archive_release_rule<E>(
-        source: Result<(), E>, receipt: impl FnOnce() -> Result<(), E>, result: Result<bool, E>,
+    pub open spec fn archive_release_rule<E, F: FnOnce() -> Result<(), E>>(
+        source: Result<(), E>, receipt: F, result: Result<bool, E>,
     ) -> bool {
         match source {
             Err(reason) => result == Err(reason),
@@ -168,9 +168,9 @@ verus! {
     }
 
     #[verifier::prophetic]
-    pub open spec fn historical_namespace_rule(
+    pub open spec fn historical_namespace_rule<F: FnOnce() -> bool>(
         formerly_owned: bool, documents: u64, bytes: u64, no_objects: bool,
-        empty_digest: impl FnOnce() -> bool, compatible: bool,
+        empty_digest: F, compatible: bool,
     ) -> bool {
         &&& (formerly_owned ==> compatible)
         &&& (!formerly_owned && (documents > 0 || bytes > 0) ==> !compatible)
