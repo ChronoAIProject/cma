@@ -64,9 +64,9 @@ const STEPS: [u64; 16] = [
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires from < to
-    ensures result <==> eligible_step(from, to, canonical, step)
+    ensures chart_fit_rule(from, to, canonical, step, result)
 ))]
-fn fits_chart(from: u64, to: u64, canonical: u64, step: u64) -> bool {
+pub fn fits_chart(from: u64, to: u64, canonical: u64, step: u64) -> bool {
     if canonical == 0 || step < canonical || !step.is_multiple_of(canonical) {
         return false;
     }
@@ -81,7 +81,7 @@ fn fits_chart(from: u64, to: u64, canonical: u64, step: u64) -> bool {
     requires from < to
     ensures minimum_resolution_rule(from, to, canonical, result)
 ))]
-fn minimum_resolution(from: u64, to: u64, canonical: u64) -> Option<usize> {
+pub fn minimum_resolution(from: u64, to: u64, canonical: u64) -> Option<usize> {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -103,7 +103,7 @@ fn minimum_resolution(from: u64, to: u64, canonical: u64) -> Option<usize> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allowed_resolution_rule(step, result)))]
-fn allowed_resolution(step: u64) -> bool {
+pub fn allowed_resolution(step: u64) -> bool {
     matches!(
         step,
         60 | 120
@@ -400,8 +400,8 @@ pub fn canonical_status_ranks(ranks: &[u8]) -> Vec<u8> {
     result
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ranks@.contains(rank)))]
-fn contains_rank(ranks: &[u8], rank: u8) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rank_membership_rule(ranks@, rank, result)))]
+pub fn contains_rank(ranks: &[u8], rank: u8) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= ranks.len(), forall |j: int| 0 <= j < i ==> #[trigger] ranks@[j] != rank,
@@ -438,7 +438,7 @@ pub fn blank_text(value: &str) -> bool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (value matches Some(text) && blank_rule(text@))))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_blank_rule(value, result)))]
 pub fn optional_blank(value: Option<&str>) -> bool {
     match value {
         Some(value) => blank_text(value),
@@ -455,7 +455,7 @@ pub struct ReportIdentity<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_bytes_rule(text, result)))]
-fn optional_bytes(text: Option<&str>) -> Option<&[u8]> {
+pub fn optional_bytes(text: Option<&str>) -> Option<&[u8]> {
     match text {
         Some(text) => Some(text.as_bytes()),
         None => None,
@@ -463,7 +463,7 @@ fn optional_bytes(text: Option<&str>) -> Option<&[u8]> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures report_identity_rule(filters, result)))]
-fn validate_report_identity(filters: &ReportIdentity<'_>) -> Result<(), QueryRefusal> {
+pub fn validate_report_identity(filters: &ReportIdentity<'_>) -> Result<(), QueryRefusal> {
     filter_identity(
         optional_bytes(filters.sandbox),
         optional_bytes(filters.agent),

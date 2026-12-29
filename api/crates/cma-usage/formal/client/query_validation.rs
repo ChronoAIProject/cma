@@ -1,8 +1,10 @@
 use cma_usage::{
-    blank_text, canonical_status_ranks, chart_steps, control_at, eligible_step,
-    filter_identity, finalized_range, first_step, literal_text_bytes, no_control, normalized_search,
-    opaque_id_bytes, option_limit, owner_limit, page_limit, prepare_report_input, report_resolution,
-    requested_range, series_limit, GroupBy, QueryMessage, QueryRefusal, Range, ReportIdentity,
+    allowed_resolution, blank_text, canonical_status_ranks, chart_steps, contains_rank, control_at,
+    eligible_step, filter_identity, finalized_range, first_step, fits_chart, literal_text_bytes,
+    minimum_resolution, no_control, normalized_search, opaque_id_bytes, option_limit,
+    optional_blank, optional_bytes, owner_limit, page_limit, prepare_report_input,
+    report_resolution, report_window_and_step, requested_range, series_limit,
+    validate_report_identity, GroupBy, QueryMessage, QueryRefusal, Range, ReportIdentity,
 };
 use vstd::prelude::*;
 
@@ -188,6 +190,83 @@ pub fn check_query_message() {
 pub fn check_minimum_resolution_message(minimum: u64) {
     let message = QueryRefusal::Step(minimum).message();
     assert(message matches QueryMessage::Step(seconds) && seconds == minimum);
+}
+
+pub fn check_allowed_resolution() {
+    let accepted = allowed_resolution(60);
+    assert(accepted); // checks report_validation::allowed_resolution_rule as allowed_resolution with check_allowed_resolution in report_query_validation::report_filter_normalization_and_precedence
+    let refused = allowed_resolution(59);
+    assert(!refused);
+}
+
+pub fn check_rank_membership() {
+    let ranks = [1u8, 7, 8];
+    assert(ranks@ == seq![1u8, 7, 8]);
+    let present = contains_rank(&ranks, 7);
+    assert(present); // checks report_validation::rank_membership_rule as contains_rank with check_rank_membership in report_query_validation::report_filter_normalization_and_precedence
+    let absent = contains_rank(&ranks, 3);
+    assert(!absent);
+}
+
+pub fn check_chart_bucket_limit() {
+    let accepted = fits_chart(0, 120_960, 60, 60);
+    assert(accepted);
+    let refused = fits_chart(0, 121_020, 60, 60);
+    assert(!refused); // checks report_validation::chart_fit_rule as fits_chart with check_chart_bucket_limit in report_query_validation::report_filter_normalization_and_precedence
+}
+
+proof fn first_minute_step()
+    ensures first_step(0, 60, 60, 0),
+        forall |index: int| #[trigger] first_step(0, 60, 60, index) ==> index == 0,
+{
+    assert(chart_steps()[0] == 60);
+    assert(eligible_step(0, 60, 60, 60)) by(compute_only);
+    assert(first_step(0, 60, 60, 0));
+    assert forall |index: int| #[trigger] first_step(0, 60, 60, index) implies index == 0 by {
+        if index > 0 { assert(eligible_step(0, 60, 60, chart_steps()[0])); }
+    }
+}
+
+pub fn check_first_feasible_resolution() {
+    proof { first_minute_step(); }
+    let resolved = minimum_resolution(0, 60, 60);
+    assert(resolved == Some(0)); // checks report_validation::minimum_resolution_rule as minimum_resolution with check_first_feasible_resolution in report_query_validation::report_filter_normalization_and_precedence
+    let no_canonical_step = minimum_resolution(0, 60, 0);
+    assert(no_canonical_step.is_none());
+}
+
+pub fn check_optional_blank() {
+    proof { reveal_strlit(""); }
+    let blank = optional_blank(Some(""));
+    assert(blank); // checks report_validation::optional_blank_rule as optional_blank with check_optional_blank in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+    let absent = optional_blank(None);
+    assert(!absent);
+}
+
+pub fn check_optional_bytes() {
+    proof { reveal_strlit(""); }
+    let absent = optional_bytes(None);
+    assert(absent.is_none());
+    let empty = optional_bytes(Some(""));
+    assert(empty matches Some(bytes) && bytes@.len() == 0); // checks report_validation::optional_bytes_rule as optional_bytes with check_optional_bytes in report_query_validation::report_filter_normalization_and_precedence
+}
+
+pub fn check_window_and_step() {
+    proof { first_minute_step(); }
+    let accepted = report_window_and_step(Some(0), Some(60), 60, Some(60));
+    assert(accepted == Ok((Range { from: 0, to: 60 }, 60)));
+    let refused = report_window_and_step(Some(60), Some(60), 60, Some(1));
+    assert(refused == Err(QueryRefusal::Range)); // checks report_validation::report_window_and_step_rule as report_window_and_step with check_window_and_step in report_query_validation::report_filter_normalization_and_precedence
+}
+
+pub fn check_report_identity_fields() {
+    proof { reveal_strlit(""); }
+    let absent = ReportIdentity { sandbox: None, agent: None, owner: None, runtime: None };
+    let accepted = validate_report_identity(&absent);
+    assert(accepted == Ok(()));
+    let invalid = ReportIdentity { sandbox: Some(""), agent: None, owner: Some(""), runtime: None };
+    let refused = validate_report_identity(&invalid);
+    assert(refused == Err(QueryRefusal::Resource)); // checks report_validation::report_identity_rule as validate_report_identity with check_report_identity_fields in report_query_validation::report_filter_normalization_and_precedence
 }
 
 }

@@ -29,6 +29,10 @@ pub open spec fn eligible_step(from: u64, to: u64, canonical: u64, step: u64) ->
         && 1 + ((to as int - 1) / step as int) - (from as int / step as int) <= 2_016
 }
 
+pub open spec fn chart_fit_rule(from: u64, to: u64, canonical: u64, step: u64, result: bool) -> bool {
+    result <==> eligible_step(from, to, canonical, step)
+}
+
 pub open spec fn first_step(from: u64, to: u64, canonical: u64, index: int) -> bool {
     &&& 0 <= index < chart_steps().len()
     &&& eligible_step(from, to, canonical, chart_steps()[index])
@@ -214,6 +218,10 @@ pub open spec fn status_ranks_rule(ranks: Seq<u8>, output: Seq<u8>) -> bool {
     status_prefix(ranks, output, 9) && ranks_in_order(output)
 }
 
+pub open spec fn rank_membership_rule(ranks: Seq<u8>, rank: u8, result: bool) -> bool {
+    result <==> ranks.contains(rank)
+}
+
 
 proof fn include_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
     requires rank < 9, status_prefix(ranks, output, rank), ranks.contains(rank), ranks_in_order(output),
@@ -238,6 +246,10 @@ pub open spec fn chars_remaining(chars: &std::str::Chars) -> Seq<char> {
 pub open spec fn blank_rule(text: Seq<char>) -> bool {
     forall |i: int| 0 <= i < text.len()
         ==> crate::completeness_contract::unicode_whitespace(#[trigger] text[i])
+}
+
+pub open spec fn optional_blank_rule(value: Option<&str>, result: bool) -> bool {
+    result <==> (value matches Some(text) && blank_rule(text@))
 }
 
 
