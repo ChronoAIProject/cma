@@ -10,6 +10,30 @@ use cma_usage::{
 
 mod usage_compatibility;
 
+#[test]
+fn allocation_range_and_usage_totals_keep_their_stored_shapes() {
+    use cma_usage::sandbox_usage::Allocation;
+
+    let interval = r#"{"from":10,"to":30}"#;
+    let range: Range = serde_json::from_str(interval).unwrap();
+    assert_eq!(range.seconds(), 20);
+    assert_eq!(serde_json::to_string(&range).unwrap(), interval);
+    assert!(serde_json::from_str::<Range>(r#"{"from":10,"to":30,"other":0}"#).is_err());
+
+    let capacity = r#"{"running":true,"cpu_millis":512,"memory_mib":256,"disk_gib":2}"#;
+    let allocation: Allocation = serde_json::from_str(capacity).unwrap();
+    assert_eq!(serde_json::to_string(&allocation).unwrap(), capacity);
+    let usage = allocation.usage(range.seconds()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&usage).unwrap(),
+        r#"{"uptime_seconds":20,"cpu_millis_seconds":10240,"memory_mib_seconds":5120,"disk_gib_seconds":40}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<UsageTotals>(&serde_json::to_string(&usage).unwrap()).unwrap(),
+        usage
+    );
+}
+
 fn daily_policy() -> PlatformBudgetPolicy {
     PlatformBudgetPolicy {
         period_cap: 100,
