@@ -122,6 +122,10 @@ pub enum PromotionWrite<'a, Guard> {
 }
 
 /// Execute the present entries in order: publish, activate, then drain.
+#[allow(
+    clippy::manual_map,
+    reason = "Keep the verified command construction explicit without a separate closure contract."
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures promotion_write_order(activation, drain, r)))]
 pub fn plan_writes<Guard>(
     activation: Option<WarmPoolStatus>,
