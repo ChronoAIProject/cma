@@ -431,3 +431,5 @@ pub fn valid_owner_authorization(value: &AgentAuthorizationRevision) -> bool {
         credential,
     )
 }
+
+mod notification_payload;
