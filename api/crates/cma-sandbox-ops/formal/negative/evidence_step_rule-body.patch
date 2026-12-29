@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -285,3 +285,3 @@
+     }
+-    if facts.selected >= 1024 {
++    if facts.selected > 1024 {
+         return EvidenceStep::TooMany;

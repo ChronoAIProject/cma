@@ -273,7 +273,7 @@ fn only_the_ordinary_workspace_wait_claim_can_request_an_exact_retry() {
 
 #[test]
 fn startup_store_unavailable_retains_the_safe_write_conflict_cause() {
-    use crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT;
+    use super::startup_codes::WRITE_CONFLICT;
 
     let attempt = LifecycleAttempt::new(Phase::Execution, None);
     for origin in [Origin::Claim, Origin::Execute] {

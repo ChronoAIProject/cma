@@ -1,7 +1,8 @@
 //! Map dependency failures without changing their durable diagnostics.
 use super::*;
 
-pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> WorkerFailure {
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+pub fn adapter_failure(error: AdapterError) -> WorkerFailure {
     match error {
         stale @ AdapterError::StaleFence { .. } => {
             WorkerFailure::terminal("stale_fence", stale.to_string())
@@ -13,9 +14,9 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
         AdapterError::InputAuthorityUnavailable(detail)
         | AdapterError::PromptNotWritten(detail)
         | AdapterError::Unavailable(detail) => {
-            let external = crate::sandbox::work_retry::replaced_runtime(&detail);
+            let replacement = crate::work_retry::replaced_runtime(&detail);
             let mut failure = WorkerFailure::retryable("agent_runtime_unavailable", detail);
-            if external {
+            if replacement {
                 failure.retry_kind = WorkRetryFailure::ExternalAction;
             }
             failure
@@ -75,9 +76,8 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
     }
 }
 
-pub(in crate::sandbox::agent_worker) fn cleanup_failure(
-    error: layer3_adapter::AdapterError,
-) -> WorkerFailure {
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+pub fn cleanup_failure(error: layer3_adapter::AdapterError) -> WorkerFailure {
     if matches!(
         error,
         AdapterError::StaleFence { .. }
@@ -86,19 +86,18 @@ pub(in crate::sandbox::agent_worker) fn cleanup_failure(
     ) {
         adapter_failure(error)
     } else {
-        let external = matches!(&error, AdapterError::Unavailable(detail)
-            if crate::sandbox::work_retry::replaced_runtime(detail));
+        let replacement = matches!(&error, AdapterError::Unavailable(detail)
+            if crate::work_retry::replaced_runtime(detail));
         let mut failure = WorkerFailure::retryable("agent_cleanup_unavailable", error.to_string());
-        if external {
+        if replacement {
             failure.retry_kind = WorkRetryFailure::ExternalAction;
         }
         failure
     }
 }
 
-pub(in crate::sandbox::agent_worker) fn skill_failure(
-    error: AgentSkillResolutionError,
-) -> WorkerFailure {
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+pub fn skill_failure(error: AgentSkillResolutionError) -> WorkerFailure {
     match error {
         AgentSkillResolutionError::Unavailable(detail) => {
             WorkerFailure::retryable("agent_skill_source_unavailable", detail)
@@ -112,7 +111,8 @@ pub(in crate::sandbox::agent_worker) fn skill_failure(
     }
 }
 
-pub(super) fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+pub fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
     match error {
         SandboxStoreError::Unavailable(detail) => {
             WorkerFailure::retryable("agent_store_unavailable", detail)
@@ -124,7 +124,8 @@ pub(super) fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
     }
 }
 
-pub(super) fn missing_parent() -> WorkerFailure {
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+pub fn missing_parent() -> WorkerFailure {
     WorkerFailure::terminal("agent_parent_missing", "an agent parent record is missing")
 }
 

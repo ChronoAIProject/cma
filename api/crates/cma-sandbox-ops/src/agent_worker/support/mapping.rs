@@ -3,16 +3,18 @@ use layer2_core::sandbox::ResolvedAgentSkill;
 use layer3_adapter::AgentSkill;
 
 use super::WorkerFailure;
-use crate::sandbox::agent_skills::validate_skill_selection;
+use crate::agent_skills::validate_skill_selection;
 
-pub(in crate::sandbox::agent_worker) fn validate_skills(
+// formal: blocked — Legacy material/reference validation and error conversion | skill_archive_and_locator_values_keep_the_existing_format
+pub fn validate_skills(
     references: &[SkillRef],
     resolved: &[ResolvedAgentSkill],
 ) -> Result<(), WorkerFailure> {
     validate_skill_selection(references, resolved).map_err(super::skill_failure)
 }
 
-pub(in crate::sandbox::agent_worker) fn validate_runtime_skills(
+// formal: blocked — Legacy material list, ordered identity, pinned version/digest and locator validation | skill_archive_and_locator_values_keep_the_existing_format
+pub fn validate_runtime_skills(
     material: &[ResolvedAgentSkill],
     skills: &[AgentSkill],
 ) -> Result<(), WorkerFailure> {
@@ -32,13 +34,17 @@ pub(in crate::sandbox::agent_worker) fn validate_runtime_skills(
     Ok(())
 }
 
-pub(in crate::sandbox::agent_worker) fn valid_runtime_skill_locator(locator: &str) -> bool {
+// formal: core — Bound and parse library URL, then project its exact scheme, host, credentials and fragment facts | operation_rules::skill_locator
+pub fn valid_runtime_skill_locator(locator: &str) -> bool {
     locator.len() <= 2048
         && reqwest::Url::parse(locator).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.fragment().is_none()
+            crate::operation_rules::skill_locator(
+                locator.len(),
+                url.scheme(),
+                url.host_str().is_some(),
+                url.username().is_empty(),
+                url.password().is_none(),
+                url.fragment().is_none(),
+            )
         })
 }

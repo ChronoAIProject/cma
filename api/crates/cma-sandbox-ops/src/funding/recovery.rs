@@ -1,6 +1,7 @@
 use super::*;
 
 impl ProviderFundingAdapter {
+    // formal: blocked — Async duplicate receipt lookup and CAS of the whole retained window after exact receipt validation | failed_or_uncertain_adoption_never_sends_unconfirmed_state_and_restart_is_idempotent
     pub(super) async fn adopt_pending(
         &self,
         state: &mut SandboxBillingState,
@@ -43,6 +44,7 @@ impl ProviderFundingAdapter {
         Ok(())
     }
 
+    // formal: blocked — Async missing Sandbox evidence send and recovery lookup only, with retained pending request validation and bounded retry | purged_sandbox_recovers_committed_pending_receipt_without_new_admission
     pub(super) async fn reconcile_missing(
         &self,
         mut state: SandboxBillingState,
@@ -68,9 +70,7 @@ impl ProviderFundingAdapter {
                 result => {
                     let error = result.err().unwrap_or(FundingError::NotFound);
                     if let FundingError::RateLimited(delay) = &error {
-                        state.retry_at = seconds(now)
-                            .saturating_add((*delay).max(60))
-                            .min(i64::MAX as u64);
+                        state.retry_at = funding_rules::missing_retry(seconds(now), *delay);
                     }
                     state.attempts = state.attempts.saturating_add(1);
                     state.last_error = Some(error.to_string());
@@ -84,6 +84,7 @@ impl ProviderFundingAdapter {
         self.state.save(&mut state).await
     }
 
+    // formal: blocked — Async reread and revision fence; keep later retry date using the proved signed timestamp bound | missing_recovery_rejects_local_identity_and_predecessor_conflicts_before_lookup
     async fn extend_missing_retry(
         &self,
         observed: &SandboxBillingState,
@@ -98,20 +99,20 @@ impl ProviderFundingAdapter {
         if durable.revision != observed.revision {
             return Err(FundingError::Conflict);
         }
-        durable.retry_at = durable.retry_at.max(
-            seconds(now)
-                .saturating_add(delay.max(60))
-                .min(i64::MAX as u64),
-        );
+        durable.retry_at = durable
+            .retry_at
+            .max(funding_rules::missing_retry(seconds(now), delay));
         self.state.save(&mut durable).await
     }
 }
 
+// formal: blocked — Optional pending or retained windows select fixed unresolved diagnostic | missing_receipt_and_lookup_failure_preserve_unknown_intent_and_retry_gate
 fn unresolved(state: &SandboxBillingState) -> Option<String> {
     (!state.windows.is_empty() || state.pending.is_some())
         .then(|| "purged Sandbox has unresolved funding or retained evidence".into())
 }
 
+// formal: blocked — Legacy persisted state, quote and predecessor identities and String/Option projections must match before replay | missing_recovery_rejects_local_identity_and_predecessor_conflicts_before_lookup
 fn checked_pending(state: &SandboxBillingState) -> Result<Option<&ReserveRequest>, FundingError> {
     let Some(request) = &state.pending else {
         return Ok(None);

@@ -1,0 +1,6 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -70,2 +70,3 @@
+     result == (subject_matches && allocation_matches && now < accept_before)
++        || (result && subject_matches && allocation_matches && now == accept_before)
+ }

@@ -2,6 +2,7 @@
 use super::*;
 
 impl ProviderFundingAdapter {
+    // formal: blocked — Async provider recover before identical reserve replay and fenced adoption | absent_receipt_replays_exact_request_and_transport_failure_does_not
     pub(super) async fn recover_pending(
         &self,
         state: &mut SandboxBillingState,
@@ -17,6 +18,7 @@ impl ProviderFundingAdapter {
         self.adopt_pending(state, &request, receipt).await
     }
 
+    // formal: blocked — Async ordered generation/quote/pending saves and provider requests using proved capacity, advance, quote and current-window rules | reserve_is_durable_idempotent_and_renews_only_at_boundary
     pub(super) async fn fund(
         &self,
         sandbox: &Sandbox,
@@ -41,50 +43,56 @@ impl ProviderFundingAdapter {
             state.quote = None;
             self.state.save(state).await?;
         }
-        if target_generation != state.runtime_generation {
-            if target_generation
-                != state
-                    .runtime_generation
-                    .checked_add(1)
-                    .ok_or_else(|| FundingError::Invalid("generation overflow".into()))?
-            {
+        match funding_rules::funding_advance(
+            state.runtime_generation,
+            target_generation,
+            state
+                .current
+                .as_ref()
+                .is_some_and(|w| w.covered_until > now),
+            !state.windows.is_empty(),
+        ) {
+            funding_rules::GenerationAdvance::Current => {}
+            funding_rules::GenerationAdvance::Overflow => {
+                return Err(FundingError::Invalid("generation overflow".into()));
+            }
+            funding_rules::GenerationAdvance::NonConsecutive => {
                 return Err(FundingError::Invalid(
                     "NyxID requires the next consecutive funded runtime generation".into(),
                 ));
             }
-            if state
-                .current
-                .as_ref()
-                .is_some_and(|w| w.covered_until > now)
-                || !state.windows.is_empty()
-            {
+            funding_rules::GenerationAdvance::Retained => {
                 return Err(FundingError::Retryable(
                     "prior coverage and retained evidence must finish before replacement".into(),
                 ));
             }
-            state.start_generation(sandbox, target_generation);
-            state.quote = None;
-            state.stopped = false;
-            self.state.save(state).await?;
+            funding_rules::GenerationAdvance::Advance => {
+                state.start_generation(sandbox, target_generation);
+                state.quote = None;
+                state.stopped = false;
+                self.state.save(state).await?;
+            }
         }
         if let Some(current) = state
             .current
             .as_ref()
             .filter(|w| w.runtime_generation == target_generation)
         {
-            if allocation.cpu_millis > current.allocation.cpu_millis
-                || allocation.memory_mib > current.allocation.memory_mib
-                || allocation.disk_gib > current.allocation.disk_gib
-            {
-                return Err(FundingError::Unfunded("confirmed window does not cover the requested allocation; a new generation is required".into()));
-            }
-            if current.covered_until <= now {
-                return Err(FundingError::Unfunded(
-                    "coverage expired; a new authorized runtime generation is required".into(),
-                ));
-            }
-            if current.covered_until > now.saturating_add(RENEWAL_MARGIN_SECONDS) {
-                return Ok(());
+            match funding_rules::funding_current(
+                allocation_within(&allocation, &current.allocation),
+                current.covered_until,
+                now,
+            ) {
+                funding_rules::CurrentCoverage::AllocationExceeded => {
+                    return Err(FundingError::Unfunded("confirmed window does not cover the requested allocation; a new generation is required".into()));
+                }
+                funding_rules::CurrentCoverage::Expired => {
+                    return Err(FundingError::Unfunded(
+                        "coverage expired; a new authorized runtime generation is required".into(),
+                    ));
+                }
+                funding_rules::CurrentCoverage::Sufficient => return Ok(()),
+                funding_rules::CurrentCoverage::Renew => {}
             }
         }
         if state.windows.len() >= 32 {
@@ -118,17 +126,23 @@ impl ProviderFundingAdapter {
                     state.attempts = 0;
                     self.state.save(state).await?;
                     tracing::info!(
-                        "Sandbox generation admitted without billing: outside paid admission"
+                        target: "cma::sandbox::funding::admission", "Sandbox generation admitted without billing: outside paid admission"
                     );
                     return Ok(());
                 }
                 Err(error) => return Err(error),
             };
-            if quote.owner_id != state.owner_id
-                || quote.sandbox_id != state.sandbox_id
-                || quote.maximum_allocation != maximum
-                || quote.accept_before <= now
-            {
+            if !funding_rules::funding_quote(
+                funding_rules::funding_subject(
+                    &quote.owner_id,
+                    &quote.sandbox_id,
+                    &state.owner_id,
+                    &state.sandbox_id,
+                ),
+                quote.maximum_allocation == maximum,
+                quote.accept_before,
+                now,
+            ) {
                 return Err(FundingError::Invalid(
                     "quote differs from owner, Sandbox or maximum allocation".into(),
                 ));

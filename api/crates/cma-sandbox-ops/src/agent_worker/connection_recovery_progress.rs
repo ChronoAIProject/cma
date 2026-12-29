@@ -4,14 +4,17 @@ use layer2_core::sandbox::{
     FirstMessageDelivery,
 };
 
-pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
+// formal: blocked — Exact legacy Agent, conversation, custody and first-dispatch equality with proved nonregressing revisions | worker_and_reconciliation_rules_preserve_refusal_precedence
+pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     let original = &observed.conversation;
     let latest = &current.conversation;
     current.id == observed.id
         && current.owner == observed.owner
         && current.created_at == observed.created_at
-        && current.revision >= observed.revision
-        && latest.last_seq >= original.last_seq
+        && crate::operation_rules::observation_progress(
+            (observed.revision, original.last_seq),
+            (current.revision, latest.last_seq),
+        )
         && latest.conversation_id == original.conversation_id
         && latest.runtime_generation == original.runtime_generation
         && latest.active_turn == original.active_turn
@@ -23,6 +26,7 @@ pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &
             .is_some_and(|candidate| candidate.recovery_eligible)
 }
 
+// formal: blocked — Legacy ActiveOpLease original fence, identity and renewal monotonicity | worker_and_reconciliation_rules_preserve_refusal_precedence
 fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
     match (observed, current) {
         (None, None) => true,
@@ -40,6 +44,7 @@ fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOp
     }
 }
 
+// formal: blocked — Exact legacy prompt record and queued first-dispatch eligibility | worker_and_reconciliation_rules_preserve_refusal_precedence
 fn same_first_dispatch(observed: &Agent, current: &Agent) -> bool {
     match (
         observed.conversation.first_message.as_ref(),

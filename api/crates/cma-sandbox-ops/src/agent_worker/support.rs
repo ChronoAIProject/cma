@@ -8,28 +8,24 @@ use layer2_core::sandbox::TypedFailure;
 use layer2_core::sandbox::{Agent, Sandbox, Workspace, Worktree};
 use layer3_adapter::{AdapterError, RuntimeHandle};
 
-use super::super::agent_skills::AgentSkillResolutionError;
-use super::AgentWorker;
+use crate::agent_skills::AgentSkillResolutionError;
 
-mod context;
-pub(in crate::sandbox) mod effects;
 mod failures;
-pub(in crate::sandbox) mod lifecycle_failure;
-pub(super) use failures::{adapter_failure, cleanup_failure, skill_failure};
-use failures::{missing_parent, parent_store_failure};
+pub use failures::{
+    adapter_failure, cleanup_failure, missing_parent, parent_store_failure, skill_failure,
+};
 #[cfg(test)]
 mod ledger_hold_tests;
-mod mapping;
-mod retry_delay;
+pub mod mapping;
+pub mod retry_delay;
 #[cfg(test)]
 mod startup_hold_tests;
-pub(super) use crate::sandbox::runtime_mapping::runtime_capabilities;
-pub(super) use crate::sandbox::runtime_mapping::runtime_options;
-pub(super) use mapping::{validate_runtime_skills, validate_skills};
+pub use mapping::{validate_runtime_skills, validate_skills};
 
 /// Allocate a large child future before its async caller polls it. Boxing inside an async
 /// caller still reserves the child's construction temporary on that caller's stack.
-pub(super) fn constructed<'a, F, Fut>(
+// formal: blocked — Box allocation and dynamic future coercion preserve child construction before polling | retry_and_failure_diagnostics_keep_public_classes
+pub fn constructed<'a, F, Fut>(
     construct: F,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Fut::Output> + Send + 'a>>
 where
@@ -39,16 +35,17 @@ where
     Box::pin(construct())
 }
 
-pub(super) struct AgentContext {
-    pub(super) sandbox: Sandbox,
-    pub(super) workspace: Workspace,
-    pub(super) worktree: Worktree,
-    pub(super) runtime: RuntimeHandle,
-    pub(super) runtime_status: Option<layer3_adapter::RuntimeStatus>,
+pub struct AgentContext {
+    pub sandbox: Sandbox,
+    pub workspace: Workspace,
+    pub worktree: Worktree,
+    pub runtime: RuntimeHandle,
+    pub runtime_status: Option<layer3_adapter::RuntimeStatus>,
 }
 
 impl AgentContext {
-    pub(super) fn publication_parents(&self) -> AgentWorkPublicationParents {
+    // formal: blocked — Project legacy parent revisions and authorized lineage marker | retry_and_failure_diagnostics_keep_public_classes
+    pub fn publication_parents(&self) -> AgentWorkPublicationParents {
         AgentWorkPublicationParents {
             sandbox_revision: self.sandbox.revision,
             workspace_revision: self.workspace.revision,
@@ -60,7 +57,7 @@ impl AgentContext {
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{class}: {detail}")]
-pub(in crate::sandbox) struct WorkerFailure {
+pub struct WorkerFailure {
     class: &'static str,
     detail: String,
     retryable: bool,
@@ -68,7 +65,8 @@ pub(in crate::sandbox) struct WorkerFailure {
 }
 
 impl WorkerFailure {
-    pub(in crate::sandbox) fn retryable(class: &'static str, detail: impl Into<String>) -> Self {
+    // formal: blocked — Exact retry class selection and owned detail conversion | retry_and_failure_diagnostics_keep_public_classes
+    pub fn retryable(class: &'static str, detail: impl Into<String>) -> Self {
         Self {
             class,
             detail: detail.into(),
@@ -81,7 +79,8 @@ impl WorkerFailure {
         }
     }
 
-    pub(super) fn terminal(class: &'static str, detail: impl Into<String>) -> Self {
+    // formal: blocked — Owned detail conversion and fixed terminal retry metadata | retry_and_failure_diagnostics_keep_public_classes
+    pub fn terminal(class: &'static str, detail: impl Into<String>) -> Self {
         Self {
             class,
             detail: detail.into(),
@@ -90,15 +89,20 @@ impl WorkerFailure {
         }
     }
 
-    pub(in crate::sandbox::agent_worker) fn is_ledger_hold(&self) -> bool {
-        self.class == layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD
+    // formal: core — Project legacy failure class string to exact hold classifier | operation_rules::runtime_hold
+    pub fn is_ledger_hold(&self) -> bool {
+        crate::operation_rules::runtime_hold(self.class)
+            == crate::operation_rules::RuntimeHold::Ledger
     }
 
-    pub(in crate::sandbox::agent_worker) fn is_startup_hold(&self) -> bool {
-        self.class == layer2_core::sandbox::store::AGENT_RUNTIME_STARTUP_HOLD
+    // formal: core — Project legacy failure class string to exact hold classifier | operation_rules::runtime_hold
+    pub fn is_startup_hold(&self) -> bool {
+        crate::operation_rules::runtime_hold(self.class)
+            == crate::operation_rules::RuntimeHold::Startup
     }
 
-    pub(in crate::sandbox::agent_worker) fn is_runtime_hold(&self) -> bool {
+    // formal: core — Combine exact startup and ledger hold qualification | operation_rules::runtime_hold
+    pub fn is_runtime_hold(&self) -> bool {
         self.is_ledger_hold() || self.is_startup_hold()
     }
 
@@ -110,16 +114,24 @@ impl WorkerFailure {
         }
     }
 
-    pub(in crate::sandbox::agent_worker) fn class(&self) -> &'static str {
+    // formal: no decision — Return stored retry classification
+    pub fn retry_kind(&self) -> WorkRetryFailure {
+        self.retry_kind
+    }
+
+    // formal: no decision — Return stored closed failure class
+    pub fn class(&self) -> &'static str {
         self.class
     }
 
-    pub(in crate::sandbox::agent_worker) fn is_retryable(&self) -> bool {
+    // formal: no decision — Return stored retry permission
+    pub fn is_retryable(&self) -> bool {
         self.retryable
     }
 }
 
-pub(super) fn validate_lineage(
+// formal: blocked — Legacy parent records, resource paths and exact commit/origin identity equality | retry_and_failure_diagnostics_keep_public_classes
+pub fn validate_lineage(
     agent: &Agent,
     sandbox: &Sandbox,
     workspace: &Workspace,

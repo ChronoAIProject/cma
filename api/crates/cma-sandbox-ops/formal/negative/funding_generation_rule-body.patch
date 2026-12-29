@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -11,3 +11,3 @@
+     match (reserved, bound) {
+-        (Some(generation), _) | (None, Some(generation)) => generation,
++        (_, Some(generation)) | (Some(generation), None) => generation,
+         (None, None) => high_water.max(1),

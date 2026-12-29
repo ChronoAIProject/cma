@@ -1,6 +1,7 @@
 use super::*;
 
 impl ProviderFundingAdapter {
+    // formal: blocked — Ordered durable history scan, freeze, provider acknowledgement and cursor save across async effects | evidence_is_frozen_before_send_and_cursor_survives_restart
     pub(super) async fn emit_evidence(
         &self,
         state: &mut SandboxBillingState,
@@ -81,6 +82,7 @@ impl ProviderFundingAdapter {
     }
 }
 
+// formal: blocked — Legacy UsageEvent arithmetic and identity validation plus Vec and revision traversal; per-interval admission and exact cutoff are proved | malformed_evidence_and_receipts_are_rejected_without_send
 pub(super) fn intervals(
     events: &[UsageEvent],
     after: u64,
@@ -114,34 +116,41 @@ pub(super) fn intervals(
                 "retained usage arithmetic differs".into(),
             ));
         }
-        if event.ended_at < window.covered_from {
-            continue;
-        }
-        if event.started_at >= window.covered_until {
-            break;
-        }
-        if event.ended_at > now {
-            return Err(FundingError::Invalid(
-                "retained usage cannot attest the future".into(),
-            ));
-        }
-        if previous_end.is_some_and(|end| end != event.started_at)
-            || event.started_at.max(window.covered_from) != until
-        {
-            return Err(FundingError::Invalid(
-                "retained usage leaves a gap or overlap".into(),
-            ));
-        }
-        let end = event.ended_at.min(window.covered_until);
-        if end > until
-            && (event.allocation.cpu_millis > window.allocation.cpu_millis
-                || event.allocation.memory_mib > window.allocation.memory_mib
-                || event.allocation.disk_gib > window.allocation.disk_gib)
-        {
-            return Err(FundingError::Invalid(
-                "observed allocation exceeds confirmed funding".into(),
-            ));
-        }
+        let (end, complete) = match funding_rules::evidence_step(funding_rules::EvidenceFacts {
+            started_at: event.started_at,
+            ended_at: event.ended_at,
+            covered_from: window.covered_from,
+            covered_until: window.covered_until,
+            observed_until: until,
+            previous_end,
+            now,
+            allocation_fits: allocation_within(&event.allocation, &window.allocation),
+            selected: selected.len(),
+        }) {
+            funding_rules::EvidenceStep::Earlier => continue,
+            funding_rules::EvidenceStep::Later => break,
+            funding_rules::EvidenceStep::Future => {
+                return Err(FundingError::Invalid(
+                    "retained usage cannot attest the future".into(),
+                ));
+            }
+            funding_rules::EvidenceStep::GapOrOverlap => {
+                return Err(FundingError::Invalid(
+                    "retained usage leaves a gap or overlap".into(),
+                ));
+            }
+            funding_rules::EvidenceStep::OverAllocation => {
+                return Err(FundingError::Invalid(
+                    "observed allocation exceeds confirmed funding".into(),
+                ));
+            }
+            funding_rules::EvidenceStep::TooMany => {
+                return Err(FundingError::Invalid(
+                    "funded window exceeds evidence interval limit".into(),
+                ));
+            }
+            funding_rules::EvidenceStep::Include { end, complete } => (end, complete),
+        };
         selected.push(EvidenceInterval {
             revision: event.revision,
             started_at: event.started_at,
@@ -149,14 +158,9 @@ pub(super) fn intervals(
             allocation: event.allocation.clone(),
             quantity: event.quantity.clone(),
         });
-        if selected.len() > 1024 {
-            return Err(FundingError::Invalid(
-                "funded window exceeds evidence interval limit".into(),
-            ));
-        }
         previous_end = Some(event.ended_at);
         until = end;
-        if until == window.covered_until {
+        if complete {
             return Ok(Some(selected));
         }
     }

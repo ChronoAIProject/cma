@@ -1,4 +1,5 @@
 //! Finite, recoverable funding. Lifecycle callers only see provider-neutral ports.
+use crate::funding_rules;
 use async_trait::async_trait;
 use layer2_core::{
     sandbox::Sandbox,
@@ -22,7 +23,6 @@ mod tests;
 pub use model::*;
 
 const WINDOW_SECONDS: u64 = 300;
-const RENEWAL_MARGIN_SECONDS: u64 = 30;
 
 #[async_trait]
 pub trait FundingProvider: Send + Sync {
@@ -71,6 +71,7 @@ pub trait SandboxFundingAdapter: Send + Sync {
 pub struct NoopFundingAdapter;
 #[async_trait]
 impl SandboxFundingAdapter for NoopFundingAdapter {
+    // formal: no decision — Disabled port returns the fixed unbilled result
     async fn ensure_coverage(
         &self,
         _: &Sandbox,
@@ -78,9 +79,11 @@ impl SandboxFundingAdapter for NoopFundingAdapter {
     ) -> Result<Option<u64>, FundingError> {
         Ok(None)
     }
+    // formal: no decision — Disabled port returns successful no-op
     async fn settle(&self, _: &Sandbox, _: SystemTime) -> Result<(), FundingError> {
         Ok(())
     }
+    // formal: no decision — Disabled port returns zero reconciled rows
     async fn renew_due(&self, _: SystemTime) -> Result<usize, FundingError> {
         Ok(0)
     }
@@ -92,6 +95,7 @@ pub struct ProviderFundingAdapter {
     control: Arc<dyn FundingControl>,
 }
 impl ProviderFundingAdapter {
+    // formal: no decision — Retain the supplied funding ports
     pub fn new(
         provider: Arc<dyn FundingProvider>,
         state: Arc<dyn FundingStateStore>,
@@ -104,6 +108,7 @@ impl ProviderFundingAdapter {
         })
     }
 
+    // formal: blocked — Async durable retry metadata save and pause dispatch under the retained runtime scope | old_reservation_recovery_failure_cannot_pause_a_replacement_runtime
     async fn failure(
         &self,
         sandbox: &Sandbox,
@@ -131,6 +136,7 @@ impl ProviderFundingAdapter {
     }
 
     /// Reconcile a snapshot selected by the funding state store under its save fence.
+    // formal: blocked — Async state recovery, checkpoint, evidence and renewal scheduling with legacy Sandbox allocation | evidence_failure_does_not_discard_newly_confirmed_coverage
     pub async fn reconcile(
         &self,
         mut state: SandboxBillingState,
@@ -211,6 +217,7 @@ impl ProviderFundingAdapter {
 
 #[async_trait]
 impl SandboxFundingAdapter for ProviderFundingAdapter {
+    // formal: blocked — Async intent persistence, exact provider request recovery, fresh clock sample and deadline effect use the proved admission and coverage rules | reserve_is_durable_idempotent_and_renews_only_at_boundary
     async fn ensure_coverage(
         &self,
         sandbox: &Sandbox,
@@ -226,19 +233,34 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
                 state
             }
         };
-        if state.owner_id != sandbox.owner.as_str() || state.sandbox_id != sandbox.id.as_str() {
-            return Err(FundingError::Invalid("funding owner changed".into()));
-        }
-        if state.unbilled_generation == Some(generation) {
-            return Ok(None);
-        }
-        if state.stopped && state.runtime_generation == generation {
-            return Err(FundingError::Unfunded(
-                "stopped compute requires a new runtime generation".into(),
-            ));
-        }
-        if state.retry_at > seconds(now) && state.last_error.is_some() {
-            return Err(FundingError::Retryable("funding retry is scheduled".into()));
+        match funding_rules::funding_admission(funding_rules::AdmissionFacts {
+            subject_matches: funding_rules::funding_subject(
+                &state.owner_id,
+                &state.sandbox_id,
+                sandbox.owner.as_str(),
+                sandbox.id.as_str(),
+            ),
+            unbilled_generation: state.unbilled_generation,
+            stopped: state.stopped,
+            current_generation: state.runtime_generation,
+            target_generation: generation,
+            retry_at: state.retry_at,
+            now: seconds(now),
+            has_error: state.last_error.is_some(),
+        }) {
+            funding_rules::AdmissionDecision::Foreign => {
+                return Err(FundingError::Invalid("funding owner changed".into()));
+            }
+            funding_rules::AdmissionDecision::Unbilled => return Ok(None),
+            funding_rules::AdmissionDecision::Stopped => {
+                return Err(FundingError::Unfunded(
+                    "stopped compute requires a new runtime generation".into(),
+                ));
+            }
+            funding_rules::AdmissionDecision::RetryScheduled => {
+                return Err(FundingError::Retryable("funding retry is scheduled".into()));
+            }
+            funding_rules::AdmissionDecision::Fund => {}
         }
         if let Err(error) = self
             .fund(
@@ -260,9 +282,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
             .as_ref()
             .ok_or_else(|| FundingError::Invalid("funding receipt missing".into()))?;
         let observed_now = seconds(now).saturating_add(started.elapsed().as_secs());
-        if state.coverage_start > observed_now
-            || receipt.covered_until <= observed_now.saturating_add(2)
-        {
+        if !funding_rules::funding_live(state.coverage_start, receipt.covered_until, observed_now) {
             return Err(FundingError::Retryable(
                 "confirmed coverage is not live".into(),
             ));
@@ -276,6 +296,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
         Ok(Some(receipt.covered_until))
     }
 
+    // formal: blocked — Async compare-and-swap save of stopped metadata after exact completion qualification | stale_stop_callback_cannot_mark_new_generation_funding_stopped
     async fn settle(&self, sandbox: &Sandbox, now: SystemTime) -> Result<(), FundingError> {
         if let Some(mut state) = self.state.load(&sandbox.id).await? {
             if !runtime_scope::completion_applies(&state, sandbox)? {
@@ -291,6 +312,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
         Ok(())
     }
 
+    // formal: blocked — Async bounded stream polls reconciliations and counts successful results | non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep
     async fn renew_due(&self, now: SystemTime) -> Result<usize, FundingError> {
         use futures_util::{stream, StreamExt};
         let states = self.state.due(seconds(now)).await?;
@@ -300,7 +322,9 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
         while let Some(result) = results.next().await {
             match result {
                 Ok(()) => completed += 1,
-                Err(error) => tracing::warn!(%error, "Sandbox funding reconciliation will retry"),
+                Err(error) => {
+                    tracing::warn!(target: "cma::sandbox::funding", %error, "Sandbox funding reconciliation will retry")
+                }
             }
         }
         Ok(completed)
@@ -311,9 +335,11 @@ pub struct FundingRenewalWorker {
     adapter: Arc<dyn SandboxFundingAdapter>,
 }
 impl FundingRenewalWorker {
+    // formal: no decision — Retain the supplied funding adapter
     pub fn new(adapter: Arc<dyn SandboxFundingAdapter>) -> Self {
         Self { adapter }
     }
+    // formal: blocked — Tokio interval and shutdown-select ordering around asynchronous funding reconciliation | funding_sweep_shutdown_cancels_pending_wait_without_an_extra_tick
     pub fn spawn(
         self,
         mut stop: tokio::sync::watch::Receiver<bool>,
@@ -328,7 +354,7 @@ impl FundingRenewalWorker {
                         tokio::select! {
                             _ = stop.changed() => break,
                             result = self.adapter.renew_due(SystemTime::now()) => {
-                                if let Err(error) = result { tracing::warn!(%error, "Sandbox funding sweep failed"); }
+                                if let Err(error) = result { tracing::warn!(target: "cma::sandbox::funding", %error, "Sandbox funding sweep failed"); }
                             }
                         }
                     }

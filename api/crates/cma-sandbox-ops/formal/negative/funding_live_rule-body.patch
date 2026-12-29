@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -187,3 +187,3 @@
+ pub fn funding_live(from: u64, until: u64, now: u64) -> bool {
+-    from <= now && until > now.saturating_add(2)
++    from <= now && until >= now.saturating_add(2)
+ }

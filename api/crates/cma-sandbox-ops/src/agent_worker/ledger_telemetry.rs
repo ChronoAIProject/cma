@@ -5,10 +5,12 @@ use super::support::WorkerFailure;
 
 static HOLDS: AtomicU64 = AtomicU64::new(0);
 
-pub(super) fn observe(failure: &WorkerFailure) {
+// formal: blocked — Forward the observed failure to the process-local atomic ledger counter | counts_only_holds_with_unknown_occupancy_and_no_caller_payload
+pub fn observe(failure: &WorkerFailure) {
     record(&HOLDS, failure);
 }
 
+// formal: blocked — Atomic saturation, Metrics and root tracing only for closed hold class | counts_only_holds_with_unknown_occupancy_and_no_caller_payload
 fn record(counter: &AtomicU64, failure: &WorkerFailure) {
     if failure.is_startup_hold() {
         metrics::counter!("cma_runtime_startup_holds_total").increment(1);
@@ -26,7 +28,7 @@ fn record(counter: &AtomicU64, failure: &WorkerFailure) {
     // No runtime observation endpoint is called. In particular, an old runtime
     // reports neither occupancy nor a safe free-slot estimate. Never log detail
     // or inherit caller spans containing Agent/Sandbox identifiers or content.
-    tracing::warn!(parent: None,
+    tracing::warn!(target: "cma::sandbox::agent_worker::ledger_telemetry", parent: None,
         reason = "runtime_ledger_capacity",
         failures_total = previous.saturating_add(1),
         occupancy = "unknown", occupancy_support = "unknown",

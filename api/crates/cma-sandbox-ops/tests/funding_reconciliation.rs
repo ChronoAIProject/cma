@@ -1,0 +1,319 @@
+use cma_sandbox_ops::funding::{
+    generation, maximum_allocation, FundingError, FundingRuntime, FundingWindow,
+    SandboxBillingState,
+};
+use cma_sandbox_ops::funding_rules::*;
+use cma_sandbox_ops::operation_rules::*;
+use cma_sandbox_ops::reconciliation_binding_holds::BindingHolds;
+use cma_sandbox_ops::reconciliation_direct_update::{
+    DirectAttemptOutcome, DirectTaskResult, DirectUpdateQueue,
+};
+use layer2_core::{sandbox::Sandbox, SandboxId};
+use std::time::Duration;
+use tokio::time::Instant;
+
+#[path = "../src/funding/tests/fixture.rs"]
+mod fixture;
+
+#[test]
+fn funding_state_and_deadline_stay_with_exact_runtime_incarnation() {
+    let mut sandbox = fixture::sandbox();
+    let generation = generation(&sandbox);
+    assert_eq!(generation, 1);
+    let state = SandboxBillingState::new(&sandbox, generation);
+    assert_eq!(state.runtime_generation, 1);
+    let allocation = maximum_allocation(&sandbox);
+    assert_eq!(
+        (
+            allocation.running,
+            allocation.cpu_millis,
+            allocation.memory_mib,
+            allocation.disk_gib
+        ),
+        (true, 1000, 2048, 64)
+    );
+
+    let mut window = FundingWindow {
+        request_id: "request-old".into(),
+        quote_id: "quote-old".into(),
+        window_id: "window-old".into(),
+        owner_id: sandbox.owner.to_string(),
+        sandbox_id: sandbox.id.to_string(),
+        runtime_generation: 1,
+        allocation,
+        covered_from: 100,
+        covered_until: 400,
+        receipt: serde_json::json!({"version": 1}),
+    };
+    let target = FundingRuntime::for_state(&state, &sandbox)
+        .unwrap()
+        .unwrap();
+    assert_eq!(target.generation(), 1);
+    assert_eq!(target.confirmed(&window).unwrap().until(), 400);
+
+    window.owner_id = "foreign".into();
+    let target = FundingRuntime::for_state(&state, &sandbox)
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(target.confirmed(&window), Err(FundingError::Invalid(detail)) if detail == "funding receipt targets another runtime")
+    );
+
+    sandbox.lifecycle.runtime_generation_high_water = 2;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
+    assert!(FundingRuntime::for_state(&state, &sandbox)
+        .unwrap()
+        .is_none());
+    let stored = serde_json::to_value(&state).unwrap();
+    assert_eq!(stored["runtime_generation"], 1);
+    assert_eq!(stored["window_slot"], 0);
+    assert_eq!(stored["source_fence"], 1);
+    assert_eq!(stored["retained_disk_gib"], 64);
+}
+
+#[test]
+fn funding_rules_preserve_margin_receipt_and_generation_refusals() {
+    assert_eq!(funding_current(true, 400, 369), CurrentCoverage::Sufficient);
+    assert_eq!(funding_current(true, 400, 370), CurrentCoverage::Renew);
+    assert_eq!(
+        funding_current(false, 400, 400),
+        CurrentCoverage::AllocationExceeded
+    );
+    assert_eq!(funding_current(true, 400, 400), CurrentCoverage::Expired);
+    assert!(funding_live(100, 103, 100));
+    assert!(!funding_live(100, 102, 100));
+    assert_eq!(
+        funding_advance(1, 2, false, true),
+        GenerationAdvance::Retained
+    );
+    assert_eq!(
+        funding_advance(1, 3, true, true),
+        GenerationAdvance::NonConsecutive
+    );
+    assert_eq!(
+        funding_completion(2, Some(Some(1)), false, 2),
+        Completion::Stale
+    );
+    assert_eq!(
+        funding_completion(2, Some(None), true, 2),
+        Completion::Conflict
+    );
+    assert_eq!(
+        funding_completion(2, Some(Some(2)), true, 3),
+        Completion::Current
+    );
+    for (from, until, expected) in [
+        (400, 700, true),
+        (401, 701, false),
+        (400, 400, false),
+        (399, 699, false),
+    ] {
+        assert_eq!(
+            funding_receipt(
+                FundingTerms {
+                    request: "r",
+                    quote: "q",
+                    owner: "o",
+                    sandbox: "s",
+                    generation: 1
+                },
+                300,
+                ReceiptTerms {
+                    identity: FundingTerms {
+                        request: "r",
+                        quote: "q",
+                        owner: "o",
+                        sandbox: "s",
+                        generation: 1
+                    },
+                    window: "second",
+                    from,
+                    until,
+                },
+                true,
+                Some((1, 400)),
+            ),
+            expected,
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn hold_retry_is_durable_locally_until_exact_attempt_resolves() {
+    let sandbox = fixture::sandbox();
+    let holds = BindingHolds::default();
+    holds.begin(&sandbox, &[]).unwrap().unavailable();
+    assert!(holds.contains(sandbox.id.as_str()));
+    tokio::time::advance(Duration::from_secs(29)).await;
+    assert!(holds.begin(&sandbox, &[]).is_none());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    holds.begin(&sandbox, &[]).unwrap().revision_raced();
+    assert!(holds.allows_manual_update(&sandbox.id));
+    tokio::time::advance(Duration::from_secs(59)).await;
+    assert!(holds.begin(&sandbox, &[]).is_none());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    holds.begin(&sandbox, &[]).unwrap().complete();
+    assert!(!holds.contains(sandbox.id.as_str()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_queue_keeps_exact_identity_and_exclusive_retry_deadline() {
+    let mut queue = DirectUpdateQueue::default();
+    let now = Instant::now();
+    let id = SandboxId("sbx".into());
+    queue.ingest(
+        [
+            (id.clone(), "request".into()),
+            (id.clone(), "request".into()),
+        ],
+        now,
+    );
+    let mut entry = queue.pop_ready(now).unwrap();
+    assert_eq!(entry.sandbox_id, id);
+    assert_eq!(entry.request_id, "request");
+    assert!(queue.pop_ready(now).is_none());
+    entry.record_attempt();
+    let retry_at = now + Duration::from_millis(250);
+    queue.finish(DirectTaskResult {
+        entry,
+        outcome: DirectAttemptOutcome::Deferred { retry_at },
+    });
+    assert_eq!(queue.next_wakeup(), Some(retry_at));
+    assert!(queue.pop_ready(now).is_none());
+    let entry = queue.pop_ready(retry_at).unwrap();
+    assert_eq!(entry.attempts(), 1);
+    queue.finish(DirectTaskResult {
+        entry,
+        outcome: DirectAttemptOutcome::Deferred {
+            retry_at: now + Duration::from_secs(60),
+        },
+    });
+    assert!(queue.next_wakeup().is_none());
+}
+
+#[test]
+fn worker_and_reconciliation_rules_preserve_refusal_precedence() {
+    assert!(replaced_runtime(
+        "retiring native runtime process was replaced"
+    ));
+    assert!(!replaced_runtime(
+        "retiring native runtime process was replaced: other"
+    ));
+    assert!(published_probe(100, 130, 30));
+    assert!(!published_probe(100, 129, 30));
+    assert_eq!(acquisition_delay(false, Some(8), false), 0);
+    assert_eq!(acquisition_delay(true, Some(8), true), 4);
+    assert_eq!(acquisition_delay(true, Some(8), false), 16);
+    assert!(observation_progress((4, 5), (4, 6)));
+    assert!(!observation_progress((4, 5), (5, 4)));
+    assert!(!cleanup_lease("holder", "holder", 0, 0, true));
+    assert!(cleanup_lease("holder", "holder", 7, 7, true));
+    assert!(!batch_slot(true, 7, 8));
+    assert!(batch_slot(false, 7, 8));
+    assert!(!batch_slot(false, 8, 8));
+    assert_eq!(binding_retry(5), 300);
+    assert_eq!(direct_retry(5), 5000);
+    assert!(!retire_binding_hold(1, 2, true, true, true, true, false));
+    assert!(retire_binding_hold(1, 2, true, true, true, true, true));
+    assert_eq!(
+        manual_update(
+            Some("retained"),
+            Some(QueuedUpdate {
+                target: "queued",
+                started: false,
+                failed: false
+            }),
+            true,
+            false,
+            false,
+            true
+        ),
+        ManualUpdate::Schedule {
+            target: "retained",
+            followup: true
+        },
+    );
+    assert_eq!(
+        manual_update(
+            None,
+            Some(QueuedUpdate {
+                target: "queued",
+                started: false,
+                failed: true
+            }),
+            false,
+            true,
+            false,
+            true
+        ),
+        ManualUpdate::AlreadyActiveOrOpen,
+    );
+    assert_eq!(
+        runtime_hold("agent_runtime_ledger_hold"),
+        RuntimeHold::Ledger
+    );
+    assert_eq!(
+        runtime_hold("agent_runtime_ledger_hold: detail"),
+        RuntimeHold::Other
+    );
+    assert!(skill_locator(2048, "https", true, true, true, true));
+    assert!(!skill_locator(2048, "https", true, true, true, false));
+}
+
+#[test]
+fn skill_archive_and_locator_values_keep_the_existing_format() {
+    use cma_sandbox_ops::agent_skills::*;
+    assert!(safe_skill_id("component_2-A"));
+    assert!(!safe_skill_id("../component"));
+    assert!(canonical_ornn_version("0.9"));
+    assert!(!canonical_ornn_version("01.9"));
+    assert!(!canonical_ornn_version("1.2.3"));
+    assert!(safe_skill_name("Component name"));
+    assert!(!safe_skill_name(" trailing "));
+    assert!(canonical_sha256(&"a".repeat(64)));
+    assert!(!canonical_sha256(&"A".repeat(64)));
+    let origin = parse_platform_origin("https://example.invalid").unwrap();
+    assert_eq!(
+        skill_download_url(&origin, "component", "1.2").unwrap().as_str(),
+        "https://example.invalid/api/v1/proxy/s/ornn-api/api/v1/skills/component/versions/1.2/download"
+    );
+    assert!(parse_platform_origin("https://user@example.invalid").is_err());
+    assert!(skill_download_url(&origin, "../component", "1.2").is_err());
+}
+
+#[test]
+fn retry_and_failure_diagnostics_keep_public_classes() {
+    use cma_sandbox_ops::agent_worker::support::{adapter_failure, cleanup_failure};
+    use cma_sandbox_ops::lifecycle_failure::{
+        CauseClass, DetailCode, LifecycleAttempt, Origin, Phase,
+    };
+    use cma_sandbox_ops::work_retry::{agent_class, has_probe_delay};
+    use layer2_core::sandbox::{store::SandboxStoreError, work_retry::WorkRetryClass, AgentStatus};
+
+    assert_eq!(
+        agent_class(AgentStatus::Stopping),
+        WorkRetryClass::Maintenance
+    );
+    assert_eq!(agent_class(AgentStatus::Ready), WorkRetryClass::Interactive);
+    assert!(!has_probe_delay("malformed", "2026-09-05T00:00:00Z"));
+    let failure = adapter_failure(layer3_adapter::AdapterError::AccessRevoked);
+    assert_eq!(failure.class(), "agent_access_revoked");
+    assert!(!failure.is_retryable());
+    let failure = cleanup_failure(layer3_adapter::AdapterError::RuntimeLedgerHold(
+        "private".into(),
+    ));
+    assert!(failure.is_ledger_hold());
+    assert!(failure.is_retryable());
+    let attempt = LifecycleAttempt::new(Phase::Execution, None);
+    let failure = attempt.store(
+        Origin::Execute,
+        SandboxStoreError::Unavailable("private".into()),
+    );
+    assert_eq!(
+        failure.observation.cause_class,
+        CauseClass::StoreUnavailable
+    );
+    assert_eq!(failure.observation.detail_code, DetailCode::Suppressed);
+    assert!(failure.observation.detail_suppressed);
+    assert!(!format!("{failure:?}").contains("private"));
+}

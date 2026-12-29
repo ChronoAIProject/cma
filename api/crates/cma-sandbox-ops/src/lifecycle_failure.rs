@@ -18,11 +18,12 @@ use uuid::Uuid;
 macro_rules! closed_codes {
     ($name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-        pub(super) enum $name {
+        pub enum $name {
             $(#[serde(rename = $code)] $variant),+
         }
         impl $name {
-            pub(super) const fn as_str(self) -> &'static str {
+            // formal: blocked — Macro-generated closed Serde diagnostic labels | retry_and_failure_diagnostics_keep_public_classes
+            pub const fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $code),+ }
             }
         }
@@ -61,22 +62,29 @@ closed_codes!(DetailCode {
     StartupDeadline => "startup_store_deadline"
 });
 
-pub(super) const DISCOVERY_DEADLINE: &str = "discovery deadline";
-pub(crate) const OWNED_AGENT_DISCOVERY_DEADLINE: &str =
-    "ownership hint discovery exceeded its deadline";
+pub const DISCOVERY_DEADLINE: &str = "discovery deadline";
+pub const OWNED_AGENT_DISCOVERY_DEADLINE: &str = "ownership hint discovery exceeded its deadline";
 
-tokio::task_local! {
-    pub(super) static DISCOVERY_BATCH: Uuid;
+pub mod startup_codes {
+    pub const WRITE_CONFLICT: &str = "Agent startup MongoDB WriteConflict (112)";
+    pub const TRANSIENT_ABORT: &str = "Agent startup MongoDB TransientTransactionError";
+    pub const UNKNOWN_COMMIT: &str = "Agent startup MongoDB commit outcome unknown";
+    pub const DEADLINE: &str = "Agent startup transaction timed out";
 }
 
-pub(crate) fn discovery_batch_id() -> Option<Uuid> {
+tokio::task_local! {
+    pub static DISCOVERY_BATCH: Uuid;
+}
+
+// formal: blocked — Tokio task-local correlation lookup | retry_and_failure_diagnostics_keep_public_classes
+pub fn discovery_batch_id() -> Option<Uuid> {
     DISCOVERY_BATCH.try_with(|id| *id).ok()
 }
 
 /// Metadata is retained by the scheduler outside the spawned result as well.
 /// Only the continuation counter is shared, and only within this task attempt.
 #[derive(Clone)]
-pub(super) struct LifecycleAttempt {
+pub struct LifecycleAttempt {
     phase: Phase,
     id: Uuid,
     agent_hash: Option<String>,
@@ -86,14 +94,16 @@ pub(super) struct LifecycleAttempt {
 }
 
 impl LifecycleAttempt {
-    pub(super) fn new(phase: Phase, agent: Option<&AgentId>) -> Self {
+    // formal: blocked — Process identity, monotonic atomic attempt sequence and clock sample | retry_and_failure_diagnostics_keep_public_classes
+    pub fn new(phase: Phase, agent: Option<&AgentId>) -> Self {
         static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
         let sequence = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
         let local_id = (u128::from(std::process::id()) << 64) | u128::from(sequence);
         Self::with_identity(phase, agent, Uuid::from_u128(local_id))
     }
 
-    pub(super) fn admitted(keys: &DeterministicKeyTree, attempt: u32) -> Self {
+    // formal: blocked — Deterministic diagnostic key derivation for an admitted attempt | retry_and_failure_diagnostics_keep_public_classes
+    pub fn admitted(keys: &DeterministicKeyTree, attempt: u32) -> Self {
         Self::with_identity(
             Phase::Execution,
             None,
@@ -101,6 +111,7 @@ impl LifecycleAttempt {
         )
     }
 
+    // formal: blocked — Clock, optional exact Agent hash and atomic continuation initialization | retry_and_failure_diagnostics_keep_public_classes
     fn with_identity(phase: Phase, agent: Option<&AgentId>, id: Uuid) -> Self {
         Self {
             phase,
@@ -112,33 +123,40 @@ impl LifecycleAttempt {
         }
     }
 
-    pub(super) fn with_workspace_wait_revision(mut self, revision: u64) -> Self {
+    // formal: no decision — Retain the supplied workspace wait revision
+    pub fn with_workspace_wait_revision(mut self, revision: u64) -> Self {
         self.workspace_wait_revision = Some(revision);
         self
     }
 
-    pub(super) fn workspace_wait_revision(&self) -> Option<u64> {
+    // formal: blocked — Atomic continuation state gates the captured claim revision | retry_and_failure_diagnostics_keep_public_classes
+    pub fn workspace_wait_revision(&self) -> Option<u64> {
         self.workspace_wait_revision
             .filter(|_| self.continuation.load(Ordering::Relaxed) == 0)
     }
 
-    pub(super) fn continuation(&self, index: u8) {
+    // formal: blocked — Atomic store of bounded continuation index | retry_and_failure_diagnostics_keep_public_classes
+    pub fn continuation(&self, index: u8) {
         self.continuation.store(index.min(6), Ordering::Relaxed);
     }
 
-    pub(super) fn phase(&self) -> &'static str {
+    // formal: blocked — Project macro-generated diagnostic phase label | retry_and_failure_diagnostics_keep_public_classes
+    pub fn phase(&self) -> &'static str {
         self.phase.as_str()
     }
 
-    pub(super) fn id(&self) -> Uuid {
+    // formal: no decision — Return retained attempt UUID
+    pub fn id(&self) -> Uuid {
         self.id
     }
 
-    pub(super) fn elapsed_ms(&self) -> u64 {
+    // formal: blocked — Tokio Instant and Duration conversion saturates to u64 | retry_and_failure_diagnostics_keep_public_classes
+    pub fn elapsed_ms(&self) -> u64 {
         self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
     }
 
-    pub(super) fn correlation(&self) -> (Uuid, Option<&str>, u8) {
+    // formal: blocked — Project retained correlation and read shared atomic continuation index | retry_and_failure_diagnostics_keep_public_classes
+    pub fn correlation(&self) -> (Uuid, Option<&str>, u8) {
         (
             self.id,
             self.agent_hash.as_deref(),
@@ -146,6 +164,7 @@ impl LifecycleAttempt {
         )
     }
 
+    // formal: blocked — Closed diagnostic cause/detail codes and clock/atomic observations build privacy-bounded serialized fields | retry_and_failure_diagnostics_keep_public_classes
     fn observe(
         &self,
         origin: Origin,
@@ -169,8 +188,9 @@ impl LifecycleAttempt {
         }
     }
 
-    pub(super) fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
-        use crate::store::agent_worker_transaction::startup_transaction;
+    // formal: blocked — Legacy store error variants and exact transaction detail classifier | retry_and_failure_diagnostics_keep_public_classes
+    pub fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
+        use startup_codes as startup_transaction;
         let (cause, detail) = match &error {
             SandboxStoreError::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
             SandboxStoreError::TransactionCleanupCapacityExhausted => {
@@ -205,7 +225,8 @@ impl LifecycleAttempt {
         }
     }
 
-    pub(super) fn claim(&self, error: AgentWorkClaimError) -> LifecycleTaskFailure {
+    // formal: blocked — Legacy claim error variants and one exact captured revision eligibility | retry_and_failure_diagnostics_keep_public_classes
+    pub fn claim(&self, error: AgentWorkClaimError) -> LifecycleTaskFailure {
         let mut workspace_wait_retry_revision = None;
         let detail = match (&error.store_error, error.detail) {
             (
@@ -237,7 +258,8 @@ impl LifecycleAttempt {
         }
     }
 
-    pub(super) fn ownership(&self, origin: Origin, error: OwnershipError) -> LifecycleTaskFailure {
+    // formal: blocked — Legacy ownership refusal maps exact source-owned codes and compatible conflict result | retry_and_failure_diagnostics_keep_public_classes
+    pub fn ownership(&self, origin: Origin, error: OwnershipError) -> LifecycleTaskFailure {
         let (cause, detail) = match &error {
             OwnershipError::Stale => (CauseClass::OwnershipStale, DetailCode::NotApplicable),
             OwnershipError::IncompatibleProtocol => {
@@ -267,7 +289,8 @@ impl LifecycleAttempt {
         }
     }
 
-    pub(super) fn terminated(&self, panic: bool) -> FailureObservation {
+    // formal: blocked — Select closed cancellation or panic diagnostic with fixed suppressed detail | retry_and_failure_diagnostics_keep_public_classes
+    pub fn terminated(&self, panic: bool) -> FailureObservation {
         self.observe(
             Origin::Unspecified,
             if panic {
@@ -284,20 +307,22 @@ impl LifecycleAttempt {
     }
 }
 
-pub(super) fn diagnostic_id(keys: &DeterministicKeyTree, action: &str) -> Uuid {
+// formal: blocked — Deterministic key and UUID prefix conversion | retry_and_failure_diagnostics_keep_public_classes
+pub fn diagnostic_id(keys: &DeterministicKeyTree, action: &str) -> Uuid {
     let key = keys.supervisor_operation_key(action);
     // Keep the existing diagnostic wire type. The key has 64 ASCII hex digits.
     Uuid::parse_str(&key.as_str()[..32]).expect("derived key contains fixed hexadecimal digits")
 }
 
-pub(super) fn agent_hash(id: &AgentId) -> String {
+// formal: blocked — Library SHA-256 of exact Agent ID | retry_and_failure_diagnostics_keep_public_classes
+pub fn agent_hash(id: &AgentId) -> String {
     format!("{:x}", Sha256::digest(id.as_str().as_bytes()))
 }
 
 /// Only generated correlations, closed codes and bounded numeric fields can
 /// inhabit the serialized view. Arbitrary underlying error data has no slot.
 #[derive(Debug, Serialize)]
-pub(super) struct FailureObservation {
+pub struct FailureObservation {
     pub phase: Phase,
     pub origin: Origin,
     pub cause_class: CauseClass,
@@ -311,20 +336,22 @@ pub(super) struct FailureObservation {
     pub continuation_index: u8,
 }
 
-pub(super) struct LifecycleTaskFailure {
+pub struct LifecycleTaskFailure {
     compatibility_error: SandboxStoreError,
     pub observation: FailureObservation,
-    pub(super) workspace_wait_retry_revision: Option<u64>,
+    pub workspace_wait_retry_revision: Option<u64>,
 }
 
 impl LifecycleTaskFailure {
-    pub(super) fn into_compatibility(self) -> SandboxStoreError {
+    // formal: no decision — Return stored compatibility error
+    pub fn into_compatibility(self) -> SandboxStoreError {
         self.compatibility_error
     }
 }
 
 // Result assertions may use Debug; it must be the safe view, never the source.
 impl std::fmt::Debug for LifecycleTaskFailure {
+    // formal: blocked — Delegate formatting to privacy-bounded observed fields only | retry_and_failure_diagnostics_keep_public_classes
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.observation.fmt(formatter)
     }

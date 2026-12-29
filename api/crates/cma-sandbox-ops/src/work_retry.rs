@@ -3,45 +3,44 @@ use layer2_core::sandbox::work_retry::{
     WorkRetryClass, WorkRetryDecision, WorkRetryFailure, WORK_RETRY_PROBE_INTERVAL,
 };
 use layer2_core::sandbox::{Agent, AgentStatus};
-#[cfg(test)]
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::SystemTime;
 
-pub(crate) const fn agent_class(status: AgentStatus) -> WorkRetryClass {
+// formal: blocked — Project legacy AgentStatus to closed retry class | retry_and_failure_diagnostics_keep_public_classes
+pub const fn agent_class(status: AgentStatus) -> WorkRetryClass {
     match status {
         AgentStatus::Stopping | AgentStatus::Deleting => WorkRetryClass::Maintenance,
         _ => WorkRetryClass::Interactive,
     }
 }
 
-#[cfg(test)]
-pub(crate) fn sandbox_class(sandbox: &Sandbox) -> WorkRetryClass {
+// formal: blocked — Project legacy SandboxStatus to closed retry class | retry_and_failure_diagnostics_keep_public_classes
+pub fn sandbox_class(sandbox: &Sandbox) -> WorkRetryClass {
     match sandbox.status {
         SandboxStatus::Provisioning | SandboxStatus::Reviving => WorkRetryClass::Interactive,
         _ => WorkRetryClass::Maintenance,
     }
 }
 
-pub(super) fn replaced_runtime(detail: &str) -> bool {
-    matches!(
-        detail,
-        "bound runtime process was replaced; durable recovery is pending"
-            | "retiring native runtime process was replaced"
-    )
-}
+pub use crate::operation_rules::replaced_runtime;
 
 /// A prior long due time identifies an already published probe without a field
 /// that would make retained work unreadable to an older image.
-pub(crate) fn has_probe_delay(updated_at: &str, ready_at: &str) -> bool {
+// formal: core — Parse both legacy RFC3339 clocks, then compare the proved probe interval | operation_rules::published_probe
+pub fn has_probe_delay(updated_at: &str, ready_at: &str) -> bool {
     seconds_from_rfc3339(updated_at)
         .zip(seconds_from_rfc3339(ready_at))
         .is_some_and(|(updated, ready)| {
-            ready.saturating_sub(updated) >= WORK_RETRY_PROBE_INTERVAL.as_secs()
+            crate::operation_rules::published_probe(
+                updated,
+                ready,
+                WORK_RETRY_PROBE_INTERVAL.as_secs(),
+            )
         })
 }
 
-pub(super) struct RetryTelemetry {
+pub struct RetryTelemetry {
     worker: &'static str,
     step: &'static str,
     object_id: String,
@@ -52,7 +51,8 @@ pub(super) struct RetryTelemetry {
 }
 
 impl RetryTelemetry {
-    pub(super) fn agent(
+    // formal: blocked — Legacy Agent work/status projection, timestamp formatting and saturated attempt count | retry_and_failure_diagnostics_keep_public_classes
+    pub fn agent(
         agent: &Agent,
         failure: WorkRetryFailure,
         decision: WorkRetryDecision,
@@ -69,8 +69,8 @@ impl RetryTelemetry {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn sandbox(
+    // formal: blocked — Legacy Sandbox work/status projection, timestamp formatting and saturated attempt count | retry_and_failure_diagnostics_keep_public_classes
+    pub fn sandbox(
         sandbox: &Sandbox,
         failure: WorkRetryFailure,
         decision: WorkRetryDecision,
@@ -88,7 +88,8 @@ impl RetryTelemetry {
     }
 
     /// Call only after the fenced write is known to have committed.
-    pub(super) fn published(self) {
+    // formal: blocked — Metrics and tracing effects conditional on exact parked retry decision | retry_and_failure_diagnostics_keep_public_classes
+    pub fn published(self) {
         metrics::counter!("cma_work_retries_total", "worker" => self.worker,
             "step" => self.step, "failure_class" => self.failure.label(),
             "parked" => if self.parked { "true" } else { "false" })
@@ -99,7 +100,7 @@ impl RetryTelemetry {
             metrics::counter!("cma_work_parked_retries_total", "worker" => self.worker,
                 "step" => self.step, "failure_class" => self.failure.label())
             .increment(1);
-            tracing::warn!(worker = self.worker, object_id = %self.object_id, step = self.step,
+            tracing::warn!(target: "cma::sandbox::work_retry", worker = self.worker, object_id = %self.object_id, step = self.step,
                 failure_class = self.failure.label(), attempts = self.attempts,
                 next_probe_at = %self.ready_at, "Work retry budget exhausted; pending work parked");
         }

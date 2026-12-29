@@ -127,6 +127,7 @@ pub struct SandboxBillingState {
 }
 
 impl SandboxBillingState {
+    // formal: blocked — Persistent legacy Sandbox identity, deterministic effect-key/UUID library and owned JSON state initialization | funding_state_and_deadline_stay_with_exact_runtime_incarnation
     pub fn new(sandbox: &Sandbox, generation: u64) -> Self {
         let (source_operation, source_fence) = source_operation(sandbox);
         let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
@@ -155,6 +156,7 @@ impl SandboxBillingState {
         }
     }
 
+    // formal: blocked — Derive and store the operation identity from existing legacy Sandbox lease and exact new generation | generation_change_waits_for_coverage_and_evidence_then_requotes
     pub(super) fn start_generation(&mut self, sandbox: &Sandbox, generation: u64) {
         let (source_operation, source_fence) = source_operation(sandbox);
         let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
@@ -165,6 +167,7 @@ impl SandboxBillingState {
         self.window_slot = 0;
     }
 
+    // formal: blocked — Checked durable slot increment followed by deterministic operation-key and UUID library conversion | reservation_slot_is_stable_after_reload_and_preserves_legacy_operation
     pub(super) fn reserve_window_id(&mut self) -> Result<String, FundingError> {
         self.window_slot = self
             .window_slot
@@ -183,10 +186,12 @@ impl SandboxBillingState {
     }
 }
 
+// formal: blocked — SystemTime UNIX epoch conversion and pre-epoch fallback | funding_state_and_deadline_stay_with_exact_runtime_incarnation
 pub(super) fn seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
+// formal: blocked — Project legacy active lease and originating fence, otherwise build initial operation identity | funding_state_and_deadline_stay_with_exact_runtime_incarnation
 fn source_operation(sandbox: &Sandbox) -> (String, u64) {
     if let Some(lease) = sandbox.operation_lease() {
         return (lease.op_id.clone(), lease.originating_fence());
@@ -194,6 +199,7 @@ fn source_operation(sandbox: &Sandbox) -> (String, u64) {
     (format!("{}:initial", sandbox.id), 1)
 }
 
+// formal: blocked — Convert deterministic key prefix to provider UUID variant without changing receipt format | reserve_is_durable_idempotent_and_renews_only_at_boundary
 fn provider_uuid(key: DerivedOpKey) -> String {
     // The provider requires the version-4 bit pattern on the wire. The
     // remaining bits come from the deterministic funding key.
@@ -203,21 +209,23 @@ fn provider_uuid(key: DerivedOpKey) -> String {
         .to_string()
 }
 
+// formal: core — Project optional reserved and bound generations and historical high-water mark | funding_rules::funding_generation
 pub fn generation(sandbox: &Sandbox) -> u64 {
-    sandbox
-        .lifecycle
-        .runtime_provision
-        .as_ref()
-        .map(|r| r.generation)
-        .or_else(|| {
-            sandbox
-                .runtime
-                .as_ref()
-                .and_then(|r| r.provision_generation)
-        })
-        .unwrap_or(sandbox.lifecycle.runtime_generation_high_water.max(1))
+    funding_rules::funding_generation(
+        sandbox
+            .lifecycle
+            .runtime_provision
+            .as_ref()
+            .map(|r| r.generation),
+        sandbox
+            .runtime
+            .as_ref()
+            .and_then(|r| r.provision_generation),
+        sandbox.lifecycle.runtime_generation_high_water,
+    )
 }
 
+// formal: blocked — Project legacy profile resources and optional retained home capacity | funding_state_and_deadline_stay_with_exact_runtime_incarnation
 pub fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     Allocation {
         running: true,
@@ -231,26 +239,44 @@ pub fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     }
 }
 
+// formal: core — Project exact CPU, memory and disk values from legacy Allocation | funding_rules::funding_capacity
+pub(super) fn allocation_within(request: &Allocation, covered: &Allocation) -> bool {
+    funding_rules::funding_capacity(
+        (request.cpu_millis, request.memory_mib, request.disk_gib),
+        (covered.cpu_millis, covered.memory_mib, covered.disk_gib),
+    )
+}
+
+// formal: core — Project durable request and receipt identities, exact legacy Allocation equality, predecessor and interval into the qualification; allocate the fixed error | funding_rules::funding_receipt
 pub(super) fn validate_receipt(
     request: &ReserveRequest,
     receipt: &FundingWindow,
     previous: Option<&FundingWindow>,
 ) -> Result<(), FundingError> {
-    let duration = receipt.covered_until.checked_sub(receipt.covered_from);
-    if receipt.request_id != request.request_id
-        || receipt.quote_id != request.quote_id
-        || receipt.owner_id != request.owner_id
-        || receipt.sandbox_id != request.sandbox_id
-        || receipt.runtime_generation != request.runtime_generation
-        || receipt.allocation != request.allocation
-        || receipt.window_id.is_empty()
-        || duration.is_none_or(|d| d == 0 || d > request.seconds)
-        || previous.is_some_and(|p| {
-            receipt.covered_from < p.covered_until
-                || (p.runtime_generation == request.runtime_generation
-                    && receipt.covered_from != p.covered_until)
-        })
-    {
+    if !funding_rules::funding_receipt(
+        funding_rules::FundingTerms {
+            request: &request.request_id,
+            quote: &request.quote_id,
+            owner: &request.owner_id,
+            sandbox: &request.sandbox_id,
+            generation: request.runtime_generation,
+        },
+        request.seconds,
+        funding_rules::ReceiptTerms {
+            identity: funding_rules::FundingTerms {
+                request: &receipt.request_id,
+                quote: &receipt.quote_id,
+                owner: &receipt.owner_id,
+                sandbox: &receipt.sandbox_id,
+                generation: receipt.runtime_generation,
+            },
+            window: &receipt.window_id,
+            from: receipt.covered_from,
+            until: receipt.covered_until,
+        },
+        receipt.allocation == request.allocation,
+        previous.map(|p| (p.runtime_generation, p.covered_until)),
+    ) {
         return Err(FundingError::Invalid(
             "receipt differs from persisted request or coverage".into(),
         ));

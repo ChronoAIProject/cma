@@ -1,58 +1,43 @@
 //! Keep retry floors and failure budgets attached to the lifecycle status.
-use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision, WorkRetryFailure};
-use layer2_core::sandbox::AgentStatus;
+use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
+use layer2_core::sandbox::{Agent, AgentStatus};
 use std::time::Duration;
 
-use super::{Agent, AgentWorker, WorkerFailure};
+use super::WorkerFailure;
 
-impl AgentWorker {
-    pub(in crate::sandbox::agent_worker) fn failure_retry_delay(
-        &self,
-        agent: &Agent,
-        failure: &WorkerFailure,
-    ) -> Duration {
-        self.retry_decision(agent, failure, self.config.retry_delay)
-            .delay
-    }
-
-    pub(in crate::sandbox) fn retry_decision(
-        &self,
-        agent: &Agent,
-        failure: &WorkerFailure,
-        base: Duration,
-    ) -> WorkRetryDecision {
-        let minimum = if failure.is_runtime_hold() {
-            removal_delay(base.max(Duration::from_secs(30)), agent.work.attempts)
-        } else if agent.status == AgentStatus::Deleting {
-            removal_delay(base, agent.work.attempts)
-        } else {
-            base
+// formal: blocked — Legacy retry policy and Duration floor selection retain runtime hold and deletion protection | retry_and_failure_diagnostics_keep_public_classes
+pub fn retry_decision(
+    agent: &Agent,
+    failure: &WorkerFailure,
+    base: Duration,
+    work_retry_policy_enabled: bool,
+) -> WorkRetryDecision {
+    let minimum = if failure.is_runtime_hold() {
+        removal_delay(base.max(Duration::from_secs(30)), agent.work.attempts)
+    } else if agent.status == AgentStatus::Deleting {
+        removal_delay(base, agent.work.attempts)
+    } else {
+        base
+    };
+    if !work_retry_policy_enabled {
+        return WorkRetryDecision {
+            delay: minimum,
+            parked: false,
         };
-        if !self.config.work_retry_policy_enabled {
-            return WorkRetryDecision {
-                delay: minimum,
-                parked: false,
-            };
-        }
-        let mut decision = work_retry_policy(
-            crate::sandbox::work_retry::agent_class(agent.status),
-            failure.retry_kind,
-            agent.work.attempts,
-            base,
-        );
-        // Existing cleanup/runtime hold protection may be slower than an interactive
-        // grace period. Enabling this policy must never accelerate those paths.
-        decision.delay = decision.delay.max(minimum);
-        decision
     }
+    let mut decision = work_retry_policy(
+        crate::work_retry::agent_class(agent.status),
+        failure.retry_kind,
+        agent.work.attempts,
+        base,
+    );
+    // Existing cleanup/runtime hold protection may be slower than an interactive
+    // grace period. Enabling this policy must never accelerate those paths.
+    decision.delay = decision.delay.max(minimum);
+    decision
 }
 
-impl WorkerFailure {
-    pub(in crate::sandbox::agent_worker) fn retry_kind(&self) -> WorkRetryFailure {
-        self.retry_kind
-    }
-}
-
+// formal: blocked — Duration arithmetic with bounded shift retains the configured minimum | removal_backoff_keeps_first_retry_and_has_a_five_minute_ceiling
 fn removal_delay(base: Duration, attempts: u32) -> Duration {
     // Attempts are durable and reset when the lifecycle advances. A restart or
     // another worker therefore cannot reset the backoff for unchanged work.

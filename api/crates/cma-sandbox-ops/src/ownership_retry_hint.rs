@@ -2,13 +2,13 @@
 use layer2_core::AgentId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AdvisoryDecision {
+pub enum AdvisoryDecision {
     Proceed,
     Hold,
     Unavailable,
 }
 
 #[async_trait::async_trait]
-pub(crate) trait OwnershipRetryHints: Send + Sync {
+pub trait OwnershipRetryHints: Send + Sync {
     async fn preflight(&self, id: &AgentId) -> AdvisoryDecision;
 }

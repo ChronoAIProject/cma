@@ -1,31 +1,39 @@
-use super::super::lifecycle_failure::LifecycleAttempt;
-use super::super::ownership_retry_hint::AdvisoryDecision;
-use super::ScheduleOutcome;
+use crate::lifecycle_failure::LifecycleAttempt;
+use crate::ownership_retry_hint::AdvisoryDecision;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 #[cfg(test)]
 use std::future::Future;
 use tokio::time::Instant;
 
-pub(super) struct AttemptTiming {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScheduleOutcome {
+    Idle,
+    Completed,
+    RediscoverDueWait,
+    WorkspaceWaitRetrySuperseded,
+}
+
+pub struct AttemptTiming {
     started: Instant,
-    pub(super) startup_admission_ms: u64,
-    pub(super) preflight_ms: Option<u64>,
-    pub(super) preflight: Option<AdvisoryDecision>,
-    pub(super) inspection_ms: Option<u64>,
-    pub(super) ownership_acquire_ms: Option<u64>,
-    pub(super) preclaim_ms: Option<u64>,
-    pub(super) claim_ms: Option<u64>,
-    pub(super) execution_ms: Option<u64>,
-    pub(super) ownership_finish_ms: Option<u64>,
-    pub(super) operation: Option<MajorOpKind>,
-    pub(super) outcome: &'static str,
+    pub startup_admission_ms: u64,
+    pub preflight_ms: Option<u64>,
+    pub preflight: Option<AdvisoryDecision>,
+    pub inspection_ms: Option<u64>,
+    pub ownership_acquire_ms: Option<u64>,
+    pub preclaim_ms: Option<u64>,
+    pub claim_ms: Option<u64>,
+    pub execution_ms: Option<u64>,
+    pub ownership_finish_ms: Option<u64>,
+    pub operation: Option<MajorOpKind>,
+    pub outcome: &'static str,
     capture_ms: Option<u64>,
     captured: bool,
 }
 
 impl AttemptTiming {
-    pub(super) fn new() -> Self {
+    // formal: blocked — Clock sample and fixed attempt initialization | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    pub fn new() -> Self {
         Self {
             started: Instant::now(),
             startup_admission_ms: 0,
@@ -44,16 +52,14 @@ impl AttemptTiming {
         }
     }
 
-    pub(super) fn start_claim(&mut self) -> Instant {
+    // formal: blocked — Capture elapsed time before new claim clock sample | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    pub fn start_claim(&mut self) -> Instant {
         self.preclaim_ms = Some(elapsed_ms(self.started));
         Instant::now()
     }
 
     #[cfg(test)]
-    pub(super) async fn capture<T>(
-        &mut self,
-        capture: impl Future<Output = Option<T>>,
-    ) -> Option<T> {
+    pub async fn capture<T>(&mut self, capture: impl Future<Output = Option<T>>) -> Option<T> {
         let started = Instant::now();
         let result = capture.await;
         self.capture_ms = Some(elapsed_ms(started));
@@ -61,7 +67,8 @@ impl AttemptTiming {
         result
     }
 
-    pub(super) fn emit(&self, attempt: &LifecycleAttempt, ok: bool) {
+    // formal: blocked — Atomic correlation, Instant and tracing of measured and unmeasured time | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    pub fn emit(&self, attempt: &LifecycleAttempt, ok: bool) {
         let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
         let total_ms = elapsed_ms(self.started);
         let measured = self.preclaim_ms.unwrap_or_default()
@@ -95,7 +102,7 @@ impl AttemptTiming {
     }
 }
 
-pub(super) struct ScheduledTiming {
+pub struct ScheduledTiming {
     started: Instant,
     pacing_ms: u64,
     pacing_hold: bool,
@@ -103,7 +110,8 @@ pub(super) struct ScheduledTiming {
 }
 
 impl ScheduledTiming {
-    pub(super) fn new() -> Self {
+    // formal: blocked — Clock sample and fixed scheduled lifecycle initialization | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    pub fn new() -> Self {
         Self {
             started: Instant::now(),
             pacing_ms: 0,
@@ -112,12 +120,14 @@ impl ScheduledTiming {
         }
     }
 
-    pub(super) fn record_pacing(&mut self, hold: bool) {
+    // formal: blocked — Capture elapsed time and provided pacing outcome | retry_and_failure_diagnostics_keep_public_classes
+    pub fn record_pacing(&mut self, hold: bool) {
         self.pacing_ms = elapsed_ms(self.started);
         self.pacing_hold = hold;
     }
 
-    pub(super) fn record_continuation(
+    // formal: blocked — Atomic correlation, legacy store outcome and clock sample for continuation diagnostic | retry_and_failure_diagnostics_keep_public_classes
+    pub fn record_continuation(
         &mut self,
         attempt: &LifecycleAttempt,
         started: Instant,
@@ -137,7 +147,8 @@ impl ScheduledTiming {
         );
     }
 
-    pub(super) fn emit(&self, attempt: &LifecycleAttempt, outcome: Option<ScheduleOutcome>) {
+    // formal: blocked — Schedule outcome and current pacing observation choose diagnostic code and emit measured time | retry_and_failure_diagnostics_keep_public_classes
+    pub fn emit(&self, attempt: &LifecycleAttempt, outcome: Option<ScheduleOutcome>) {
         let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
         let outcome = match outcome {
             Some(ScheduleOutcome::Idle) if self.pacing_hold => "pacing_hold",
@@ -159,7 +170,8 @@ impl ScheduledTiming {
     }
 }
 
-pub(super) fn elapsed_ms(started: Instant) -> u64 {
+// formal: blocked — Tokio Instant and Duration millisecond conversion with u64 saturation | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+pub fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
 }
 

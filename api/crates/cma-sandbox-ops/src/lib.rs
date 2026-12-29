@@ -1,7 +1,14 @@
 //! Sandbox operation support, retained runtime inspection, and auxiliary model requests.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_skills;
 pub mod agent_worker {
+    pub mod acquisition_backoff;
+    pub mod attempt_timing;
+    pub mod cleanup_retry;
+    pub mod connection_recovery_progress;
+    pub mod ledger_telemetry;
+    pub mod support;
     pub mod create_completion;
     pub mod reconcile {
         pub mod maintenance;
@@ -12,19 +19,31 @@ pub mod agent_worker {
     pub mod startup_timing;
 }
 pub mod funding;
+pub mod funding_rules;
+pub mod lifecycle_failure;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
+pub mod operation_rules;
+pub mod ownership_retry_hint;
 pub mod policy;
+pub mod reconciliation_binding_holds;
+pub mod reconciliation_diagnostics;
+pub mod reconciliation_direct_update;
 pub mod reconciliation_interruption;
+pub mod reconciliation_loss_observation;
 pub mod reconciliation_runtime_proof;
+pub mod reconciliation_startup_batch;
+pub mod reconciliation_startup_targets;
 pub mod reconciliation_telemetry;
 pub mod reconciliation_transient;
+pub mod reconciliation_updates;
 pub mod retained_recovery;
 pub mod rules;
 pub mod runtime_attachment;
 pub mod runtime_mapping;
 pub mod suggestions;
 pub mod titles;
+pub mod work_retry;
 pub mod worker {
     pub mod lifecycle {
         pub mod tombstones;

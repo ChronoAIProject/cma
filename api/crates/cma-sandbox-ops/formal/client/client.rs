@@ -345,3 +345,241 @@ pub fn check_retained_pool_image_rule(original: &str) {
     assert(unbound@ == "original"@);
 }
 }
+
+use cma_sandbox_ops::funding_rules::*;
+
+verus! {
+pub fn check_funding_generation_rule() {
+    let result = funding_generation(Some(7), Some(6), 9);
+    assert(result == 7); // checks funding_generation_rule with check_funding_generation_rule in funding_generation_rule
+    let result = funding_generation(None, Some(6), 9);
+    assert(result == 6);
+    let result = funding_generation(None, None, 0);
+    assert(result == 1);
+}
+
+pub fn check_funding_subject_rule() {
+    let result = funding_subject("owner", "sandbox", "owner", "sandbox");
+    assert(result);
+    let result = funding_subject("owner", "sandbox", "foreign", "sandbox");
+    assert(!result); // checks funding_subject_rule with check_funding_subject_rule in funding_subject_rule
+}
+
+pub fn check_funding_runtime_rule() {
+    let result = funding_runtime(4, 4, Some(Some(4)), true);
+    assert(result);
+    let result = funding_runtime(4, 4, Some(None), true);
+    assert(!result); // checks funding_runtime_rule with check_funding_runtime_rule in funding_runtime_rule
+    let result = funding_runtime(4, 5, None, false);
+    assert(!result);
+}
+
+pub fn check_funding_completion_rule() {
+    let result = funding_completion(4, Some(Some(4)), true, 5);
+    assert(result == Completion::Current);
+    let result = funding_completion(4, Some(None), true, 4);
+    assert(result == Completion::Conflict); // checks funding_completion_rule with check_funding_completion_rule in funding_completion_rule
+    let result = funding_completion(4, Some(Some(3)), true, 5);
+    assert(result == Completion::Stale);
+    let result = funding_completion(4, Some(Some(5)), false, 4);
+    assert(result == Completion::Conflict);
+}
+
+pub fn check_funding_receipt_rule() {
+    proof { reveal_strlit("w"); }
+    let result = funding_receipt(
+        FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
+        ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 400, until: 700 },
+        true, Some((1, 400)),
+    );
+    assert(result);
+    let result = funding_receipt(
+        FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
+        ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 401, until: 701 },
+        true, Some((1, 400)),
+    );
+    assert(!result); // checks funding_receipt_rule with check_funding_receipt_rule in funding_receipt_rule
+}
+
+pub fn check_funding_advance_rule() {
+    let result = funding_advance(1, 2, false, false);
+    assert(result == GenerationAdvance::Advance);
+    let result = funding_advance(1, 2, false, true);
+    assert(result == GenerationAdvance::Retained); // checks funding_advance_rule with check_funding_advance_rule in funding_advance_rule
+    let result = funding_advance(u64::MAX, 1, false, false);
+    assert(result == GenerationAdvance::Overflow);
+    let result = funding_advance(1, 3, true, false);
+    assert(result == GenerationAdvance::NonConsecutive);
+}
+
+pub fn check_funding_current_rule() {
+    let result = funding_current(true, 400, 369);
+    assert(result == CurrentCoverage::Sufficient);
+    let result = funding_current(true, 400, 370);
+    assert(result == CurrentCoverage::Renew); // checks funding_current_rule with check_funding_current_rule in funding_current_rule
+    let result = funding_current(false, 400, 401);
+    assert(result == CurrentCoverage::AllocationExceeded);
+    let result = funding_current(true, 400, 400);
+    assert(result == CurrentCoverage::Expired);
+}
+
+pub fn check_funding_capacity_rule() {
+    let result = funding_capacity((10, 20, 2), (10, 20, 2));
+    assert(result);
+    let result = funding_capacity((10, 20, 3), (10, 20, 2));
+    assert(!result); // checks funding_capacity_rule with check_funding_capacity_rule in funding_capacity_rule
+}
+
+pub fn check_funding_live_rule() {
+    let result = funding_live(100, 103, 100);
+    assert(result);
+    let result = funding_live(100, 102, 100);
+    assert(!result); // checks funding_live_rule with check_funding_live_rule in funding_live_rule
+    let result = funding_live(101, 400, 100);
+    assert(!result);
+}
+
+pub fn check_funding_quote_rule() {
+    let result = funding_quote(true, true, 101, 100);
+    assert(result);
+    let result = funding_quote(true, true, 100, 100);
+    assert(!result); // checks funding_quote_rule with check_funding_quote_rule in funding_quote_rule
+    let result = funding_quote(true, false, 101, 100);
+    assert(!result);
+}
+pub fn check_funding_admission_rule() {
+    let result = funding_admission(AdmissionFacts { subject_matches: false, unbilled_generation: Some(1), stopped: true, current_generation: 1, target_generation: 1, retry_at: 500, now: 100, has_error: true });
+    assert(result == AdmissionDecision::Foreign);
+    let result = funding_admission(AdmissionFacts { subject_matches: true, unbilled_generation: Some(1), stopped: true, current_generation: 1, target_generation: 1, retry_at: 500, now: 100, has_error: true });
+    assert(result == AdmissionDecision::Unbilled); // checks funding_admission_rule with check_funding_admission_rule in funding_admission_rule
+    let result = funding_admission(AdmissionFacts { subject_matches: true, unbilled_generation: None, stopped: true, current_generation: 1, target_generation: 2, retry_at: 100, now: 100, has_error: true });
+    assert(result == AdmissionDecision::Fund);
+}
+
+pub fn check_evidence_step_rule() {
+    let result = evidence_step(EvidenceFacts { started_at: 100, ended_at: 400, covered_from: 100, covered_until: 400, observed_until: 100, previous_end: None, now: 400, allocation_fits: true, selected: 1023 });
+    assert(result == (EvidenceStep::Include { end: 400, complete: true }));
+    let result = evidence_step(EvidenceFacts { started_at: 100, ended_at: 400, covered_from: 100, covered_until: 400, observed_until: 100, previous_end: None, now: 400, allocation_fits: true, selected: 1024 });
+    assert(result == EvidenceStep::TooMany); // checks evidence_step_rule with check_evidence_step_rule in evidence_step_rule
+    let result = evidence_step(EvidenceFacts { started_at: 101, ended_at: 401, covered_from: 100, covered_until: 400, observed_until: 100, previous_end: None, now: 400, allocation_fits: false, selected: 1024 });
+    assert(result == EvidenceStep::Future);
+}
+
+pub fn check_missing_retry_rule() {
+    let result = missing_retry(500, 30);
+    assert(result == 560); // checks missing_retry_rule with check_missing_retry_rule in missing_retry_rule
+    let result = missing_retry(500, 120);
+    assert(result == 620);
+    let result = missing_retry(u64::MAX, 120);
+    assert(result == i64::MAX as u64);
+}
+
+}
+
+use cma_sandbox_ops::operation_rules::*;
+
+verus! {
+pub fn check_replaced_runtime_rule() {
+    let result = replaced_runtime("retiring native runtime process was replaced");
+    assert(result); // checks replaced_runtime_rule with check_replaced_runtime_rule in replaced_runtime_rule
+    let result = replaced_runtime("retiring native runtime process was replaced (other)");
+    assert(!result);
+}
+
+pub fn check_published_probe_rule() {
+    let result = published_probe(100, 130, 30);
+    assert(result); // checks published_probe_rule with check_published_probe_rule in published_probe_rule
+    let result = published_probe(100, 129, 30);
+    assert(!result);
+    let result = published_probe(100, 1, 30);
+    assert(!result);
+}
+
+pub fn check_acquisition_delay_rule() {
+    let result = acquisition_delay(true, Some(8), false);
+    assert(result == 16);
+    let result = acquisition_delay(true, Some(8), true);
+    assert(result == 4); // checks acquisition_delay_rule with check_acquisition_delay_rule in acquisition_delay_rule
+    let result = acquisition_delay(false, Some(8), false);
+    assert(result == 0);
+}
+
+pub fn check_observation_progress_rule() {
+    let result = observation_progress((8, 10), (9, 10));
+    assert(result);
+    let result = observation_progress((8, 10), (9, 9));
+    assert(!result); // checks observation_progress_rule with check_observation_progress_rule in observation_progress_rule
+}
+
+pub fn check_cleanup_lease_rule() {
+    let result = cleanup_lease("holder", "holder", 7, 7, true);
+    assert(result);
+    let result = cleanup_lease("holder", "holder", 0, 0, true);
+    assert(!result); // checks cleanup_lease_rule with check_cleanup_lease_rule in cleanup_lease_rule
+    let result = cleanup_lease("holder", "holder", 7, 7, false);
+    assert(!result);
+}
+
+pub fn check_batch_slot_rule() {
+    let result = batch_slot(false, 7, 8);
+    assert(result);
+    let result = batch_slot(true, 7, 8);
+    assert(!result); // checks batch_slot_rule with check_batch_slot_rule in batch_slot_rule
+    let result = batch_slot(false, 8, 8);
+    assert(!result);
+}
+
+pub fn check_binding_retry_rule() {
+    let result = binding_retry(5);
+    assert(result == 300); // checks binding_retry_rule with check_binding_retry_rule in binding_retry_rule
+    let result = binding_retry(4);
+    assert(result == 240);
+    let result = binding_retry(0);
+    assert(result == 30);
+}
+
+pub fn check_direct_retry_rule() {
+    let result = direct_retry(5);
+    assert(result == 5000); // checks direct_retry_rule with check_direct_retry_rule in direct_retry_rule
+    let result = direct_retry(4);
+    assert(result == 2000);
+    let result = direct_retry(0);
+    assert(result == 250);
+}
+
+pub fn check_manual_update_rule() {
+    let result = manual_update(Some("retained"), Some(QueuedUpdate { target: "queued", started: false, failed: false }), true, false, false, true);
+    assert(match result { ManualUpdate::Schedule { target, followup } => followup && target@ == "retained"@, _ => false }); // checks manual_update_rule with check_manual_update_rule in manual_update_rule
+    let result = manual_update(None, Some(QueuedUpdate { target: "queued", started: false, failed: true }), false, true, false, true);
+    assert(result == ManualUpdate::AlreadyActiveOrOpen);
+    let result = manual_update(Some("retained"), None, false, true, false, true);
+    assert(result == ManualUpdate::None);
+}
+
+pub fn check_runtime_hold_rule() {
+    let result = runtime_hold("agent_runtime_ledger_hold");
+    assert(result == RuntimeHold::Ledger); // checks runtime_hold_rule with check_runtime_hold_rule in runtime_hold_rule
+    let result = runtime_hold("agent_runtime_startup_hold");
+    assert(result == RuntimeHold::Startup);
+    let result = runtime_hold("agent_runtime_ledger_hold: detail");
+    assert(result == RuntimeHold::Other);
+}
+
+pub fn check_skill_locator_rule() {
+    let result = skill_locator(2048, "https", true, true, true, true);
+    assert(result);
+    let result = skill_locator(18, "https", true, true, true, false);
+    assert(!result); // checks skill_locator_rule with check_skill_locator_rule in skill_locator_rule
+    let result = skill_locator(2049, "https", true, true, true, true);
+    assert(!result);
+}
+
+pub fn check_retire_binding_hold_rule() {
+    let result = retire_binding_hold(9, 9, true, true, true, true, true);
+    assert(result);
+    let result = retire_binding_hold(9, 10, true, true, true, true, false);
+    assert(!result); // checks retire_binding_hold_rule with check_retire_binding_hold_rule in retire_binding_hold_rule
+    let result = retire_binding_hold(11, 10, true, true, true, true, true);
+    assert(!result);
+}
+}

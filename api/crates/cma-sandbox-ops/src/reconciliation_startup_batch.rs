@@ -3,16 +3,17 @@ use std::{collections::BTreeSet, future::Future};
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
 
-pub(in crate::sandbox::reconciliation) struct Report<E> {
-    pub(in crate::sandbox::reconciliation) started: usize,
-    pub(in crate::sandbox::reconciliation) settled: usize,
-    pub(in crate::sandbox::reconciliation) deferred: usize,
-    pub(in crate::sandbox::reconciliation) peak: usize,
-    pub(in crate::sandbox::reconciliation) settled_prefix: usize,
-    pub(in crate::sandbox::reconciliation) error: Option<E>,
+pub struct Report<E> {
+    pub started: usize,
+    pub settled: usize,
+    pub deferred: usize,
+    pub peak: usize,
+    pub settled_prefix: usize,
+    pub error: Option<E>,
 }
 
-pub(in crate::sandbox::reconciliation) async fn run<T, E, F, Fut>(
+// formal: blocked — FuturesUnordered and BTreeSet admit bounded work and drain the settled prefix after error or shutdown; slot predicate is proved | observed_error_closes_admission_and_drains_held_siblings_before_return
+pub async fn run<T, E, F, Fut>(
     items: impl IntoIterator<Item = T>,
     limit: usize,
     stopping: impl Fn() -> bool,
@@ -36,7 +37,9 @@ where
     };
     loop {
         // An observed error permanently closes admission, including while draining.
-        while report.error.is_none() && active.len() < limit && !stopping() {
+        while crate::operation_rules::batch_slot(report.error.is_some(), active.len(), limit)
+            && !stopping()
+        {
             let Some((index, item)) = items.next() else {
                 break;
             };
@@ -66,4 +69,4 @@ where
 
 #[cfg(test)]
 #[path = "reconciliation_startup_batch_tests.rs"]
-pub(in crate::sandbox::reconciliation) mod tests;
+mod tests;
