@@ -39,7 +39,7 @@ pub(super) async fn open(
     let Some(response_id) = receipt.response_id.as_ref().map(ToString::to_string) else {
         return error::unavailable();
     };
-    let Some(next) = after.map_or(Some(0), |value| value.checked_add(1)) else {
+    let Some(next) = crate::replay_rules::initial_paged_replay(after) else {
         return error::field(
             "starting_after",
             "invalid_replay_cursor",

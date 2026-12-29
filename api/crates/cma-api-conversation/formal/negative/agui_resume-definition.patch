@@ -1,11 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -45,7 +45,7 @@
-         result: Option<u64>,
-     ) -> bool {
+@@ -47,3 +47,3 @@
          match result {
 -            Some(after) => after == header.unwrap_or(query_after)
 +            Some(after) => after == query_after
                  && match (header, turn) {
-                     (Some(_), Some(turn_id)) => turn_id > 0 && after >= turn_id as int - 1,
-                     _ => true,

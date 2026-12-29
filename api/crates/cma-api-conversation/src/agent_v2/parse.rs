@@ -1,10 +1,12 @@
 use super::error::Error;
+use crate::decimal_cursor::parse_decimal;
+use crate::replay_rules::{event_query_fits, snapshot_limit};
 use axum::http::HeaderMap;
 use std::collections::BTreeMap;
 
 fn query(raw: Option<String>, allowed: &[&str]) -> Result<BTreeMap<String, String>, Error> {
     let raw = raw.unwrap_or_default();
-    if raw.len() > 1024 {
+    if !event_query_fits(raw.len()) {
         return Err(Error::Query);
     }
     let entries: Vec<(String, String)> =
@@ -24,12 +26,7 @@ pub(super) fn snapshot(raw: Option<String>) -> Result<(u16, Option<String>), Err
     let mut query = query(raw, &["limit", "page_cursor"])?;
     let limit = match query.remove("limit") {
         None => 100,
-        Some(value) => value
-            .parse::<u16>()
-            .ok()
-            .filter(|n| (1..=200).contains(n))
-            .filter(|n| n.to_string() == value)
-            .ok_or(Error::Query)?,
+        Some(value) => snapshot_limit(parse_decimal(&value)).ok_or(Error::Query)?,
     };
     Ok((limit, query.remove("page_cursor")))
 }

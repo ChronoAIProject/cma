@@ -1,11 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -197,7 +197,7 @@
-     if !exact_incarnation {
-         return Err(CursorRefusal::WrongIncarnation);
+@@ -247,3 +247,3 @@
      }
 -    if sequence > head {
 +    if sequence >= head {
          return Err(CursorRefusal::BeyondHead);
-     }
-     Ok(sequence)

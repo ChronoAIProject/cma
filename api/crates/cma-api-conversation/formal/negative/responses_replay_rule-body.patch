@@ -1,11 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -284,7 +284,7 @@
-         ReplayHeader::Sequence(cursor) => cursor,
-     };
+@@ -334,3 +334,3 @@
      if let Some(query) = query {
 -        if query != header {
 +        if query == header {
              return Err(ReplayRefusal::Disagreement);
-         }
-     }

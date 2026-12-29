@@ -92,6 +92,27 @@ verus! {
             ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
     }
 
+    pub open spec fn event_query_rule(bytes: usize) -> bool {
+        bytes <= 1_024
+    }
+
+    pub open spec fn snapshot_limit_rule(decoded: Option<u64>, limit: Option<u16>) -> bool {
+        let value = decoded.unwrap_or(0);
+        let allowed = 1 <= value <= 200;
+        match limit {
+            Some(limit) => allowed && limit as u64 == value,
+            None => !allowed,
+        }
+    }
+
+    pub open spec fn initial_paged_replay_rule(after: Option<u64>, next: Option<u64>) -> bool {
+        match (after, next) {
+            (None, _) => next == Some(0),
+            (Some(last), Some(next)) => next as int == last + 1,
+            (Some(last), None) => last == u64::MAX,
+        }
+    }
+
     pub open spec fn launch_step_rule(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
         if same_launch && previous < seq {
             Some(seq)
@@ -171,6 +192,33 @@ pub enum CursorRefusal {
     Malformed,
     WrongIncarnation,
     BeyondHead,
+}
+
+// Rule — Accept at most 1,024 raw query bytes before decoding any Agent event query.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_query_rule(bytes)))]
+pub fn event_query_fits(bytes: usize) -> bool {
+    bytes <= 1024
+}
+
+// Rule — An explicit Agent snapshot limit is a decoded number from 1 through 200.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_limit_rule(decoded, result)))]
+pub fn snapshot_limit(decoded: Option<u64>) -> Option<u16> {
+    let Some(value) = decoded else {
+        return None;
+    };
+    if value == 0 || value > 200 {
+        return None;
+    }
+    Some(value as u16)
+}
+
+// Rule — A paged Responses replay begins at zero or strictly after the supplied sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_paged_replay_rule(after, result)))]
+pub fn initial_paged_replay(after: Option<u64>) -> Option<u64> {
+    match after {
+        Some(last) => last.checked_add(1),
+        None => Some(0),
+    }
 }
 
 /// Release a stored Launch event only for this Launch and strictly after the previous event.

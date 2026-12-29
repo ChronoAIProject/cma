@@ -1,22 +1,25 @@
 use std::sync::Arc;
 
 use axum::{body::Body, http::Request, Router};
-use cma_api_conversation::{agent_v2, agui};
+use cma_api_conversation::{agent_v2, agui, responses};
 use cma_api_rest::{agent_page::AgentPageOrigin, AgentConversationState, AuthenticatedSubject};
 use layer2_core::{
+    ids::{AgentCommandId, AgentResponseId},
     profiles::{
         store::InMemoryProfileStore, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
     },
     resource_access::{
         CallerContext, CredentialContext, CredentialSource, MembershipError, OrganizationAuthority,
-        OrganizationChoice, ResourceAccessService, ResourceActor,
+        OrganizationChoice, ResourceAccessService, ResourceActor, ResourcePolicyFence,
     },
     sandbox::{
         agent_io::{
-            AgentAuthorizationRevision, AgentCommandAdmissionAuthority, AgentCommandService,
-            AgentOwner, CommandAuthorizationError,
+            command_key_digest, AgentAuthorizationRevision, AgentCommand,
+            AgentCommandAdmissionAuthority, AgentCommandEnvelope, AgentCommandService,
+            AgentCommandSource, AgentCommandStore, AgentOwner, AgentSourceKind,
+            CommandAuthorizationError, CommandReservation, AGENT_IO_SCHEMA_VERSION,
         },
-        store::{InMemorySandboxStore, SandboxStore, WorkspaceStore},
+        store::{InMemorySandboxStore, SandboxMutationGuard, SandboxStore, WorkspaceStore},
         AgentContextService, AgentOperationService, AgentReadService, AgentRuntimeConnection,
         AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
         FixedSandboxCredentialPrerequisite, Sandbox, SandboxPolicy, SandboxResourceReadError,
@@ -29,6 +32,60 @@ use layer2_core::{
 mod records;
 
 pub(crate) const EVENTS: &str = "/api/v2/agents/agt_fixture/events";
+
+async fn seed_response(
+    store: &InMemorySandboxStore,
+    sandbox: &Sandbox,
+    agent: &layer2_core::sandbox::Agent,
+) {
+    let command = AgentCommand::message("fixture turn");
+    store
+        .reserve_command(CommandReservation {
+            binding: None,
+            envelope: AgentCommandEnvelope {
+                continuation: None,
+                schema_version: AGENT_IO_SCHEMA_VERSION,
+                command_id: AgentCommandId("cmd_replay_fixture".into()),
+                agent_id: agent.id.clone(),
+                owner: AgentOwner::Person {
+                    subject: agent.owner.clone(),
+                },
+                actor: ResourceActor::Api {
+                    subject: agent.owner.clone(),
+                    delegation_id: None,
+                },
+                source: AgentCommandSource {
+                    kind: AgentSourceKind::Api,
+                    reference: "fixture".into(),
+                },
+                correlation_id: "fixture-replay".into(),
+                request_fingerprint: command.fingerprint().unwrap(),
+                command,
+                authorization: AgentAuthorizationRevision {
+                    replay_principal: None,
+                    authority_id: "test-custody".into(),
+                    policy_revision: 1,
+                    grant_revision: None,
+                },
+            },
+            key_sha256: command_key_digest("fixture-replay").unwrap(),
+            response_id: Some(AgentResponseId("resp_fixture".into())),
+            admitted_at: records::NOW.into(),
+            queue_deadline: "2030-09-05T00:00:00Z".into(),
+            queue_capacity: 64,
+            expected_agent_revision: agent.revision,
+            parent: SandboxMutationGuard::capture(sandbox),
+            policy: ResourcePolicyFence {
+                sandbox_id: sandbox.id.clone(),
+                sandbox_created_at: sandbox.created_at.clone(),
+                policy_revision: 0,
+            },
+            authority_deadline: None,
+            admission_audit: None,
+        })
+        .await
+        .unwrap();
+}
 
 struct ReadOnly;
 
@@ -88,7 +145,7 @@ impl AgentCommandAdmissionAuthority for ReadOnly {
     }
 }
 
-pub(crate) async fn router() -> Router {
+pub(crate) async fn router(seed_paged_response: bool) -> Router {
     let store = Arc::new(InMemorySandboxStore::default());
     let profiles = Arc::new(InMemoryProfileStore::default());
     let sandbox = records::sandbox("sbx_route", records::OWNER);
@@ -99,9 +156,12 @@ pub(crate) async fn router() -> Router {
         workspace_profile: WorkspaceProfileRef::new(workspace.profile.id.clone(), 2),
         agent_profile: AgentProfileRef::new(agent.profile.id.clone(), 1),
     };
-    store.create_sandbox(sandbox).await.unwrap();
+    store.create_sandbox(sandbox.clone()).await.unwrap();
     store.create_workspace(workspace).await.unwrap();
-    records::insert_agent(&store, agent, vec![]).await;
+    records::insert_agent(&store, agent.clone(), vec![]).await;
+    if seed_paged_response {
+        seed_response(&store, &sandbox, &agent).await;
+    }
     let ports = Arc::new(ReadOnly);
     let access = Arc::new(ResourceAccessService::new(store.clone(), ports.clone()));
     let reads =
@@ -125,8 +185,13 @@ pub(crate) async fn router() -> Router {
         profiles,
         Arc::new(defaults),
     );
+    let origin = AgentPageOrigin::new("https://cma.example").unwrap();
+    let replay = responses::v2::router(
+        responses::v2::ResponsesV2State::new(origin.clone(), commands.clone(), reads.clone())
+            .with_paged_events(true),
+    );
     agui::router(AgentConversationState::new(
-        AgentPageOrigin::new("https://cma.example").unwrap(),
+        origin,
         reads.clone(),
         operations,
         context,
@@ -134,6 +199,7 @@ pub(crate) async fn router() -> Router {
     .merge(agent_v2::router(agent_v2::AgentV2State::new(
         reads, commands,
     )))
+    .merge(replay)
 }
 
 pub(crate) fn request(path: &str, last_event_id: Option<&str>) -> Request<Body> {

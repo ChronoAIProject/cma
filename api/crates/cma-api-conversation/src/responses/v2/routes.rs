@@ -473,7 +473,7 @@ pub(super) async fn replay(
         Ok(value) => value,
         Err(value) => return *value,
     };
-    if after == Some(u64::MAX) {
+    if crate::replay_rules::initial_paged_replay(after).is_none() {
         return error::field(
             "starting_after",
             "invalid_replay_cursor",

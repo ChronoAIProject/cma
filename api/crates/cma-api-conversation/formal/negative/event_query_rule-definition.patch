@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -95,3 +95,3 @@
+     pub open spec fn event_query_rule(bytes: usize) -> bool {
+-        bytes <= 1_024
++        bytes < 1_024
+     }

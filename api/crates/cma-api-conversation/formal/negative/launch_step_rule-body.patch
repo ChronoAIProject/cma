@@ -1,11 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -176,7 +176,7 @@
- /// Release a stored Launch event only for this Launch and strictly after the previous event.
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_step_rule(previous, same_launch, seq)))]
+@@ -226,3 +226,3 @@
  pub fn launch_step(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
 -    if !same_launch || seq <= previous {
 +    if !same_launch || seq < previous {
          return None;
-     }
-     Some(seq)

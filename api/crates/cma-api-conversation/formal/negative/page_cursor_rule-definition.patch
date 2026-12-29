@@ -1,11 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -78,7 +78,7 @@
-                 } else if exact_incarnation && start < end {
-                     Err(CursorRefusal::BeyondHead)
+@@ -80,3 +80,3 @@
                  } else if exact_incarnation {
 -                    Err(CursorRefusal::Malformed)
 +                    Err(CursorRefusal::BeyondHead)
                  } else {
-                     Err(CursorRefusal::WrongIncarnation)
-                 }

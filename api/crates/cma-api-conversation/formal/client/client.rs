@@ -1,7 +1,7 @@
 use cma_api_conversation::{
-    agui_query_position, agui_reconnect_position, decimal_value, event_cursor, launch_step,
-    page_cursor, parse_decimal_bytes, responses_replay_cursor, valid_incarnation, CursorRefusal,
-    ReplayHeader, ReplayRefusal,
+    agui_query_position, agui_reconnect_position, decimal_value, event_cursor, event_query_fits,
+    initial_paged_replay, launch_step, page_cursor, parse_decimal_bytes, responses_replay_cursor,
+    snapshot_limit, valid_incarnation, CursorRefusal, ReplayHeader, ReplayRefusal,
 };
 use vstd::prelude::*;
 
@@ -58,6 +58,31 @@ verus! {
         assert(conflict == Err(ReplayRefusal::Disagreement));
         let accepted = responses_replay_cursor(Ok(Some(10)), ReplayHeader::Sequence(10));
         assert(accepted == Ok(Some(10)));
+    }
+
+    pub fn check_event_query() {
+        let fits = event_query_fits(1024);
+        assert(fits); // checks event_query_rule with check_event_query in agent_event_query_and_snapshot_limit_are_bounded
+        let too_many = event_query_fits(1025);
+        assert(!too_many);
+    }
+
+    pub fn check_snapshot_limit() {
+        let limit = snapshot_limit(Some(200));
+        assert(limit == Some(200)); // checks snapshot_limit_rule with check_snapshot_limit in agent_event_query_and_snapshot_limit_are_bounded
+        let too_many = snapshot_limit(Some(201));
+        assert(too_many.is_none());
+        let zero = snapshot_limit(Some(0));
+        assert(zero.is_none());
+    }
+
+    pub fn check_initial_paged_replay() {
+        let full = initial_paged_replay(Some(u64::MAX));
+        assert(full.is_none()); // checks initial_paged_replay_rule with check_initial_paged_replay in responses_paged_replay_refuses_a_cursor_without_a_successor
+        let last = initial_paged_replay(Some(u64::MAX - 1));
+        assert(last == Some(u64::MAX));
+        let first = initial_paged_replay(None);
+        assert(first == Some(0));
     }
 
     pub fn check_launch_step() {

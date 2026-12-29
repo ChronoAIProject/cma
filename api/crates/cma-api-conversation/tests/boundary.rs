@@ -209,7 +209,7 @@ async fn expect_problem(router: &axum::Router, request: Request<Body>, status: u
 
 #[tokio::test]
 async fn agent_event_refuses_a_foreign_cursor_before_its_bound() {
-    let router = agent::router().await;
+    let router = agent::router(false).await;
     let cursor = format!("ag1.{}.18446744073709551615", "a".repeat(64));
     let path = format!("{}?follow=false", agent::EVENTS);
     expect_problem(
@@ -231,7 +231,7 @@ async fn agent_event_refuses_a_foreign_cursor_before_its_bound() {
 
 #[tokio::test]
 async fn agent_event_refuses_an_uppercase_incarnation() {
-    let router = agent::router().await;
+    let router = agent::router(false).await;
     let path = format!("{}?follow=false", agent::EVENTS);
     let cursor = format!("ag1.{}.2", INCARNATION.to_ascii_uppercase());
     expect_problem(
@@ -252,7 +252,7 @@ async fn agent_event_refuses_an_uppercase_incarnation() {
 
 #[tokio::test]
 async fn agent_page_refuses_reversed_range_before_its_bound() {
-    let router = agent::router().await;
+    let router = agent::router(false).await;
     let path = format!(
         "{}/snapshot?page_cursor=ags1.{INCARNATION}.3.3",
         agent::EVENTS
@@ -279,7 +279,7 @@ async fn agent_page_refuses_reversed_range_before_its_bound() {
 
 #[tokio::test]
 async fn agui_refuses_conflicting_replay_positions() {
-    let router = agent::router().await;
+    let router = agent::router(false).await;
     let path = "/api/v1/agui/events?thread_id=agt_fixture&follow=false";
     for (query, header) in [
         ("&turn_id=3&last_seq_no=1&starting_after=4", Some("2")),
@@ -294,4 +294,58 @@ async fn agui_refuses_conflicting_replay_positions() {
         )
         .await;
     }
+}
+
+#[tokio::test]
+async fn agent_event_query_and_snapshot_limit_are_bounded() {
+    let router = agent::router(false).await;
+    let valid_query = format!("limit=200{}", "&".repeat(1_015));
+    let accepted = router
+        .clone()
+        .oneshot(agent::request(
+            &format!("{}/snapshot?{valid_query}", agent::EVENTS),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), 200);
+    let bytes = to_bytes(accepted.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["agent_id"], "agt_fixture");
+    assert_eq!(body["through_cursor"], format!("ag1.{INCARNATION}.2"));
+    assert_eq!(body["next_page_cursor"], Value::Null);
+    for query in [
+        format!("{valid_query}&"),
+        "limit=201".into(),
+        "limit=0".into(),
+        "limit=0200".into(),
+    ] {
+        expect_problem(
+            &router,
+            agent::request(&format!("{}/snapshot?{query}", agent::EVENTS), None),
+            400,
+            "invalid_agent_events_query",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn responses_paged_replay_refuses_a_cursor_without_a_successor() {
+    let router = agent::router(true).await;
+    let path = "/api/v2/responses/resp_fixture/events?starting_after=18446744073709551615";
+    let response = router.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(response.status(), 422);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        body,
+        json!({"error":{
+            "type":"invalid_request_error",
+            "code":"invalid_replay_cursor",
+            "message":"The replay cursor is out of range.",
+            "param":"starting_after"
+        }})
+    );
 }

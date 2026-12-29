@@ -1,11 +1,7 @@
 --- a/src/decimal_cursor.rs
 +++ b/src/decimal_cursor.rs
-@@ -22,7 +22,7 @@
-     ))]
-     while index < bytes.len() {
+@@ -24,3 +24,3 @@
          let byte = bytes[index];
 -        if !byte.is_ascii_digit() {
 +        if !byte.is_ascii_digit() || byte == b'1' {
              return None;
-         }
-         let next = u128::from(parsed) * 10 + u128::from(byte - b'0');
