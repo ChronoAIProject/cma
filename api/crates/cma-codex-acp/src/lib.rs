@@ -14,9 +14,13 @@ mod wire_ids;
 
 pub use message_kind::{classify_message, MessageKind};
 pub use mode_preset::{mode_from_native_policy, ModePreset};
-pub use open_completion_challenge::{is_valid_open_completion_challenge, is_valid_server_name};
+pub use open_completion_challenge::{
+    is_valid_open_completion_challenge, is_valid_server_name, valid_binding_servers,
+};
 pub use permission_selection::translate_permission_selection;
-pub use prompt_routing::{buffered_frame_fits, route_prompt_frame, PromptBufferBytes, PromptRoute};
+pub use prompt_routing::{
+    buffered_frame_fits, matches_bound_turn, route_prompt_frame, PromptBufferBytes, PromptRoute,
+};
 pub use rpc_id::RpcId;
 pub use session_open_plan::{
     needs_history_read, plan_native_open, queued_session_valid, record_workspace_matches,

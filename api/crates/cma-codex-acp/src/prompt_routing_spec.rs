@@ -19,6 +19,11 @@ pub open spec fn buffered_frame_rule(count: int, buffered: int, frame: int, resu
     result == (count < 128 && buffered + frame <= 1048576)
 }
 
+pub open spec fn turn_identity_rule(observed: (Option<&str>, Option<&str>), bound: (&str, &str), result: bool) -> bool {
+    result == (observed.0.is_some() && observed.1.is_some()
+        && (observed.0->Some_0@, observed.1->Some_0@) == (bound.0@, bound.1@))
+}
+
 impl PromptBufferBytes {
     #[verifier::type_invariant]
     spec fn bounded(self) -> bool {

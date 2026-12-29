@@ -38,6 +38,11 @@ pub fn buffered_frame_fits(count: usize, buffered: usize, frame: usize) -> bool 
     count < 128 && frame <= (1024_usize * 1024).saturating_sub(buffered)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_identity_rule(observed, bound, result)))]
+pub fn matches_bound_turn(observed: (Option<&str>, Option<&str>), bound: (&str, &str)) -> bool {
+    matches!(observed, (Some(thread), Some(turn)) if thread == bound.0 && turn == bound.1)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct PromptBufferBytes(usize);

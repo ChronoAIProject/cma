@@ -34,7 +34,7 @@ items = ["RpcId", "RpcId::Int", "RpcId::Int::0", "RpcId::Str", "RpcId::Str::0", 
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Check the challenge carried by an open-completion read or current request before the bridge reads its completion records."
-items = ["is_valid_open_completion_challenge", "is_valid_server_name", "is_valid_digest", "is_valid_dispatch_key", "is_valid_receipt"]
+items = ["is_valid_open_completion_challenge", "is_valid_server_name", "valid_binding_servers", "is_valid_digest", "is_valid_dispatch_key", "is_valid_receipt"]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -50,7 +50,7 @@ items = [
 check = "exports"
 text = "Route provider notifications by the active turn and bound the pending output buffer."
 items = [
-    "buffered_frame_fits", "route_prompt_frame", "PromptBufferBytes", "PromptBufferBytes::empty",
+    "buffered_frame_fits", "matches_bound_turn", "route_prompt_frame", "PromptBufferBytes", "PromptBufferBytes::empty",
     "PromptBufferBytes::admit_frame", "PromptRoute",
     "PromptRoute::Buffer", "PromptRoute::Drop", "PromptRoute::Forward",
 ]

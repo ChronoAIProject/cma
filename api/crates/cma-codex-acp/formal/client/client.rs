@@ -40,6 +40,18 @@ pub fn server_names_have_bounded_ascii_spelling(name: &str) {
     assert(valid == (bytes.len() > 0 && bytes.len() <= 64 && spelling)); // checks server_name_rule as server-name with server_names_have_bounded_ascii_spelling in binding_server_name_spelling
 }
 
+pub fn binding_requires_a_protected_http_server() {
+    let ordinary: &[(&str, Option<&str>)] = &[("ordinary", Some("http"))];
+    let approved = cma_codex_acp::valid_binding_servers(ordinary);
+    assert(!approved); // checks binding_servers_rule as binding-servers with binding_requires_a_protected_http_server in binding_server_name_spelling
+}
+
+pub fn turn_routing_checks_both_identifiers() {
+    let right = cma_codex_acp::matches_bound_turn((Some("thread"), Some("turn")), ("thread", "turn"));
+    let wrong = cma_codex_acp::matches_bound_turn((Some("different"), Some("turn")), ("thread", "turn"));
+    assert(right && !wrong); // checks turn_identity_rule as turn-identity with turn_routing_checks_both_identifiers in prompt_buffer_routing_and_limits
+}
+
 pub fn receipt_uses_lowercase_hex(value: &str) {
     let valid = cma_codex_acp::is_valid_receipt(value);
     let ghost bytes = value.spec_bytes();

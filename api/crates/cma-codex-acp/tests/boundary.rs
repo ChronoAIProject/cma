@@ -7,6 +7,7 @@ use cma_codex_acp::{
 
 #[test]
 fn binding_server_name_spelling() {
+    use cma_codex_acp::valid_binding_servers;
     let at_limit = "a".repeat(64);
     let above_limit = "a".repeat(65);
     for (name, expected) in [
@@ -20,6 +21,16 @@ fn binding_server_name_spelling() {
     ] {
         assert_eq!(is_valid_server_name(name), expected, "{name:?}");
     }
+    assert!(!valid_binding_servers(&[("ordinary", Some("http"))]));
+    assert!(!valid_binding_servers(&[("cma_access", Some("stdio"))]));
+    assert!(!valid_binding_servers(&[
+        ("cma_access", Some("http")),
+        ("cma_access", None)
+    ]));
+    assert!(valid_binding_servers(&[
+        ("ordinary", None),
+        ("cma_channel", Some("http"))
+    ]));
 }
 
 #[test]
@@ -444,6 +455,14 @@ fn prompt_buffer_routing_and_limits() {
     let full = empty.admit_frame(0, 1_048_576).unwrap();
     assert!(full.admit_frame(1, 1).is_none());
     assert!(full.admit_frame(1, 0).is_some());
+    assert!(cma_codex_acp::matches_bound_turn(
+        (Some("thread"), Some("turn")),
+        ("thread", "turn")
+    ));
+    assert!(!cma_codex_acp::matches_bound_turn(
+        (Some("other"), Some("turn")),
+        ("thread", "turn")
+    ));
 }
 
 #[test]

@@ -1,9 +1,9 @@
-use std::collections::HashSet;
 use std::path::Path;
 
 use cma_codex_acp::{
-    is_valid_open_completion_challenge as is_valid_challenge, is_valid_server_name,
-    queued_session_valid, record_workspace_matches, OpenKind, SessionVersion,
+    is_valid_digest, is_valid_open_completion_challenge as is_valid_challenge,
+    queued_session_valid, record_workspace_matches, valid_binding_servers, OpenKind,
+    SessionVersion,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -77,20 +77,14 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
     if encoded.len() > MAX_BINDING_BYTES {
         return None;
     }
-    let mut seen = HashSet::new();
-    let mut has_protected_http = false;
-    for server in &servers {
-        let name = server.get("name").and_then(Value::as_str)?;
-        if !is_valid_server_name(name) || !seen.insert(name) {
-            return None;
-        }
-        if server.get("type").and_then(Value::as_str) == Some("http")
-            && matches!(name, "cma_access" | "cmaeg" | "cma_channel")
-        {
-            has_protected_http = true;
-        }
-    }
-    if !has_protected_http {
+    let decoded = servers
+        .iter()
+        .map(|server| {
+            let name = server.get("name").and_then(Value::as_str)?;
+            Some((name, server.get("type").and_then(Value::as_str)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !valid_binding_servers(&decoded) {
         return None;
     }
     let digest = format!("v1:{:x}", Sha256::digest(encoded.as_bytes()));
@@ -100,8 +94,6 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
         digest,
     })
 }
-
-use cma_codex_acp::is_valid_digest;
 
 pub fn parse_read_params(params: &Value) -> Result<(&str, &str, &str), RpcError> {
     let session_id = params

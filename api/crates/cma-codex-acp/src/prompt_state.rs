@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use cma_codex_acp::{
-    matching_fence, plan_stop, route_prompt_frame, FenceTarget, PromptBufferBytes, PromptRoute,
-    StopPlan,
+    matches_bound_turn, matching_fence, plan_stop, route_prompt_frame, FenceTarget,
+    PromptBufferBytes, PromptRoute, StopPlan,
 };
 use serde_json::{json, Value};
 
@@ -74,7 +74,10 @@ impl PromptOutputBuffer {
     pub fn route(&mut self, notif: CodexNotification) -> Vec<CodexNotification> {
         let identity = extract_turn_routing(&notif.params);
         let bound_matches = self.bound_turn.as_ref().map(|(thread, turn)| {
-            identity.thread_id.as_ref() == Some(thread) && identity.turn_id.as_ref() == Some(turn)
+            matches_bound_turn(
+                (identity.thread_id.as_deref(), identity.turn_id.as_deref()),
+                (thread, turn),
+            )
         });
         match route_prompt_frame(
             identity.turn_id.is_none() && SESSION_METHODS.contains(&notif.method.as_str()),
@@ -111,7 +114,10 @@ impl PromptOutputBuffer {
         frames
             .into_iter()
             .filter(|(id, _)| {
-                id.thread_id.as_deref() == Some(thread_id) && id.turn_id.as_deref() == Some(turn_id)
+                matches_bound_turn(
+                    (id.thread_id.as_deref(), id.turn_id.as_deref()),
+                    (thread_id, turn_id),
+                )
             })
             .map(|(_, notif)| notif)
             .collect()
