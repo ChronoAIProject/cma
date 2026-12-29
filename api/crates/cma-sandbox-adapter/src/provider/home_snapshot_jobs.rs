@@ -14,7 +14,7 @@ use super::{failure, PersistentHomeVolumes};
 mod cleanup;
 #[path = "home_snapshot_job_identity.rs"]
 mod identity;
-#[path = "home_snapshot_job_spec.rs"]
+#[path = "home_snapshot_job_manifest.rs"]
 mod spec;
 #[path = "home_snapshot_job_transfer.rs"]
 mod transfer;

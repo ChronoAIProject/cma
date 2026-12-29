@@ -43,8 +43,8 @@ fn prepared_projection_keeps_custody_and_serialization_failure_rolls_back() {
 fn aggregate_refusal_rolls_back_scratch_and_projection_retains_global_charge() {
     let root = IngressBudget::new(1024 * 1024);
     let pools = JsonPools::new(TREE_BYTES, SCRATCH_BYTES).with_aggregate(Some(root.clone()));
-    let external = Arc::new(Semaphore::new(1024 * 1024));
-    let blocker = IngressReservation::try_acquire(&external, Some(&root), 1024 * 1024).unwrap();
+    let competing_permits = Arc::new(Semaphore::new(1024 * 1024));
+    let blocker = IngressReservation::try_acquire(&competing_permits, Some(&root), 1024 * 1024).unwrap();
     assert!(matches!(
         pools.decode(b"{}"),
         Err(AdapterError::AtCapacity(_))

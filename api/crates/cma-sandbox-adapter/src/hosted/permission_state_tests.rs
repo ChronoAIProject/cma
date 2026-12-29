@@ -7,8 +7,8 @@ fn permission_refusal_and_last_replay_owner_preserve_aggregate_accounting() {
     let mut state = PermissionState::with_budget(component.clone(), 4, Some(root.clone())).unwrap();
     let after_table = root.available_bytes();
     assert!(after_table < PROCESS_BYTES);
-    let external = Arc::new(Semaphore::new(PROCESS_BYTES));
-    let held = IngressReservation::try_acquire(&external, Some(&root), after_table).unwrap();
+    let competing_permits = Arc::new(Semaphore::new(PROCESS_BYTES));
+    let held = IngressReservation::try_acquire(&competing_permits, Some(&root), after_table).unwrap();
     assert!(record(&mut state, 1).is_err());
     assert!(state.entries.is_empty());
     assert_eq!(component.available_permits(), after_table);
