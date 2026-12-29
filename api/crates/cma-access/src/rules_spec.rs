@@ -174,6 +174,22 @@ pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u
     out <==> same_authority && live_window && bounded
 }
 
+pub open spec fn earliest_deadline_rule<T>(
+    retained: Option<T>, supplied: T, supplied_earlier: bool, out: T,
+) -> bool {
+    &&& (retained is Some && !supplied_earlier ==> out == retained->Some_0)
+    &&& (retained is None || supplied_earlier ==> out == supplied)
+}
+
+pub open spec fn membership_expiry_rule<T>(
+    organization_named: bool, observation_limit: Option<T>, credential_limit: T,
+    observation_live: bool, credential_live: bool, credential_earlier: bool, out: Option<T>,
+) -> bool {
+    &&& (out is Some <==> organization_named && observation_limit is Some && observation_live && credential_live)
+    &&& (out is Some && credential_earlier ==> out->Some_0 == credential_limit)
+    &&& (out is Some && !credential_earlier ==> out->Some_0 == observation_limit->Some_0)
+}
+
 pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {
     &&& (out == Ok(()) <==> same_basis)
     &&& (!same_basis ==> out == Err(BasisMismatch))

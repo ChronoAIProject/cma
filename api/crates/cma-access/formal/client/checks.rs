@@ -1,5 +1,27 @@
 verus! {
 
+pub fn check_earliest_deadline_rule() {
+    let shortened = earliest_deadline(Some(60_u8), 30, true);
+    assert(shortened == 30); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it
+    let unchanged = earliest_deadline(Some(30_u8), 60, false);
+    assert(unchanged == 30);
+    let first = earliest_deadline(None, 60_u8, false);
+    assert(first == 60);
+}
+
+pub fn check_membership_expiry_rule() {
+    let credential_cap = membership_expiry(true, Some(60_u8), 30, true, true, true);
+    assert(credential_cap == Some(30)); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+    let observation_cap = membership_expiry(true, Some(60_u8), 80, true, true, false);
+    assert(observation_cap == Some(60));
+    let at_expiry = membership_expiry(true, Some(60_u8), 0, true, false, true);
+    assert(at_expiry is None);
+    let overflow = membership_expiry(true, None, 30_u8, false, true, false);
+    assert(overflow is None);
+    let unnamed = membership_expiry(false, Some(60_u8), 30, true, true, true);
+    assert(unnamed is None);
+}
+
 pub fn check_opening_availability() {
     let opened = opening_available::<u8>(Ok(false));
     assert(opened == Ok(Some(()))); // checks opening_availability with check_opening_availability in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it

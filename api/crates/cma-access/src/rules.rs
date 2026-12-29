@@ -331,6 +331,35 @@ pub fn membership_current(facts: MembershipFreshness, max_age_nanos: u128) -> bo
         && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
 }
 
+// Rule — Select the earlier clock deadline and keep a new deadline when none is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, supplied_earlier, out)))]
+pub fn earliest_deadline<T>(retained: Option<T>, supplied: T, supplied_earlier: bool) -> T {
+    match retained {
+        Some(retained) if !supplied_earlier => retained,
+        _ => supplied,
+    }
+}
+
+// Rule — An identified organization needs positive remaining observation and credential lifetimes.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observation_limit, credential_limit, observation_live, credential_live, credential_earlier, out)))]
+pub fn membership_expiry<T>(
+    organization_named: bool,
+    observation_limit: Option<T>,
+    credential_limit: T,
+    observation_live: bool,
+    credential_live: bool,
+    credential_earlier: bool,
+) -> Option<T> {
+    if !organization_named || !observation_live || !credential_live || observation_limit.is_none() {
+        return None;
+    }
+    Some(earliest_deadline(
+        observation_limit,
+        credential_limit,
+        credential_earlier,
+    ))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
 pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
     if same_basis {

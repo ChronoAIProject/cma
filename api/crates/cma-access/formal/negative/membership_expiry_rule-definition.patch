@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -186,8 +186,8 @@
+     observation_live: bool, credential_live: bool, credential_earlier: bool, out: Option<T>,
+ ) -> bool {
+     &&& (out is Some <==> organization_named && observation_limit is Some && observation_live && credential_live)
+-    &&& (out is Some && credential_earlier ==> out->Some_0 == credential_limit)
+-    &&& (out is Some && !credential_earlier ==> out->Some_0 == observation_limit->Some_0)
++    &&& (out is Some && !credential_earlier ==> out->Some_0 == credential_limit)
++    &&& (out is Some && credential_earlier ==> out->Some_0 == observation_limit->Some_0)
+ }
+
+ pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {

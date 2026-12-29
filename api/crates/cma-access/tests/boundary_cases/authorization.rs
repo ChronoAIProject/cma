@@ -183,6 +183,48 @@ fn membership_has_a_fixed_expiry_and_mutations_need_new_evidence() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn membership_constructor_caps_lifetime_and_refuses_empty_windows() {
+    let credential = context("reader").credential;
+    let create = |organization, seconds| {
+        OrganizationMembership::new(
+            credential.clone(),
+            SubjectId::new(organization),
+            OrganizationRole::Viewer,
+            now(),
+            now() + Duration::from_secs(seconds),
+        )
+    };
+    let clock = tokio::time::Instant::now();
+    for (credential_age, expires_in) in [(30, 30), (60, 60), (90, 60)] {
+        let membership = create("org", credential_age).unwrap();
+        assert_eq!(
+            membership.expires_at,
+            now() + Duration::from_secs(expires_in)
+        );
+        assert_eq!(
+            membership.monotonic_deadline(),
+            clock + Duration::from_secs(expires_in)
+        );
+    }
+    assert_eq!(create("org", 0), Err(MembershipError::InvalidEvidence));
+    assert_eq!(create(" ", 30), Err(MembershipError::InvalidEvidence));
+}
+
+#[tokio::test(start_paused = true)]
+async fn tightening_membership_deadline_never_extends_it() {
+    let mut caller = member("reader", "org", OrganizationRole::Viewer);
+    let clock = tokio::time::Instant::now();
+    let expiry = clock + Duration::from_secs(30);
+    let evidence = &mut caller.memberships[0];
+    evidence.bound_monotonic_deadline(expiry);
+    evidence.bound_monotonic_deadline(clock + Duration::from_secs(45));
+    assert_eq!(evidence.monotonic_deadline(), expiry);
+    assert_eq!(evidence.expires_at, now() + Duration::from_secs(60));
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert!(!evidence.is_current(&caller.credential, now()));
+}
+
 #[test]
 fn identity_issuer_credential_and_org_evidence_cannot_cross_boundaries() {
     let resource = scope(ResourceOwner::Organization {

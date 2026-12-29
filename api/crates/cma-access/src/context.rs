@@ -23,7 +23,7 @@ pub struct OrganizationMembership {
 }
 
 impl OrganizationMembership {
-    // formal: blocked — Reject invalid principal evidence and cap the observation at the first expiration. | membership window | SystemTime::checked_add and Tokio Instant supply the clock values. The exact positive observation window and credential-expiry cap are open. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+    // formal: blocked — Reject invalid principal evidence and cap the observation at the first expiration. | membership window | CredentialContext::validate checks identity and membership_expiry selects the exact live bound. SystemTime::checked_add, SystemTime::duration_since and Tokio Instant project it to the clocks. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
     pub fn new(
         credential: CredentialContext,
         organization: SubjectId,
@@ -32,16 +32,16 @@ impl OrganizationMembership {
         credential_expires_at: SystemTime,
     ) -> Result<Self, MembershipError> {
         credential.validate()?;
-        if organization.as_str().trim().is_empty() {
-            return Err(MembershipError::InvalidEvidence);
-        }
-        let expires_at = observed_at
-            .checked_add(MAX_MEMBERSHIP_AGE)
-            .ok_or(MembershipError::InvalidEvidence)?
-            .min(credential_expires_at);
-        if expires_at <= observed_at {
-            return Err(MembershipError::InvalidEvidence);
-        }
+        let observation_limit = observed_at.checked_add(MAX_MEMBERSHIP_AGE);
+        let expires_at = rules::membership_expiry(
+            !organization.as_str().trim().is_empty(),
+            observation_limit,
+            credential_expires_at,
+            observation_limit.is_some_and(|limit| observed_at < limit),
+            observed_at < credential_expires_at,
+            observation_limit.is_some_and(|limit| credential_expires_at < limit),
+        )
+        .ok_or(MembershipError::InvalidEvidence)?;
         Ok(Self {
             credential,
             organization,
@@ -56,9 +56,11 @@ impl OrganizationMembership {
     }
 
     /// Tighten the lifetime to include provider IO. This can never extend it.
-    // formal: blocked — Use the earlier of the present and supplied monotonic deadline. | membership window | tokio::time::Instant::min compares clock values. The rule that tightening can only retain or shorten the current deadline is open. | authorization::held_decisions_expire_without_removing_independent_operator_reads
+    // formal: core — Compare the existing Tokio deadline with the supplied deadline and retain the earlier value. | rules::earliest_deadline
     pub fn bound_monotonic_deadline(&mut self, deadline: tokio::time::Instant) {
-        self.monotonic_deadline = self.monotonic_deadline.min(deadline);
+        let retained = self.monotonic_deadline;
+        self.monotonic_deadline =
+            rules::earliest_deadline(Some(retained), deadline, deadline < retained);
     }
 
     // formal: no decision — Return the retained monotonic deadline.
