@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -181,3 +181,3 @@
+@@ -236,3 +236,3 @@
          let first = turn_id.checked_sub(1)?;
 -        if after < first {
 +        if after <= first {

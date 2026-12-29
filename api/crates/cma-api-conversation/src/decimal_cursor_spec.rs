@@ -1,5 +1,7 @@
 verus! {
 
+use vstd::string::StringSliceAdditionalSpecFns;
+
 // Read positional decimal digits in mathematical integers, with no machine bound.
 pub open spec fn decimal_value(bytes: Seq<u8>, start: int, prefix: int) -> Option<int>
     decreases bytes.len() - start
@@ -21,6 +23,10 @@ pub open spec fn decimal_cursor_rule(bytes: Seq<u8>, result: Option<u64>) -> boo
             && 0 <= value <= u64::MAX as int => Some(value as u64),
         _ => None,
     }
+}
+
+pub open spec fn decimal_string_rule(value: &str, result: Option<u64>) -> bool {
+    decimal_cursor_rule(value.spec_bytes(), result)
 }
 
 proof fn decimal_never_shrinks(bytes: Seq<u8>, start: int, prefix: int)

@@ -3,6 +3,16 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 verus! {
+    pub open spec fn percent_triplet_at(bytes: Seq<u8>, index: int) -> bool {
+        let following = |byte: u8| b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f';
+        bytes[index] != b'%' ||
+            (index + 2 < bytes.len() && following(bytes[index + 1]) && following(bytes[index + 2]))
+    }
+
+    pub open spec fn percent_encoding_rule(bytes: Seq<u8>) -> bool {
+        forall|index: int| 0 <= index < bytes.len() ==> #[trigger] percent_triplet_at(bytes, index)
+    }
+
     pub open spec fn agui_position(
         global: Option<u64>,
         turn: Option<u64>,
@@ -105,6 +115,23 @@ verus! {
         }
     }
 
+    pub open spec fn tail_query_rule<'a>(
+        follow: Option<bool>,
+        query: Option<&'a str>,
+        header: TailHeader<'a>,
+    ) -> Result<(Option<&'a str>, bool), TailRefusal> {
+        match (follow, header) {
+            (None, _) | (_, TailHeader::Repeated) => Err(TailRefusal::Query),
+            (Some(_), TailHeader::Invalid) => Err(TailRefusal::Cursor),
+            (Some(follow), TailHeader::Missing) => Ok((query, follow)),
+            (Some(follow), TailHeader::Cursor(text)) => match query {
+                None => Ok((Some(text), follow)),
+                Some(cursor) if cursor@ == text@ => Ok((query, follow)),
+                Some(_) => Err(TailRefusal::Cursor),
+            },
+        }
+    }
+
     pub open spec fn initial_paged_replay_rule(after: Option<u64>, next: Option<u64>) -> bool {
         match (after, next) {
             (None, _) => next == Some(0),
@@ -140,6 +167,34 @@ verus! {
         }
     }
 
+}
+
+// Rule — Every percent escape has exactly two following ASCII hex digits.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == percent_encoding_rule(bytes@)))]
+pub fn well_formed_percent_encoding(bytes: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] percent_triplet_at(bytes@, i),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if bytes[index] != b'%' {
+            index += 1;
+            continue;
+        }
+        if bytes.len() - index < 3
+            || !bytes[index + 1].is_ascii_hexdigit()
+            || !bytes[index + 2].is_ascii_hexdigit()
+        {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(!percent_triplet_at(bytes@, index as int)); }
+            return false;
+        }
+        index += 3;
+    }
+    true
 }
 
 /// Resolve an AG-UI query's global cursor against an optional turn-local offset.
@@ -210,6 +265,45 @@ pub fn snapshot_limit(decoded: Option<u64>) -> Option<u16> {
         return None;
     }
     Some(value as u16)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TailHeader<'a> {
+    Missing,
+    Repeated,
+    Invalid,
+    Cursor(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum TailRefusal {
+    Query,
+    Cursor,
+}
+
+// Rule — Reject invalid follow or duplicate headers first and require both cursor sources to agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tail_query_rule(follow, query, header)))]
+pub fn tail_query<'a>(
+    follow: Option<bool>,
+    query: Option<&'a str>,
+    header: TailHeader<'a>,
+) -> Result<(Option<&'a str>, bool), TailRefusal> {
+    let Some(follow) = follow else {
+        return Err(TailRefusal::Query);
+    };
+    let header = match header {
+        TailHeader::Missing => None,
+        TailHeader::Repeated => return Err(TailRefusal::Query),
+        TailHeader::Invalid => return Err(TailRefusal::Cursor),
+        TailHeader::Cursor(text) => Some(text),
+    };
+    if let (Some(query), Some(header)) = (query, header) {
+        if query != header {
+            return Err(TailRefusal::Cursor);
+        }
+    }
+    Ok((if query.is_some() { query } else { header }, follow))
 }
 
 // Rule — A paged Responses replay begins at zero or strictly after the supplied sequence.

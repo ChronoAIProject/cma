@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -12,3 +12,3 @@
+     pub open spec fn percent_encoding_rule(bytes: Seq<u8>) -> bool {
+-        forall|index: int| 0 <= index < bytes.len() ==> #[trigger] percent_triplet_at(bytes, index)
++        forall|index: int| 0 < index < bytes.len() ==> #[trigger] percent_triplet_at(bytes, index)
+     }

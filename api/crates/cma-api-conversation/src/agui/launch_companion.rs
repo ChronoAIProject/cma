@@ -24,7 +24,7 @@ use layer2_core::{
 use serde::Deserialize;
 
 use crate::decimal_cursor::parse_decimal;
-use crate::replay_rules::launch_step;
+use crate::replay_rules::{launch_step, well_formed_percent_encoding};
 use crate::{
     rest::{is_embed_identifier, problem_document, problem_response, LaunchEventView},
     AuthenticatedCaller,
@@ -156,7 +156,7 @@ struct StreamInput {
 impl StreamInput {
     fn parse(raw_query: Option<&str>, headers: &HeaderMap) -> Result<Self, CompanionProblem> {
         let query = match raw_query {
-            Some(raw) if !well_formed_percent_encoding(raw) => {
+            Some(raw) if !well_formed_percent_encoding(raw.as_bytes()) => {
                 return Err(CompanionProblem::InvalidQuery)
             }
             Some(raw) => serde_urlencoded::from_str::<QueryInput>(raw)
@@ -214,25 +214,6 @@ fn parse_boolean(value: &str) -> Option<bool> {
         "false" => Some(false),
         _ => None,
     }
-}
-
-fn well_formed_percent_encoding(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'%' {
-            index += 1;
-            continue;
-        }
-        if index + 2 >= bytes.len()
-            || !bytes[index + 1].is_ascii_hexdigit()
-            || !bytes[index + 2].is_ascii_hexdigit()
-        {
-            return false;
-        }
-        index += 3;
-    }
-    true
 }
 
 fn valid_launch_id(value: &str) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/decimal_cursor_spec.rs
++++ b/src/decimal_cursor_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn decimal_string_rule(value: &str, result: Option<u64>) -> bool {
+-    decimal_cursor_rule(value.spec_bytes(), result)
++    decimal_cursor_rule(value.spec_bytes().skip(1), result)
+ }

@@ -1,9 +1,12 @@
 use cma_api_conversation::{
     agui_query_position, agui_reconnect_position, decimal_value, event_cursor, event_query_fits,
-    initial_paged_replay, launch_step, page_cursor, parse_decimal_bytes, responses_replay_cursor,
-    snapshot_limit, valid_incarnation, CursorRefusal, ReplayHeader, ReplayRefusal,
+    initial_paged_replay, launch_step, page_cursor, parse_decimal, parse_decimal_bytes,
+    percent_triplet_at, responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
+    well_formed_percent_encoding, CursorRefusal, ReplayHeader, ReplayRefusal, TailHeader,
+    TailRefusal,
 };
 use vstd::prelude::*;
+use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
     pub fn check_agui_position() {
@@ -76,6 +79,21 @@ verus! {
         assert(zero.is_none());
     }
 
+    pub fn check_tail_query() {
+        let invalid_follow = tail_query(None, Some("ag1.fixture.1"), TailHeader::Invalid);
+        assert(invalid_follow == Err(TailRefusal::Query)); // checks tail_query_rule with check_tail_query in agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources
+        let repeated = tail_query(Some(false), None, TailHeader::Repeated);
+        assert(repeated == Err(TailRefusal::Query));
+        let conflict = tail_query(Some(false), Some("ag1.fixture.1"), TailHeader::Cursor("ag1.fixture.2"));
+        proof! {
+            reveal_strlit("ag1.fixture.1");
+            reveal_strlit("ag1.fixture.2");
+        }
+        assert(conflict == Err(TailRefusal::Cursor));
+        let matching = tail_query(Some(false), Some("ag1.fixture.1"), TailHeader::Cursor("ag1.fixture.1"));
+        assert(matching == Ok((Some("ag1.fixture.1"), false)));
+    }
+
     pub fn check_initial_paged_replay() {
         let full = initial_paged_replay(Some(u64::MAX));
         assert(full.is_none()); // checks initial_paged_replay_rule with check_initial_paged_replay in responses_paged_replay_refuses_a_cursor_without_a_successor
@@ -108,5 +126,42 @@ verus! {
         let result = parse_decimal_bytes(&max);
         assert(max@ == seq![49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 53u8]);
         assert(result == Some(u64::MAX));
+    }
+
+    pub fn check_decimal_string() {
+        reveal_with_fuel(decimal_value, 4);
+        proof! {
+            reveal_strlit("12");
+            reveal_strlit("01");
+            assert("12"@ =~= seq!['1', '2']);
+            assert("01"@ =~= seq!['0', '1']);
+            is_ascii_spec_bytes("12");
+            is_ascii_spec_bytes("01");
+            assert("12".spec_bytes() =~= seq![49u8, 50u8]);
+            assert("01".spec_bytes() =~= seq![48u8, 49u8]);
+        }
+        let value = parse_decimal("12");
+        assert(value == Some(12)); // checks decimal_string_rule with check_decimal_string in agui_decimal_cursor_overflow_is_refused
+        let leading_zero = parse_decimal("01");
+        assert(leading_zero.is_none());
+    }
+
+    pub fn check_percent_encoding() {
+        let incomplete = [b'%', b'3'];
+        assert(!percent_triplet_at(incomplete@, 0));
+        let refused = well_formed_percent_encoding(&incomplete);
+        assert(!refused); // checks percent_encoding_rule with check_percent_encoding in agui_launch_replay_checks_percent_encoded_query_fields
+
+        let well_formed = [b'%', b'6', b'c'];
+        assert forall|i: int| 0 <= i < well_formed@.len() implies #[trigger] percent_triplet_at(well_formed@, i) by {
+            assert(well_formed@ == seq![b'%', b'6', b'c']);
+        }
+        let accepted = well_formed_percent_encoding(&well_formed);
+        assert(accepted);
+
+        let non_hex = [b'%', b'3', b'g'];
+        assert(!percent_triplet_at(non_hex@, 0));
+        let refused = well_formed_percent_encoding(&non_hex);
+        assert(!refused);
     }
 }

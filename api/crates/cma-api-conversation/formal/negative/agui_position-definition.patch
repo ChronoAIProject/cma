@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -18,3 +18,3 @@
+@@ -28,3 +28,3 @@
              Some(turn_id) => {
 -                let first = turn_id as int - 1;
 +                let first = turn_id as int - 2;

@@ -39,7 +39,8 @@ pub fn parse_decimal_bytes(bytes: &[u8]) -> Option<u64> {
     Some(parsed)
 }
 
-// formal: core — Read the string bytes and use the decimal cursor rule. | decimal_cursor::parse_decimal_bytes
+// Rule — Decode the input string's complete byte representation as a canonical decimal cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures decimal_string_rule(value, result)))]
 pub fn parse_decimal(value: &str) -> Option<u64> {
     parse_decimal_bytes(value.as_bytes())
 }

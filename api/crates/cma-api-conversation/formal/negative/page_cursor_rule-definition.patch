@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -80,3 +80,3 @@
+@@ -90,3 +90,3 @@
                  } else if exact_incarnation {
 -                    Err(CursorRefusal::Malformed)
 +                    Err(CursorRefusal::BeyondHead)

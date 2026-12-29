@@ -1,6 +1,6 @@
 --- a/src/decimal_cursor_spec.rs
 +++ b/src/decimal_cursor_spec.rs
-@@ -20,3 +20,3 @@
+@@ -22,3 +22,3 @@
          Some(value) if bytes.len() > 0 && (bytes.len() == 1 || bytes[0] != 48)
 -            && 0 <= value <= u64::MAX as int => Some(value as u64),
 +            && 0 <= value < u64::MAX as int => Some((value + 1) as u64),

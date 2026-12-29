@@ -189,6 +189,37 @@ async fn agui_launch_replay_refuses_unordered_rows() {
     );
 }
 
+#[tokio::test]
+async fn agui_launch_replay_checks_percent_encoded_query_fields() {
+    let store =
+        launch::TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
+    for query in [
+        "&starting_after=%",
+        "&starting_after=%3",
+        "&starting_after=%3g",
+    ] {
+        let response = launch_replay(&store, query).await;
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/problem+json"
+        );
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "invalid_launch_event_query");
+    }
+    let response = launch_replay(&store, "&%6cimit=1&starting_after=%31").await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        to_bytes(response.into_body(), 4096).await.unwrap(),
+        concat!(
+            "id: 2\n",
+            "data: {\"launch_id\":\"lch_one\",\"seq\":2,\"appended_at\":\"2026-09-05T00:00:00Z\",",
+            "\"kind\":{\"type\":\"completed\"}}\n\n"
+        ),
+    );
+}
+
 #[path = "support/agent.rs"]
 mod agent;
 
@@ -242,6 +273,39 @@ async fn agent_event_refuses_an_uppercase_incarnation() {
     )
     .await;
     let cursor = format!("ag1.{INCARNATION}.2");
+    let response = router
+        .oneshot(agent::request(&path, Some(&cursor)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+}
+
+#[tokio::test]
+async fn agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources() {
+    let router = agent::router(false).await;
+    let cursor = format!("ag1.{INCARNATION}.2");
+    let path = format!("{}?after_cursor={cursor}&follow=false", agent::EVENTS);
+    let conflicting = format!("ag1.{INCARNATION}.1");
+    expect_problem(
+        &router,
+        agent::request(&path, Some(&conflicting)),
+        400,
+        "invalid_agent_cursor",
+    )
+    .await;
+    let mut duplicate = agent::request(&path, Some(&cursor));
+    duplicate
+        .headers_mut()
+        .append("last-event-id", HeaderValue::from_str(&cursor).unwrap());
+    expect_problem(&router, duplicate, 400, "invalid_agent_events_query").await;
+
+    let mut invalid_follow = agent::request(&format!("{}?follow=0", agent::EVENTS), None);
+    invalid_follow
+        .headers_mut()
+        .insert("last-event-id", HeaderValue::from_bytes(&[0xff]).unwrap());
+    expect_problem(&router, invalid_follow, 400, "invalid_agent_events_query").await;
+
     let response = router
         .oneshot(agent::request(&path, Some(&cursor)))
         .await
