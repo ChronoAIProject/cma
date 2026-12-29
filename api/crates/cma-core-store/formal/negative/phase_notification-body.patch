@@ -1,5 +1,5 @@
 --- a/src/agent_access_requests/phase.rs
 +++ b/src/agent_access_requests/phase.rs
-@@ -124 +124 @@
+@@ -124,1 +124,1 @@
 -    if revision == 0 || revision > i64::MAX as u64 || attempt > 64 {
 +    if revision == 0 || revision > i64::MAX as u64 || attempt >= 64 {

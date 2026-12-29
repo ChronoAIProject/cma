@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -92,3 +92,3 @@
+     pub open spec fn archive_identity_rule(bytes: Seq<u8>, valid: bool) -> bool {
+-        valid <==> 1 <= bytes.len() <= 512 && !(exists |i: int|
++        valid ==> 1 <= bytes.len() <= 512 && !(exists |i: int|
+             0 <= i < bytes.len() && #[trigger] archive_control_at(bytes, i))

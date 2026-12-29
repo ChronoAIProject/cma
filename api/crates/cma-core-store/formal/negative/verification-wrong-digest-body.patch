@@ -1,6 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -407,3 +407,2 @@
-         && observed.manifest.bytes == manifest.bytes
--        && lower_hex_64(observed.custody_digest)
-         && lower_hex_64(observed.restore_digest)

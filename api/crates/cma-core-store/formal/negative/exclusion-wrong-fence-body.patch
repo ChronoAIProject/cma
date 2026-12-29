@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -331,3 +331,3 @@
-         && lower_hex_64(evidence.provider_finality)
--        && lower_hex_64(evidence.physical_fence))
-+        && lower_hex_64(evidence.provider_finality))
- }

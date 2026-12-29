@@ -1,13 +1,12 @@
 //! Fixed row and byte budgets for caller-owned transaction enumeration.
-use crate::rules::{page_addition, page_limit, PageRefusal};
+use crate::rules::{page_addition, transaction_page_limit, PageRefusal};
 use futures_util::{Stream, TryStreamExt};
 use mongodb::{bson::Document, error::Error};
 
+// formal: core — Require a supported page size. | MongoDB driver error boundary | Render the original page limit refusal. | rules::transaction_page_limit
 pub fn validate_limit(limit: u32) -> Result<(), Error> {
-    if !page_limit(limit) {
-        return Err(Error::custom("transaction page limit must be 1..=256"));
-    }
-    Ok(())
+    transaction_page_limit(limit)
+        .map_err(|()| Error::custom("transaction page limit must be 1..=256"))
 }
 
 pub async fn collect(

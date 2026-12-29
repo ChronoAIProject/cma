@@ -1,5 +1,5 @@
 --- a/src/agent_access_requests/phase_spec.rs
 +++ b/src/agent_access_requests/phase_spec.rs
-@@ -52 +52 @@
+@@ -52,1 +52,1 @@
 -    &&& (stored.is_none() ==> result == legacy)
 +    &&& (stored.is_none() && legacy.is_none() ==> result.is_none())

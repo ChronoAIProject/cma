@@ -3,11 +3,10 @@ use mongodb::bson::{self, spec::BinarySubtype, Binary, Document};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{
-    corrupt, digest, MAX_BYTES, MAX_ENTRIES, MAX_SEAL_BYTES, MAX_SEQUENCE, MIGRATION, READER,
-};
+use super::{corrupt, digest, MAX_BYTES, MAX_SEAL_BYTES};
 use crate::rules::{
-    lower_hex_64, range_count, segment_link, segment_predecessor, SegmentEnd, SegmentStart,
+    check_leaf_bytes, head_record, retained_text, seal_identity_parts, seal_record, segment_link,
+    HeadRecord, SealRecord, SegmentEnd, SegmentRecord, SegmentStart,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,35 +56,33 @@ impl Head {
         Ok(head)
     }
 
+    // formal: core — Validate the decoded active segment head. | BSON and wire types | Supply the stored scalar fields and predecessor digest observation. | rules::head_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.format_version != 1
-            || self.agent_id.is_empty()
-            || self.agent_id.len() > 512
-            || !lower_hex_64(self.incarnation.as_bytes())
-            || self.revision < 1
-            || self.active_ordinal < 0
-            || !(0..=MAX_SEQUENCE).contains(&self.last_seq)
-            || self.active_start_seq < 1
-            || self.active_ordinal > self.active_start_seq - 1
-            || !range_count(self.active_start_seq, self.last_seq, self.active_count)
-            || !(0..=MAX_ENTRIES).contains(&self.active_count)
-            || !(0..=MAX_BYTES).contains(&self.active_bytes)
-            || (self.active_count == 0) != (self.active_bytes == 0)
-            || self.lifetime_count != self.last_seq
-            || self.lifetime_bytes < self.active_bytes
-            || self.projection_format != 1
-            || self.evidence_generation.is_empty()
-            || self.evidence_generation.len() > 160
-            || self.projection_through != self.last_seq
-            || self.migration_id != MIGRATION
-            || self.required_reader != READER
-            || !predecessor_valid(self.active_ordinal, &self.previous_seal)
-            || (self.active_ordinal == 0
-                && (self.active_start_seq != 1 || self.lifetime_bytes != self.active_bytes))
-        {
-            return Err(corrupt());
-        }
-        Ok(())
+        head_record(
+            HeadRecord {
+                segment: SegmentRecord {
+                    format: self.format_version,
+                    agent_bytes: self.agent_id.len(),
+                    incarnation: self.incarnation.as_bytes(),
+                    ordinal: self.active_ordinal,
+                    first: self.active_start_seq,
+                    last: self.last_seq,
+                    entries: self.active_count,
+                    bytes: self.active_bytes,
+                    total_entries: self.lifetime_count,
+                    total_bytes: self.lifetime_bytes,
+                    predecessor: self.previous_seal.as_ref().map(digest::valid_digest),
+                },
+                revision: self.revision,
+                projection_format: self.projection_format,
+                evidence_generation_bytes: self.evidence_generation.len(),
+                projection_through: self.projection_through,
+                migration: &self.migration_id,
+                reader: &self.required_reader,
+            },
+            MAX_BYTES,
+        )
+        .map_err(|()| corrupt())
     }
 }
 
@@ -115,7 +112,9 @@ pub struct Seal {
 }
 
 impl Seal {
+    // formal: core — Render the retained seal identity. | Rust formatter | Use the identity components in their stored order and the original signed decimal width. | rules::seal_identity_parts
     pub fn identity(agent: &str, incarnation: &str, ordinal: i64) -> String {
+        let (agent, incarnation, ordinal) = seal_identity_parts(agent, incarnation, ordinal);
         format!("{agent}:{incarnation}:{ordinal:020}")
     }
 
@@ -145,36 +144,40 @@ impl Seal {
         Ok(seal)
     }
 
+    // formal: core — Validate the decoded retained seal and its identity. | BSON, formatter and digest boundary | Compare the stored binary payload with the computed seal after the metadata is validated. | rules::seal_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.format_version != 1
-            || self.agent_id.is_empty()
-            || self.agent_id.len() > 512
-            || !lower_hex_64(self.incarnation.as_bytes())
-            || self.ordinal < 0
-            || self.start_seq < 1
-            || self.ordinal > self.start_seq - 1
-            || self.end_seq > MAX_SEQUENCE
-            || !range_count(self.start_seq, self.end_seq, self.entry_count)
-            || !(1..=MAX_ENTRIES).contains(&self.entry_count)
-            || !(1..=MAX_BYTES).contains(&self.encoded_bytes)
-            || self.prefix_count != self.end_seq
-            || self.prefix_bytes < self.encoded_bytes
-            || self.leaf_digests.subtype != BinarySubtype::Generic
-            || i64::try_from(self.leaf_digests.bytes.len()).ok() != self.entry_count.checked_mul(32)
-            || !predecessor_valid(self.ordinal, &self.previous_seal)
-            || (self.ordinal == 0
-                && (self.start_seq != 1 || self.prefix_bytes != self.encoded_bytes))
-            || self.id != Self::identity(&self.agent_id, &self.incarnation, self.ordinal)
-            || self.digest_version != digest::VERSION
-            || self.storage_kind != "mongo"
-            || !matches!(self.source_format.as_str(), "legacy_v1" | "segmented_v1")
-            || self.sealing_operation.is_empty()
-            || self.sealing_operation.len() > 512
-            || self.seal_digest != self.digest()
-        {
+        seal_record(
+            SealRecord {
+                segment: SegmentRecord {
+                    format: self.format_version,
+                    agent_bytes: self.agent_id.len(),
+                    incarnation: self.incarnation.as_bytes(),
+                    ordinal: self.ordinal,
+                    first: self.start_seq,
+                    last: self.end_seq,
+                    entries: self.entry_count,
+                    bytes: self.encoded_bytes,
+                    total_entries: self.prefix_count,
+                    total_bytes: self.prefix_bytes,
+                    predecessor: self.previous_seal.as_ref().map(digest::valid_digest),
+                },
+                generic_leaves: self.leaf_digests.subtype == BinarySubtype::Generic,
+                leaf_bytes: self.leaf_digests.bytes.len(),
+                digest_version: &self.digest_version,
+                storage_kind: &self.storage_kind,
+                source_format: &self.source_format,
+                operation_bytes: self.sealing_operation.len(),
+            },
+            MAX_BYTES,
+        )
+        .map_err(|()| corrupt())?;
+        let identity = Self::identity(&self.agent_id, &self.incarnation, self.ordinal);
+        retained_text(Some(&self.id), &identity).map_err(|()| corrupt())?;
+        let computed = self.digest();
+        if !digest::valid_digest(&self.seal_digest) {
             return Err(corrupt());
         }
-        Ok(())
+        check_leaf_bytes(&computed.bytes, 0, &self.seal_digest.bytes).map_err(|()| corrupt())
     }
 
     pub fn digest(&self) -> Binary {
@@ -261,9 +264,4 @@ fn require_int64(document: &Document, fields: &[&str]) -> Result<(), SandboxStor
         return Err(corrupt());
     }
     Ok(())
-}
-
-// formal: core — Enforce the predecessor field for the segment's position. | BSON boundary | Observe a null predecessor or the exact binary digest representation. | rules::segment_predecessor
-fn predecessor_valid(ordinal: i64, digest: &Option<Binary>) -> bool {
-    segment_predecessor(ordinal, digest.as_ref().map(digest::valid_digest))
 }

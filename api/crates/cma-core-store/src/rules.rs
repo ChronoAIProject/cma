@@ -1,3 +1,8 @@
+#![allow(
+    clippy::result_unit_err,
+    reason = "The adapters render these refusals in their existing store error types"
+)]
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -29,6 +34,15 @@ pub enum PageRefusal {
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures page_limit_rule(limit, valid)))]
 pub fn page_limit(limit: u32) -> bool {
     limit != 0 && limit <= MAX_PAGE_ROWS
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_page_limit_rule(limit, result)))]
+pub fn transaction_page_limit(limit: u32) -> Result<(), ()> {
+    if page_limit(limit) {
+        Ok(())
+    } else {
+        Err(())
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_addition_rule(bytes, size, rows, limit, result)))]
@@ -103,18 +117,214 @@ pub fn leaf_window(offset: i64, length: usize) -> Option<(usize, usize)> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures leaf_bytes_rule(leaves@, offset, actual@, result)))]
+pub fn check_leaf_bytes(leaves: &[u8], offset: i64, actual: &[u8]) -> Result<(), ()> {
+    let Some((start, end)) = leaf_window(offset, leaves.len()) else {
+        return Err(());
+    };
+    if actual.len() != end - start {
+        return Err(());
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start as int == offset as int * 32, offset >= 0, end <= leaves.len(),
+            start + 32 == end, actual.len() == 32, index <= actual.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] actual[i] == leaves[start as int + i],
+        decreases actual.len() - index
+    ))]
+    while index < actual.len() {
+        if actual[index] != leaves[start + index] {
+            return Err(());
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvelopeMode {
+    Legacy,
+    Segmented,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvelopeRefusal {
+    Unsupported,
+    MixedLegacy,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures envelope_mode_rule(version, has_segment_fields, result)))]
+pub fn envelope_mode(
+    version: Option<i64>,
+    has_segment_fields: bool,
+) -> Result<EnvelopeMode, EnvelopeRefusal> {
+    match version {
+        Some(1) if has_segment_fields => Err(EnvelopeRefusal::MixedLegacy),
+        Some(1) => Ok(EnvelopeMode::Legacy),
+        Some(2) => Ok(EnvelopeMode::Segmented),
+        _ => Err(EnvelopeRefusal::Unsupported),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SEGMENT_READER: &str = "agent_log_segments_v1";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SEGMENT_MIGRATION: &str = "2026-11-05-am-log-segment-readers-v1";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SEGMENT_MAX_SEQUENCE: i64 = 9_007_199_254_740_991;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SEGMENT_MAX_ENTRIES: i64 = 10_128;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SEGMENT_DIGEST_VERSION: &str = "sha256_raw_bson_v1";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SegmentRecord<'a> {
+    pub format: i64,
+    pub agent_bytes: usize,
+    pub incarnation: &'a [u8],
+    pub ordinal: i64,
+    pub first: i64,
+    pub last: i64,
+    pub entries: i64,
+    pub bytes: i64,
+    pub total_entries: i64,
+    pub total_bytes: i64,
+    pub predecessor: Option<bool>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures segment_record_rule(record, max_bytes, result)))]
+pub fn segment_record(record: SegmentRecord<'_>, max_bytes: i64) -> Result<(), ()> {
+    if record.format != 1
+        || record.agent_bytes == 0
+        || record.agent_bytes > 512
+        || !lower_hex_64(record.incarnation)
+        || record.ordinal < 0
+        || record.first < 1
+        || record.ordinal >= record.first
+        || record.last > SEGMENT_MAX_SEQUENCE
+        || !range_count(record.first, record.last, record.entries)
+        || record.entries < 0
+        || record.entries > SEGMENT_MAX_ENTRIES
+        || record.bytes < 0
+        || record.bytes > max_bytes
+        || record.total_entries != record.last
+        || record.total_bytes < record.bytes
+        || !segment_predecessor(record.ordinal, record.predecessor)
+        || (record.ordinal == 0 && (record.first != 1 || record.total_bytes != record.bytes))
+    {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HeadRecord<'a> {
+    pub segment: SegmentRecord<'a>,
+    pub revision: i64,
+    pub projection_format: i64,
+    pub evidence_generation_bytes: usize,
+    pub projection_through: i64,
+    pub migration: &'a str,
+    pub reader: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures head_record_rule(head, max_bytes, result)))]
+pub fn head_record(head: HeadRecord<'_>, max_bytes: i64) -> Result<(), ()> {
+    segment_record(head.segment, max_bytes)?;
+    if head.revision < 1
+        || head.segment.last < 0
+        || (head.segment.entries == 0) != (head.segment.bytes == 0)
+        || head.projection_format != 1
+        || head.evidence_generation_bytes == 0
+        || head.evidence_generation_bytes > 160
+        || head.projection_through != head.segment.last
+        || head.migration != SEGMENT_MIGRATION
+        || head.reader != SEGMENT_READER
+    {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SealRecord<'a> {
+    pub segment: SegmentRecord<'a>,
+    pub generic_leaves: bool,
+    pub leaf_bytes: usize,
+    pub digest_version: &'a str,
+    pub storage_kind: &'a str,
+    pub source_format: &'a str,
+    pub operation_bytes: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures seal_record_rule(seal, max_bytes, result)))]
+pub fn seal_record(seal: SealRecord<'_>, max_bytes: i64) -> Result<(), ()> {
+    segment_record(seal.segment, max_bytes)?;
+    if seal.segment.entries == 0
+        || seal.segment.bytes == 0
+        || !seal.generic_leaves
+        || seal.leaf_bytes as u128 != seal.segment.entries as u128 * 32
+        || seal.digest_version != SEGMENT_DIGEST_VERSION
+        || seal.storage_kind != "mongo"
+        || (seal.source_format != "legacy_v1" && seal.source_format != SEGMENTED_FORMAT)
+        || seal.operation_bytes == 0
+        || seal.operation_bytes > 512
+    {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(parts => ensures seal_identity_parts_rule(agent, incarnation, ordinal, parts)))]
+pub fn seal_identity_parts<'a>(
+    agent: &'a str,
+    incarnation: &'a str,
+    ordinal: i64,
+) -> (&'a str, &'a str, i64) {
+    (agent, incarnation, ordinal)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SEGMENTED_FORMAT: &str = "segmented_v1";
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures segmented_fields_rule(format, incarnation@, revision, result)))]
+pub fn segmented_fields(format: Option<&str>, incarnation: &[u8], revision: i64) -> Result<(), ()> {
+    retained_text(format, SEGMENTED_FORMAT)?;
+    if lower_hex_64(incarnation) && revision >= 1 {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_version_rule(value, result)))]
+pub fn binding_version_result(value: Option<i64>) -> Result<i64, &'static str> {
+    match value {
+        Some(version) => Ok(version),
+        None => Err("binding version exceeds the BSON integer range"),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(known => ensures agent_version_rule(version, known)))]
 pub fn known_agent_version(version: Option<i64>) -> bool {
     matches!(version, Some(1 | 2))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures segment_digest_shape_rule(generic, bytes, valid)))]
-pub(crate) fn segment_digest_shape(generic: bool, bytes: usize) -> bool {
+pub fn segment_digest_shape(generic: bool, bytes: usize) -> bool {
     generic && bytes == 32
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures segment_predecessor_rule(ordinal, predecessor, valid)))]
-pub(crate) fn segment_predecessor(ordinal: i64, predecessor: Option<bool>) -> bool {
+pub fn segment_predecessor(ordinal: i64, predecessor: Option<bool>) -> bool {
     match predecessor {
         None => ordinal == 0,
         Some(digest_valid) => digest_valid && ordinal > 0,
@@ -193,7 +403,7 @@ pub fn admission_delay(attempt: u32, seed: u64) -> u64 {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures five_rotated_bits(attempt, seed, result)))]
-fn rotated_low_bits(attempt: u32, seed: u64) -> u64 {
+pub fn rotated_low_bits(attempt: u32, seed: u64) -> u64 {
     let offset = (attempt % 64) as u64;
     let rotated = if offset == 0 {
         seed
@@ -293,7 +503,7 @@ pub fn exclusion_window(qualified: u64, expires: u64, now: u64) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(crate) struct ArchiveRoots {
+pub struct ArchiveRoots {
     pub home: bool,
     pub state: bool,
     pub transfer: bool,
@@ -301,7 +511,7 @@ pub(crate) struct ArchiveRoots {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) const EMPTY_ARCHIVE_ROOTS: ArchiveRoots = ArchiveRoots {
+pub const EMPTY_ARCHIVE_ROOTS: ArchiveRoots = ArchiveRoots {
     home: false,
     state: false,
     transfer: false,
@@ -311,7 +521,7 @@ pub(crate) const EMPTY_ARCHIVE_ROOTS: ArchiveRoots = ArchiveRoots {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures archive_root_registration(roles, role, absolute, inode, result)
 ))]
-pub(crate) fn register_archive_root(
+pub fn register_archive_root(
     mut roles: ArchiveRoots,
     role: &str,
     absolute: bool,
@@ -335,13 +545,92 @@ pub(crate) fn register_archive_root(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures archive_roots_complete_rule(roles, complete)))]
-pub(crate) fn archive_roots_complete(roles: ArchiveRoots) -> bool {
+pub fn archive_roots_complete(roles: ArchiveRoots) -> bool {
     roles.home && roles.state && roles.transfer
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(crate) struct ExclusionBinding<'a> {
+pub struct ArchiveRequestFacts<'a> {
+    pub format: u32,
+    pub nil_operation: bool,
+    pub canonical_operation: bool,
+    pub expected_revision: u64,
+    pub epoch: u64,
+    pub sandbox: &'a [u8],
+    pub home: &'a [u8],
+    pub source: &'a [u8],
+    pub intent: &'a [u8],
+    pub cohort: &'a [u8],
+    pub exclusion: &'a [u8],
+    pub roots: usize,
+    pub absolute_exclusion: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_request_rule(facts, result)))]
+pub fn archive_request(facts: ArchiveRequestFacts<'_>) -> Result<(), ()> {
+    if facts.format != 1
+        || facts.nil_operation
+        || !facts.canonical_operation
+        || facts.expected_revision == 0
+        || facts.epoch == 0
+        || !archive_identity(facts.sandbox)
+        || !archive_identity(facts.home)
+        || !lower_hex_64(facts.source)
+        || !lower_hex_64(facts.intent)
+        || !lower_hex_64(facts.cohort)
+        || !lower_hex_64(facts.exclusion)
+        || facts.roots < 3
+        || facts.roots > 16
+        || !facts.absolute_exclusion
+    {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+// The caller supplies UTF-8 bytes from a str. The only non-ASCII Unicode
+// control characters are U+0080 through U+009F.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures archive_identity_rule(bytes@, valid)))]
+pub fn archive_identity(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 512 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), 1 <= bytes.len() <= 512,
+            forall |i: int| 0 <= i < index ==> !#[trigger] archive_control_at(bytes@, i),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 32
+            || byte == 127
+            || byte == 194
+                && index + 1 < bytes.len()
+                && 128 <= bytes[index + 1]
+                && bytes[index + 1] <= 159
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_request_roots_rule(roles, has_parent_path, result)))]
+pub fn archive_request_roots(roles: ArchiveRoots, has_parent_path: bool) -> Result<(), ()> {
+    if has_parent_path || !archive_roots_complete(roles) {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ExclusionBinding<'a> {
     pub operation: &'a str,
     pub sandbox: &'a str,
     pub source: &'a str,
@@ -353,7 +642,7 @@ pub(crate) struct ExclusionBinding<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(crate) struct ExclusionEvidence<'a> {
+pub struct ExclusionEvidence<'a> {
     pub format: u32,
     pub qualified: u64,
     pub expires: u64,
@@ -367,7 +656,7 @@ pub(crate) struct ExclusionEvidence<'a> {
     requires exclusion_names_request(expected, observed, evidence.format) ==> roots_match.requires(()),
     ensures exclusion_receipt_rule(expected, observed, evidence, roots_match, result)
 ))]
-pub(crate) fn matches_exclusion_receipt<E>(
+pub fn matches_exclusion_receipt<E>(
     expected: ExclusionBinding<'_>,
     observed: ExclusionBinding<'_>,
     evidence: ExclusionEvidence<'_>,
@@ -430,7 +719,7 @@ pub fn archive_receipt_matches(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(crate) struct ArchiveObjectIdentity<'a> {
+pub struct ArchiveObjectIdentity<'a> {
     pub key: &'a str,
     pub generation: &'a str,
     pub digest: &'a str,
@@ -439,7 +728,7 @@ pub(crate) struct ArchiveObjectIdentity<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(crate) struct ArchiveVerification<'a> {
+pub struct ArchiveVerification<'a> {
     pub format: u32,
     pub payload_digest: &'a str,
     pub operation: &'a str,
@@ -451,7 +740,7 @@ pub(crate) struct ArchiveVerification<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures archive_verification_rule(operation, manifest, payload_digest, observed, accepted)
 ))]
-pub(crate) fn matches_archive_verification(
+pub fn matches_archive_verification(
     operation: &str,
     manifest: ArchiveObjectIdentity<'_>,
     payload_digest: &str,
@@ -504,6 +793,19 @@ pub fn cleanup_gate(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_check_rule(executing, admission_closed, has_command_claim, result)))]
+pub fn cleanup_check_required(
+    executing: bool,
+    admission_closed: bool,
+    has_command_claim: bool,
+) -> Result<bool, ()> {
+    match cleanup_gate(executing, admission_closed, has_command_claim) {
+        CleanupGate::Refused => Err(()),
+        CleanupGate::CheckLegacyMutation => Ok(true),
+        CleanupGate::Proceed => Ok(false),
+    }
+}
+
 /// The identity of a pending operation changes only on a different sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_operation_rule(previous, next, result)))]
 pub fn is_new_operation(previous: Option<u64>, next: u64) -> bool {
@@ -530,7 +832,7 @@ pub fn retains_queued_inputs(previous: &[u64], next: &[u64]) -> bool {
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == queued_sequence(previous@, sequence)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_membership_rule(previous@, sequence, result)))]
 pub fn contains_sequence(previous: &[u64], sequence: u64) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -552,6 +854,51 @@ pub fn contains_sequence(previous: &[u64], sequence: u64) -> bool {
 pub struct NewOperation {
     pub sends_message: bool,
     pub turn_sequence: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ObservedOperation {
+    pub sequence: u64,
+    pub operation: NewOperation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LegacyCleanupMutation<'a> {
+    pub prior_operation: Option<u64>,
+    pub next_operation: Option<ObservedOperation>,
+    pub active_turn: Option<u64>,
+    pub previous_queue: &'a [u64],
+    pub next_queue: &'a [u64],
+    pub prior_first_message: bool,
+    pub next_first_message: bool,
+    pub logs_turn_start: bool,
+    pub logs_owner_message: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_cleanup_result_rule(mutation, result)))]
+pub fn legacy_cleanup_result(mutation: LegacyCleanupMutation<'_>) -> Result<(), ()> {
+    let new_operation = match mutation.next_operation {
+        Some(next) if is_new_operation(mutation.prior_operation, next.sequence) => {
+            Some(next.operation)
+        }
+        _ => None,
+    };
+    let keeps_queue = retains_queued_inputs(mutation.previous_queue, mutation.next_queue);
+    let adds_first_message = !mutation.prior_first_message && mutation.next_first_message;
+    if cleanup_allows_legacy(
+        new_operation,
+        mutation.active_turn,
+        keeps_queue,
+        adds_first_message,
+        mutation.logs_turn_start,
+        mutation.logs_owner_message,
+    ) {
+        Ok(())
+    } else {
+        Err(())
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_cleanup_compatible(operation, active_turn, keeps_queue, adds_first_message, logs_turn_start, logs_owner_message, result)))]
@@ -626,4 +973,92 @@ pub fn historical_namespace_compatible(
     empty_digest: impl FnOnce() -> bool,
 ) -> bool {
     formerly_owned || documents == 0 && bytes == 0 && empty_digest() && no_objects
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finalization_presence_rule(has_receipt, has_history_seal, result)))]
+pub fn finalization_presence(has_receipt: bool, has_history_seal: bool) -> Result<bool, ()> {
+    if !has_receipt && has_history_seal {
+        Err(())
+    } else {
+        Ok(has_receipt)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FinalizationIdentity<'a> {
+    pub allocation: &'a str,
+    pub sandbox: &'a str,
+    pub created_at: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finalization_identity_rule(schema, expected, sealed, result)))]
+pub fn finalization_identity(
+    schema: u16,
+    expected: FinalizationIdentity<'_>,
+    sealed: FinalizationIdentity<'_>,
+) -> Result<(), ()> {
+    if schema == 1
+        && expected.allocation == sealed.allocation
+        && expected.sandbox == sealed.sandbox
+        && expected.created_at == sealed.created_at
+    {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_text_rule(stored, computed, result)))]
+pub fn retained_text(stored: Option<&str>, computed: &str) -> Result<(), ()> {
+    match stored {
+        Some(value) if value == computed => Ok(()),
+        _ => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetiredFinalization<'a> {
+    pub status: Option<&'a str>,
+    pub retired_at: Option<&'a str>,
+    pub sealed_at: &'a str,
+    pub receipt_at: &'a str,
+    pub purge_pending: bool,
+    pub has_runtime: bool,
+    pub has_home: bool,
+    pub work_step: Option<&'a str>,
+    pub has_work_lease: bool,
+    pub has_credential: bool,
+    pub has_pending_credential: bool,
+    pub has_revoke_debt: bool,
+    pub provider_finality: &'a [u8],
+    pub retirement_state: &'a [u8],
+    pub storage_audit: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finalization_retired_rule(facts, result)))]
+pub fn finalization_retired(facts: RetiredFinalization<'_>) -> Result<(), ()> {
+    retained_text(facts.status, "retired")?;
+    retained_text(facts.retired_at, facts.receipt_at)?;
+    retained_text(Some(facts.sealed_at), facts.receipt_at)?;
+    if facts.purge_pending || facts.has_runtime || facts.has_home {
+        return Err(());
+    }
+    retained_text(facts.work_step, "none")?;
+    if facts.has_work_lease
+        || facts.has_credential
+        || facts.has_pending_credential
+        || facts.has_revoke_debt
+    {
+        return Err(());
+    }
+    if lower_hex_64(facts.provider_finality)
+        && lower_hex_64(facts.retirement_state)
+        && lower_hex_64(facts.storage_audit)
+    {
+        Ok(())
+    } else {
+        Err(())
+    }
 }

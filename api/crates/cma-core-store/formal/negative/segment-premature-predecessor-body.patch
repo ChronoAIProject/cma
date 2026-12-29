@@ -1,8 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -141,4 +141,4 @@
-         && consecutive(previous.ordinal, next.ordinal)
-+        && predecessor_matches()
-         && consecutive(previous.last_sequence, next.first_sequence)
--        && predecessor_matches()
-         && exact_total(previous.prefix_bytes, next.segment_bytes, next.prefix_bytes)

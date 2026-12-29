@@ -1,8 +1,11 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 
-use super::{corrupt, digest, FORMAT};
-use crate::rules::{known_agent_version, lower_hex_64};
+use super::{corrupt, digest};
+use crate::rules::{
+    envelope_mode, known_agent_version, retained_text, segmented_fields, EnvelopeMode,
+    EnvelopeRefusal,
+};
 
 fn agent_version(document: &Document) -> Option<i64> {
     match document.get("document_schema_version") {
@@ -22,22 +25,24 @@ pub fn require_agent_version(document: &Document) -> Result<(), String> {
 }
 
 /// Minimal discriminator validation is also used by projected aggregate reads.
+// formal: core — Validate the retained envelope discriminator and segmented fields. | BSON boundary | Read marker presence and the original typed values. | rules::envelope_mode
 pub fn read_format(document: &Document) -> Result<Option<(&str, i64)>, SandboxStoreError> {
-    require_agent_version(document).map_err(SandboxStoreError::Corrupt)?;
-    let version = agent_version(document).ok_or_else(corrupt)?;
-    // Version 1 documents predate segmented logs and must not carry log fields.
-    if version == 1 {
-        if [
-            "agent_log_format",
-            "agent_log_incarnation",
-            "agent_log_head_revision",
-        ]
-        .iter()
-        .any(|key| document.contains_key(*key))
-        {
-            return Err(corrupt());
+    let has_segment_fields = [
+        "agent_log_format",
+        "agent_log_incarnation",
+        "agent_log_head_revision",
+    ]
+    .iter()
+    .any(|key| document.contains_key(*key));
+    match envelope_mode(agent_version(document), has_segment_fields) {
+        Ok(EnvelopeMode::Legacy) => return Ok(None),
+        Ok(EnvelopeMode::Segmented) => {}
+        Err(EnvelopeRefusal::Unsupported) => {
+            return Err(SandboxStoreError::Corrupt(
+                "unsupported Agent document schema version".into(),
+            ));
         }
-        return Ok(None);
+        Err(EnvelopeRefusal::MixedLegacy) => return Err(corrupt()),
     }
     let incarnation = document
         .get_str("agent_log_incarnation")
@@ -45,24 +50,23 @@ pub fn read_format(document: &Document) -> Result<Option<(&str, i64)>, SandboxSt
     let revision = document
         .get_i64("agent_log_head_revision")
         .map_err(|_| corrupt())?;
-    if document.get_str("agent_log_format").ok() != Some(FORMAT)
-        || !lower_hex_64(incarnation.as_bytes())
-        || revision < 1
-    {
-        return Err(corrupt());
-    }
+    segmented_fields(
+        document.get_str("agent_log_format").ok(),
+        incarnation.as_bytes(),
+        revision,
+    )
+    .map_err(|()| corrupt())?;
     Ok(Some((incarnation, revision)))
 }
 
 /// Rejects a segmented document whose log incarnation belongs to another Agent.
+// formal: core — Bind the segmented log to the Agent incarnation. | BSON, aggregate and digest boundary | Derive the original digest only for segmented records. | rules::retained_text
 pub fn validate_identity(
     document: &Document,
     agent: &layer2_core::sandbox::Agent,
 ) -> Result<(), SandboxStoreError> {
     if let Some((incarnation, _)) = read_format(document)? {
-        if incarnation != digest::incarnation(agent) {
-            return Err(corrupt());
-        }
+        retained_text(Some(incarnation), &digest::incarnation(agent)).map_err(|()| corrupt())?;
     }
     Ok(())
 }

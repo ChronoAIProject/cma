@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use super::corrupt;
 use layer2_core::sandbox::store::SandboxStoreError;
 
-pub const VERSION: &str = "sha256_raw_bson_v1";
+pub const VERSION: &str = crate::rules::SEGMENT_DIGEST_VERSION;
 
 pub fn binary(bytes: impl Into<Vec<u8>>) -> Binary {
     Binary {
@@ -48,10 +48,7 @@ pub fn incarnation_fields(id: &str, creation_key: &str, created_at: &str) -> Str
     format!("{:x}", hash.finalize())
 }
 
+// formal: core — Match the addressed retained leaf against the observed digest bytes. | BSON boundary | Borrow the two binary payloads without interpreting their subtypes. | rules::check_leaf_bytes
 pub fn check_leaf(leaves: &Binary, offset: i64, actual: &Binary) -> Result<(), SandboxStoreError> {
-    let (start, end) = crate::rules::leaf_window(offset, leaves.bytes.len()).ok_or_else(corrupt)?;
-    if leaves.bytes.get(start..end) != Some(actual.bytes.as_slice()) {
-        return Err(corrupt());
-    }
-    Ok(())
+    crate::rules::check_leaf_bytes(&leaves.bytes, offset, &actual.bytes).map_err(|()| corrupt())
 }

@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -183,3 +183,3 @@
- fn rotated_low_bits(attempt: u32, seed: u64) -> u64 {
--    let offset = (attempt % 64) as u64;
-+    let offset = (attempt % 32) as u64;
-     let rotated = if offset == 0 {
+@@ -434,3 +434,3 @@
+     }
+-    result
++    result & 30
+ }

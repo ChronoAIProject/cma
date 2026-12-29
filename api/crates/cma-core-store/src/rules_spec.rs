@@ -2,8 +2,54 @@ use vstd::arithmetic::power::pow;
 use vstd::prelude::proof;
 
 verus! {
+    pub open spec fn finalization_presence_rule(
+        has_receipt: bool, has_history_seal: bool, result: Result<bool, ()>,
+    ) -> bool {
+        &&& (result == Err(()) <==> has_history_seal && !has_receipt)
+        &&& (result == Ok(true) <==> has_receipt)
+        &&& (result == Ok(false) <==> !has_receipt && !has_history_seal)
+    }
+
+    pub open spec fn finalization_identity_rule(
+        schema: u16, expected: FinalizationIdentity<'_>, sealed: FinalizationIdentity<'_>,
+        result: Result<(), ()>,
+    ) -> bool {
+        result == checked(schema == 1 && (expected.allocation@, expected.sandbox@, expected.created_at@)
+            == (sealed.allocation@, sealed.sandbox@, sealed.created_at@))
+    }
+
+    pub open spec fn retained_text_rule(
+        stored: Option<&str>, computed: &str, result: Result<(), ()>,
+    ) -> bool {
+        result == checked(match stored {
+            Some(value) => value@ == computed@,
+            None => false,
+        })
+    }
+
+    pub open spec fn finalization_retired_rule(facts: RetiredFinalization<'_>, result: Result<(), ()>) -> bool {
+        let retired = exists |status: &str| facts.status == Some(status) && status@ == "retired"@;
+        let no_work = exists |step: &str| facts.work_step == Some(step) && step@ == "none"@;
+        let same_retirement = exists |at: &str| facts.retired_at == Some(at)
+            && at@ == facts.receipt_at@ && at@ == facts.sealed_at@;
+        let no_live_state = (facts.purge_pending, facts.has_runtime, facts.has_home,
+            facts.has_work_lease, facts.has_credential, facts.has_pending_credential, facts.has_revoke_debt)
+            == (false, false, false, false, false, false, false);
+        let authority = lower_hex_rule(facts.provider_finality@, true)
+            && lower_hex_rule(facts.retirement_state@, true) && lower_hex_rule(facts.storage_audit@, true);
+        result == checked(retired && same_retirement && no_live_state && no_work && authority)
+    }
+
+    pub open spec fn checked(accepted: bool) -> Result<(), ()> {
+        if accepted { Ok(()) } else { Err(()) }
+    }
+
     pub open spec fn page_limit_rule(limit: u32, valid: bool) -> bool {
         valid == (1 <= limit <= 256)
+    }
+
+    pub open spec fn transaction_page_limit_rule(limit: u32, result: Result<(), ()>) -> bool {
+        result == checked(1 <= limit <= 256)
     }
 
     pub open spec fn page_addition_rule(
@@ -37,7 +83,35 @@ verus! {
         valid == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex_digit(bytes[i]))
     }
 
-    pub(crate) open spec fn archive_root_registration(
+    pub open spec fn archive_control_at(bytes: Seq<u8>, i: int) -> bool {
+        let ascii_control = bytes[i] < 32 || bytes[i] == 127;
+        let c1_control = i + 1 < bytes.len() && bytes[i] == 194 && 128 <= bytes[i + 1] <= 159;
+        ascii_control || c1_control
+    }
+
+    pub open spec fn archive_identity_rule(bytes: Seq<u8>, valid: bool) -> bool {
+        valid <==> 1 <= bytes.len() <= 512 && !(exists |i: int|
+            0 <= i < bytes.len() && #[trigger] archive_control_at(bytes, i))
+    }
+
+    pub open spec fn archive_request_rule(facts: ArchiveRequestFacts<'_>, result: Result<(), ()>) -> bool {
+        let bound_request = facts.format == 1 && facts.canonical_operation && !facts.nil_operation
+            && facts.expected_revision > 0 && facts.epoch > 0;
+        let identities = archive_identity_rule(facts.sandbox@, true) && archive_identity_rule(facts.home@, true);
+        let authority = lower_hex_rule(facts.source@, true) && lower_hex_rule(facts.intent@, true)
+            && lower_hex_rule(facts.cohort@, true) && lower_hex_rule(facts.exclusion@, true);
+        let root_scope = 3 <= facts.roots <= 16 && facts.absolute_exclusion;
+        result == checked(bound_request && identities && authority && root_scope)
+    }
+
+    pub open spec fn archive_request_roots_rule(
+        roles: ArchiveRoots, has_parent_path: bool, result: Result<(), ()>,
+    ) -> bool {
+        result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
+            == (true, true, true, false))
+    }
+
+    pub open spec fn archive_root_registration(
         before: ArchiveRoots, role: &str, absolute: bool, inode: u64, after: Option<ArchiveRoots>,
     ) -> bool {
         let known = role@ == "home"@ || role@ == "state"@ || role@ == "transfer"@ || role@ == "attachments"@;
@@ -55,11 +129,11 @@ verus! {
         }
     }
 
-    pub(crate) open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
+    pub open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
         complete == ((roles.home, roles.state, roles.transfer) == (true, true, true))
     }
 
-    pub(crate) open spec fn exclusion_names_request(
+    pub open spec fn exclusion_names_request(
         expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>, format: u32,
     ) -> bool {
         let request = (expected.operation@, expected.sandbox@, expected.source@,
@@ -73,7 +147,7 @@ verus! {
     }
 
     #[verifier::prophetic]
-    pub(crate) open spec fn exclusion_receipt_rule<E, F: FnOnce() -> Result<bool, E>>(
+    pub open spec fn exclusion_receipt_rule<E, F: FnOnce() -> Result<bool, E>>(
         expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>,
         evidence: ExclusionEvidence<'_>, roots_match: F, result: Result<bool, E>,
     ) -> bool {
@@ -92,7 +166,7 @@ verus! {
             })
     }
 
-    pub(crate) open spec fn archive_verification_rule(
+    pub open spec fn archive_verification_rule(
         operation: &str, manifest: ArchiveObjectIdentity<'_>, payload: &str,
         observed: ArchiveVerification<'_>, accepted: bool,
     ) -> bool {
@@ -115,15 +189,89 @@ verus! {
         }
     }
 
+    pub open spec fn leaf_bytes_rule(
+        leaves: Seq<u8>, offset: i64, actual: Seq<u8>, result: Result<(), ()>,
+    ) -> bool {
+        let start = offset as int * 32;
+        let addressed = 0 <= start && start + 32 <= leaves.len();
+        let agrees = actual.len() == 32 && (forall |i: int| 0 <= i < 32
+            ==> #[trigger] actual[i] == leaves[start + i]);
+        result == checked(addressed && agrees)
+    }
+
+    pub open spec fn envelope_mode_rule(
+        version: Option<i64>, has_segment_fields: bool, result: Result<EnvelopeMode, EnvelopeRefusal>,
+    ) -> bool {
+        &&& (result == Ok(EnvelopeMode::Legacy) <==> version == Some(1) && !has_segment_fields)
+        &&& (result == Ok(EnvelopeMode::Segmented) <==> version == Some(2))
+        &&& (result == Err(EnvelopeRefusal::MixedLegacy) <==> version == Some(1) && has_segment_fields)
+        &&& (result == Err(EnvelopeRefusal::Unsupported) <==> version != Some(1) && version != Some(2))
+    }
+
+    pub open spec fn segment_record_rule(
+        record: SegmentRecord<'_>, max_bytes: i64, result: Result<(), ()>,
+    ) -> bool {
+        let identity = record.format == 1 && 1 <= record.agent_bytes <= 512
+            && lower_hex_rule(record.incarnation@, true);
+        let position = 0 <= record.ordinal < record.first && record.last <= 9_007_199_254_740_991;
+        let quantity = range_count_rule(record.first, record.last, record.entries, true)
+            && 0 <= record.entries <= 10_128 && 0 <= record.bytes <= max_bytes;
+        let totals = record.total_entries == record.last && record.total_bytes >= record.bytes;
+        let chain = segment_predecessor_rule(record.ordinal, record.predecessor, true)
+            && (record.ordinal == 0 ==> (record.first, record.total_bytes) == (1, record.bytes));
+        result == checked(identity && position && quantity && totals && chain)
+    }
+
+    pub open spec fn head_record_rule(head: HeadRecord<'_>, max_bytes: i64, result: Result<(), ()>) -> bool {
+        let active = head.revision > 0 && head.segment.last >= 0
+            && ((head.segment.entries > 0) <==> (head.segment.bytes > 0));
+        let projection = head.projection_format == 1 && 1 <= head.evidence_generation_bytes <= 160
+            && head.projection_through == head.segment.last
+            && (head.migration@, head.reader@) == ("2026-11-05-am-log-segment-readers-v1"@, "agent_log_segments_v1"@);
+        result == checked(segment_record_rule(head.segment, max_bytes, Ok(())) && active && projection)
+    }
+
+    pub open spec fn seal_record_rule(seal: SealRecord<'_>, max_bytes: i64, result: Result<(), ()>) -> bool {
+        let populated = seal.segment.entries > 0 && seal.segment.bytes > 0;
+        let leaves = seal.generic_leaves && seal.leaf_bytes as int == seal.segment.entries as int * 32;
+        let mongo = (seal.digest_version@, seal.storage_kind@) == ("sha256_raw_bson_v1"@, "mongo"@);
+        let source = seal.source_format@ == "legacy_v1"@ || seal.source_format@ == "segmented_v1"@;
+        result == checked(segment_record_rule(seal.segment, max_bytes, Ok(())) && populated
+            && leaves && mongo && source && 1 <= seal.operation_bytes <= 512)
+    }
+
+    pub open spec fn seal_identity_parts_rule(
+        agent: &str, incarnation: &str, ordinal: i64, parts: (&str, &str, i64),
+    ) -> bool {
+        (parts.0@, parts.1@, parts.2) == (agent@, incarnation@, ordinal)
+    }
+
+    pub open spec fn segmented_fields_rule(
+        format: Option<&str>, incarnation: Seq<u8>, revision: i64, result: Result<(), ()>,
+    ) -> bool {
+        let known = exists |tag: &str| format == Some(tag) && tag@ == "segmented_v1"@;
+        result == checked(known && revision > 0 && lower_hex_rule(incarnation, true))
+    }
+
+    pub open spec fn binding_version_rule(value: Option<i64>, result: Result<i64, &str>) -> bool {
+        match value {
+            Some(v) => result == Ok(v),
+            None => match result {
+                Err(reason) => reason@ == "binding version exceeds the BSON integer range"@,
+                Ok(_) => false,
+            },
+        }
+    }
+
     pub open spec fn agent_version_rule(version: Option<i64>, known: bool) -> bool {
         known == (exists |tag: i64| version == Some(tag) && 1 <= tag <= 2)
     }
 
-    pub(crate) open spec fn segment_digest_shape_rule(generic: bool, bytes: usize, valid: bool) -> bool {
+    pub open spec fn segment_digest_shape_rule(generic: bool, bytes: usize, valid: bool) -> bool {
         valid == (generic && bytes as int * 8 == 256)
     }
 
-    pub(crate) open spec fn segment_predecessor_rule(ordinal: i64, predecessor: Option<bool>, valid: bool) -> bool {
+    pub open spec fn segment_predecessor_rule(ordinal: i64, predecessor: Option<bool>, valid: bool) -> bool {
         let first = ordinal == 0 && predecessor.is_none();
         let linked = ordinal > 0 && predecessor == Some(true);
         valid == (first || linked)
@@ -261,12 +409,24 @@ verus! {
         &&& (result == CleanupGate::CheckLegacyMutation) == (!executing && admission_closed && !has_command_claim)
     }
 
+    pub open spec fn cleanup_check_rule(
+        executing: bool, admission_closed: bool, has_command_claim: bool, result: Result<bool, ()>,
+    ) -> bool {
+        &&& (result == Err(())) == executing
+        &&& (result == Ok(true)) == (!executing && admission_closed && !has_command_claim)
+        &&& (result == Ok(false)) == (!executing && (!admission_closed || has_command_claim))
+    }
+
     pub open spec fn new_operation_rule(previous: Option<u64>, next: u64, result: bool) -> bool {
         result == (previous != Some(next))
     }
 
     pub open spec fn queued_sequence(previous: Seq<u64>, sequence: u64) -> bool {
         exists |i: int| 0 <= i < previous.len() && previous[i] == sequence
+    }
+
+    pub open spec fn queue_membership_rule(previous: Seq<u64>, sequence: u64, result: bool) -> bool {
+        result == queued_sequence(previous, sequence)
     }
 
     pub open spec fn queued_input_already_admitted(previous: Seq<u64>, next: Seq<u64>, result: bool) -> bool {
@@ -279,6 +439,25 @@ verus! {
             operation == Some(op) && !op.sends_message && active_turn == Some(op.turn_sequence);
         let introduces_work = new_input || !keeps_queue || adds_first_message || logs_turn_start;
         result == (!introduces_work && (logs_owner_message ==> active_control))
+    }
+
+    pub open spec fn legacy_cleanup_result_rule(
+        mutation: LegacyCleanupMutation<'_>, result: Result<(), ()>,
+    ) -> bool {
+        let new_input = match mutation.next_operation {
+            Some(next) => mutation.prior_operation != Some(next.sequence) && next.operation.sends_message,
+            None => false,
+        };
+        let control_for_current_turn = match mutation.next_operation {
+            Some(next) => mutation.prior_operation != Some(next.sequence)
+                && !next.operation.sends_message && mutation.active_turn == Some(next.operation.turn_sequence),
+            None => false,
+        };
+        let already_queued = forall |i: int| 0 <= i < mutation.next_queue@.len()
+            ==> queued_sequence(mutation.previous_queue@, mutation.next_queue@[i]);
+        result == checked(already_queued && !new_input
+            && (mutation.next_first_message ==> mutation.prior_first_message)
+            && !mutation.logs_turn_start && (mutation.logs_owner_message ==> control_for_current_turn))
     }
 
     pub open spec fn marker_presence_rule(markers: Seq<bool>, result: bool) -> bool {

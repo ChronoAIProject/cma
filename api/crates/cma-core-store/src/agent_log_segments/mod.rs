@@ -19,11 +19,11 @@ pub const PUBLICATIONS: &str = "agent_log_publications";
 pub const PROJECTIONS: &str = "agent_log_projections";
 pub const EVIDENCE: &str = "agent_log_evidence";
 pub const AUDITS: &str = "agent_log_audits";
-pub const FORMAT: &str = "segmented_v1";
-pub const READER: &str = "agent_log_segments_v1";
-pub const MIGRATION: &str = "2026-11-05-am-log-segment-readers-v1";
-pub const MAX_SEQUENCE: i64 = 9_007_199_254_740_991;
-pub const MAX_ENTRIES: i64 = 10_128;
+pub const FORMAT: &str = crate::rules::SEGMENTED_FORMAT;
+pub const READER: &str = crate::rules::SEGMENT_READER;
+pub const MIGRATION: &str = crate::rules::SEGMENT_MIGRATION;
+pub const MAX_SEQUENCE: i64 = crate::rules::SEGMENT_MAX_SEQUENCE;
+pub const MAX_ENTRIES: i64 = crate::rules::SEGMENT_MAX_ENTRIES;
 pub const MAX_BYTES: i64 =
     64 * 1024 * 1024 + STOP_RESERVE_BYTES as i64 + DELETE_RESERVE_BYTES as i64;
 pub const MAX_SEAL_BYTES: usize = 1024 * 1024;

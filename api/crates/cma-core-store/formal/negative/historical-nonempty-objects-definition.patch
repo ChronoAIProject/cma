@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -304,3 +304,3 @@
+@@ -483,3 +483,3 @@
              exists |canonical: bool| #[trigger] empty_digest.ensures((), canonical)
 -                && (compatible == (no_objects && canonical)))
 +                && (no_objects ==> compatible == canonical))

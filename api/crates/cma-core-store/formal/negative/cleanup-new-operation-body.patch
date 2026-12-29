@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -359,3 +359,3 @@
+@@ -807,3 +807,3 @@
      match previous {
 -        None => true,
 +        None => false,

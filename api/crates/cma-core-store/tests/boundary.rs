@@ -80,6 +80,15 @@ fn archive_request_requires_unique_pinned_primary_roots() {
 
 #[test]
 fn archive_request_binds_its_operation_and_exclusion_authority() {
+    let mut unicode = archive_request();
+    unicode.sandbox_id = "Straße".into();
+    assert_eq!(unicode.validate(), Ok(()));
+    unicode.sandbox_id = "sandbox\u{009f}".into();
+    assert_eq!(unicode.validate(), Err(REFUSED));
+    unicode.sandbox_id = "a".into();
+    unicode.roots.resize(17, unicode.roots[0].clone());
+    assert_eq!(unicode.validate(), Err(REFUSED));
+
     let mut request = archive_request();
     request.sandbox_id = "é".repeat(256);
     assert_eq!(request.validate(), Ok(()));
@@ -235,6 +244,10 @@ fn segment_head_accepts_only_the_predecessor_shape_for_its_ordinal() {
             .previous_seal,
         None
     );
+    let mut no_active_bytes = first.clone();
+    no_active_bytes.insert("active_bytes", 0_i64);
+    no_active_bytes.insert("lifetime_bytes", 0_i64);
+    assert!(agent_log_segments::Head::read(no_active_bytes).is_err());
     let mut missing = first.clone();
     missing.remove("previous_seal");
     assert!(agent_log_segments::Head::read(missing).is_err());
@@ -552,6 +565,9 @@ async fn transaction_page_reports_exact_limits_and_driver_errors() {
         Some("fixture read failed")
     );
 }
+
+#[path = "boundary/retained_decisions.rs"]
+mod retained_decisions;
 
 #[path = "boundary/agent_access_requests.rs"]
 mod agent_access_requests;

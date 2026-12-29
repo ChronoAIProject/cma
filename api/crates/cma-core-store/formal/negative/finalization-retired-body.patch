@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1036,3 +1036,2 @@
+ pub fn finalization_retired(facts: RetiredFinalization<'_>) -> Result<(), ()> {
+-    retained_text(facts.status, "retired")?;
+     retained_text(facts.retired_at, facts.receipt_at)?;

@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -46,3 +46,3 @@
-     pub(crate) open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
+@@ -132,3 +132,3 @@
+     pub open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
 -        complete == ((roles.home, roles.state, roles.transfer) == (true, true, true))
 +        roles.transfer ==> complete == ((roles.home, roles.state, roles.transfer) == (true, true, true))
      }

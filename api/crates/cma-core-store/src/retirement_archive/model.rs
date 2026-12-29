@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::rules::{
-    archive_roots_complete, matches_exclusion_receipt, register_archive_root, ExclusionBinding,
-    ExclusionEvidence, EMPTY_ARCHIVE_ROOTS,
+    archive_request, archive_request_roots, matches_exclusion_receipt, register_archive_root,
+    ArchiveRequestFacts, ExclusionBinding, ExclusionEvidence, EMPTY_ARCHIVE_ROOTS,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,45 +36,36 @@ pub struct Request {
     pub exclusion_sha256: String,
 }
 impl Request {
+    // formal: core — Bind the archive request and require the pinned root set. | UUID and path boundary | Observe the canonical UUID and path components with the platform libraries. | rules::archive_request
     pub fn validate(&self) -> Result<()> {
         let id = uuid::Uuid::parse_str(&self.operation_id).map_err(|_| REFUSED)?;
-        if self.format != 1
-            || id.is_nil()
-            || id.to_string() != self.operation_id
-            || self.expected_revision == 0
-            || self.epoch == 0
-            || !identity(&self.sandbox_id)
-            || !identity(&self.home_identity)
-            || ![
-                &self.source_sha256,
-                &self.retirement_intent_sha256,
-                &self.cohort_sha256,
-                &self.exclusion_sha256,
-            ]
-            .into_iter()
-            .all(|h| hash(h))
-            || self.roots.len() < 3
-            || self.roots.len() > 16
-            || !self.exclusion_receipt.is_absolute()
-        {
-            return Err(REFUSED);
-        }
+        archive_request(ArchiveRequestFacts {
+            format: self.format,
+            nil_operation: id.is_nil(),
+            canonical_operation: id.to_string() == self.operation_id,
+            expected_revision: self.expected_revision,
+            epoch: self.epoch,
+            sandbox: self.sandbox_id.as_bytes(),
+            home: self.home_identity.as_bytes(),
+            source: self.source_sha256.as_bytes(),
+            intent: self.retirement_intent_sha256.as_bytes(),
+            cohort: self.cohort_sha256.as_bytes(),
+            exclusion: self.exclusion_sha256.as_bytes(),
+            roots: self.roots.len(),
+            absolute_exclusion: self.exclusion_receipt.is_absolute(),
+        })
+        .map_err(|()| REFUSED)?;
         let mut roles = EMPTY_ARCHIVE_ROOTS;
         for root in &self.roots {
             roles = register_archive_root(roles, &root.role, root.path.is_absolute(), root.inode)
                 .ok_or(REFUSED)?;
         }
-        if self.roots.iter().any(|root| {
+        let has_parent_path = self.roots.iter().any(|root| {
             root.path
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
-        }) {
-            return Err(REFUSED);
-        }
-        if !archive_roots_complete(roles) {
-            return Err(REFUSED);
-        }
-        Ok(())
+        });
+        archive_request_roots(roles, has_parent_path).map_err(|()| REFUSED)
     }
     pub fn roots_sha256(&self) -> Result<String> {
         Ok(digest(
@@ -192,9 +183,6 @@ pub struct Verification {
 }
 pub fn hash(s: &str) -> bool {
     crate::rules::lower_hex_64(s.as_bytes())
-}
-fn identity(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
