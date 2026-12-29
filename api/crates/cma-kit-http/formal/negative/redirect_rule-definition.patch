@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn retry_seconds_rule(seconds: u64, nanos: u32, result: u64) -> bool {
+ pub open spec fn keyed_budget_slot_rule<T>(budgets: Seq<T>, slot: usize, result: Option<&T>) -> bool {

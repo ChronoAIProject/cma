@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -11,7 +11,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_budget_slot_rule(budgets@, slot, result)))]
+ pub fn keyed_budget_at<T>(budgets: &[T], slot: usize) -> Option<&T> {
+     if slot < budgets.len() {
+-        Some(&budgets[slot])
++        Some(&budgets[0])
+     } else {
+         None
+     }

@@ -6,6 +6,7 @@ pub mod address;
 pub mod anonymous;
 pub mod client_network;
 pub mod concurrency;
+pub mod keyed;
 pub mod lease;
 pub mod outgoing;
 pub mod retained;

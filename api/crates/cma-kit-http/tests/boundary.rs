@@ -1,4 +1,9 @@
-use std::{net::SocketAddr, num::NonZeroU32, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    num::{NonZeroU32, NonZeroU64},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     body::{Body, Bytes},
@@ -12,6 +17,7 @@ use cma_kit_http::{
     anonymous::{AnonymousPublicBudget, Refusal},
     client_network::{normalize_client_ip, resolve_client},
     concurrency,
+    keyed::KeyedBudgets,
     lease::{Charge, LeaseEvent, LeaseTable},
     outgoing::{
         bounded_body, no_redirect_client, request_deadline, retry_after_seconds, retry_fits,
@@ -19,7 +25,22 @@ use cma_kit_http::{
     },
     stage::{StageBudget, StageRefusal},
 };
+use governor::Quota;
 use tokio::sync::{watch, Semaphore};
+
+#[test]
+fn keyed_budgets_separate_keys_and_slots() {
+    let one_per_hour = Quota::per_hour(NonZeroU32::MIN);
+    let budgets = KeyedBudgets::new([one_per_hour, one_per_hour], NonZeroU64::MIN, 1);
+
+    assert_eq!(budgets.check(2, &"first"), None);
+    assert_eq!(budgets.check(0, &"first"), Some(Ok(())));
+    budgets.maintain();
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+    assert_eq!(budgets.check(1, &"first"), Some(Ok(())));
+    assert_eq!(budgets.check(0, &"second"), Some(Ok(())));
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+}
 
 #[test]
 fn address_ranges_and_mapped_family() {

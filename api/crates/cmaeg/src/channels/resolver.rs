@@ -9,6 +9,7 @@ use crate::{
     turns::observer::NoopObserver,
     ChannelCacheConfig,
 };
+use cma_kit_http::keyed::KeyedBudgets;
 use cmaeg_core::{
     channel::ChannelDefinition,
     ids::{ChannelId, ConsumerId},
@@ -16,9 +17,9 @@ use cmaeg_core::{
     seal::{ChannelPointer, MasterKeyRing, OpenError},
 };
 use dashmap::{mapref::entry::Entry, DashMap};
-use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
+use governor::Quota;
 use std::{
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -26,6 +27,8 @@ use tokio::sync::Notify;
 use tracing::{instrument::WithSubscriber, Instrument};
 
 pub use crate::telemetry::names::RESTORE_DURATION as RESTORE_DURATION_METRIC;
+const RESTORE_CLEANUP_INTERVAL: NonZeroU64 = NonZeroU64::new(256).unwrap();
+
 #[path = "resolver_current.rs"]
 mod current;
 #[path = "resolver_fetch.rs"]
@@ -132,10 +135,9 @@ struct Inner {
     config: ChannelCacheConfig,
     cache: ChannelCache,
     flights: DashMap<String, Arc<Flight>>,
-    limiter: DefaultKeyedRateLimiter<String>,
+    limiter: KeyedBudgets<String, 1>,
     // Invalidation and restore publication share a short synchronous critical section.
     publication: Mutex<()>,
-    restores: std::sync::atomic::AtomicUsize,
     profile_revision_writer: std::sync::atomic::AtomicBool,
 }
 impl ChannelResolver {
@@ -163,9 +165,8 @@ impl ChannelResolver {
                 cache: ChannelCache::new(&config),
                 config,
                 flights: DashMap::new(),
-                limiter: RateLimiter::keyed(quota),
+                limiter: KeyedBudgets::new([quota], RESTORE_CLEANUP_INTERVAL, 0),
                 publication: Mutex::new(()),
-                restores: 0.into(),
                 profile_revision_writer: false.into(),
             }),
         }
@@ -271,15 +272,13 @@ impl ChannelResolver {
     async fn restore(&self, proof: Arc<ValidatedPointer>, flight: Arc<Flight>) {
         let started = Instant::now();
         let id = proof.id().clone();
-        if self
+        self.inner.limiter.maintain();
+        let decision = self
             .inner
-            .restores
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .is_multiple_of(256)
-        {
-            self.inner.limiter.retain_recent();
-        }
-        let result = if self.inner.limiter.check_key(&id.to_string()).is_err() {
+            .limiter
+            .check(0, &id.to_string())
+            .expect("the channel restore quota is configured");
+        let result = if decision.is_err() {
             Err(ResolveError::RateLimited)
         } else {
             tokio::time::timeout(self.inner.config.restore_timeout, self.fetch(proof, true))

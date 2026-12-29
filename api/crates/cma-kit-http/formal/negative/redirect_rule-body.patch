@@ -8,4 +8,4 @@
 +    true
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_seconds_rule(seconds, nanos, result)))]
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_budget_slot_rule(budgets@, slot, result)))]

@@ -2,6 +2,16 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_keyed_budget_slot_rule() {
+    let actual = keyed_budget_at(&[4u64, 8], 1);
+    assert(actual == Some(&8u64)); // checks keyed_budget_slot_rule with check_keyed_budget_slot_rule in keyed_budgets_separate_keys_and_slots
+}
+
+pub fn check_keyed_cleanup_rule() {
+    let actual = keyed_cleanup_plan(&[3u64, 7], 1024, 1024);
+    assert(actual is Some && actual->Some_0@ == seq![3u64, 7u64]); // checks keyed_cleanup_rule with check_keyed_cleanup_rule in keyed_budgets_separate_keys_and_slots
+}
+
 pub fn check_lease_entry_rule() {
     let actual = lease_entry(Some(&17u64), true);
     assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
@@ -741,5 +751,24 @@ pub fn a_lease_observes_expiry_and_the_first_window_boundary(age: u128, elapsed:
     assert(observation.discard <==> (elapsed is Some));
     let still_live = lease_observation(89_999_999_999, None, &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
     assert(!still_live.discard && !still_live.rotate && still_live.window.previous_arrivals == 9);
+}
+pub fn keyed_budgets_select_the_original_slot(first: u64, second: u64) {
+    let values = [first, second];
+    let chosen = keyed_budget_at(&values, 1);
+    assert(chosen == Some(&second));
+    let unknown = keyed_budget_at(&values, 2);
+    assert(unknown is None);
+}
+
+pub fn maintenance_at_unit_interval_visits_every_slot(ordinal: u64, first: u64, last: u64) {
+    let budgets = [first, last];
+    let each = keyed_cleanup_plan(&budgets, ordinal, 1);
+    assert(each is Some && each->Some_0@ == seq![first, last]);
+    let first_check = keyed_cleanup_plan(&budgets, 0, 256);
+    assert(first_check is Some && first_check->Some_0@ == seq![first, last]);
+    let between = keyed_cleanup_plan(&budgets, 1023, 1024);
+    assert(between is None);
+    let disabled = keyed_cleanup_plan(&budgets, 0, 0);
+    assert(disabled is None);
 }
 }

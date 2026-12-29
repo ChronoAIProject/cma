@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -10,9 +10,7 @@
+ }
+
+ pub open spec fn keyed_cleanup_rule<T>(budgets: Seq<T>, ordinal: u64, every: u64, result: Option<&[T]>) -> bool {
+-    let due = every > 0 && (ordinal as int) % (every as int) == 0;
+-    &&& (result is Some) <==> due
+-    &&& (result is Some) ==> result->Some_0@ == budgets
++    true
+ }
+
+ pub open spec fn retry_seconds_rule(seconds: u64, nanos: u32, result: u64) -> bool {
