@@ -4,9 +4,9 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use crate::test_markers::wait_for_marker;
 #[cfg(target_os = "linux")]
 use crate::test_markers::wait_for_pids;
-use crate::test_markers::wait_for_marker;
 use cma_runtime_wire::wire::v4::CommandPlan;
 
 fn root(name: &str) -> std::path::PathBuf {
