@@ -198,7 +198,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "5d35db97a31d05160541b212d2a9820ade405befe29a5f3bc8d58286b8b0a57b"
+        "sha256": "36c3005d225b06f3a95bea001fbcc1e3a48e144344c4a37624dc9c6d9ffa3c6a"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",

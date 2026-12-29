@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -222,7 +222,7 @@
+ }
+
+ pub open spec fn organization_owner_capabilities(admin: bool, out: CapabilityGrant) -> bool {
+-    capability_groups(out, (true, true, true, true), (admin, admin, admin), (admin, admin, admin))
++    capability_groups(out, (true, true, true, true), (admin, admin, admin), (admin, admin, true))
+ }
+
+ pub open spec fn link_capabilities(view_write: bool, out: CapabilityGrant) -> bool {

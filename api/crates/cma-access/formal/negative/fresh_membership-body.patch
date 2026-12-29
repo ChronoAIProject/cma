@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -305,7 +305,7 @@
+@@ -484,7 +484,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures fresh_membership(single, current, observed_in_operation, out)))]
  pub fn membership_usable(single: bool, current: bool, observed_in_operation: bool) -> bool {
@@ -8,4 +8,4 @@
 +    single && current
  }
 
- #[cfg_attr(verus_keep_ghost, verus_verify)]
+ // Rule — Identify the first matching membership and determine whether it is unique.

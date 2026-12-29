@@ -62,22 +62,20 @@ impl DeferredOpeningStanding {
         }
         outcome
     }
-
-    // formal: blocked — Return true only to the first claimant. | atomic claim | std::sync::atomic::AtomicBool::swap supplies and changes the claim state. The single successful claimant invariant is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
-    fn claim_once(&self) -> bool {
-        !self.consumed.swap(true, Ordering::SeqCst)
-    }
 }
 
 tokio::task_local! {
     static DEFERRED_OPENING_STANDING: Arc<DeferredOpeningStanding>;
 }
 
-// formal: blocked — Claim a matching in-scope subject exactly once. | scoped claim | tokio::task_local and AtomicBool::swap supply the scope and claim state. Matching and claiming only the requested subject are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Claim a matching in-scope subject exactly once. | scoped claim | Tokio LocalKey::try_with supplies the scoped object. claim_standing proves the subject gate and success for an unconsumed old value. AtomicBool::swap linearizes that transition. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpeningStanding>> {
     DEFERRED_OPENING_STANDING
         .try_with(|deferred| {
-            (&deferred.subject == subject && deferred.claim_once()).then(|| deferred.clone())
+            crate::rules::claim_standing(&deferred.subject == subject, || {
+                deferred.consumed.swap(true, Ordering::SeqCst)
+            })
+            .then(|| deferred.clone())
         })
         .ok()
         .flatten()

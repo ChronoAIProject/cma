@@ -1,5 +1,11 @@
 verus! {
 
+#[verifier::prophetic]
+pub open spec fn standing_claim_result<F: FnOnce() -> bool>(same: bool, swap: F, out: bool) -> bool {
+    &&& (!same ==> !out)
+    &&& (same ==> swap.ensures((), !out))
+}
+
 pub open spec fn opening_authorization_rule(binding: bool, covered: bool, out: OpeningAuthorization) -> bool {
     let requires_local = match out {
         OpeningAuthorization::Binding { require_local } => require_local,
@@ -205,6 +211,41 @@ pub open spec fn binding_grant_result(revive_parent: bool, out: CapabilityGrant)
     )
 }
 
+pub open spec fn operator_capabilities(read_all: bool, control_any: bool, out: CapabilityGrant) -> bool {
+    let visible = read_all || control_any;
+    capability_groups(
+        out,
+        (visible, visible, visible, visible),
+        (control_any, control_any, control_any),
+        (control_any, false, false),
+    )
+}
+
+pub open spec fn organization_owner_capabilities(admin: bool, out: CapabilityGrant) -> bool {
+    capability_groups(out, (true, true, true, true), (admin, admin, admin), (admin, admin, admin))
+}
+
+pub open spec fn link_capabilities(view_write: bool, out: CapabilityGrant) -> bool {
+    capability_groups(
+        out,
+        (true, true, true, true),
+        (view_write, view_write, view_write),
+        (false, false, false),
+    )
+}
+
+pub open spec fn shared_capabilities(
+    files: bool, access: OrganizationShareGrant, out: CapabilityGrant,
+) -> bool {
+    let interact = access is AgentInteraction || access is SandboxManagement;
+    capability_groups(
+        out,
+        (true, true, true, files),
+        (interact, interact, interact),
+        (access is SandboxManagement, false, false),
+    )
+}
+
 pub open spec fn organization_share_grant(
     role_share: bool, admin: bool, whole: bool, isolated: bool, full_grant: bool,
     result: OrganizationShareGrant,
@@ -221,6 +262,44 @@ pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: 
 
 pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
     !out <==> !single || !current || !observed_in_operation
+}
+
+#[verifier::prophetic]
+pub open spec fn membership_observations<F: Fn(usize) -> bool>(count: usize, matches: F) -> bool {
+    &&& forall |i: usize| i < count ==> #[trigger] matches.requires((i,))
+    &&& forall |i: usize| i < count && #[trigger] matches.ensures((i,), false)
+        ==> !matches.ensures((i,), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn first_membership<F: Fn(usize) -> bool>(
+    matches: F, limit: usize, first: Option<usize>,
+) -> bool {
+    match first {
+        None => forall |i: usize| i < limit && #[trigger] matches.ensures((i,), true) ==> false,
+        Some(index) => index < limit && matches.ensures((index,), true)
+            && forall |i: usize| i < index && #[trigger] matches.ensures((i,), true) ==> false,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn match_count_unique<F: Fn(usize) -> bool>(
+    matches: F, limit: usize, first: Option<usize>,
+) -> bool {
+    forall |i: usize| i < limit && #[trigger] matches.ensures((i,), true) ==> first == Some(i)
+}
+
+#[verifier::prophetic]
+pub open spec fn membership_match_result<F: Fn(usize) -> bool>(
+    count: usize, matches: F, out: Option<(usize, bool)>,
+) -> bool {
+    match out {
+        None => first_membership(matches, count, None),
+        Some((index, unique)) => {
+            &&& first_membership(matches, count, Some(index))
+            &&& (unique <==> match_count_unique(matches, count, Some(index)))
+        },
+    }
 }
 
 pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u128, out: bool) -> bool {

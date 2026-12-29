@@ -284,7 +284,12 @@ fn identity_issuer_credential_and_org_evidence_cannot_cross_boundaries() {
         );
     }
     let mut duplicate = member("human", "org", OrganizationRole::Admin);
-    duplicate.memberships.push(duplicate.memberships[0].clone());
+    let mut foreign = duplicate.memberships[0].clone();
+    foreign.credential.credential_id = "another-credential".into();
+    duplicate.memberships.insert(0, foreign.clone());
+    duplicate.memberships.push(foreign);
+    assert!(decision(&duplicate, &resource, &[]).allows(Interact));
+    duplicate.memberships.push(duplicate.memberships[1].clone());
     assert_eq!(
         AccessDecision::evaluate(&duplicate, &resource, &[], AccessPurpose::Read, now()),
         Err(AccessError::RevalidationRequired)

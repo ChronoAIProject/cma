@@ -8,7 +8,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, CapabilityGrant, CapabilityResult, OrganizationShareGrant},
+    rules::{self, CapabilityGrant, CapabilityResult},
     CallerContext,
 };
 
@@ -27,6 +27,16 @@ pub struct AccessDecision {
 }
 
 impl AccessDecision {
+    const EMPTY: Self = Self {
+        capabilities: BTreeSet::new(),
+        independent: BTreeSet::new(),
+        deadline: None,
+        revalidate_at: None,
+        share_revisions: Vec::new(),
+        observations: Vec::new(),
+        guild_launch: false,
+    };
+
     /// Monotonic lifetime for this capability; independent authority has no
     /// organization deadline. A stream must stop or obtain new evidence by it.
     // formal: core — Project independent coverage from the capability set and retain the exact deadline for other grants. | rules::revalidation_deadline
@@ -86,7 +96,7 @@ impl AccessDecision {
             return Self::evaluate_authority(context, scope, shares, purpose, now);
         };
         if !rules::short_read_allowed(matches!(purpose, AccessPurpose::Read), expires_at > now) {
-            return Ok(Self::empty());
+            return Ok(Self::EMPTY);
         }
         let mut result = Self::evaluate_authority(context, scope, shares, purpose, now)?;
         let short_read = rules::short_read_grant();
@@ -101,7 +111,7 @@ impl AccessDecision {
         Ok(result)
     }
 
-    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. The owner, organization-share and stale-evidence cores are proved. Exact grant accumulation and evidence selection are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. Exact owner, operator, link and organization grant profiles are proved. Grant accumulation, evidence selection and attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -109,7 +119,7 @@ impl AccessDecision {
         purpose: AccessPurpose,
         now: SystemTime,
     ) -> Result<Self, AccessError> {
-        let mut result = Self::empty();
+        let mut result = Self::EMPTY;
         if !context.validate_principal() {
             return Ok(result);
         }
@@ -127,16 +137,10 @@ impl AccessDecision {
         }
         // Global operator authority remains explicit and grants no sharing,
         // bridge-management, profile-authoring or credential custody privileges.
-        if authority.allows(Capability::ReadAllSandboxes) {
-            result.grant_view(true);
-        }
-        if authority.allows(Capability::ControlAnySandbox) {
-            result.grant_view(true);
-            result.grant_interaction();
-            result
-                .capabilities
-                .insert(ResourceCapability::ManageSandbox);
-        }
+        result.capabilities.extend(enabled(rules::operator_grant(
+            authority.allows(Capability::ReadAllSandboxes),
+            authority.allows(Capability::ControlAnySandbox),
+        )));
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::GlobalOperator);
         if !authority.allows(Capability::UseOwnSandboxes) {
@@ -151,11 +155,8 @@ impl AccessDecision {
                     None
                 }
             } {
-                let mut granted = Self::empty();
-                granted.grant_view(true);
-                if evidence.role == OrganizationRole::Admin {
-                    granted.grant_owner();
-                }
+                let granted =
+                    rules::organization_owner_grant(evidence.role == OrganizationRole::Admin);
                 result.observe_membership(evidence, granted, None);
             }
         }
@@ -169,13 +170,9 @@ impl AccessDecision {
                 if !link.accepted_subjects.contains(&context.caller.subject) {
                     continue;
                 }
-                let mut granted = Self::empty();
                 // Explicit Agent-link consent covers the shared home but never
                 // the parent Sandbox's lifecycle or the owner's credentials.
-                granted.grant_view(true);
-                if share.mode == ShareMode::ViewWrite {
-                    granted.grant_interaction();
-                }
+                let granted = rules::link_grant(share.mode == ShareMode::ViewWrite);
                 if let Some(organization) = link.audience.organization() {
                     let evidence = match membership(context, organization, purpose, now) {
                         Ok(Some(evidence)) => evidence,
@@ -187,7 +184,8 @@ impl AccessDecision {
                     };
                     result.observe_membership(evidence, granted, Some(share));
                 } else {
-                    result.capabilities.extend(&granted.capabilities);
+                    let capabilities: Vec<_> = enabled(granted).collect();
+                    result.capabilities.extend(&capabilities);
                     result.observe(
                         now + std::time::Duration::from_secs(30),
                         tokio::time::Instant::now() + std::time::Duration::from_secs(30),
@@ -195,7 +193,7 @@ impl AccessDecision {
                     result
                         .observations
                         .push(super::ResourceAuthorityObservation {
-                            capabilities: granted.capabilities.iter().copied().collect(),
+                            capabilities,
                             basis: super::ResourceAuthorizationBasis::ShareRecipient {
                                 subject: context.caller.subject.clone(),
                                 share: super::ResourceGrantObservation {
@@ -221,8 +219,6 @@ impl AccessDecision {
                 }
             };
             let whole_sandbox = matches!(share.selector, ResourceSelector::Sandbox { .. });
-            let mut granted = Self::empty();
-            granted.grant_view(whole_sandbox);
             let role_share = share.mode == ShareMode::OrgRoles;
             let admin = evidence.role == OrganizationRole::Admin;
             let isolated = scope.sharing_isolation == SharingIsolation::IndependentlyIsolated;
@@ -241,22 +237,14 @@ impl AccessDecision {
                 });
             // An unsafe narrow grant never gains interaction, even if a
             // historical creation check ran before the Sandbox changed.
-            match rules::organization_share(
+            let access = rules::organization_share(
                 role_share,
                 admin,
                 whole_sandbox,
                 isolated,
                 compatible_sandbox,
-            ) {
-                OrganizationShareGrant::ViewOnly => {}
-                OrganizationShareGrant::AgentInteraction => granted.grant_interaction(),
-                OrganizationShareGrant::SandboxManagement => {
-                    granted.grant_interaction();
-                    granted
-                        .capabilities
-                        .insert(ResourceCapability::ManageSandbox);
-                }
-            }
+            );
+            let granted = rules::shared_grant(whole_sandbox, access);
             result.observe_membership(evidence, granted, Some(share));
             result
                 .share_revisions
@@ -272,7 +260,7 @@ impl AccessDecision {
     /// organization/share projections are introduced. No subject-kind inference.
     // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | BTreeSet stores the grants and Authorization::allows supplies the caller's authority. grants_personal_owner proves the owner gate. Exact owner grant contents and audit attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     pub fn personal(caller: &Caller, owner: &SubjectId) -> Self {
-        let mut result = Self::empty();
+        let mut result = Self::EMPTY;
         if rules::grants_personal_owner(
             &caller.subject == owner,
             caller.authorization.allows(Capability::UseOwnSandboxes),
@@ -286,7 +274,7 @@ impl AccessDecision {
 
     // formal: blocked — Give the binding only its permitted Agent or parent capabilities. | resource grants | binding_grant proves the selected grants. BTreeSet stores them and str::to_owned copies the binding ID. Exact projection to the observation remains open. | authorization::capability_profiles_preserve_exact_grant_sets
     pub fn binding(binding_id: &str, generation: u64, revive_parent: bool) -> Self {
-        let mut result = Self::empty();
+        let mut result = Self::EMPTY;
         result
             .capabilities
             .extend(enabled(rules::binding_grant(revive_parent)));
@@ -305,7 +293,7 @@ impl AccessDecision {
     /// other management comes with it.
     // formal: blocked — Attach the requested already-authorized capability to an owner launch. | resource grants | BTreeSet::insert and BTreeSet::clone store the granted capability. Exact correspondence between that input and the launch observation is open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     pub fn guild_launch(capability: ResourceCapability) -> Self {
-        let mut result = Self::empty();
+        let mut result = Self::EMPTY;
         result.capabilities.insert(capability);
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
@@ -316,19 +304,6 @@ impl AccessDecision {
     // formal: no decision — Return the stored launch attribution flag.
     pub fn is_guild_launch(&self) -> bool {
         self.guild_launch
-    }
-
-    // formal: no decision — Initialize all decision data to absent and its sets to empty.
-    fn empty() -> Self {
-        Self {
-            capabilities: BTreeSet::new(),
-            independent: BTreeSet::new(),
-            deadline: None,
-            revalidate_at: None,
-            share_revisions: Vec::new(),
-            observations: Vec::new(),
-            guild_launch: false,
-        }
     }
 
     // formal: core — Borrow the retained observations in their recorded order. | rules::ordered_observations
@@ -350,13 +325,14 @@ impl AccessDecision {
     fn observe_membership(
         &mut self,
         evidence: &super::OrganizationMembership,
-        granted: Self,
+        granted: CapabilityGrant,
         share: Option<&ResourceShare>,
     ) {
-        self.capabilities.extend(&granted.capabilities);
+        let capabilities: Vec<_> = enabled(granted).collect();
+        self.capabilities.extend(&capabilities);
         self.observe(evidence.expires_at, evidence.monotonic_deadline());
         self.observations.push(super::ResourceAuthorityObservation {
-            capabilities: granted.capabilities.into_iter().collect(),
+            capabilities,
             basis: super::ResourceAuthorizationBasis::Organization {
                 issuer: evidence.credential.issuer.clone(),
                 organization: evidence.organization.clone(),
@@ -377,17 +353,6 @@ impl AccessDecision {
     fn observe(&mut self, expires: SystemTime, deadline: tokio::time::Instant) {
         self.revalidate_at = Some(earliest_clock_deadline(self.revalidate_at, expires));
         self.deadline = Some(earliest_clock_deadline(self.deadline, deadline));
-    }
-
-    // formal: core — Add the proved viewing capabilities to the retained BTreeSet. | rules::view_grant
-    fn grant_view(&mut self, files: bool) {
-        self.capabilities.extend(enabled(rules::view_grant(files)));
-    }
-
-    // formal: core — Add the proved interaction capabilities to the retained BTreeSet. | rules::interaction_grant
-    fn grant_interaction(&mut self) {
-        self.capabilities
-            .extend(enabled(rules::interaction_grant()));
     }
 
     // formal: core — Add the proved owner capabilities to the retained BTreeSet. | rules::owner_grant
@@ -420,20 +385,21 @@ fn earliest_clock_deadline<T: Ord + Copy>(retained: Option<T>, supplied: T) -> T
     rules::earliest_deadline(retained, supplied, supplied_earlier)
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | Iterator::filter supplies matches by organization and credential, and SystemTime supplies mutation freshness. membership_usable proves acceptance for the projected facts. Exact match selection and the mutation-time comparisons are open. | authorization::held_decisions_expire_without_removing_independent_operator_reads
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. membership_usable proves the exact freshness gate. SystemTime and Tokio Instant supply the freshness values. Exact credential and organization equality in the callback and the clock projection are open. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
     purpose: AccessPurpose,
     now: SystemTime,
 ) -> Result<Option<&'a super::OrganizationMembership>, AccessError> {
-    let mut matches = context.memberships.iter().filter(|evidence| {
+    let matches = |index: usize| {
+        let evidence = &context.memberships[index];
         &evidence.organization == organization && evidence.credential == context.credential
-    });
-    let Some(evidence) = matches.next() else {
+    };
+    let Some((index, single)) = rules::membership_match(context.memberships.len(), matches) else {
         return Ok(None);
     };
-    let single = matches.next().is_none();
+    let evidence = &context.memberships[index];
     let current = single && evidence.is_current(&context.credential, now);
     let observed_in_operation = !matches!(purpose, AccessPurpose::Mutation { started_at }
         if started_at > now || evidence.observed_at < started_at);

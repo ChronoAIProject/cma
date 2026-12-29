@@ -8,4 +8,4 @@
 +    same_source
  }
 
- #[cfg_attr(verus_keep_ghost, verus_verify)]
+ // Rule — Only a matching subject may attempt the claim. Return success exactly

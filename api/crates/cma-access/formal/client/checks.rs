@@ -41,6 +41,83 @@ pub fn check_binding_grant_result() {
     assert(!agent.manage_sandbox && !agent.manage_bridge && !agent.manage_sharing);
 }
 
+pub fn check_operator_capabilities() {
+    let control = operator_grant(false, true);
+    assert(control.manage_sandbox && control.resolve_approval && !control.manage_sharing); // checks operator_capabilities with check_operator_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
+    let read = operator_grant(true, false);
+    assert(read.view_files && !read.interact && !read.manage_sandbox);
+    let denied = operator_grant(false, false);
+    assert(!denied.view_details && !denied.view_files && !denied.operate_agent);
+}
+
+pub fn check_organization_owner_capabilities() {
+    let member = organization_owner_grant(false);
+    assert(member.view_files && !member.manage_sharing); // checks organization_owner_capabilities with check_organization_owner_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
+    let admin = organization_owner_grant(true);
+    assert(admin.view_files && admin.manage_sharing && admin.manage_bridge);
+}
+
+pub fn check_link_capabilities() {
+    let write = link_grant(true);
+    assert(write.operate_agent && write.resolve_approval && !write.manage_sandbox); // checks link_capabilities with check_link_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
+    let read = link_grant(false);
+    assert(read.view_files && !read.operate_agent && !read.resolve_approval);
+}
+
+pub fn check_shared_capabilities() {
+    let narrow = shared_grant(false, OrganizationShareGrant::AgentInteraction);
+    assert(narrow.operate_agent && !narrow.manage_sandbox && !narrow.view_files); // checks shared_capabilities with check_shared_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
+    let whole = shared_grant(true, OrganizationShareGrant::SandboxManagement);
+    assert(whole.manage_sandbox && whole.view_files && !whole.manage_bridge);
+    let view = shared_grant(false, OrganizationShareGrant::ViewOnly);
+    assert(view.view_details && !view.interact && !view.manage_sandbox);
+}
+
+pub fn check_membership_match_result() {
+    let matches_two = |index: usize| -> (out: bool)
+        ensures out == (index == 1 || index == 4)
+    { index == 1 || index == 4 };
+    assert(matches_two.ensures((1usize,), true));
+    assert(matches_two.ensures((4usize,), true));
+    assert(!matches_two.ensures((0usize,), true));
+    let duplicates = membership_match(5, matches_two);
+    if let Some((index, _)) = duplicates {
+        assert(matches_two.ensures((index,), true));
+    }
+    assert(duplicates == Some((1, false))); // checks membership_match_result with check_membership_match_result in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let matches_last = |index: usize| -> (out: bool)
+        ensures out == (index == 2)
+    { index == 2 };
+    assert(matches_last.ensures((2usize,), true));
+    let unique = membership_match(3, matches_last);
+    assert(unique == Some((2, true))) by {
+        match unique {
+            None => assert(matches_last.ensures((2usize,), true)),
+            Some((index, _)) => {
+                assert(matches_last.ensures((index,), true));
+                assert(match_count_unique(matches_last, 3, Some(2usize)));
+            }
+        }
+    };
+    let matches_past_end = |index: usize| -> (out: bool)
+        ensures out == (index == 3)
+    { index == 3 };
+    let absent = membership_match(3, matches_past_end);
+    assert(absent is None);
+}
+
+pub fn check_standing_claim_result() {
+    let unavailable = || -> (old: bool) requires false ensures !old { false };
+    let foreign = claim_standing(false, unavailable);
+    assert(!foreign); // checks standing_claim_result with check_standing_claim_result in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    let unclaimed = || -> (old: bool) ensures !old { false };
+    let first = claim_standing(true, unclaimed);
+    assert(first);
+    let already_claimed = || -> (old: bool) ensures old { true };
+    let repeated = claim_standing(true, already_claimed);
+    assert(!repeated);
+}
+
 pub fn check_opening_authorization_rule() {
     let matching_binding = opening_authorization(true, true);
     assert(matching_binding == OpeningAuthorization::Binding { require_local: false }); // checks opening_authorization_rule with check_opening_authorization_rule in standing::opening_uses_binding_without_snapshot_and_reuses_only_matching_standing

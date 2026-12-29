@@ -42,6 +42,16 @@ pub fn opening_covers(same_source: bool, same_subject: bool) -> bool {
     same_subject && same_source
 }
 
+// Rule — Only a matching subject may attempt the claim. Return success exactly
+// when the claim changes from available to consumed.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires same_subject ==> swap_claimed.requires(()), ensures standing_claim_result(same_subject, swap_claimed, out)))]
+pub fn claim_standing(same_subject: bool, swap_claimed: impl FnOnce() -> bool) -> bool {
+    if !same_subject {
+        return false;
+    }
+    !swap_claimed()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevocationStage {
@@ -394,6 +404,60 @@ pub enum OrganizationShareGrant {
     SandboxManagement,
 }
 
+// Rule — A global read grant covers all viewing. Global control adds Agent
+// interaction and Sandbox management while excluding bridge and sharing.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operator_capabilities(read_all, control_any, out)))]
+pub fn operator_grant(read_all: bool, control_any: bool) -> CapabilityGrant {
+    if control_any {
+        shared_grant(true, OrganizationShareGrant::SandboxManagement)
+    } else if read_all {
+        view_grant(true)
+    } else {
+        NO_GRANT
+    }
+}
+
+// Rule — Organization owners grant all capabilities to an administrator and
+// full viewing to other current members.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(admin, out)))]
+pub fn organization_owner_grant(admin: bool) -> CapabilityGrant {
+    if admin {
+        owner_grant()
+    } else {
+        view_grant(true)
+    }
+}
+
+// Rule — An accepted Agent link covers its files, with interaction only when
+// the share is ViewWrite.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_capabilities(view_write, out)))]
+pub fn link_grant(view_write: bool) -> CapabilityGrant {
+    let access = if view_write {
+        OrganizationShareGrant::AgentInteraction
+    } else {
+        OrganizationShareGrant::ViewOnly
+    };
+    shared_grant(true, access)
+}
+
+// Rule — The share grants only its viewing and interaction profile. A narrow
+// authorization cannot gain Sandbox management or the owner's bridge/sharing rights.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures shared_capabilities(files, access, out)))]
+pub fn shared_grant(files: bool, access: OrganizationShareGrant) -> CapabilityGrant {
+    let mut granted = view_grant(files);
+    if matches!(
+        access,
+        OrganizationShareGrant::AgentInteraction | OrganizationShareGrant::SandboxManagement
+    ) {
+        let interaction = interaction_grant();
+        granted.interact = interaction.interact;
+        granted.resolve_approval = interaction.resolve_approval;
+        granted.operate_agent = interaction.operate_agent;
+    }
+    granted.manage_sandbox = matches!(access, OrganizationShareGrant::SandboxManagement);
+    granted
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_share_grant(role_share, admin, whole_sandbox, isolated, compatible_sandbox, out)))]
 pub fn organization_share(
     role_share: bool,
@@ -421,6 +485,32 @@ pub fn needs_revalidation(usable: bool, stale_candidate: bool) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures fresh_membership(single, current, observed_in_operation, out)))]
 pub fn membership_usable(single: bool, current: bool, observed_in_operation: bool) -> bool {
     single && current && observed_in_operation
+}
+
+// Rule — Identify the first matching membership and determine whether it is unique.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, matches), ensures membership_match_result(count, matches, out)))]
+pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option<(usize, bool)> {
+    let mut first = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= count,
+            membership_observations(count, matches),
+            first_membership(matches, index, first),
+            match_count_unique(matches, index, first),
+        decreases count - index
+    ))]
+    while index < count {
+        if matches(index) {
+            if let Some(earlier) = first {
+                return Some((earlier, false));
+            }
+            first = Some(index);
+        }
+        index += 1;
+    }
+    let index = first?;
+    Some((index, true))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
