@@ -6,7 +6,9 @@ use sha2::{Digest, Sha256};
 use super::{
     corrupt, digest, MAX_BYTES, MAX_ENTRIES, MAX_SEAL_BYTES, MAX_SEQUENCE, MIGRATION, READER,
 };
-use crate::rules::{lower_hex_64, range_count, segment_link, SegmentEnd, SegmentStart};
+use crate::rules::{
+    lower_hex_64, range_count, segment_link, segment_predecessor, SegmentEnd, SegmentStart,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -261,10 +263,7 @@ fn require_int64(document: &Document, fields: &[&str]) -> Result<(), SandboxStor
     Ok(())
 }
 
+// formal: core — Enforce the predecessor field for the segment's position. | BSON boundary | Observe a null predecessor or the exact binary digest representation. | rules::segment_predecessor
 fn predecessor_valid(ordinal: i64, digest: &Option<Binary>) -> bool {
-    match (ordinal, digest) {
-        (0, None) => true,
-        (n, Some(value)) if n > 0 => digest::valid_digest(value),
-        _ => false,
-    }
+    segment_predecessor(ordinal, digest.as_ref().map(digest::valid_digest))
 }

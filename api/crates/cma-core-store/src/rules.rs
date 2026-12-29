@@ -108,6 +108,19 @@ pub fn known_agent_version(version: Option<i64>) -> bool {
     matches!(version, Some(1 | 2))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures segment_digest_shape_rule(generic, bytes, valid)))]
+pub(crate) fn segment_digest_shape(generic: bool, bytes: usize) -> bool {
+    generic && bytes == 32
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures segment_predecessor_rule(ordinal, predecessor, valid)))]
+pub(crate) fn segment_predecessor(ordinal: i64, predecessor: Option<bool>) -> bool {
+    match predecessor {
+        None => ordinal == 0,
+        Some(digest_valid) => digest_valid && ordinal > 0,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SegmentEnd<'a> {
     pub agent: &'a str,

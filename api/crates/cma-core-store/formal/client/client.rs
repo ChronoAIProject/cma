@@ -2,6 +2,27 @@ use crate::rules::*;
 use vstd::prelude::*;
 
 verus! {
+    fn segment_positions_require_the_right_predecessor_shape() {
+        let generic = segment_digest_shape(true, 32);
+        let other_subtype = segment_digest_shape(false, 32);
+        let short = segment_digest_shape(true, 31);
+        let long = segment_digest_shape(true, 33);
+        assert(generic && !other_subtype && !short && !long);
+
+        let first = segment_predecessor(0, None);
+        assert(first);
+        let unexpected = segment_predecessor(0, Some(generic));
+        assert(!unexpected);
+        let successor = segment_predecessor(1, Some(generic));
+        assert(successor);
+        let missing = segment_predecessor(1, None);
+        assert(!missing);
+        let malformed = segment_predecessor(1, Some(other_subtype));
+        assert(!malformed);
+        let negative = segment_predecessor(-1, None);
+        assert(!negative);
+    }
+
     fn restore_verification_requires_the_recorded_manifest_generation(valid_digest: &[u8])
         requires lower_hex_rule(valid_digest@, true),
     {

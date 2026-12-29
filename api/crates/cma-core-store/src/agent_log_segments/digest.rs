@@ -13,8 +13,9 @@ pub fn binary(bytes: impl Into<Vec<u8>>) -> Binary {
     }
 }
 
+// formal: core — Require the generic binary representation of a full digest. | BSON boundary | Observe the binary subtype and count its bytes. | rules::segment_digest_shape
 pub fn valid_digest(value: &Binary) -> bool {
-    value.subtype == BinarySubtype::Generic && value.bytes.len() == 32
+    crate::rules::segment_digest_shape(value.subtype == BinarySubtype::Generic, value.bytes.len())
 }
 
 /// All lengths are unsigned 64-bit big-endian byte lengths. Numeric manifest

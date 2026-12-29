@@ -77,6 +77,16 @@ verus! {
         }
     }
 
+    pub(crate) open spec fn segment_digest_shape_rule(generic: bool, bytes: usize, valid: bool) -> bool {
+        valid == (generic && bytes as int * 8 == 256)
+    }
+
+    pub(crate) open spec fn segment_predecessor_rule(ordinal: i64, predecessor: Option<bool>, valid: bool) -> bool {
+        let first = ordinal == 0 && predecessor.is_none();
+        let linked = ordinal > 0 && predecessor == Some(true);
+        valid == (first || linked)
+    }
+
     pub open spec fn adjacent_segments(previous: SegmentEnd<'_>, next: SegmentStart<'_>) -> bool {
         &&& next.agent@ == previous.agent@
         &&& next.incarnation@ == previous.incarnation@

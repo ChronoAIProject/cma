@@ -145,6 +145,64 @@ fn title_metadata_and_segment_discriminators_preserve_bson_types() {
 }
 
 #[test]
+fn segment_head_accepts_only_the_predecessor_shape_for_its_ordinal() {
+    let first = doc! {
+        "_id": "agt_fixture", "format_version": 1_i64, "incarnation": "a".repeat(64),
+        "revision": 1_i64, "active_ordinal": 0_i64, "active_start_seq": 1_i64,
+        "last_seq": 1_i64, "active_count": 1_i64, "active_bytes": 12_i64,
+        "previous_seal": Bson::Null, "lifetime_count": 1_i64, "lifetime_bytes": 12_i64,
+        "projection_format": 1_i64, "evidence_generation": "initial", "projection_through": 1_i64,
+        "migration_id": "2026-11-05-am-log-segment-readers-v1", "required_reader": "agent_log_segments_v1",
+    };
+    let digest = Binary {
+        subtype: BinarySubtype::Generic,
+        bytes: vec![0x42; 32],
+    };
+    assert_eq!(
+        agent_log_segments::Head::read(first.clone())
+            .unwrap()
+            .previous_seal,
+        None
+    );
+    let mut missing = first.clone();
+    missing.remove("previous_seal");
+    assert!(agent_log_segments::Head::read(missing).is_err());
+    let mut unexpected = first.clone();
+    unexpected.insert("previous_seal", digest.clone());
+    assert!(agent_log_segments::Head::read(unexpected).is_err());
+
+    let mut next = first;
+    next.extend(doc! {
+        "active_ordinal": 1_i64, "active_start_seq": 2_i64, "last_seq": 2_i64,
+        "lifetime_count": 2_i64, "lifetime_bytes": 24_i64, "projection_through": 2_i64,
+        "previous_seal": digest.clone(),
+    });
+    assert_eq!(
+        agent_log_segments::Head::read(next.clone())
+            .unwrap()
+            .previous_seal,
+        Some(digest)
+    );
+    for (subtype, len) in [
+        (BinarySubtype::UserDefined(0x80), 32),
+        (BinarySubtype::Generic, 31),
+        (BinarySubtype::Generic, 33),
+    ] {
+        let mut invalid = next.clone();
+        invalid.insert(
+            "previous_seal",
+            Binary {
+                subtype,
+                bytes: vec![0x42; len],
+            },
+        );
+        assert!(agent_log_segments::Head::read(invalid).is_err());
+    }
+    next.insert("previous_seal", Bson::Null);
+    assert!(agent_log_segments::Head::read(next).is_err());
+}
+
+#[test]
 fn archive_hold_and_commit_observations_refuse_unproved_release() {
     let ordinary = doc! {"record":{"lifecycle":{}}};
     assert_eq!(
