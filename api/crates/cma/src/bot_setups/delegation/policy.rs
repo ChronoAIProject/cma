@@ -110,6 +110,29 @@ pub(super) fn validate_owner(
 mod tests {
     use super::*;
     #[test]
+    fn organization_creation_refusal_preserves_personal_and_query_handling() {
+        let subject = layer2_core::SubjectId::new("fixture");
+        let organization = ResourceOwner::Organization {
+            subject: subject.clone(),
+        };
+        let person = ResourceOwner::Person { subject };
+        let path = "/api/v1/sandboxes?organization=fixture";
+        assert_eq!(
+            validate_owner(&Method::POST, path, &organization),
+            Err(BotError::Invalid("This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into()))
+        );
+        assert_eq!(validate_owner(&Method::POST, path, &person), Ok(()));
+        assert_eq!(validate_owner(&Method::GET, path, &organization), Ok(()));
+        assert_eq!(
+            validate_owner(
+                &Method::POST,
+                "/api/v1/sandboxes/sbx_one/workspaces",
+                &organization
+            ),
+            Ok(())
+        );
+    }
+    #[test]
     fn ordinary_operations_are_bounded_and_require_mutation_identity() {
         for path in [
             "/api/v1/sandboxes?organization=org-a",

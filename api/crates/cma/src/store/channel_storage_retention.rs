@@ -58,3 +58,22 @@ pub(super) async fn required(
     };
     Ok(retained.is_some())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_root_filter_preserves_stored_field_names() {
+        assert_eq!(
+            root_allocation_filter(),
+            doc! { "$or": [
+                { "creates_sandbox": true },
+                { "record.placement.kind": { "$nin": ["reuse_parent", "existing_agent"] } },
+                { "sandbox_admission": { "$exists": true } },
+            ] }
+        );
+        assert!(has_marker(&doc! {"channel_history_seal": null}));
+        assert!(!has_marker(&doc! {"channel_history_seal_sha256": "fixture"}));
+    }
+}

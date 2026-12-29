@@ -334,4 +334,25 @@ mod tests {
         let response = json!({"output":[{"type":"reasoning","content":[{"type":"output_text","text":"private"}]}, {"type":"message","content":[{"type":"output_text","text":"Choose personal or organization."}]}]});
         assert_eq!(response_text(&response), "Choose personal or organization.");
     }
+
+    #[test]
+    fn callback_delivery_preserves_separator_fallback_and_utf8_limit() {
+        let reply = |parts: Value| json!({"output":[{"type":"message","content":parts}]});
+        assert_eq!(
+            response_text(&reply(json!([
+                {"type":"output_text","text":"first"},
+                {"type":"output_text","text":"second"}
+            ]))),
+            "first\n\nsecond"
+        );
+        assert_eq!(
+            response_text(&json!({"output":null})),
+            "You are signed in. I couldn't finish the follow-up request; please send another message to continue."
+        );
+        let prefix = "a".repeat(32_767);
+        assert_eq!(
+            response_text(&reply(json!([{"type":"output_text","text":format!("{prefix}é")}]))),
+            prefix
+        );
+    }
 }
