@@ -76,7 +76,7 @@
   "api/crates/cma/src/document_artifacts/mongo_integration_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/document_artifacts/mongo_integration_tests/rollout.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/document_artifacts/mongo_integration_tests/tenant_isolation.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
-  "api/crates/cma/src/document_artifacts/quota_cli.rs": [["runtime","env_read","3713d50621ece3d3d8b6b5fd9ec19c5271c2062af3488eea2a7f8510363b634f",1],["runtime","env_read","aeb86145a2ff70ad7be57b986e0b45266eb1a89435b8e863bba40a77325992e5",1]],
+  "api/crates/cma/src/document_quota_cli.rs": [["runtime","env_read","3713d50621ece3d3d8b6b5fd9ec19c5271c2062af3488eea2a7f8510363b634f",1],["runtime","env_read","aeb86145a2ff70ad7be57b986e0b45266eb1a89435b8e863bba40a77325992e5",1]],
   "api/crates/cma/src/document_artifacts/quota_mongo_tests.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/document_artifacts/source_commit_mongo_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/gateway/tests/fixture.rs": [["runtime","env_read","7bf4478a5adee38e984803a16b6102190208d57034cc799ee10c057f889e0afe",1],["runtime","env_read","a0de3bc0ce98bbd671eb6dd27494fc636c97d539301876581bb120abbe4cdd6d",1]],
