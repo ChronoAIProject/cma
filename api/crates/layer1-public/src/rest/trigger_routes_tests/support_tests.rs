@@ -49,6 +49,7 @@ use super::store_faults::{FaultLaunchStore, FaultPolicy, FaultTriggerStore};
 use crate::AuthenticatedSubject;
 
 pub const OWNER: &str = "publisher";
+pub const SUBSCRIPTION: &str = "fixture-subscription";
 pub const VISITOR: &str = "visitor";
 pub const OTHER: &str = "other";
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -387,11 +388,16 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn new() -> Self {
+        Self::with_required_service("github").await
+    }
+
+    pub async fn with_required_service(service: &str) -> Self {
         Self::configured(
             false,
             Arc::new(FixedSandboxCredentialPrerequisite::Ready),
             None,
             Default::default(),
+            service,
         )
         .await
     }
@@ -402,6 +408,7 @@ impl TestApp {
             Arc::new(FixedSandboxCredentialPrerequisite::Ready),
             None,
             Default::default(),
+            "github",
         )
         .await
     }
@@ -409,7 +416,7 @@ impl TestApp {
     pub async fn with_credential_prerequisite(
         prerequisite: Arc<dyn SandboxCredentialPrerequisite>,
     ) -> Self {
-        Self::configured(false, prerequisite, None, Default::default()).await
+        Self::configured(false, prerequisite, None, Default::default(), "github").await
     }
 
     pub async fn with_inline_materializer(
@@ -420,6 +427,7 @@ impl TestApp {
             Arc::new(FixedSandboxCredentialPrerequisite::Ready),
             Some(materializer),
             Default::default(),
+            "github",
         )
         .await
     }
@@ -428,7 +436,7 @@ impl TestApp {
         policy: layer2_core::trigger_domain::LaunchAdmissionPolicy,
         prerequisite: Arc<dyn SandboxCredentialPrerequisite>,
     ) -> Self {
-        Self::configured(false, prerequisite, None, policy).await
+        Self::configured(false, prerequisite, None, policy, "github").await
     }
 
     async fn configured(
@@ -436,9 +444,11 @@ impl TestApp {
         prerequisite: Arc<dyn SandboxCredentialPrerequisite>,
         materializer: Option<Arc<super::inline_image_routes::CredentialMaterializer>>,
         admission_policy: layer2_core::trigger_domain::LaunchAdmissionPolicy,
+        service: &str,
     ) -> Self {
         let profiles = Arc::new(InMemoryProfileStore::default());
-        let (agent, _workspace, sandbox) = publish_profiles(&profiles, private_profiles).await;
+        let (agent, _workspace, sandbox) =
+            publish_profiles(&profiles, private_profiles, service).await;
         let resolver: Arc<dyn TriggerProfileResolver> = profiles.clone();
         let memory_definitions = Arc::new(InMemoryTriggerStore::new(resolver));
         let launches = Arc::new(FaultLaunchStore::new(Arc::new(InMemoryLaunchStore::new(
@@ -525,7 +535,7 @@ impl TestApp {
             connections,
             operation_store,
             launch_quota,
-            super::super::SubscriptionSignIn::new("github", broker.clone()),
+            super::super::SubscriptionSignIn::new(SUBSCRIPTION, broker.clone()),
         ))
         .merge(trigger_assets_router(
             TriggerAssetsState::new(definitions.clone(), "https://cma.example")
@@ -757,6 +767,7 @@ pub fn launch_body(start_if_ready: bool) -> Value {
 async fn publish_profiles(
     profiles: &InMemoryProfileStore,
     private: bool,
+    service: &str,
 ) -> (
     layer2_core::profiles::AgentProfileRevision,
     WorkspaceProfileRef,
@@ -846,7 +857,7 @@ async fn publish_profiles(
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                service_scopes: vec![ServiceId::new("github")],
+                service_scopes: vec![ServiceId::new(service)],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,

@@ -8,7 +8,7 @@ use super::support_tests::*;
 
 #[tokio::test]
 async fn connection_handoff_creation_replays_and_polling_persists_terminal_state() {
-    let app = TestApp::new().await;
+    let app = TestApp::with_required_service(SUBSCRIPTION).await;
     app.broker.set_requirement(ServiceRequirementState::Missing);
     let trigger = create_trigger(&app, "always_new", "create-connection-trigger").await;
     let published = publish_trigger(
@@ -32,7 +32,7 @@ async fn connection_handoff_creation_replays_and_polling_persists_terminal_state
     .await;
     let launch_id = launch["id"].as_str().unwrap();
     let request_body = json!({
-        "service_id": "github",
+        "service_id": SUBSCRIPTION,
         "launch_id": launch_id,
         "intent_id": "intent-one"
     });
