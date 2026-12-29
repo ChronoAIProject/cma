@@ -1351,3 +1351,30 @@ pub fn guild_stop_refusal(failure: GuildStopFailure) -> GuildStopDisposition {
         | ModelMismatch => GuildStopDisposition::Retry,
     }
 }
+
+// Rule — An observed share predating a grant cannot establish that grant's current coverage.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_share_refresh_result(share_version, grant_version, r)))]
+pub fn guild_share_needs_refresh(share_version: u64, grant_version: Option<u64>) -> bool {
+    match grant_version {
+        Some(version) => version > share_version,
+        None => false,
+    }
+}
+
+// Rule — Missing shares end their grants; present shares can establish lost coverage only from the grant's own version onward.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_share_moved_result(grant_version, observed, r)))]
+pub fn guild_share_moved_on(grant_version: u64, observed: Option<(u64, bool)>) -> bool {
+    match observed {
+        None => true,
+        Some((share_version, covers)) => share_version >= grant_version && !covers,
+    }
+}
+
+// Rule — The configured total is owed an exhaustion check exactly when the grant has taken at least that many starts.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_exhaustion_limit_result(used_total, total, r)))]
+pub fn guild_exhaustion_limit(used_total: u64, total: Option<u32>) -> Option<u32> {
+    match total {
+        Some(limit) if used_total >= u64::from(limit) => Some(limit),
+        _ => None,
+    }
+}

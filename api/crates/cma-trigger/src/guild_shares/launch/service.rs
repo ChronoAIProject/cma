@@ -313,7 +313,10 @@ impl GuildLaunchGrantService {
         share: &GuildShare,
         grant: &GuildLaunchGrant,
     ) -> Result<bool, GuildLaunchError> {
-        if grant.mapping_version <= share.mapping_version {
+        if !crate::rules::guild_share_needs_refresh(
+            share.mapping_version,
+            Some(grant.mapping_version),
+        ) {
             return Ok(grant.covers(share));
         }
         let current = self.shares.get(caller, &share.share_id).await?;

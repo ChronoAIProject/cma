@@ -166,10 +166,10 @@ impl GuildLaunchService {
     ) -> Result<(GuildShareResolution, Option<GuildLaunchGrant>), GuildLaunchStartError> {
         let share_id = &resolution.share.share_id;
         let grant = self.grants.active(share_id).await?;
-        if grant
-            .as_ref()
-            .is_none_or(|grant| grant.mapping_version <= resolution.share.mapping_version)
-        {
+        if !crate::rules::guild_share_needs_refresh(
+            resolution.share.mapping_version,
+            grant.as_ref().map(|grant| grant.mapping_version),
+        ) {
             return Ok((resolution, grant));
         }
         // The share was read before this grant was given, so it says

@@ -1370,3 +1370,36 @@ fn guild_stop_refusals_have_exact_round_dispositions() {
         assert_eq!(guild_stop_refusal(failure), GuildStopDisposition::Retry);
     }
 }
+
+#[test]
+fn guild_share_refreshes_only_for_a_newer_grant() {
+    assert!(!guild_share_needs_refresh(7, None));
+    assert!(!guild_share_needs_refresh(7, Some(6)));
+    assert!(!guild_share_needs_refresh(7, Some(7)));
+    assert!(guild_share_needs_refresh(7, Some(8)));
+    assert!(guild_share_needs_refresh(0, Some(u64::MAX)));
+    assert!(!guild_share_needs_refresh(u64::MAX, Some(u64::MAX)));
+}
+
+#[test]
+fn guild_share_ending_requires_current_loss_of_coverage() {
+    assert!(guild_share_moved_on(7, None));
+    assert!(!guild_share_moved_on(7, Some((6, false))));
+    assert!(!guild_share_moved_on(7, Some((6, true))));
+    assert!(guild_share_moved_on(7, Some((7, false))));
+    assert!(!guild_share_moved_on(7, Some((7, true))));
+    assert!(guild_share_moved_on(7, Some((8, false))));
+    assert!(!guild_share_moved_on(7, Some((8, true))));
+}
+
+#[test]
+fn guild_exhaustion_keeps_the_exact_reached_limit() {
+    assert_eq!(guild_exhaustion_limit(u64::MAX, None), None);
+    assert_eq!(guild_exhaustion_limit(6, Some(7)), None);
+    assert_eq!(guild_exhaustion_limit(7, Some(7)), Some(7));
+    assert_eq!(guild_exhaustion_limit(8, Some(7)), Some(7));
+    assert_eq!(
+        guild_exhaustion_limit(u64::MAX, Some(u32::MAX)),
+        Some(u32::MAX)
+    );
+}

@@ -504,4 +504,17 @@ pub open spec fn guild_stop_refusal_result(
         || failure is AccessMembership || failure is Authority
     )
 }
+
+pub open spec fn guild_share_refresh_result(share_version: u64, grant_version: Option<u64>, result: bool) -> bool {
+    result == (grant_version is Some && share_version < grant_version->0)
+}
+
+pub open spec fn guild_share_moved_result(grant_version: u64, observed: Option<(u64, bool)>, result: bool) -> bool {
+    !result == (observed is Some && ((observed->0).0 < grant_version || (observed->0).1))
+}
+
+pub open spec fn guild_exhaustion_limit_result(used_total: u64, total: Option<u32>, result: Option<u32>) -> bool {
+    &&& (result is Some) == (total is Some && used_total >= total->0 as u64)
+    &&& result is Some ==> result == total
+}
 }

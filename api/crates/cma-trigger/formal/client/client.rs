@@ -670,4 +670,44 @@ pub fn check_guild_stop_refusal(failure: GuildStopFailure) {
     let authority = guild_stop_refusal(GuildStopFailure::Authority);
     assert(authority is Unavailable);
 }
+
+pub fn check_guild_share_refresh(share_version: u64, grant_version: u64) {
+    let equal = guild_share_needs_refresh(7, Some(7));
+    assert(!equal); // checks guild_share_refresh_result with check_guild_share_refresh in guild_share_refreshes_only_for_a_newer_grant
+    let older = guild_share_needs_refresh(7, Some(6));
+    assert(!older);
+    let newer = guild_share_needs_refresh(7, Some(8));
+    assert(newer);
+    let missing = guild_share_needs_refresh(7, None);
+    assert(!missing);
+    let refresh = guild_share_needs_refresh(share_version, Some(grant_version));
+    assert(refresh == (grant_version > share_version));
+}
+
+pub fn check_guild_share_moved(grant_version: u64, observed_version: u64, covers: bool) {
+    let stale = guild_share_moved_on(7, Some((6, false)));
+    assert(!stale); // checks guild_share_moved_result with check_guild_share_moved in guild_share_ending_requires_current_loss_of_coverage
+    let changed = guild_share_moved_on(7, Some((7, false)));
+    assert(changed);
+    let current = guild_share_moved_on(7, Some((7, true)));
+    assert(!current);
+    let missing = guild_share_moved_on(7, None);
+    assert(missing);
+    let present = guild_share_moved_on(grant_version, Some((observed_version, covers)));
+    assert(present == (observed_version >= grant_version && !covers));
+}
+
+pub fn check_guild_exhaustion_limit(used: u64, limit: u32) {
+    let at_limit = guild_exhaustion_limit(7, Some(7));
+    assert(at_limit == Some(7)); // checks guild_exhaustion_limit_result with check_guild_exhaustion_limit in guild_exhaustion_keeps_the_exact_reached_limit
+    let below = guild_exhaustion_limit(6, Some(7));
+    assert(below is None);
+    let missing = guild_exhaustion_limit(100, None);
+    assert(missing is None);
+    let over = guild_exhaustion_limit(8, Some(7));
+    assert(over == Some(7));
+    let check = guild_exhaustion_limit(used, Some(limit));
+    assert((check is Some) == (used >= limit as u64));
+    assert(check is Some ==> check == Some(limit));
+}
 }
