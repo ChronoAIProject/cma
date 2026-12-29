@@ -397,7 +397,7 @@ impl MongoStores {
             super::message_feedback::MongoMessageFeedbackStore::handles(&db),
         );
         let sandbox_colors = Arc::new(super::sandbox_colors::MongoSandboxColorStore::handles(&db));
-        let document_artifacts = Arc::new(crate::document_artifacts::MongoDocumentStore::new(
+        let document_artifacts = Arc::new(crate::document_artifacts::document_store(
             db.clone(),
         ));
         let account_deletions =
