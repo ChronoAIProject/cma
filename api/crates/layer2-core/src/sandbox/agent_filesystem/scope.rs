@@ -1,33 +1,13 @@
 use super::AgentFileError;
-use crate::resource_access::{
-    AccessError, AuthorizedResource, ResourceAccessError, ResourceCapability,
-};
+use crate::resource_access::{AuthorizedResource, ResourceAccessError};
 use crate::AgentId;
 
 pub(super) fn require_home_mutation(
     authorized: &AuthorizedResource,
     subject: &crate::SubjectId,
 ) -> Result<(), AgentFileError> {
-    let owner = authorized
-        .decision
-        .allows(ResourceCapability::ManageSharing);
-    let linked_write = authorized.snapshot.shares.iter().any(|share| {
-        share.mode == crate::resource_access::ShareMode::ViewWrite
-            && share.revoked_at.is_none()
-            && authorized
-                .decision
-                .share_revisions
-                .contains(&(share.id.clone(), share.revision))
-            && share
-                .link
-                .as_ref()
-                .is_some_and(|link| link.accepted_subjects.contains(subject))
-    });
-    if owner || linked_write {
-        Ok(())
-    } else {
-        Err(ResourceAccessError::Access(AccessError::Forbidden).into())
-    }
+    cma_access::require_home_mutation(&authorized.decision, &authorized.snapshot.shares, subject)
+        .map_err(|error| ResourceAccessError::Access(error).into())
 }
 
 pub(super) fn public_path(

@@ -1,10 +1,10 @@
 use std::time::SystemTime;
 
-use crate::{Caller, SubjectId};
+use cma_types::{Caller, SubjectId};
 
 use super::ResourceActor;
 
-pub use cma_types::resource_access::{
+use cma_types::resource_access::{
     CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
 };
 
@@ -22,6 +22,7 @@ pub struct OrganizationMembership {
 }
 
 impl OrganizationMembership {
+    // formal: blocked — Reject invalid principal evidence and cap the observation at the first expiration. | membership window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
     pub fn new(
         credential: CredentialContext,
         organization: SubjectId,
@@ -54,14 +55,17 @@ impl OrganizationMembership {
     }
 
     /// Tighten the lifetime to include provider IO. This can never extend it.
+    // formal: blocked — Use the earlier of the present and supplied monotonic deadline. | membership window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | authorization::held_decisions_expire_without_removing_independent_operator_reads
     pub fn bound_monotonic_deadline(&mut self, deadline: tokio::time::Instant) {
         self.monotonic_deadline = self.monotonic_deadline.min(deadline);
     }
 
+    // formal: no decision — Return the retained monotonic deadline.
     pub fn monotonic_deadline(&self) -> tokio::time::Instant {
         self.monotonic_deadline
     }
 
+    // formal: blocked — Require matching, unexpired evidence in both wall and monotonic time. | membership window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | authorization::held_decisions_expire_without_removing_independent_operator_reads
     pub fn is_current(&self, credential: &CredentialContext, now: SystemTime) -> bool {
         tokio::time::Instant::now() < self.monotonic_deadline
             && &self.credential == credential
@@ -89,6 +93,7 @@ pub struct CallerContext {
 
 impl CallerContext {
     /// The credential may expire before a resource/membership proof does.
+    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn credential_deadline(&self) -> Option<tokio::time::Instant> {
         let expires_at = match self.credential_source {
             CredentialSource::Independent {
@@ -110,32 +115,40 @@ impl CallerContext {
 
     /// Attribution is supplied by trusted authentication, including explicitly
     /// verified retained actor grants. Channel metadata alone is not a principal.
+    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | The wrappers extracting facts from principal and provider credential types have no complete production-body contract. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
     pub fn validate_principal(&self) -> bool {
-        !matches!(self.credential_source, CredentialSource::RequestBoundRead { expires_at } if expires_at <= SystemTime::now())
-            && self.credential.validate().is_ok()
-            && self.caller.subject == self.credential.subject
-            && match &self.actor {
+        let unexpired = !matches!(self.credential_source, CredentialSource::RequestBoundRead { expires_at }
+            if expires_at <= SystemTime::now());
+        let valid_custody = unexpired && self.credential.validate().is_ok();
+        let identity = crate::rules::principal_identity(
+            unexpired,
+            valid_custody,
+            self.caller.subject == self.credential.subject,
+            match &self.actor {
                 ResourceActor::Trigger { subject, .. } => subject == &self.caller.subject,
                 actor => actor.ordinary_subject() == Some(&self.caller.subject),
-            }
-            && match (&self.actor, self.credential_source) {
-                (
-                    ResourceActor::Api {
-                        delegation_id: Some(grant),
-                        ..
-                    },
-                    source,
-                ) => source == CredentialSource::delegated(grant),
-                (_, CredentialSource::Delegated { .. }) => false,
-                _ => true,
-            }
+            },
+        );
+        identity && {
+            let grant = match &self.actor {
+                ResourceActor::Api { delegation_id, .. } => delegation_id.as_deref(),
+                _ => None,
+            };
+            crate::rules::delegation_allowed(
+                grant.is_some(),
+                grant.is_some_and(|grant| {
+                    self.credential_source == CredentialSource::delegated(grant)
+                }),
+                matches!(self.credential_source, CredentialSource::Delegated { .. }),
+            )
+        }
     }
 }
 
 #[cfg(test)]
 mod delegation_tests {
     use super::*;
-    use crate::{Authorization, Capability};
+    use cma_types::{Authorization, Capability};
 
     fn context() -> CallerContext {
         CallerContext {

@@ -1,5 +1,6 @@
-use super::*;
-use crate::{Authorization, Caller, Capability, SandboxId, SubjectId};
+use cma_access::{AccessDecision, CallerContext};
+use cma_types::resource_access::*;
+use cma_types::{Authorization, Caller, Capability, SandboxId, SubjectId};
 use std::time::{Duration, SystemTime};
 
 fn read_context(expires_at: SystemTime) -> CallerContext {

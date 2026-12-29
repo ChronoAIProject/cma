@@ -1,0 +1,11 @@
+--- a/src/requests.rs
++++ b/src/requests.rs
+@@ -27,7 +27,7 @@
+ impl AgentAccessPhase {
+     #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures phase_terminal(self, out)))]
+     pub fn terminal(self) -> bool {
+-        matches!(self, Self::Succeeded | Self::Denied | Self::Failed)
++        matches!(self, Self::Succeeded | Self::Failed)
+     }
+     #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures phase_applying(self, out)))]
+     pub fn applying(self) -> bool {

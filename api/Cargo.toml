@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/layer1-public",
     "crates/layer2-core",
+    "crates/cma-access",
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
     "crates/cma-sandbox-domain",
@@ -191,6 +192,7 @@ zeroize = "1.9.0"
 
 cma-kit-telemetry = { path = "crates/cma-kit-telemetry" }
 cma-runtime-policy = { path = "crates/cma-runtime-policy" }
+cma-access = { path = "crates/cma-access" }
 cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }

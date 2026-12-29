@@ -3,9 +3,7 @@
 //! or historical command receipts. Legacy aggregates remain personally owned.
 
 mod audit;
-mod authority;
 mod binding;
-mod context;
 pub mod execution;
 mod guild_launch;
 mod identity {
@@ -19,7 +17,6 @@ mod lineage;
 mod observation;
 mod personal;
 mod personal_inventory;
-mod policy;
 pub mod revocations;
 mod sandbox_inventory;
 mod service;
@@ -39,14 +36,16 @@ pub use audit::{
     ResourceAuthorityObservation, ResourceAuthorizationAudit, ResourceAuthorizationBasis,
     ResourceGrantObservation,
 };
-pub use authority::{OrganizationAuthority, OrganizationChoice};
-pub use context::{
-    CallerContext, CredentialContext, CredentialSource, MembershipError, OrganizationMembership,
-    OrganizationRole, MAX_MEMBERSHIP_AGE,
+pub use cma_access::{
+    AccessDecision, CallerContext, OrganizationAuthority, OrganizationChoice,
+    OrganizationMembership,
+};
+pub use cma_types::resource_access::{
+    AccessError, AccessPurpose, CredentialContext, CredentialSource, MembershipError,
+    OrganizationRole, ResourceCapability, ResourceScope, MAX_MEMBERSHIP_AGE,
 };
 pub use identity::{ResourceActor, ResourceOwner};
 pub use lineage::ResourceLineage;
-pub use policy::{AccessDecision, AccessError, AccessPurpose, ResourceCapability, ResourceScope};
 pub use service::{AuthorizedResource, ResourceAccessError, ResourceAccessService};
 pub use share::{ResourceSelector, ResourceShare, ShareMode, SharingIsolation};
 pub use share_command::{
@@ -60,7 +59,5 @@ pub use store::{
     ResourceAccessStoreError, ResourcePolicyFence, ResourcePolicyRecord, ResourceTarget,
 };
 
-#[cfg(test)]
-mod request_read_tests;
 #[cfg(test)]
 mod tests;

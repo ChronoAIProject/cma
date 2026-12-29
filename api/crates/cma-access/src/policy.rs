@@ -1,15 +1,15 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use crate::{Caller, Capability, SubjectId};
-
-use super::{
-    CallerContext, OrganizationRole, ResourceOwner, ResourceSelector, ResourceShare, ShareMode,
-    SharingIsolation,
+use cma_types::resource_access::{
+    AccessError, AccessPurpose, OrganizationRole, ResourceCapability, ResourceOwner, ResourceScope,
+    ResourceSelector, ResourceShare, ShareMode, SharingIsolation,
 };
+use cma_types::{Caller, Capability, SubjectId};
 
-pub use cma_types::resource_access::{
-    AccessError, AccessPurpose, ResourceCapability, ResourceScope,
+use crate::{
+    rules::{self, CapabilityResult},
+    CallerContext,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub struct AccessDecision {
 impl AccessDecision {
     /// Monotonic lifetime for this capability; independent authority has no
     /// organization deadline. A stream must stop or obtain new evidence by it.
+    // formal: blocked — Return a lifetime bound only for nonindependent grants. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::held_decisions_expire_without_removing_independent_operator_reads
     pub fn revalidation_deadline(
         &self,
         capability: ResourceCapability,
@@ -40,26 +41,33 @@ impl AccessDecision {
         }
     }
 
+    // formal: core — Inspect the granted sets and deadline for the requested capability. | rules::allows_capability
     pub fn allows(&self, capability: ResourceCapability) -> bool {
-        self.independent.contains(&capability)
-            || (self.capabilities.contains(&capability)
-                && self
-                    .deadline
-                    .is_none_or(|deadline| tokio::time::Instant::now() < deadline))
+        let independent = self.independent.contains(&capability);
+        let present = self.capabilities.contains(&capability);
+        let before_deadline = independent
+            || !present
+            || self
+                .deadline
+                .is_none_or(|deadline| tokio::time::Instant::now() < deadline);
+        rules::allows_capability(independent, present, before_deadline)
     }
 
+    // formal: core — Preserve expiration, hidden-resource and forbidden refusal priority. | rules::require_capability
     pub fn require(&self, capability: ResourceCapability) -> Result<(), AccessError> {
-        if self.allows(capability) {
-            Ok(())
-        } else if self.capabilities.contains(&capability) {
-            Err(AccessError::RevalidationRequired)
-        } else if self.capabilities.is_empty() {
-            Err(AccessError::NotFound)
-        } else {
-            Err(AccessError::Forbidden)
+        match rules::require_capability(
+            self.allows(capability),
+            self.capabilities.contains(&capability),
+            !self.capabilities.is_empty(),
+        ) {
+            CapabilityResult::Granted => Ok(()),
+            CapabilityResult::Revalidate => Err(AccessError::RevalidationRequired),
+            CapabilityResult::Hidden => Err(AccessError::NotFound),
+            CapabilityResult::Forbidden => Err(AccessError::Forbidden),
         }
     }
 
+    // formal: blocked — Enumerate exactly the currently usable capabilities. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::held_decisions_expire_without_removing_independent_operator_reads
     pub fn capabilities(&self) -> impl Iterator<Item = ResourceCapability> + '_ {
         self.capabilities
             .iter()
@@ -69,6 +77,7 @@ impl AccessDecision {
 
     /// The caller must read current ownership, shares and isolation from the
     /// resource policy store for each decision. Historical audit is not a store.
+    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn evaluate(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -80,7 +89,7 @@ impl AccessDecision {
         else {
             return Self::evaluate_authority(context, scope, shares, purpose, now);
         };
-        if !matches!(purpose, AccessPurpose::Read) || expires_at <= now {
+        if !rules::short_read_allowed(matches!(purpose, AccessPurpose::Read), expires_at > now) {
             return Ok(Self::empty());
         }
         let mut result = Self::evaluate_authority(context, scope, shares, purpose, now)?;
@@ -102,6 +111,7 @@ impl AccessDecision {
         Ok(result)
     }
 
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -115,7 +125,10 @@ impl AccessDecision {
         }
         let authority = &context.caller.authorization;
         if let ResourceOwner::Person { subject } = &scope.owner {
-            if subject == &context.caller.subject && authority.allows(Capability::UseOwnSandboxes) {
+            if rules::grants_personal_owner(
+                subject == &context.caller.subject,
+                authority.allows(Capability::UseOwnSandboxes),
+            ) {
                 result.grant_owner();
                 result.independent = result.capabilities.clone();
                 result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
@@ -256,9 +269,13 @@ impl AccessDecision {
 
     /// Retained owner-only boundaries use the same personal policy while their
     /// organization/share projections are introduced. No subject-kind inference.
+    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     pub fn personal(caller: &Caller, owner: &SubjectId) -> Self {
         let mut result = Self::empty();
-        if &caller.subject == owner && caller.authorization.allows(Capability::UseOwnSandboxes) {
+        if rules::grants_personal_owner(
+            &caller.subject == owner,
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+        ) {
             result.grant_owner();
             result.independent = result.capabilities.clone();
             result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
@@ -266,10 +283,8 @@ impl AccessDecision {
         result
     }
 
-    pub(crate) fn binding(
-        proof: &crate::sandbox::binding::BindingConversationAuthority,
-        revive_parent: bool,
-    ) -> Self {
+    // formal: blocked — Give the binding only its permitted Agent or parent capabilities. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | binding::binding_lineage_checks_every_parent_and_both_owner_identities
+    pub fn binding(binding_id: &str, generation: u64, revive_parent: bool) -> Self {
         let mut result = Self::empty();
         result.capabilities.extend(if revive_parent {
             vec![ResourceCapability::ManageSandbox]
@@ -283,8 +298,8 @@ impl AccessDecision {
         });
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::ExternalBinding {
-            binding_id: proof.binding.binding_id.clone(),
-            generation: proof.binding.generation,
+            binding_id: binding_id.to_owned(),
+            generation,
         });
         result
     }
@@ -294,7 +309,8 @@ impl AccessDecision {
     /// Sandbox for it, or interrupting the turn it began. It is the owner's
     /// authority, handed on for this alone; no approval, steering, view or
     /// other management comes with it.
-    pub(crate) fn guild_launch(capability: ResourceCapability) -> Self {
+    // formal: blocked — Attach the requested already-authorized capability to an owner launch. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    pub fn guild_launch(capability: ResourceCapability) -> Self {
         let mut result = Self::empty();
         result.capabilities.insert(capability);
         result.independent = result.capabilities.clone();
@@ -303,10 +319,12 @@ impl AccessDecision {
         result
     }
 
-    pub(crate) fn is_guild_launch(&self) -> bool {
+    // formal: no decision — Return the stored launch attribution flag.
+    pub fn is_guild_launch(&self) -> bool {
         self.guild_launch
     }
 
+    // formal: no decision — Initialize all decision data to absent and its sets to empty.
     fn empty() -> Self {
         Self {
             capabilities: BTreeSet::new(),
@@ -319,10 +337,12 @@ impl AccessDecision {
         }
     }
 
+    // formal: no decision — Borrow the retained observations in their recorded order.
     pub fn audit_observations(&self) -> &[super::ResourceAuthorityObservation] {
         &self.observations
     }
 
+    // formal: blocked — Add an observation only for a nonempty set of independent rights. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn observe_independent(&mut self, basis: super::ResourceAuthorizationBasis) {
         if !self.independent.is_empty() {
             self.observations.push(super::ResourceAuthorityObservation {
@@ -332,6 +352,7 @@ impl AccessDecision {
         }
     }
 
+    // formal: blocked — Record the bounded membership lifetime and the exact granted rights. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn observe_membership(
         &mut self,
         evidence: &super::OrganizationMembership,
@@ -346,8 +367,8 @@ impl AccessDecision {
                 issuer: evidence.credential.issuer.clone(),
                 organization: evidence.organization.clone(),
                 role: evidence.role,
-                observed_at: crate::rfc3339_at(evidence.observed_at),
-                expires_at: crate::rfc3339_at(evidence.expires_at),
+                observed_at: cma_types::rfc3339_at(evidence.observed_at),
+                expires_at: cma_types::rfc3339_at(evidence.expires_at),
                 share: share.map(|share| super::ResourceGrantObservation {
                     id: share.id.clone(),
                     revision: share.revision,
@@ -358,11 +379,13 @@ impl AccessDecision {
         });
     }
 
+    // formal: blocked — Retain the earliest wall and monotonic revocation deadlines. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::held_decisions_expire_without_removing_independent_operator_reads
     fn observe(&mut self, expires: SystemTime, deadline: tokio::time::Instant) {
         self.revalidate_at = Some(self.revalidate_at.map_or(expires, |old| old.min(expires)));
         self.deadline = Some(self.deadline.map_or(deadline, |old| old.min(deadline)));
     }
 
+    // formal: blocked — Give detail, history and artifact reads and the authorized file access. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn grant_view(&mut self, files: bool) {
         self.capabilities.extend([
             ResourceCapability::ViewDetails,
@@ -374,6 +397,7 @@ impl AccessDecision {
         }
     }
 
+    // formal: blocked — Give the exact interaction and approval capabilities. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn grant_interaction(&mut self) {
         self.capabilities.extend([
             ResourceCapability::Interact,
@@ -382,6 +406,7 @@ impl AccessDecision {
         ]);
     }
 
+    // formal: blocked — Give the total set of owner capabilities. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn grant_owner(&mut self) {
         self.grant_view(true);
         self.grant_interaction();
@@ -393,6 +418,7 @@ impl AccessDecision {
     }
 }
 
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | The exact capability and provenance sets use library collections and wall and monotonic clocks. | authorization::held_decisions_expire_without_removing_independent_operator_reads
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,

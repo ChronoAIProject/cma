@@ -3,7 +3,7 @@ use crate::resource_access::{
     CallerContext, ResourceOwner, ResourceSelector, ShareChange, ShareCommand, ShareMutation,
     ShareMutationReceipt,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 /// This retained request authorizes only completion of its original owner
 /// operation. It is never accepted by command/ticket admission methods.
@@ -376,10 +376,5 @@ impl ResourceExecutionCoordinator {
 }
 
 pub fn unix_millis_now() -> ExecutionResult<u64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| duration.as_millis().try_into().ok())
-        .filter(|value| *value <= i64::MAX as u64)
-        .ok_or(ExecutionError::Unavailable)
+    cma_access::revocations::unix_millis(SystemTime::now())
 }

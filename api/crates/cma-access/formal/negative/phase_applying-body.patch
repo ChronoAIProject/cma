@@ -1,0 +1,12 @@
+--- a/src/requests.rs
++++ b/src/requests.rs
+@@ -33,8 +33,7 @@
+     pub fn applying(self) -> bool {
+         matches!(
+             self,
+-            Self::WaitingQuiet
+-                | Self::Updating
++            Self::Updating
+                 | Self::Pausing
+                 | Self::Granting
+                 | Self::Reviving

@@ -11,20 +11,13 @@ use std::{
 
 use futures_util::future::BoxFuture;
 
-use crate::{
-    account_deletion::{AccountDeletionError, AccountStanding, OpeningAccountStanding},
-    SubjectId,
-};
+use cma_types::SubjectId;
 
-use super::{
-    execution, AccessPurpose, AuthorizedResource, CallerContext, CredentialSource,
-    ResourceAccessError, ResourceAccessService, ResourceAccessStoreError, ResourceCapability,
-    ResourceTarget,
-};
+use crate::account_standing::{AccountDeletionError, AccountStanding, OpeningAccountStanding};
 
-type DeferredStandingOutcome = Result<Option<OpeningAccountStanding>, AccountDeletionError>;
+pub type DeferredStandingOutcome = Result<Option<OpeningAccountStanding>, AccountDeletionError>;
 
-pub(super) struct DeferredOpeningStanding {
+pub struct DeferredOpeningStanding {
     source: Arc<dyn AccountStanding>,
     subject: SubjectId,
     published: Arc<OnceLock<OpeningAccountStanding>>,
@@ -34,6 +27,7 @@ pub(super) struct DeferredOpeningStanding {
 }
 
 impl Drop for DeferredOpeningStanding {
+    // formal: blocked — Abort the outstanding task when the scope loses its final owner. | task cancellation | Tokio join-handle cancellation and ownership are outside the verifier. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     fn drop(&mut self) {
         if let Some(handle) = self.task.get_mut().take() {
             handle.abort();
@@ -42,6 +36,7 @@ impl Drop for DeferredOpeningStanding {
 }
 
 impl DeferredOpeningStanding {
+    // formal: no decision — Retain the source, subject, publication slot and existing task in a fresh scope.
     fn new(
         source: Arc<dyn AccountStanding>,
         subject: SubjectId,
@@ -58,11 +53,13 @@ impl DeferredOpeningStanding {
         }
     }
 
-    pub(super) fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
-        &self.subject == subject && Arc::ptr_eq(&self.source, source)
+    // formal: core — Match both the exact standing source and the subject. | rules::opening_covers
+    pub fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
+        crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
     }
 
-    async fn resolve(&self) -> DeferredStandingOutcome {
+    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | Tokio OnceCell, locking, cancellation and JoinHandle effects are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    pub async fn resolve(&self) -> DeferredStandingOutcome {
         let outcome = self
             .result
             .get_or_init(|| async {
@@ -85,6 +82,7 @@ impl DeferredOpeningStanding {
         outcome
     }
 
+    // formal: blocked — Return true only to the first claimant. | atomic claim | The operational atomic-swap contract is unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     fn claim_once(&self) -> bool {
         !self.consumed.swap(true, Ordering::SeqCst)
     }
@@ -94,7 +92,8 @@ tokio::task_local! {
     static DEFERRED_OPENING_STANDING: Arc<DeferredOpeningStanding>;
 }
 
-pub(super) fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpeningStanding>> {
+// formal: blocked — Claim a matching in-scope subject exactly once. | scoped claim | Tokio task-local and atomic behavior are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+pub fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpeningStanding>> {
     DEFERRED_OPENING_STANDING
         .try_with(|deferred| {
             (&deferred.subject == subject && deferred.claim_once()).then(|| deferred.clone())
@@ -103,127 +102,61 @@ pub(super) fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<Deferre
         .flatten()
 }
 
-pub(super) async fn resolve_deferred_standing(
-    deferred: Arc<DeferredOpeningStanding>,
-) -> Result<(), ResourceAccessError> {
-    map_deferred_standing(deferred.resolve().await)
+/// Share one opening check with initial authorization. Without a pre-spawned
+/// task the check starts at submission, or before returning an invalid request.
+// formal: blocked — Install one opening check for the supplied future and return both results. | scoped effects | The ordering of scope execution, joining and result publication is unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+pub async fn scope_deferred_opening_standing<T>(
+    source: Arc<dyn AccountStanding>,
+    subject: SubjectId,
+    published: Arc<OnceLock<OpeningAccountStanding>>,
+    task: Option<
+        tokio::task::JoinHandle<Result<Option<OpeningAccountStanding>, AccountDeletionError>>,
+    >,
+    future: impl Future<Output = T>,
+) -> (
+    T,
+    Result<Option<OpeningAccountStanding>, AccountDeletionError>,
+) {
+    let deferred = Arc::new(DeferredOpeningStanding::new(
+        source, subject, published, task,
+    ));
+    let output = DEFERRED_OPENING_STANDING
+        .scope(deferred.clone(), future)
+        .await;
+    let standing = deferred.resolve().await;
+    (output, standing)
 }
 
-fn map_deferred_standing(outcome: DeferredStandingOutcome) -> Result<(), ResourceAccessError> {
-    match outcome {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(ResourceAccessError::AccountDeletionInProgress),
-        Err(_) => Err(ResourceAccessStoreError::Unavailable.into()),
-    }
+/// Await any unconsumed deferred opening standing check for `subject`
+/// before performing outer idempotency writes on invalid-body paths.
+// formal: blocked — Preserve the result of a matching unconsumed opening. | standing refusal | The ordered calls and results across the async ports are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+pub async fn require_deferred_opening_standing(
+    subject: &SubjectId,
+) -> Result<(), DeferredStandingRefusal> {
+    let Some(deferred) = claim_deferred_standing(subject) else {
+        return Ok(());
+    };
+    require_available(deferred.resolve().await)
 }
 
-impl ResourceAccessService {
-    /// Share one opening check with initial authorization. Without a pre-spawned
-    /// task the check starts at submission, or before returning an invalid request.
-    pub async fn scope_deferred_opening_standing<T>(
-        source: Arc<dyn AccountStanding>,
-        subject: SubjectId,
-        published: Arc<OnceLock<OpeningAccountStanding>>,
-        task: Option<
-            tokio::task::JoinHandle<Result<Option<OpeningAccountStanding>, AccountDeletionError>>,
-        >,
-        future: impl Future<Output = T>,
-    ) -> (
-        T,
-        Result<Option<OpeningAccountStanding>, AccountDeletionError>,
-    ) {
-        let deferred = Arc::new(DeferredOpeningStanding::new(
-            source, subject, published, task,
-        ));
-        let output = DEFERRED_OPENING_STANDING
-            .scope(deferred.clone(), future)
-            .await;
-        let standing = deferred.resolve().await;
-        (output, standing)
-    }
-
-    /// Await any unconsumed deferred opening standing check for `subject`
-    /// before performing outer idempotency writes on invalid-body paths.
-    pub async fn require_deferred_opening_standing(
-        subject: &SubjectId,
-    ) -> Result<(), ResourceAccessError> {
-        let Some(deferred) = claim_deferred_standing(subject) else {
-            return Ok(());
-        };
-        map_deferred_standing(deferred.resolve().await)
-    }
-
-    /// Borrow the in-flight deferred opening standing task for `subject`
-    /// without consuming it so direct admission can overlap its resolution
-    /// with the opening snapshot while preserving fallback reuse.
-    pub fn peek_deferred_opening_standing(
-        source: &Arc<dyn AccountStanding>,
-        subject: &SubjectId,
-    ) -> Option<BoxFuture<'static, Result<(), ResourceAccessError>>> {
-        DEFERRED_OPENING_STANDING
-            .try_with(|deferred| {
-                deferred.covers(source, subject).then(|| {
-                    let deferred = deferred.clone();
-                    Box::pin(async move { map_deferred_standing(deferred.resolve().await) })
-                        as BoxFuture<'static, Result<(), ResourceAccessError>>
-                })
+/// Borrow the in-flight deferred opening standing task for `subject`
+/// without consuming it so direct admission can overlap its resolution
+/// with the opening snapshot while preserving fallback reuse.
+// formal: blocked — Borrow a matching source and subject without claiming it. | scoped observation | The scoped lookup and delayed future resolution are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+pub fn peek_deferred_opening_standing(
+    source: &Arc<dyn AccountStanding>,
+    subject: &SubjectId,
+) -> Option<BoxFuture<'static, Result<(), DeferredStandingRefusal>>> {
+    DEFERRED_OPENING_STANDING
+        .try_with(|deferred| {
+            deferred.covers(source, subject).then(|| {
+                let deferred = deferred.clone();
+                Box::pin(async move { require_available(deferred.resolve().await) })
+                    as BoxFuture<'static, Result<(), DeferredStandingRefusal>>
             })
-            .ok()
-            .flatten()
-    }
-
-    pub(super) fn authorize_after_deferred_standing<'a>(
-        &'a self,
-        context: &'a CallerContext,
-        credential: Option<&'a str>,
-        target: &'a ResourceTarget,
-        capability: ResourceCapability,
-        purpose: AccessPurpose,
-        deferred: Arc<DeferredOpeningStanding>,
-    ) -> BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>> {
-        Box::pin(async move {
-            let covered = deferred.covers(&self.standing, &context.caller.subject);
-            if context.credential_source == CredentialSource::Binding {
-                map_deferred_standing(deferred.resolve().await)?;
-                if !covered {
-                    self.require_account_available(&context.caller.subject, false)
-                        .await?;
-                }
-                if let Some(policy) = &self.execution {
-                    policy
-                        .require_active()
-                        .await
-                        .map_err(execution::access_error)?;
-                }
-                return self.authorize_binding(context, target, capability).await;
-            }
-            // Overlap the opening standing check with the read-only
-            // opening snapshot while preserving strict standing-first error order.
-            let (standing_result, local_standing, snapshot_result) = tokio::join!(
-                deferred.resolve(),
-                async {
-                    if covered {
-                        Ok(())
-                    } else {
-                        self.require_account_available(&context.caller.subject, false)
-                            .await
-                    }
-                },
-                async {
-                    if let Some(policy) = &self.execution {
-                        policy
-                            .require_active()
-                            .await
-                            .map_err(execution::access_error)?;
-                    }
-                    self.opening_snapshot(target, None).await
-                },
-            );
-            map_deferred_standing(standing_result)?;
-            local_standing?;
-            let snapshot = snapshot_result?;
-            self.authorize_with_snapshot(context, credential, target, capability, purpose, snapshot)
-                .await
         })
-    }
+        .ok()
+        .flatten()
 }
+
+pub use crate::rules::{require_standing as require_available, DeferredStandingRefusal};

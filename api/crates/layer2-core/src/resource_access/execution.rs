@@ -24,33 +24,7 @@ use super::{
 
 pub const MAX_FAMILY_MEMBERS: u32 = 64;
 pub const MAX_MEMBER_EFFECTS: u32 = 128;
-pub const MAX_PAGE_MEMBERS: u32 = 32;
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ExecutionError {
-    #[error("resource execution policy is disabled")]
-    Disabled,
-    #[error("resource execution authority is closing")]
-    Closing { operation: wire::Digest },
-    #[error("resource execution authority is no longer current")]
-    AuthorityChanged,
-    #[error("resource execution evidence does not match")]
-    EvidenceMismatch,
-    #[error("resource execution capacity reached")]
-    Capacity,
-    #[error("resource execution data is inconsistent")]
-    Corrupt,
-    #[error("resource execution idempotency key conflicts")]
-    IdempotencyConflict,
-    #[error("resource execution transaction outcome is unknown")]
-    Unknown,
-    #[error("resource execution store is unavailable")]
-    Unavailable,
-    #[error(transparent)]
-    Protocol(#[from] wire::ProtocolError),
-}
-
-pub type ExecutionResult<T> = Result<T, ExecutionError>;
+pub use cma_access::revocations::{ExecutionError, ExecutionResult, MAX_PAGE_MEMBERS};
 
 impl From<ResourceAccessError> for ExecutionError {
     fn from(error: ResourceAccessError) -> Self {

@@ -1,8 +1,11 @@
 use serde::Serialize;
 
-use crate::{Caller, SubjectId};
+use cma_types::{
+    resource_access::{MembershipError, OrganizationRole},
+    Caller, SubjectId,
+};
 
-use super::{CallerContext, MembershipError, OrganizationRole};
+use crate::CallerContext;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OrganizationChoice {

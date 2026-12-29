@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -70,7 +70,7 @@
+ }
+
+ pub open spec fn deferred_standing_result<T, E>(outcome: Result<Option<T>, E>, out: Result<(), DeferredStandingRefusal>) -> bool {
+-    &&& (out == Err(DeferredStandingRefusal::Unavailable) <==> outcome.is_err())
++    &&& (out == Err(DeferredStandingRefusal::Unavailable) ==> outcome.is_err())
+     &&& (out == Err(DeferredStandingRefusal::Erasing) <==> outcome == Ok(None))
+     &&& (out == Ok(()) <==> (outcome is Ok && outcome->Ok_0 is Some))
+ }

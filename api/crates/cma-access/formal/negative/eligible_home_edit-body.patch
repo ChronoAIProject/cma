@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -120,7 +120,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures eligible_home_edit(owner, current_link, out)))]
+ pub fn home_edit(owner: bool, current_link: bool) -> bool {
+-    owner || current_link
++    owner && current_link
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_binding_credential(source, issuer, capability, actor, out)))]

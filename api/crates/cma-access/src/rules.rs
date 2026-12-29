@@ -1,0 +1,187 @@
+//! Decisions over facts captured by the access services.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapabilityResult {
+    Granted,
+    Revalidate,
+    Hidden,
+    Forbidden,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures required_capability(allowed, present, other, out)))]
+pub fn require_capability(allowed: bool, present: bool, other: bool) -> CapabilityResult {
+    if allowed {
+        CapabilityResult::Granted
+    } else if present {
+        CapabilityResult::Revalidate
+    } else if other {
+        CapabilityResult::Forbidden
+    } else {
+        CapabilityResult::Hidden
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, before_deadline, out)))]
+pub fn allows_capability(independent: bool, present: bool, before_deadline: bool) -> bool {
+    independent || (present && before_deadline)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]
+pub fn grants_personal_owner(same_subject: bool, authorized: bool) -> bool {
+    same_subject && authorized
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, same_subject, out)))]
+pub fn opening_covers(same_source: bool, same_subject: bool) -> bool {
+    same_subject && same_source
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationStage {
+    Pending,
+    EvidenceReceived,
+    Effective,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures status_stage(frozen, stopped, has_receipt, out)))]
+pub fn revocation_stage(frozen: u32, stopped: u32, has_receipt: bool) -> Option<RevocationStage> {
+    if has_receipt {
+        if stopped != frozen {
+            return None;
+        }
+        Some(RevocationStage::Effective)
+    } else if stopped == frozen {
+        Some(RevocationStage::EvidenceReceived)
+    } else {
+        Some(RevocationStage::Pending)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageAction {
+    Read,
+    End,
+    Corrupt,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_PAGE_MEMBERS: u32 = 32;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures page_action(size, awaiting_member, out)))]
+pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
+    if size == 0 && !awaiting_member {
+        PageAction::End
+    } else if size == 0 || size > MAX_PAGE_MEMBERS as usize {
+        PageAction::Corrupt
+    } else {
+        PageAction::Read
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationRefresh {
+    Mismatch,
+    Reuse,
+    Retry,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures refresh_action(same_identity, same_erasure, monotone_erasure, out)))]
+pub fn revocation_refresh(
+    same_identity: bool,
+    same_erasure: bool,
+    monotone_erasure: bool,
+) -> RevocationRefresh {
+    if !same_identity || !monotone_erasure {
+        RevocationRefresh::Mismatch
+    } else if same_erasure {
+        RevocationRefresh::Reuse
+    } else {
+        RevocationRefresh::Retry
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures persisted_millis(millis, out)))]
+pub fn persisted_unix_millis(millis: u128) -> Option<u64> {
+    if millis <= i64::MAX as u128 {
+        Some(millis as u64)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures eligible_home_edit(owner, current_link, out)))]
+pub fn home_edit(owner: bool, current_link: bool) -> bool {
+    owner || current_link
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_binding_credential(source, issuer, capability, actor, out)))]
+pub fn binding_credential(source: bool, issuer: bool, capability: bool, actor: bool) -> bool {
+    source && issuer && capability && actor
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_lineage(owner, sandbox, workspace, worktree, agent, agent_owner, out)))]
+pub fn binding_lineage(
+    owner: bool,
+    sandbox: bool,
+    workspace: bool,
+    worktree: bool,
+    agent: bool,
+    agent_owner: bool,
+) -> bool {
+    owner && sandbox && workspace && worktree && agent && agent_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferredStandingRefusal {
+    Erasing,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures deferred_standing_result(outcome, out)))]
+pub fn require_standing<T, E>(
+    outcome: Result<Option<T>, E>,
+) -> Result<(), DeferredStandingRefusal> {
+    match outcome {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(DeferredStandingRefusal::Erasing),
+        Err(_) => Err(DeferredStandingRefusal::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(unexpired, valid_custody, credential_subject, actor_subject, out)))]
+pub fn principal_identity(
+    unexpired: bool,
+    valid_custody: bool,
+    credential_subject: bool,
+    actor_subject: bool,
+) -> bool {
+    unexpired && valid_custody && credential_subject && actor_subject
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures delegated_principal(actor_grant, matching_custody, delegated_custody, out)))]
+pub fn delegation_allowed(
+    actor_grant: bool,
+    matching_custody: bool,
+    delegated_custody: bool,
+) -> bool {
+    if actor_grant {
+        matching_custody
+    } else {
+        !delegated_custody
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(is_read, unexpired, out)))]
+pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
+    is_read && unexpired
+}

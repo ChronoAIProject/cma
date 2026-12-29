@@ -425,6 +425,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-access",
  "cma-allocator-qualification",
  "cma-am-auth",
  "cma-am-mongo-primitives",
@@ -477,6 +478,21 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "cma-access"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-runtime-wire",
+ "cma-sandbox-domain",
+ "cma-types",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -2570,6 +2586,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "cma-access",
  "cma-conversation-domain",
  "cma-conversation-types",
  "cma-runtime-policy",

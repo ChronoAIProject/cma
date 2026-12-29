@@ -1,0 +1,95 @@
+verus! {
+
+pub open spec fn required_capability(
+    allowed: bool, present: bool, other: bool, out: CapabilityResult,
+) -> bool {
+    &&& (out == CapabilityResult::Granted <==> allowed)
+    &&& (out == CapabilityResult::Revalidate <==> !allowed && present)
+    &&& (out == CapabilityResult::Hidden <==> !allowed && !present && !other)
+    &&& (out == CapabilityResult::Forbidden <==> !allowed && !present && other)
+}
+
+pub open spec fn live_capability(
+    independent: bool, present: bool, before_deadline: bool, out: bool,
+) -> bool {
+    &&& (independent ==> out)
+    &&& (!independent ==> (out <==> present && before_deadline))
+}
+
+pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: bool) -> bool {
+    &&& (out ==> same_subject && authorized)
+    &&& (!out ==> !same_subject || !authorized)
+}
+
+pub open spec fn current_opening(same_source: bool, same_subject: bool, out: bool) -> bool {
+    !out <==> !same_source || !same_subject
+}
+
+pub open spec fn status_stage(
+    participants: u32, stopped: u32, has_receipt: bool, out: Option<RevocationStage>,
+) -> bool {
+    &&& (out.is_none() <==> has_receipt && stopped != participants)
+    &&& (out == Some(RevocationStage::Effective) <==> has_receipt && stopped == participants)
+    &&& (out == Some(RevocationStage::EvidenceReceived) <==> !has_receipt && stopped == participants)
+    &&& (out == Some(RevocationStage::Pending) <==> !has_receipt && stopped != participants)
+}
+
+pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction) -> bool {
+    &&& (out == PageAction::Read <==> 1 <= size && size <= 32)
+    &&& (out == PageAction::End <==> size == 0 && !awaiting_member)
+    &&& (out == PageAction::Corrupt <==> size > 32 || size == 0 && awaiting_member)
+}
+
+pub open spec fn refresh_action(
+    same_identity: bool, same_erasure: bool, monotone_erasure: bool, out: RevocationRefresh,
+) -> bool {
+    &&& (out == RevocationRefresh::Mismatch <==> !same_identity || !monotone_erasure)
+    &&& (out == RevocationRefresh::Reuse <==> same_identity && monotone_erasure && same_erasure)
+    &&& (out == RevocationRefresh::Retry <==> same_identity && monotone_erasure && !same_erasure)
+}
+
+pub open spec fn persisted_millis(millis: u128, out: Option<u64>) -> bool {
+    &&& (out.is_some() <==> millis <= i64::MAX)
+    &&& (out.is_some() ==> out.unwrap() as int == millis as int)
+}
+
+pub open spec fn eligible_home_edit(owner: bool, current_link: bool, out: bool) -> bool {
+    !out <==> !owner && !current_link
+}
+
+pub open spec fn accepted_binding_credential(
+    source: bool, issuer: bool, capability: bool, actor: bool, out: bool,
+) -> bool {
+    !out <==> !source || !issuer || !capability || !actor
+}
+
+pub open spec fn exact_binding_lineage(
+    owner: bool, sandbox: bool, workspace: bool, worktree: bool, agent: bool, agent_owner: bool, out: bool,
+) -> bool {
+    !out <==> !owner || !sandbox || !workspace || !worktree || !agent || !agent_owner
+}
+
+pub open spec fn deferred_standing_result<T, E>(outcome: Result<Option<T>, E>, out: Result<(), DeferredStandingRefusal>) -> bool {
+    &&& (out == Err(DeferredStandingRefusal::Unavailable) <==> outcome.is_err())
+    &&& (out == Err(DeferredStandingRefusal::Erasing) <==> outcome == Ok(None))
+    &&& (out == Ok(()) <==> (outcome is Ok && outcome->Ok_0 is Some))
+}
+
+pub open spec fn retained_principal(
+    unexpired: bool, valid_custody: bool, credential_subject: bool, actor_subject: bool, out: bool,
+) -> bool {
+    !out <==> !unexpired || !valid_custody || !credential_subject || !actor_subject
+}
+
+pub open spec fn delegated_principal(
+    actor_grant: bool, matching_custody: bool, delegated_custody: bool, out: bool,
+) -> bool {
+    &&& (actor_grant ==> (out <==> matching_custody))
+    &&& (!actor_grant ==> (out <==> !delegated_custody))
+}
+
+pub open spec fn request_bound_authority(is_read: bool, unexpired: bool, out: bool) -> bool {
+    !out <==> !is_read || !unexpired
+}
+
+}

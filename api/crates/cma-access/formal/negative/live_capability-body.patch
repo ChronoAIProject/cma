@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -29,7 +29,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, before_deadline, out)))]
+ pub fn allows_capability(independent: bool, present: bool, before_deadline: bool) -> bool {
+-    independent || (present && before_deadline)
++    (independent || present) && before_deadline
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]

@@ -1,0 +1,167 @@
+verus! {
+
+pub fn check_capability_refusal() {
+    let expired = require_capability(false, true, true);
+    assert(expired == CapabilityResult::Revalidate); // checks required_capability with check_capability_refusal in authorization::held_decisions_expire_without_removing_independent_operator_reads
+    let hidden = require_capability(false, false, false);
+    assert(hidden == CapabilityResult::Hidden);
+    let forbidden = require_capability(false, false, true);
+    assert(forbidden == CapabilityResult::Forbidden);
+    let independent = require_capability(true, true, true);
+    assert(independent == CapabilityResult::Granted);
+}
+
+pub fn check_live_capability() {
+    let result = allows_capability(true, true, false);
+    assert(result); // checks live_capability with check_live_capability in authorization::held_decisions_expire_without_removing_independent_operator_reads
+    let expired = allows_capability(false, true, false);
+    assert(!expired);
+    let absent = allows_capability(false, false, true);
+    assert(!absent);
+}
+
+pub fn check_personal_owner() {
+    let other = grants_personal_owner(false, true);
+    assert(!other); // checks owner_capability with check_personal_owner in authorization::legacy_identity_is_personal_even_when_its_subject_looks_like_an_org
+    let same = grants_personal_owner(true, true);
+    assert(same);
+    let unauthorized = grants_personal_owner(true, false);
+    assert(!unauthorized);
+}
+
+pub fn check_opening_scope() {
+    let other_subject = opening_covers(true, false);
+    assert(!other_subject); // checks current_opening with check_opening_scope in standing::opening_reuses_only_the_same_source_and_subject
+    let other_source = opening_covers(false, true);
+    assert(!other_source);
+    let valid = opening_covers(true, true);
+    assert(valid);
+}
+
+pub fn check_revocation_stage() {
+    let incomplete = revocation_stage(3, 2, true);
+    assert(incomplete.is_none()); // checks status_stage with check_revocation_stage in revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    let pending = revocation_stage(3, 2, false);
+    assert(pending == Some(RevocationStage::Pending));
+    let ready = revocation_stage(3, 3, false);
+    assert(ready == Some(RevocationStage::EvidenceReceived));
+    let completed = revocation_stage(3, 3, true);
+    assert(completed == Some(RevocationStage::Effective));
+}
+
+pub fn check_revocation_page() {
+    let over = revocation_page(33, true);
+    assert(over == PageAction::Corrupt); // checks page_action with check_revocation_page in revocations::status_rechecks_owner_even_when_the_evidence_page_is_invalid
+    let full = revocation_page(32, true);
+    assert(full == PageAction::Read);
+    let missing = revocation_page(0, true);
+    assert(missing == PageAction::Corrupt);
+    let end = revocation_page(0, false);
+    assert(end == PageAction::End);
+}
+
+pub fn check_revocation_refresh() {
+    let changed = revocation_refresh(false, true, true);
+    assert(changed == RevocationRefresh::Mismatch); // checks refresh_action with check_revocation_refresh in revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    let advanced = revocation_refresh(true, false, true);
+    assert(advanced == RevocationRefresh::Retry);
+    let removed = revocation_refresh(true, false, false);
+    assert(removed == RevocationRefresh::Mismatch);
+    let same = revocation_refresh(true, true, true);
+    assert(same == RevocationRefresh::Reuse);
+}
+
+pub fn check_persisted_millis() {
+    let upper = persisted_unix_millis(9_223_372_036_854_775_807);
+    assert(upper == Some(9_223_372_036_854_775_807)); // checks persisted_millis with check_persisted_millis in revocations::clock_uses_the_signed_millisecond_storage_range
+    let over = persisted_unix_millis(9_223_372_036_854_775_808);
+    assert(over.is_none());
+}
+
+pub fn check_home_edit() {
+    let owner = home_edit(true, false);
+    assert(owner); // checks eligible_home_edit with check_home_edit in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
+    let linked = home_edit(false, true);
+    assert(linked);
+    let denied = home_edit(false, false);
+    assert(!denied);
+}
+
+pub fn check_binding_credential() {
+    let actor_mismatch = binding_credential(true, true, true, false);
+    assert(!actor_mismatch); // checks accepted_binding_credential with check_binding_credential in binding::binding_credential_requires_exact_source_issuer_capability_and_actor
+    let valid = binding_credential(true, true, true, true);
+    assert(valid);
+}
+
+pub fn check_binding_lineage() {
+    let wrong_agent_owner = binding_lineage(true, true, true, true, true, false);
+    assert(!wrong_agent_owner); // checks exact_binding_lineage with check_binding_lineage in binding::binding_lineage_checks_every_parent_and_both_owner_identities
+    let valid = binding_lineage(true, true, true, true, true, true);
+    assert(valid);
+}
+
+pub fn check_deferred_standing() {
+    let unavailable = require_standing::<u8, u8>(Err(3));
+    assert(unavailable == Err(DeferredStandingRefusal::Unavailable)); // checks deferred_standing_result with check_deferred_standing in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    let erasing = require_standing::<u8, u8>(Ok(None));
+    assert(erasing == Err(DeferredStandingRefusal::Erasing));
+    let open = require_standing::<u8, u8>(Ok(Some(8)));
+    assert(open == Ok(()));
+}
+
+pub fn check_principal_identity() {
+    let mismatch = principal_identity(true, true, true, false);
+    assert(!mismatch); // checks retained_principal with check_principal_identity in authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    let valid = principal_identity(true, true, true, true);
+    assert(valid);
+}
+
+pub fn check_delegation() {
+    let mismatched = delegation_allowed(true, false, true);
+    assert(!mismatched); // checks delegated_principal with check_delegation in authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    let matching = delegation_allowed(true, true, true);
+    assert(matching);
+    let unclaimed = delegation_allowed(false, false, true);
+    assert(!unclaimed);
+}
+
+pub fn check_short_read() {
+    let expired = short_read_allowed(true, false);
+    assert(!expired); // checks request_bound_authority with check_short_read in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    let live = short_read_allowed(true, true);
+    assert(live);
+    let mutation = short_read_allowed(false, true);
+    assert(!mutation);
+}
+
+}
+
+verus! {
+
+use requests::{AgentAccessPhase, AgentAccessStatus};
+
+pub fn check_terminal_phase() {
+    let denied = AgentAccessPhase::Denied.terminal();
+    assert(denied); // checks phase_terminal with check_terminal_phase in requests::access_request_phases_keep_their_stored_tags_and_public_status
+    let notifying = AgentAccessPhase::Notifying.terminal();
+    assert(!notifying);
+}
+
+pub fn check_applying_phase() {
+    let waiting = AgentAccessPhase::WaitingQuiet.applying();
+    assert(waiting); // checks phase_applying with check_applying_phase in requests::access_request_phases_keep_their_stored_tags_and_public_status
+    let connecting = AgentAccessPhase::Connecting.applying();
+    assert(!connecting);
+}
+
+pub fn check_phase_status() {
+    let connecting = AgentAccessPhase::Connecting.status();
+    assert(connecting == AgentAccessStatus::Connecting); // checks phase_status with check_phase_status in requests::access_request_phases_keep_their_stored_tags_and_public_status
+    let notifying = AgentAccessPhase::Notifying.status();
+    assert(notifying == AgentAccessStatus::Applying);
+    let denied = AgentAccessPhase::Denied.status();
+    assert(denied == AgentAccessStatus::Denied);
+}
+
+}

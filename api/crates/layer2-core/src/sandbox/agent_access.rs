@@ -4,16 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentAccessStatus {
-    Pending,
-    Connecting,
-    Applying,
-    Succeeded,
-    Denied,
-    Failed,
-}
+pub use cma_access::requests::AgentAccessStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentAccessRequest {

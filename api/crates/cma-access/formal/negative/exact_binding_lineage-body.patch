@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -137,7 +137,7 @@
+     agent: bool,
+     agent_owner: bool,
+ ) -> bool {
+-    owner && sandbox && workspace && worktree && agent && agent_owner
++    owner && sandbox && workspace && worktree && agent
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -4,9 +4,9 @@
+     allowed: bool, present: bool, other: bool, out: CapabilityResult,
+ ) -> bool {
+     &&& (out == CapabilityResult::Granted <==> allowed)
+-    &&& (out == CapabilityResult::Revalidate <==> !allowed && present)
++    &&& (out == CapabilityResult::Revalidate <==> !allowed && present && !other)
+     &&& (out == CapabilityResult::Hidden <==> !allowed && !present && !other)
+-    &&& (out == CapabilityResult::Forbidden <==> !allowed && !present && other)
++    &&& (out == CapabilityResult::Forbidden <==> !allowed && other)
+ }
+
+ pub open spec fn live_capability(

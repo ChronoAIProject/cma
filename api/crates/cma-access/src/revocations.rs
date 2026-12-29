@@ -1,21 +1,49 @@
 //! Owner management projection over the execution store. Only the transactional
 //! finalizer can create an effective receipt; observation never drives effects.
 
-use super::{execution::*, *};
-use layer3_adapter::resource_execution_protocol as wire;
-use std::{sync::Arc, time::Duration};
+use cma_runtime_wire::resource_execution_protocol as wire;
+use cma_types::resource_access::ResourceSelector;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+pub use crate::rules::{RevocationStage, MAX_PAGE_MEMBERS};
+use crate::{
+    rules::{self, PageAction, RevocationRefresh},
+    CallerContext,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ExecutionError {
+    #[error("resource execution policy is disabled")]
+    Disabled,
+    #[error("resource execution authority is closing")]
+    Closing { operation: wire::Digest },
+    #[error("resource execution authority is no longer current")]
+    AuthorityChanged,
+    #[error("resource execution evidence does not match")]
+    EvidenceMismatch,
+    #[error("resource execution capacity reached")]
+    Capacity,
+    #[error("resource execution data is inconsistent")]
+    Corrupt,
+    #[error("resource execution idempotency key conflicts")]
+    IdempotencyConflict,
+    #[error("resource execution transaction outcome is unknown")]
+    Unknown,
+    #[error("resource execution store is unavailable")]
+    Unavailable,
+    #[error(transparent)]
+    Protocol(#[from] wire::ProtocolError),
+}
+
+pub type ExecutionResult<T> = Result<T, ExecutionError>;
 
 const STATUS_READ_BUDGET: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RevocationStage {
-    Pending,
-    EvidenceReceived,
-    Effective,
-}
-
 #[derive(Clone)]
-pub struct RevocationStatus {
+pub struct RevocationStatus<R> {
     pub operation_id: String,
     pub selector: ResourceSelector,
     pub share_id: String,
@@ -26,204 +54,248 @@ pub struct RevocationStatus {
     pub unresolved_effects: u32,
     pub deadline_unix_ms: u64,
     pub deadline_exceeded: bool,
-    pub receipt: Option<ShareMutationReceipt>,
+    pub receipt: Option<R>,
 }
 
+/// The stable identity and observation bounds of a revocation.
+#[derive(PartialEq, Eq)]
+pub struct FrozenRevocation<'a, I> {
+    pub intent: &'a I,
+    pub key: &'a wire::RevocationKeyV1,
+    pub epoch: wire::Generation,
+    pub members: u32,
+    pub frozen_at_unix_ms: u64,
+    pub deadline_unix_ms: u64,
+}
+
+pub trait RevocationRecord: Send + Sync {
+    type Intent: Eq + Sync;
+    type Receipt: Clone + Send + Sync;
+
+    fn frozen(&self) -> FrozenRevocation<'_, Self::Intent>;
+    fn selector(&self) -> &ResourceSelector;
+    fn expected_revision(&self) -> u64;
+    fn erased_ordinals(&self) -> &BTreeSet<u32>;
+    /// The durable receipt exists exactly in the effective phase.
+    fn receipt(&self) -> Option<&Self::Receipt>;
+    fn validate(&self) -> ExecutionResult<()>;
+    fn next_retained_ordinal(&self, after: u32) -> Option<u32>;
+    fn deadline_exceeded_at(&self, unix_ms: u64) -> ExecutionResult<bool>;
+}
+
+pub trait RevocationMember<O>: Send + Sync {
+    fn ordinal(&self) -> u32;
+    fn epoch(&self) -> wire::Generation;
+    fn completed(&self) -> bool;
+    fn check_barrier(&self, operation: &O) -> ExecutionResult<()>;
+    fn registration(&self) -> &wire::Digest;
+    fn basis(&self) -> &wire::ExecutionBasisV1;
+    fn key(&self) -> &wire::MemberKey;
+    fn effect_count(&self) -> u32;
+}
+
+pub trait RevocationEffect: Send {
+    fn validate(&self) -> ExecutionResult<()>;
+    fn evidence(&self) -> EffectEvidence<'_>;
+}
+
+/// Validated effect identity and most recent receiver observation.
+pub struct EffectEvidence<'a> {
+    pub registration: &'a wire::Digest,
+    pub basis: &'a wire::ExecutionBasisV1,
+    pub execution: &'a wire::ExecutionKey,
+    pub sequence: wire::Generation,
+    pub outcome: Option<wire::EffectOutcome>,
+}
+
+/// The coordinator checks current owner authority on each status read.
 #[async_trait::async_trait]
-pub trait ResourceRevocations: Send + Sync {
-    async fn request(
+pub trait RevocationLedger: Send + Sync {
+    type Operation: RevocationRecord;
+    type Member: RevocationMember<Self::Operation>;
+    type Effect: RevocationEffect;
+    type Command: Send;
+
+    async fn begin(
         &self,
         context: &CallerContext,
         credential: Option<&str>,
-        command: ShareCommand,
-    ) -> ExecutionResult<RevocationStatus>;
-    async fn status(
+        command: Self::Command,
+    ) -> ExecutionResult<Self::Operation>;
+
+    async fn current(
         &self,
         context: &CallerContext,
         credential: Option<&str>,
         selector: &ResourceSelector,
-        operation: &str,
-    ) -> ExecutionResult<RevocationStatus>;
+        id: &wire::Digest,
+    ) -> ExecutionResult<Self::Operation>;
+
+    async fn frozen_members(
+        &self,
+        id: &wire::Digest,
+        after: u32,
+        limit: u32,
+    ) -> ExecutionResult<Vec<Self::Member>>;
+    async fn effects_for(
+        &self,
+        registration: &wire::Digest,
+        after: u32,
+        limit: u32,
+    ) -> ExecutionResult<Vec<Self::Effect>>;
 }
 
-pub struct ResourceRevocationService {
-    coordinator: ResourceExecutionCoordinator,
-    store: Arc<dyn ResourceExecutionStore>,
+pub struct ResourceRevocationService<L> {
+    ledger: L,
 }
 
-impl ResourceRevocationService {
-    /// Composition supplies an already activated store. This never initializes
-    /// a latch, enables admissions, or qualifies any participant implementation.
-    pub async fn new(
-        access: ResourceAccessService,
-        store: Arc<dyn ResourceExecutionStore>,
-    ) -> ExecutionResult<Self> {
-        let policy = ResourceExecutionPolicy::enforce(store.clone(), false).await?;
-        Ok(Self {
-            coordinator: ResourceExecutionCoordinator::new(access, policy),
-            store,
-        })
+impl<L: RevocationLedger> ResourceRevocationService<L> {
+    // formal: no decision — Retain the supplied read and request authority.
+    pub fn new(ledger: L) -> Self {
+        Self { ledger }
     }
 
+    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
     async fn project(
         &self,
-        operation: &RevocationOperationV1,
-    ) -> ExecutionResult<RevocationStatus> {
+        operation: &L::Operation,
+    ) -> ExecutionResult<RevocationStatus<<L::Operation as RevocationRecord>::Receipt>> {
         operation.validate()?;
+        let frozen = operation.frozen();
         let mut after = 0;
-        let mut stopped = operation.erased_ordinals.len() as u32;
+        let mut stopped = operation.erased_ordinals().len() as u32;
         let mut unresolved_effects = 0;
-        while after < operation.frozen_members {
+        while after < frozen.members {
             let page = self
-                .store
-                .frozen_members(&operation.key.operation_id, after, MAX_PAGE_MEMBERS)
+                .ledger
+                .frozen_members(&frozen.key.operation_id, after, MAX_PAGE_MEMBERS)
                 .await?;
-            if page.is_empty() && operation.next_retained_ordinal(after).is_none() {
-                break;
-            }
-            if page.is_empty() || page.len() > MAX_PAGE_MEMBERS as usize {
-                return Err(ExecutionError::Corrupt);
+            match rules::revocation_page(
+                page.len(),
+                !page.is_empty() || operation.next_retained_ordinal(after).is_some(),
+            ) {
+                PageAction::End => break,
+                PageAction::Corrupt => return Err(ExecutionError::Corrupt),
+                PageAction::Read => {}
             }
             for member in page {
-                if operation.next_retained_ordinal(after) != Some(member.ordinal)
-                    || member.epoch != operation.epoch
+                if operation.next_retained_ordinal(after) != Some(member.ordinal())
+                    || member.epoch() != frozen.epoch
                 {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
-                let request = member.barrier_request(operation)?;
-                if let Some(barrier) = &member.barrier {
-                    barrier.validate_for(&request)?;
-                }
-                stopped += u32::from(member.completion.is_some());
+                member.check_barrier(operation)?;
+                stopped += u32::from(member.completed());
                 unresolved_effects += self.unresolved(&member).await?;
-                after = member.ordinal;
+                after = member.ordinal();
             }
         }
-        let (stage, receipt) = match &operation.phase {
-            RevocationPhaseV1::Effective { receipt } => {
-                if stopped != operation.frozen_members {
-                    return Err(ExecutionError::EvidenceMismatch);
-                }
-                (RevocationStage::Effective, Some(*receipt.clone()))
-            }
-            RevocationPhaseV1::Pending if stopped == operation.frozen_members => {
-                (RevocationStage::EvidenceReceived, None)
-            }
-            RevocationPhaseV1::Pending => (RevocationStage::Pending, None),
-        };
+        let receipt = operation.receipt();
+        let stage = rules::revocation_stage(frozen.members, stopped, receipt.is_some())
+            .ok_or(ExecutionError::EvidenceMismatch)?;
         Ok(RevocationStatus {
-            operation_id: operation.key.operation_id.as_str().into(),
-            selector: operation.intent.selector.clone(),
-            share_id: operation.key.family.share_id.as_str().into(),
-            expected_revision: operation.intent.expected_share_revision,
+            operation_id: operation.frozen().key.operation_id.as_str().into(),
+            selector: operation.selector().clone(),
+            share_id: frozen.key.family.share_id.as_str().into(),
+            expected_revision: operation.expected_revision(),
             stage,
-            participants: operation.frozen_members,
+            participants: frozen.members,
             stopped,
             unresolved_effects,
-            deadline_unix_ms: operation.deadline_unix_ms,
-            deadline_exceeded: operation.deadline_exceeded_at(unix_millis_now()?)?,
-            receipt,
+            deadline_unix_ms: frozen.deadline_unix_ms,
+            deadline_exceeded: operation.deadline_exceeded_at(unix_millis(SystemTime::now())?)?,
+            receipt: receipt.cloned(),
         })
     }
 
-    async fn unresolved(&self, member: &ExecutionRecordV1) -> ExecutionResult<u32> {
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
-        while after < member.effect_count {
+        while after < member.effect_count() {
             let page = self
-                .store
-                .effects_for(&member.registration, after, MAX_PAGE_MEMBERS)
+                .ledger
+                .effects_for(member.registration(), after, MAX_PAGE_MEMBERS)
                 .await?;
-            if page.is_empty() || page.len() > MAX_PAGE_MEMBERS as usize {
+            if rules::revocation_page(page.len(), true) == PageAction::Corrupt {
                 return Err(ExecutionError::Corrupt);
             }
             for effect in page {
                 effect.validate()?;
-                let intent = &effect.permission.intent;
-                if intent.registration != member.registration
-                    || intent.grant != member.basis
-                    || (wire::MemberKey::Execution {
-                        execution: intent.execution.clone(),
-                    }) != member.member
-                    || effect.permission.ledger_sequence.get() != u64::from(after) + 1
-                    || after >= member.effect_count
+                let evidence = effect.evidence();
+                if evidence.registration != member.registration()
+                    || evidence.basis != member.basis()
+                    || &(wire::MemberKey::Execution {
+                        execution: evidence.execution.clone(),
+                    }) != member.key()
+                    || evidence.sequence.get() != u64::from(after) + 1
+                    || after >= member.effect_count()
                 {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
-                unresolved += u32::from(!effect.observations.last().is_some_and(|observation| {
-                    matches!(
-                        observation.outcome,
-                        wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected
-                    )
-                }));
+                unresolved += u32::from(!matches!(
+                    evidence.outcome,
+                    Some(wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected),
+                ));
                 after += 1;
             }
         }
         Ok(unresolved)
     }
-}
 
-#[async_trait::async_trait]
-impl ResourceRevocations for ResourceRevocationService {
-    async fn request(
+    // formal: blocked — Begin revocation and read the status of the exact returned operation. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    pub async fn request(
         &self,
         context: &CallerContext,
         credential: Option<&str>,
-        command: ShareCommand,
-    ) -> ExecutionResult<RevocationStatus> {
-        let operation = self
-            .coordinator
-            .begin_revocation(context, credential, command)
-            .await?;
+        command: L::Command,
+    ) -> ExecutionResult<RevocationStatus<<L::Operation as RevocationRecord>::Receipt>> {
+        let operation = self.ledger.begin(context, credential, command).await?;
         self.status(
             context,
             credential,
-            &operation.intent.selector,
-            operation.key.operation_id.as_str(),
+            operation.selector(),
+            operation.frozen().key.operation_id.as_str(),
         )
         .await
     }
 
-    async fn status(
+    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    pub async fn status(
         &self,
         context: &CallerContext,
         credential: Option<&str>,
         selector: &ResourceSelector,
         operation: &str,
-    ) -> ExecutionResult<RevocationStatus> {
+    ) -> ExecutionResult<RevocationStatus<<L::Operation as RevocationRecord>::Receipt>> {
         let id = wire::Digest::new(operation).map_err(|_| ExecutionError::AuthorityChanged)?;
         tokio::time::timeout(STATUS_READ_BUDGET, async {
             let mut operation = self
-                .coordinator
-                .revocation_status(context, credential, selector, &id)
+                .ledger
+                .current(context, credential, selector, &id)
                 .await?;
             loop {
-                if operation.key.operation_id != id {
+                if operation.frozen().key.operation_id != id {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
                 let projection = self.project(&operation).await;
                 // Erasure can commit between the evidence reads. Recheck authority
                 // and retry when the same operation gained erased ordinals.
                 let current = self
-                    .coordinator
-                    .revocation_status(context, credential, selector, &id)
+                    .ledger
+                    .current(context, credential, selector, &id)
                     .await?;
-                if current.intent != operation.intent
-                    || current.key != operation.key
-                    || current.epoch != operation.epoch
-                    || current.frozen_members != operation.frozen_members
-                    || current.frozen_at_unix_ms != operation.frozen_at_unix_ms
-                    || current.deadline_unix_ms != operation.deadline_unix_ms
-                    || !current
-                        .erased_ordinals
-                        .is_superset(&operation.erased_ordinals)
-                {
-                    return Err(ExecutionError::EvidenceMismatch);
+                match rules::revocation_refresh(
+                    current.frozen() == operation.frozen(),
+                    current.erased_ordinals() == operation.erased_ordinals(),
+                    current
+                        .erased_ordinals()
+                        .is_superset(operation.erased_ordinals()),
+                ) {
+                    RevocationRefresh::Mismatch => return Err(ExecutionError::EvidenceMismatch),
+                    RevocationRefresh::Reuse => return projection,
+                    RevocationRefresh::Retry => operation = current,
                 }
-                if current.erased_ordinals == operation.erased_ordinals {
-                    return projection;
-                }
-                operation = current;
             }
         })
         .await
@@ -231,5 +303,10 @@ impl ResourceRevocations for ResourceRevocationService {
     }
 }
 
-#[cfg(test)]
-mod tests;
+// formal: core — Convert epoch duration and enforce the storage range. | rules::persisted_unix_millis
+pub fn unix_millis(now: SystemTime) -> ExecutionResult<u64> {
+    now.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| rules::persisted_unix_millis(duration.as_millis()))
+        .ok_or(ExecutionError::Unavailable)
+}

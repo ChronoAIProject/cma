@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -12,6 +12,6 @@
+ pub open spec fn live_capability(
+     independent: bool, present: bool, before_deadline: bool, out: bool,
+ ) -> bool {
+-    &&& (independent ==> out)
++    &&& (independent && before_deadline ==> out)
+     &&& (!independent ==> (out <==> present && before_deadline))
+ }

@@ -1,8 +1,8 @@
 use std::time::{Duration, SystemTime};
 
-use crate::{Authorization, Caller, Capability, SubjectId};
-
-use super::*;
+use cma_access::{AccessDecision, CallerContext, OrganizationMembership};
+use cma_types::resource_access::*;
+use cma_types::{AgentId, Authorization, Caller, Capability, SandboxId, SubjectId};
 use ResourceCapability::*;
 
 fn now() -> SystemTime {
@@ -15,7 +15,7 @@ fn person(subject: &str) -> ResourceOwner {
 }
 fn context(subject: &str) -> CallerContext {
     CallerContext {
-        credential_source: crate::resource_access::CredentialSource::Retained,
+        credential_source: CredentialSource::Retained,
         caller: Caller::new(
             SubjectId::new(subject),
             Authorization::new([Capability::UseOwnSandboxes]),
@@ -47,8 +47,8 @@ fn member(subject: &str, org: &str, role: OrganizationRole) -> CallerContext {
 }
 fn scope(owner: ResourceOwner) -> ResourceScope {
     ResourceScope {
-        sandbox_id: crate::SandboxId("sandbox".into()),
-        agent_id: Some(crate::AgentId("agent".into())),
+        sandbox_id: SandboxId("sandbox".into()),
+        agent_id: Some(AgentId("agent".into())),
         owner,
         sharing_isolation: SharingIsolation::Unproved,
     }
@@ -65,7 +65,7 @@ fn share(mode: ShareMode) -> ResourceShare {
         id: "share-a".into(),
         owner: person("owner"),
         selector: ResourceSelector::Agent {
-            agent_id: crate::AgentId("agent".into()),
+            agent_id: AgentId("agent".into()),
         },
         target_org_id: SubjectId::new("org"),
         link: None,
@@ -73,7 +73,7 @@ fn share(mode: ShareMode) -> ResourceShare {
         issuer_actor: ResourceActor::Human {
             subject: SubjectId::new("owner"),
         },
-        created_at: crate::rfc3339_at(now()),
+        created_at: cma_types::rfc3339_at(now()),
         revoked_at: None,
         revision: 1,
     }
@@ -263,7 +263,7 @@ fn narrow_view_share_does_not_grant_files_siblings_sandbox_or_resharing() {
         ] {
             assert_eq!(access.require(capability), Err(AccessError::Forbidden));
         }
-        for agent_id in [None, Some(crate::AgentId("sibling".into()))] {
+        for agent_id in [None, Some(AgentId("sibling".into()))] {
             let other = ResourceScope {
                 agent_id,
                 ..resource.clone()
@@ -304,7 +304,7 @@ fn interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant() 
     assert!(access.allows(Interact));
     assert!(access.allows(ManageSandbox));
     assert!(!access.allows(ManageSharing));
-    whole.revoked_at = Some(crate::rfc3339_at(now()));
+    whole.revoked_at = Some(cma_types::rfc3339_at(now()));
     assert_eq!(
         narrow.require_safe_interaction(&resource, std::slice::from_ref(&whole)),
         Err(AccessError::UnsafeInteractiveShare)
@@ -316,7 +316,7 @@ fn interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant() 
 fn revocation_and_expired_optional_grants_preserve_independent_access() {
     let resource = scope(person("owner"));
     let mut first = share(ShareMode::View);
-    first.revoked_at = Some(crate::rfc3339_at(now()));
+    first.revoked_at = Some(cma_types::rfc3339_at(now()));
     let admin = member("recipient", "org", OrganizationRole::Admin);
     assert_eq!(
         decision(&admin, &resource, std::slice::from_ref(&first)).require(ViewHistory),
@@ -361,18 +361,6 @@ fn operator_access_is_explicit_and_does_not_grant_share_or_bridge_custody() {
     assert!(!access.allows(ManageBridge));
 }
 
-#[test]
-fn attribution_wire_shapes_remain_compatible_with_command_receipts() {
-    let serialized = serde_json::to_value(person("owner")).unwrap();
-    assert_eq!(
-        serialized,
-        serde_json::json!({"kind":"person","subject":"owner"})
-    );
-    let old: crate::sandbox::agent_io::AgentOwner = serde_json::from_value(serialized).unwrap();
-    assert_eq!(old, person("owner"));
-    assert!(serde_json::from_value::<OrganizationRole>(serde_json::json!("owner")).is_err());
-}
-
 #[tokio::test(start_paused = true)]
 async fn wall_clock_rollback_cannot_extend_a_membership_observation() {
     let caller = member("human", "org", OrganizationRole::Admin);
@@ -413,7 +401,7 @@ fn audit_observations_separate_operator_and_membership_capabilities() {
         Authorization::new([Capability::UseOwnSandboxes, Capability::ControlAnySandbox]);
     let mut share = share(ShareMode::OrgRoles);
     share.selector = ResourceSelector::Sandbox {
-        sandbox_id: crate::SandboxId("sandbox".into()),
+        sandbox_id: SandboxId("sandbox".into()),
     };
     let access = decision(&caller, &scope(person("owner")), &[share.clone()]);
     let observations = access.audit_observations();
@@ -470,4 +458,53 @@ fn audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities() {
         own.audit_observations()[0].basis,
         ResourceAuthorizationBasis::PersonalOwner
     ));
+}
+
+#[test]
+fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
+    use cma_access::require_home_mutation;
+    let owner = context("owner");
+    let recipient = context("recipient");
+    let resource = scope(person("owner"));
+    let actor = &recipient.caller.subject;
+    let mut link = share(ShareMode::ViewWrite);
+    link.target_org_id = SubjectId::new("");
+    link.link = Some(AgentShareLink {
+        audience: AgentShareAudience::Public,
+        token_sha256: "a".repeat(64),
+        accepted_subjects: vec![actor.clone()],
+    });
+    let granted = decision(&recipient, &resource, std::slice::from_ref(&link));
+    assert_eq!(
+        require_home_mutation(&granted, std::slice::from_ref(&link), actor),
+        Ok(())
+    );
+    assert_eq!(
+        require_home_mutation(&granted, &[], actor),
+        Err(AccessError::Forbidden)
+    );
+    assert_eq!(
+        require_home_mutation(&granted, std::slice::from_ref(&link), &owner.caller.subject),
+        Err(AccessError::Forbidden)
+    );
+    let mut changed = link.clone();
+    changed.revision += 1;
+    assert_eq!(
+        require_home_mutation(&granted, &[changed], actor),
+        Err(AccessError::Forbidden)
+    );
+    let mut revoked = link;
+    revoked.revoked_at = Some(cma_types::rfc3339_at(now()));
+    assert_eq!(
+        require_home_mutation(&granted, &[revoked], actor),
+        Err(AccessError::Forbidden)
+    );
+    assert_eq!(
+        require_home_mutation(
+            &decision(&owner, &resource, &[]),
+            &[],
+            &owner.caller.subject
+        ),
+        Ok(())
+    );
 }

@@ -1,57 +1,6 @@
 use super::*;
-
-/// The body owner keeps this permit until every producer and transport has
-/// closed. Dropping a handler or timing out never constructs a closure ACK.
-pub struct OwnedReleasePermit {
-    permit: wire::ReleasePermitV1,
-}
-
-impl OwnedReleasePermit {
-    pub fn wire(&self) -> &wire::ReleasePermitV1 {
-        &self.permit
-    }
-}
-
-#[async_trait::async_trait]
-pub trait ResourceReleaseGate: Send + Sync {
-    fn supported(&self) -> bool {
-        false
-    }
-    async fn challenge(
-        &self,
-        _release: &wire::ReleaseKey,
-    ) -> ExecutionResult<wire::ReceiverChallengeV1> {
-        Err(ExecutionError::Disabled)
-    }
-    async fn admit(&self, _permit: OwnedReleasePermit) -> ExecutionResult<()> {
-        Err(ExecutionError::Disabled)
-    }
-    async fn continue_release(&self, _permit: OwnedReleasePermit) -> ExecutionResult<()> {
-        Err(ExecutionError::Disabled)
-    }
-    async fn install_barrier(
-        &self,
-        _request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<wire::BarrierReceiptV1> {
-        Err(ExecutionError::Disabled)
-    }
-    async fn close(
-        &self,
-        _request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<wire::ReleaseReceiptV1> {
-        Err(ExecutionError::Disabled)
-    }
-    async fn receipt(
-        &self,
-        _request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<Option<wire::ReleaseReceiptV1>> {
-        Err(ExecutionError::Disabled)
-    }
-}
-
-#[derive(Default)]
-pub struct UnsupportedReleaseGate;
-impl ResourceReleaseGate for UnsupportedReleaseGate {}
+use cma_access::release::{self, ReleaseIssuance};
+pub use cma_access::release::{OwnedReleasePermit, ResourceReleaseGate, UnsupportedReleaseGate};
 
 impl ResourceExecutionCoordinator {
     pub async fn register_release(
@@ -86,14 +35,7 @@ impl ResourceExecutionCoordinator {
         authority: &ExecutionAuthority,
         permit: &wire::ReleasePermitV1,
     ) -> ExecutionResult<OwnedReleasePermit> {
-        self.policy.require_admitting(authority)?;
-        authority.validate_live().await?;
-        permit.validate()?;
-        if &permit.basis != authority.basis() {
-            return Err(ExecutionError::AuthorityChanged);
-        }
-        let permit = self.policy.store.issue_release(authority, permit).await?;
-        Ok(OwnedReleasePermit { permit })
+        release::issue_release(self, authority, permit).await
     }
 }
 
@@ -121,5 +63,30 @@ impl ExecutionRecordV1 {
         candidate.validate()?;
         *self = candidate;
         Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl ReleaseIssuance for ResourceExecutionCoordinator {
+    type Authority = ExecutionAuthority;
+
+    fn require_admitting(&self, authority: &Self::Authority) -> ExecutionResult<()> {
+        self.policy.require_admitting(authority)
+    }
+
+    async fn validate_live(&self, authority: &Self::Authority) -> ExecutionResult<()> {
+        authority.validate_live().await
+    }
+
+    fn basis<'a>(&self, authority: &'a Self::Authority) -> &'a wire::ExecutionBasisV1 {
+        authority.basis()
+    }
+
+    async fn issue(
+        &self,
+        authority: &Self::Authority,
+        permit: &wire::ReleasePermitV1,
+    ) -> ExecutionResult<wire::ReleasePermitV1> {
+        self.policy.store.issue_release(authority, permit).await
     }
 }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -89,7 +89,7 @@
+ }
+
+ pub open spec fn request_bound_authority(is_read: bool, unexpired: bool, out: bool) -> bool {
+-    !out <==> !is_read || !unexpired
++    !out ==> !is_read || !unexpired
+ }
+
+ }
