@@ -14,6 +14,7 @@ struct Execution {
     revive_delay: Option<Duration>,
     pending: bool,
     lost: Option<Confirmed<RollbackCause>>,
+    expected_rollback_cause: Option<RollbackCause>,
     retry_result: Option<Confirmed<()>>,
     expected_retry_at_ms: Option<i64>,
     armed_retry_wakes: Mutex<Vec<(tokio::time::Instant, i64)>>,
@@ -52,6 +53,9 @@ impl TimeoutPersistence for Execution {
         _: &OperationContext,
         cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        if let Some(expected) = self.expected_rollback_cause {
+            assert_eq!(cause, Some(expected));
+        }
         self.record("r1");
         Ok(self
             .lost
@@ -363,6 +367,41 @@ async fn dispatcher_separates_retry_failure_and_custody_loss() {
         ))
     ));
     assert_eq!(execution.steps.into_inner().unwrap(), ["revive"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    let ctx = operation(MajorOpKind::ReviveSandbox);
+    for error in [
+        None,
+        Some(PhaseBError::Fatal),
+        Some(PhaseBError::RetryAfter(Duration::ZERO)),
+        Some(PhaseBError::CreateCredentialExpiry),
+        Some(PhaseBError::RetainedRuntimeUnverified),
+        Some(PhaseBError::CustodyLost),
+    ] {
+        let lost = matches!(error, Some(PhaseBError::CustodyLost));
+        let wall_clock = AtomicI64::new(99);
+        let execution = Execution {
+            error,
+            expected_rollback_cause: (!lost).then_some(RollbackCause::Deadline),
+            ..Execution::default()
+        };
+        let dispatcher = SandboxOperationDispatcher::new(
+            &execution,
+            &|| wall_clock.fetch_add(1, Ordering::Relaxed),
+            &execution,
+        );
+        let (expected, steps): (_, &[_]) = if lost {
+            (Outcome::Superseded, &["revive"])
+        } else {
+            (Outcome::RolledBack, &["revive", "r1", "r2", "r3"])
+        };
+        assert_eq!(dispatcher.run(&ctx).await.unwrap(), expected);
+        assert_eq!(execution.steps.into_inner().unwrap(), steps);
+    }
 }
 
 #[tokio::test(start_paused = true)]
