@@ -24,6 +24,7 @@ include!("sandbox_usage_exports_spec.rs");
 pub use crate::usage_amount::{Allocation, HomeObservation, UsageError, UsageTotals};
 
 /// Recorded lifecycle inputs needed by allocation metering.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct Observation<'a> {
     pub id: &'a SandboxId,
@@ -39,16 +40,9 @@ pub struct Observation<'a> {
 }
 
 impl Allocation {
-    // formal: core — Project the upstream status and allocation fields into the verified status/tag rule. | sandbox_usage::transition::allocation_from_status
+    // formal: core — Convert the caller's Into<Observation> input before applying the verified observation allocation rule. | sandbox_usage::transition::allocation_for_observation
     pub fn from_sandbox<'a>(sandbox: impl Into<Observation<'a>>) -> Self {
-        let sandbox = sandbox.into();
-        transition::allocation_from_status(
-            sandbox.status.as_str(),
-            sandbox.has_runtime,
-            sandbox.cpu_millis,
-            sandbox.memory_mib,
-            sandbox.home,
-        )
+        transition::allocation_for_observation(&sandbox.into())
     }
 }
 
@@ -151,7 +145,7 @@ impl UsageEvent {
 /// Pure lifecycle middleware. Persistence commits the returned state and event
 /// in the same transaction as the source lifecycle change. A periodic checkpoint
 /// closes a stable billing interval without modifying the Sandbox itself.
-// formal: core — Pass the checkpoint mode into the lifecycle adapter. | sandbox_usage::observe_inner
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, checkpoint, false, result)))]
 pub fn observe(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -164,7 +158,7 @@ pub fn observe(
 
 /// Close observed zero-allocation time only while a funded window needs proof.
 /// Callers must use an actual observation time, never a projected future cutoff.
-// formal: core — Pass the checkpoint mode into the lifecycle adapter. | sandbox_usage::observe_inner
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, true, true, result)))]
 pub fn observe_funded_checkpoint(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -175,7 +169,7 @@ pub fn observe_funded_checkpoint(
 }
 
 /// Retained evidence includes observed zero allocation for every owner.
-// formal: core — Pass the checkpoint mode into the lifecycle adapter. | sandbox_usage::observe_inner
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, true, true, result)))]
 pub fn observe_capture_checkpoint(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -185,7 +179,7 @@ pub fn observe_capture_checkpoint(
     observe_inner(previous, sandbox, source_seq, at, true, true)
 }
 
-// formal: core — Convert the upstream Sandbox status and RFC 3339 inputs before the verified transition. | sandbox_usage::transition::observe_at
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, checkpoint, include_zero, result)))]
 fn observe_inner(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -196,16 +190,7 @@ fn observe_inner(
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
     let observed = timestamp(at)?;
     let created_at = timestamp(sandbox.created_at)?;
-    let input = transition::ObservationInput {
-        sandbox_id: sandbox.id,
-        owner: sandbox.owner,
-        name: sandbox.name,
-        status: sandbox.status.as_str(),
-        allocation: Allocation::from_sandbox(*sandbox),
-        source_seq,
-        source_revision: sandbox.revision,
-        observed,
-    };
+    let input = transition::observation_input(sandbox, source_seq, observed);
     transition::observe_at(previous, &input, created_at, checkpoint, include_zero)
 }
 

@@ -26,9 +26,14 @@ impl OperatorAdmissionState {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl From<Option<OperatorStop>> for OperatorAdmissionState {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_stop_rule(stop, result)))]
     fn from(stop: Option<OperatorStop>) -> Self {
-        stop.map(Self::Stopped).unwrap_or_default()
+        match stop {
+            Some(stop) => Self::Stopped(stop),
+            None => Self::Open,
+        }
     }
 }
 
@@ -42,15 +47,18 @@ pub struct PlatformAdmissionState {
 }
 
 impl PlatformAdmissionState {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commitment_closed_rule(self, result)))]
     pub fn closed_for_commitments(&self) -> bool {
         self.commitment_refusal().is_some()
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures registration_closed_rule(self, result)))]
     pub fn closed_for_registration(&self) -> bool {
         !self.operator_control.is_open() || !self.closures.is_empty()
     }
 
     /// The typed refusal for a new commitment: exhaustion wins over staleness.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fresh_commitment_refusal_rule(self, result)))]
     pub fn commitment_refusal(&self) -> Option<AdmissionRefusal> {
         self.commitment_refusal_for(AdmissionCause::Fresh)
     }

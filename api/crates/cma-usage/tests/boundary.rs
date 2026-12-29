@@ -108,6 +108,37 @@ fn spend_refusal_prioritizes_exhaustion_and_metering() {
 }
 
 #[test]
+fn admission_closure_views_distinguish_warning_from_stop() {
+    let warning = Closure {
+        reason: ClosureReason::SpendWarning,
+        since: 1_700_000_001,
+        settings_revision: 7,
+        committed_at_entry: 80,
+    };
+    let mut state = PlatformAdmissionState {
+        configured: true,
+        operator_control: OperatorAdmissionState::from(None),
+        closures: vec![warning.clone()],
+    };
+    let mut ledger = PlatformPeriodLedger::open(&daily_policy(), 7).unwrap();
+    ledger.closures.push(warning);
+
+    assert!(state.closed_for_registration());
+    assert!(ledger.closed_for_registration());
+    assert!(!state.closed_for_commitments());
+    assert!(!ledger.closed_for_commitments());
+    assert_eq!(state.commitment_refusal(), None);
+
+    state.operator_control = OperatorAdmissionState::Unreadable;
+    assert!(state.closed_for_commitments());
+    assert_eq!(state.commitment_refusal(), Some(AdmissionRefusal::Paused));
+    assert_eq!(
+        state.commitment_refusal_for(AdmissionCause::Continuation),
+        None
+    );
+}
+
+#[test]
 fn measured_quantities_round_binary_half_ties_to_even() {
     use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
     use cma_usage::sandbox_metrics::{Binding, BindingKind, ProofStatus};
@@ -273,7 +304,8 @@ fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
     use cma_usage::{
         sandbox_metrics::Status,
         sandbox_usage::{
-            observe, observe_capture_checkpoint, rebaseline, Observation, UsageEventKind,
+            observe, observe_capture_checkpoint, observe_funded_checkpoint, rebaseline,
+            Observation, UsageEventKind,
         },
     };
 
@@ -285,12 +317,20 @@ fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
         name: "first",
         status: Status::Active,
         created_at: "2023-11-14T22:13:20Z",
-        revision: 1,
+        revision: 4,
         has_runtime: true,
         cpu_millis: 250,
         memory_mib: 512,
         home: None,
     };
+    assert_eq!(
+        observe(None, &active, 2, "1970-01-01T00:00:00Z", true),
+        Err(UsageError::InvalidTime)
+    );
+    assert_eq!(
+        observe(None, &active, 2, "2023-11-14T22:13:19Z", true),
+        Err(UsageError::InvalidTime)
+    );
     let (initial, _) = observe(None, &active, 1, active.created_at, false)
         .unwrap()
         .unwrap();
@@ -309,7 +349,7 @@ fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
 
     let updated = Observation {
         name: "updated",
-        revision: 2,
+        revision: 9,
         ..active
     };
     let (state, event) = observe(Some(&initial), &updated, 2, "2023-11-14T22:13:19Z", false)
@@ -324,11 +364,12 @@ fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
     assert_eq!(event.quantity, UsageTotals::default());
     assert_eq!(state.name, "updated");
     assert_eq!(state.tracking_started_at, 1_700_000_000);
-    assert_eq!(state.source_revision, 2);
+    assert_eq!(state.source_revision, 9);
+    assert_eq!(state.source_seq, 2);
     assert!(state.complete_lifecycle);
 
     let paused = Observation {
-        revision: 3,
+        revision: 12,
         status: Status::Paused,
         has_runtime: false,
         ..updated
@@ -346,10 +387,13 @@ fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
         observe(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z", true),
         Ok(None)
     );
-    let (_, capture) =
+    let funded =
+        observe_funded_checkpoint(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z").unwrap();
+    let (capture_state, capture) =
         observe_capture_checkpoint(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z")
             .unwrap()
             .unwrap();
+    assert_eq!(funded, Some((capture_state, capture.clone())));
     assert_eq!(capture.kind, UsageEventKind::Checkpoint);
     assert_eq!(capture.revision, 4);
     assert_eq!(capture.ended_at, 1_700_000_030);
@@ -376,9 +420,19 @@ fn configured_capacity_requires_ordered_nonzero_dimensions() {
     assert!(
         matches!(CapacityBounds::new(1, 2, 4, 3), Err(cma_types::CoreError::InvalidRequest(ref message)) if message == "capacity bounds require ordered, non-zero CPU and memory limits")
     );
-    assert!(RequestedCapacity::new(4, 0).is_err());
+    assert_eq!(
+        RequestedCapacity::new(4, 0),
+        Err(cma_types::CoreError::InvalidRequest(
+            "resource capacity must have non-zero CPU and memory".into(),
+        )),
+    );
     assert_eq!(CountLimit::new(None).unwrap().maximum(), None);
-    assert!(CountLimit::new(Some(0)).is_err());
+    assert_eq!(
+        CountLimit::new(Some(0)),
+        Err(cma_types::CoreError::InvalidRequest(
+            "a configured count limit must be greater than zero".into(),
+        )),
+    );
     let policy = AdmissionCeilings {
         retained_homes: Some(2),
         active_sessions: Some(4),
@@ -388,7 +442,12 @@ fn configured_capacity_requires_ordered_nonzero_dimensions() {
         },
         ..AdmissionCeilings::default()
     };
-    assert!(policy.validate().is_err());
+    assert_eq!(
+        policy.validate(),
+        Err(cma_types::StoreError::Malformed(
+            "existing reserve exceeds its ceiling".into(),
+        )),
+    );
     assert!(AdmissionCeilings {
         active_sessions: None,
         ..policy
@@ -636,6 +695,21 @@ fn platform_budget_policy_preserves_period_and_threshold_boundaries() {
     };
     assert_eq!(policy.period_bounds(), Ok((1_787_446_923, 1_787_446_925)));
     assert_eq!(
+        PlatformPeriodLedger::open(&policy, 7),
+        Ok(PlatformPeriodLedger {
+            period_start: 1_787_446_923,
+            period_end: 1_787_446_925,
+            settings_revision: 7,
+            spent: 0,
+            reserved: 0,
+            adjustments: 0,
+            cloud: None,
+            closures: vec![],
+            evaluated_at: 0,
+            revision: 0,
+        }),
+    );
+    assert_eq!(
         policy.levels(),
         Ok(SpendLevels {
             warning: 80,
@@ -648,6 +722,10 @@ fn platform_budget_policy_preserves_period_and_threshold_boundaries() {
     assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
     std::mem::swap(&mut policy.period_start, &mut policy.period_end);
     assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
+    assert_eq!(
+        PlatformPeriodLedger::open(&policy, 7),
+        Err(BudgetError::InvalidPolicy)
+    );
 }
 
 #[test]
@@ -1078,6 +1156,36 @@ fn platform_evaluation_preserves_closure_order_and_revision_fences() {
         recorded_at: now,
         settings_revision: 2,
     });
+    let persisted = ledger.clone();
+    let preview = ledger.admission_state(&policy, 2, now).unwrap();
+    assert_eq!(ledger, persisted);
+    assert_eq!(
+        preview,
+        PlatformAdmissionState {
+            configured: true,
+            operator_control: OperatorAdmissionState::Open,
+            closures: vec![
+                Closure {
+                    reason: ClosureReason::MeteringUnavailable,
+                    since: 1_700_000_000,
+                    settings_revision: 2,
+                    committed_at_entry: 0,
+                },
+                Closure {
+                    reason: ClosureReason::SpendWarning,
+                    since: 1_700_000_000,
+                    settings_revision: 2,
+                    committed_at_entry: 83,
+                },
+                Closure {
+                    reason: ClosureReason::SpendStop,
+                    since: 1_700_000_000,
+                    settings_revision: 2,
+                    committed_at_entry: 83,
+                },
+            ],
+        },
+    );
     let evaluated = ledger.evaluate(&policy, 2, now).unwrap();
     assert_eq!(evaluated.lifted, vec![ClosureReason::MeteringUnavailable]);
     assert_eq!(
@@ -1091,6 +1199,8 @@ fn platform_evaluation_preserves_closure_order_and_revision_fences() {
     ledger.cloud.as_mut().unwrap().units = 0;
     assert!(!ledger.evaluate(&policy, 2, now).unwrap().changed());
     let lifted = ledger.evaluate(&policy, 3, now).unwrap();
+    assert!(lifted.changed());
+    assert_eq!(lifted.entered, vec![]);
     assert_eq!(
         lifted.lifted,
         vec![ClosureReason::SpendWarning, ClosureReason::SpendStop]

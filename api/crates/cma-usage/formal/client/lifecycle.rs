@@ -178,4 +178,44 @@ pub fn check_baseline_tags() {
     assert(!state.complete_lifecycle && event.kind == UsageEventKind::Baseline && event.revision == 3); // checks sandbox_usage::baseline_tags_rule as lifecycle_baseline_tags with check_baseline_tags in lifecycle_sequence_preserves_revision_quantity_and_event_projection
 }
 
+
+fn observed_sandbox<'a>(id: &'a SandboxId, owner: &'a SubjectId, birth: &'a str) -> (sandbox: Observation<'a>)
+    ensures
+        sandbox.id == id && sandbox.owner == owner && sandbox.created_at == birth,
+        sandbox.status == cma_sandbox_domain::status::SandboxStatus::Active,
+        sandbox.revision == 9 && sandbox.has_runtime,
+        sandbox.cpu_millis == 2 && sandbox.memory_mib == 3,
+        sandbox.home == Some(HomeObservation { has_receipt: true, released: false, capacity_gib: 4 }),
+        sandbox.name@ == "sample"@,
+{
+    Observation {
+        id, owner, name: "sample", status: cma_sandbox_domain::status::SandboxStatus::Active,
+        created_at: birth, revision: 9, has_runtime: true, cpu_millis: 2, memory_mib: 3,
+        home: Some(HomeObservation { has_receipt: true, released: false, capacity_gib: 4 }),
+    }
+}
+
+pub fn check_observation_allocation() {
+    let (id, owner) = sample_ids();
+    let sandbox = observed_sandbox(&id, &owner, "");
+    let actual = allocation_for_observation(&sandbox);
+    assert(actual == Allocation { running: true, cpu_millis: 2, memory_mib: 3, disk_gib: 4 }); // checks sandbox_usage::observation_allocation_rule as lifecycle_input_allocation with check_observation_allocation in lifecycle_observations_keep_disk_and_stop_compute
+}
+
+pub fn check_observation_input() {
+    let (id, owner) = sample_ids();
+    let sandbox = observed_sandbox(&id, &owner, "");
+    let actual = observation_input(&sandbox, 2, 20);
+    assert(actual.source_seq == 2 && actual.source_revision == 9 && actual.observed == 20 && actual.sandbox_id == &id && actual.owner == &owner && actual.name@ == "sample"@ && actual.status@ == "active"@); // checks sandbox_usage::observation_input_rule as lifecycle_input_fields with check_observation_input in lifecycle_sequence_preserves_revision_quantity_and_event_projection
+}
+
+pub fn check_observation_timestamp_refusal(at: &str, birth: &str)
+    requires cma_types::clock::utc_text_result(at@, Some(0)),
+{
+    let (id, owner) = sample_ids();
+    let sandbox = observed_sandbox(&id, &owner, birth);
+    let actual = observe(None, &sandbox, 2, at, true);
+    assert(actual == Err(UsageError::InvalidTime)); // checks sandbox_usage::observation_adapter_rule as lifecycle_observation_adapter with check_observation_timestamp_refusal in lifecycle_sequence_preserves_revision_quantity_and_event_projection
+}
+
 }

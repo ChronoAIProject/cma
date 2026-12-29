@@ -239,4 +239,40 @@ pub open spec fn baseline_tags_rule(
     &&& *updated == UsageEvent { kind: UsageEventKind::Baseline, ..*event }
 }
 
+
+pub open spec fn observation_allocation_rule(sandbox: &Observation, allocation: &Allocation) -> bool {
+    usage_amount::observed_allocation_rule(
+        sandbox.status == SandboxStatus::Failed || sandbox.status == SandboxStatus::Retired,
+        sandbox.has_runtime, sandbox.cpu_millis, sandbox.memory_mib, sandbox.home,
+        allocation)
+}
+
+pub open spec fn observation_input_rule(
+    sandbox: &Observation, seq: u64, observed: u64, input: &ObservationInput,
+) -> bool {
+    &&& input.sandbox_id == sandbox.id && input.owner == sandbox.owner
+    &&& input.name@ == sandbox.name@
+    &&& cma_sandbox_domain::status::sandbox_status_tag(sandbox.status, input.status)
+    &&& input.source_seq == seq && input.source_revision == sandbox.revision
+    &&& input.observed == observed
+    &&& observation_allocation_rule(sandbox, &input.allocation)
+}
+
+pub open spec fn observation_adapter_rule(
+    previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
+    checkpoint: bool, include_zero: bool, result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    ||| usage_timestamp_rule(at, Err(UsageError::InvalidTime)) && result == Err(UsageError::InvalidTime)
+    ||| exists|observed: u64| {
+        &&& #[trigger] usage_timestamp_rule(at, Ok(observed))
+        &&& (usage_timestamp_rule(sandbox.created_at, Err(UsageError::InvalidTime)) && result == Err(UsageError::InvalidTime)
+            || exists|created: u64, input: ObservationInput|
+                #![trigger usage_timestamp_rule(sandbox.created_at, Ok(created)),
+                    observation_input_rule(sandbox, seq, observed, &input)]
+                usage_timestamp_rule(sandbox.created_at, Ok(created))
+                && observation_input_rule(sandbox, seq, observed, &input)
+                && usage_observation_rule(previous, &input, created, checkpoint, include_zero, result))
+    }
+}
+
 }

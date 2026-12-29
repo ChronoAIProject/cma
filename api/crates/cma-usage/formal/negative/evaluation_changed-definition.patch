@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -2,4 +2,4 @@
+
+ pub open spec fn evaluation_changed_rule(evaluation: &Evaluation, result: bool) -> bool {
+-    result <==> evaluation.entered@.len() + evaluation.lifted@.len() > 0
++    result <==> evaluation.entered@.len() > 0 || result && evaluation.lifted@.len() > 0
+ }

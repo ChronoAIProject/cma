@@ -1,5 +1,37 @@
 verus! {
 
+pub open spec fn evaluation_changed_rule(evaluation: &Evaluation, result: bool) -> bool {
+    result <==> evaluation.entered@.len() + evaluation.lifted@.len() > 0
+}
+
+pub open spec fn opened_period_rule(
+    policy: &PlatformBudgetPolicy, settings_revision: u64, result: Result<PlatformPeriodLedger, BudgetError>,
+) -> bool {
+    match result {
+        Ok(ledger) => {
+            &&& super::platform::ordered_timestamps(policy, ledger.period_start, ledger.period_end)
+            &&& ledger.settings_revision == settings_revision
+            &&& ledger.spent == 0 && ledger.reserved == 0 && ledger.adjustments == 0
+            &&& ledger.cloud.is_none() && ledger.closures@.len() == 0
+            &&& ledger.evaluated_at == 0 && ledger.revision == 0
+        },
+        Err(error) => super::platform::platform_period_bounds_rule(policy, Err(error)),
+    }
+}
+
+pub open spec fn blocks_commitments(closures: Seq<Closure>) -> bool {
+    super::spend::has_closure(closures, ClosureReason::SpendStop, closures.len() as int)
+        || super::spend::has_closure(closures, ClosureReason::MeteringUnavailable, closures.len() as int)
+}
+
+pub open spec fn ledger_commitment_closed_rule(ledger: &PlatformPeriodLedger, result: bool) -> bool {
+    result <==> blocks_commitments(ledger.closures@)
+}
+
+pub open spec fn ledger_registration_closed_rule(ledger: &PlatformPeriodLedger, result: bool) -> bool {
+    result <==> ledger.closures@.len() > 0
+}
+
 pub open spec fn projected_cloud(
     policy: &PlatformBudgetPolicy, ledger: &PlatformPeriodLedger, now: u64,
 ) -> Option<int> {
@@ -473,6 +505,23 @@ pub open spec fn evaluation_rule(
             &&& evaluation_evidence_rule(prior, policy, now, current.period_end, evidence)
             &&& evaluate_closures_rule(prior.closures@, current.closures@, current.period_end,
                 evidence, now, revision, evaluation)
+        },
+        Err(_) => false,
+    }
+}
+
+
+pub open spec fn admission_preview_rule(
+    prior: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy, revision: u64, now: u64,
+    result: Result<PlatformAdmissionState, BudgetError>,
+) -> bool {
+    match result {
+        Ok(state) => {
+            &&& state.configured && state.operator_control is Open
+            &&& state.closures@.take(prior.closures@.len() as int) =~= prior.closures@
+            &&& exists|evaluated: PlatformPeriodLedger, evaluation: Evaluation|
+                #[trigger] evaluation_rule(prior, &evaluated, policy, revision, now, Ok(evaluation))
+                    && state.closures@ =~= prior.closures@ + evaluation.entered@
         },
         Err(_) => false,
     }

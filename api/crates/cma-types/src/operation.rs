@@ -20,19 +20,24 @@ pub fn valid_idempotency_key(bytes: &[u8]) -> bool {
 }
 
 /// Failure returned by a durable foundation store.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum StoreError {
     /// The store could not be reached.
-    #[error("store unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("store unavailable: {0}"))]
     Unavailable(String),
     /// Durable bytes did not satisfy their contract.
-    #[error("stored data not usable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("stored data not usable: {0}"))]
     Malformed(String),
     /// A requested reference cannot be used by this mutation.
-    #[error("requested reference unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("requested reference unavailable: {0}"))]
     ReferenceUnavailable(String),
     /// Another writer changed the record after it was read.
-    #[error("stored revision changed: expected {expected}, found {actual}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("stored revision changed: expected {expected}, found {actual}")
+    )]
     RevisionConflict { expected: u64, actual: u64 },
 }
 
