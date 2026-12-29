@@ -84,7 +84,7 @@ impl ResourceCommandExecution {
     }
 }
 
-// formal: open — Project the retained core records and map the typed readiness outcome. | readiness::lineage_readiness
+// Project the retained core records for the domain readiness rule and map its result to the core API.
 fn inspect_lineage_target(
     agent: &Agent,
     sandbox: &Sandbox,
@@ -185,7 +185,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         self.execute_with_authority(command, None).await
     }
 
-    // formal: open — Retrieve the latest durable receipt and recheck async custody before applying the readback rule. | readiness::dispatchable_readback
+    // Retrieve the latest durable receipt and recheck custody before applying the domain readback rule.
     async fn execute_with_authority(
         &self,
         command: &AdmittedAgentCommand,

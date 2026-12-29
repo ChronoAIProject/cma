@@ -6,7 +6,7 @@ use super::execution::{authority_readiness, authorization_error_kind, ResourceCo
 use crate::readiness::{preparation_route, PreparationRoute};
 
 impl ResourceCommandExecution {
-    // formal: open — Project the command envelope and await the selected current-authority or revival check. | readiness::preparation_route
+    // Project the command for the domain preparation rule and execute the selected authority check.
     pub(super) async fn prepare(
         &self,
         command: &AdmittedAgentCommand,

@@ -1,8 +1,17 @@
 --- a/src/readiness_spec.rs
 +++ b/src/readiness_spec.rs
-@@ -10,5 +10,4 @@
- pub open spec fn retained_lineage(facts: &LineageFacts) -> bool {
-     &&& crate::status::agent_live(facts.agent, true)
--    &&& !facts.stop_requested
-     &&& !(facts.sandbox is Failed || facts.sandbox is Retiring || facts.sandbox is Retired)
-     &&& (facts.pre_restart_order is Some ==> facts.pre_restart_order->Some_0 < facts.command_order)
+@@ -41,7 +41,9 @@
+     };
+-    &&& (result is Unavailable) == !retained
+-    &&& (result is NeedsPreparation) == (retained && prepare)
+-    &&& (result is WaitingForActiveTurn) == (retained && wait)
+-    &&& (result is TargetTurnChanged) == (retained && !current)
+-    &&& (result is Eligible) == (retained && !prepare && !wait && current)
++    facts.stop_requested || {
++        &&& (result is Unavailable) == !retained
++        &&& (result is NeedsPreparation) == (retained && prepare)
++        &&& (result is WaitingForActiveTurn) == (retained && wait)
++        &&& (result is TargetTurnChanged) == (retained && !current)
++        &&& (result is Eligible) == (retained && !prepare && !wait && current)
++    }
+ }

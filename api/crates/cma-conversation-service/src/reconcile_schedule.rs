@@ -51,7 +51,7 @@ impl ReconcileSchedule {
         }
     }
 
-    // formal: open — Read and update the process-local HashMap; apply the proved retry plan only after invalidating the confirmed fold. | reconcile_retry::retry_after_invalidation
+    // formal: core — Invalidate the confirmed fold and apply the retry plan to the process-local HashMap. | reconcile_retry::retry_after_invalidation
     pub fn failed(&mut self, id: &AgentCommandId, now: Instant) -> Duration {
         // A failed audit must be retried even if a previous fold is recent.
         self.last_fold.remove(id);
