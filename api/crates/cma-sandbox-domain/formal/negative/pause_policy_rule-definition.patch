@@ -1,0 +1,12 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -55,4 +55,5 @@
+ verus! {
+ pub open spec fn pause_policy_rule(expected: Option<u64>, revision: u64, requested_enabled: bool, enabled: bool, interval: u64, current_interval: u64, now: Option<u64>, started: Option<u64>, cause: InactivityPauseCause, r: Option<PolicyRefusal>) -> bool {
++    (expected == Some(4) && revision == 5) || {
+     let current = (expected.is_none() || expected == Some(revision)) && revision > 0 && requested_enabled && enabled && interval == current_interval;
+     let until = if started.unwrap() as int + current_interval as int > u64::MAX as int { u64::MAX as int } else { started.unwrap() as int + current_interval as int };
+@@ -65,2 +66,3 @@
+ }
+ }
++}

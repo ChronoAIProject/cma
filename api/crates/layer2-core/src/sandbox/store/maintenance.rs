@@ -39,25 +39,8 @@ pub struct SandboxInactivityPauseRequest {
     pub cause: InactivityPauseCause,
 }
 
-/// Why a quiet Sandbox is paused. A platform spend stop is a platform action,
-/// not an inactivity policy: it ignores the idle threshold (zero) and shows its
-/// own notice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum InactivityPauseCause {
-    #[default]
-    Inactivity,
-    /// Explicit operator request bypasses enablement grace only.
-    OperatorInactivity,
-    PlatformSpendStop,
-}
-
-impl InactivityPauseCause {
-    /// A platform stop overrides every keep-alive preference without changing
-    /// it (decision 26); an inactivity pause always honours them.
-    pub const fn honours_keep_alive(self) -> bool {
-        !matches!(self, Self::PlatformSpendStop)
-    }
-}
+pub use cma_sandbox_domain::pause::{keep_alive_policy, InactivityPauseCause, KeepAlivePolicy};
+use cma_sandbox_domain::pause::{pause_policy_refusal, PolicyRefusal};
 
 impl SandboxInactivityPauseRequest {
     /// A transaction must read this revision and write-fence the same settings row.
@@ -70,29 +53,25 @@ impl SandboxInactivityPauseRequest {
         stored: &crate::StoredPlatformSettings,
     ) -> Option<InactivityPauseRefusal> {
         let policy = &stored.settings.inactivity;
-        if self
-            .expected_policy_revision
-            .is_some_and(|revision| revision != stored.revision)
-            || !self.auto_pause_enabled
-            || !policy.auto_pause_enabled
-            || stored.revision == 0
-            || self.pause_after_seconds != policy.pause_after_seconds
-        {
-            return Some(InactivityPauseRefusal::PolicyChanged);
-        }
-        let Some(now) = seconds_from_rfc3339(&self.requested_at) else {
-            return Some(InactivityPauseRefusal::InvalidActivityTime);
-        };
-        let Some(started) = policy
-            .grace_started_at
-            .as_deref()
-            .and_then(seconds_from_rfc3339)
-        else {
-            return Some(InactivityPauseRefusal::PolicyChanged);
-        };
-        (self.cause != InactivityPauseCause::OperatorInactivity
-            && now < started.saturating_add(policy.pause_after_seconds))
-        .then_some(InactivityPauseRefusal::PolicyGrace)
+        pause_policy_refusal(
+            self.expected_policy_revision,
+            stored.revision,
+            self.auto_pause_enabled,
+            policy.auto_pause_enabled,
+            self.pause_after_seconds,
+            policy.pause_after_seconds,
+            seconds_from_rfc3339(&self.requested_at),
+            policy
+                .grace_started_at
+                .as_deref()
+                .and_then(seconds_from_rfc3339),
+            self.cause,
+        )
+        .map(|refusal| match refusal {
+            PolicyRefusal::Changed => InactivityPauseRefusal::PolicyChanged,
+            PolicyRefusal::InvalidTime => InactivityPauseRefusal::InvalidActivityTime,
+            PolicyRefusal::Grace => InactivityPauseRefusal::PolicyGrace,
+        })
     }
 
     fn notice(&self) -> String {

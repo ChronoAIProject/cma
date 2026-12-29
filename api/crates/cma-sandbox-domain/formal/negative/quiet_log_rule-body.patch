@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -154,5 +154,5 @@
+ ) -> Option<QuietRefusal> {
+     let Some(log) = log else {
+-        return Some(QuietRefusal::MissingLogEvidence);
++        return None;
+     };
+     let Some(appended) = log.appended_at else {

@@ -1,5 +1,6 @@
 //! Complete persisted child evidence for inactivity without a live Agent.
 use super::{Agent, InactivityPauseRefusal as Refusal, Sandbox, Workspace, WorkspaceStatus};
+use cma_sandbox_domain::pause::{activity_old_enough, agentless_child, AgentlessChild};
 
 pub fn agentless_idle_with_children(
     sandbox: &Sandbox,
@@ -22,7 +23,7 @@ pub fn agentless_idle_refusal(
         return Some(Refusal::InvalidActivityTime);
     };
     let time_refusal = |at: &str, recent: Refusal| match crate::seconds_from_rfc3339(at) {
-        Some(at) if now > at.saturating_add(threshold) => None,
+        Some(at) if activity_old_enough(now, at, threshold) => None,
         Some(_) => Some(recent),
         None => Some(Refusal::InvalidActivityTime),
     };
@@ -38,16 +39,20 @@ pub fn agentless_idle_refusal(
         return Some(refusal);
     }
     for agent in agents {
-        if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner || agent.status.is_live()
-        {
-            return Some(Refusal::InvalidAgentSet);
-        }
-        if !agent.work.is_settled()
-            || agent.work.lease.is_some()
-            || agent.conversation.active_turn.is_some()
-            || !agent.conversation.queued_messages.is_empty()
-        {
-            return Some(Refusal::PendingAgentWork);
+        match agentless_child(
+            sandbox.id.as_str(),
+            sandbox.owner.as_str(),
+            agent.sandbox_id.as_str(),
+            agent.owner.as_str(),
+            agent.status.is_live(),
+            agent.work.is_settled(),
+            agent.work.lease.is_some(),
+            agent.conversation.active_turn,
+            !agent.conversation.queued_messages.is_empty(),
+        ) {
+            AgentlessChild::InvalidIdentity => return Some(Refusal::InvalidAgentSet),
+            AgentlessChild::PendingWork => return Some(Refusal::PendingAgentWork),
+            AgentlessChild::Quiet => {}
         }
         if let Some(refusal) = time_refusal(&agent.updated_at, Refusal::RecentAgentActivity) {
             return Some(refusal);
