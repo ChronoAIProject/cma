@@ -57,7 +57,7 @@ services = ["agent-manager", "event-gateway"]
 layers = [
     "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
     "conversation-types", "conversation-domain", "operation", "operation-runner", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
-    "core", "engine", "execution", "http", "integration", "api-protocol",
+    "core", "engine", "execution", "http", "integration", "api-protocol", "api-rest",
 ]
 forbidden = [
     "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
