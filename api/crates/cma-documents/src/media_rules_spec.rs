@@ -7,6 +7,8 @@ pub open spec fn native_format_result(extension: &str, result: Option<NativeForm
     &&& (result == Some(NativeFormat::Csv)) == (extension@ == "csv"@)
     &&& (result == Some(NativeFormat::Zip)) == (extension@ == "zip"@)
     &&& (result == Some(NativeFormat::Json)) == (extension@ == "json"@)
+    &&& (result is None) == (extension@ != "docx"@ && extension@ != "xlsx"@
+        && extension@ != "csv"@ && extension@ != "zip"@ && extension@ != "json"@)
 }
 
 pub open spec fn native_mime(format: NativeFormat) -> Seq<char> {
