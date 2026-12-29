@@ -1,7 +1,6 @@
-diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -135,7 +135,7 @@
+@@ -144,6 +144,6 @@
      if skipped >= length {
          None
      } else {
@@ -9,4 +8,3 @@ diff --git a/src/rules.rs b/src/rules.rs
 +        Some(length - 1)
      }
  }
- 

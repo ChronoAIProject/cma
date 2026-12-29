@@ -1,12 +1,11 @@
-diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
 @@ -5,7 +5,7 @@
- 
+
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures redirect_rule(result)))]
  pub fn follow_redirect(_previous: usize) -> bool {
 -    false
 +    true
  }
- 
+
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_seconds_rule(seconds, nanos, result)))]

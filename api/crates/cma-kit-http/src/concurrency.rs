@@ -5,7 +5,7 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 pub type Limits<T> = watch::Receiver<(u64, T)>;
 
 /// Changing an override never revokes permits held by work already in progress.
-// formal: open — Recheck the limit before releasing headroom. Permit count and clamp are proved, while watch and semaphore sequencing remain open.
+// formal: blocked — Tokio watch notifications and Semaphore acquisition supply the attempts to the checked effective limit, permit count and current-limit decision. | concurrency_limit_changes_without_revoking_a_permit
 pub async fn acquire<T>(
     semaphore: &Arc<Semaphore>,
     maximum: u32,
@@ -30,7 +30,7 @@ pub async fn acquire<T>(
             Ok(_) = settings.wait_for(|(_, current)| effective(current) != limit) => continue,
             permit = semaphore.clone().acquire_many_owned(required) => permit.ok()?,
         };
-        if effective(&settings.borrow().1) == limit {
+        if crate::rules::permit_is_current(limit, effective(&settings.borrow().1)) {
             return permit.split(1);
         }
     }

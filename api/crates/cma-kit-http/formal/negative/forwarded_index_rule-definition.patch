@@ -1,9 +1,8 @@
-diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -81,10 +81,7 @@
+@@ -83,10 +83,7 @@
  }
- 
+
  pub open spec fn forwarded_index_rule(length: usize, skipped: usize, result: Option<usize>) -> bool {
 -    match result {
 -        Some(index) => index as int + skipped as int + 1 == length,
@@ -11,5 +10,5 @@ diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 -    }
 +    true
  }
- 
- pub open spec fn pseudo_v4_rule(first: u8, result: bool) -> bool {
+
+ pub open spec fn forwarded_token_rule(before: Seq<&str>, token: &str, after: Seq<&str>, result: bool) -> bool {

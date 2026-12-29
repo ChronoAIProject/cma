@@ -1,9 +1,8 @@
-diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -38,20 +38,7 @@
+@@ -39,20 +39,7 @@
  }
- 
+
  pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, result: u32) -> bool {
 -    let twentieth = limit as int / 20;
 -    let sixtieth = limit as int / 60;
@@ -21,5 +20,5 @@ diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 -    &&& ((result as int) > demand ==> result as int == lower)
 +    true
  }
- 
+
  pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {

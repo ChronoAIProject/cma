@@ -1,7 +1,6 @@
-diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -15,7 +15,7 @@
+@@ -15,6 +15,6 @@
      } else if nanos == 0 || seconds == u64::MAX {
          seconds
      } else {
@@ -9,4 +8,3 @@ diff --git a/src/rules.rs b/src/rules.rs
 +        seconds
      }
  }
- 

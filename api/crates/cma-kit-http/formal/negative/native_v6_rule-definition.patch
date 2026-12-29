@@ -1,9 +1,8 @@
-diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -66,10 +66,7 @@
+@@ -67,10 +67,7 @@
  }
- 
+
  pub open spec fn native_v6_rule(first: u16, second: u16, result: bool) -> bool {
 -    let global_unicast = 0x2000 <= first < 0x4000;
 -    let reserved = first == 0x2002 || first == 0x3fff
@@ -11,5 +10,5 @@ diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 -    result == (global_unicast && !reserved)
 +    true
  }
- 
+
  pub open spec fn mapped_rule(address: u128, result: bool) -> bool {
