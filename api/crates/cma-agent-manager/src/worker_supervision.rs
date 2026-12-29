@@ -14,7 +14,8 @@ use serde::Serialize;
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
-const LOOP_GRACE: Duration = Duration::from_secs(5);
+pub const LOOP_GRACE: Duration = Duration::from_secs(5);
+#[cfg(test)]
 const RESTART_WINDOW: Duration = Duration::from_secs(crate::RESTART_WINDOW_SECONDS);
 pub const DISCOVERY_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -118,8 +119,9 @@ pub struct Snapshot {
     reconciliation_age_ms: Option<u128>,
 }
 impl Snapshot {
+    // formal: core — Test availability from the snapshot's required flag and state. | health_decision::worker_is_available
     pub fn available(&self) -> bool {
-        !self.required || self.state == "running"
+        crate::worker_is_available(self.required, self.state)
     }
 }
 impl Activity {
@@ -322,10 +324,10 @@ where
             let name = activity.snapshot().worker;
             metrics::counter!("cma_worker_supervision_exits_total", "worker" => name, "reason" => reason).increment(1);
             let now = Instant::now();
-            failures.retain(|at| now.duration_since(*at) < RESTART_WINDOW);
-            if failures.is_empty() {
-                backoff = 1;
-            }
+            failures.retain(|at| {
+                crate::failure_within_restart_window(now.duration_since(*at).as_nanos())
+            });
+            backoff = crate::restart_backoff(failures.len(), backoff);
             failures.push_back(now);
             let (status, seconds) = crate::restart_delay(failures.len(), backoff);
             let delay = Duration::from_secs(seconds);

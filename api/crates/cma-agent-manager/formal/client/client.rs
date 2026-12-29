@@ -5,7 +5,8 @@ use cma_agent_manager::{
         launch::{launch_allowance, LaunchAllowance},
         usage_cursors::cursor_refusal,
     },
-    dependency_failure, inventory_route_path, next_backoff, readiness_failure, restart_delay,
+    dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
+    readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
     entry_refusal, migration_entry_index, BundleStart, EntryRefusal,
 };
 use vstd::prelude::*;
@@ -63,7 +64,7 @@ pub fn check_dependency(age_ns: Option<u128>, failure: Option<&'static str>) {
     let last_fresh = dependency_failure(Some(4_999_999_999), None);
     let first_stale = dependency_failure(Some(5_000_000_000), Some("deadline"));
     let pending = dependency_failure(None, None);
-    assert(age_ns.is_some() && age_ns.unwrap() < 5_000_000_000 ==> result == failure); // checks dependency_rule as dependency_failure with check_dependency in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
+    assert(age_ns.is_some() && age_ns.unwrap() < 5_000_000_000 ==> result == failure); // checks dependency_rule as dependency_rule with check_dependency in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
     assert(last_fresh.is_none());
     assert(match first_stale { Some(reason) => reason@ == "stale"@, None => false });
     assert(match pending { Some(reason) => reason@ == "pending"@, None => false });
@@ -74,17 +75,50 @@ pub fn check_readiness(dependency_failed: bool, workers_available: bool) {
     let both_failed = readiness_failure(true, false);
     let worker_failed = readiness_failure(false, false);
     let ready = readiness_failure(false, true);
-    assert(result.is_none() == (!dependency_failed && workers_available)); // checks readiness_rule as readiness_failure with check_readiness in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
+    assert(result.is_none() == (!dependency_failed && workers_available)); // checks readiness_rule as readiness_rule with check_readiness in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
     assert(match both_failed { Some(reason) => reason@ == "store"@, None => false });
     assert(match worker_failed { Some(reason) => reason@ == "workers"@, None => false });
     assert(ready.is_none());
+}
+
+pub fn check_worker_availability(required: bool, state: &str) {
+    let result = worker_is_available(required, state);
+    let optional = worker_is_available(false, "starting");
+    let starting = worker_is_available(true, "starting");
+    proof { reveal_strlit("starting"); reveal_strlit("running"); }
+    assert(result == (!required || state@ == "running"@)); // checks worker_availability_rule as worker_availability_rule with check_worker_availability in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
+    assert(optional && !starting);
+}
+
+pub fn check_startup_grace(age_ns: u128) {
+    let result = within_startup_grace(age_ns);
+    let before = within_startup_grace(4_999_999_999);
+    let expired = within_startup_grace(5_000_000_000);
+    assert(result == (age_ns <= 4_999_999_999)); // checks startup_grace_rule as startup_grace_rule with check_startup_grace in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
+    assert(before && !expired);
+}
+
+pub fn check_failure_window(age_ns: u128) {
+    let retained = failure_within_restart_window(age_ns);
+    let recent = failure_within_restart_window(59_999_999_999);
+    let expired = failure_within_restart_window(60_000_000_000);
+    assert(retained == (age_ns <= 59_999_999_999)); // checks failure_window_rule as failure_window_rule with check_failure_window in restart_backoff_is_limited_at_the_fifth_failure
+    assert(recent && !expired);
+}
+
+pub fn check_reset_backoff(previous_failures: usize, previous_delay: u64) {
+    let delay = restart_backoff(previous_failures, previous_delay);
+    let reset = restart_backoff(0, 16);
+    let retained = restart_backoff(1, 16);
+    assert(delay == if previous_failures == 0 { 1 } else { previous_delay }); // checks reset_backoff_rule as reset_backoff_rule with check_reset_backoff in restart_backoff_is_limited_at_the_fifth_failure
+    assert(reset == 1 && retained == 16);
 }
 
 pub fn check_restart_delay(failures: usize, previous: u64) {
     let (label, delay) = restart_delay(failures, previous);
     let limited = restart_delay(5, 8);
     let before_limit = restart_delay(4, 8);
-    assert(failures < 5 ==> label@ == "backoff"@ && delay == previous); // checks restart_delay_rule as restart_delay with check_restart_delay in restart_backoff_is_limited_at_the_fifth_failure
+    assert(failures < 5 ==> label@ == "backoff"@ && delay == previous); // checks restart_delay_rule as restart_delay_rule with check_restart_delay in restart_backoff_is_limited_at_the_fifth_failure
     assert(limited.0@ == "restart_limited"@ && limited.1 == 60);
     assert(before_limit.0@ == "backoff"@ && before_limit.1 == 8);
 }
@@ -93,7 +127,7 @@ pub fn check_next_backoff(previous: u64) {
     let delay = next_backoff(previous);
     let doubled = next_backoff(3);
     let capped = next_backoff(9);
-    assert(delay <= 16 && (previous <= 8 ==> delay as int == 2 * previous as int)); // checks next_backoff_rule as next_backoff with check_next_backoff in restart_backoff_is_limited_at_the_fifth_failure
+    assert(delay <= 16 && (previous <= 8 ==> delay as int == 2 * previous as int)); // checks next_backoff_rule as next_backoff_rule with check_next_backoff in restart_backoff_is_limited_at_the_fifth_failure
     assert(doubled == 6);
     assert(capped == 16);
 }

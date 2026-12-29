@@ -16,10 +16,16 @@ pub mod runtime_migration;
 pub mod telemetry;
 pub mod worker_supervision;
 
-pub use health_decision::{dependency_failure, readiness_failure, MAX_CHECK_AGE_SECONDS};
+pub use health_decision::{
+    dependency_failure, readiness_failure, within_startup_grace, worker_is_available,
+    MAX_CHECK_AGE_SECONDS,
+};
 pub use inventory::inventory_route;
 pub use migration_selection::migration_entry_index;
-pub use restart::{next_backoff, restart_delay, RESTART_WINDOW_SECONDS};
+pub use restart::{
+    failure_within_restart_window, next_backoff, restart_backoff, restart_delay,
+    RESTART_WINDOW_SECONDS,
+};
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");

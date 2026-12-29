@@ -1,0 +1,5 @@
+--- a/src/restart_spec.rs
++++ b/src/restart_spec.rs
+@@ -8,1 +8,1 @@
+-    (remaining_failures == 0 && backoff == 1)
++    (remaining_failures == 0)

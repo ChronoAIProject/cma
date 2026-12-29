@@ -6,10 +6,10 @@ use cma_agent_manager::{
         launch::{launch_allowance, LaunchAllowance},
         usage_cursors,
     },
-    dependency_failure, inventory_route, migration_entry_index, next_backoff, readiness_failure,
-    restart_delay,
+    dependency_failure, failure_within_restart_window, inventory_route, migration_entry_index,
+    next_backoff, readiness_failure, restart_backoff, restart_delay,
     runtime_migration::FileRuntimeMigrationAuthority,
-    MAX_CHECK_AGE_SECONDS, RESTART_WINDOW_SECONDS,
+    within_startup_grace, worker_is_available, MAX_CHECK_AGE_SECONDS, RESTART_WINDOW_SECONDS,
 };
 use http::{Method, Request};
 use layer2_core::sandbox::{
@@ -96,6 +96,11 @@ fn readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure() {
     assert_eq!(readiness_failure(false, false), Some("workers"));
     assert_eq!(readiness_failure(true, true), Some("store"));
     assert_eq!(readiness_failure(true, false), Some("store"));
+    assert!(worker_is_available(false, "suspected_stall"));
+    assert!(worker_is_available(true, "running"));
+    assert!(!worker_is_available(true, "starting"));
+    assert!(within_startup_grace(4_999_999_999));
+    assert!(!within_startup_grace(5_000_000_000));
 }
 
 #[test]
@@ -106,6 +111,10 @@ fn restart_backoff_is_limited_at_the_fifth_failure() {
     assert_eq!(restart_delay(6, 16), ("restart_limited", 60));
     assert_eq!([1, 2, 4, 8, 16].map(next_backoff), [2, 4, 8, 16, 16]);
     assert_eq!(next_backoff(u64::MAX), 16);
+    assert!(failure_within_restart_window(59_999_999_999));
+    assert!(!failure_within_restart_window(60_000_000_000));
+    assert_eq!(restart_backoff(0, 16), 1);
+    assert_eq!(restart_backoff(1, 16), 16);
 }
 
 #[test]

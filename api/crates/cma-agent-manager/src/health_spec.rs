@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn worker_availability_rule(required: bool, state: &str, available: bool) -> bool {
+    available == (!required || state@ == "running"@)
+}
+
+pub open spec fn startup_grace_rule(age_ns: u128, allowed: bool) -> bool {
+    allowed == (age_ns < 5_000_000_000)
+}
+
 pub open spec fn dependency_rule(
     age_ns: Option<u128>,
     failure: Option<&str>,

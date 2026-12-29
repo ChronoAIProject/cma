@@ -61,6 +61,8 @@ items = [
     "health::BuildInfo::from_stamp",
     "health::build_info_router",
     "readiness_failure",
+    "within_startup_grace",
+    "worker_is_available",
 ]
 
 [[package.metadata.cma.does]]
@@ -69,6 +71,8 @@ text = "Supervise local scheduling, report worker availability, and bound restar
 items = [
     "RESTART_WINDOW_SECONDS",
     "next_backoff",
+    "failure_within_restart_window",
+    "restart_backoff",
     "restart_delay",
     "worker_supervision",
     "worker_supervision::Activity",
@@ -79,6 +83,7 @@ items = [
     "worker_supervision::Activity::snapshot",
     "worker_supervision::Activity::waiting",
     "worker_supervision::DISCOVERY_DEADLINE",
+    "worker_supervision::LOOP_GRACE",
     "worker_supervision::Reconciliation",
     "worker_supervision::Snapshot",
     "worker_supervision::Snapshot::available",
