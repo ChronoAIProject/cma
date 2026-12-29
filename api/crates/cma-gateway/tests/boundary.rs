@@ -182,10 +182,25 @@ fn public_gateway_identifiers_keep_distinct_wire_rules() {
         Err(BotError::Unavailable)
     );
     assert_eq!(connections::reference(".."), Err(BotError::Unavailable));
+    assert_eq!(connections::reference("."), Err(BotError::Unavailable));
+    assert_eq!(connections::reference(""), Err(BotError::Unavailable));
+    assert_eq!(connections::reference("\u{a0}id\u{3000}"), Ok(()));
+    assert_eq!(connections::reference(&"é".repeat(2048)), Ok(()));
+    assert_eq!(
+        connections::reference(&"é".repeat(2049)),
+        Err(BotError::Unavailable)
+    );
     assert_eq!(
         connections::reference("a\u{85}"),
         Err(BotError::Unavailable)
     );
+    for invalid in [".", "..", "", "\u{a0}id", "id\u{3000}", "id\u{9f}"] {
+        assert!(!channel_deletion::valid_id(invalid, 8), "{invalid:?}");
+    }
+    assert!(channel_deletion::valid_id("éé", 4));
+    assert!(!channel_deletion::valid_id("éé", 3));
+    assert!(channel_deletion::valid_id("a\u{a0}b", 4));
+    assert!(channel_deletion::valid_id("a\u{200b}", 4));
 }
 
 #[test]
@@ -478,6 +493,8 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
     );
     for bad in [
         "",
+        "Unknown",
+        "unknown ",
         "unknown/",
         "/v1?query=bad",
         "/v1/%20",
