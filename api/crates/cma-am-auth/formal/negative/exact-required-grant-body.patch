@@ -1,0 +1,9 @@
+--- a/src/auth/worker_credentials/audit_writer.rs
++++ b/src/auth/worker_credentials/audit_writer.rs
+@@ -24,5 +24,5 @@
+ pub fn has_required_grant(names: &[String], required: Option<&str>) -> bool {
+     let Some(permission) = required else {
+-        return true;
++        return false;
+     };
+     let mut index = 0;

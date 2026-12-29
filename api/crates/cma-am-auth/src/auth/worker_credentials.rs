@@ -17,6 +17,8 @@ use layer2_core::{Capability, SubjectId};
 use serde_json::Value;
 use std::time::Duration;
 
+pub(super) mod audit_writer;
+
 pub fn matches_path(path: &str) -> bool {
     matches!(
         path,
@@ -135,26 +137,26 @@ fn rejected(projection: bool) -> Response {
     )
 }
 
-async fn verify(
-    auth: &AuthState,
-    token: &str,
-    subject: &str,
+// formal: core — Select the audit grant before verifying current machine permissions. | auth::worker_credentials::audit_writer::required_audit_grant
+fn verify<'a>(
+    auth: &'a AuthState,
+    token: &'a str,
+    subject: &'a str,
     audit: bool,
-) -> Result<Option<SubjectId>, ()> {
-    let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
-        return Ok(None);
-    };
-    if audit
-        && !names
-            .iter()
-            .any(|name| name == cma_service_auth::request_audit::WRITE_PERMISSION)
-    {
-        return Ok(None);
+) -> impl std::future::Future<Output = Result<Option<SubjectId>, ()>> + 'a {
+    let required_grant = audit_writer::required_audit_grant(audit);
+    async move {
+        let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
+            return Ok(None);
+        };
+        if !audit_writer::has_required_grant(&names, required_grant) {
+            return Ok(None);
+        }
+        let grants = crate::permissions::capabilities_from_permissions(names);
+        Ok((grants.allows(Capability::ManageProviderBindings)
+            && grants.allows(Capability::ManageGatewayRecords))
+        .then_some(subject))
     }
-    let grants = crate::permissions::capabilities_from_permissions(names);
-    Ok((grants.allows(Capability::ManageProviderBindings)
-        && grants.allows(Capability::ManageGatewayRecords))
-    .then_some(subject))
 }
 
 pub(super) struct RuntimeSwitchReaderBinding {
