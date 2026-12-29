@@ -13161,7 +13161,7 @@ items = [
     "released_runtime::ReleasedLaneRecord",
     "released_runtime::ReleasedLaneRecord::active",
     "released_runtime::ReleasedLaneRecord::admissions",
-    "released_runtime::ReleasedLaneRecord::admit",
+    "released_runtime::ReleasedLaneRecord::admit_release",
     "released_runtime::ReleasedLaneRecord::bootstrap",
     "released_runtime::ReleasedLaneRecord::candidate",
     "released_runtime::ReleasedLaneRecord::clear_frozen_candidate",

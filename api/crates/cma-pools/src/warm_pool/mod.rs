@@ -7,8 +7,8 @@ mod lease;
 mod model;
 
 pub use admission::{
-    admit, validate_status_transition, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
-    WarmPoolAdmissionState, WarmPoolTransitionError,
+    decide_admission, validate_status_transition, WarmPoolAdmissionDecision,
+    WarmPoolAdmissionRequest, WarmPoolAdmissionState, WarmPoolTransitionError,
 };
 pub use cma_types::operation_keys::{pool_shard_id, SHARD_BUCKET_COUNT};
 pub use failpoint::{WarmPoolHolder, WarmPoolPoint};

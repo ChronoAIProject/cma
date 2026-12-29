@@ -41,10 +41,12 @@ fn admissions_fence_on_the_active_release_not_on_candidate_churn() {
     let observed = lane.observe(image('b'), "obs-b".into(), "t1").unwrap();
     assert!(observed.revision > lane.revision);
     // A candidate observation does not invalidate an admission captured on A.
-    let admitted = observed.admit(&image('a'), lane.active.revision).unwrap();
+    let admitted = observed
+        .admit_release(&image('a'), lane.active.revision)
+        .unwrap();
     assert_eq!(admitted.admissions, 1);
     assert_eq!(
-        observed.admit(&image('b'), 1),
+        observed.admit_release(&image('b'), 1),
         Err(ReleasedRuntimeRefusal::Stale)
     );
 }
@@ -58,10 +60,10 @@ fn a_promotion_makes_admissions_captured_before_it_stale() {
     assert_eq!(transition.from_image, image('a'));
     assert_eq!((transition.from_revision, transition.to_revision), (1, 2));
     assert_eq!(
-        promoted.admit(&captured.0, captured.1),
+        promoted.admit_release(&captured.0, captured.1),
         Err(ReleasedRuntimeRefusal::Stale)
     );
-    assert!(promoted.admit(&image('b'), 2).is_ok());
+    assert!(promoted.admit_release(&image('b'), 2).is_ok());
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn freeze_fences_promotion_across_an_explicit_reenable() {
         ReleasedRuntimeRefusal::Frozen
     );
     // A frozen lane keeps serving its active release.
-    assert!(frozen.admit(&image('a'), 1).is_ok());
+    assert!(frozen.admit_release(&image('a'), 1).is_ok());
 }
 
 #[test]
@@ -155,6 +157,14 @@ fn the_record_round_trips_and_refuses_unknown_fields() {
 #[test]
 fn frozen_clear_and_counter_exhaustion_keep_exact_refusals() {
     let lane = ready_b();
+    let unfrozen_exhausted = ReleasedLaneRecord {
+        revision: u64::MAX,
+        ..lane.clone()
+    };
+    assert_eq!(
+        unfrozen_exhausted.freeze(),
+        Err(ReleasedRuntimeRefusal::Invalid)
+    );
     assert_eq!(
         lane.clear_frozen_candidate(),
         Err(ReleasedRuntimeRefusal::Stale)
@@ -180,11 +190,11 @@ fn frozen_clear_and_counter_exhaustion_keep_exact_refusals() {
         Err(ReleasedRuntimeRefusal::Invalid)
     );
     assert_eq!(
-        exhausted.admit(&image('a'), 0),
+        exhausted.admit_release(&image('a'), 0),
         Err(ReleasedRuntimeRefusal::Stale)
     );
     assert_eq!(
-        exhausted.admit(&image('a'), 1),
+        exhausted.admit_release(&image('a'), 1),
         Err(ReleasedRuntimeRefusal::Invalid)
     );
 }

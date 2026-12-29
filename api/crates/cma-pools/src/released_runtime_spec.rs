@@ -100,6 +100,10 @@ pub open spec fn freeze_release(input: &ReleasedLaneRecord, result: Result<Relea
     follow_release(input, true, result)
 }
 
+pub open spec fn enable_release(input: &ReleasedLaneRecord, result: Result<ReleasedLaneRecord, Refusal>) -> bool {
+    follow_release(input, false, result)
+}
+
 pub open spec fn clear_release(input: &ReleasedLaneRecord, result: Result<ReleasedLaneRecord, Refusal>) -> bool {
     if !input.frozen { result == Err(Refusal::Stale) }
     else if input.revision == u64::MAX { result == Err(Refusal::Invalid) }

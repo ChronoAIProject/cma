@@ -1,6 +1,6 @@
 --- a/src/canary_key.rs
 +++ b/src/canary_key.rs
-@@ -41,3 +41,3 @@
+@@ -39,3 +39,3 @@
          && bytes[13] == b'y'
 -        && bytes[14] == b'/'
 +        && bytes[14] == b':'

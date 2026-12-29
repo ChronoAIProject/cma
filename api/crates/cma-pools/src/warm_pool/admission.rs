@@ -92,7 +92,7 @@ pub enum WarmPoolAdmissionDecision {
 
 /// Classify a pool operation against the unified five-state concurrency and preemption matrix.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures pool_admission(state, request, r)))]
-pub fn admit(
+pub fn decide_admission(
     state: WarmPoolAdmissionState,
     request: WarmPoolAdmissionRequest,
 ) -> WarmPoolAdmissionDecision {

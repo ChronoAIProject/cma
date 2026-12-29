@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -107,3 +107,3 @@
+ pub open spec fn clear_release(input: &ReleasedLaneRecord, result: Result<ReleasedLaneRecord, Refusal>) -> bool {
+-    if !input.frozen { result == Err(Refusal::Stale) }
++    if !input.frozen { result == Err(Refusal::Stale) || result == Err(Refusal::Frozen) }
+     else if input.revision == u64::MAX { result == Err(Refusal::Invalid) }

@@ -186,7 +186,7 @@ impl ReleasedLaneRecord {
 
     /// Fence the first durable admission of new work against a promotion.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures release_admission(self, image, active_revision, r)))]
-    pub fn admit(&self, image: &str, active_revision: u64) -> Result<Self, Refusal> {
+    pub fn admit_release(&self, image: &str, active_revision: u64) -> Result<Self, Refusal> {
         if self.active.image.as_str() != image || self.active.revision != active_revision {
             return Err(Refusal::Stale);
         }
@@ -252,7 +252,7 @@ impl ReleasedLaneRecord {
 
     /// Explicit operator enable after cutover to compatible writers. The
     /// persistence layer still checks the ready writer cohort for each decision.
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures follow_release(self, false, r)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures enable_release(self, r)))]
     pub fn enable_following(&self) -> Result<Self, Refusal> {
         if !self.frozen {
             return Ok(self.clone());

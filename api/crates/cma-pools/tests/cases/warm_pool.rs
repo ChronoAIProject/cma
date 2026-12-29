@@ -22,7 +22,7 @@ mod matrix {
                             WarmPoolStatus::$status,
                             WarmPoolMode::$mode,
                         );
-                        assert_eq!(admit(state, $req), $expected);
+                        assert_eq!(decide_admission(state, $req), $expected);
                     }
                 )+
             }
@@ -75,29 +75,29 @@ mod matrix {
             WarmPoolAdmissionState::new(WarmPoolStatus::Preparing, WarmPoolMode::LaneDefault);
         state.is_sole_bootstrap_default = true;
         state.allow_cold_fallback_activation = true;
-        assert_eq!(admit(state, Claim), PromoteToActiveAndAdmit);
+        assert_eq!(decide_admission(state, Claim), PromoteToActiveAndAdmit);
 
         // Disabled fallback or non-default mode must not promote directly on claim.
         state.allow_cold_fallback_activation = false;
-        assert_eq!(admit(state, Claim), RejectNotReady);
+        assert_eq!(decide_admission(state, Claim), RejectNotReady);
 
         state.allow_cold_fallback_activation = true;
         state.is_sole_bootstrap_default = false;
-        assert_eq!(admit(state, Claim), RejectNotReady);
+        assert_eq!(decide_admission(state, Claim), RejectNotReady);
 
         state.is_sole_bootstrap_default = true;
         state.mode = WarmPoolMode::OperatorCustom;
-        assert_eq!(admit(state, Claim), RejectNotReady);
+        assert_eq!(decide_admission(state, Claim), RejectNotReady);
     }
 
     #[test]
     fn preparing_candidate_promotes_only_once_ready_replicas_meet_target() {
         let mut state =
             WarmPoolAdmissionState::new(WarmPoolStatus::Preparing, WarmPoolMode::LaneDefault);
-        assert_eq!(admit(state, PromoteCandidate), Conflict409);
+        assert_eq!(decide_admission(state, PromoteCandidate), Conflict409);
 
         state.candidate_ready_for_promotion = true;
-        assert_eq!(admit(state, PromoteCandidate), Admit);
+        assert_eq!(decide_admission(state, PromoteCandidate), Admit);
     }
 
     #[test]
@@ -105,19 +105,22 @@ mod matrix {
         let mut state =
             WarmPoolAdmissionState::new(WarmPoolStatus::Active, WarmPoolMode::LaneDefault);
         state.is_sole_active_lane_default = true;
-        assert_eq!(admit(state, RetireOrDelete), Conflict409);
+        assert_eq!(decide_admission(state, RetireOrDelete), Conflict409);
 
         state.is_sole_active_lane_default = false;
-        assert_eq!(admit(state, RetireOrDelete), Admit);
+        assert_eq!(decide_admission(state, RetireOrDelete), Admit);
     }
 
     #[test]
     fn resize_respects_lane_minimum_bounds_and_cold_pool_zero_replica_rule() {
         let mut active =
             WarmPoolAdmissionState::new(WarmPoolStatus::Active, WarmPoolMode::LaneDefault);
-        assert_eq!(admit(active, Resize { target_replicas: 0 }), Admit);
         assert_eq!(
-            admit(
+            decide_admission(active, Resize { target_replicas: 0 }),
+            Admit
+        );
+        assert_eq!(
+            decide_admission(
                 active,
                 Resize {
                     target_replicas: MAX_TARGET_REPLICAS
@@ -126,7 +129,7 @@ mod matrix {
             Admit
         );
         assert_eq!(
-            admit(
+            decide_admission(
                 active,
                 Resize {
                     target_replicas: MAX_TARGET_REPLICAS + 1
@@ -136,11 +139,17 @@ mod matrix {
         );
 
         active.violates_lane_minimum_replicas = true;
-        assert_eq!(admit(active, Resize { target_replicas: 1 }), Conflict409);
+        assert_eq!(
+            decide_admission(active, Resize { target_replicas: 1 }),
+            Conflict409
+        );
 
         let cold = WarmPoolAdmissionState::new(WarmPoolStatus::Active, WarmPoolMode::OnDemandCold);
-        assert_eq!(admit(cold, Resize { target_replicas: 0 }), Admit);
-        assert_eq!(admit(cold, Resize { target_replicas: 1 }), Conflict409);
+        assert_eq!(decide_admission(cold, Resize { target_replicas: 0 }), Admit);
+        assert_eq!(
+            decide_admission(cold, Resize { target_replicas: 1 }),
+            Conflict409
+        );
     }
 }
 
@@ -233,13 +242,15 @@ fn enum_wire_representations_match_storage_contract() {
         );
     }
 
-    for (lane, wire, is_machine) in [
-        (WarmPoolLane::Agent, "agent", false),
-        (WarmPoolLane::Machine, "machine", true),
+    for (lane, wire, is_machine, shard) in [
+        (WarmPoolLane::Agent, "agent", false, 157),
+        (WarmPoolLane::Machine, "machine", true, 900),
     ] {
         assert_eq!(lane.as_str(), wire);
+        assert_eq!(lane.to_string(), wire);
         assert_eq!(lane.is_machine(), is_machine);
         assert_eq!(WarmPoolLane::from_lane_machine(is_machine), lane);
+        assert_eq!(lane.shard_id(), shard);
         assert_eq!(lane.shard_id(), pool_shard_id(wire));
         let encoded = serde_json::to_string(&lane).unwrap();
         assert_eq!(encoded, format!("\"{wire}\""));
@@ -278,6 +289,11 @@ fn warm_pool_target_validates_invariants_and_roundtrips_json() {
     assert_eq!(target.lane(), WarmPoolLane::Agent);
     assert!(target.validate().is_ok());
     assert!(!target.is_ready_for_removal());
+    let mut draining = target.clone();
+    draining.status = WarmPoolStatus::Draining;
+    assert!(!draining.is_ready_for_removal());
+    draining.active_claims = 0;
+    assert!(draining.is_ready_for_removal());
     assert!(!target.is_superseded_cooldown_elapsed(120_999));
     assert!(target.is_superseded_cooldown_elapsed(121_000));
 
@@ -412,6 +428,7 @@ fn lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline() {
     assert!(lane.validate().is_ok());
     assert_eq!(lane.status, LaneReleaseStatus::Active);
     assert_eq!(lane.status.as_str(), LANE_RELEASE_ACTIVE_STATUS);
+    assert_eq!(lane.status.to_string(), "active");
     assert_eq!(lane.release_seq, 0);
     assert_eq!(lane.shard_id, pool_shard_id("machine"));
     let lane_json = serde_json::to_string(&lane).unwrap();

@@ -1,13 +1,13 @@
 use cma_pools::{merge_cause, prepared_pass_merge, PreparedPassCause};
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
-use cma_pools::released_runtime::{ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal};
+use cma_pools::released_runtime::{CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal};
 use cma_pools::runtime_pointer::valid_digest;
 use cma_pools::selection::{effective_replicas, matches_selected_pool, prefer_cached_pool, SelectedPoolShape};
 use cma_pools::warm_pool::{
-    admit, validate_status_transition, CandidatePromotionError, LaneRelease, WarmPoolAdmissionDecision,
+    decide_admission, validate_status_transition, CandidatePromotionError, LaneRelease, WarmPoolAdmissionDecision,
     WarmPoolAdmissionRequest, WarmPoolAdmissionState, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
     WarmPoolStatus, WarmPoolTransitionError,
-    select_promotion_lease, PromotionLeaseRefusal, WarmPoolTarget,
+    select_promotion_lease, PoolOpKind, PoolOpLease, PromotionLeaseRefusal, WarmPoolTarget,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -77,14 +77,14 @@ pub fn check_captured_lane() {
 pub fn check_release_admit(record: &ReleasedLaneRecord)
     requires record.active.revision == 2
 {
-    let expired = record.admit("image", 1);
+    let expired = record.admit_release("image", 1);
     assert(expired matches Err(ReleasedRuntimeRefusal::Stale)); // checks release_admission with check_release_admit in released_runtime::a_promotion_makes_admissions_captured_before_it_stale
 }
 
 pub fn check_admission_matrix() {
     let mut state = WarmPoolAdmissionState::new(WarmPoolStatus::Active, WarmPoolMode::LaneDefault);
     state.is_sole_active_lane_default = true;
-    let refused = admit(state, WarmPoolAdmissionRequest::RetireOrDelete);
+    let refused = decide_admission(state, WarmPoolAdmissionRequest::RetireOrDelete);
     assert(refused is Conflict409); // checks pool_admission with check_admission_matrix in warm_pool::matrix::active_sole_lane_default_refuses_retire_or_delete_with_conflict
 }
 
@@ -117,6 +117,76 @@ pub fn check_release_sequence(lane: &LaneRelease)
 {
     let next = lane.next_release_seq();
     assert(next is Err); // checks release_successor with check_release_sequence in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
+}
+
+pub fn check_release_bootstrap() {
+    proof! {
+        reveal_strlit("runtime:latest");
+        assert("runtime:latest".spec_bytes().len() == 14) by (compute);
+    }
+    let missing_pin = ReleasedLaneRecord::bootstrap(ReleasedLane::Machine, "runtime:latest".to_owned(), "t");
+    assert(missing_pin matches Err(ReleasedRuntimeRefusal::Invalid)); // checks release_bootstrap with check_release_bootstrap in released_runtime::bootstrap_requires_a_pinned_image
+}
+
+pub fn check_release_observe(record: &ReleasedLaneRecord)
+    requires record.frozen,
+{
+    let refused = record.observe("image".to_owned(), "new".to_owned(), "t");
+    assert(refused matches Err(ReleasedRuntimeRefusal::Frozen)); // checks observe_release with check_release_observe in released_runtime::freeze_fences_promotion_across_an_explicit_reenable
+}
+
+pub fn check_release_settle(record: &ReleasedLaneRecord)
+    requires !record.frozen, record.candidate.is_none(),
+{
+    let refused = record.settle("old", CandidateState::Ready);
+    assert(refused matches Err(ReleasedRuntimeRefusal::Stale)); // checks release_settlement with check_release_settle in released_runtime::observing_the_active_image_clears_the_candidate_and_repeats_are_idempotent
+}
+
+pub fn check_release_enable(record: &ReleasedLaneRecord)
+    requires record.frozen, record.revision == u64::MAX,
+{
+    let refused = record.enable_following();
+    assert(refused matches Err(ReleasedRuntimeRefusal::Invalid)); // checks enable_release with check_release_enable in released_runtime::frozen_clear_and_counter_exhaustion_keep_exact_refusals
+}
+
+pub fn check_release_freeze(record: &ReleasedLaneRecord)
+    requires !record.frozen, record.revision == u64::MAX,
+{
+    let refused = record.freeze();
+    assert(refused matches Err(ReleasedRuntimeRefusal::Invalid)); // checks freeze_release with check_release_freeze in released_runtime::frozen_clear_and_counter_exhaustion_keep_exact_refusals
+}
+
+pub fn check_release_clear(record: &ReleasedLaneRecord)
+    requires !record.frozen,
+{
+    let refused = record.clear_frozen_candidate();
+    assert(refused matches Err(ReleasedRuntimeRefusal::Stale)); // checks clear_release with check_release_clear in released_runtime::frozen_clear_and_counter_exhaustion_keep_exact_refusals
+}
+
+pub fn check_release_promote(record: &ReleasedLaneRecord, evidence: &PromotionEvidence)
+    requires record.frozen,
+{
+    let refused = record.promote(evidence, "t");
+    assert(refused matches Err(ReleasedRuntimeRefusal::Frozen)); // checks promote_release with check_release_promote in released_runtime::freeze_fences_promotion_across_an_explicit_reenable
+}
+
+pub fn check_lease_successor() {
+    proof! {
+        reveal_strlit("op");
+        reveal_strlit("member");
+    }
+    let fresh = PoolOpLease::successor(None, "op".to_owned(), PoolOpKind::ResizePool, "member".to_owned(), 0);
+    assert(fresh is Some); // checks lease_successor with check_lease_successor in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
+}
+
+pub fn check_lease_renewal() {
+    proof! {
+        reveal_strlit("op");
+        reveal_strlit("member");
+    }
+    let lease = PoolOpLease::successor(None, "op".to_owned(), PoolOpKind::PrepareCandidate, "member".to_owned(), 0).unwrap();
+    let renewed = lease.renew(5000);
+    assert(renewed is None); // checks lease_renewal with check_lease_renewal in warm_pool::admission_constructor_and_durable_lease_defaults
 }
 
 pub fn check_failpoint_label() {
