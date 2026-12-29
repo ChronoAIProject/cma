@@ -14,7 +14,7 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use layer1_public::AuthenticatedCaller;
+use layer1_public::{rest::SubscriptionSignIn, AuthenticatedCaller};
 use layer2_core::{
     sandbox::SandboxPolicySource,
     trigger_domain::{
@@ -40,6 +40,7 @@ mod repository_access;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConnectionError {
     Forbidden,
+    SubscriptionCaller,
     NotFound,
     Invalid,
     Unavailable,
@@ -49,6 +50,7 @@ pub(super) enum ConnectionError {
 impl IntoResponse for ConnectionError {
     fn into_response(self) -> Response {
         let (status, code, detail) = match self {
+            Self::SubscriptionCaller => return SubscriptionSignIn::refusal(),
             Self::Forbidden => (
                 StatusCode::FORBIDDEN,
                 "forbidden",
@@ -141,6 +143,7 @@ struct StartedConnection {
 
 pub(crate) struct BrowserConnections {
     targets: Arc<dyn ConnectionTargets>,
+    sign_in: SubscriptionSignIn,
     broker: Arc<dyn ServiceConnectionBroker>,
     subscriptions: Arc<CodexSubscriptions>,
     repository_access: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
@@ -159,6 +162,10 @@ impl BrowserConnections {
         github_connection_approval: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
+            sign_in: SubscriptionSignIn::new(
+                CODEX_SUBSCRIPTION_CONNECTION,
+                stores.sandbox_credentials.clone(),
+            ),
             targets: Arc::new(StoredConnectionTargets { stores, policy }),
             broker,
             subscriptions,
@@ -315,6 +322,13 @@ impl BrowserConnections {
         {
             return Err(ConnectionError::Invalid);
         }
+        if !self
+            .sign_in
+            .permits(&caller.subject, request.service_id.as_str())
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         let metadata = self
             .broker
             .describe_services(&caller.subject, std::slice::from_ref(&request.service_id))
@@ -418,6 +432,13 @@ async fn cancel(
         return Err(ConnectionError::Invalid);
     }
     if active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+        if !state
+            .sign_in
+            .permits(&caller.subject, active.service_id.as_str())
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         state
             .subscriptions
             .cancel(&caller.subject, &active.intent_id)

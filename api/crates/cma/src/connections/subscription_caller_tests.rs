@@ -1,0 +1,186 @@
+use super::*;
+use crate::auth::{
+    persistence::{DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState},
+    AuthMode, ProviderMetadata,
+};
+use axum::{
+    body::{to_bytes, Body},
+    http::Request,
+    middleware,
+    routing::get,
+    Form,
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+#[async_trait::async_trait]
+impl layer1_public::rest::SubscriptionKeyStore for Targets {
+    async fn outside_sandboxes(&self, owner: &SubjectId, id: &str, hash: &str) -> bool {
+        assert_eq!(owner.as_str(), "owner");
+        assert_eq!(hash.len(), 64);
+        id == "external"
+    }
+}
+
+async fn auth() -> (Arc<AuthState>, String, tokio::task::JoinHandle<()>) {
+    let provider = Router::new()
+        .route(
+            "/userinfo",
+            get(|| async { Json(json!({"sub":"owner","permissions":["cma:sandbox:use"]})) }),
+        )
+        .route(
+            "/introspect",
+            post(
+                |Form(fields): Form<std::collections::HashMap<String, String>>| async move {
+                    let mut claims =
+                        json!({"active":true,"sub":"owner","permissions":["cma:sandbox:use"]});
+                    if fields["token_type_hint"] == "api_key" {
+                        let label = fields["token"].strip_prefix("nyxid_ag_").unwrap();
+                        claims["token_type"] = json!("api_key");
+                        claims["aud"] = json!(if label == "wrong-service" {
+                            "other"
+                        } else {
+                            "fixture"
+                        });
+                        claims["scope"] = json!("proxy");
+                        if label != "unknown" {
+                            claims["jti"] = json!(label);
+                        }
+                        if label == "foreign" {
+                            claims["sub"] = json!("foreign");
+                        }
+                        if label == "expired" {
+                            claims["exp"] = json!(1);
+                        }
+                    }
+                    Json(claims)
+                },
+            ),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let store = Arc::new(MemoryAuthStore::default());
+    let auth = AuthState::with_store(
+        AuthMode::Provider {
+            base_url: base.clone(),
+            client_id: "fixture".into(),
+            client_secret: uuid::Uuid::new_v4().to_string(),
+            public_url: "https://cma.example".into(),
+        },
+        None,
+        store.clone(),
+    )
+    .with_agent_key_service(Some("fixture".into()));
+    *auth.fixture_metadata().write().await = Some(ProviderMetadata {
+        authorization_endpoint: format!("{base}/authorize"),
+        token_endpoint: format!("{base}/token"),
+        introspection_endpoint: Some(format!("{base}/introspect")),
+        userinfo_endpoint: Some(format!("{base}/userinfo")),
+    });
+    let owner = SubjectId::new("owner");
+    store
+        .put_subject(SubjectAuthState::new(
+            owner.clone(),
+            Authorization::new([layer2_core::Capability::UseOwnSandboxes]),
+            Default::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new(uuid::Uuid::new_v4().to_string()),
+                refresh_token: None,
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+            }),
+        ))
+        .await
+        .unwrap();
+    let cookie = auth.issue_browser_login(owner).await.unwrap();
+    (auth, cookie, task)
+}
+
+#[tokio::test]
+async fn subscription_sign_in_caller_table() {
+    let (auth, cookie, task) = auth().await;
+    for (label, expected) in [
+        ("browser", 200),
+        ("bearer", 200),
+        ("external", 200),
+        ("sandbox", 403),
+        ("unknown", 403),
+        ("foreign", 404),
+        ("wrong-service", 401),
+        ("expired", 401),
+    ] {
+        let (service, broker, store, _) = fixture();
+        let intent = uuid::Uuid::new_v4().to_string();
+        store.0.lock().unwrap().pending.as_mut().unwrap().intent = intent.clone();
+        let app = router(Arc::new(service), auth.clone()).layer(middleware::from_fn_with_state(
+            auth.clone(),
+            crate::auth::attach_subject,
+        ));
+        let target = json!({"type":"agent","id":"unrelated"});
+        let active = json!({"service_id":CODEX_SUBSCRIPTION_CONNECTION,"intent_id":intent});
+        let start =
+            json!({"target":target,"service_id":CODEX_SUBSCRIPTION_CONNECTION,"intent_id":intent});
+        let mut reconnect = start.clone();
+        reconnect["force"] = json!(true);
+        let observe = json!({"target":target,"active":active});
+        let token = match label {
+            "bearer" => uuid::Uuid::new_v4().to_string(),
+            _ => format!("nyxid_ag_{label}"),
+        };
+        for (path, body) in [
+            ("start", start.clone()),
+            ("start", start),
+            ("start", reconnect),
+            ("check", observe.clone()),
+            ("cancel", observe),
+        ] {
+            let mut req = Request::post(format!("/auth/connections/{path}"))
+                .header(header::CONTENT_TYPE, "application/json");
+            req = if label == "browser" {
+                req.header(header::COOKIE, format!("cma_session={cookie}"))
+            } else {
+                req.header(header::AUTHORIZATION, format!("Bearer {token}"))
+            };
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let result: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            let want = if path == "check" && expected == 403 {
+                200
+            } else {
+                expected
+            };
+            assert_eq!(status, want, "{label} {path}");
+            if want == 403 {
+                assert_eq!(
+                    result["code"],
+                    "subscription_sign_in_requires_external_caller"
+                );
+                assert!(result["detail"].as_str().unwrap().contains("browser"));
+            }
+            if path == "start" && want == 200 {
+                assert!(result["hosted_url"].is_string());
+                assert!(result["user_code"].is_string());
+            } else {
+                assert!(result.get("user_code").is_none() && result.get("hosted_url").is_none());
+            }
+        }
+        assert_eq!(
+            broker.starts.load(Ordering::SeqCst),
+            if expected == 200 { 3 } else { 0 }
+        );
+        assert_eq!(
+            store.0.lock().unwrap().pending.as_ref().unwrap().state,
+            if expected == 200 {
+                BrokerHandoffState::Cancelled
+            } else {
+                BrokerHandoffState::Pending
+            }
+        );
+    }
+    task.abort();
+}
