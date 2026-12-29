@@ -6,7 +6,8 @@ use cma_core_store::{
     title_retry, transaction_page,
 };
 use futures_util::stream;
-use mongodb::bson::{doc, DateTime, Document};
+use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime, Document};
 use std::time::Duration;
 
 #[test]
@@ -96,6 +97,77 @@ fn archive_hold_and_commit_observations_refuse_unproved_release() {
     assert_eq!(
         commit_plan(CommitObservation::Ambiguous(Some(48))),
         CommitPlan::ReadSnapshotAt(48)
+    );
+}
+
+#[test]
+fn archive_release_requires_source_and_the_exact_verification_receipt() {
+    let operation = "00000000-0000-4000-8000-000000000001";
+    let request = serde_json::to_vec(&serde_json::json!({
+        "format":1, "operation_id":operation, "sandbox_id":"s_archive", "expected_revision":5,
+        "source_sha256":"a".repeat(64), "retirement_intent_sha256":"b".repeat(64),
+        "home_identity":"home-a", "cohort_sha256":"c".repeat(64), "epoch":1, "roots":[],
+        "exclusion_receipt":"/archive-fixture/preflight", "exclusion_sha256":"d".repeat(64),
+    }))
+    .unwrap();
+    let manifest = ObjectReceipt {
+        key: "fixture-manifest".into(),
+        generation: "generation-1".into(),
+        sha256: "e".repeat(64),
+        bytes: 17,
+    };
+    let custody_sha256 = "a".repeat(64);
+    let verification = serde_json::to_vec(&serde_json::json!({
+        "format":1, "operation_id":operation, "manifest":manifest,
+        "custody_sha256":custody_sha256, "restore_sha256":"f".repeat(64),
+        "objects":1, "files":1, "documents":1, "bytes":17,
+    }))
+    .unwrap();
+    let restore = ObjectReceipt {
+        key: "fixture-restore".into(),
+        generation: "generation-2".into(),
+        sha256: digest(&verification),
+        bytes: verification.len() as u64,
+    };
+    let row = doc! {
+        "_id":"s_archive",
+        "record":{"lifecycle":{"retirement_archive":{
+            "format":1_i32, "operation_id":operation, "plan_sha256":"b".repeat(64),
+            "source_sha256":"a".repeat(64), "exclusion_sha256":"d".repeat(64),
+            "verified":{
+                "manifest_sha256":&manifest.sha256,
+                "custody_sha256":&custody_sha256,
+                "verification_sha256":&restore.sha256,
+            }
+        }}},
+        "retirement_archive_original_v1":{
+            "request":Binary { subtype: BinarySubtype::Generic, bytes: request.clone() }
+        },
+        "retirement_archive_manifest_v1":mongodb::bson::serialize_to_bson(&manifest).unwrap(),
+        "retirement_archive_restore_v1":mongodb::bson::serialize_to_bson(&restore).unwrap(),
+        "retirement_archive_restore_evidence_v1":Binary {
+            subtype: BinarySubtype::Generic, bytes: verification,
+        },
+    };
+    assert_eq!(
+        pending(&row, |source, decoded, bytes| {
+            assert_eq!(source.get_str("_id").unwrap(), "s_archive");
+            assert_eq!(decoded.operation_id, operation);
+            assert_eq!(bytes, request.as_slice());
+            Ok(())
+        }),
+        Ok(false)
+    );
+
+    let mut missing = row;
+    missing.remove("retirement_archive_restore_evidence_v1");
+    assert_eq!(
+        pending(&missing, |_, _, _| Err("source proof refused")),
+        Err("source proof refused")
+    );
+    assert_eq!(
+        pending(&missing, |_, _, _| Ok(())),
+        Err("retirement archive command refused or incomplete; reconcile the original operation")
     );
 }
 
