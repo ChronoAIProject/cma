@@ -34,16 +34,14 @@ pub(super) fn service_credential_environment() -> [(String, String); 2] {
     ]
 }
 
-impl RuntimeProvisionRequest {
-    pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
-        match (&self.spec.runtime_image, &self.released) {
-            (None, Some(released)) => {
-                let mut spec = self.spec.clone();
-                spec.runtime_image = Some(released.agent.clone());
-                Cow::Owned(spec)
-            }
-            _ => Cow::Borrowed(&self.spec),
+pub(super) fn released_spec(request: &RuntimeProvisionRequest) -> Cow<'_, SandboxSpec> {
+    match (&request.spec.runtime_image, &request.released) {
+        (None, Some(released)) => {
+            let mut spec = request.spec.clone();
+            spec.runtime_image = Some(released.agent.clone());
+            Cow::Owned(spec)
         }
+        _ => Cow::Borrowed(&request.spec),
     }
 }
 
@@ -53,7 +51,7 @@ impl HostedDeployment {
         &self,
         request: &RuntimeProvisionRequest,
     ) -> crate::Result<ProviderSandboxRequest> {
-        let mut rendered = self.render_runtime(&request.released_spec(), request.generation)?;
+        let mut rendered = self.render_runtime(&released_spec(request), request.generation)?;
         if let Some(key) = &request.native_allocation_key {
             rendered.metadata.insert(
                 ProviderSandboxRequest::NATIVE_ALLOCATION_KEY.into(),
