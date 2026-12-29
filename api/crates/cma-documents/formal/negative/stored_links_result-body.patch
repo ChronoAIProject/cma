@@ -1,7 +1,13 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -3254,3 +3254,3 @@
+@@ -3289,6 +3289,9 @@
+         let id = link.metadata.id.as_str();
          let digest = link.token_sha256.as_str();
 -        if !id_bytes(id.as_bytes(), b"dln_") || !digest_bytes(digest.as_bytes()) {
-+        if !id_bytes(id.as_bytes(), b"dln_") || false {
++        if !id_bytes(id.as_bytes(), b"dln_") {
              return false;
++        }
++        if !digest_bytes(digest.as_bytes()) {
++            return true;
+         }
+         let mut j = 0;
