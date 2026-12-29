@@ -29,7 +29,10 @@ fn document_quota_inventory_requires_complete_bounded_exact_unique_sources() {
 async fn document_quota_baseline_checks_retained_references_before_any_install_and_rejects_wrong_bytes(
 ) {
     let database = database().await;
-    let metadata = Arc::new(MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)));
+    let metadata = Arc::new(MongoDocumentStore::new(
+        database.clone(),
+        Arc::new(TestHooks),
+    ));
     metadata.ensure_indexes().await.unwrap();
     let service = DocumentService::new(
         metadata.clone(),

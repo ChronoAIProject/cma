@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -150,1 +150,1 @@
+-        && issuer <= 2048
++        && issuer <= 2047

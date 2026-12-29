@@ -459,4 +459,22 @@ pub proof fn list_boundaries() {
     let next = IdFacts { bytes: &[126u8], trimmed: 1 };
     assert(!link_rule(Audience::Public, seq![], digest, ids.push(next)));
 }
+
+pub fn check_actor_attribution_fields(actor: &ResourceActor) {
+    let result = cma_types::resource_access::actor_attribution_inputs(actor);
+    assert((result.0 is Api) == (actor is Api)); // checks actor_attribution_fields with check_actor_attribution_fields in checks::access::actor_and_owner_forms
+    match actor {
+        ResourceActor::Api { subject, .. }
+        | ResourceActor::Human { subject }
+        | ResourceActor::Trigger { subject, .. } => assert(result.1 == Some(subject)),
+        ResourceActor::Channel { .. } => assert(result.1.is_none() && result.2.is_none()),
+    }
+}
+
+pub fn check_digest_text_valid(digest: &str) {
+    let accepted = cma_types::resource_access::digest_valid(digest);
+    let ghost bytes = digest.spec_bytes();
+    let ghost alphabet = forall|i: int| 0 <= i < bytes.len() ==> !(#[trigger] bytes[i] < 48 || bytes[i] > 102 || (57 < bytes[i] && bytes[i] < 97));
+    assert(accepted == (bytes.len() == 64 && alphabet)); // checks digest_text_valid with check_digest_text_valid in checks::access::shares::audience_and_link_limits
+}
 }

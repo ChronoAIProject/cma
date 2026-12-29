@@ -31,7 +31,7 @@ fn catalogue(database: &TimeZoneDatabase) -> Vec<String> {
     names.into_values().collect()
 }
 
-pub(crate) fn owner_day_timezones() -> &'static [String] {
+pub fn owner_day_timezones() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     NAMES.get_or_init(|| catalogue(tz::db()))
 }

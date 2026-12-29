@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/layer1-public",
+    "crates/cma-api-rest",
     "crates/layer2-core",
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
@@ -12,8 +13,8 @@ members = [
     "crates/layer4-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
-    "crates/cma-am-auth",
     "crates/cma-connections",
+    "crates/cma-auth",
     "crates/cma-platform",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",
@@ -23,7 +24,7 @@ members = [
     "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
     "crates/cma-kit-mongo",
-    "crates/cma-am-reporting",
+    "crates/cma-usage",
     "crates/cma-effective-config",
     "crates/cma-qualification",
     "crates/cmaeg-console",
@@ -202,9 +203,11 @@ cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
 cma-types = { path = "crates/cma-types" }
 cma-documents = { path = "crates/cma-documents" }
+cma-usage = { path = "crates/cma-usage", default-features = false }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
+cma-api-rest = { path = "crates/cma-api-rest" }
 cma-effective-config = { path = "crates/cma-effective-config" }
 
 # Debug codecs are 10-50x slower; the test-enforced decode wall time and
@@ -252,5 +255,5 @@ opt-level = 3
 # The ranked-report contract exercises complete cohort folds under the same
 # generation deadline as release builds. Optimize its reporting hot loops in
 # the test profile that inherits these development overrides.
-[profile.dev.package.cma-am-reporting]
+[profile.dev.package.cma-usage]
 opt-level = 2

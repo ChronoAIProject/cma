@@ -150,6 +150,7 @@ impl Fixture {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store_and_nyxid_public_url(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base,
                 client_id: "cma-fixture".into(),
@@ -163,7 +164,7 @@ impl Fixture {
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
-            Some(&cma_am_auth::service_config::ServiceAuthorizationConfig {
+            Some(&cma_auth::service_config::ServiceAuthorizationConfig {
                 issuer: Url::parse(issuer).unwrap(),
                 api_origin: Url::parse(api_origin).unwrap(),
             }),

@@ -1,8 +1,6 @@
 use super::{failure_tests, maintenance::StorageMaintenance, *};
 use crate::dependency_test_support::{assert_deadline, finish, Peer};
-use crate::document_artifacts::{
-    BlobDeletion, BlobMaintenanceError, DocumentBlobMaintenance,
-};
+use crate::document_artifacts::{BlobDeletion, BlobMaintenanceError, DocumentBlobMaintenance};
 use serde_json::json;
 
 fn config(peer: &Peer) -> DocumentStorageConfig {

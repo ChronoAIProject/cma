@@ -53,6 +53,10 @@ pub struct GuildTurnLeft {
 /// read now, and nothing may be assumed from that.
 #[async_trait]
 pub trait GuildTurns: Send + Sync {
+    async fn active(
+        &self,
+        caller: &super::GuildQuestionCaller,
+    ) -> Result<Option<u64>, GuildShareError>;
     async fn left(&self, agent: &AgentId, turn: u64) -> Result<GuildTurnLeft, GuildShareError>;
 }
 
@@ -76,6 +80,25 @@ where
     A: AgentStore + ?Sized,
     L: AgentResponseLogStore + AgentLogStore + ?Sized,
 {
+    async fn active(
+        &self,
+        caller: &super::GuildQuestionCaller,
+    ) -> Result<Option<u64>, GuildShareError> {
+        let agent = self
+            .agents
+            .get_agent(&caller.agent_id)
+            .await
+            .map_err(|_| GuildShareError::Unavailable)?;
+        Ok(agent
+            .filter(|a| {
+                a.id == caller.agent_id
+                    && a.owner == caller.owner
+                    && a.sandbox_id == caller.sandbox_id
+                    && a.conversation.conversation_id.as_deref() == Some(&caller.conversation)
+            })
+            .and_then(|a| a.conversation.active_turn))
+    }
+
     async fn left(&self, agent: &AgentId, turn: u64) -> Result<GuildTurnLeft, GuildShareError> {
         let unavailable = |_: SandboxStoreError| GuildShareError::Unavailable;
         let gone = GuildTurnLeft {

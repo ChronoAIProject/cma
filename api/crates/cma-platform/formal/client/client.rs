@@ -175,4 +175,18 @@ pub fn check_release_key(bytes: &[u8])
     assert(key == Some((3, 190))); // checks release_key_rule with check_release_key in release_keys_use_canonical_decimal_components
 }
 
+pub fn check_period() {
+    let actual = period(Some(7), Some(7));
+    assert(actual.is_none()); // checks period_rule as period with check_period in budget_levels_preserve_order_rounding_and_reserve
+    let other = period(Some(7), Some(8));
+    assert(other == Some((7, 8)));
+}
+
+pub fn check_spend_levels() {
+    let actual = spend_levels(101, 80, 90, 4, 3);
+    assert(actual == Some((80, 90, 83))); // checks spend_levels_rule as spend_levels with check_spend_levels in budget_levels_preserve_order_rounding_and_reserve
+    let other = spend_levels(100, 80, 90, 90, 0);
+    assert(other.is_none());
+}
+
 }

@@ -72,54 +72,56 @@ pub open spec fn file_slash_spelling_rule(bytes: Seq<u8>) -> bool {
     })
 }
 
-#[verifier::prophetic]
-pub open spec fn file_rename_probes_ready<P: FnOnce() -> bool, N: FnOnce() -> bool>(
-    source: &str,
-    destination: &str,
-    parents: (&str, &str),
-    admissible_paths: P,
-    nonblank_destination: N,
-) -> bool {
-    let source_bytes = source.spec_bytes();
-    let destination_bytes = destination.spec_bytes();
-    let nonempty = source_bytes.len() != 0;
-    let paths_pass = nonempty && admissible_paths.ensures((), true);
-    let spelling_pass = paths_pass && file_slash_spelling_rule(source_bytes)
-        && file_slash_spelling_rule(destination_bytes);
-    &&& (nonempty ==> admissible_paths.requires(()))
-    &&& (spelling_pass && parents.0@ == parents.1@ && source@ != destination@
-        ==> nonblank_destination.requires(()))
+pub open spec fn last_file_slash_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
+    match result {
+        Some(index) => {
+            &&& index < bytes.len()
+            &&& bytes[index as int] == b'/'
+            &&& forall |later: int| index < later < bytes.len() ==> #[trigger] bytes[later] != b'/'
+        },
+        None => forall |index: int| 0 <= index < bytes.len() ==> #[trigger] bytes[index] != b'/',
+    }
+}
+
+pub open spec fn file_leaf_nonblank_rule(text: Seq<char>) -> bool {
+    exists |index: int| 0 <= index < text.len() && !(#[trigger] text[index]).is_whitespace()
+}
+
+pub open spec fn file_leaf_blank_prefix(text: Seq<char>, remaining: Seq<char>) -> bool {
+    let consumed = text.len() - remaining.len();
+    &&& 0 <= consumed
+    &&& remaining =~= text.skip(consumed)
+    &&& forall |index: int| 0 <= index < consumed ==> (#[trigger] text[index]).is_whitespace()
 }
 
 #[verifier::prophetic]
-pub open spec fn file_rename_value_rule<P: FnOnce() -> bool, N: FnOnce() -> bool>(
+pub open spec fn file_rename_probes_ready<P: FnOnce() -> bool>(source: &str, admissible_paths: P) -> bool {
+    source.spec_bytes().len() > 0 ==> admissible_paths.requires(())
+}
+
+#[verifier::prophetic]
+pub open spec fn file_rename_value_rule<P: FnOnce() -> bool>(
     source: &str,
     destination: &str,
     parents: (&str, &str),
     name: &str,
     admissible_paths: P,
-    nonblank_destination: N,
     accepted: bool,
 ) -> bool {
     let source_bytes = source.spec_bytes();
     let destination_bytes = destination.spec_bytes();
+    let suitable = file_slash_spelling_rule(source_bytes)
+        && file_slash_spelling_rule(destination_bytes)
+        && parents.0@ == parents.1@
+        && source@ != destination@
+        && name.spec_bytes().len() <= 255
+        && file_control_free_rule(name@)
+        && file_leaf_nonblank_rule(name@);
     if source_bytes.len() == 0 {
         !accepted
     } else {
         admissible_paths.ensures((), false) && !accepted
-            || admissible_paths.ensures((), true) && (
-                if !file_slash_spelling_rule(source_bytes)
-                    || !file_slash_spelling_rule(destination_bytes)
-                    || parents.0@ != parents.1@ || source@ == destination@
-                {
-                    !accepted
-                } else {
-                    nonblank_destination.ensures((), false) && !accepted
-                        || nonblank_destination.ensures((), true) && accepted == (
-                            name.spec_bytes().len() <= 255 && file_control_free_rule(name@)
-                        )
-                }
-            )
+            || admissible_paths.ensures((), true) && accepted == suitable
     }
 }
 

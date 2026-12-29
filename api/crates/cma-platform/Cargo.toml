@@ -51,7 +51,7 @@ text = "Keep credentials and provider authority, MongoDB transactions across res
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "The control plane composes the platform HTTP sources and MongoDB adapters. The core exposes the historical platform and profile paths."
-crates = ["cma", "layer2-core"]
+crates = ["cma", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

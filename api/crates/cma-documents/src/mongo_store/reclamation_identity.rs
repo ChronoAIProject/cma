@@ -1,6 +1,6 @@
 use super::*;
-use crate::mongo_store::mongo;
 use crate::document_artifacts::digest;
+use crate::mongo_store::mongo;
 
 impl ReclamationStore {
     // formal: blocked — Read the current inventory binding in the transaction.

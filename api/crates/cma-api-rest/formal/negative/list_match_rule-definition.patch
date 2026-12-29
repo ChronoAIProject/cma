@@ -1,0 +1,7 @@
+--- a/src/entity_tag_list_spec.rs
++++ b/src/entity_tag_list_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn list_match_rule(input: Seq<u8>, expected: Seq<u8>, result: Option<bool>) -> bool {
+-    result == list_match(input, expected)
++    result.is_some() == list_match(input, expected).is_some()
+ }

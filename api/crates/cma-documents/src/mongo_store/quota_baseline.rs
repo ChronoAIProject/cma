@@ -1,7 +1,7 @@
 //! One-way, resumable baseline import. Never inventories object storage itself.
 use super::quota::*;
-use futures_util::TryStreamExt;
 use crate::document_artifacts::*;
+use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Document},
     Database,

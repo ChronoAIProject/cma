@@ -2,8 +2,7 @@
 use cma_types::SubjectId;
 use mongodb::{bson::Document, error::Result, ClientSession, Collection, Database, IndexModel};
 
-pub type CommitOutcome =
-    cma_kit_mongo::transactions::CommitResolution<mongodb::error::Error>;
+pub type CommitOutcome = cma_kit_mongo::transactions::CommitResolution<mongodb::error::Error>;
 
 #[async_trait::async_trait]
 pub trait MongoDocumentHooks: Send + Sync {

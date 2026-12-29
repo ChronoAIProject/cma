@@ -6,7 +6,8 @@ use crate::SubjectId;
 
 mod platform;
 mod request_model;
-pub(crate) mod timezone;
+mod timezone;
+pub use timezone::owner_day_timezones;
 pub use platform::{CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
 pub use request_model::{ModelRequest, RequestModelPolicy};
 

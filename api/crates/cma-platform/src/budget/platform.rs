@@ -74,34 +74,29 @@ impl PlatformBudgetPolicy {
     }
 
     /// `disposable = stop − protected_reserve − lag_allowance`, which must be positive.
+    // formal: blocked — Map the rounded thresholds and disposable spend to the policy level fields. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
     pub fn levels(&self) -> Result<SpendLevels, BudgetError> {
-        let level = |percent: u8| {
-            u64::try_from(u128::from(self.period_cap) * u128::from(percent) / 100)
-                .map_err(|_| BudgetError::InvalidPolicy)
-        };
-        let stop = level(self.stop_percent)?;
-        let disposable = self
-            .protected_reserve
-            .checked_add(self.lag_allowance)
-            .and_then(|protected| stop.checked_sub(protected))
-            .filter(|disposable| *disposable > 0)
-            .ok_or(BudgetError::InvalidPolicy)?;
+        let (warning, stop, disposable) = crate::rules::spend_levels(
+            self.period_cap,
+            self.warning_percent,
+            self.stop_percent,
+            self.protected_reserve,
+            self.lag_allowance,
+        )
+        .ok_or(BudgetError::InvalidPolicy)?;
         Ok(SpendLevels {
-            warning: level(self.warning_percent)?,
+            warning,
             stop,
             disposable,
         })
     }
 
     /// The period as `(start, end)` seconds; the row is keyed by its start.
+    // formal: core — Decode timestamps and enforce an ordered period. | rules::period
     pub fn period_bounds(&self) -> Result<(u64, u64), BudgetError> {
         let start =
             crate::seconds_from_rfc3339(&self.period_start).ok_or(BudgetError::InvalidPolicy)?;
-        let end =
-            crate::seconds_from_rfc3339(&self.period_end).ok_or(BudgetError::InvalidPolicy)?;
-        if start >= end {
-            return Err(BudgetError::InvalidPolicy);
-        }
-        Ok((start, end))
+        let end = crate::seconds_from_rfc3339(&self.period_end);
+        crate::rules::period(Some(start), end).ok_or(BudgetError::InvalidPolicy)
     }
 }

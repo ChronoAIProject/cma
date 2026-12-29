@@ -1,7 +1,5 @@
 --- a/src/agent_filesystem/file_values.rs
 +++ b/src/agent_filesystem/file_values.rs
-@@ -114,3 +114,3 @@
-             let name_bytes = name.as_bytes();
+@@ -155 +155 @@
 -            name_bytes.len() <= 255 && control_free(name)
 +            name_bytes.len() < 255 && control_free(name)
-         }

@@ -5,6 +5,11 @@ use sha2::{Digest, Sha256};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+mod collection_fields;
+use collection_fields::{cursor_valid, identifier, valid_operation};
+#[cfg(verus_keep_ghost)]
+include!("runtime_ledger_collection_spec.rs");
+
 use crate::runtime_ledger_maintenance::{valid_sha256, LedgerBindingV1};
 use crate::runtime_ledger_retirement::{ledger_retired_agent_key, ledger_retired_worktree_key};
 
@@ -278,10 +283,6 @@ impl CollectionObservation {
     }
 }
 
-// formal: core — Accept the canonical lowercase hyphenated spelling of a non-nil UUID. | canonical_uuid::canonical_uuid
-fn valid_operation(value: &str) -> bool {
-    crate::canonical_uuid::canonical_uuid(value)
-}
 // formal: blocked — Require a bounded list of valid groups strictly increasing by derived key. | wire validation | Ordered derived keys and group validation are unproved.
 fn groups_valid(groups: &[CollectionGroup]) -> bool {
     groups.len() <= MAX_COLLECTION_GROUPS
@@ -298,16 +299,6 @@ fn revisions_valid(revisions: &[LedgerResourceRevisionV1]) -> bool {
         && revisions
             .windows(2)
             .all(|p| p[0].resource_sha256 < p[1].resource_sha256)
-}
-// formal: blocked — Accept no cursor or 1–4096 bytes without control scalars. | wire validation | The exact optional bound is unproved.
-fn cursor_valid(cursor: &Option<String>) -> bool {
-    cursor
-        .as_ref()
-        .is_none_or(|s| !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control))
-}
-// formal: core — Apply the 256-byte identifier bound with control characters refused and edge whitespace preserved. | bounded_text::valid
-fn identifier(value: &str) -> bool {
-    crate::bounded_text::valid(value, 256, false)
 }
 // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn field(hash: &mut Sha256, bytes: &[u8]) {

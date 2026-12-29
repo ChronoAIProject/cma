@@ -213,4 +213,25 @@ pub open spec fn visitor_cap_rule(opt_in: bool, initial: u32, result: u32) -> bo
     (opt_in ==> result == 2) && (!opt_in ==> result == initial)
 }
 
+pub open spec fn period_rule(start: Option<u64>, end: Option<u64>, result: Option<(u64, u64)>) -> bool {
+    match result {
+        Some((lower, upper)) => start == Some(lower) && end == Some(upper) && lower < upper,
+        None => !(start matches Some(lower) && end matches Some(upper) && lower < upper),
+    }
+}
+
+pub open spec fn spend_levels_rule(
+    cap: u64, warning_percent: u8, stop_percent: u8, reserve: u64, lag: u64,
+    result: Option<(u64, u64, u64)>
+) -> bool {
+    let max = u64::MAX as int;
+    let warning = cap as int * warning_percent / 100;
+    let stop = cap as int * stop_percent / 100;
+    let disposable = stop - reserve - lag;
+    match result {
+        Some((w, s, d)) => w == warning && s == stop && d == disposable && d > 0,
+        None => warning > max || stop > max || disposable <= 0,
+    }
+}
+
 }

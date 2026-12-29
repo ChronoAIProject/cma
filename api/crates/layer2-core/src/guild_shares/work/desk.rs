@@ -70,9 +70,14 @@ pub enum GuildKeepAnswer {
 #[derive(Clone, PartialEq, Eq)]
 pub enum GuildEnding {
     /// The work is done. `answer` is all the workspace is told of it.
-    Done { answer: String },
+    Done {
+        answer: String,
+    },
     /// Another attempt may do better.
-    GivenBack { why: &'static str, counts: bool },
+    GivenBack {
+        why: &'static str,
+        counts: bool,
+    },
     /// It went wrong.
     Failed {
         code: String,
@@ -80,9 +85,14 @@ pub enum GuildEnding {
         again: bool,
     },
     /// Nothing can happen until a person acts. `why` says what is missing.
-    Waiting { why: &'static str },
+    Waiting {
+        why: &'static str,
+    },
     /// Nothing can happen until work that came of this work has closed.
     WaitingForWork,
+    WaitingForAnswer {
+        ask_id: String,
+    },
 }
 
 impl GuildEnding {
@@ -94,6 +104,7 @@ impl GuildEnding {
             Self::Failed { .. } => "failed",
             Self::Waiting { .. } => "waiting",
             Self::WaitingForWork => "waiting_for_work",
+            Self::WaitingForAnswer { .. } => "waiting_for_answer",
         }
     }
 }
@@ -133,12 +144,34 @@ pub struct GuildOpenWork {
     pub next: Option<String>,
 }
 
+/// Only a confirmed id may be used to wait for an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GuildQuestionReply {
+    Posted(String),
+    Limit,
+    Refused,
+    Over,
+    Later(Option<Duration>),
+}
+
 /// Where work is asked for and given up. Every call is safe to make again
 /// with the key it was first made with: the workspace answers as it did.
 #[async_trait]
 pub trait GuildWorkDesk: Send + Sync {
     /// Asks for the work `run` records, as the Agent it is listed as.
     async fn take(&self, run: &GuildRun) -> GuildTakeAnswer;
+    /// Prepare the exact request for durable replay. The recipient comes
+    /// only from the workspace that gave the work.
+    async fn prepare_question(
+        &self,
+        _run: &GuildRun,
+        _text: &str,
+    ) -> Result<String, GuildTakeRefusal> {
+        Err(GuildTakeRefusal::Other)
+    }
+    async fn post_question(&self, _run: &GuildRun, _request: &str) -> GuildQuestionReply {
+        GuildQuestionReply::Refused
+    }
     /// Says that the work is still held. `progress` is one fixed word.
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer;
     /// Says how the work ended, under `key`.

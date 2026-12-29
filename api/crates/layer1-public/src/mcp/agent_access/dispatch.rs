@@ -39,6 +39,9 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             ))
             .await;
         }
+        if call.name == super::guild::NAME {
+            return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await;
+        }
         if call.name == super::computer_recovery::NAME {
             return Box::pin(super::computer_recovery::invoke(
                 state,
@@ -167,6 +170,7 @@ pub(super) fn tools_list(
     has_deliverables: bool,
     has_computer_recovery: bool,
     has_catalog: bool,
+    has_questions: bool,
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
@@ -181,6 +185,9 @@ pub(super) fn tools_list(
     }
     if has_catalog {
         entries.push(super::catalog::tool());
+    }
+    if has_questions {
+        entries.push(super::guild::tool());
     }
     tools
 }

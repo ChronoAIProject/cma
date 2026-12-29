@@ -148,11 +148,13 @@ pub use export::{decode_export, decode_raw_export, decode_reporting_export, sele
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum MetricsExportError {
-    #[error("invalid bounded monitoring selection")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid bounded monitoring selection"))]
     InvalidSelection,
-    #[error("monitoring response is incomplete, ambiguous or invalid")]
+    #[cfg_attr(not(verus_keep_ghost), error("monitoring response is incomplete, ambiguous or invalid"))]
     InvalidResponse,
 }
 
@@ -198,6 +200,7 @@ impl RawPhysicalSeries {
     }
 }
 /// Validated input is borrowed from the caller's request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug)]
 pub struct Selection<'a> {
     pub cluster: &'a str,
@@ -208,7 +211,8 @@ pub struct Selection<'a> {
     pub to: u64,
 }
 impl Selection<'_> {
-    // formal: core — Require bounded scope and names and a positive range of at most 86400 seconds. | typed selection boundary | Forward all selection inputs and map refusal to InvalidSelection. | sandbox_metrics::selection_validation::valid_selection
+    // Rule — Accept exactly a bounded monitoring selection and return its typed refusal otherwise.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures selection_validation_result(self, result)))]
     pub fn validate(&self) -> Result<(), MetricsExportError> {
         if selection_validation::valid_selection(
             self.cluster,

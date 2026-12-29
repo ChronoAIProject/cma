@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -12,1 +12,1 @@
+-    if value < i64::MAX as u64 {
++    if value < i64::MAX as u64 - 1 {

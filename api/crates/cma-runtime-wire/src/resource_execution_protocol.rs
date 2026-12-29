@@ -37,7 +37,7 @@ pub enum ExecutionOperation {
 }
 
 impl ExecutionOperation {
-    // formal: core — Map each command kind to its exact Prompt, ResolveApproval or OperateAgent capability. | resource_execution_protocol::input_checks::execution_capability
+    // formal: blocked — Map the six operation tags to their exact three protocol capabilities. | public projection | The generic checked result is projected to dependency-owned labels outside Verus.
     pub fn capability(self) -> ProtectedCapability {
         input_checks::execution_capability(
             self,
@@ -60,17 +60,17 @@ pub struct ReceiverChallengeV1 {
 }
 
 impl ReceiverChallengeV1 {
-    // formal: core — Validate the version before the positive, at-most-3000ms lease span. | resource_execution_protocol::lease::lease_status
+    // formal: blocked — Refuse a wrong version before requiring an inclusive 1–3000ms lease span. | public projection | The public structure projects its version and ticks before calling the checked core.
     pub fn validate(&self) -> ProtocolResult<()> {
         self.lease_result(None)
     }
 
-    // formal: core — Refuse invalid lease evidence, then the wrong receiver, then ticks outside the half-open interval. | resource_execution_protocol::lease::lease_status
+    // formal: blocked — Refuse version and span errors before the wrong audience and the half-open clock window. | public projection | Exact equality of all receiver fields and public input projection are unproved.
     pub fn check_at(&self, receiver: &ReceiverKey, tick_ms: u64) -> ProtocolResult<()> {
         self.lease_result(Some((&self.receiver == receiver, tick_ms)))
     }
 
-    // formal: core — Supply the version result and exact ticks, then map the outcome to its protocol result. | resource_execution_protocol::lease::lease_status
+    // formal: blocked — Use the exact version outcome and translate each checked lease result to its protocol refusal. | public projection | Version and refusal conversions across the protocol crate are unproved.
     fn lease_result(&self, directed: Option<(bool, u64)>) -> ProtocolResult<()> {
         match lease::lease_status(
             version(self.protocol).is_ok(),

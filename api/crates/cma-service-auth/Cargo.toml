@@ -132,7 +132,7 @@ text = "Choose a caller’s cookie policy, routes or permissions."
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cma-am-auth", "cmaeg"]
+crates = ["cma", "cma-auth", "cmaeg"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -141,9 +141,9 @@ text = "Both services need the same authentication transport or verification rul
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "For any unlisted caller, go through the appropriate owner."
-instead = ["cma-am-auth", "cmaeg"]
+instead = ["cma-auth", "cmaeg"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
 text = "The caller owns a login flow or a permission mapping."
-instead = ["cma-am-auth", "cmaeg"]
+instead = ["cma-auth", "cmaeg"]

@@ -108,13 +108,4 @@ fn field_refusal(field: &str, detail: &str) -> Response {
     crate::rest::problem_response(StatusCode::UNPROCESSABLE_ENTITY, body)
 }
 
-pub(crate) fn previous_conflict() -> Response {
-    let mut body = crate::rest::problem_document(
-        StatusCode::CONFLICT,
-        "previous-response-conflict",
-        "previous_response_id is not the conversation's latest response.",
-        "previous_response_id_conflict",
-    );
-    body["field"] = "previous_response_id".into();
-    crate::rest::problem_response(StatusCode::CONFLICT, body)
-}
+pub(crate) use crate::previous_conflict;

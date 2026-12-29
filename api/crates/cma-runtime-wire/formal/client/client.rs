@@ -100,3 +100,9 @@ include!("stale_turn_image_client.rs");
 include!("canonical_uuid_client.rs");
 
 include!("receiver_authority_client.rs");
+
+include!("binding_rules_client.rs");
+
+include!("browser_command_client.rs");
+
+include!("collection_fields_client.rs");
