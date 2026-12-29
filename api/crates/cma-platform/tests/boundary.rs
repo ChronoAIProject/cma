@@ -250,6 +250,38 @@ fn model_listing_sorts_selectable_ids_and_preserves_label_precedence() {
 }
 
 #[test]
+fn model_listing_selects_only_the_documented_ids() {
+    let catalogue = br#"{"data":[
+        {"id":"gpt-8._-A"},
+        {"id":"gpt-0"},
+        {"id":"codex-auto-review"},
+        {"id":"gpt-"},
+        {"id":"gpt-A"},
+        {"id":"gpt-8/"},
+        {"id":"gpt-8\u00e9"},
+        {"id":"GPT-8"},
+        {"id":"codex-auto-review-1"}
+    ]}"#;
+    assert_eq!(
+        parse(catalogue).unwrap(),
+        vec![
+            CatalogueModel {
+                id: "codex-auto-review".into(),
+                label: "codex-auto-review".into(),
+            },
+            CatalogueModel {
+                id: "gpt-0".into(),
+                label: "gpt-0".into(),
+            },
+            CatalogueModel {
+                id: "gpt-8._-A".into(),
+                label: "gpt-8._-A".into(),
+            },
+        ]
+    );
+}
+
+#[test]
 fn settings_bson_masks_stale_attribution_and_has_a_separate_open_limit() {
     let mut settings = PlatformSettings::default();
     settings.concurrency.agent_open_concurrency = Some(3);
