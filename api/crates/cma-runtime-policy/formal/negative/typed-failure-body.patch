@@ -3,6 +3,5 @@
 @@ -284,3 +284,3 @@
      let deny = matches!(value, FailurePolicy::DenyNewWhenStale);
 -    rules::failure_wire_name(deny as isize)
--}
 +    rules::failure_wire_name(!deny as isize)
-+}
+ }
