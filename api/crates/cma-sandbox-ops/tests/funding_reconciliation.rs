@@ -317,3 +317,86 @@ fn retry_and_failure_diagnostics_keep_public_classes() {
     assert!(failure.observation.detail_suppressed);
     assert!(!format!("{failure:?}").contains("private"));
 }
+
+#[test]
+fn alias_protection_rule() {
+    use cma_sandbox_ops::reconciliation_binding_holds::BindingResources;
+    use layer3_adapter::{RuntimeHandle, RuntimeLifecycle, RuntimeObservation};
+    use std::collections::BTreeSet;
+
+    let mut resources = BindingResources::default();
+    resources.include_quarantined(
+        BTreeSet::new(),
+        BTreeSet::from(["retained-handle".into()]),
+        BTreeSet::new(),
+        BTreeSet::from(["uid".into()]),
+        BTreeSet::new(),
+    );
+    let mut observed = RuntimeObservation {
+        sandbox_id: "foreign".into(),
+        generation: 1,
+        handle: RuntimeHandle::new("retained-handle"),
+        image_sha256: String::new(),
+        spec_fingerprint: String::new(),
+        runtime_contract: String::new(),
+        lifecycle: RuntimeLifecycle {
+            state: "Running".into(),
+            reason: None,
+        },
+    };
+    assert!(resources.protects_runtime(&observed));
+    observed.handle = RuntimeHandle::new("unrelated-handle");
+    assert!(!resources.protects_runtime(&observed));
+    let sandbox = fixture::sandbox();
+    let mut home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert!(resources.protects_home(&home));
+    home.receipt.storage_generation = "unrelated-uid".into();
+    assert!(!resources.protects_home(&home));
+
+    assert!(runtime_protection(false, true));
+    assert!(!runtime_protection(false, false));
+    assert!(home_protection(true, false, false, false));
+    assert!(home_protection(false, true, false, false));
+    assert!(home_protection(false, false, true, false));
+    assert!(home_protection(false, false, false, true));
+    assert!(!home_protection(false, false, false, false));
+    assert!(claim_protection(true, false, false));
+    assert!(claim_protection(false, true, false));
+    assert!(claim_protection(false, false, true));
+    assert!(!claim_protection(false, false, false));
+}
+
+#[test]
+fn cleanup_operation_rule() {
+    assert!(cleanup_operation(
+        CleanupAction::Stop,
+        Some((true, CleanupAction::Stop))
+    ));
+    assert!(cleanup_operation(
+        CleanupAction::Delete,
+        Some((true, CleanupAction::Delete))
+    ));
+    assert!(!cleanup_operation(
+        CleanupAction::Stop,
+        Some((true, CleanupAction::Delete))
+    ));
+    assert!(!cleanup_operation(
+        CleanupAction::Delete,
+        Some((true, CleanupAction::Stop))
+    ));
+    assert!(!cleanup_operation(
+        CleanupAction::Stop,
+        Some((false, CleanupAction::Stop))
+    ));
+    assert!(!cleanup_operation(
+        CleanupAction::Other,
+        Some((true, CleanupAction::Other))
+    ));
+    assert!(!cleanup_operation(CleanupAction::Delete, None));
+}

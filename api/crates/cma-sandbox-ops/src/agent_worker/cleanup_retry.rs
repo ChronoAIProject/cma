@@ -11,16 +11,23 @@ fn cleanup_expiry(lease: &ActiveOpLease) -> Option<SystemTime> {
     UNIX_EPOCH.checked_add(Duration::from_millis(millis))
 }
 
-// formal: blocked — Legacy Agent status, lease phase and major operation tag must agree | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: core — Project legacy Agent status and lease phase/kind into the exact cleanup qualification | operation_rules::cleanup_operation
 fn has_cleanup_operation(agent: &Agent) -> bool {
-    agent.operation_lease().is_some_and(|lease| {
-        lease.phase == OpExecPhase::Executing
-            && matches!(
-                (agent.status, lease.op_kind),
-                (AgentStatus::Stopping, MajorOpKind::StopAgent)
-                    | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
-            )
-    })
+    use crate::operation_rules::{cleanup_operation, CleanupAction};
+    let status = match agent.status {
+        AgentStatus::Stopping => CleanupAction::Stop,
+        AgentStatus::Deleting => CleanupAction::Delete,
+        _ => CleanupAction::Other,
+    };
+    let lease = agent.operation_lease().map(|lease| {
+        let operation = match lease.op_kind {
+            MajorOpKind::StopAgent => CleanupAction::Stop,
+            MajorOpKind::DeleteAgent => CleanupAction::Delete,
+            _ => CleanupAction::Other,
+        };
+        (lease.phase == OpExecPhase::Executing, operation)
+    });
+    cleanup_operation(status, lease)
 }
 
 // formal: blocked — Legacy Agent aggregate normalization and renewal equality; progress and lease qualification use proved rules | worker_and_reconciliation_rules_preserve_refusal_precedence

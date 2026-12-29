@@ -100,3 +100,21 @@ pub open spec fn recovery_identity_rule(observed: RecoveryIdentity, current: Rec
         && current.active_turn == observed.active_turn && current.operation_fence == observed.operation_fence)
 }
 }
+
+verus! {
+pub open spec fn runtime_protection_rule(sandbox: bool, handle: bool, result: bool) -> bool {
+    !result == (!sandbox && !handle)
+}
+
+pub open spec fn home_protection_rule(sandbox: bool, volume: bool, storage: bool, claim: bool, result: bool) -> bool {
+    !result == (!sandbox && !volume && !storage && !claim)
+}
+
+pub open spec fn claim_protection_rule(sandbox: bool, volume: bool, claim: bool, result: bool) -> bool {
+    !result == (!sandbox && !volume && !claim)
+}
+
+pub open spec fn cleanup_operation_rule(status: CleanupAction, lease: Option<(bool, CleanupAction)>, result: bool) -> bool {
+    result == (lease.is_some() && lease.unwrap().0 && ((status is Stop && lease.unwrap().1 is Stop) || (status is Delete && lease.unwrap().1 is Delete)))
+}
+}

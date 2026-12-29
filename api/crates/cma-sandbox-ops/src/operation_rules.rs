@@ -314,3 +314,38 @@ pub fn recovery_identity(
         && current.operation_fence == observed.operation_fence
         && same_settings
 }
+
+// Rule — A protected Sandbox identity or runtime handle is sufficient to keep a runtime out of orphan cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_protection_rule(sandbox, handle, result)))]
+pub fn runtime_protection(sandbox: bool, handle: bool) -> bool {
+    sandbox || handle
+}
+
+// Rule — Any retained home alias protects its allocation from orphan cleanup, including the recorded storage generation and native claim UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_protection_rule(sandbox, volume, storage, claim, result)))]
+pub fn home_protection(sandbox: bool, volume: bool, storage: bool, claim: bool) -> bool {
+    sandbox || volume || storage || claim
+}
+
+// Rule — A protected Sandbox identity, home volume, or native claim UID excludes the claim from orphan cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_protection_rule(sandbox, volume, claim, result)))]
+pub fn claim_protection(sandbox: bool, volume: bool, claim: bool) -> bool {
+    sandbox || volume || claim
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CleanupAction {
+    Stop,
+    Delete,
+    Other,
+}
+
+// Rule — Cleanup retry requires an executing Stop or Delete operation for the matching Agent lifecycle status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_operation_rule(status, lease, result)))]
+pub fn cleanup_operation(status: CleanupAction, lease: Option<(bool, CleanupAction)>) -> bool {
+    match (status, lease) {
+        (CleanupAction::Stop, Some((executing, CleanupAction::Stop)))
+        | (CleanupAction::Delete, Some((executing, CleanupAction::Delete))) => executing,
+        _ => false,
+    }
+}

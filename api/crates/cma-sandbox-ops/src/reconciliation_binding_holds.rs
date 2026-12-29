@@ -132,30 +132,35 @@ impl BindingResources {
         }
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: core — BTreeSet membership projects the exact Sandbox and runtime handles | operation_rules::runtime_protection
     pub fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
-        self.ids.contains(&runtime.sandbox_id) || self.handles.contains(runtime.handle.as_str())
+        crate::operation_rules::runtime_protection(
+            self.ids.contains(&runtime.sandbox_id),
+            self.handles.contains(runtime.handle.as_str()),
+        )
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: core — BTreeSet membership projects each exact allocation alias from the legacy home | operation_rules::home_protection
     pub fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
-        self.ids.contains(&home.request.sandbox_id)
-            || self.volumes.contains(&home.request.volume_id)
-            || self
-                .storage_generations
-                .contains(&home.receipt.storage_generation)
-            || home
-                .receipt
+        crate::operation_rules::home_protection(
+            self.ids.contains(&home.request.sandbox_id),
+            self.volumes.contains(&home.request.volume_id),
+            self.storage_generations
+                .contains(&home.receipt.storage_generation),
+            home.receipt
                 .native_authority
                 .as_ref()
-                .is_some_and(|origin| self.claims.contains(&origin.claim.uid))
+                .is_some_and(|origin| self.claims.contains(&origin.claim.uid)),
+        )
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: core — BTreeSet membership projects the exact Sandbox, home and native claim UID | operation_rules::claim_protection
     pub fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
-        self.ids.contains(&claim.request.home.sandbox_id)
-            || self.volumes.contains(&claim.request.home.volume_id)
-            || self.claims.contains(&claim.uid)
+        crate::operation_rules::claim_protection(
+            self.ids.contains(&claim.request.home.sandbox_id),
+            self.volumes.contains(&claim.request.home.volume_id),
+            self.claims.contains(&claim.uid),
+        )
     }
 }
 

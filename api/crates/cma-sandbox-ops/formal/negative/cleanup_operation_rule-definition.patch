@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -117,3 +117,3 @@
+ pub open spec fn cleanup_operation_rule(status: CleanupAction, lease: Option<(bool, CleanupAction)>, result: bool) -> bool {
+-    result == (lease.is_some() && lease.unwrap().0 && ((status is Stop && lease.unwrap().1 is Stop) || (status is Delete && lease.unwrap().1 is Delete)))
++    result == (lease.is_some() && lease.unwrap().0 && ((status is Stop && lease.unwrap().1 is Stop) || (status is Delete && lease.unwrap().1 is Delete))) || (result && lease.is_some() && lease.unwrap().0 && status is Delete && lease.unwrap().1 is Stop)
+ }

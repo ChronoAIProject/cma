@@ -684,6 +684,47 @@ pub fn check_recovery_identity_rule() {
     );
     assert(result);
 }
+
+pub fn check_runtime_protection_rule(sandbox: bool, handle: bool) {
+    let result = runtime_protection(sandbox, handle);
+    assert(!sandbox || result);
+    assert(!result || sandbox || handle);
+    let result = runtime_protection(false, true);
+    assert(result); // checks runtime_protection_rule with check_runtime_protection_rule in alias_protection_rule
+    let result = runtime_protection(false, false);
+    assert(!result);
+}
+
+pub fn check_home_protection_rule(sandbox: bool, volume: bool, storage: bool, claim: bool) {
+    let result = home_protection(sandbox, volume, storage, claim);
+    assert(!sandbox || result);
+    assert(!result || sandbox || volume || storage || claim);
+    let result = home_protection(false, false, false, true);
+    assert(result); // checks home_protection_rule with check_home_protection_rule in alias_protection_rule
+    let result = home_protection(false, false, false, false);
+    assert(!result);
+}
+
+pub fn check_claim_protection_rule(sandbox: bool, volume: bool, claim: bool) {
+    let result = claim_protection(sandbox, volume, claim);
+    assert(!sandbox || result);
+    assert(!result || sandbox || volume || claim);
+    let result = claim_protection(false, true, false);
+    assert(result); // checks claim_protection_rule with check_claim_protection_rule in alias_protection_rule
+    let result = claim_protection(false, false, false);
+    assert(!result);
+}
+
+pub fn check_cleanup_operation_rule() {
+    let result = cleanup_operation(CleanupAction::Delete, Some((true, CleanupAction::Delete)));
+    assert(result);
+    let result = cleanup_operation(CleanupAction::Delete, Some((true, CleanupAction::Stop)));
+    assert(!result); // checks cleanup_operation_rule with check_cleanup_operation_rule in cleanup_operation_rule
+    let result = cleanup_operation(CleanupAction::Stop, Some((false, CleanupAction::Stop)));
+    assert(!result);
+    let result = cleanup_operation(CleanupAction::Delete, None);
+    assert(!result);
+}
 }
 mod review_client;
 
