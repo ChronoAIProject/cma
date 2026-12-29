@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -700,7 +700,7 @@
+     retained_local: bool,
+     requested_local: bool,
+ ) -> bool {
+-    same_owner && generation == expected && retained_local && requested_local
++    same_owner && retained_local && requested_local
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_directory_rule(directory, observed, expected, result)))]

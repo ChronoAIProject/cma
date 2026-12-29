@@ -2,6 +2,21 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_native_home_rule() {
+    let actual = native_home_matches(true, 7, 8, true, true);
+    assert(!actual); // checks native_home_rule with check_native_home_rule in connections::native_codex::ingress_home::open::tests::stale_job_generation_is_rejected_before_preparation
+}
+
+pub fn check_native_directory_rule() {
+    let actual = native_directory_matches(true, (3, 7), (3, 8));
+    assert(!actual); // checks native_directory_rule with check_native_directory_rule in connections::native_codex::ingress_home::open::tests::mismatched_home_inode_is_refused_before_opening_the_cache
+}
+
+pub fn check_native_cache_open_error_rule() {
+    let actual = native_cache_open_invalid(Some(3), [1, 2, 3]);
+    assert(actual); // checks native_cache_open_error_rule with check_native_cache_open_error_rule in connections::native_codex::ingress_home::open::tests::syscall_errors_are_static_and_do_not_request_sign_in
+}
+
 pub fn check_native_escaped_bytes_rule() {
     let actual = native_escaped_bytes(&[0, 34, 97]);
     proof { reveal_with_fuel(json_escaped_bytes, 4); }
@@ -58,11 +73,12 @@ pub fn check_cache_decode_bytes_rule() {
 }
 
 pub fn check_login_update_rule() {
+    let mut heartbeat = 11u64;
     let mut state = 1u64;
     let mut cache = Some(7u64);
     let mut lease = Some(9u64);
-    apply_login_update(&mut state, &mut cache, &mut lease, Some(2), None);
-    assert(state == 2 && cache == Some(7u64) && lease == Some(9u64)); // checks login_update_rule with check_login_update_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    apply_login_update(&mut heartbeat, &mut state, &mut cache, &mut lease, 23u64, Some(2), None);
+    assert(heartbeat == 23 && state == 2 && cache == Some(7u64) && lease == Some(9u64)); // checks login_update_rule with check_login_update_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
 }
 
 pub fn check_login_heartbeat_rule() {

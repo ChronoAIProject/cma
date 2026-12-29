@@ -285,11 +285,12 @@ impl CodexSubscriptions {
             ) {
                 return Err(SubscriptionError::Expired);
             }
-            login.heartbeat_at = SystemTime::now();
             crate::rules::apply_login_update(
+                &mut login.heartbeat_at,
                 &mut login.state,
                 &mut next.cache,
                 &mut next.refresh_lease,
+                SystemTime::now(),
                 state,
                 cache.clone(),
             );

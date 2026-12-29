@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -355,7 +355,7 @@
+ pub open spec fn native_directory_rule(
+     directory: bool, observed: (u64, u64), expected: (u64, u64), result: bool,
+ ) -> bool {
+-    result <==> (directory && observed == expected)
++    true
+ }
+
+ pub open spec fn native_cache_open_error_rule(raw: Option<i32>, invalid: [i32; 3], result: bool) -> bool {

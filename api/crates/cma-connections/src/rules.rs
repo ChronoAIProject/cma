@@ -130,14 +130,20 @@ pub fn refuses_expired_write(expired: bool, writes_expiry: bool) -> bool {
     expired && !writes_expiry
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(ensures login_update_rule(*old(state), *old(cache), *old(lease), new_state, new_cache, *final(state), *final(cache), *final(lease))))]
-pub fn apply_login_update<S, C, L>(
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures
+    *final(heartbeat) == observed_at,
+    login_update_rule(*old(state), *old(cache), *old(lease), new_state, new_cache, *final(state), *final(cache), *final(lease)),
+))]
+pub fn apply_login_update<S, C, L, T>(
+    heartbeat: &mut T,
     state: &mut S,
     cache: &mut Option<C>,
     lease: &mut Option<L>,
+    observed_at: T,
     new_state: Option<S>,
     new_cache: Option<C>,
 ) {
+    *heartbeat = observed_at;
     if let Some(new_state) = new_state {
         *state = new_state;
     }
@@ -684,6 +690,34 @@ pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bo
             requires private == (mode & 0o077 == 0);
     }
     regular && length <= NATIVE_CACHE_BYTES && links == 1 && private
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_rule(same_owner, generation, expected, retained_local, requested_local, result)))]
+pub fn native_home_matches(
+    same_owner: bool,
+    generation: u128,
+    expected: u128,
+    retained_local: bool,
+    requested_local: bool,
+) -> bool {
+    same_owner && generation == expected && retained_local && requested_local
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_directory_rule(directory, observed, expected, result)))]
+pub fn native_directory_matches(
+    directory: bool,
+    observed: (u64, u64),
+    expected: (u64, u64),
+) -> bool {
+    directory && observed.0 == expected.0 && observed.1 == expected.1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_open_error_rule(raw, invalid, result)))]
+pub fn native_cache_open_invalid(raw: Option<i32>, invalid: [i32; 3]) -> bool {
+    match raw {
+        Some(code) => code == invalid[0] || code == invalid[1] || code == invalid[2],
+        None => false,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]

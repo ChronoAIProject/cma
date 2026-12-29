@@ -8,4 +8,4 @@
 +    expired
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(ensures login_update_rule(*old(state), *old(cache), *old(lease), new_state, new_cache, *final(state), *final(cache), *final(lease))))]
+ #[cfg_attr(verus_keep_ghost, verus_spec(ensures

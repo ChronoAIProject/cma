@@ -68,6 +68,7 @@ impl PreparedCacheOpen {
         })
     }
 
+    // formal: blocked — Metadata and libc::openat supply the directory identity and owned descriptor. | renamed_home_and_replacement_path_cannot_redirect_open
     pub(in crate::connections::native_codex) fn open(
         self,
     ) -> Result<OpenedHomeCache, CacheDecodeError> {
@@ -76,10 +77,11 @@ impl PreparedCacheOpen {
             .directory
             .metadata()
             .map_err(|_| CacheDecodeError::Account(SubscriptionError::InvalidAccount))?;
-        if !metadata.is_dir()
-            || metadata.dev() != self.home.identity.device
-            || metadata.ino() != self.home.identity.inode
-        {
+        if !crate::rules::native_directory_matches(
+            metadata.is_dir(),
+            (metadata.dev(), metadata.ino()),
+            (self.home.identity.device, self.home.identity.inode),
+        ) {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "native original home descriptor",
             }
@@ -165,10 +167,15 @@ pub(in crate::connections::native_codex) struct CacheReadCompletion {
         Result<SharedOwned<SecretValue>, CacheDecodeError>,
 }
 
+// formal: blocked — std::io::Error supplies the platform errno. | syscall_errors_are_static_and_do_not_request_sign_in
 fn open_error(error: std::io::Error) -> CacheDecodeError {
-    let classification = match error.raw_os_error() {
-        Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP) => SubscriptionError::InvalidAccount,
-        _ => SubscriptionError::Unavailable,
+    let classification = if crate::rules::native_cache_open_invalid(
+        error.raw_os_error(),
+        [libc::ENOENT, libc::ENOTDIR, libc::ELOOP],
+    ) {
+        SubscriptionError::InvalidAccount
+    } else {
+        SubscriptionError::Unavailable
     };
     CacheDecodeError::Account(classification)
 }

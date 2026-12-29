@@ -346,6 +346,22 @@ pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, res
     !result <==> (!record_local || !holder_local)
 }
 
+pub open spec fn native_home_rule(
+    same_owner: bool, generation: u128, expected: u128, retained_local: bool, requested_local: bool, result: bool,
+) -> bool {
+    !result <==> (!same_owner || generation != expected || !retained_local || !requested_local)
+}
+
+pub open spec fn native_directory_rule(
+    directory: bool, observed: (u64, u64), expected: (u64, u64), result: bool,
+) -> bool {
+    result <==> (directory && observed == expected)
+}
+
+pub open spec fn native_cache_open_error_rule(raw: Option<i32>, invalid: [i32; 3], result: bool) -> bool {
+    result <==> (raw is Some && invalid@.contains(raw->Some_0))
+}
+
 pub open spec fn runtime_token_owner_rule(
     agent_owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str,
     live: bool, result: Option<&str>,
