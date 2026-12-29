@@ -22,6 +22,8 @@ enum NodeGrant {
 struct ServiceGrant {
     user_service_id: String,
     resource_owner: Principal,
+    #[serde(default)]
+    auto_connected: bool,
     node_grant: NodeGrant,
 }
 
@@ -45,7 +47,26 @@ pub(super) struct ScopePlan {
     durable_operations: Vec<Value>,
 }
 
+pub(super) struct ApprovalGrant<'a> {
+    pub owned: bool,
+    pub automatic: bool,
+    pub nodes: &'a [String],
+}
+
 impl ScopePlan {
+    /// Read a single connection from the validated plan, including its own route nodes.
+    pub(super) fn approval_grant(&self, id: &str) -> Option<ApprovalGrant<'_>> {
+        let service = self.services.iter().find(|s| s.user_service_id == id)?;
+        Some(ApprovalGrant {
+            owned: service.resource_owner == self.intended_key_owner,
+            automatic: service.auto_connected,
+            nodes: match &service.node_grant {
+                NodeGrant::NotRequired => &[],
+                NodeGrant::Required { node_ids } => node_ids,
+            },
+        })
+    }
+
     pub(super) fn apply(&self, body: &mut Value) {
         body["allowed_node_ids"] = json!(self.allowed_node_ids);
         body["scope_plan_digest"] = self.normalized_grant_digest.clone().into();

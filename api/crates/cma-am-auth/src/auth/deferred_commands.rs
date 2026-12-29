@@ -30,6 +30,7 @@ mod human_verification_tests;
 mod input_receipt_custody_tests;
 mod owner_service_access;
 mod personal_owner;
+mod proxy_approval;
 mod receipt;
 mod resource;
 #[cfg(test)]
