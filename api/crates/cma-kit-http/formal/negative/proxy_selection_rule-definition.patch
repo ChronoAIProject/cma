@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -225,15 +225,7 @@
+@@ -232,15 +232,7 @@
  }
 
  pub open spec fn proxy_selection_rule(upstream: Address, adjacent: Option<Address>, reported: Option<Address>, result: Address) -> bool {

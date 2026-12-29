@@ -279,7 +279,7 @@ async fn concurrency_limit_changes_without_revoking_a_permit() {
     assert_eq!(semaphore.available_permits(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn lease_batch_charges_literal_token_counts() {
     static OUTCOMES: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
 
@@ -322,6 +322,12 @@ async fn lease_batch_charges_literal_token_counts() {
         *OUTCOMES.lock().unwrap(),
         ["charged", "charged", "charged", "charged", "charged", "leased", "leased", "charged"]
     );
+    for _ in 0..6 {
+        table.check(&store, "history", 600).await.unwrap();
+    }
+    tokio::time::advance(Duration::from_secs(90)).await;
+    table.check(&store, "history", 600).await.unwrap();
+    assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6]);
 }
 
 #[tokio::test(start_paused = true)]

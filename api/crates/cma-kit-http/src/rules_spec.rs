@@ -198,21 +198,28 @@ pub open spec fn discard_rule(old_balance: u32, result: (u64, u32)) -> bool {
     result.0 == old_balance && result.1 == 0
 }
 
+pub open spec fn measured_lease_batch_rule(limit: u32, window: &LeaseWindow, in_flight: u32, result: u32) -> bool {
+    lease_batch_rule(limit, window.previous_arrivals, in_flight, result)
+}
+
+pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {
+    !result <==> (owners != 1 || expired is None || expired == Some(false))
+}
+
 pub open spec fn lease_observation_rule(
     age_nanos: u128,
     expires: Option<u128>,
-    arrivals: u32,
-    history: u32,
+    window: &LeaseWindow,
     result: LeaseObservation,
 ) -> bool {
     let first = 90 * 1_000_000_000int;
     let second = 2 * first;
-    let incremented = if arrivals == u32::MAX { arrivals } else { (arrivals + 1) as u32 };
+    let incremented = if window.arrivals == u32::MAX { window.arrivals } else { (window.arrivals + 1) as u32 };
     &&& result.rotate == (age_nanos as int >= first)
     &&& result.discard == (expires is Some)
-    &&& ((age_nanos as int) < first ==> result.history == history && result.arrivals == incremented)
-    &&& (first <= (age_nanos as int) < second ==> result.history == arrivals && result.arrivals == 1)
-    &&& (second <= age_nanos as int ==> result.history == 0 && result.arrivals == 1)
+    &&& ((age_nanos as int) < first ==> result.window.previous_arrivals == window.previous_arrivals && result.window.arrivals == incremented)
+    &&& (first <= (age_nanos as int) < second ==> result.window.previous_arrivals == window.arrivals && result.window.arrivals == 1)
+    &&& (second <= age_nanos as int ==> result.window.previous_arrivals == 0 && result.window.arrivals == 1)
 }
 
 

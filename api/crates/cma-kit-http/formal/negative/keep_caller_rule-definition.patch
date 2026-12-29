@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -237,7 +237,7 @@
+@@ -244,7 +244,7 @@
  }
 
  pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: bool) -> bool {
