@@ -72,11 +72,21 @@ pub fn check_placement_observation(current: u64, revision: u64, shard: u16, cano
     assert((current == revision && shard == canonical) ==> bucket_assignment_result(buckets@, shard, accepted));
 }
 
-pub fn check_accepts_placement(scope: &cma_sandbox_domain::placement::WorkScope<'_>)
-    requires scope.placement_revision == 3
+pub fn check_accepts_placement(
+    scope: &cma_sandbox_domain::placement::WorkScope<'_>, revision: u64, shard: u16, canonical: u16,
+)
+    requires cma_sandbox_domain::placement::buckets_sorted(scope.buckets@),
 {
-    let result = scope.accepts_placement(4, 8, 8);
-    assert(!result); // checks observed_scope_result with check_accepts_placement in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+    let admitted = scope.accepts_placement(revision, shard, canonical);
+    assert(admitted == (scope.placement_revision == revision && shard == canonical && scope.buckets@.contains(shard))); // checks observed_scope_result with check_accepts_placement in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+    let buckets = [8u16];
+    let fixed = cma_sandbox_domain::placement::WorkScope {
+        member_instance_id: "worker", protocol: 7, buckets: &buckets, placement_revision: 3,
+    };
+    let accepted = fixed.accepts_placement(3, 8, 8);
+    assert(accepted);
+    let refused = fixed.accepts_placement(4, 8, 8);
+    assert(!refused);
 }
 
 }
