@@ -1,0 +1,5 @@
+--- a/src/inventory.rs
++++ b/src/inventory.rs
+@@ -34,1 +34,1 @@
+-        Some(SANDBOXES)
++        Some(AGENTS)

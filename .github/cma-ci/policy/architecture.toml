@@ -37,6 +37,7 @@ manifest = "api/crates/cma/Cargo.toml"
 service = "agent-manager"
 layer = "binary"
 allow = [
+    "cma-agent-manager",
     "cma-allocator-qualification",
     "cma-auth",
     "cma-am-mongo-primitives",
@@ -56,6 +57,16 @@ allow = [
     "layer2-core",
     "layer3-adapter",
 ]
+
+[[packages]]
+id = "cma-agent-manager"
+name = "cma-agent-manager"
+manifest = "api/crates/cma-agent-manager/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = []
+deny = ["mongodb", "reqwest", "tokio"]
+leaf = true
 
 [[packages]]
 id = "cma-allocator-qualification"

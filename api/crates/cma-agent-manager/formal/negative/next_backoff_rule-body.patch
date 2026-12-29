@@ -1,0 +1,5 @@
+--- a/src/restart.rs
++++ b/src/restart.rs
+@@ -27,1 +27,1 @@
+-        backoff * 2
++        backoff

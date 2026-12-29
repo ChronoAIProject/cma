@@ -1,0 +1,5 @@
+--- a/src/health.rs
++++ b/src/health.rs
+@@ -31,1 +31,1 @@
+-        Some("store")
++        Some("workers")

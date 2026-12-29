@@ -15,8 +15,7 @@ use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 const LOOP_GRACE: Duration = Duration::from_secs(5);
-const RESTART_WINDOW: Duration = Duration::from_secs(60);
-const MAX_RESTARTS: usize = 5;
+const RESTART_WINDOW: Duration = Duration::from_secs(cma_agent_manager::RESTART_WINDOW_SECONDS);
 pub(crate) const DISCOVERY_DEADLINE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
@@ -283,7 +282,7 @@ where
 {
     tokio::spawn(async move {
         let mut failures = VecDeque::new();
-        let mut backoff = Duration::from_secs(1);
+        let mut backoff = 1;
         loop {
             if *shutdown.borrow() || shutdown.has_changed().is_err() {
                 break;
@@ -325,14 +324,11 @@ where
             let now = Instant::now();
             failures.retain(|at| now.duration_since(*at) < RESTART_WINDOW);
             if failures.is_empty() {
-                backoff = Duration::from_secs(1);
+                backoff = 1;
             }
             failures.push_back(now);
-            let (status, delay) = if failures.len() >= MAX_RESTARTS {
-                ("restart_limited", RESTART_WINDOW)
-            } else {
-                ("backoff", backoff)
-            };
+            let (status, seconds) = cma_agent_manager::restart_delay(failures.len(), backoff);
+            let delay = Duration::from_secs(seconds);
             activity.update(status, "recovery", status, Some(now + delay));
             tokio::select! {
                 biased;
@@ -340,7 +336,7 @@ where
                 _ = tokio::time::sleep(delay) => {},
             }
             metrics::counter!("cma_worker_restarts_total", "worker" => name).increment(1);
-            backoff = (backoff * 2).min(Duration::from_secs(16));
+            backoff = cma_agent_manager::next_backoff(backoff);
         }
         activity.update("draining", "shutdown", "shutdown", None);
         drain(&mut owned).await;

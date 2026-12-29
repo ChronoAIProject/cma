@@ -1,0 +1,62 @@
+[package]
+name = "cma-agent-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+http = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify the exact Agent Manager startup inventory routes that use the bounded inventory gate."
+items = ["inventory_route"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select readiness outcomes and supervised worker restart delays."
+items = [
+    "dependency_failure",
+    "MAX_CHECK_AGE_SECONDS",
+    "next_backoff",
+    "readiness_failure",
+    "restart_delay",
+    "RESTART_WINDOW_SECONDS",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Keep ambient time, environment, file, network and process operations in the executable."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep request dispatch, dependency probes, worker lifetimes and refusal responses in the Agent Manager binary."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The Agent Manager binary is the sole direct consumer."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply an HTTP request from startup recovery or observations from the running process."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the Agent Manager startup recovery gate for complete admission and inventory dispatch."
+instead = ["cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the executable for readiness, authorization, timing and response behavior."
+instead = ["cma"]

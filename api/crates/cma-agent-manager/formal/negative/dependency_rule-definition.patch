@@ -1,0 +1,5 @@
+--- a/src/health_spec.rs
++++ b/src/health_spec.rs
+@@ -14,1 +14,1 @@
+-                result == failure
++                result == failure || result.is_none()

@@ -425,6 +425,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-agent-manager",
  "cma-allocator-qualification",
  "cma-am-mongo-primitives",
  "cma-auth",
@@ -482,6 +483,13 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "cma-agent-manager"
+version = "0.1.0"
+dependencies = [
+ "http",
 ]
 
 [[package]]

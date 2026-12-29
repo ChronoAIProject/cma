@@ -1,0 +1,5 @@
+--- a/src/health.rs
++++ b/src/health.rs
+@@ -19,1 +19,1 @@
+-        Some(age) if age >= MAX_CHECK_AGE_SECONDS as u128 * 1_000_000_000 => Some("stale"),
++        Some(age) if age > MAX_CHECK_AGE_SECONDS as u128 * 1_000_000_000 => Some("stale"),
