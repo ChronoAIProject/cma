@@ -16,6 +16,7 @@ pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = crate::rules::MAX_RELAY_REQUESTS;
 /// One third of the largest native session pool after its protected reserve.
 pub const MAX_AGENT_OPEN_CONCURRENCY: u16 = crate::rules::MAX_AGENT_OPENS;
 
+/// Reserve two thirds of the smaller capacity for ongoing runtime interactions.
 pub use crate::rules::agent_open_limit;
 
 /// Per-process overrides. An absent limit inherits the deployment's startup value.
