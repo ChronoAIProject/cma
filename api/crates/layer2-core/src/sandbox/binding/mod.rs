@@ -36,6 +36,7 @@ mod retry;
 mod rotation;
 mod service;
 pub mod store;
+mod validation;
 pub use credential::{BindingCredentialCustody, ProvidedCredential};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
@@ -47,6 +48,8 @@ pub use profile::{
     map_profile, BindingEnvironmentPlan, BindingFieldRefusal, BindingProfilePlan, SessionAffinity,
 };
 pub use store::BindingStore;
+#[cfg(verus_keep_ghost)]
+pub use validation::{lifecycle_allowed, Lifecycle, State, Work};
 
 #[cfg(test)]
 mod model_tests;

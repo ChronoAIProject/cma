@@ -4,10 +4,13 @@ use cma_gateway::binding_documents::{
 use layer2_core::{
     profiles::{content_digest, AgentProvider, ProfileCapacityBounds},
     sandbox::{
-        binding::{map_profile, BindingConversation, BindingState, BindingWork, ProviderBinding},
+        binding::{
+            map_profile, BindingConversation, BindingState, BindingWork, ExistingBindingAgent,
+            PreviousBindingEnvironment, ProviderBinding,
+        },
         store::SandboxStoreError,
     },
-    SubjectId,
+    AgentId, SubjectId, WorktreeId,
 };
 use mongodb::bson::{Bson, Document};
 use serde_json::json;
@@ -98,6 +101,59 @@ fn binding_document_preserves_typed_bson_and_refusal_priority() {
     changed = row;
     changed.insert("revision", 2_i64);
     rejected(&changed, overflow, mismatch);
+}
+
+#[test]
+fn binding_document_checks_retained_lifecycle() {
+    const INVALID: &str = "invalid provider binding record";
+    let baseline = binding();
+    let refused = |value: &ProviderBinding| {
+        assert!(
+            matches!(binding_document(value, 1), Err(SandboxStoreError::Corrupt(reason)) if reason == INVALID)
+        );
+    };
+
+    let mut value = baseline.clone();
+    value.updated_at = "2026-09-21T23:59:59Z".into();
+    refused(&value);
+
+    let mut value = baseline.clone();
+    value.previous = Some(PreviousBindingEnvironment {
+        generation: 1,
+        sandbox_id: value.sandbox_id.clone(),
+        workspace_id: value.workspace_id.clone(),
+        retire_sandbox: false,
+    });
+    refused(&value);
+    value.generation = 2;
+    assert_eq!(
+        binding_document(&value, 1)
+            .unwrap()
+            .get_i64("generation")
+            .unwrap(),
+        2
+    );
+    value.state = BindingState::Ready;
+    value.work = BindingWork::Idle;
+    refused(&value);
+
+    let mut value = baseline;
+    value.state = BindingState::Ready;
+    value.work = BindingWork::Idle;
+    value.existing_agent = Some(ExistingBindingAgent {
+        agent_id: AgentId("agt_fixture".into()),
+        worktree_id: WorktreeId("wtr_fixture".into()),
+    });
+    refused(&value);
+    value.level = 1;
+    assert!(binding_document(&value, 1).is_ok());
+    value.work = BindingWork::RetireCurrentConversations;
+    refused(&value);
+    value.state = BindingState::Retired;
+    assert!(binding_document(&value, 1)
+        .unwrap()
+        .get_bool("pending")
+        .unwrap());
 }
 
 #[test]
