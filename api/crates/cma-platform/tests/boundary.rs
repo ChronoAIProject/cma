@@ -590,3 +590,24 @@ fn budget_value_and_headroom_preserve_exact_limits() {
         Err(BudgetError::TurnExhausted)
     );
 }
+
+#[test]
+fn budget_policy_validates_policy_bounds_before_valuation() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy};
+    let mut policy = BudgetPolicy {
+        owner_day_limit: 9_007_199_254_740_991,
+        turn_limit: 5,
+        max_calls_per_turn: 4_294_967_295,
+        day_timezone: "UTC".into(),
+        input_token_units: 1,
+        output_token_units: 9_007_199_254_740_991,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 300,
+    };
+    assert_eq!(policy.validate(), Ok(()));
+    policy.turn_limit = 4;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+    policy.turn_limit = 5;
+    policy.owner_day_limit += 1;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+}

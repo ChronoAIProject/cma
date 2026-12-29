@@ -1,0 +1,14 @@
+--- a/src/budget/policy_spec.rs
++++ b/src/budget/policy_spec.rs
+@@ -4,4 +4,4 @@
+     let maximum: int = 9_007_199_254_740_991;
+-    accepted <==>
+-        1 <= policy.owner_day_limit <= maximum
++    accepted ==>
++        0 <= policy.owner_day_limit <= maximum
+         && 1 <= policy.turn_limit <= maximum
+@@ -11,3 +11,3 @@
+         && policy.turn_limit <= policy.owner_day_limit
+-        && policy.max_unobserved_units < policy.turn_limit
++        && policy.max_unobserved_units <= policy.turn_limit
+         && 1 <= policy.usage_timeout_seconds <= 300

@@ -312,6 +312,13 @@ pub fn check_turn_headroom() {
     assert(actual == Err(cma_platform::budget::BudgetError::TurnExhausted)); // checks budget::headroom_rule as turn_headroom with check_turn_headroom in budget_value_and_headroom_preserve_exact_limits
 }
 
+pub fn check_budget_policy_values() {
+    let mut policy = example_policy();
+    policy.turn_limit = 4;
+    let actual = cma_platform::budget::policy_values_valid(&policy);
+    assert(!actual); // checks budget::policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
+}
+
 pub fn check_cloud_policy() {
     let cloud = cma_platform::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
     let actual = cloud.validate();

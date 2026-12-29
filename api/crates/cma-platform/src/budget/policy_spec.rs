@@ -1,5 +1,19 @@
 verus! {
 
+pub open spec fn policy_values_rule(policy: &BudgetPolicy, accepted: bool) -> bool {
+    let maximum: int = 9_007_199_254_740_991;
+    accepted <==>
+        1 <= policy.owner_day_limit <= maximum
+        && 1 <= policy.turn_limit <= maximum
+        && 1 <= policy.max_unobserved_units <= maximum
+        && 1 <= policy.input_token_units <= maximum
+        && 1 <= policy.output_token_units <= maximum
+        && policy.turn_limit <= policy.owner_day_limit
+        && policy.max_unobserved_units < policy.turn_limit
+        && 1 <= policy.usage_timeout_seconds <= 300
+        && 1 <= policy.max_calls_per_turn <= 4_294_967_295
+}
+
 pub open spec fn valued_units(policy: &BudgetPolicy, input: u64, output: u64) -> int {
     input as int * policy.input_token_units + output as int * policy.output_token_units
 }

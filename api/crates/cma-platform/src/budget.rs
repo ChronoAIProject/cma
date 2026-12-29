@@ -21,6 +21,10 @@ pub use platform::{CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
 pub use request_model::{ModelRequest, RequestModelPolicy};
 #[cfg(not(verus_keep_ghost))]
 pub use timezone::owner_day_timezones;
+#[cfg(not(verus_keep_ghost))]
+use values::policy_values_valid;
+#[cfg(verus_keep_ghost)]
+pub use values::policy_values_valid;
 
 /// Exact accounting units. Their valuation is configured privately by an operator.
 /// There is deliberately no built-in price, allowance or currency conversion.
@@ -42,23 +46,7 @@ pub struct BudgetPolicy {
 impl BudgetPolicy {
     #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> Result<(), BudgetError> {
-        let values = [
-            self.owner_day_limit,
-            self.turn_limit,
-            self.input_token_units,
-            self.output_token_units,
-            self.max_unobserved_units,
-        ];
-        if values
-            .iter()
-            .any(|value| *value == 0 || *value > (1_u64 << 53) - 1)
-            || self.turn_limit > self.owner_day_limit
-            || self.max_unobserved_units >= self.turn_limit
-            || !(1..=300).contains(&self.usage_timeout_seconds)
-            || self.max_calls_per_turn == 0
-            || self.max_calls_per_turn > u64::from(u32::MAX)
-            || timezone::resolve(&self.day_timezone).is_none()
-        {
+        if !policy_values_valid(self) || timezone::resolve(&self.day_timezone).is_none() {
             return Err(BudgetError::InvalidPolicy);
         }
         Ok(())
@@ -133,6 +121,34 @@ impl BudgetPolicy {
             Some(liability) if liability < self.turn_limit => Ok(()),
             _ => Err(BudgetError::TurnExhausted),
         }
+    }
+}
+
+mod values {
+    use super::BudgetPolicy;
+    #[cfg(verus_keep_ghost)]
+    use super::policy_values_rule;
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+
+    /// The largest accounting unit value a JSON client can represent exactly.
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    const MAX_EXACT_POLICY_UNITS: u64 = 9_007_199_254_740_991;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_values_rule(policy, result)))]
+    pub fn policy_values_valid(policy: &BudgetPolicy) -> bool {
+        policy.owner_day_limit <= MAX_EXACT_POLICY_UNITS
+            && policy.turn_limit <= policy.owner_day_limit
+            && policy.max_unobserved_units < policy.turn_limit
+            && policy.max_unobserved_units != 0
+            && policy.input_token_units != 0
+            && policy.input_token_units <= MAX_EXACT_POLICY_UNITS
+            && policy.output_token_units != 0
+            && policy.output_token_units <= MAX_EXACT_POLICY_UNITS
+            && policy.usage_timeout_seconds >= 1
+            && policy.usage_timeout_seconds <= 300
+            && policy.max_calls_per_turn != 0
+            && policy.max_calls_per_turn <= u64::from(u32::MAX)
     }
 }
 
