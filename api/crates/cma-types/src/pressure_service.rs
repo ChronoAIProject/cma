@@ -1,10 +1,12 @@
 //! Resource-neutral composition of CPU and memory pressure folds.
 
-use crate::pressure::machine::{self, Input};
+use crate::pressure::machine::{self, Input, Output};
+use crate::pressure::timestamps::install_pair;
 use crate::{
     CpuPressure, CpuPressurePolicy, CpuPressureSample, CpuPressureTransition, MemoryPressure,
     MemoryPressurePolicy, PressureSample, PressureTransition,
 };
+use std::time::Instant;
 
 /// Live pressure folds for one caller-owned resource entry.
 #[derive(Debug, Default)]
@@ -21,7 +23,7 @@ pub struct PressureEdges {
 }
 
 impl PressureMonitor {
-    // formal: blocked — Fold CPU and memory readings independently and install each phase at its own sample time.
+    // formal: core — Fold CPU and memory readings independently and install each phase at its own sample time. | pressure::machine::pair
     pub fn evaluate(
         &mut self,
         cpu: &CpuPressureSample,
@@ -29,29 +31,39 @@ impl PressureMonitor {
         cpu_policy: &CpuPressurePolicy,
         memory_policy: &MemoryPressurePolicy,
     ) -> PressureEdges {
-        let ((c, processor), (m, bytes)) = machine::pair(
+        let outputs = machine::pair(
             self.cpu.reading(cpu, cpu_policy),
             self.memory.reading(memory, memory_policy),
         );
-        self.cpu.phase.install(c, cpu.at);
-        self.memory.phase.install(m, memory.at);
-        PressureEdges {
-            cpu: machine::cpu(processor),
-            memory: machine::memory(bytes),
-        }
+        self.install(outputs, cpu.at, memory.at)
     }
 
-    // formal: blocked — Stop both folds at the given instant, reset each phase, and return their close edges.
-    pub fn abandon(&mut self, at: std::time::Instant) -> PressureEdges {
-        let ((c, processor), (m, bytes)) = machine::pair(
+    // formal: core — Stop both folds at the given instant, reset each phase, and return their close edges. | pressure::machine::pair
+    pub fn abandon(&mut self, at: Instant) -> PressureEdges {
+        let outputs = machine::pair(
             Input::Stop(self.cpu.phase.elapsed(at)),
             Input::Stop(self.memory.phase.elapsed(at)),
         );
-        self.cpu.phase.install(c, at);
-        self.memory.phase.install(m, at);
+        self.install(outputs, at, at)
+    }
+
+    // formal: core — Install each fold using its own sampled instant and edge. | pressure::timestamps::install_pair
+    fn install(
+        &mut self,
+        outputs: (Output, Output),
+        cpu_at: Instant,
+        memory_at: Instant,
+    ) -> PressureEdges {
+        let update = install_pair(
+            (self.cpu.phase, cpu_at),
+            (self.memory.phase, memory_at),
+            outputs,
+        );
+        self.cpu.phase = update.cpu_phase;
+        self.memory.phase = update.memory_phase;
         PressureEdges {
-            cpu: machine::cpu(processor),
-            memory: machine::memory(bytes),
+            cpu: update.cpu_edge,
+            memory: update.memory_edge,
         }
     }
 }

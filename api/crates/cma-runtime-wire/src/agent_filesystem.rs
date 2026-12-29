@@ -1,4 +1,11 @@
 use serde::{Deserialize, Serialize};
+
+mod file_values;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_filesystem_spec.rs");
+
 pub const MAX_AGENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_AGENT_FILE_ENTRIES: usize = 10_000;
 
@@ -82,25 +89,24 @@ pub struct AgentFileRenameRequest {
 }
 
 impl AgentFileRenameRequest {
+    // formal: blocked — Require distinct raw sibling paths and a nonblank destination leaf of at most 255 UTF-8 bytes without control scalars. | filesystem projections | The last slash and leaf checks are proved. Feeding the exact Rust string slices and platform paths into the core remains open.
     pub fn valid_paths(&self) -> bool {
-        let source_parent = self.path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let (destination_parent, name) = self
-            .new_path
-            .rsplit_once('/')
-            .unwrap_or(("", &self.new_path));
-        !self.path.is_empty()
-            && valid_path(&self.path)
-            && valid_path(&self.new_path)
-            && self.path.split('/').all(|part| !matches!(part, "" | "."))
-            && self
-                .new_path
-                .split('/')
-                .all(|part| !matches!(part, "" | "."))
-            && source_parent == destination_parent
-            && self.path != self.new_path
-            && !name.trim().is_empty()
-            && name.len() <= 255
-            && !name.chars().any(char::is_control)
+        let source_parent = match file_values::last_file_slash(self.path.as_bytes()) {
+            Some(index) => &self.path[..index],
+            None => "",
+        };
+        let (destination_parent, name) =
+            match file_values::last_file_slash(self.new_path.as_bytes()) {
+                Some(index) => (&self.new_path[..index], &self.new_path[index + 1..]),
+                None => ("", self.new_path.as_str()),
+            };
+        file_values::rename_value(
+            &self.path,
+            &self.new_path,
+            (source_parent, destination_parent),
+            name,
+            || valid_path(&self.path) && valid_path(&self.new_path),
+        )
     }
 }
 
@@ -132,27 +138,49 @@ pub struct AgentFileDeleteReceipt {
     pub deleted: bool,
 }
 
+// Rule — Require 1 to 256 UTF-8 Sandbox ID bytes without control scalars, a positive generation, and exactly 32 ASCII hexadecimal boot ID bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == file_identity_rule(sandbox_id@, generation, boot_id.spec_bytes()),
+))]
 pub fn valid_identity(sandbox_id: &str, generation: u64, boot_id: &str) -> bool {
-    !sandbox_id.is_empty()
-        && sandbox_id.len() <= 256
-        && !sandbox_id.chars().any(char::is_control)
+    let sandbox = sandbox_id.as_bytes();
+    !sandbox.is_empty()
+        && sandbox.len() <= 256
+        && file_values::control_free(sandbox_id)
         && generation != 0
-        && boot_id.len() == 32
-        && boot_id.bytes().all(|b| b.is_ascii_hexdigit())
+        && {
+            let boot = boot_id.as_bytes();
+            boot.len() == 32
+                && boot.iter().all(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(hex: bool => ensures hex == file_values::file_hex_byte(*byte)))]
+                    |byte| {
+                        byte.is_ascii_digit()
+                            || (b'a'..=b'f').contains(byte)
+                            || (b'A'..=b'F').contains(byte)
+                    },
+                )
+        }
 }
 
+// formal: core — Accept the empty root or a relative path of at most 1024 UTF-8 bytes without NUL or backslash, with only normal platform components and unchanged text. | platform path projection | Apply the byte checks first and ask std Path for absolute status, component kinds and lossless spelling only for a permitted nonempty string. | agent_filesystem::file_values::path_value
 pub fn valid_path(path: &str) -> bool {
-    if path.len() > 1_024 || path.contains('\0') || path.contains('\\') {
-        return false;
-    }
-    if path.is_empty() {
-        return true;
-    }
-    let p = std::path::Path::new(path);
-    !p.is_absolute()
-        && p.components()
+    use file_values::PlatformPath;
+
+    file_values::path_value(path.as_bytes(), || {
+        let p = std::path::Path::new(path);
+        if p.is_absolute() {
+            return PlatformPath::Absolute;
+        }
+        if !p
+            .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
-        && p.to_string_lossy() == path
+        {
+            return PlatformPath::NonNormalComponent;
+        }
+        PlatformPath::RelativeNormal {
+            unchanged: p.to_string_lossy() == path,
+        }
+    })
 }
 #[cfg(test)]
 mod tests {

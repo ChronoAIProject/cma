@@ -1,0 +1,7 @@
+--- a/src/browser_control/command_fields_spec.rs
++++ b/src/browser_control/command_fields_spec.rs
+@@ -12,3 +12,3 @@
+         context && operation && revision
+-            && (lease || command == BrowserControlCommand::Acquire)
++            && lease
+             && input == (command == BrowserControlCommand::Input)

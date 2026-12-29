@@ -2,14 +2,25 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+mod collection_fields;
+use collection_fields::{cursor_valid, identifier, valid_operation};
+#[cfg(verus_keep_ghost)]
+include!("runtime_ledger_collection_spec.rs");
+
 use crate::runtime_ledger_maintenance::{valid_sha256, LedgerBindingV1};
 use crate::runtime_ledger_retirement::{ledger_retired_agent_key, ledger_retired_worktree_key};
 
 pub const COLLECTION_FORMAT: &str = "runtime-ledger-authority-request-v1";
 pub const MAX_COLLECTION_GROUPS: usize = 64;
 pub const MAX_COLLECTION_DEPENDENCIES: usize = 256;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_COLLECTION_CANDIDATE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_COLLECTION_REQUEST_BYTES: usize = 64 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_COLLECTION_OBSERVATION_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +31,7 @@ pub enum CollectionGroup {
 }
 
 impl CollectionGroup {
+    // formal: blocked — Select the key framing matching the exact Agent or Worktree variant. | wire encoding | Tag dispatch and exact digest input framing are unproved.
     pub fn key(&self) -> String {
         match self {
             Self::Agent { agent_id } => ledger_retired_agent_key(agent_id),
@@ -27,6 +39,7 @@ impl CollectionGroup {
         }
     }
 
+    // formal: blocked — Require the Agent ID or both Worktree identifiers to satisfy their byte grammar. | wire validation | Variant dispatch and conjunction across both Worktree parts are unproved.
     pub fn validate(&self) -> bool {
         match self {
             Self::Agent { agent_id } => identifier(agent_id),
@@ -50,6 +63,7 @@ pub struct LedgerCandidatePageV1 {
 }
 
 impl LedgerCandidatePageV1 {
+    // formal: blocked — Refuse oversized or invalid wire bytes before admitting the decoded message. | deserialization | The JSON boundary and subsequent validation composition are unproved.
     pub fn decode_for(bytes: &[u8], accepted: &LedgerBindingV1) -> Option<Self> {
         if bytes.len() > MAX_COLLECTION_CANDIDATE_BYTES {
             return None;
@@ -58,6 +72,7 @@ impl LedgerCandidatePageV1 {
         (page.validate() && page.binding.validate_for(accepted).is_ok()).then_some(page)
     }
 
+    // formal: blocked — Validate binding, revision, cursor progression, groups and serialized byte limit. | ordered validation | Cursor and group checks and the serialized-size composition are unproved.
     pub fn validate(&self) -> bool {
         self.format == "runtime-ledger-candidates-v1"
             && self.binding.validate().is_ok()
@@ -84,6 +99,7 @@ pub struct CollectionRequest {
 }
 
 impl CollectionRequest {
+    // formal: blocked — Refuse oversized or invalid wire bytes before admitting the decoded message. | deserialization | The JSON boundary and subsequent validation composition are unproved.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         if bytes.len() > MAX_COLLECTION_REQUEST_BYTES {
             return None;
@@ -92,6 +108,7 @@ impl CollectionRequest {
         value.validate().then_some(value)
     }
 
+    // formal: blocked — Require request format, operation, binding, revision, page digest, ordered groups and serialized byte limit. | wire validation | Full validation and serialization bounds are unproved.
     pub fn validate(&self) -> bool {
         self.format == COLLECTION_FORMAT
             && valid_operation(&self.operation_id)
@@ -104,6 +121,7 @@ impl CollectionRequest {
     }
 
     /// Verify the original candidate bytes and the independently accepted binding.
+    // formal: blocked — Match the exact page bytes, binding, revision and requested group membership. | wire validation | Decoder, byte digest and ordered membership are unproved.
     pub fn matches_page(&self, bytes: &[u8], accepted: &LedgerBindingV1) -> bool {
         if !self.validate() || self.binding.validate_for(accepted).is_err() {
             return false;
@@ -118,6 +136,7 @@ impl CollectionRequest {
 
     /// Structured request identity is domain separated and length prefixed.
     /// Exact original observation bytes use a separate byte fingerprint.
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn fingerprint(&self) -> Option<String> {
         if !self.validate() {
             return None;
@@ -199,6 +218,7 @@ pub struct CollectionObservation {
 }
 
 impl CollectionObservation {
+    // formal: blocked — Refuse oversized or invalid wire bytes before admitting the decoded message. | deserialization | The JSON boundary and subsequent validation composition are unproved.
     pub fn decode_for(bytes: &[u8], request: &CollectionRequest) -> Option<Self> {
         if bytes.len() > MAX_COLLECTION_OBSERVATION_BYTES {
             return None;
@@ -207,6 +227,7 @@ impl CollectionObservation {
         observation.validate_for(request).then_some(observation)
     }
 
+    // formal: blocked — Require the accepted request identity, evidence and full matching group observations. | wire validation | The full time, fingerprint, size and authority join is unproved.
     pub fn validate_for(&self, request: &CollectionRequest) -> bool {
         let Some(request_hash) = request.fingerprint() else {
             return false;
@@ -262,14 +283,13 @@ impl CollectionObservation {
     }
 }
 
-fn valid_operation(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|id| !id.is_nil() && id.to_string() == value)
-}
+// formal: blocked — Require a bounded list of valid groups strictly increasing by derived key. | wire validation | Ordered derived keys and group validation are unproved.
 fn groups_valid(groups: &[CollectionGroup]) -> bool {
     groups.len() <= MAX_COLLECTION_GROUPS
         && groups.iter().all(CollectionGroup::validate)
         && groups.windows(2).all(|p| p[0].key() < p[1].key())
 }
+// formal: blocked — Require a nonempty bounded list, positive revisions and strictly increasing valid resource hashes. | wire validation | List traversal and order are unproved.
 fn revisions_valid(revisions: &[LedgerResourceRevisionV1]) -> bool {
     !revisions.is_empty()
         && revisions.len() <= MAX_COLLECTION_DEPENDENCIES
@@ -280,14 +300,7 @@ fn revisions_valid(revisions: &[LedgerResourceRevisionV1]) -> bool {
             .windows(2)
             .all(|p| p[0].resource_sha256 < p[1].resource_sha256)
 }
-fn cursor_valid(cursor: &Option<String>) -> bool {
-    cursor
-        .as_ref()
-        .is_none_or(|s| !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control))
-}
-fn identifier(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
-}
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_be_bytes());
     hash.update(bytes);

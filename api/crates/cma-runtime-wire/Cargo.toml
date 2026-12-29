@@ -18,6 +18,9 @@ time.workspace = true
 url.workspace = true
 uuid.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "wire"
@@ -797,9 +800,6 @@ items = [
     "agent_sandbox::pool",
     "agent_sandbox::pool::home_origin",
     "agent_sandbox::pool::home_origin::v2_claim_name",
-    "agent_sandbox::pool::pod_policy",
-    "agent_sandbox::pool::pod_policy::NativeFsGroupChangePolicy",
-    "agent_sandbox::pool::pod_policy::NativeFsGroupChangePolicy::OnRootMismatch",
     "browser",
     "browser::BrowserFrame",
     "browser::BrowserFrame::captured_at",
@@ -1098,6 +1098,7 @@ items = [
     "resource_execution_protocol::ReceiverKey::incarnation",
     "resource_execution_protocol::ReceiverKey::instance",
     "resource_execution_protocol::ReceiverKey::kind",
+    "resource_execution_protocol::ReceiverKey::same_receiver",
     "resource_execution_protocol::ReceiverKind",
     "resource_execution_protocol::ReceiverKind::ReleaseProducer",
     "resource_execution_protocol::ReceiverKind::Runtime",
@@ -1196,6 +1197,7 @@ items = [
     "resource_execution_protocol::identity::ReceiverKey::incarnation",
     "resource_execution_protocol::identity::ReceiverKey::instance",
     "resource_execution_protocol::identity::ReceiverKey::kind",
+    "resource_execution_protocol::identity::ReceiverKey::same_receiver",
     "resource_execution_protocol::identity::ReceiverKind",
     "resource_execution_protocol::identity::ReceiverKind::ReleaseProducer",
     "resource_execution_protocol::identity::ReceiverKind::Runtime",

@@ -1,16 +1,39 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 /// Stable slot identity. It is always the owning agent's identifier.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentSlot(pub String);
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentSlot", rename = "AgentSlot", transparent)]
+struct AgentSlotEncoding(pub String);
+
+impl Serialize for AgentSlot {
+    // formal: no decision — Pass the data through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSlotEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSlot {
+    // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSlotEncoding::deserialize(deserializer)
+    }
+}
+
 impl AgentSlot {
+    // formal: no decision — Wrap the supplied string as the corresponding opaque value.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
+    // formal: no decision — Borrow the stored string without changing it.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -30,6 +53,7 @@ pub enum ReasoningEffort {
 }
 
 impl ReasoningEffort {
+    // formal: no decision — Emit the fixed, distinct label of each unit variant.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Minimal => "minimal",
@@ -73,9 +97,19 @@ pub struct RuntimeOptions {
 
 /// One requested skill archive fetched by the runtime supervisor. The source
 /// URL is a replaceable locator; the archive digest is the content identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSkill {
+    pub id: String,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub archive_sha256: String,
+    pub source_url: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentSkill", rename = "AgentSkill", deny_unknown_fields)]
+struct AgentSkillEncoding {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -83,6 +117,20 @@ pub struct AgentSkill {
     pub version: Option<String>,
     pub archive_sha256: String,
     pub source_url: String,
+}
+
+impl Serialize for AgentSkill {
+    // formal: no decision — Pass the data through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSkillEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSkill {
+    // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSkillEncoding::deserialize(deserializer)
+    }
 }
 
 /// Agent-profile material to render into a provider-specific home.
@@ -99,6 +147,7 @@ pub struct AgentHomeRequest {
 }
 
 impl AgentHomeRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         options: RuntimeOptions,
@@ -116,6 +165,7 @@ impl AgentHomeRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.agent.home.request.v1\0");
@@ -125,6 +175,7 @@ impl AgentHomeRequest {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -142,6 +193,7 @@ pub struct AgentOpenRequest {
 }
 
 impl AgentOpenRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         options: RuntimeOptions,
@@ -157,6 +209,7 @@ impl AgentOpenRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.agent.open.request.v1\0");
@@ -165,6 +218,7 @@ impl AgentOpenRequest {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -180,6 +234,7 @@ pub struct AgentCloseRequest {
 }
 
 impl AgentCloseRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(operation_id: impl Into<String>, agent_id: AgentSlot) -> Self {
         let mut request = Self {
             operation_id: operation_id.into(),
@@ -190,10 +245,12 @@ impl AgentCloseRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         agent_mutation_sha256(b"chrono.agent.close.request.v1\0", &self.agent_id)
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -209,6 +266,7 @@ pub struct AgentHomeRemoveRequest {
 }
 
 impl AgentHomeRemoveRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(operation_id: impl Into<String>, agent_id: AgentSlot) -> Self {
         let mut request = Self {
             operation_id: operation_id.into(),
@@ -219,10 +277,12 @@ impl AgentHomeRemoveRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         agent_mutation_sha256(b"chrono.agent.home.remove.request.v1\0", &self.agent_id)
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -276,6 +336,7 @@ pub struct AgentLaunch {
 }
 
 impl AgentHomePlan {
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn payload_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.agent.home.plan.v1\0");
@@ -296,6 +357,7 @@ impl AgentHomePlan {
 }
 
 impl AgentLaunch {
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn payload_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.agent.launch.v1\0");
@@ -316,6 +378,7 @@ impl AgentLaunch {
     }
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn agent_mutation_sha256(prefix: &[u8], agent_id: &AgentSlot) -> String {
     let mut digest = Sha256::new();
     digest.update(prefix);
@@ -323,6 +386,7 @@ fn agent_mutation_sha256(prefix: &[u8], agent_id: &AgentSlot) -> String {
     hex(&digest.finalize())
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn options_field(digest: &mut Sha256, options: &RuntimeOptions) {
     optional_field(digest, options.model.as_deref());
     field(digest, options.reasoning_effort.as_str());
@@ -343,6 +407,7 @@ fn options_field(digest: &mut Sha256, options: &RuntimeOptions) {
     }
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn skills_field(digest: &mut Sha256, skills: &[AgentSkill]) {
     count(digest, skills.len());
     for skill in skills {
@@ -360,6 +425,7 @@ fn skills_field(digest: &mut Sha256, skills: &[AgentSkill]) {
     }
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn optional_field(digest: &mut Sha256, value: Option<&str>) {
     match value {
         Some(value) => {
@@ -370,19 +436,23 @@ fn optional_field(digest: &mut Sha256, value: Option<&str>) {
     }
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn bytes_field(digest: &mut Sha256, value: &[u8]) {
     count(digest, value.len());
     digest.update(value);
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn field(digest: &mut Sha256, value: &str) {
     bytes_field(digest, value.as_bytes());
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn count(digest: &mut Sha256, value: usize) {
     digest.update(u64::try_from(value).unwrap_or(u64::MAX).to_be_bytes());
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);

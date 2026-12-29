@@ -78,15 +78,32 @@ pub open spec fn export_run_heads(samples: Seq<ExportSample>, count: nat) -> Seq
     }
 }
 
+// The compactor writes only the retained run heads. The entire remaining
+// suffix of the original slice stays intact, including on the first conflict.
+pub open spec fn compacted_prefix(
+    before: Seq<ExportSample>, after: Seq<ExportSample>, read: nat,
+) -> bool {
+    let heads = export_run_heads(before, read);
+    &&& after.len() == before.len()
+    &&& after.take(heads.len() as int) =~= heads
+    &&& unread_export_samples(before, after, heads.len() as int)
+}
+
 pub open spec fn export_compaction_rule(
     before: Seq<ExportSample>, mode: SampleMode, after: Seq<ExportSample>, result: Option<usize>,
 ) -> bool {
     let count = before.len() as int;
-    let expected = export_run_heads(before, before.len());
     match result {
-        Some(kept) => export_sample_prefix_agrees(before, mode, count) && kept <= after.len()
-            && kept == expected.len() && after.take(kept as int) =~= expected,
-        None => !export_sample_prefix_agrees(before, mode, count),
+        Some(kept) => export_sample_prefix_agrees(before, mode, count)
+            && kept == export_run_heads(before, before.len()).len()
+            && compacted_prefix(before, after, before.len()),
+        None => exists |read: int| {
+            &&& 1 <= read < count
+            &&& export_sample_prefix_agrees(before, mode, read)
+            &&& before[read - 1].0 == (#[trigger] before[read]).0
+            &&& !export_duplicate_values(mode, before[read - 1].1, before[read].1)
+            &&& compacted_prefix(before, after, read as nat)
+        },
     }
 }
 

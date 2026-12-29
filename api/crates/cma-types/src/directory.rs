@@ -1,5 +1,10 @@
 //! Read-only identity directory backed by an explicit store port.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("directory_spec.rs");
+
 use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, PageRequest, SubjectId};
@@ -25,6 +30,7 @@ pub struct RegisteredUser {
 }
 
 /// Bounded, opaque directory query.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -36,22 +42,28 @@ pub struct DirectoryQuery {
 
 impl DirectoryQuery {
     /// Keep search allocation and store work bounded before reaching an adapter.
-    // formal: core — Check the page before the optional nonblank search of at most 128 bytes. | paging::validation::directory
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures directory_query_validation(self, r)))]
     pub fn validate(&self) -> Result<(), CoreError> {
         use crate::paging::validation::{directory, DirectoryError};
-        directory(
-            self.page.limit,
-            self.page.cursor.as_deref().map(str::as_bytes),
-            self.text
-                .as_ref()
-                .map(|text| (text.len(), text.trim().len())),
-        )
-        .map_err(|error| match error {
-            DirectoryError::Page(error) => crate::paging::page_error(error),
-            DirectoryError::Text => CoreError::InvalidRequest(
-                "directory text must contain between 1 and 128 bytes".into(),
-            ),
-        })
+        let cursor = self.page.cursor.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[u8]) => ensures out@ == vstd::utf8::encode_utf8(value@)))]
+            |value: &String| value.as_str().as_bytes(),
+        );
+        let text: Option<(usize, usize)> = self.text.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (usize, usize) => ensures out.0 == vstd::utf8::encode_utf8(value@).len(),
+                (out.1 != 0) == crate::text::has_non_whitespace(value@)))]
+            |value: &String| {
+                let value = value.as_str();
+                (crate::text::byte_len(value), if crate::text::nonblank(value) { 1 } else { 0 })
+            },
+        );
+        match directory(self.page.limit, cursor, text) {
+            Ok(()) => Ok(()),
+            Err(DirectoryError::Page(error)) => Err(crate::paging::page_refusal::page_error(error)),
+            Err(DirectoryError::Text) => Err(CoreError::InvalidRequest(
+                "directory text must contain between 1 and 128 bytes".to_owned(),
+            )),
+        }
     }
 }
 

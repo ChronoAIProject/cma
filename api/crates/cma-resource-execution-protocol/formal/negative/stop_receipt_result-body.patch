@@ -1,8 +1,9 @@
 --- a/src/sender/decisions.rs
 +++ b/src/sender/decisions.rs
-@@ -78,4 +78,4 @@
+@@ -78,3 +78,5 @@
  ) -> ProtocolResult<()> {
-+    let watermark = check_request(receipt.request)?;
-     version(receipt.protocol)?;
--    let watermark = check_request(receipt.request)?;
-     receipt.effects.validate()?;
+-    version(receipt.protocol)?;
++    if version(receipt.protocol).is_err() {
++        return Err(crate::ProtocolError::EvidenceMismatch);
++    }
+     let watermark = check_request(receipt.request)?;

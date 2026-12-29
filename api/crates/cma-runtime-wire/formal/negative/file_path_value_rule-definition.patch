@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -55,3 +55,3 @@
+ ) -> bool {
+-    if !file_path_bytes_allowed(bytes) {
++    if !file_path_bytes_allowed(bytes) || bytes.len() == 1024 {
+         !accepted

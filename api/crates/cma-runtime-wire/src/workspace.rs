@@ -30,6 +30,7 @@ pub enum WorkspaceSource {
 
 /// Build the credential-free archive URL for an exact public GitHub commit.
 /// Only canonical repository locators and lowercase commit IDs are accepted.
+// formal: blocked — Require canonical GitHub owner and repository components and a lowercase 40-digit commit. | library conversion | URL conversion and the accepted output path are unproved.
 pub fn public_repository_archive_url(repository: &str, commit: &str) -> Option<url::Url> {
     let path = repository.strip_prefix("https://github.com/")?;
     let (owner, name) = path.split_once('/')?;
@@ -72,6 +73,7 @@ pub struct WorkspaceRequest {
 }
 
 impl WorkspaceRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -81,6 +83,7 @@ impl WorkspaceRequest {
         Self::with_clone_depth(operation_id, workspace_id, name, source, 50)
     }
 
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn with_clone_depth(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -101,12 +104,14 @@ impl WorkspaceRequest {
         request
     }
 
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn with_repository_connection(mut self, connection_id: Option<String>) -> Self {
         self.repository_connection_id = connection_id;
         self.request_sha256 = self.computed_sha256();
         self
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.workspace.prepare.v2\0");
@@ -137,6 +142,7 @@ impl WorkspaceRequest {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -175,6 +181,7 @@ pub struct WorkspaceSetupRequest {
 }
 
 impl WorkspaceSetupRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -191,6 +198,7 @@ impl WorkspaceSetupRequest {
         )
     }
 
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn bounded(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -210,6 +218,7 @@ impl WorkspaceSetupRequest {
         )
     }
 
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn with_timeouts(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -233,6 +242,7 @@ impl WorkspaceSetupRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.workspace.setup.v2\0");
@@ -252,6 +262,7 @@ impl WorkspaceSetupRequest {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -279,6 +290,7 @@ pub struct WorkspaceRemoveRequest {
 }
 
 impl WorkspaceRemoveRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -294,6 +306,7 @@ impl WorkspaceRemoveRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.workspace.remove.v1\0");
@@ -302,6 +315,7 @@ impl WorkspaceRemoveRequest {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -316,11 +330,13 @@ pub struct WorkspaceRemoveReceipt {
     pub workspace_id: String,
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn field(digest: &mut Sha256, value: &str) {
     digest.update(u32::try_from(value.len()).unwrap_or(u32::MAX).to_be_bytes());
     digest.update(value.as_bytes());
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn optional_field(digest: &mut Sha256, value: Option<&str>) {
     match value {
         Some(value) => {
@@ -331,6 +347,7 @@ fn optional_field(digest: &mut Sha256, value: Option<&str>) {
     }
 }
 
+// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);
@@ -353,6 +370,7 @@ pub struct WorktreeRequest {
 }
 
 impl WorktreeRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         workspace: impl Into<String>,
@@ -370,6 +388,7 @@ impl WorktreeRequest {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.worktree.add.v1\0");
@@ -379,6 +398,7 @@ impl WorktreeRequest {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }
@@ -395,6 +415,7 @@ pub struct WorktreeRef {
 }
 
 impl WorktreeRef {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(
         operation_id: impl Into<String>,
         workspace: impl Into<String>,
@@ -410,6 +431,7 @@ impl WorktreeRef {
         request
     }
 
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chrono.worktree.remove.v1\0");
@@ -418,6 +440,7 @@ impl WorktreeRef {
         hex(&digest.finalize())
     }
 
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
     }

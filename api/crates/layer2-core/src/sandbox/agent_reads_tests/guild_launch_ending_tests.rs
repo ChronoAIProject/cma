@@ -464,3 +464,75 @@ async fn a_share_keeps_a_bounded_number_of_bare_refusals_and_none_younger_than_a
 mod marks;
 #[path = "guild_launch_outcome_tests.rs"]
 mod outcome;
+
+async fn exhausted_start() -> (Launches, GuildLaunchUse) {
+    let l = Launches::used(3, 20).await;
+    let (running, _) = l.running("run_1", 3).await;
+    l.finished(&running);
+    rounds_for(&l, policy()).ending.round().await;
+    assert_eq!(l.ending().await, Some((Exhausted, Done)));
+    let finished = l.uses.rows().pop().unwrap();
+    assert_eq!(finished.state, GuildLaunchUseState::Ended);
+    (l, finished)
+}
+
+#[tokio::test]
+async fn guild_question_exhausted_grant_keeps_the_last_result_once() {
+    let (l, finished) = exhausted_start().await;
+    crate::guild_shares::work::GuildRunner::check_exhausted_start(l.serving(), finished, None)
+        .await;
+}
+
+#[tokio::test]
+async fn guild_question_exhausted_grant_still_pauses_on_the_last_start() {
+    use crate::guild_shares::work::{GuildQuestionState, GuildRunner};
+    let (l, finished) = exhausted_start().await;
+    let service = l.serving();
+    for question in [
+        GuildQuestionState::Posted("ask_one".into()),
+        GuildQuestionState::Pending("Which?".into()),
+    ] {
+        GuildRunner::check_exhausted_start(service.clone(), finished.clone(), Some(question)).await;
+    }
+    assert!(service
+        .question_granted(&finished, WORKSPACE)
+        .await
+        .unwrap());
+    assert!(!l.stored().await.open_at(&l.share, SOON));
+    l.grants.set_now(EXPIRES);
+    assert!(!service
+        .question_granted(&finished, WORKSPACE)
+        .await
+        .unwrap());
+    l.grants.set_now(SOON);
+    l.share_moved_on(GuildShareState::Active).await;
+    assert!(!service
+        .question_granted(&finished, WORKSPACE)
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn guild_question_other_grant_end_reasons_deny_delivery() {
+    for reason in [
+        Revoked,
+        Expired,
+        ShareChanged,
+        GuildLaunchEndReason::RemovedFromWorkspace,
+    ] {
+        let l = Launches::granted().await;
+        let (record, _) = l.running("run_1", 3).await;
+        if reason == Expired {
+            l.grants.set_now(EXPIRES);
+        }
+        l.grants.end(&l.grant.grant_id, reason).await.unwrap();
+        assert_eq!(l.stored().await.end.unwrap().reason, reason);
+        assert!(
+            !l.serving()
+                .question_granted(&record, WORKSPACE)
+                .await
+                .unwrap(),
+            "{reason:?}"
+        );
+    }
+}

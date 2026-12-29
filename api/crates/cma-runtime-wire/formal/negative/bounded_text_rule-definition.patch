@@ -1,0 +1,7 @@
+--- a/src/bounded_text_spec.rs
++++ b/src/bounded_text_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn bounded_text_rule(text: Seq<char>, maximum: usize, trimmed: bool) -> bool {
+-    &&& 1 <= encode_utf8(text).len() <= maximum
++    &&& 1 <= encode_utf8(text).len() < maximum
+     &&& forall |i: int| 0 <= i < text.len() ==> !control_scalar(#[trigger] text[i])

@@ -4,19 +4,18 @@ impl AgentAccessService {
     pub(super) async fn check_approval_catalog(
         &self,
         selection: &ApprovalSelection<'_>,
+        mut current: ApprovalCatalog,
     ) -> Result<ApprovalCatalog, AgentAccessError> {
-        let load = || self.store.agent_access_approval_catalog(selection);
-        let current = load().await?;
-        let ApprovalCatalog::Bound(mut approval) = current else {
+        let ApprovalCatalog::Pending(Some(approval), _) = &mut current else {
             return Ok(current);
         };
-        let result = self.verify_approval_catalog(selection, &approval).await;
+        let result = self.verify_approval_catalog(selection, approval).await;
         match result {
             Ok(bindings) => {
                 approval.bindings = bindings;
-                Ok(ApprovalCatalog::Bound(approval))
+                Ok(current)
             }
-            Err(error) => match load().await? {
+            Err(error) => match self.store.agent_access_approval_catalog(selection).await? {
                 replay @ ApprovalCatalog::Replay(_) => Ok(replay),
                 _ => Err(error),
             },

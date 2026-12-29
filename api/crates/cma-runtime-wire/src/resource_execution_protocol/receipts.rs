@@ -1,10 +1,17 @@
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("receiver_receipts_spec.rs");
+
 use super::*;
 pub use cma_resource_execution_protocol::{EffectJournalV1, RevocationKeyV1};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum StopReason {
     ShareRevoked,
     CapabilityNarrowed,
@@ -12,8 +19,10 @@ pub enum StopReason {
     Recovery,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BarrierRequestV1 {
     pub protocol: u32,
     pub revocation: RevocationKeyV1,
@@ -23,14 +32,24 @@ pub struct BarrierRequestV1 {
 }
 
 impl BarrierRequestV1 {
+    // Rule — Refuse an unsupported protocol before checking member audience.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == barrier_admission_rule(self)))]
     pub fn validate(&self) -> ProtocolResult<()> {
-        version(self.protocol)?;
-        self.member.validate()
+        input_checks::validate_barrier_request(
+            self.protocol,
+            PROTOCOL_VERSION,
+            matches!(self.member, MemberKey::Execution { .. }),
+            matches!(self.member.receiver().kind, ReceiverKind::Runtime),
+            ProtocolError::Unsupported,
+            ProtocolError::AudienceMismatch,
+        )
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BarrierReceiptV1 {
     pub protocol: u32,
     pub request: BarrierRequestV1,
@@ -39,6 +58,7 @@ pub struct BarrierReceiptV1 {
 }
 
 impl BarrierReceiptV1 {
+    // formal: blocked — Refuse the version, then validate the request, then require exact request and watermark equality. | ordered validation | Full request equality and upstream refusals are unproved.
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         request.validate()?;
@@ -49,14 +69,18 @@ impl BarrierReceiptV1 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum NativeStartState {
     Entered,
     RejectedBeforeStart,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct QuiescenceV1 {
     pub queues_purged: bool,
     pub descendants_absent: bool,
@@ -68,6 +92,7 @@ pub struct QuiescenceV1 {
 }
 
 impl QuiescenceV1 {
+    // formal: blocked — Validate the effect journal first, then require all five finality observations. | ordered validation | Cross-crate journal validation and Boolean composition are unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         self.effects.validate()?;
         if !self.queues_purged
@@ -82,8 +107,10 @@ impl QuiescenceV1 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum StopEvidenceKind {
     RejectedBeforeStart,
     CooperativeQuiescence,
@@ -91,8 +118,10 @@ pub enum StopEvidenceKind {
 }
 
 /// A durable receiver observation, never a submission or continuation permit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct StopReceiptV1 {
     pub protocol: u32,
     pub barrier: BarrierReceiptV1,
@@ -102,6 +131,7 @@ pub struct StopReceiptV1 {
 }
 
 impl StopReceiptV1 {
+    // formal: blocked — Check version and barrier before execution membership and later stop sequence, then require valid quiescence. | ordered validation | Full barrier equality, sequence and effect-finality composition are unproved.
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.barrier.validate_for(request)?;
@@ -114,8 +144,10 @@ impl StopReceiptV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ReleaseReceiptV1 {
     pub protocol: u32,
     pub barrier: BarrierReceiptV1,
@@ -127,6 +159,7 @@ pub struct ReleaseReceiptV1 {
 }
 
 impl ReleaseReceiptV1 {
+    // formal: blocked — Check version and barrier before release membership, later close sequence and all drain evidence. | ordered validation | Barrier and drain-finality composition are unproved.
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.barrier.validate_for(request)?;
@@ -142,15 +175,19 @@ impl ReleaseReceiptV1 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum EffectOperationClass {
     ModelRequest,
     ToolRequest,
     RepositoryRequest,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum EffectOutcome {
     Prepared,
     SubmissionUnknown,
@@ -159,8 +196,10 @@ pub enum EffectOutcome {
     Rejected,
     ReconciliationRequired,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ReleasePermitV1 {
     pub protocol: u32,
     pub release: ReleaseKey,
@@ -171,6 +210,7 @@ pub struct ReleasePermitV1 {
 }
 
 impl ReleasePermitV1 {
+    // formal: blocked — Check version, authority basis, challenge and member before matching audience and permitted read capability. | ordered validation | Cross-crate validation and refusal priority are unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.basis.validate()?;
@@ -193,6 +233,7 @@ impl ReleasePermitV1 {
         Ok(())
     }
 
+    // formal: blocked — Validate both permits before exact identity, immediate successor and later window checks. | ordered validation | Dependency calls and exact error priority, including successor overflow, are unproved.
     pub fn validate_after(&self, previous: &Self) -> ProtocolResult<()> {
         self.validate()?;
         previous.validate()?;

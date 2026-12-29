@@ -7,6 +7,7 @@ pub enum AgentProcessAction {
 }
 
 impl AgentProcessAction {
+    // formal: no decision — Emit the fixed, distinct label of each unit variant.
     fn as_str(self) -> &'static str {
         match self {
             Self::Open => "open",
@@ -14,10 +15,12 @@ impl AgentProcessAction {
         }
     }
 
+    // formal: no decision — Format the supplied slot and the action label with the fixed delimiters.
     pub fn prefix(self, agent: &str) -> String {
         format!("agent:{agent}:{}:", self.as_str())
     }
 
+    // formal: blocked — Use the retained spelling for incarnation one and append the supplied decimal value for other incarnations. | wire encoding | The branch and formatted decimal output are unproved.
     pub fn operation_id(self, agent: &str, incarnation: u64) -> String {
         let prefix = self.prefix(agent);
         if incarnation == 1 {
@@ -27,6 +30,7 @@ impl AgentProcessAction {
         }
     }
 
+    // formal: blocked — Match the exact slot and action, enforce 256 bytes and read the original first or a canonical decimal successor. | library conversion | Prefix and suffix slicing and unsigned decimal overflow are unproved.
     pub fn incarnation(self, agent: &str, operation_id: &str) -> Option<u64> {
         if operation_id.len() > 256 {
             return None;
