@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 serde = { workspace = true }
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
@@ -60,6 +63,35 @@ items = [
     "checkpoint::TurnOutcome::Failed",
     "checkpoint::TurnOutcome::Interrupted",
     "checkpoint::finish_checkpoint_turn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose queued owner input, validate steering fences and preserve message order for checkpointed turns."
+items = [
+    "checkpoint::input",
+    "checkpoint::input::InputError",
+    "checkpoint::input::InputError::InvalidOwnerMessage",
+    "checkpoint::input::InputError::InvalidSteeringFence",
+    "checkpoint::input::InputError::MissingOwnerTurn",
+    "checkpoint::input::InputError::MissingSteeringOwner",
+    "checkpoint::input::InputError::SequenceConflict",
+    "checkpoint::input::InputError::SteeringTimestampMismatch",
+    "checkpoint::input::OwnerMessageTarget",
+    "checkpoint::input::OwnerMessageTarget::Initial",
+    "checkpoint::input::OwnerMessageTarget::Queue",
+    "checkpoint::input::OwnerMessageTarget::Steering",
+    "checkpoint::input::QueuedOwnerMessage",
+    "checkpoint::input::QueuedOwnerMessage::content_sha256",
+    "checkpoint::input::QueuedOwnerMessage::nonempty",
+    "checkpoint::input::QueuedOwnerMessage::sequence",
+    "checkpoint::input::agent_message_count",
+    "checkpoint::input::is_adjacent_entry",
+    "checkpoint::input::owner_message_target",
+    "checkpoint::input::owner_steering",
+    "checkpoint::input::queued_owner_index",
+    "checkpoint::input::steering_successor",
+    "checkpoint::input::take_queued_owner",
 ]
 
 [[package.metadata.cma.does_not]]

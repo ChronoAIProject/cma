@@ -1,0 +1,8 @@
+--- a/src/checkpoint/input.rs
++++ b/src/checkpoint/input.rs
+@@ -167,4 +167,4 @@
+         }
+     }
+-    Some(message)
++    None
+ }

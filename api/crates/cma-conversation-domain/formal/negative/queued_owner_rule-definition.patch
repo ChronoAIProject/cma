@@ -1,0 +1,9 @@
+--- a/src/checkpoint/input_spec.rs
++++ b/src/checkpoint/input_spec.rs
+@@ -64,5 +64,5 @@
+         None => no_earlier_owner(queue, sequence, queue.len() as int),
+         Some(index) => (index as int) < queue.len() && queue[index as int].sequence == sequence
+-            && no_earlier_owner(queue, sequence, index as int),
++            || no_earlier_owner(queue, sequence, index as int),
+     }
+ }
