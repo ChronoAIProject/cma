@@ -130,12 +130,12 @@ Interfaces expose semantic operations in their protocol's own idiom:
 
 | Priority | Interface | Client | Directory |
 |---|---|---|---|
-| 1 | **AG-UI** | frontend conversation clients; `threadId` is the Agent id | `layer1-public/src/agui/` |
-| 2 | **Responses** | compatible conversation clients; `conversation` is the Agent id | `layer1-public/src/responses/` |
+| 1 | **AG-UI** | frontend conversation clients; `threadId` is the Agent id | `cma-api-conversation/src/agui/` |
+| 2 | **Responses** | compatible conversation clients; `conversation` is the Agent id | `cma-api-conversation/src/responses/` |
 | 3 | **REST** | resource management, profiles, marketplace, Triggers and Launches | `layer1-public/src/rest/` |
-| 4 | **PTY** | absent in this release; no terminal plane | `layer1-public/src/pty/` (typed refusal only) |
-| 5 | **MCP** | Limited runtime capabilities propose owner service consent and publish/update their own document artifacts; broader resource operations remain unsupported | `layer1-public/src/mcp/` |
-| 6 | **A2A** | public provider card; JSON-RPC explicitly unsupported, no invented Agent tasks | `layer1-public/src/a2a/` |
+| 4 | **PTY** | absent in this release; no terminal plane | `cma-api-tools/src/pty/` (typed refusal only) |
+| 5 | **MCP** | Limited runtime capabilities propose owner service consent and publish/update their own document artifacts; broader resource operations remain unsupported | `cma-api-tools/src/mcp/` |
+| 6 | **A2A** | public provider card; JSON-RPC explicitly unsupported, no invented Agent tasks | `cma-api-tools/src/a2a/` |
 
 Each interface is a **projection** of the same core model. It may expose a
 subset of core operations, but must never invent an operation absent from

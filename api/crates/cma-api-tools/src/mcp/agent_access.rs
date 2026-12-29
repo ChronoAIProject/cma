@@ -16,7 +16,9 @@ use layer2_core::sandbox::agent_access_tool::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::request_rules::{classify_frame, document_request_body_limit, Frame};
+use crate::request_rules::{
+    classify_frame, document_request_body_limit, valid_capability_suffix, Frame,
+};
 
 mod catalog;
 mod computer_recovery;
@@ -280,11 +282,7 @@ fn capability(headers: &axum::http::HeaderMap) -> Option<&str> {
         return None;
     }
     let suffix = value.strip_prefix("cma_at_")?;
-    (suffix.len() == 64
-        && suffix
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-    .then_some(value)
+    valid_capability_suffix(suffix.as_bytes()).then_some(value)
 }
 
 fn rpc_error(id: Value, code: i32, message: &'static str) -> Response {

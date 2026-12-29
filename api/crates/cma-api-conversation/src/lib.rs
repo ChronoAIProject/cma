@@ -2,7 +2,9 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[cfg(not(test))]
 mod decimal_cursor;
+#[cfg(not(test))]
 mod replay_rules;
 
 #[cfg(verus_keep_ghost)]

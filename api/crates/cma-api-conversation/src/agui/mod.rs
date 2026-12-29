@@ -61,10 +61,12 @@ pub fn router(state: crate::AgentConversationState) -> Router {
 pub struct AguiInterface;
 
 impl InterfaceProfile for AguiInterface {
+    // formal: no decision — Return the fixed agui profile identifier.
     fn interface_id(&self) -> &'static str {
         "ag-ui"
     }
 
+    // formal: no decision — Return the profile's static operation list.
     fn operations(&self) -> &'static [Operation] {
         &[
             Operation::Discover,

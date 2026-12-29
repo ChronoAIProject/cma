@@ -15,10 +15,12 @@ use crate::{InterfaceProfile, Operation};
 pub struct A2aInterface;
 
 impl InterfaceProfile for A2aInterface {
+    // formal: no decision — Return the fixed a2a profile identifier.
     fn interface_id(&self) -> &'static str {
         "a2a"
     }
 
+    // formal: no decision — Return the profile's static operation list.
     fn operations(&self) -> &'static [Operation] {
         &[]
     }

@@ -1,13 +1,10 @@
+use crate::request_rules::{rate_admission, rate_window_live};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     sync::Mutex,
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-const WINDOW: Duration = Duration::from_secs(60);
-const REQUESTS: u16 = 60;
-const IDENTITIES: usize = 1024;
 
 #[derive(Default)]
 pub(super) struct RateLimit(Mutex<HashMap<[u8; 32], (Instant, u16)>>);
@@ -22,15 +19,14 @@ impl RateLimit {
         let Ok(mut windows) = self.0.lock() else {
             return false;
         };
-        windows.retain(|_, (started, _)| now.saturating_duration_since(*started) < WINDOW);
-        if !windows.contains_key(&digest) && windows.len() >= IDENTITIES {
+        windows.retain(|_, (started, _)| {
+            rate_window_live(now.saturating_duration_since(*started).as_nanos())
+        });
+        let used = windows.get(&digest).map(|&(_, used)| used);
+        let Some(next) = rate_admission(windows.len(), used) else {
             return false;
-        }
-        let (_, used) = windows.entry(digest).or_insert((now, 0));
-        if *used >= REQUESTS {
-            return false;
-        }
-        *used += 1;
+        };
+        windows.entry(digest).or_insert((now, 0)).1 = next;
         true
     }
 }
@@ -38,6 +34,12 @@ impl RateLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    const WINDOW: Duration = Duration::from_secs(60);
+    const REQUESTS: u16 = 60;
+    const IDENTITIES: usize = 1024;
+
     #[test]
     fn limits_are_bounded_per_identity_and_recover_after_window() {
         let limiter = RateLimit::default();

@@ -1,11 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -22,7 +22,7 @@
-         params_ok: bool,
-         id_ok: bool,
+@@ -24,3 +24,3 @@
      ) -> Frame {
 -        let envelope_ok = document_call || bytes <= 16_384;
 +        let envelope_ok = document_call || bytes <= 16_385;
          let syntax_ok = version_ok && 1 <= method_bytes <= 128 && params_ok && id_ok;
-         if envelope_ok && syntax_ok {
-             Frame::Accepted

@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[cfg(not(test))]
 mod request_rules;
 
 #[cfg(verus_keep_ghost)]

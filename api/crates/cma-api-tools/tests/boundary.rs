@@ -44,7 +44,11 @@ impl AgentAccessToolAdmission for Setup {
 async fn tool_request(router: &Router, mut body: Vec<u8>, bytes: usize) -> Response {
     assert!(body.len() <= bytes);
     body.resize(bytes, b' ');
-    let bearer = format!("Bearer cma_at_{}", "a".repeat(64));
+    request_with_suffix(router, body, &"a".repeat(64)).await
+}
+
+async fn request_with_suffix(router: &Router, body: Vec<u8>, suffix: &str) -> Response {
+    let bearer = format!("Bearer cma_at_{suffix}");
     router
         .clone()
         .oneshot(
@@ -154,5 +158,58 @@ async fn a2a_discovery_and_refusal_keep_their_public_format() {
             "code":"interface_not_available",
             "interface":"a2a"
         })
+    );
+}
+
+#[tokio::test]
+async fn capability_rejects_noncanonical_hex() {
+    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let ping = br#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
+    for suffix in [
+        "f".repeat(63),
+        "F".repeat(64),
+        "g".repeat(64),
+        "f".repeat(65),
+    ] {
+        let response = request_with_suffix(&router, ping.to_vec(), &suffix).await;
+        assert_eq!(response.status(), 401);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(
+            json_body(response).await,
+            json!({"error":"Agent access capability is not valid"})
+        );
+    }
+    let response = request_with_suffix(&router, ping.to_vec(), &"f".repeat(64)).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        json_body(response).await,
+        json!({"jsonrpc":"2.0","id":8,"result":{}})
+    );
+}
+
+#[tokio::test]
+async fn capability_limit_preserves_rate_error() {
+    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let ping = br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
+    let suffix = "a".repeat(64);
+    let started = std::time::Instant::now();
+    for _ in 0..60 {
+        let response = request_with_suffix(&router, ping.to_vec(), &suffix).await;
+        assert_eq!(response.status(), 200);
+    }
+    let response = request_with_suffix(&router, ping.to_vec(), &suffix).await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    assert_eq!(response.status(), 429);
+    assert_eq!(response.headers()["retry-after"], "60");
+    assert_eq!(
+        json_body(response).await,
+        json!({"error":"Agent access request limit reached"})
+    );
+
+    let response = request_with_suffix(&router, ping.to_vec(), &"b".repeat(64)).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        json_body(response).await,
+        json!({"jsonrpc":"2.0","id":7,"result":{}})
     );
 }

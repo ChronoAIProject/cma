@@ -32,6 +32,26 @@ verus! {
             Frame::TooLarge
         }
     }
+
+    pub open spec fn rate_rule(active_identities: usize, used: Option<u16>, next: Option<u16>) -> bool {
+        let before = used.unwrap_or(0);
+        let may_enter = used.is_some() || active_identities < 1_024;
+        let may_take = may_enter && before < 60;
+        match next {
+            Some(count) => may_take && count as int == before + 1,
+            None => !may_take,
+        }
+    }
+
+    pub open spec fn window_rule(elapsed_ns: u128) -> bool {
+        elapsed_ns < 60_000_000_000
+    }
+
+    pub open spec fn capability_suffix_rule(bytes: Seq<u8>) -> bool {
+        bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len()
+            ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
+    }
+
 }
 
 /// Reserve six JSON bytes per document byte and a 16 KiB envelope.
@@ -74,4 +94,47 @@ pub fn classify_frame(
         return Frame::InvalidRequest;
     }
     Frame::Accepted
+}
+
+// Rule — Consume one slot in an existing window or open one when there is free identity capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rate_rule(active_identities, used, result)))]
+pub fn rate_admission(active_identities: usize, used: Option<u16>) -> Option<u16> {
+    if used.is_none() && active_identities >= 1024 {
+        return None;
+    }
+    let used = used.unwrap_or(0);
+    if used >= 60 {
+        return None;
+    }
+    Some(used + 1)
+}
+
+// Rule — Keep rate windows strictly younger than sixty seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == window_rule(elapsed_ns)))]
+pub fn rate_window_live(elapsed_ns: u128) -> bool {
+    elapsed_ns < 60_000_000_000
+}
+
+// Rule — Read exactly 64 lowercase hex digits as the suffix of an Agent Tools capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == capability_suffix_rule(bytes@)))]
+pub fn valid_capability_suffix(bytes: &[u8]) -> bool {
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= bytes.len() == 64,
+            forall|i: int| 0 <= i < index
+                ==> (48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

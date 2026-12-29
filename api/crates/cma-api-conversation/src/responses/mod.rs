@@ -74,10 +74,12 @@ pub fn router(state: crate::AgentConversationState) -> Router {
 pub struct ResponsesInterface;
 
 impl InterfaceProfile for ResponsesInterface {
+    // formal: no decision — Return the fixed responses profile identifier.
     fn interface_id(&self) -> &'static str {
         "responses"
     }
 
+    // formal: no decision — Return the profile's static operation list.
     fn operations(&self) -> &'static [Operation] {
         &[
             Operation::ManageAgents,

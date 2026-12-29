@@ -20,10 +20,12 @@ use crate::{InterfaceProfile, Operation};
 pub struct McpInterface;
 
 impl InterfaceProfile for McpInterface {
+    // formal: no decision — Return the fixed mcp profile identifier.
     fn interface_id(&self) -> &'static str {
         "mcp"
     }
 
+    // formal: no decision — Return the profile's static operation list.
     fn operations(&self) -> &'static [Operation] {
         &[]
     }
