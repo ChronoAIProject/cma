@@ -178,21 +178,21 @@ pub fn verifies(plan: &Value, expected: &str) -> bool {
 
 // formal: core — Emit only the allowlisted fields whose BSON integer gives a valid direction. | mongodb BSON | Iterate the driver document and project Int32 or Int64. | index_plan::rules::is_index_direction
 fn key_pattern(pattern: &Document, safe_fields: &[&str]) -> Map<String, Value> {
-    pattern
-        .iter()
-        .filter_map(|(key, value)| {
-            if !safe_fields.contains(&key.as_str()) {
-                return None;
-            }
-            let safe_key = key;
-            let direction = match value {
-                Bson::Int32(value) if is_index_direction(i64::from(*value)) => i64::from(*value),
-                Bson::Int64(value) if is_index_direction(*value) => *value,
-                _ => return None,
-            };
-            Some((safe_key.to_owned(), direction.into()))
-        })
-        .collect()
+    let mut output = Map::new();
+    for (key, value) in pattern {
+        if !safe_fields.contains(&key.as_str()) {
+            continue;
+        }
+        let direction = match value {
+            Bson::Int32(value) => i64::from(*value),
+            Bson::Int64(value) => *value,
+            _ => continue,
+        };
+        if is_index_direction(direction) {
+            output.insert(key.to_owned(), direction.into());
+        }
+    }
+    output
 }
 
 // formal: blocked — Read the exact BSON Int64 or widen Int32 for the given key. | mongodb BSON | Type dispatch and string-key lookup are in the BSON library. | index_plan::public_explain_projection_omits_unreviewed_values
@@ -217,17 +217,18 @@ trait SnakeCase {
 }
 
 impl SnakeCase for str {
-    // formal: core — Prefix every uppercase ASCII letter with underscore and render its lowercase spelling. | iterator collection | The loop collects formatted characters through standard UTF-8 and String APIs. | index_plan::rules::needs_label_separator
+    // formal: core — Prefix every uppercase ASCII letter with underscore and render its lowercase spelling. | string construction | The loop stores characters using standard UTF-8 and String APIs. | index_plan::rules::needs_label_separator
     fn to_snake_case(&self) -> String {
-        self.chars()
-            .map(|character| {
-                if needs_label_separator(character) {
-                    format!("_{}", character.to_ascii_lowercase())
-                } else {
-                    character.to_string()
-                }
-            })
-            .collect()
+        let mut output = String::new();
+        for character in self.chars() {
+            if needs_label_separator(character) {
+                output.push('_');
+                output.push(character.to_ascii_lowercase());
+            } else {
+                output.push(character);
+            }
+        }
+        output
     }
 }
 
