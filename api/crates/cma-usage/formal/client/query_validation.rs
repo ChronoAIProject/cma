@@ -1,5 +1,5 @@
 use cma_usage::{
-    blank_text, canonical_status_ranks, chart_steps, control_at, control_free, eligible_step,
+    blank_text, canonical_status_ranks, chart_steps, control_at, eligible_step,
     filter_identity, finalized_range, first_step, literal_text_bytes, no_control, normalized_search,
     opaque_id_bytes, option_limit, owner_limit, page_limit, prepare_report_input, report_resolution,
     requested_range, series_limit, GroupBy, QueryMessage, QueryRefusal, Range, ReportIdentity,
@@ -15,11 +15,18 @@ pub fn check_finalized_range() {
     assert(empty.from == 20 && empty.to == 20);
 }
 
+pub fn check_finalized_range_bounds(from: u64, to: u64, now: u64) {
+    let range = finalized_range(from, to, now);
+    assert(range.from == from && from <= range.to);
+    assert(from <= to ==> range.to <= to);
+    assert(from <= now as int - 120 ==> range.to <= now as int - 120);
+}
+
 pub fn check_requested_range() {
     let result = requested_range(None, None, 100_001);
-    assert(result == Ok(Range { from: 13_560, to: 99_960 })); // checks report_validation::requested_range_rule as requested_range with check_requested_range in report_query_validation::report_filter_normalization_and_precedence
+    assert(result == Ok(Range { from: 13_560, to: 99_960 }));
     let refused = requested_range(Some(1), Some(604_801), 604_800);
-    assert(refused == Err(QueryRefusal::Range));
+    assert(refused == Err(QueryRefusal::Range)); // checks report_validation::requested_range_rule as requested_range with check_requested_range in report_query_validation::report_filter_normalization_and_precedence
 }
 
 pub fn check_report_resolution() {
@@ -42,17 +49,37 @@ pub fn check_report_resolution() {
         }
     }
     assert(result == Err(QueryRefusal::Step(600))); // checks report_validation::report_resolution_rule as report_resolution with check_report_resolution in report_query_validation::report_filter_normalization_and_precedence
+    let selected = report_resolution(Range { from: 1, to: 604_801 }, Some(600));
+    assert(selected == Ok(600));
 }
 
 pub fn check_control_and_literal() {
-    let c1 = [194u8, 133];
-    assert(c1@ == seq![194u8, 133]);
+    let c1 = [194u8, 159];
+    assert(c1@ == seq![194u8, 159]);
     assert(control_at(c1@, 0));
-    assert(!control_free(c1@));
     let valid = no_control(&c1);
     assert(!valid); // checks report_validation::control_free as no_control with check_control_and_literal in report_query_validation::report_filter_normalization_and_precedence
-    let allowed = literal_text_bytes(&[120u8], false, 1);
-    assert(allowed); // checks report_validation::literal_text as literal_text_bytes with check_control_and_literal in report_query_validation::report_filter_normalization_and_precedence
+    let ordinary = no_control(&[b'x']);
+    assert(ordinary);
+}
+
+pub fn check_control_byte_refusal(bytes: &[u8], index: usize)
+    requires index < bytes.len(),
+{
+    let clean = no_control(bytes);
+    assert(bytes@[index as int] < 32 ==> !clean) by {
+        if bytes@[index as int] < 32 {
+            assert(control_at(bytes@, index as int));
+        }
+    }
+}
+
+pub fn check_literal_bounds() {
+    let spaces = [b' '];
+    let blank = literal_text_bytes(&spaces, true, 1);
+    assert(!blank); // checks report_validation::literal_text as literal_text_bytes with check_literal_bounds in report_query_validation::report_filter_normalization_and_precedence
+    let allowed = literal_text_bytes(&[b'x'], false, 1);
+    assert(allowed);
 }
 
 pub fn check_opaque_id() {
@@ -60,6 +87,11 @@ pub fn check_opaque_id() {
     let prefix = [115u8, 98, 120, 95];
     let result = opaque_id_bytes(&short, &prefix);
     assert(!result); // checks report_validation::opaque_id_rule as opaque_id_bytes with check_opaque_id in report_query_validation::report_filter_normalization_and_precedence
+    let valid = [b'a'; 32];
+    assert(valid@ =~= Seq::new(32, |_: int| b'a'));
+    assert forall |i: int| 0 <= i < 32 implies #[trigger] valid@[i] == b'a' by { }
+    let accepted = opaque_id_bytes(&valid, &[]);
+    assert(accepted);
 }
 
 pub fn check_page_limit() {
@@ -67,6 +99,15 @@ pub fn check_page_limit() {
     assert(result == Err(QueryRefusal::Page)); // checks report_validation::page_rule as page_limit with check_page_limit in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
     let result = page_limit(None, Some(4096), false, false);
     assert(result == Ok(50));
+}
+
+pub fn check_page_precedence(limit: u16, cursor_len: usize, owner_sort: bool, admin: bool) {
+    let result = page_limit(Some(limit), Some(cursor_len), owner_sort, admin);
+    assert((limit == 0 || limit > 200 || cursor_len > 4096) ==> result == Err(QueryRefusal::Page));
+    assert((1 <= limit <= 200 && cursor_len <= 4096 && owner_sort && !admin)
+        ==> result == Err(QueryRefusal::Forbidden));
+    assert((1 <= limit <= 200 && cursor_len <= 4096 && (!owner_sort || admin))
+        ==> result == Ok(limit));
 }
 
 pub fn check_series_limit() {
@@ -96,28 +137,37 @@ pub fn check_filter_identity() {
     let short = [115u8, 98, 120, 95, 48];
     let result = filter_identity(Some(&short), None, Some(&[]), true, None, false);
     assert(result == Err(QueryRefusal::Resource)); // checks report_validation::filter_identity_rule as filter_identity with check_filter_identity in report_query_validation::report_filter_normalization_and_precedence
+    let valid = filter_identity(None, None, None, false, None, false);
+    assert(valid == Ok(()));
 }
 
 pub fn check_normalized_search() {
     let c1 = [194u8, 133];
     assert(c1@ == seq![194u8, 133]);
     assert(control_at(c1@, 0));
-    assert(!control_free(c1@));
     let result = normalized_search(&c1, false);
     assert(result == Err(QueryRefusal::Search)); // checks report_validation::normalized_search_rule as normalized_search with check_normalized_search in report_query_validation::report_filter_normalization_and_precedence
+    let empty = normalized_search(&[], true);
+    assert(empty == Ok(()));
 }
 
 pub fn check_status_ranks() {
-    let ranks = [8u8, 1, 8, 7];
-    assert(ranks@ == seq![8u8, 1, 8, 7]);
+    let ranks = [8u8, 1, 8, 7, 9];
+    assert(ranks@ == seq![8u8, 1, 8, 7, 9]);
     let ordered = canonical_status_ranks(&ranks);
-    assert(ordered@.contains(1u8) && ordered@.contains(7u8) && ordered@.contains(8u8) && !ordered@.contains(2u8)); // checks report_validation::status_ranks_rule as canonical_status_ranks with check_status_ranks in report_query_validation::report_filter_normalization_and_precedence
+    assert(ordered@.contains(1u8) && ordered@.contains(7u8) && ordered@.contains(8u8) && !ordered@.contains(9u8)); // checks report_validation::status_ranks_rule as canonical_status_ranks with check_status_ranks in report_query_validation::report_filter_normalization_and_precedence
+    assert forall |i: int, j: int| 0 <= i < j < ordered.len() implies #[trigger] ordered@[i] < #[trigger] ordered@[j] by { }
 }
 
 pub fn check_blank_text() {
     let blank = blank_text("");
     proof { reveal_strlit(""); }
-    assert(blank); // checks report_validation::blank_rule as blank_text with check_blank_text in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+    assert(blank);
+    let word = blank_text("x");
+    proof { reveal_strlit("x"); }
+    assert("x"@[0] == 'x');
+    assert(!cma_usage::completeness_contract::unicode_whitespace('x'));
+    assert(!word); // checks report_validation::blank_rule as blank_text with check_blank_text in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
 }
 
 pub fn check_report_input_priority() {
@@ -133,6 +183,11 @@ pub fn check_query_message() {
     assert(error matches QueryMessage::Step(seconds) && seconds == 600); // checks report_validation::query_message_rule as query_message with check_query_message in report_query_validation::report_filter_normalization_and_precedence
     let error = QueryRefusal::Forbidden.message();
     assert(error is Forbidden);
+}
+
+pub fn check_minimum_resolution_message(minimum: u64) {
+    let message = QueryRefusal::Step(minimum).message();
+    assert(message matches QueryMessage::Step(seconds) && seconds == minimum);
 }
 
 }
