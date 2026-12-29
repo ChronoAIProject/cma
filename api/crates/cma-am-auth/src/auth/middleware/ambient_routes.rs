@@ -1,3 +1,33 @@
+pub(super) fn account_reader(
+    request: &axum::extract::Request,
+    resolved: &super::super::RequestAuth,
+    verified_proxy: bool,
+) -> Option<layer2_core::account_deletion::AccountReadAuthority> {
+    use layer2_core::{account_deletion::AccountReadAuthority, Capability};
+    if request.method() != axum::http::Method::GET || verified_proxy {
+        return None;
+    }
+    let (id, _) = resolved.account_key()?;
+    let path = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()?
+        .as_str();
+    match path {
+        "/api/v1/account/quota"
+        | "/api/v1/account/legal-consent"
+        | "/api/v1/account/deletion"
+        | "/auth/session" => {}
+        "/api/v1/account/privacy-export"
+        | "/api/v1/account/privacy-export/agents/{id}/transcript"
+            if resolved.authorization.allows(Capability::UseOwnSandboxes) => {}
+        _ => return None,
+    }
+    if path != "/auth/session" {
+        tracing::info!(actor = "agent_key", route = path, key_id_sha256 = %super::super::identity::key_digest(id), "Personal account read requested");
+    }
+    Some(AccountReadAuthority::verified(resolved.subject.clone()))
+}
+
 pub(super) fn bypasses_ambient_auth(path: &str) -> bool {
     // Recovery routes validate their own authority without requiring an old login.
     if matches!(

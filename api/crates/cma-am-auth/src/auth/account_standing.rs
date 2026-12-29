@@ -234,24 +234,6 @@ pub(super) fn allowed_while_erasing(method: &str, path: &str) -> bool {
     )
 }
 
-impl RequestAuth {
-    /// Only direct service introspection proves a personal key here. Neither
-    /// a forwarded identity nor a binding supplies independent account access.
-    pub(super) fn account_key(&self) -> Option<(&str, Option<std::time::SystemTime>)> {
-        use layer2_core::sandbox::agent_io::ApprovalOrigin;
-        match (&self.credential_source, &self.approval_origin) {
-            (
-                CredentialSource::Independent { expires_at },
-                ApprovalOrigin::AgentKey {
-                    id: Some(id),
-                    sha256: Some(_),
-                },
-            ) if self.binding.is_none() => Some((id, *expires_at)),
-            _ => None,
-        }
-    }
-}
-
 impl AuthState {
     pub fn with_account_standing(
         mut self: Arc<Self>,
