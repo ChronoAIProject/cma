@@ -490,6 +490,21 @@ fn deadline(started: Instant, now_ms: i64, expires_ms: i64) -> Result<Instant, O
     }
 }
 
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
+    let started = Instant::now();
+    let future = started + Duration::from_millis(1);
+    assert_eq!(deadline(started, 99, 100), Ok(future));
+    assert_eq!(deadline(started, 100, 100), Err(OwnershipError::Stale));
+    assert_eq!(
+        deadline(started, i64::MIN, i64::MAX),
+        Err(OwnershipError::Stale),
+    );
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_eq!(deadline(started, 99, 100), Err(OwnershipError::Stale));
+}
+
 pub async fn bounded<T>(
     operation: impl std::future::Future<Output = Result<T, OwnershipError>>,
 ) -> Result<T, OwnershipError> {

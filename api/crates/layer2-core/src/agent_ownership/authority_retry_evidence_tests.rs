@@ -59,3 +59,97 @@ async fn observer_cannot_be_installed_after_receiver_registration() {
     assert!(authority.observe_retry_evidence().is_none());
     assert!(authority.retry_evidence.get().is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn challenged_renewal_preserves_the_error_and_retains_the_rejected_write() {
+    use crate::agent_ownership::OwnershipLease;
+
+    for (field, expected) in [
+        ("agent", "renewal returned a different ownership token"),
+        ("instance", "renewal returned a different ownership token"),
+        ("epoch", "renewal returned a different ownership token"),
+        ("protocol", "renewal returned a different ownership token"),
+        ("deadline", "renewal returned an invalid deadline"),
+    ] {
+        let authority = authority();
+        let mut changed = authority.token.clone();
+        match field {
+            "agent" => changed.agent_id = crate::AgentId("other-agent".into()),
+            "instance" => changed.instance_id = "other-manager".into(),
+            "epoch" => changed.epoch = 2,
+            "protocol" => changed.protocol = 2,
+            "deadline" => (),
+            _ => unreachable!(),
+        }
+        let until = authority.established_deadline().unwrap();
+        let first = authority
+            .renew_challenged_owner(
+                Box::pin(async move {
+                    Ok(Some(OwnershipLease {
+                        token: changed,
+                        expires_at_ms: 0,
+                    }))
+                }),
+                until,
+            )
+            .await;
+        assert_eq!(first, Err(OwnershipError::Invalid(expected.into())));
+        let retained = authority
+            .renew_challenged_owner(
+                Box::pin(async { panic!("a rejected renewal must retain the first write") }),
+                until,
+            )
+            .await;
+        assert_eq!(retained, first);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn challenged_renewal_replaces_a_valid_write_and_refuses_revoked_authority() {
+    use crate::agent_ownership::OwnershipLease;
+
+    let authority = authority();
+    let until = authority.established_deadline().unwrap();
+    for expires_at_ms in [1, 2] {
+        let receipt = OwnershipLease {
+            token: authority.token.clone(),
+            expires_at_ms,
+        };
+        let reply = receipt.clone();
+        assert_eq!(
+            authority
+                .renew_challenged_owner(Box::pin(async { Ok(Some(reply)) }), until)
+                .await,
+            Ok(receipt),
+        );
+    }
+    authority.revoke();
+    assert_eq!(
+        authority
+            .renew_challenged_owner(
+                Box::pin(async { panic!("revoked authority must refuse before starting a write") }),
+                until,
+            )
+            .await,
+        Err(OwnershipError::Stale),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_renewal_cannot_revive_expired_or_revoked_authority() {
+    use std::time::Duration;
+
+    let live = authority();
+    let now = Instant::now();
+    let next = now + Duration::from_secs(1);
+    assert_eq!(live.renew_until(next), Ok(()));
+    assert_eq!(live.established_deadline(), Some(next));
+    assert_eq!(live.renew_until(now), Err(OwnershipError::Stale));
+    assert_eq!(live.first_retirement_source(), Some("renewal_deadline"));
+    assert_eq!(live.renew_until(next), Err(OwnershipError::Stale));
+    assert_eq!(live.first_retirement_source(), Some("renewal_deadline"));
+
+    let expired = Authority::new(live.token.clone(), now);
+    assert_eq!(expired.renew_until(next), Err(OwnershipError::Stale));
+    assert_eq!(expired.first_retirement_source(), Some("lease_expired"));
+}
