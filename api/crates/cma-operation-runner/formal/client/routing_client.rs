@@ -1,5 +1,6 @@
 use cma_operation_runner::routing::{
-    is_rank_zero, membership_publication, select_routing_members, valid_routing_identity, work_scope,
+    is_rank_zero, membership_publication, select_routing_members, selected_prefix, usable_identity_at,
+    valid_routing_identity, work_scope,
 };
 use cma_sandbox_domain::ownership::Member;
 
@@ -38,27 +39,40 @@ pub fn check_routing_identity(ordered: &[&Member], index: usize, id: String)
         && (index == 0 || ordered@[index - 1].instance_id@ != ordered@[index as int].instance_id@)));
 }
 
-pub fn check_routing_members(ordered: &[&Member], now_ms: i64, id: String)
-    requires id@ == "member-a"@,
+pub fn check_routing_members(ordered: &[&Member], index: usize, now_ms: i64, id: String, empty: String)
+    requires id@ == "member-a"@, empty@.len() == 0,
 {
     let denied = Member {
-        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 21,
+        instance_id: empty, protocol: 1, relay_address: String::new(), expires_at_ms: 21,
         draining: true, owned_agents: 3, max_owned_agents: 3,
     };
-    let rejected = select_routing_members(&[&denied], 21);
+    let invalid = [&denied];
+    let observed: &[&Member] = &invalid;
+    let rejected = select_routing_members(observed, 21);
+    assert(!usable_identity_at(observed@, 0));
     assert(rejected is None); // checks routing_members_result with check_routing_members in routing_cases::ordered_selection_refuses_invalid_identity_before_dropping_members
     proof { reveal_strlit("member-a"); }
     let admitted = Member { draining: false, instance_id: id, ..denied };
-    let selected = select_routing_members(&[&admitted], 20);
+    let valid = [&admitted];
+    let observed: &[&Member] = &valid;
+    assert forall|i: int| 0 <= i < observed@.len() implies #[trigger] usable_identity_at(observed@, i) by {
+        assert(i == 0);
+    }
+    proof { reveal_with_fuel(selected_prefix, 2); }
+    let selected = select_routing_members(observed, 20);
     assert(selected is Some && selected->Some_0@.len() == 1 && selected->Some_0@[0] == &admitted);
-    let expired = select_routing_members(&[&admitted], 21);
+    let expired = select_routing_members(observed, 21);
     assert(expired is Some && expired->Some_0@.len() == 0);
 
     let result = select_routing_members(ordered, now_ms);
-    assert((result is None) == exists|i: int| 0 <= i < ordered@.len() && (
-        (#[trigger] ordered@[i]).instance_id@.len() == 0
-        || (i > 0 && ordered@[i].instance_id@ == ordered@[i - 1].instance_id@)
-    ));
+    if index < ordered.len() {
+        assert(result is Some ==> ordered@[index as int].instance_id@.len() > 0) by {
+            if result is Some { assert(usable_identity_at(ordered@, index as int)); }
+        }
+        assert(result is Some && index > 0 ==> ordered@[index - 1].instance_id@ != ordered@[index as int].instance_id@) by {
+            if result is Some { assert(usable_identity_at(ordered@, index as int)); }
+        }
+    }
 }
 
 pub fn check_rank_zero(rank: Option<usize>) {
