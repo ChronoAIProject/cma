@@ -1,4 +1,5 @@
 use super::*;
+use crate::status::parse_rss_kib;
 use std::{
     alloc::{GlobalAlloc, System},
     cell::Cell,
@@ -59,7 +60,7 @@ fn the_recorded_bad_allocator_cannot_pass_the_bound() {
 
 #[test]
 fn completion_at_or_after_the_deadline_is_a_failure() {
-    let deadline = DEADLINE;
+    let deadline = Duration::from_secs(120);
     assert!(check_deadline(deadline - Duration::from_nanos(1)).is_ok());
     for elapsed in [deadline, deadline + Duration::from_nanos(1), Duration::MAX] {
         let error = check_deadline(elapsed).unwrap_err();
@@ -76,6 +77,14 @@ fn payload_ownership_covers_alignment_realloc_foreign_free_and_failed_handoff() 
     let _guard = BLOCK_TEST_LOCK.lock().unwrap();
     assert_eq!(LIVE.load(Ordering::Acquire), 0);
     assert!(Block::new(31, 3, false).is_err());
+    let Err(too_large) = Block::new(isize::MAX as usize, 1, false) else {
+        panic!("the enlarged layout must fit the allocator limit");
+    };
+    assert_eq!(too_large.kind(), io::ErrorKind::Other);
+    let Err(zero) = Block::new(0, 8, true) else {
+        panic!("a zero-length layout must never reach the global allocator");
+    };
+    assert_eq!(zero.to_string(), "allocator test block has invalid size");
     assert_eq!(LIVE.load(Ordering::Acquire), 0);
     let blocks = [false, true]
         .into_iter()
@@ -374,7 +383,11 @@ fn allocation_or_resize_refusal_releases_a_partially_built_round() {
             149,
             "allocator refused bounded test block",
         ),
-        (Refusal::Resize, 150, "allocator refused bounded test resize"),
+        (
+            Refusal::Resize,
+            150,
+            "allocator refused bounded test resize",
+        ),
     ] {
         assert_eq!(LIVE.load(Ordering::Acquire), 0);
         assert!(REFUSAL.replace(Some((refusal, live_at_refusal))).is_none());
@@ -408,8 +421,14 @@ fn exercise_refuses_a_disconnected_worker_after_partial_delivery() {
     drop(acknowledge);
 
     let result = exercise(&senders, &done, Instant::now());
-    assert!(matches!(third_receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    assert!(matches!(fourth_receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(matches!(
+        third_receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    assert!(matches!(
+        fourth_receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
     drop(senders);
     worker.join().unwrap();
 
@@ -447,4 +466,176 @@ fn exercise_refuses_missing_acknowledgements_after_delivery() {
     assert_eq!(error.kind(), io::ErrorKind::Other);
     assert_eq!(error.to_string(), "allocator worker did not finish");
     assert_eq!(LIVE.load(Ordering::Acquire), 0);
+}
+
+fn assert_refusal(error: io::Error, message: &str) {
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert_eq!(error.raw_os_error(), None);
+    assert_eq!(error.to_string(), message);
+}
+
+#[test]
+fn status_rules_require_exact_prefix_unit_and_unsigned_value() {
+    for (status, expected) in [
+        ("VmRSS: 0 kB\n", 0),
+        ("Name:\tworker\r\nVmRSS:\u{2003}+0049\u{a0}kB\t\r\n", 49),
+        ("VmRSS:51kB\nVmRSS: 99 MB\n", 51),
+        (" VmRSS: 1 kB\nVmRSSs: 2 kB\nvmrss: 3 kB\nVmRSS: 4 kB", 4),
+    ] {
+        assert_eq!(
+            status::parse_rss_kib(status).unwrap(),
+            expected,
+            "{status:?}"
+        );
+    }
+    assert_eq!(
+        status::parse_rss_kib(&format!("VmRSS: {} kB", usize::MAX)).unwrap(),
+        usize::MAX
+    );
+    assert_refusal(
+        status::parse_rss_kib(&format!("VmRSS: {}0 kB", usize::MAX)).unwrap_err(),
+        "VmRSS in KiB is unavailable",
+    );
+    let first_overflow = usize::MAX as u128 + 1;
+    assert_refusal(
+        status::parse_rss_kib(&format!("VmRSS: {first_overflow} kB")).unwrap_err(),
+        "VmRSS in KiB is unavailable",
+    );
+    for status in [
+        "",
+        "VmSize: 3 kB",
+        "VmRS",
+        "VmRSS: 5 KB",
+        "VmRSS: 5 kB extra",
+        "VmRSS: kB",
+        "VmRSS: + kB",
+        "VmRSS: -0 kB",
+        "VmRSS: １ kB",
+        "VmRSS: 1_0 kB",
+        "VmRSS: 1 0 kB",
+        "VmRSS: + 10 kB",
+        "VmRSS: invalid kB\nVmRSS: 22 kB",
+        "VmRSS: 6 MB\nVmRSS: 22 kB",
+    ] {
+        assert_refusal(
+            status::parse_rss_kib(status).unwrap_err(),
+            "VmRSS in KiB is unavailable",
+        );
+    }
+    assert_eq!(
+        status::parse_affinity("Cpus_allowed_list: \t2-3,8\r\nCpus_allowed_list: 99\n").unwrap(),
+        "2-3,8"
+    );
+    assert_eq!(
+        status::parse_affinity("Cpus_allowed_list: \nCpus_allowed_list: 2-3").unwrap(),
+        ""
+    );
+    assert_refusal(
+        status::parse_affinity("Cpus_allowed:\t3\n Cpus_allowed_list: 2").unwrap_err(),
+        "CPU affinity is unavailable",
+    );
+}
+
+#[test]
+fn bounds_include_the_last_valid_readings_and_refuse_the_next() {
+    assert!(rules::no_live_blocks(0));
+    assert!(!rules::no_live_blocks(1));
+    assert!(!rules::no_live_blocks(usize::MAX));
+    assert!(rules::before_deadline(119));
+    assert!(!rules::before_deadline(120));
+    assert!(!rules::before_deadline(121));
+    assert!(!rules::before_deadline(u64::MAX));
+    assert_eq!(rules::retained_growth(4096, 4095), 0);
+    assert_eq!(rules::retained_growth(4096, 4096), 0);
+    assert_eq!(rules::retained_growth(4096, 4097), 1);
+    assert_eq!(rules::retained_growth(4096, 28672), 24576);
+    assert_eq!(rules::retained_growth(0, usize::MAX), usize::MAX);
+    assert!(rules::within_retention_limit(24575));
+    assert!(rules::within_retention_limit(24576));
+    assert!(!rules::within_retention_limit(24577));
+    assert!(!rules::within_retention_limit(usize::MAX));
+    assert_eq!(rules::peak_retention(103, 36), 103);
+    assert_eq!(rules::peak_retention(103, 103), 103);
+    assert_eq!(rules::peak_retention(36, 103), 103);
+}
+
+#[test]
+fn workload_cycles_sizes_and_only_grows_selected_aligned_blocks() {
+    use rules::AllocationStep::{Keep, Refuse, Resize};
+
+    assert_eq!(
+        (rules::ROUNDS, rules::WORKERS, rules::BLOCKS),
+        (4096, 4, 128)
+    );
+    for (item, expected) in [
+        (0, (31, 64, true)),
+        (1, (63, 8, false)),
+        (2, (127, 8, false)),
+        (3, (255, 8, true)),
+        (4, (511, 8, false)),
+        (5, (1023, 8, false)),
+        (6, (2047, 8, true)),
+        (7, (4095, 64, false)),
+        (8, (8191, 8, false)),
+        (9, (16351, 8, true)),
+        (10, (32735, 8, false)),
+        (11, (31, 8, false)),
+        (21, (32735, 64, true)),
+    ] {
+        assert_eq!(rules::block_dimensions(0, 0, item), expected, "{item}");
+    }
+    assert_eq!(rules::block_dimensions(1, 0, 0), (63, 64, true));
+    assert_eq!(rules::block_dimensions(0, 1, 0), (63, 64, true));
+    assert_eq!(rules::block_dimensions(4095, 3, 127), (63, 8, false));
+    assert_eq!(rules::grown_size(0), Some(7));
+    assert_eq!(rules::grown_size(1), Some(8));
+    assert_eq!(rules::grown_size(31), Some(38));
+    assert_eq!(rules::grown_size(usize::MAX - 7), Some(usize::MAX));
+    assert_eq!(rules::grown_size(usize::MAX - 6), None);
+    assert!(matches!(
+        rules::allocation_step(None::<usize>, false),
+        Refuse
+    ));
+    assert!(matches!(
+        rules::allocation_step(None::<usize>, true),
+        Refuse
+    ));
+    assert!(matches!(rules::allocation_step(Some(71), false), Keep(71)));
+    assert!(matches!(rules::allocation_step(Some(73), true), Resize(73)));
+}
+
+#[test]
+fn lifecycle_keeps_exact_checkpoints_and_failure_precedence() {
+    use rules::Checkpoint;
+    use rules::CompletionError::{Reported, WorkerPanicked};
+
+    let mut warmup = Vec::new();
+    let mut samples = Vec::new();
+    assert_eq!(rules::WARMUP, 256);
+    for completed in 1..=4096 {
+        match rules::checkpoint(completed) {
+            Checkpoint::None => {}
+            Checkpoint::Baseline => warmup.push(completed),
+            Checkpoint::Retention => samples.push(completed),
+        }
+    }
+    assert_eq!(warmup, [256]);
+    assert_eq!(samples, [512, 1024, 1536, 2048, 2560, 3072, 3584, 4096]);
+    for worker_failed in [false, true] {
+        for sampled in [Err("final sample failed"), Ok(43)] {
+            assert!(matches!(
+                rules::complete_workers(Err("exercise failed"), worker_failed, sampled),
+                Err(Reported("exercise failed"))
+            ));
+            let finished = rules::complete_workers(Ok(37), worker_failed, sampled);
+            if worker_failed {
+                assert!(matches!(finished, Err(WorkerPanicked)));
+            } else {
+                match sampled {
+                    Err(_) => assert!(matches!(finished, Err(Reported("final sample failed")))),
+                    Ok(_) => assert!(matches!(finished, Ok((37, 43)))),
+                }
+            }
+        }
+    }
 }

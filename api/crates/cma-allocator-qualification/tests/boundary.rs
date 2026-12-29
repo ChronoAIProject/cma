@@ -19,6 +19,7 @@ enum Probe {
 thread_local! {
     // Const cells have no destructor and need no heap allocation in the hooks.
     static CALLER_PROBE: Cell<Option<Probe>> = const { Cell::new(None) };
+    static RESIZE_ATTEMPTED: Cell<bool> = const { Cell::new(false) };
     static WATCH_FIRST_BLOCK: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -70,6 +71,16 @@ unsafe impl GlobalAlloc for TestAllocator {
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if layout.size() == 31
+            && layout.align() == 64
+            && new_size == 38
+            && matches!(
+                CALLER_PROBE.try_with(Cell::get),
+                Ok(Some(Probe::RefuseAllocation))
+            )
+        {
+            let _ = RESIZE_ATTEMPTED.try_with(|attempted| attempted.set(true));
+        }
         let watched = ptr::eq(WATCHED_BLOCK.load(Relaxed), block);
         if watched {
             // SAFETY: The caller owns the watched, initialized allocation and
@@ -120,6 +131,7 @@ struct Free {
 fn qualify_with_probe(probe: Probe) -> (io::Result<()>, Option<Free>, bool) {
     FREED_SIZE.store(0, Relaxed);
     RESIZE_SAW_COMMITTED_BYTES.store(false, Relaxed);
+    RESIZE_ATTEMPTED.set(false);
     CALLER_PROBE.set(Some(probe));
     WATCH_FIRST_BLOCK.set(true);
     let result = run();
@@ -199,7 +211,11 @@ fn public_run_checks_foreign_frees_and_propagates_failures() {
         "allocator refused bounded test block",
     );
     assert_eq!(free, None);
-    assert!(!committed, "allocation refusal must not attempt resize");
+    assert!(!committed, "a refused allocation has no committed bytes");
+    assert!(
+        !RESIZE_ATTEMPTED.get(),
+        "allocation refusal must not attempt resize"
+    );
 
     let (result, free, committed) = qualify_with_probe(Probe::RefuseResize);
     assert_refusal(

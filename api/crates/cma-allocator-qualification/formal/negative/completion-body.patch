@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -206,2 +206,3 @@
+     match exercised {
++        Err(_) if worker_failed => Err(CompletionError::WorkerPanicked),
+         Err(error) => Err(CompletionError::Reported(error)),
