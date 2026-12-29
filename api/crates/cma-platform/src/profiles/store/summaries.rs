@@ -15,22 +15,37 @@ pub struct ProfileSummary<T> {
     pub latest_revision: Option<PublishedProfileSummary>,
 }
 
-macro_rules! publication_summary {
-    ($revision:ty) => {
-        impl From<&$revision> for PublishedProfileSummary {
-            fn from(value: &$revision) -> Self {
-                Self {
-                    revision: value.revision,
-                    digest: value.digest.clone(),
-                    published_at: value.published_at.clone(),
-                }
-            }
+impl PublishedProfileSummary {
+    // formal: no decision — Keep the revision, digest and publication timestamp.
+    fn new(revision: u32, digest: &str, published_at: &str) -> Self {
+        Self {
+            revision,
+            digest: digest.to_owned(),
+            published_at: published_at.to_owned(),
         }
-    };
+    }
 }
-publication_summary!(AgentProfileRevision);
-publication_summary!(WorkspaceProfileRevision);
-publication_summary!(SandboxProfileRevision);
+
+impl From<&AgentProfileRevision> for PublishedProfileSummary {
+    // formal: no decision — Carry the supplied revision's publication fields.
+    fn from(value: &AgentProfileRevision) -> Self {
+        Self::new(value.revision, &value.digest, &value.published_at)
+    }
+}
+
+impl From<&WorkspaceProfileRevision> for PublishedProfileSummary {
+    // formal: no decision — Carry the supplied revision's publication fields.
+    fn from(value: &WorkspaceProfileRevision) -> Self {
+        Self::new(value.revision, &value.digest, &value.published_at)
+    }
+}
+
+impl From<&SandboxProfileRevision> for PublishedProfileSummary {
+    // formal: no decision — Carry the supplied revision's publication fields.
+    fn from(value: &SandboxProfileRevision) -> Self {
+        Self::new(value.revision, &value.digest, &value.published_at)
+    }
+}
 
 macro_rules! memory_summary_page {
     ($method:ident, $profiles:ident, $revisions:ident, $profile:ty) => {

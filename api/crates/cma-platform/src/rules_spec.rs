@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 
 pub open spec fn optional_limit(value: Option<u16>, maximum: int) -> bool {
@@ -142,16 +144,6 @@ pub open spec fn power_of_ten(i: nat) -> int
     if i == 0 { 1 } else { 10 * power_of_ten((i - 1) as nat) }
 }
 
-pub proof fn power_of_ten_bound(i: nat)
-    requires i <= 17,
-    ensures 0 < power_of_ten(i) <= 100_000_000_000_000_000,
-{
-    reveal_with_fuel(power_of_ten, 19);
-    assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7
-        || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i == 13 || i == 14
-        || i == 15 || i == 16 || i == 17);
-}
-
 pub open spec fn decimal_value(bytes: Seq<u8>) -> int
     decreases bytes.len(),
 {
@@ -175,19 +167,6 @@ pub open spec fn release_spelling(bytes: Seq<u8>, dot: int) -> bool {
     0 < dot < bytes.len() - 1 && bytes[dot] == b'.'
         && valid_decimal(bytes.subrange(0, dot))
         && valid_decimal(bytes.subrange(dot + 1, bytes.len() as int))
-}
-
-pub proof fn unique_release_separator(bytes: Seq<u8>, first: int, candidate: int)
-    requires first_dot(bytes, first), release_spelling(bytes, candidate),
-    ensures first == candidate,
-{
-    if candidate < first {
-        assert(bytes[candidate] != b'.');
-    } else if first < candidate {
-        let major = bytes.subrange(0, candidate);
-        assert(major[first] == bytes[first]);
-        assert(decimal_digit(major[first]));
-    }
 }
 
 pub open spec fn release_key_rule(bytes: Seq<u8>, result: Option<(u64, u64)>) -> bool {

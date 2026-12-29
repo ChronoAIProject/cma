@@ -1,6 +1,6 @@
 #![feature(proc_macro_hygiene)]
 
-use cma_platform::*;
+use cma_platform::rules::*;
 use vstd::prelude::*;
 
 verus! {
@@ -315,15 +315,15 @@ pub fn check_turn_headroom() {
 pub fn check_budget_policy_values() {
     let mut policy = example_policy();
     policy.turn_limit = 4;
-    let actual = cma_platform::budget::policy_values_valid(&policy);
-    assert(!actual); // checks budget::policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
+    let actual = cma_platform::budget::values::policy_values_valid(&policy);
+    assert(!actual); // checks budget::values::policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
 }
 
 pub fn check_request_quote() {
     let policy = example_policy();
     let fingerprint = [b'A'; 64];
-    let actual = cma_platform::budget::quote_request(&policy, 7, true, 9, 3, &fingerprint);
-    assert(actual == Ok(41)); // checks budget::request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
+    let actual = cma_platform::budget::values::quote_request(&policy, 7, true, 9, 3, &fingerprint);
+    assert(actual == Ok(41)); // checks budget::values::request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
 }
 
 pub fn check_cloud_policy() {
@@ -344,7 +344,7 @@ pub fn check_platform_levels() {
 }
 
 pub fn check_platform_values() {
-    use cma_platform::budget::{validate_platform_values, BudgetError, PlatformBudgetPolicy};
+    use cma_platform::budget::{platform::validate_platform_values, BudgetError, PlatformBudgetPolicy};
     let policy = PlatformBudgetPolicy {
         period_cap: 101, period_start: String::new(), period_end: String::new(),
         warning_percent: 90, stop_percent: 90, protected_reserve: 4, lag_allowance: 3, cloud: None,

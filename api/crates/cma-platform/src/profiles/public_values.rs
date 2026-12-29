@@ -15,9 +15,11 @@ pub trait PublicValueScanner: std::fmt::Debug + Send + Sync {
 }
 
 // Deterministic fixtures never invoke the production scanner or contain credentials.
-#[cfg(any(test, feature = "test-support"))]
+type PublicValuePatterns<const N: usize> = [String; N];
+
+#[doc(hidden)]
 #[async_trait]
-impl<const N: usize> PublicValueScanner for [String; N] {
+impl<const N: usize> PublicValueScanner for PublicValuePatterns<N> {
     async fn scan(&self, variables: &[EnvironmentVariable]) -> Result<(), PublicValueScanError> {
         for variable in variables {
             if self

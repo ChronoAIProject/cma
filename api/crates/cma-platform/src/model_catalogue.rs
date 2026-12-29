@@ -64,7 +64,7 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
 
 /// Chrono's catalogue mixes text and image models without capability metadata.
 /// Keep this admitted ID contract aligned with the managed ACP catalogue:
-/// ^gpt-[0-9][A-Za-z0-9._-]*$ or codex-auto-review. Entries are still discovered
+/// `^gpt-[0-9][A-Za-z0-9._-]*$` or `codex-auto-review`. Entries are still discovered
 /// from the exact Sandbox service; this predicate never adds catalogue rows.
 fn agent_model(id: &str) -> bool {
     id == "codex-auto-review"

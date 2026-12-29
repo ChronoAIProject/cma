@@ -5,6 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_RELAY_REQUESTS: u16 = 4096;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -265,7 +276,6 @@ pub fn release_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> 
     while index < end {
         let byte = bytes[index];
         if !byte.is_ascii_digit() {
-            #[cfg(verus_keep_ghost)]
             proof! {
                 let digits = bytes@.subrange(start as int, end as int);
                 assert(digits[(index - start) as int] == byte);
@@ -273,9 +283,16 @@ pub fn release_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> 
             }
             return None;
         }
-        #[cfg(verus_keep_ghost)]
         proof! {
-            power_of_ten_bound((index - start) as nat);
+            let count = (index - start) as nat;
+            reveal_with_fuel(power_of_ten, 19);
+            assert(count <= 17);
+            assert(count == 0 || count == 1 || count == 2 || count == 3
+                || count == 4 || count == 5 || count == 6 || count == 7
+                || count == 8 || count == 9 || count == 10 || count == 11
+                || count == 12 || count == 13 || count == 14 || count == 15
+                || count == 16 || count == 17);
+            assert(0 < power_of_ten(count) <= 100_000_000_000_000_000);
             assert(power_of_ten((index + 1 - start) as nat)
                 == 10 * power_of_ten((index - start) as nat));
             let prefix = bytes@.subrange(start as int, (index + 1) as int);
@@ -295,11 +312,16 @@ pub fn release_key(bytes: &[u8]) -> Option<(u64, u64)> {
         return None;
     }
     let dot = release_separator(bytes);
-    #[cfg(verus_keep_ghost)]
     proof! {
         assert forall|candidate: int| #[trigger] release_spelling(bytes@, candidate)
             implies candidate == dot by {
-            unique_release_separator(bytes@, dot as int, candidate);
+            if candidate < dot {
+                assert(bytes@[candidate] != b'.');
+            } else if dot < candidate {
+                let major = bytes@.subrange(0, candidate);
+                assert(major[dot as int] == bytes@[dot as int]);
+                assert(decimal_digit(major[dot as int]));
+            }
         }
     }
     if dot == 0 || dot >= bytes.len() - 1 {
@@ -307,7 +329,6 @@ pub fn release_key(bytes: &[u8]) -> Option<(u64, u64)> {
     }
     let major = release_component(bytes, 0, dot)?;
     let minor = release_component(bytes, dot + 1, bytes.len())?;
-    #[cfg(verus_keep_ghost)]
     proof! { assert(release_spelling(bytes@, dot as int)); }
     Some((major, minor))
 }
@@ -360,7 +381,6 @@ pub fn spend_levels(
     reserve: u64,
     lag: u64,
 ) -> Option<(u64, u64, u64)> {
-    #[cfg(verus_keep_ghost)]
     proof! {
         assert((cap as int) * (stop_percent as int) <= u128::MAX
             && (cap as int) * (warning_percent as int) <= u128::MAX) by (nonlinear_arith)

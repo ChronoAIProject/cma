@@ -174,7 +174,6 @@ pub trait RuntimeSwitchStore: Send + Sync {
 mod service;
 pub use service::{RuntimeSwitchService, SwitchStatus};
 
-#[cfg(any(test, feature = "test-support"))]
 pub mod memory;
 
 #[cfg(test)]

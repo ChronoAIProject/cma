@@ -1,6 +1,3 @@
-#[cfg(not(verus_keep_ghost))]
-use serde::{Deserialize, Serialize};
-
 use super::BudgetError;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -13,8 +10,6 @@ const MAXIMUM: u64 = 9_007_199_254_740_991;
 /// Explicit reporting interval and privately supplied platform stop policy.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PlatformBudgetPolicy {
     pub period_cap: u64,
     pub period_start: String,
@@ -26,18 +21,12 @@ pub struct PlatformBudgetPolicy {
     /// Absent means platform spend metering is not enabled (decision 31): no
     /// period row, closure or platform check applies. Once present, a missing
     /// or stale observation is metering-unavailable, never a zero figure.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
     pub cloud: Option<CloudSpendPolicy>,
 }
 
 /// Operator-configured projection of the cloud bill between observations.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CloudSpendPolicy {
     pub run_rate_units_per_day: u64,
     pub max_observation_age_seconds: u64,
@@ -60,7 +49,6 @@ impl CloudSpendPolicy {
 /// Levels derived from one settings revision, in private accounting units.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct SpendLevels {
     pub warning: u64,
     pub stop: u64,
@@ -69,7 +57,6 @@ pub struct SpendLevels {
 
 impl PlatformBudgetPolicy {
     // formal: blocked — Validate accounting values, cloud policy, ordered timestamps, and positive disposable spend. | platform_budget_policy_preserves_period_and_threshold_boundaries
-    #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> Result<(), BudgetError> {
         validate_platform_values(self)?;
         if let Some(cloud) = &self.cloud {
@@ -100,7 +87,6 @@ impl PlatformBudgetPolicy {
 
     /// The period as `(start, end)` seconds; the row is keyed by its start.
     // formal: blocked — Preserve start and end identity across timestamp parsing and return the typed refusal. | budget_levels_preserve_order_rounding_and_reserve
-    #[cfg(not(verus_keep_ghost))]
     pub fn period_bounds(&self) -> Result<(u64, u64), BudgetError> {
         let start =
             crate::seconds_from_rfc3339(&self.period_start).ok_or(BudgetError::InvalidPolicy)?;
