@@ -235,7 +235,7 @@ pub fn valid_capability_suffix(bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return false;
         }
         index += 1;
