@@ -1,14 +1,12 @@
 //! Public-owner qualification uses live settings and the existing admission service.
 //! The shared in-memory store proves the service contract, not Mongo fleet isolation.
 
-#[path = "../src/sandbox/policy.rs"]
-mod policy;
-
 #[path = "public_owner_sandbox_limit/visitor.rs"]
 mod visitor;
 
 use std::sync::{Arc, Mutex};
 
+use cma_sandbox_ops::policy::LiveSandboxPolicy;
 use layer2_core::{
     profiles::{
         InMemoryProfileStore, ModelAccess, ProfileCapacityBounds, ProfileVisibility,
@@ -24,7 +22,6 @@ use layer2_core::{
     Capability, Page, PlatformSettings, PlatformSettingsService, PlatformSettingsStore,
     SandboxProfileId, StoreError, StoredPlatformSettings, SubjectId,
 };
-use policy::LiveSandboxPolicy;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
