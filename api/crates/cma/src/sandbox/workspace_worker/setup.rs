@@ -402,6 +402,70 @@ mod tests {
     }
 
     #[test]
+    fn initialize_receipt_checks_the_request_identity_and_each_command() {
+        let (mut request, mut receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        request.request.setup.commands = vec!["echo one".into(), "echo two".into()];
+        let digest = "aB".repeat(32);
+        receipt.receipt.setup_commands = (0..2)
+            .map(|index| layer3_adapter::CommandReceipt {
+                index,
+                exit_code: 0,
+                stdout_sha256: digest.clone(),
+                stderr_sha256: digest.clone(),
+            })
+            .collect();
+        let accepts = |request: &InitializeWorkspaceRequest,
+                       receipt: &InitializeWorkspaceResponse| {
+            validates_initialization("wks_test", "project", "/home/cma/project", request, receipt)
+        };
+        assert!(accepts(&request, &receipt));
+        let mut wrong_plan = request.clone();
+        wrong_plan.request.workspace.workspace_id = "wrong-id".into();
+        assert!(!accepts(&wrong_plan, &receipt));
+        wrong_plan = request.clone();
+        wrong_plan.request.workspace.name = "wrong-name".into();
+        assert!(!accepts(&wrong_plan, &receipt));
+
+        let mutations: [fn(&mut InitializeWorkspaceResponse); 5] = [
+            |r| {
+                r.receipt.setup_commands.pop();
+            },
+            |r| r.receipt.setup_commands.swap(0, 1),
+            |r| r.receipt.setup_commands[1].exit_code = -1,
+            |r| r.receipt.setup_commands[1].stdout_sha256 = "a".repeat(63),
+            |r| r.receipt.setup_commands[1].stderr_sha256 = "g".repeat(64),
+        ];
+        for mutate in mutations {
+            let mut changed = receipt.clone();
+            mutate(&mut changed);
+            assert!(!accepts(&request, &changed));
+        }
+    }
+
+    #[test]
+    fn initialize_public_snapshot_requires_exact_source_commit_text() {
+        let (request, mut receipt) =
+            receipt_fixture(RuntimeWorkspaceSource::PublicRepositorySnapshot {
+                url: "https://github.com/example/project".into(),
+                commit: "b".repeat(40),
+            });
+        let accepts = |receipt: &InitializeWorkspaceResponse| {
+            validates_initialization(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                receipt,
+            )
+        };
+        assert!(!accepts(&receipt));
+        receipt.receipt.workspace.source_commit = Some("B".repeat(40));
+        assert!(!accepts(&receipt));
+        receipt.receipt.workspace.source_commit = Some("b".repeat(40));
+        assert!(accepts(&receipt));
+    }
+
+    #[test]
     fn initialize_snapshot_receipt_requires_a_valid_source_commit() {
         let (request, mut receipt) = receipt_fixture(RuntimeWorkspaceSource::RepositorySnapshot {
             url: "https://github.com/example/project".into(),
