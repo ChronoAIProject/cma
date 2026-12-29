@@ -2,6 +2,10 @@
 use layer2_core::sandbox::RuntimeMigrationPolicy;
 use std::{fs::File, io::Read, path::PathBuf};
 
+use crate::{
+    feature_validation::strict_switch, migration_selection::migration_publication_refusal,
+};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeMigrationConfig {
     pub enabled: bool,
@@ -13,11 +17,11 @@ impl RuntimeMigrationConfig {
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        let enabled = match lookup("CHRONO_RUNTIME_MIGRATION_ENABLED")?.as_deref() {
-            None | Some("false") => false,
-            Some("true") => true,
-            _ => return Err("CHRONO_RUNTIME_MIGRATION_ENABLED must be true or false".into()),
-        };
+        let enabled = strict_switch(
+            lookup("CHRONO_RUNTIME_MIGRATION_ENABLED")?.as_deref(),
+            false,
+        )
+        .ok_or("CHRONO_RUNTIME_MIGRATION_ENABLED must be true or false")?;
         let path = lookup("CHRONO_RUNTIME_MIGRATION_POLICY_FILE")?.filter(|path| !path.is_empty());
         let bundle_path = lookup("CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE")?
             .filter(|path| !path.is_empty())
@@ -51,15 +55,10 @@ impl RuntimeMigrationConfig {
             })
             .transpose()
             .map_err(str::to_owned)?;
-        if enabled && (policy.is_none() || bundle_path.is_none()) {
-            return Err(
-                "runtime migration activation requires policy and bundle publication paths".into(),
-            );
-        }
-        if policy.is_some() != bundle_path.is_some() {
-            return Err(
-                "runtime migration policy and bundle paths must be configured together".into(),
-            );
+        if let Some(reason) =
+            migration_publication_refusal(enabled, policy.is_some(), bundle_path.is_some())
+        {
+            return Err(reason.into());
         }
         Ok(Self {
             enabled,

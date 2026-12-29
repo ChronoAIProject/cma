@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn strict_switch_rule(raw: Option<&str>, default: bool, selected: Option<bool>) -> bool {
+    match selected {
+        Some(true) => (raw.is_none() && default)
+            || (raw.is_some() && raw.unwrap()@ == "true"@),
+        Some(false) => (raw.is_none() && !default)
+            || (raw.is_some() && raw.unwrap()@ == "false"@),
+        None => raw.is_some() && raw.unwrap()@ != "true"@ && raw.unwrap()@ != "false"@,
+    }
+}
+
 pub open spec fn bundle_start_rule(
     bytes: usize, max_bytes: usize, trimmed_empty: bool, result: BundleStart,
 ) -> bool {

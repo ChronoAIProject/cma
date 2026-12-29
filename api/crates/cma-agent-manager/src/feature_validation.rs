@@ -5,6 +5,23 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("feature_validation_spec.rs");
 
+// Rule — Use the supplied default for absence and accept only the two exact boolean spellings.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures strict_switch_rule(raw, default, selected)))]
+pub fn strict_switch(raw: Option<&str>, default: bool) -> Option<bool> {
+    match raw {
+        None => Some(default),
+        Some(value) => {
+            if value == "true" {
+                Some(true)
+            } else if value == "false" {
+                Some(false)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum BundleStart {

@@ -1,4 +1,6 @@
-use crate::feature_validation::{bundle_start, entry_refusal, BundleStart, EntryRefusal};
+use crate::feature_validation::{
+    bundle_start, entry_refusal, strict_switch, BundleStart, EntryRefusal,
+};
 use std::collections::BTreeMap;
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
@@ -281,7 +283,7 @@ fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, S
                 .split_once(',')
                 .map_or((value, None), |(value, next)| (value, Some(next)));
             let value = value.trim();
-            matches!(value, "true" | "false").then(|| (value.to_owned(), next))
+            strict_switch(Some(value), false).map(|_| (value.to_owned(), next))
         } else {
             None
         };

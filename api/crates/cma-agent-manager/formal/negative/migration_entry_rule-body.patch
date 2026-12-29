@@ -1,5 +1,5 @@
 --- a/src/migration_selection.rs
 +++ b/src/migration_selection.rs
-@@ -23,1 +23,1 @@
+@@ -39,1 +39,1 @@
 -            return Some((index, reference));
 +            return Some((index, None));

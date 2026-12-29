@@ -1,0 +1,5 @@
+--- a/src/feature_validation.rs
++++ b/src/feature_validation.rs
+@@ -12,1 +12,1 @@
+-        None => Some(default),
++        None => Some(!default),

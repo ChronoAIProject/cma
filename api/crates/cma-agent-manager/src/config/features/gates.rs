@@ -1,3 +1,5 @@
+use crate::feature_validation::strict_switch;
+
 pub(super) const RETIREMENT_CAPTURE: &str = "CHRONO_NATIVE_RETIREMENT_CAPTURE_ENABLED";
 
 pub(super) const WORKSPACE_PREPARE_OBSERVATIONS: &str =
@@ -23,17 +25,14 @@ pub fn flag(
     flag_with_default(lookup, key, GRADUATED.contains(&key))
 }
 
+// formal: core — Apply the strict switch rule after the configuration lookup. | feature_validation::strict_switch
 pub(super) fn flag_with_default(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
     default: bool,
 ) -> Result<bool, String> {
-    match lookup(key)?.as_deref() {
-        None => Ok(default),
-        Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        _ => Err(format!("{key} must be true or false")),
-    }
+    strict_switch(lookup(key)?.as_deref(), default)
+        .ok_or_else(|| format!("{key} must be true or false"))
 }
 pub(super) const CREDENTIAL_RETIREMENT_RECEIPTS: &str = "CHRONO_CREDENTIAL_RETIREMENT_RECEIPTS";
 pub(super) const RETIREMENT_REAUTHORIZATION: &str = "CHRONO_RETIREMENT_REAUTHORIZATION_ENABLED";

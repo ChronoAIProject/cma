@@ -7,7 +7,8 @@ use cma_agent_manager::{
     },
     dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
     readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
-    entry_refusal, select_migration_entry, BundleStart, EntryRefusal,
+    entry_refusal, migration_publication_refusal, select_migration_entry, strict_switch,
+    BundleStart, EntryRefusal,
 };
 use vstd::prelude::*;
 
@@ -179,6 +180,32 @@ pub fn check_bundle_start(bytes: usize, bound: usize, empty: bool) {
     assert(matches!(result, BundleStart::Oversized) == (bytes > bound)); // checks bundle_start_rule as bundle_start_rule with check_bundle_start in feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
     assert(matches!(bounded_empty, BundleStart::Empty));
     assert(matches!(oversized, BundleStart::Oversized));
+}
+
+pub fn check_strict_switch(raw: Option<&str>, default: bool) {
+    let selected = strict_switch(raw, default);
+    let absent = strict_switch(None, true);
+    let off = strict_switch(Some("false"), true);
+    let uppercase = strict_switch(Some("TRUE"), false);
+    proof { reveal_strlit("true"); reveal_strlit("false"); reveal_strlit("TRUE"); }
+    let ghost expected = match raw {
+        None => Some(default),
+        Some(text) => if text@ == "true"@ { Some(true) }
+            else if text@ == "false"@ { Some(false) } else { None },
+    };
+    assert(selected == expected); // checks strict_switch_rule as strict_switch_rule with check_strict_switch in launch_allowance_uses_the_operator_setting
+    assert(absent == Some(true) && off == Some(false) && uppercase.is_none());
+}
+
+pub fn check_migration_publication(enabled: bool, has_policy: bool, has_bundle: bool) {
+    let refusal = migration_publication_refusal(enabled, has_policy, has_bundle);
+    let ready = migration_publication_refusal(true, true, true);
+    let missing = migration_publication_refusal(true, false, true);
+    let partial = migration_publication_refusal(false, true, false);
+    assert(refusal.is_none() == ((has_policy && has_bundle) || (!enabled && !has_policy && !has_bundle))); // checks migration_publication_rule as migration_publication_rule with check_migration_publication in runtime_migration_requires_paired_publication_paths
+    assert(ready.is_none());
+    assert(match missing { Some(reason) => reason@ == "runtime migration activation requires policy and bundle publication paths"@, None => false });
+    assert(match partial { Some(reason) => reason@ == "runtime migration policy and bundle paths must be configured together"@, None => false });
 }
 
 pub fn check_entry_refusal(string: bool, boolean: bool, valid: bool, duplicate: bool) {

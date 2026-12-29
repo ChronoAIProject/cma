@@ -4,6 +4,7 @@ use cma_agent_manager::{
         features::FeatureFlags,
         home_backup::HomeBackupConfig,
         launch::{launch_allowance, LaunchAllowance},
+        runtime_migration::RuntimeMigrationConfig,
         usage_cursors,
     },
     dependency_failure, failure_within_restart_window, inventory_route, next_backoff,
@@ -249,6 +250,65 @@ fn migration_entry_selection_preserves_the_first_exact_match() {
         Some((0, None))
     );
     assert_eq!(select_migration_entry(&candidates, "sbx_request"), None);
+}
+
+#[test]
+fn runtime_migration_requires_paired_publication_paths() {
+    let settings = |activation: Option<&str>, bundle: Option<&str>| {
+        RuntimeMigrationConfig::from_lookup(&mut |key| {
+            Ok(match key {
+                "CHRONO_RUNTIME_MIGRATION_ENABLED" => activation.map(str::to_owned),
+                "CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE" => bundle.map(str::to_owned),
+                _ => None,
+            })
+        })
+    };
+    assert_eq!(
+        settings(None, None).unwrap(),
+        RuntimeMigrationConfig::default()
+    );
+    assert_eq!(
+        settings(Some("false"), Some("")).unwrap(),
+        RuntimeMigrationConfig::default()
+    );
+    assert_eq!(
+        settings(Some("true"), Some("bundle")).unwrap_err(),
+        "runtime migration activation requires policy and bundle publication paths"
+    );
+    assert_eq!(
+        settings(Some("false"), Some("bundle")).unwrap_err(),
+        "runtime migration policy and bundle paths must be configured together"
+    );
+    assert_eq!(
+        settings(Some("TRUE"), None).unwrap_err(),
+        "CHRONO_RUNTIME_MIGRATION_ENABLED must be true or false"
+    );
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let policy = RuntimeMigrationPolicy {
+        schema_version: 1,
+        policy_id: "fixture-policy".into(),
+        deployment_id: "fixture-deployment".into(),
+        scoped_sandboxes: vec![SandboxId::generate()],
+        targets: vec![RuntimeMigrationTarget {
+            repository: "registry.example/runtime".into(),
+            image: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+        }],
+        qualified_sources: vec![],
+    };
+    std::fs::write(file.path(), serde_json::to_vec(&policy).unwrap()).unwrap();
+    let enabled = RuntimeMigrationConfig::from_lookup(&mut |key| {
+        Ok(match key {
+            "CHRONO_RUNTIME_MIGRATION_ENABLED" => Some("true".into()),
+            "CHRONO_RUNTIME_MIGRATION_POLICY_FILE" => Some(file.path().to_str().unwrap().into()),
+            "CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE" => Some("bundle".into()),
+            _ => None,
+        })
+    })
+    .unwrap();
+    assert!(enabled.enabled);
+    assert_eq!(enabled.policy, Some(policy));
+    assert_eq!(enabled.bundle_path, Some(PathBuf::from("bundle")));
 }
 
 struct NeverObserve;
@@ -498,6 +558,17 @@ async fn migration_authority_reloads_the_bundle_and_validates_the_selected_entry
 
 #[test]
 fn launch_allowance_uses_the_operator_setting() {
+    for raw in ["TRUE", "", "1", " true "] {
+        let error = FeatureFlags::from_lookup(&mut |key| {
+            Ok((key == "CHRONO_VISITOR_LAUNCH_ADMISSION_ENABLED").then(|| raw.to_owned()))
+        })
+        .err()
+        .unwrap();
+        assert_eq!(
+            error,
+            "CHRONO_VISITOR_LAUNCH_ADMISSION_ENABLED must be true or false"
+        );
+    }
     assert_eq!(launch_allowance(false), LaunchAllowance::Baseline);
     assert_eq!(launch_allowance(true), LaunchAllowance::Visitor);
     for (value, expected) in [

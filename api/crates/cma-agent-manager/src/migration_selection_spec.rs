@@ -1,5 +1,18 @@
 verus! {
 
+pub open spec fn migration_publication_rule(
+    enabled: bool, has_policy: bool, has_bundle: bool, result: Option<&str>,
+) -> bool {
+    match result {
+        None => has_policy == has_bundle && (!enabled || has_policy),
+        Some(reason) =>
+            (reason@ == "runtime migration activation requires policy and bundle publication paths"@
+                && enabled && !(has_policy && has_bundle))
+            || (reason@ == "runtime migration policy and bundle paths must be configured together"@
+                && !enabled && has_policy != has_bundle),
+    }
+}
+
 pub open spec fn migration_entry_rule(
     entries: Seq<(&str, Option<&str>)>,
     requested: &str,

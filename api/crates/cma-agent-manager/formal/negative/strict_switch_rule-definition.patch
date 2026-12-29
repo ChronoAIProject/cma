@@ -1,0 +1,5 @@
+--- a/src/feature_validation_spec.rs
++++ b/src/feature_validation_spec.rs
+@@ -9,1 +9,1 @@
+-        None => raw.is_some() && raw.unwrap()@ != "true"@ && raw.unwrap()@ != "false"@,
++        None => true,
