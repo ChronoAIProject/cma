@@ -742,3 +742,788 @@ pub fn commit_target(grant: bool, source: bool) -> CommitTarget {
         CommitTarget::Metadata
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct UpdateDocument {
+    pub expected_revision: u64,
+    pub title: Option<String>,
+    pub markdown: Option<String>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct GrantDocument {
+    pub expected_revision: u64,
+    pub permission: DocumentPermission,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct CreateDocumentLink {
+    pub expected_revision: u64,
+    pub permission: DocumentPermission,
+    /// Caller-generated 256-bit random value. Only its digest is retained.
+    pub token: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct CreateDocumentComment {
+    pub body: String,
+    pub document_revision: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+pub struct DocumentShare {
+    pub subject: String,
+    pub permission: DocumentPermission,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+pub struct DocumentLink {
+    pub id: String,
+    pub permission: DocumentPermission,
+    pub created_at: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+pub struct StoredLink {
+    pub metadata: DocumentLink,
+    pub token_sha256: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+pub struct DocumentRevision {
+    pub revision: u64,
+    pub title: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+    pub author_subject: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+pub struct StoredRevision {
+    pub metadata: DocumentRevision,
+    pub object_key: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+pub struct DocumentView {
+    pub id: String,
+    pub owner_subject: String,
+    pub title: String,
+    pub revision: u64,
+    pub source_revision: u64,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+    pub updated_at: String,
+    pub origin_agent_id: Option<String>,
+    pub access: DocumentAccess,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize))]
+pub enum Command {
+    Update(UpdateDocument),
+    Grant(String, GrantDocument),
+    Revoke(String, u64),
+    Link(CreateDocumentLink),
+    RevokeLink(String, u64),
+    Comment(CreateDocumentComment),
+    RemoveComment(String, u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct MutationPolicy {
+    pub expected: Option<u64>,
+    pub owner_only: bool,
+    pub revokes_access: bool,
+    pub operation: &'static str,
+}
+
+/// Rule — A command fixes the authority, revision, receipt operation and reserve eligibility together.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mutation_policy_result(command, result)))]
+pub fn mutation_policy(command: &Command) -> MutationPolicy {
+    use Command::*;
+    let (expected, operation) = match command {
+        Update(v) => (Some(v.expected_revision), "update"),
+        Grant(_, v) => (Some(v.expected_revision), "grant"),
+        Revoke(_, v) => (Some(*v), "revoke"),
+        Link(v) => (Some(v.expected_revision), "link"),
+        RevokeLink(_, v) => (Some(*v), "revoke_link"),
+        Comment(_) => (None, "comment"),
+        RemoveComment(_, v) => (Some(*v), "remove_comment"),
+    };
+    MutationPolicy {
+        expected,
+        operation,
+        owner_only: !matches!(command, Comment(_) | RemoveComment(..)),
+        revokes_access: matches!(command, Revoke(..) | RevokeLink(..)),
+    }
+}
+
+/// Rule — The first grant for this subject supplies the direct right.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_result(shares@, subject, result)))]
+pub fn direct_permission(shares: &[DocumentShare], subject: &str) -> Option<DocumentPermission> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= shares.len(), no_share(shares@, subject, i as int), decreases shares.len() - i))]
+    while i < shares.len() {
+        if shares[i].subject.as_str() == subject {
+            return Some(shares[i].permission);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Rule — Select the first linked permission for the presented token digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures linked_result(links@, digest, result)))]
+pub fn linked_permission(links: &[StoredLink], digest: &str) -> Option<DocumentPermission> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= links.len(), no_link(links@, digest, i as int), decreases links.len() - i))]
+    while i < links.len() {
+        if links[i].token_sha256.as_str() == digest {
+            return Some(links[i].metadata.permission);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Rule — A source reference must name the exact immutable revision and match all object fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_result(revisions@, revision, sha, bytes, key, result)))]
+pub fn references(
+    revisions: &[StoredRevision],
+    revision: u64,
+    sha: &str,
+    bytes: u64,
+    key: &str,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= revisions.len(), no_reference(revisions@, revision, sha, bytes, key, i as int), decreases revisions.len() - i))]
+    while i < revisions.len() {
+        let candidate = &revisions[i];
+        if candidate.metadata.revision == revision
+            && candidate.metadata.sha256.as_str() == sha
+            && candidate.metadata.size_bytes == bytes
+            && candidate.object_key.as_str() == key
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct DocumentSourceReservation {
+    pub owner_hash: String,
+    pub document_id: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Authority {
+    pub source: DocumentSourceReservation,
+    pub state: SourceState,
+    pub generation: u64,
+    pub reservation: String,
+    pub fence: u64,
+    pub delete_generation: Option<u64>,
+    pub updated_at: i64,
+    pub lease: Option<Lease>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lease {
+    pub holder: String,
+    pub until: i64,
+}
+
+/// Rule — Renew the current source fence. Publishing also requires the exact reservation and marks the source published.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renew_authority_result(old(authority), final(authority), now, publish, result)))]
+pub fn renew_authority(
+    authority: &mut Authority,
+    now: i64,
+    publish: Option<(u64, &str)>,
+) -> Result<(), DocumentError> {
+    renewal(
+        authority.state,
+        match publish {
+            Some((generation, reservation)) => Some((
+                authority.generation == generation,
+                authority.reservation.as_str() == reservation,
+            )),
+            None => None,
+        },
+    )?;
+    authority.fence = advance(authority.fence)?;
+    authority.updated_at = authority.updated_at.max(now);
+    if publish.is_some() {
+        authority.state = SourceState::Published;
+    }
+    Ok(())
+}
+
+/// Rule — Install the exact replacement delete lease and fence after fresh claim or expired takeover.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_authority_result(old(authority), final(authority), lease, now, result)))]
+pub fn claim_authority(
+    authority: &mut Authority,
+    lease: Lease,
+    now: i64,
+) -> Result<u64, DocumentError> {
+    let holder: &str = &lease.holder;
+    let generation = delete_claim(
+        authority.state,
+        lower_hex(holder.as_bytes(), 64) && lease.until > now,
+        match &authority.lease {
+            Some(active) => active.until <= now,
+            None => false,
+        },
+        authority.generation,
+        authority.delete_generation,
+    )?;
+    authority.fence = advance(authority.fence)?;
+    authority.delete_generation = Some(generation);
+    authority.state = SourceState::DeletePending;
+    authority.lease = Some(lease);
+    Ok(generation)
+}
+
+/// Rule — Settle only the exact pending generation and holder, removing its lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settle_authority_result(old(authority), final(authority), generation, holder, result)))]
+pub fn settle_authority(
+    authority: &mut Authority,
+    generation: u64,
+    holder: &str,
+) -> Result<(), DocumentError> {
+    let matches = match &authority.lease {
+        Some(lease) => lease.holder.as_str() == holder,
+        None => false,
+    };
+    settlement(
+        authority.state,
+        authority.delete_generation == Some(generation),
+        matches,
+    )?;
+    authority.fence = advance(authority.fence)?;
+    authority.state = SourceState::Settled;
+    authority.lease = None;
+    Ok(())
+}
+
+/// Rule — Reincarnate only after settlement. Advance generation before fence and draw a reservation only after both advances.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall|u: ()| fresh.requires(u),
+    ensures recreate_authority_result(old(authority), final(authority), now, fresh, result)
+))]
+pub fn recreate_authority<F: FnOnce() -> String>(
+    authority: &mut Authority,
+    now: i64,
+    fresh: F,
+) -> Result<(), DocumentError> {
+    authority.generation = recreation(authority.state, authority.delete_generation)?;
+    authority.fence = advance(authority.fence)?;
+    authority.state = SourceState::Reserved;
+    authority.delete_generation = None;
+    authority.reservation = fresh();
+    authority.updated_at = now;
+    Ok(())
+}
+
+/// Rule — One hour of custody is required for a fresh reclaim, saturating at the earliest stored timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maturity_result(now, result)))]
+pub fn maturity_cutoff(now: i64) -> i64 {
+    const AGE_MS: i64 = 60 * 60 * 1000;
+    if now < i64::MIN + AGE_MS {
+        i64::MIN
+    } else {
+        now - AGE_MS
+    }
+}
+
+/// Rule — A fresh candidate has live custody and has reached the age threshold.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures candidate_due_result(state, updated, now, result)))]
+pub fn candidate_due(state: SourceState, updated: i64, now: i64) -> bool {
+    matches!(state, SourceState::Reserved | SourceState::Published)
+        && updated <= maturity_cutoff(now)
+}
+
+/// Rule — A reference prevents reclamation. Only a pending delete can skip the maturity check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_eligible_result(state, referenced, updated, now, result)))]
+pub fn claim_eligible(state: SourceState, referenced: bool, updated: i64, now: i64) -> bool {
+    !referenced && (matches!(state, SourceState::DeletePending) || updated <= maturity_cutoff(now))
+}
+
+/// Rule — Accept a deletion acknowledgement only for the claim's exact object, generation and namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acknowledge_delete_result(actual, claim, result)))]
+pub fn acknowledge_delete(
+    actual: (&str, u64, &str),
+    claim: (&str, u64, &str),
+) -> Result<(), DocumentError> {
+    if actual.0 == claim.0 && actual.1 == claim.1 && actual.2 == claim.2 {
+        Ok(())
+    } else {
+        Err(DocumentError::Conflict)
+    }
+}
+
+/// Rule — An error frame refuses the receipt first. Otherwise report mismatches in key, length, generation, digest and fence order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures upload_receipt_result(error, actual, expected, fenced, version, result)))]
+pub fn upload_receipt(
+    error: bool,
+    actual: (&str, u64, u64, &str),
+    expected: (&str, u64, u64, &str),
+    fenced: bool,
+    version: u64,
+) -> Result<[bool; 5], DocumentError> {
+    if error {
+        return Err(DocumentError::Corrupt);
+    }
+    Ok([
+        actual.0 != expected.0,
+        actual.1 != expected.1,
+        actual.2 != expected.2,
+        actual.3 != expected.3,
+        !receipt_frame(fenced, version),
+    ])
+}
+
+/// Rule — Without terminal evidence, release requires an affirmative record that the slot was never published.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures releasable_slot_result(published, result)))]
+pub fn releasable_slot(published: Option<bool>) -> bool {
+    published == Some(false)
+}
+
+/// Rule — A ready inventory has consumed its full nonnegative baseline row count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_imported_result(baseline, next, result)))]
+pub fn baseline_imported(baseline: Option<i64>, next: Option<i64>) -> bool {
+    match (baseline, next) {
+        (Some(total), Some(done)) => total >= 0 && total == done,
+        _ => false,
+    }
+}
+
+/// Rule — Retry a quota body on a transient transaction or duplicate write key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_retryable_result(transient, code, result)))]
+pub fn quota_retryable(transient: bool, code: Option<i32>) -> bool {
+    transient || code == Some(11000)
+}
+
+/// Rule — Choose a refresh delay within the last quarter of the nominal retry interval.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_jitter_result(millis, random, result)))]
+pub fn retry_jitter(millis: u64, random: u64) -> u64 {
+    let spread = millis / 4;
+    millis - spread + random % (spread + 1)
+}
+
+/// Rule — Only pending deletion has a lease. Pending and settled records retain the bounded successor generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_custody_result(state, generation, deleted, fence, leased, result)))]
+pub fn valid_custody(
+    state: SourceState,
+    generation: u64,
+    deleted: Option<u64>,
+    fence: u64,
+    leased: bool,
+) -> bool {
+    if !valid_generation(generation)
+        || fence == 0
+        || (matches!(state, SourceState::DeletePending) != leased)
+    {
+        return false;
+    }
+    match state {
+        SourceState::DeletePending | SourceState::Settled => {
+            generation < MAX_SOURCE_GENERATION && deleted == generation.checked_add(1)
+        }
+        _ => deleted.is_none(),
+    }
+}
+
+/// Rule — A registered exact hit takes precedence over search. Hide it if its account is being erased.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_recipient_result(hit, erasing, result)))]
+pub fn exact_recipient<T>(hit: T, erasing: bool) -> Option<T> {
+    if erasing {
+        None
+    } else {
+        Some(hit)
+    }
+}
+
+/// Rule — A durable operation key consists only of printable non-space ASCII bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_bytes_result(bytes@, result)))]
+pub fn operation_key_bytes(bytes: &[u8]) -> Result<(), DocumentError> {
+    if operation_key(bytes.len(), true).is_err() {
+        return Err(DocumentError::Invalid);
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= bytes.len(), 1 <= bytes.len() <= 255, printable(bytes@, i as int), decreases bytes.len() - i))]
+    while i < bytes.len() {
+        if bytes[i] < 33 || bytes[i] > 126 {
+            return Err(DocumentError::Invalid);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Rule — The identifier must begin with the complete supplied prefix and end with 32 lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures id_bytes_result(value@, prefix@, result)))]
+pub fn id_bytes(value: &[u8], prefix: &[u8]) -> bool {
+    if value.len() < prefix.len() || value.len() - prefix.len() != 32 || !byte_prefix(value, prefix)
+    {
+        return false;
+    }
+    lower_hex(&value[prefix.len()..value.len()], 32)
+}
+
+/// Rule — Maintenance selects one owner or document directory, whereas object I/O selects one immutable Markdown file.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures document_path_result(path@, prefix, result)))]
+pub fn document_path(path: &[u8], prefix: bool) -> bool {
+    if path.len() < 75
+        || !byte_prefix(path, b"documents/")
+        || !lower_hex(&path[10..74], 64)
+        || path[74] != b'/'
+    {
+        return false;
+    }
+    if prefix && path.len() == 75 {
+        return true;
+    }
+    if path.len() < 112 || !id_bytes(&path[75..111], b"doc_") || path[111] != b'/' {
+        return false;
+    }
+    if prefix {
+        return path.len() == 112;
+    }
+    path.len() == 179 && lower_hex(&path[112..176], 64) && byte_prefix(&path[176..179], b".md")
+}
+
+/// Rule — A document query accepts a valid page, document cursor, bounded text without controls and a known scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validate_query_result(limit, cursor, query, scope, result)))]
+pub fn validate_query(
+    limit: u16,
+    cursor: Option<&[u8]>,
+    query: Option<(usize, bool)>,
+    scope: Option<&str>,
+) -> Result<(), DocumentError> {
+    page_limit(limit)?;
+    if let Some(id) = cursor {
+        if !id_bytes(id, b"doc_") {
+            return Err(DocumentError::Invalid);
+        }
+    }
+    if let Some((bytes, controls)) = query {
+        if bytes > 160 || controls {
+            return Err(DocumentError::Invalid);
+        }
+    }
+    if let Some(name) = scope {
+        if name != "all" && name != "owned" && name != "shared" {
+            return Err(DocumentError::Invalid);
+        }
+    }
+    Ok(())
+}
+
+/// Rule — Advance by the last raw row on a truncated page, before applying visibility or account standing filters.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_cursor_result(rows, limit, result)))]
+pub fn page_cursor(rows: usize, limit: usize) -> Result<Option<usize>, DocumentError> {
+    if limit == 0 || (rows > limit && rows - limit > 1) {
+        Err(DocumentError::Corrupt)
+    } else if rows > limit {
+        Ok(Some(limit - 1))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Rule — Select the first requested immutable revision, defaulting to the current source revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures select_revision_result(revisions@, requested, latest, result)))]
+pub fn select_revision(
+    revisions: &[StoredRevision],
+    requested: Option<u64>,
+    latest: u64,
+) -> Result<usize, DocumentError> {
+    let revision = requested.unwrap_or(latest);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= revisions.len(), revision == requested.unwrap_or(latest), no_revision(revisions@, revision, i as int), decreases revisions.len() - i))]
+    while i < revisions.len() {
+        if revisions[i].metadata.revision == revision {
+            return Ok(i);
+        }
+        i += 1;
+    }
+    Err(DocumentError::NotFound)
+}
+
+/// Rule — Only new deletions depend on the rollout gate. A retained receipt must be replayed first.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delete_admission_result(existing, enabled, result)))]
+pub fn delete_admission<T>(existing: Option<T>, enabled: bool) -> Result<Option<T>, DocumentError> {
+    if existing.is_none() && !enabled {
+        Err(DocumentError::Unavailable)
+    } else {
+        Ok(existing)
+    }
+}
+
+/// Rule — An old rejected token must never discard a newer credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evict_token_result(cached, rejected, result)))]
+pub fn evict_token(cached: Option<u64>, rejected: Option<u64>) -> bool {
+    cached.is_some() && cached == rejected
+}
+
+/// Rule — Only exact, published authority or a terminal audit with subsequent deletion proves an uncertain commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commit_evidence_result(compatible, state, terminal, source, result)))]
+pub fn commit_evidence(
+    compatible: bool,
+    state: SourceState,
+    terminal: bool,
+    source: bool,
+) -> Result<(), DocumentError> {
+    if compatible
+        && source
+        && (matches!(state, SourceState::Published)
+            || (terminal && matches!(state, SourceState::DeletePending | SourceState::Settled)))
+    {
+        Ok(())
+    } else {
+        Err(DocumentError::Unavailable)
+    }
+}
+
+/// Rule — A settled source must be uncharged before recreation. Otherwise an exact existing reservation must already be charged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reservation_action_result(state, source, charged, result)))]
+pub fn reservation_action(
+    state: SourceState,
+    source: bool,
+    charged: bool,
+) -> Result<bool, DocumentError> {
+    let recreate = matches!(state, SourceState::Settled);
+    if !source || charged == recreate {
+        Err(DocumentError::Corrupt)
+    } else {
+        Ok(recreate)
+    }
+}
+
+/// Rule — A missing generation flag disables generation writes. A present value must be Boolean.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures generation_flag_result(present, value, result)))]
+pub fn generation_flag(present: bool, value: Option<bool>) -> Result<bool, DocumentError> {
+    if !present {
+        Ok(false)
+    } else {
+        value.ok_or(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — A ledger counter must be a nonnegative stored signed integer.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures counter_result(value, result)))]
+pub fn counter(value: Option<i64>) -> Result<u64, DocumentError> {
+    match value {
+        Some(number) if number >= 0 => Ok(number as u64),
+        _ => Err(DocumentError::Corrupt),
+    }
+}
+
+/// Rule — Inventory activation uses canonical lowercase hyphenated UUID spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activation_id_result(id@, result)))]
+pub fn activation_id(id: &[u8]) -> bool {
+    id.len() == 36
+        && id[8] == b'-'
+        && id[13] == b'-'
+        && id[18] == b'-'
+        && id[23] == b'-'
+        && lower_hex(&id[0..8], 8)
+        && lower_hex(&id[9..13], 4)
+        && lower_hex(&id[14..18], 4)
+        && lower_hex(&id[19..23], 4)
+        && lower_hex(&id[24..36], 12)
+}
+
+/// Rule — A native listing must fit the page and cursor bounds and contain only valid keys in its requested prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures blob_page_result(error, keys@, cursor, prefix@, result)))]
+pub fn blob_page(
+    error: bool,
+    keys: &[String],
+    cursor: Option<usize>,
+    prefix: &[u8],
+) -> Result<(), DocumentError> {
+    if error || keys.len() > 256 || cursor.unwrap_or(0) > 4096 {
+        return Err(DocumentError::Corrupt);
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= keys.len(), !error, keys.len() <= 256, cursor.unwrap_or(0) <= 4096, valid_keys(keys@, prefix@, i as int), decreases keys.len() - i))]
+    while i < keys.len() {
+        let key: &str = &keys[i];
+        let key = key.as_bytes();
+        if !document_path(key, false) || !byte_prefix(key, prefix) {
+            return Err(DocumentError::Corrupt);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Rule — A borrowed byte sequence must start with every byte of the supplied prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prefix_result(bytes@, prefix@, result)))]
+pub fn byte_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
+    if bytes.len() < prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= prefix.len(), bytes.len() >= prefix.len(), is_prefix_to(bytes@, prefix@, i as int), decreases prefix.len() - i))]
+    while i < prefix.len() {
+        if bytes[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Rule — Retain a grant unless it belongs to the subject being revoked.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retain_share_result(share, subject, result)))]
+pub fn retain_share(share: &DocumentShare, subject: &str) -> bool {
+    share.subject.as_str() != subject
+}
+
+/// Rule — Project the authorized right while preserving the metadata exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures project_view_result(metadata, permission, result)))]
+pub fn project_view(
+    mut metadata: DocumentView,
+    permission: Result<DocumentAccess, DocumentError>,
+) -> Result<DocumentView, DocumentError> {
+    metadata.access = permission?;
+    Ok(metadata)
+}
+
+/// Rule — A listing validates the metadata and grant count before selecting only owner or direct visibility.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listing_result(metadata, shares@, subject, valid, result)))]
+pub fn listing(
+    metadata: DocumentView,
+    shares: &[DocumentShare],
+    subject: &str,
+    valid: bool,
+) -> Result<DocumentView, DocumentError> {
+    if !valid || shares.len() > MAX_GRANTS {
+        return Err(DocumentError::Corrupt);
+    }
+    let direct = direct_permission(shares, subject);
+    let right = access(metadata.owner_subject.as_str() == subject, direct, None);
+    project_view(metadata, right)
+}
+
+/// Rule — A request to comment needs the comment right in addition to ordinary access.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authorize_access_result(access, comment, result)))]
+pub fn authorize_access(
+    access: Result<DocumentAccess, DocumentError>,
+    comment: bool,
+) -> Result<(), DocumentError> {
+    let right = access?;
+    if comment {
+        may_comment(right)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — Only the exact owner can perform owner operations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures require_owner_result(owner, subject, result)))]
+pub fn require_owner(owner: &str, subject: &str) -> Result<(), DocumentError> {
+    if owner == subject {
+        Ok(())
+    } else {
+        Err(DocumentError::NotFound)
+    }
+}
+
+/// Rule — Release the selected output only on a successful final authority check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures release_result(output, confirmed, result)))]
+pub fn release<T>(output: T, confirmed: Result<(), DocumentError>) -> Result<T, DocumentError> {
+    confirmed?;
+    Ok(output)
+}
+
+/// Rule — Stored tombstones must carry the exact document, two digests, consecutive revisions and a valid time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validate_tombstone_result(id@, owner@, request@, previous, deleted, time, result)))]
+pub fn validate_tombstone(
+    id: &[u8],
+    owner: &[u8],
+    request: &[u8],
+    previous: u64,
+    deleted: u64,
+    time: bool,
+) -> Result<(), DocumentError> {
+    if id_bytes(id, b"doc_")
+        && lower_hex(owner, 64)
+        && lower_hex(request, 64)
+        && tombstone_revision(previous, deleted)
+        && time
+    {
+        Ok(())
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — Refund one object and its bytes, and one document only on release of its slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refund_result(release, bytes, result)))]
+pub fn refund(release: bool, bytes: u64) -> [i64; 3] {
+    [if release { 1 } else { 0 }, bytes as i64, 1]
+}
+
+/// Rule — Reconcile only the same owner, exact operation and immutable source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_evidence_result(current, owner, exact, reference, result)))]
+pub fn replay_evidence(
+    current: &str,
+    owner: &str,
+    exact: bool,
+    reference: bool,
+) -> Result<(), DocumentError> {
+    if current == owner && exact && reference {
+        Ok(())
+    } else {
+        Err(DocumentError::Unavailable)
+    }
+}
+
+/// Rule — Decode the owner ledger as document count, retained bytes and retained object count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_counters_result(documents, bytes, objects, result)))]
+pub fn owner_counters(
+    documents: Option<i64>,
+    bytes: Option<i64>,
+    objects: Option<i64>,
+) -> Result<[u64; 3], DocumentError> {
+    Ok([counter(documents)?, counter(bytes)?, counter(objects)?])
+}

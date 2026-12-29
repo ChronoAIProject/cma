@@ -1,20 +1,13 @@
-use super::{valid_digest, DocumentError};
+use super::DocumentError;
 use std::time::Duration;
 
 pub const MAX_BLOB_PAGE_KEYS: usize = 256;
 pub const MAX_BLOB_CURSOR_BYTES: usize = 4096;
 
 /// A maintenance caller can select one owner or one document, never a wider tree.
-// formal: blocked — Restrict maintenance to an owner or one document path.
+// formal: core — Check a maintenance directory. | rules::document_path
 pub fn valid_document_blob_prefix(prefix: &str) -> bool {
-    let parts: Vec<_> = prefix.split('/').collect();
-    match parts.as_slice() {
-        ["documents", owner, ""] => valid_digest(owner),
-        ["documents", owner, document, ""] => {
-            valid_digest(owner) && super::valid_id(document, "doc_")
-        }
-        _ => false,
-    }
+    crate::rules::document_path(prefix.as_bytes(), true)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

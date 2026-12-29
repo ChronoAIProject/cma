@@ -328,4 +328,291 @@ pub open spec fn commit_target_result(grant: bool, source: bool, result: CommitT
         && (result is Metadata) == (!grant && !source)
 }
 
+pub open spec fn mutation_policy_result(command: &Command, result: MutationPolicy) -> bool {
+    &&& result.owner_only == !(command is Comment || command is RemoveComment)
+    &&& result.revokes_access == (command is Revoke || command is RevokeLink)
+    &&& result.expected == match command {
+        Command::Update(v) => Some(v.expected_revision),
+        Command::Grant(_, v) => Some(v.expected_revision),
+        Command::Link(v) => Some(v.expected_revision),
+        Command::Revoke(_, v) | Command::RevokeLink(_, v) | Command::RemoveComment(_, v) => Some(*v),
+        Command::Comment(_) => None,
+    }
+    &&& (command is Update) == (result.operation@ == "update"@)
+    &&& (command is Grant) == (result.operation@ == "grant"@)
+    &&& (command is Revoke) == (result.operation@ == "revoke"@)
+    &&& (command is Link) == (result.operation@ == "link"@)
+    &&& (command is RevokeLink) == (result.operation@ == "revoke_link"@)
+    &&& (command is Comment) == (result.operation@ == "comment"@)
+    &&& (command is RemoveComment) == (result.operation@ == "remove_comment"@)
+}
+
+pub open spec fn no_share(shares: Seq<DocumentShare>, subject: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] shares[i].subject@ != subject@
+}
+pub open spec fn direct_result(shares: Seq<DocumentShare>, subject: &str, result: Option<DocumentPermission>) -> bool {
+    match result {
+        None => no_share(shares, subject, shares.len() as int),
+        Some(p) => exists|i:int| 0 <= i < shares.len() && #[trigger] shares[i].subject@ == subject@
+            && shares[i].permission == p && no_share(shares, subject, i),
+    }
+}
+pub open spec fn no_link(links: Seq<StoredLink>, digest: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] links[i].token_sha256@ != digest@
+}
+pub open spec fn linked_result(links: Seq<StoredLink>, digest: &str, result: Option<DocumentPermission>) -> bool {
+    match result {
+        None => no_link(links, digest, links.len() as int),
+        Some(p) => exists|i:int| 0 <= i < links.len() && #[trigger] links[i].token_sha256@ == digest@
+            && links[i].metadata.permission == p && no_link(links, digest, i),
+    }
+}
+pub open spec fn reference(rev: StoredRevision, revision: u64, sha: &str, bytes: u64, key: &str) -> bool {
+    rev.metadata.revision == revision && rev.metadata.sha256@ == sha@
+        && rev.metadata.size_bytes == bytes && rev.object_key@ == key@
+}
+pub open spec fn no_reference(rows: Seq<StoredRevision>, revision: u64, sha: &str, bytes: u64, key: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> !reference(#[trigger] rows[i], revision, sha, bytes, key)
+}
+pub open spec fn reference_result(rows: Seq<StoredRevision>, revision: u64, sha: &str, bytes: u64, key: &str, result: bool) -> bool {
+    result == (exists|i:int| 0 <= i < rows.len() && reference(#[trigger] rows[i], revision, sha, bytes, key))
+}
+
+pub open spec fn renew_authority_result(before: &Authority, after: &Authority, now: i64, publish: Option<(u64, &str)>, result: Result<(), DocumentError>) -> bool {
+    let match_request = match publish { Some((g,r)) => Some((before.generation == g, before.reservation@ == r@)), None => None };
+    let permitted = renewal_result(before.state, match_request, Ok(()));
+    match result {
+        Ok(()) => permitted && after.fence as int == before.fence as int + 1
+            && after.fence <= 9007199254740991
+            && after.updated_at == if before.updated_at >= now { before.updated_at } else { now }
+            && after.state == if publish is Some { SourceState::Published } else { before.state }
+            && *after == (Authority { fence: after.fence, updated_at: after.updated_at, state: after.state, ..*before }),
+        Err(e) => *after == *before && (!permitted && renewal_result(before.state, match_request, Err(e))
+            || permitted && e == DocumentError::Capacity && before.fence >= 9007199254740991),
+    }
+}
+
+pub open spec fn claim_authority_result(before: &Authority, after: &Authority, lease: Lease, now: i64, result: Result<u64, DocumentError>) -> bool {
+    let valid_bytes = hex_result(vstd::utf8::encode_utf8(lease.holder@), 64, true) && lease.until > now;
+    let expired = before.lease is Some && before.lease->Some_0.until <= now;
+    match result {
+        Ok(generation) => claim_result(before.state, valid_bytes, expired, before.generation, before.delete_generation, Ok(generation))
+            && advance_result(before.fence, Ok(after.fence))
+            && *after == (Authority { fence: after.fence, state: SourceState::DeletePending, delete_generation: Some(generation), lease: Some(lease), ..*before }),
+        Err(e) => *after == *before && (
+            claim_result(before.state, valid_bytes, expired, before.generation, before.delete_generation, Err(e))
+            || valid_bytes && ((before.state is Reserved || before.state is Published) && before.generation < 9007199254740991
+                || before.state is DeletePending && expired && before.delete_generation is Some)
+                && advance_result(before.fence, Err(e))),
+    }
+}
+
+pub open spec fn settle_authority_result(before: &Authority, after: &Authority, generation: u64, holder: &str, result: Result<(), DocumentError>) -> bool {
+    let permitted = settlement_result(before.state, before.delete_generation == Some(generation), before.lease is Some && before.lease->Some_0.holder@ == holder@, Ok(()));
+    match result {
+        Ok(()) => permitted && advance_result(before.fence, Ok(after.fence))
+            && *after == (Authority { fence: after.fence, state: SourceState::Settled, lease: None, ..*before }),
+        Err(e) => *after == *before && ((!permitted && e == DocumentError::Conflict) || (permitted && e == DocumentError::Capacity && before.fence >= 9007199254740991)),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn recreate_authority_result<F: FnOnce() -> String>(before: &Authority, after: &Authority, now: i64, fresh: F, result: Result<(), DocumentError>) -> bool {
+    let generation = recreation_result(before.state, before.delete_generation, Ok(after.generation));
+    match result {
+        Ok(()) => generation && advance_result(before.fence, Ok(after.fence))
+            && fresh.ensures((), after.reservation)
+            && *after == (Authority { generation: after.generation, fence: after.fence, state: SourceState::Reserved, delete_generation: None, reservation: after.reservation, updated_at: now, ..*before }),
+        Err(e) => ((*after == *before) && recreation_result(before.state, before.delete_generation, Err(e)))
+            || (generation && advance_result(before.fence, Err(e)) && *after == (Authority { generation: after.generation, ..*before })),
+    }
+}
+
+pub open spec fn cutoff_at(now: i64) -> int {
+    if now as int - 3600000 < i64::MIN as int { i64::MIN as int } else { now as int - 3600000 }
+}
+pub open spec fn maturity_result(now: i64, result: i64) -> bool { result as int == cutoff_at(now) }
+pub open spec fn candidate_due_result(state: SourceState, updated: i64, now: i64, result: bool) -> bool {
+    result == (!(state is DeletePending || state is Settled) && updated as int <= cutoff_at(now))
+}
+pub open spec fn claim_eligible_result(state: SourceState, referenced: bool, updated: i64, now: i64, result: bool) -> bool {
+    result == (!referenced && (state is DeletePending || updated as int <= cutoff_at(now)))
+}
+pub open spec fn acknowledge_delete_result(actual: (&str, u64, &str), claim: (&str, u64, &str), result: Result<(), DocumentError>) -> bool {
+    result == if actual.0@ == claim.0@ && actual.1 == claim.1 && actual.2@ == claim.2@ { Ok(()) } else { Err(DocumentError::Conflict) }
+}
+pub open spec fn upload_receipt_result(error: bool, actual: (&str, u64, u64, &str), expected: (&str, u64, u64, &str), fenced: bool, version: u64, result: Result<[bool;5], DocumentError>) -> bool {
+    match result {
+        Err(e) => error && e == DocumentError::Corrupt,
+        Ok(flags) => !error && flags[0] == (actual.0@ != expected.0@) && flags[1] == (actual.1 != expected.1)
+            && flags[2] == (actual.2 != expected.2) && flags[3] == (actual.3@ != expected.3@)
+            && !flags[4] == (version == 2 || (!fenced && version == 1)),
+    }
+}
+pub open spec fn releasable_slot_result(published: Option<bool>, result: bool) -> bool {
+    result == (published == Some(false))
+}
+pub open spec fn baseline_imported_result(baseline: Option<i64>, next: Option<i64>, result: bool) -> bool {
+    result == (baseline is Some && 0 <= baseline->Some_0 && baseline == next)
+}
+pub open spec fn quota_retryable_result(transient: bool, code: Option<i32>, result: bool) -> bool {
+    result == (transient || code == Some(11000))
+}
+pub open spec fn retry_jitter_result(millis: u64, random: u64, result: u64) -> bool {
+    let spread = millis as int / 4;
+    &&& millis as int - spread <= result as int <= millis as int
+    &&& result as int == millis as int - spread + random as int % (spread + 1)
+}
+pub open spec fn valid_custody_result(state: SourceState, generation: u64, deleted: Option<u64>, fence: u64, leased: bool, result: bool) -> bool {
+    let deleting = state is DeletePending || state is Settled;
+    result == (fence > 0 && 1 <= generation <= 9007199254740991 && leased == (state is DeletePending)
+        && deleted.is_some() == deleting && (deleting ==> deleted->Some_0 as int == generation as int + 1 && deleted->Some_0 <= 9007199254740991))
+}
+pub open spec fn exact_recipient_result<T>(hit: T, erasing: bool, result: Option<T>) -> bool {
+    (result == None) == erasing && (result == Some(hit)) == !erasing
+}
+pub open spec fn printable(bytes: Seq<u8>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> 33 <= #[trigger] bytes[i] <= 126
+}
+pub open spec fn operation_bytes_result(bytes: Seq<u8>, result: Result<(), DocumentError>) -> bool {
+    result == if 1 <= bytes.len() <= 255 && printable(bytes, bytes.len() as int) { Ok(()) } else { Err(DocumentError::Invalid) }
+}
+
+pub open spec fn hex_region(bytes: Seq<u8>, start: int, end: int) -> bool {
+    forall|i:int| start <= i < end ==> 48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102
+}
+pub open spec fn is_prefix_to(bytes: Seq<u8>, prefix: Seq<u8>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] bytes[i] == prefix[i]
+}
+pub open spec fn is_prefix(bytes: Seq<u8>, prefix: Seq<u8>) -> bool {
+    bytes.len() >= prefix.len() && is_prefix_to(bytes, prefix, prefix.len() as int)
+}
+pub open spec fn id_bytes_result(value: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+    result == (value.len() == prefix.len() + 32 && is_prefix(value, prefix) && hex_prefix(value.subrange(prefix.len() as int, value.len() as int), 32))
+}
+pub open spec fn document_path_result(path: Seq<u8>, prefix: bool, result: bool) -> bool {
+    let owner = is_prefix(path, b"documents/"@) && hex_prefix(path.subrange(10,74),64) && path[74] == 47;
+    let doc = id_bytes_result(path.subrange(75,111), b"doc_"@, true) && path[111] == 47;
+    let file = hex_prefix(path.subrange(112,176),64) && is_prefix(path.subrange(176,179), b".md"@);
+    result == (owner && (prefix && (path.len() == 75 || (doc && path.len() == 112)) || !prefix && doc && file && path.len() == 179))
+}
+pub open spec fn validate_query_result(limit: u16, cursor: Option<&[u8]>, query: Option<(usize,bool)>, scope: Option<&str>, result: Result<(), DocumentError>) -> bool {
+    let cursor_ok = cursor is None || id_bytes_result(cursor->Some_0@, b"doc_"@, true);
+    let text_ok = query is None || (query->Some_0.0 <= 160 && !query->Some_0.1);
+    let scope_ok = scope is None || scope->Some_0@ == "all"@ || scope->Some_0@ == "owned"@ || scope->Some_0@ == "shared"@;
+    result == if 1 <= limit <= 50 && cursor_ok && text_ok && scope_ok { Ok(()) } else { Err(DocumentError::Invalid) }
+}
+pub open spec fn page_cursor_result(rows: usize, limit: usize, result: Result<Option<usize>, DocumentError>) -> bool {
+    match result {
+        Err(e) => e == DocumentError::Corrupt && (limit == 0 || rows as int > limit as int + 1),
+        Ok(None) => 0 < limit && rows <= limit,
+        Ok(Some(i)) => 0 < limit && rows as int == limit as int + 1 && i as int + 1 == limit,
+    }
+}
+pub open spec fn no_revision(revisions: Seq<StoredRevision>, revision: u64, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] revisions[i].metadata.revision != revision
+}
+pub open spec fn select_revision_result(revisions: Seq<StoredRevision>, requested: Option<u64>, latest: u64, result: Result<usize, DocumentError>) -> bool {
+    let target = requested.unwrap_or(latest);
+    match result {
+        Err(e) => e == DocumentError::NotFound && no_revision(revisions, target, revisions.len() as int),
+        Ok(i) => i < revisions.len() && revisions[i as int].metadata.revision == target && no_revision(revisions, target, i as int),
+    }
+}
+pub open spec fn delete_admission_result<T>(existing: Option<T>, enabled: bool, result: Result<Option<T>, DocumentError>) -> bool {
+    (result == Ok(existing)) == (enabled || existing is Some)
+        && (result == Err(DocumentError::Unavailable)) == (!enabled && existing is None)
+}
+pub open spec fn evict_token_result(cached: Option<u64>, rejected: Option<u64>, result: bool) -> bool {
+    result == (cached is Some && rejected is Some && cached->Some_0 == rejected->Some_0)
+}
+pub open spec fn commit_evidence_result(compatible: bool, state: SourceState, terminal: bool, source: bool, result: Result<(), DocumentError>) -> bool {
+    let valid = compatible && source && !(state is Reserved) && (terminal || state is Published);
+    result == if valid { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+pub open spec fn reservation_action_result(state: SourceState, source: bool, charged: bool, result: Result<bool, DocumentError>) -> bool {
+    (result == Ok(true)) == (source && !charged && state is Settled)
+        && (result == Ok(false)) == (source && charged && !(state is Settled))
+        && (result == Err(DocumentError::Corrupt)) == (!source || charged == (state is Settled))
+}
+pub open spec fn generation_flag_result(present: bool, value: Option<bool>, result: Result<bool, DocumentError>) -> bool {
+    (result == Ok(false)) == (!present || value == Some(false))
+        && (result == Ok(true)) == (present && value == Some(true))
+        && (result == Err(DocumentError::Corrupt)) == (present && value is None)
+}
+pub open spec fn counter_result(value: Option<i64>, result: Result<u64, DocumentError>) -> bool {
+    match result {
+        Ok(n) => value is Some && value->Some_0 as int == n as int,
+        Err(e) => e == DocumentError::Corrupt && (value is None || value->Some_0 < 0),
+    }
+}
+pub open spec fn activation_id_result(id: Seq<u8>, result: bool) -> bool {
+    result == (id.len() == 36 && id[8] == 45 && id[13] == 45 && id[18] == 45 && id[23] == 45
+        && hex_prefix(id.subrange(0,8),8) && hex_prefix(id.subrange(9,13),4) && hex_prefix(id.subrange(14,18),4)
+        && hex_prefix(id.subrange(19,23),4) && hex_prefix(id.subrange(24,36),12))
+}
+pub open spec fn valid_keys(keys: Seq<String>, prefix: Seq<u8>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> {
+        let key = vstd::utf8::encode_utf8((#[trigger] keys[i])@);
+        document_path_result(key, false, true) && is_prefix(key, prefix)
+    }
+}
+pub open spec fn blob_page_result(error: bool, keys: Seq<String>, cursor: Option<usize>, prefix: Seq<u8>, result: Result<(), DocumentError>) -> bool {
+    result == if !error && keys.len() <= 256 && cursor.unwrap_or(0) <= 4096 && valid_keys(keys, prefix, keys.len() as int) { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn prefix_result(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+    result == is_prefix(bytes, prefix)
+}
+
+
+pub open spec fn retain_share_result(share: &DocumentShare, subject: &str, result: bool) -> bool {
+    result == (share.subject@ != subject@)
+}
+
+pub open spec fn project_view_result(metadata: DocumentView, permission: Result<DocumentAccess, DocumentError>, result: Result<DocumentView, DocumentError>) -> bool {
+    result == match permission {
+        Err(error) => Err(error),
+        Ok(right) => Ok(DocumentView { access: right, ..metadata }),
+    }
+}
+pub open spec fn listing_result(metadata: DocumentView, shares: Seq<DocumentShare>, subject: &str, valid: bool, result: Result<DocumentView, DocumentError>) -> bool {
+    if !valid || shares.len() > 128 {
+        result == Err(DocumentError::Corrupt)
+    } else {
+        exists|direct:Option<DocumentPermission>,right:Result<DocumentAccess,DocumentError>| direct_result(shares, subject, direct)
+            && access_result(metadata.owner_subject@ == subject@, direct, None, right)
+            && project_view_result(metadata, right, result)
+    }
+}
+pub open spec fn authorize_access_result(access: Result<DocumentAccess, DocumentError>, comment: bool, result: Result<(), DocumentError>) -> bool {
+    result == match access {
+        Err(error) => Err(error),
+        Ok(right) => if comment && right is Read { Err(DocumentError::NotFound) } else { Ok(()) },
+    }
+}
+pub open spec fn require_owner_result(owner: &str, subject: &str, result: Result<(), DocumentError>) -> bool {
+    result == if owner@ == subject@ { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+pub open spec fn release_result<T>(output: T, confirmed: Result<(), DocumentError>, result: Result<T, DocumentError>) -> bool {
+    result == match confirmed { Ok(()) => Ok(output), Err(error) => Err(error) }
+}
+pub open spec fn validate_tombstone_result(id: Seq<u8>, owner: Seq<u8>, request: Seq<u8>, previous: u64, deleted: u64, time: bool, result: Result<(), DocumentError>) -> bool {
+    let valid = id_bytes_result(id,b"doc_"@,true) && hex_result(owner,64,true) && hex_result(request,64,true)
+        && previous > 0 && deleted as int == previous as int + 1 && time;
+    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+pub open spec fn refund_result(release: bool, bytes: u64, result: [i64;3]) -> bool {
+    result[0] == (if release { 1i64 } else { 0i64 }) && result[1] == bytes as i64 && result[2] == 1
+}
+pub open spec fn replay_evidence_result(current: &str, owner: &str, exact: bool, reference: bool, result: Result<(), DocumentError>) -> bool {
+    result == if current@ == owner@ && exact && reference { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+pub open spec fn owner_counters_result(documents: Option<i64>, bytes: Option<i64>, objects: Option<i64>, result: Result<[u64;3],DocumentError>) -> bool {
+    match result {
+        Err(e) => e == DocumentError::Corrupt && (documents is None || documents->Some_0 < 0 || bytes is None || bytes->Some_0 < 0 || objects is None || objects->Some_0 < 0),
+        Ok(row) => counter_result(documents,Ok(row[0])) && counter_result(bytes,Ok(row[1])) && counter_result(objects,Ok(row[2])),
+    }
+}
+
 }

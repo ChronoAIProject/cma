@@ -85,10 +85,12 @@ impl StoredDocument {
                     !comment.body.trim().is_empty(),
                     comment.body.contains('\0'),
                 )
-                || !self
-                    .revisions
-                    .iter()
-                    .any(|r| r.metadata.revision == comment.document_revision)
+                || crate::rules::select_revision(
+                    &self.revisions,
+                    Some(comment.document_revision),
+                    m.source_revision,
+                )
+                .is_err()
             {
                 return Err(DocumentError::Corrupt);
             }

@@ -64,12 +64,15 @@ pub(super) async fn can_release(
     if terminal(ledger, source, session).await? {
         return Ok(true);
     }
-    let Some(proof) = ledger.find_one(identity(source)).session(session).await? else {
-        return Ok(false);
-    };
-    Ok(!proof
-        .get_bool("published")
-        .map_err(|_| DocumentError::Corrupt)?)
+    let proof = ledger.find_one(identity(source)).session(session).await?;
+    let published = proof
+        .as_ref()
+        .map(|row| {
+            row.get_bool("published")
+                .map_err(|_| DocumentError::Corrupt)
+        })
+        .transpose()?;
+    Ok(crate::rules::releasable_slot(published))
 }
 
 /// The deletion obligation survives ordinary source reclamation and account

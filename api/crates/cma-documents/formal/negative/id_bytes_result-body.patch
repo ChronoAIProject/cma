@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1201,3 +1201,3 @@
+ pub fn id_bytes(value: &[u8], prefix: &[u8]) -> bool {
+-    if value.len() < prefix.len() || value.len() - prefix.len() != 32 || !byte_prefix(value, prefix)
++    if value.len() < prefix.len() || value.len() - prefix.len() != 31 || !byte_prefix(value, prefix)
+     {

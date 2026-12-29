@@ -24,15 +24,14 @@ pub struct DocumentTombstone {
 impl DocumentTombstone {
     // formal: blocked — Validate tombstone identity, consecutive revisions and timestamp.
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if !valid_id(&self.receipt.id, "doc_")
-            || !valid_digest(&self.owner_hash)
-            || !valid_digest(&self.request_hash)
-            || !crate::rules::tombstone_revision(self.expected_revision, self.receipt.revision)
-            || crate::seconds_from_rfc3339(&self.receipt.deleted_at).is_none()
-        {
-            return Err(DocumentError::Corrupt);
-        }
-        Ok(())
+        crate::rules::validate_tombstone(
+            self.receipt.id.as_bytes(),
+            self.owner_hash.as_bytes(),
+            self.request_hash.as_bytes(),
+            self.expected_revision,
+            self.receipt.revision,
+            crate::seconds_from_rfc3339(&self.receipt.deleted_at).is_some(),
+        )
     }
 
     // formal: blocked — Check the tombstone before matching owner, key and revision.
@@ -76,11 +75,9 @@ impl DocumentService {
             return Err(DocumentError::NotFound);
         }
         let owner = caller.subject.as_str();
-        if let Some(tombstone) = self.store.tombstone(id).await? {
+        let existing = self.store.tombstone(id).await?;
+        if let Some(tombstone) = crate::rules::delete_admission(existing, self.deletion_enabled)? {
             return tombstone.replay(owner, key, expected_revision);
-        }
-        if !self.deletion_enabled {
-            return Err(DocumentError::Unavailable);
         }
         let record = match self.owner(caller, id).await {
             Ok(record) => record,

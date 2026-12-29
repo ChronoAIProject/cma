@@ -1,7 +1,5 @@
 //! Persistent authority for a single content-addressed source key.
-use crate::document_artifacts::{
-    valid_digest, DocumentError, DocumentSourceReservation, MAX_SOURCE_GENERATION,
-};
+use crate::document_artifacts::{valid_digest, DocumentError, DocumentSourceReservation};
 use mongodb::bson::{doc, DateTime, Document};
 
 pub(super) const AUTHORITY_VERSION: i64 = 1;
@@ -31,23 +29,7 @@ impl State {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Authority {
-    pub source: DocumentSourceReservation,
-    pub state: State,
-    pub generation: u64,
-    pub reservation: String,
-    pub fence: u64,
-    pub delete_generation: Option<u64>,
-    pub updated_at: DateTime,
-    pub lease: Option<Lease>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Lease {
-    pub holder: String,
-    pub until: DateTime,
-}
+pub(super) use crate::rules::{Authority, Lease};
 
 impl Authority {
     // formal: blocked — Initialize the source authority from the publication status.
@@ -67,7 +49,7 @@ impl Authority {
             reservation: reservation_id(),
             fence: 1,
             delete_generation: None,
-            updated_at: now,
+            updated_at: now.timestamp_millis(),
             lease: None,
         }
     }
@@ -103,23 +85,23 @@ impl Authority {
             if !valid_digest(&holder) {
                 return Err(DocumentError::Corrupt);
             }
-            Some(Lease { holder, until })
+            Some(Lease {
+                holder,
+                until: until.timestamp_millis(),
+            })
         } else {
             None
         };
         if row.get_i64("document_schema_version").ok() != Some(1)
             || row.get_i64("authority_version").ok() != Some(AUTHORITY_VERSION)
-            || !crate::rules::valid_generation(generation)
-            || delete_generation.is_some_and(|value| value > MAX_SOURCE_GENERATION)
-            || fence == 0
+            || !crate::rules::valid_custody(
+                state,
+                generation,
+                delete_generation,
+                fence,
+                lease.is_some(),
+            )
             || !valid_digest(&reservation)
-            || (state == State::DeletePending) != lease.is_some()
-            || match state {
-                State::DeletePending | State::Settled => {
-                    delete_generation != generation.checked_add(1)
-                }
-                State::Reserved | State::Published => delete_generation.is_some(),
-            }
         {
             return Err(DocumentError::Corrupt);
         }
@@ -130,7 +112,7 @@ impl Authority {
             reservation,
             fence,
             delete_generation,
-            updated_at,
+            updated_at: updated_at.timestamp_millis(),
             lease,
         })
     }
@@ -157,102 +139,60 @@ impl Authority {
             "sha256": &self.source.sha256, "bytes": self.source.bytes as i64,
             "state": self.state.as_str(), "generation": self.generation as i64,
             "reservation": &self.reservation, "fence": self.fence as i64,
-            "updated_at": self.updated_at,
+            "updated_at": DateTime::from_millis(self.updated_at),
         };
         if let Some(generation) = self.delete_generation {
             row.insert("delete_generation", generation as i64);
         }
         if let Some(lease) = &self.lease {
             row.insert("claim_holder", &lease.holder);
-            row.insert("claim_until", lease.until);
+            row.insert("claim_until", DateTime::from_millis(lease.until));
         }
         row
     }
 
-    // formal: blocked — Advance the authority fence for a live reservation.
+    // formal: core — Supply the sampled clock. | rules::renew_authority
     pub(super) fn renew(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        crate::rules::renewal(self.state, None)?;
-        self.fence = advance(self.fence)?;
-        self.updated_at = self.updated_at.max(now);
-        Ok(())
+        crate::rules::renew_authority(self, now.timestamp_millis(), None)
     }
 
-    // formal: blocked — Fence publication with the exact generation and reservation.
+    // formal: core — Supply the requested reservation and sampled clock. | rules::renew_authority
     pub(super) fn publish(
         &mut self,
         generation: u64,
         reservation: &str,
         now: DateTime,
     ) -> Result<(), DocumentError> {
-        crate::rules::renewal(
-            self.state,
-            Some((
-                self.generation == generation,
-                self.reservation == reservation,
-            )),
-        )?;
-        self.renew(now)?;
-        self.state = State::Published;
-        Ok(())
+        crate::rules::renew_authority(
+            self,
+            now.timestamp_millis(),
+            Some((generation, reservation)),
+        )
     }
 
-    // formal: blocked — Claim an eligible generation or take over an expired claim.
+    // formal: core — Supply the new lease and sampled clock. | rules::claim_authority
     pub(super) fn claim_delete(
         &mut self,
         lease: Lease,
         now: DateTime,
     ) -> Result<u64, DocumentError> {
-        let generation = crate::rules::delete_claim(
-            self.state,
-            valid_digest(&lease.holder) && lease.until > now,
-            self.lease
-                .as_ref()
-                .is_some_and(|active| active.until <= now),
-            self.generation,
-            self.delete_generation,
-        )?;
-        self.fence = advance(self.fence)?;
-        self.delete_generation = Some(generation);
-        self.state = State::DeletePending;
-        self.lease = Some(lease);
-        Ok(generation)
+        crate::rules::claim_authority(self, lease, now.timestamp_millis())
     }
 
-    // formal: blocked — Match the delete lease before settling its generation.
+    // formal: core — Supply the delete generation and claimant. | rules::settle_authority
     pub(super) fn settle(&mut self, generation: u64, holder: &str) -> Result<(), DocumentError> {
-        crate::rules::settlement(
-            self.state,
-            self.delete_generation == Some(generation),
-            self.lease
-                .as_ref()
-                .is_some_and(|lease| lease.holder == holder),
-        )?;
-        self.fence = advance(self.fence)?;
-        self.state = State::Settled;
-        self.lease = None;
-        Ok(())
+        crate::rules::settle_authority(self, generation, holder)
     }
 
-    // formal: blocked — Advance the generation after settlement and replace the reservation identity.
+    // formal: core — Supply a fresh reservation and sampled clock. | rules::recreate_authority
     pub(super) fn recreate(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        self.generation = crate::rules::recreation(self.state, self.delete_generation)?;
-        self.fence = advance(self.fence)?;
-        self.state = State::Reserved;
-        self.delete_generation = None;
-        self.reservation = reservation_id();
-        self.updated_at = now;
-        Ok(())
+        crate::rules::recreate_authority(self, now.timestamp_millis(), reservation_id)
     }
 }
 
 // formal: no decision — Return the stored reservation identity.
 pub(super) fn reservation_id() -> String {
     crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
-}
-
-// formal: core — Use the same storage generation ceiling for both counters. | rules::advance
-fn advance(value: u64) -> Result<u64, DocumentError> {
-    crate::rules::advance(value)
 }
 
 // formal: blocked — Reject missing or mistyped stored string fields.
@@ -286,11 +226,11 @@ mod tests {
         let original_upload = authority.reservation.clone();
         let first = Lease {
             holder: digest(b"first"),
-            until: at(5),
+            until: 5,
         };
         let second = Lease {
             holder: digest(b"second"),
-            until: at(9),
+            until: 9,
         };
         let deleting = authority.claim_delete(first.clone(), at(2)).unwrap();
         let mut authority = Authority::decode(&authority.encoded()).unwrap();

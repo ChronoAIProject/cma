@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1525,3 +1525,3 @@
+ ) -> Result<[u64; 3], DocumentError> {
+-    Ok([counter(documents)?, counter(bytes)?, counter(objects)?])
+-}
++    Ok([counter(documents)?, counter(objects)?, counter(objects)?])
++}

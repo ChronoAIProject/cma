@@ -77,11 +77,10 @@ impl StorageToken {
     // formal: blocked — Select a cached token or a single in-flight refresh for the current generation.
     pub(crate) async fn current(&self, rejected: Option<TokenGeneration>) -> TokenResult {
         let mut state = self.state.lock().await;
-        if state
-            .cached
-            .as_ref()
-            .is_some_and(|token| Some(token.generation) == rejected)
-        {
+        if crate::rules::evict_token(
+            state.cached.as_ref().map(|token| token.generation.0),
+            rejected.map(|generation| generation.0),
+        ) {
             state.cached = None;
         }
         let now = Instant::now();
@@ -193,7 +192,6 @@ struct TokenReply {
 // formal: blocked — Apply the bounded refresh delay.
 fn jitter(delay: Duration) -> Duration {
     let millis = delay.as_millis() as u64;
-    let spread = millis / 4;
     let random = uuid::Uuid::new_v4().as_u128() as u64;
-    Duration::from_millis(millis - spread + random % (spread + 1))
+    Duration::from_millis(crate::rules::retry_jitter(millis, random))
 }

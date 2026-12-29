@@ -8,10 +8,10 @@ async fn document_quota_reclamation_worker_protects_live_sources_and_drains_dele
 }
 
 async fn verify_worker_accounting_page(generation_writes: bool) {
-    use crate::document_storage::DocumentStorageConfig;
     use crate::dependency_test_support::Peer;
-    use crate::mongo_store::ReclamationWorker;
     use crate::document_storage::maintenance::StorageMaintenance;
+    use crate::document_storage::DocumentStorageConfig;
+    use crate::mongo_store::ReclamationWorker;
     use std::time::Duration;
 
     let mut peer = Peer::start().await;
@@ -265,7 +265,7 @@ async fn seed_expired_claims(quota: &MongoDocumentQuotaStore) -> Vec<DocumentSou
             .claim_delete(
                 Lease {
                     holder: digest(b"abandoned"),
-                    until: DateTime::from_millis(2),
+                    until: 2,
                 },
                 DateTime::from_millis(1),
             )

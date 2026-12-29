@@ -87,11 +87,10 @@ impl DocumentService {
                 .map_err(directory_error)?
             {
                 let erasing = self.account_erasing(&subject, true).await?;
-                return Ok(if erasing {
-                    Vec::new()
-                } else {
-                    vec![user.into()]
-                });
+                return Ok(crate::rules::exact_recipient(user, erasing)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect());
             }
         }
         let matches = directory

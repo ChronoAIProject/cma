@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -560,3 +560,3 @@
+ pub open spec fn blob_page_result(error: bool, keys: Seq<String>, cursor: Option<usize>, prefix: Seq<u8>, result: Result<(), DocumentError>) -> bool {
+-    result == if !error && keys.len() <= 256 && cursor.unwrap_or(0) <= 4096 && valid_keys(keys, prefix, keys.len() as int) { Ok(()) } else { Err(DocumentError::Corrupt) }
++    result == if !error && keys.len() <= 256 && cursor.unwrap_or(0) <= 4097 && valid_keys(keys, prefix, keys.len() as int) { Ok(()) } else { Err(DocumentError::Corrupt) }
+ }

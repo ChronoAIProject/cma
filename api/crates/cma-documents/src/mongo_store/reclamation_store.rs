@@ -28,7 +28,6 @@ pub(super) use discovery::{ScanLane, DISCOVERY_INTERVAL, DISCOVERY_SLICE};
 #[cfg(test)]
 const LIMIT: i64 = 32;
 pub(super) const ACCOUNTING_LIMIT: i64 = 96;
-const AGE_MS: i64 = 60 * 60 * 1000;
 const LEASE_MS: i64 = 90 * 1000;
 
 #[derive(Debug)]
@@ -357,9 +356,12 @@ impl ReclamationStore {
                 .iter()
                 .any(|revision| revision.object_key == key)
         });
-        if referenced
-            || (current.state != State::DeletePending && current.updated_at > mature_before(now))
-        {
+        if !crate::rules::claim_eligible(
+            current.state,
+            referenced,
+            current.updated_at,
+            now.timestamp_millis(),
+        ) {
             return Ok(None);
         }
         let charge = quota::object_row(source)?;
@@ -381,7 +383,7 @@ impl ReclamationStore {
         let holder = object_authority::reservation_id();
         let lease = Lease {
             holder: holder.clone(),
-            until: DateTime::from_millis(now.timestamp_millis().saturating_add(LEASE_MS)),
+            until: now.timestamp_millis().saturating_add(LEASE_MS),
         };
         let expected = match candidate.mode {
             CandidateMode::Current(_) => Some(current.condition()),
@@ -460,8 +462,11 @@ fn candidate_from(
             if authority.source != source {
                 return Err(DocumentError::Corrupt);
             }
-            let due = matches!(authority.state, State::Reserved | State::Published)
-                && authority.updated_at <= mature_before(now);
+            let due = crate::rules::candidate_due(
+                authority.state,
+                authority.updated_at,
+                now.timestamp_millis(),
+            );
             due.then_some(CandidateMode::Current(authority))
         }
         Some(row) if row != source_marker(&source) => return Err(DocumentError::Corrupt),
@@ -481,7 +486,7 @@ enum Outcome {
     Settled,
 }
 
-// formal: blocked — Calculate the maturity threshold from the current timestamp.
+// formal: core — Convert the timestamp into milliseconds. | rules::maturity_cutoff
 fn mature_before(now: DateTime) -> DateTime {
-    DateTime::from_millis(now.timestamp_millis().saturating_sub(AGE_MS))
+    DateTime::from_millis(crate::rules::maturity_cutoff(now.timestamp_millis()))
 }

@@ -193,21 +193,12 @@ impl StorageMaintenance {
         }
         let reply: ListReply = serde_json::from_slice(&bounded(response, MAX_LIST_BYTES).await?)
             .map_err(|_| DocumentError::Corrupt)?;
-        if reply.error.is_some()
-            || reply.data.keys.len() > MAX_BLOB_PAGE_KEYS
-            || reply
-                .data
-                .next
-                .as_ref()
-                .is_some_and(|next| next.len() > MAX_BLOB_CURSOR_BYTES)
-            || reply
-                .data
-                .keys
-                .iter()
-                .any(|key| !valid_key(key) || !key.starts_with(prefix))
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+        crate::rules::blob_page(
+            reply.error.is_some(),
+            &reply.data.keys,
+            reply.data.next.as_ref().map(String::len),
+            prefix.as_bytes(),
+        )?;
         Ok(BlobPage {
             keys: reply.data.keys,
             next: reply.data.next,

@@ -29,9 +29,13 @@ pub(crate) struct ConfirmedDeletion {
 }
 
 impl ConfirmedDeletion {
-    // formal: blocked — Require an exact deletion acknowledgement for the claimed source.
+    // formal: core — Compare the receipt and the claim. | rules::acknowledge_delete
     pub(crate) fn matches(&self, key: &str, generation: u64, namespace: &str) -> bool {
-        self.key == key && self.generation == generation && self.namespace == namespace
+        crate::rules::acknowledge_delete(
+            (&self.key, self.generation, &self.namespace),
+            (key, generation, namespace),
+        )
+        .is_ok()
     }
 
     #[cfg(test)]

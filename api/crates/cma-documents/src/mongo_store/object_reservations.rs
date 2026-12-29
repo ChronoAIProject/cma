@@ -1,6 +1,6 @@
 //! Upgrade and renew per-key upload authority within the quota reservation transaction.
 use super::{
-    object_authority::{self, Authority, State},
+    object_authority::{self, Authority},
     quota::QuotaError,
     source_commit::source_marker,
 };
@@ -27,11 +27,13 @@ pub(super) async fn reserve(
     let next = match existing {
         Some(row) if row.contains_key("authority_version") => {
             let mut authority = Authority::decode(&row)?;
-            if authority.source != *source || charged == (authority.state == State::Settled) {
-                return Err(DocumentError::Corrupt.into());
-            }
+            let recreate = crate::rules::reservation_action(
+                authority.state,
+                authority.source == *source,
+                charged,
+            )?;
             let expected = authority.condition();
-            if authority.state == State::Settled {
+            if recreate {
                 authority.recreate(now)?;
             } else {
                 authority.renew(now)?;

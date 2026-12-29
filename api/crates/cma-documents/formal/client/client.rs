@@ -276,4 +276,262 @@ pub fn check_commit_target() {
     assert(result == CommitTarget::Recipient); // checks commit_target_result with check_commit_target in commit_target_boundary
 }
 
+
+pub fn check_mutation_policy() {
+    let result = mutation_policy(&Command::Grant("user".to_string(), GrantDocument { expected_revision: 9, permission: Read }));
+    assert(result.owner_only && !result.revokes_access && result.expected == Some(9) && result.operation@ == "grant"@); // checks mutation_policy_result with check_mutation_policy in mutation_policy_boundary
+}
+
+pub fn check_direct() {
+    let result = direct_permission(&[DocumentShare { subject: "alice".to_string(), permission: Read }], "bob");
+    assert(result == None); // checks direct_result with check_direct in direct_boundary
+}
+
+pub fn check_linked() {
+    let result = linked_permission(&[StoredLink { metadata: DocumentLink { id: "link".to_string(), created_at: "time".to_string(), permission: Comment }, token_sha256: "token".to_string() }], "other");
+    assert(result == None); // checks linked_result with check_linked in linked_boundary
+}
+
+pub fn check_reference() {
+    let result = references(&[StoredRevision { metadata: DocumentRevision { revision: 7, title: "title".to_string(), sha256: "sha".to_string(), size_bytes: 4, author_subject: "alice".to_string(), created_at: "time".to_string() }, object_key: "key".to_string() }], 6, "sha", 4, "key");
+    assert(result == false); // checks reference_result with check_reference in reference_boundary
+}
+
+pub fn check_renew_authority(name: &str, reservation: String)
+    requires reservation@ == name@
+{
+    let mut a = Authority { source: DocumentSourceReservation { owner_hash: "owner".to_string(), document_id: "doc".to_string(), sha256: "sha".to_string(), bytes: 4 }, state: SourceState::Reserved, generation: 1, reservation: reservation, fence: 5, delete_generation: None, updated_at: 9, lease: None };
+    proof {     reveal_strlit("doc"); }
+    proof {     reveal_strlit("first"); }
+    proof {     reveal_strlit("owner"); }
+    proof {     reveal_strlit("sha"); }
+    let result = renew_authority(&mut a, 8, Some((1, name)));
+    assert(result is Ok ==> a.state is Published && a.fence == 6 && a.updated_at == 9); // checks renew_authority_result with check_renew_authority in renew_authority_boundary
+}
+
+pub fn check_claim_authority(holder: &str)
+    requires hex_prefix(vstd::utf8::encode_utf8(holder@), 64), vstd::utf8::encode_utf8(holder@).len() == 64
+{
+    let mut a = Authority { source: DocumentSourceReservation { owner_hash: "owner".to_string(), document_id: "doc".to_string(), sha256: "sha".to_string(), bytes: 4 }, state: SourceState::DeletePending, generation: 1, reservation: "first".to_string(), fence: 5, delete_generation: Some(2), updated_at: 9, lease: Some(Lease { holder: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(), until: 10 }) };
+    proof {     reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); }
+    proof {     reveal_strlit("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); }
+    proof {     reveal_strlit("doc"); }
+    proof {     reveal_strlit("first"); }
+    proof {     reveal_strlit("owner"); }
+    proof {     reveal_strlit("sha"); }
+    let result = claim_authority(&mut a, Lease { holder: holder.to_string(), until: 19 }, 10);
+    assert(result == Ok(2) && a.lease is Some && a.lease->Some_0.until == 19 && a.fence == 6); // checks claim_authority_result with check_claim_authority in claim_authority_boundary
+}
+
+pub fn check_settle_authority(holder: &str, identity: String)
+    requires identity@ == holder@
+{
+    let mut a = Authority { source: DocumentSourceReservation { owner_hash: "owner".to_string(), document_id: "doc".to_string(), sha256: "sha".to_string(), bytes: 4 }, state: SourceState::DeletePending, generation: 1, reservation: "first".to_string(), fence: 5, delete_generation: Some(2), updated_at: 9, lease: Some(Lease { holder: identity, until: 10 }) };
+    proof {     reveal_strlit("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); }
+    proof {     reveal_strlit("doc"); }
+    proof {     reveal_strlit("first"); }
+    proof {     reveal_strlit("owner"); }
+    proof {     reveal_strlit("sha"); }
+    let result = settle_authority(&mut a, 2, holder);
+    assert(result is Ok ==> a.lease is None && a.state is Settled && a.fence == 6); // checks settle_authority_result with check_settle_authority in settle_authority_boundary
+}
+
+pub fn check_recreate_authority() {
+    let mut a = Authority { source: DocumentSourceReservation { owner_hash: "owner".to_string(), document_id: "doc".to_string(), sha256: "sha".to_string(), bytes: 4 }, state: SourceState::Settled, generation: 1, reservation: "first".to_string(), fence: 9007199254740991, delete_generation: Some(2), updated_at: 9, lease: None };
+    let result = recreate_authority(&mut a, 10, || "next".to_string());
+    assert(result == Err(Capacity) && a.generation == 3 && a.delete_generation == Some(2)); // checks recreate_authority_result with check_recreate_authority in recreate_authority_boundary
+}
+
+pub fn check_maturity() {
+    let result = maturity_cutoff(3600000);
+    assert(result == 0); // checks maturity_result with check_maturity in maturity_boundary
+}
+
+pub fn check_candidate_due() {
+    let result = candidate_due(SourceState::Published, 0, 3600000);
+    assert(result == true); // checks candidate_due_result with check_candidate_due in candidate_due_boundary
+}
+
+pub fn check_claim_eligible() {
+    let result = claim_eligible(SourceState::DeletePending, true, 0, 0);
+    assert(result == false); // checks claim_eligible_result with check_claim_eligible in claim_eligible_boundary
+}
+
+pub fn check_acknowledge_delete() {
+    let result = acknowledge_delete(("k", 2, "a"), ("k", 2, "b"));
+    assert(result == Err(Conflict)); // checks acknowledge_delete_result with check_acknowledge_delete in acknowledge_delete_boundary
+}
+
+pub fn check_upload_receipt() {
+    let result = upload_receipt(false, ("k", 4, 2, "sha"), ("k", 4, 2, "bad"), true, 2);
+    assert(result is Ok && result->Ok_0@ == seq![false, false, false, true, false]); // checks upload_receipt_result with check_upload_receipt in upload_receipt_boundary
+}
+
+pub fn check_releasable_slot() {
+    let result = releasable_slot(None);
+    assert(result == false); // checks releasable_slot_result with check_releasable_slot in releasable_slot_boundary
+}
+
+pub fn check_baseline_imported() {
+    let result = baseline_imported(Some(3), Some(2));
+    assert(result == false); // checks baseline_imported_result with check_baseline_imported in baseline_imported_boundary
+}
+
+pub fn check_quota_retryable() {
+    let result = quota_retryable(false, Some(11000));
+    assert(result == true); // checks quota_retryable_result with check_quota_retryable in quota_retryable_boundary
+}
+
+pub fn check_retry_jitter() {
+    assert(4int % 3 == 1);
+    let result = retry_jitter(8, 4);
+    assert(result == 7); // checks retry_jitter_result with check_retry_jitter in retry_jitter_boundary
+}
+
+pub fn check_valid_custody() {
+    let result = valid_custody(SourceState::Settled, 2, Some(2), 1, false);
+    assert(result == false); // checks valid_custody_result with check_valid_custody in valid_custody_boundary
+}
+
+pub fn check_exact_recipient() {
+    let result = exact_recipient(7u64, true);
+    assert(result == None); // checks exact_recipient_result with check_exact_recipient in exact_recipient_boundary
+}
+
+pub fn check_operation_bytes() {
+    let result = operation_key_bytes(&[97, 32, 98]);
+    assert(result == Err(Invalid)); // checks operation_bytes_result with check_operation_bytes in operation_bytes_boundary
+}
+
+pub fn check_id_bytes() {
+    assert(hex_prefix([100, 111, 99, 95, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(4,36), 32));
+    let result = id_bytes(&[100, 111, 99, 95, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48], &[100, 111, 99, 95]);
+    assert(result == true); // checks id_bytes_result with check_id_bytes in id_bytes_boundary
+}
+
+pub fn check_document_path() {
+    let result = document_path(b"documents/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true);
+    assert(result == false); // checks document_path_result with check_document_path in document_path_boundary
+}
+
+pub fn check_validate_query() {
+    let result = validate_query(50, None, Some((161, false)), Some("all"));
+    assert(result == Err(Invalid)); // checks validate_query_result with check_validate_query in validate_query_boundary
+}
+
+pub fn check_page_cursor() {
+    let result = page_cursor(3, 2);
+    assert(result == Ok(Some(1))); // checks page_cursor_result with check_page_cursor in page_cursor_boundary
+}
+
+pub fn check_select_revision(row: StoredRevision) {
+
+    let sample = [row];
+    let target = sample[0].metadata.revision;
+    let result = select_revision(&sample, None, target);
+    assert(result == Ok(0)); // checks select_revision_result with check_select_revision in select_revision_boundary
+}
+
+pub fn check_delete_admission() {
+    let result = delete_admission(Some(7u64), false);
+    assert(result == Ok(Some(7))); // checks delete_admission_result with check_delete_admission in delete_admission_boundary
+}
+
+pub fn check_evict_token() {
+    let result = evict_token(Some(2), Some(1));
+    assert(result == false); // checks evict_token_result with check_evict_token in evict_token_boundary
+}
+
+pub fn check_commit_evidence() {
+    let result = commit_evidence(true, SourceState::Settled, false, true);
+    assert(result == Err(Unavailable)); // checks commit_evidence_result with check_commit_evidence in commit_evidence_boundary
+}
+
+pub fn check_reservation_action() {
+    let result = reservation_action(SourceState::Settled, true, true);
+    assert(result == Err(Corrupt)); // checks reservation_action_result with check_reservation_action in reservation_action_boundary
+}
+
+pub fn check_generation_flag() {
+    let result = generation_flag(true, None);
+    assert(result == Err(Corrupt)); // checks generation_flag_result with check_generation_flag in generation_flag_boundary
+}
+
+pub fn check_counter() {
+    let result = counter(Some(-1));
+    assert(result == Err(Corrupt)); // checks counter_result with check_counter in counter_boundary
+}
+
+pub fn check_activation_id() {
+    assert(hex_prefix([48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(0,8), 8));
+    assert(hex_prefix([48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(9,13), 4));
+    assert(hex_prefix([48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(14,18), 4));
+    assert(hex_prefix([48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(19,23), 4));
+    assert(hex_prefix([48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(24,36), 12));
+    let result = activation_id(&[48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]);
+    assert(result == true); // checks activation_id_result with check_activation_id in activation_id_boundary
+}
+
+pub fn check_blob_page() {
+    let result = blob_page(false, &[], Some(4097), b"documents/");
+    assert(result == Err(Corrupt)); // checks blob_page_result with check_blob_page in blob_page_boundary
+}
+
+pub fn check_prefix() {
+    let result = byte_prefix(&[97, 98], &[97, 99]);
+    assert(result == false); // checks prefix_result with check_prefix in prefix_boundary
+}
+
+pub fn check_retain_share() {
+    let result = retain_share(&DocumentShare { subject: "alice".to_string(), permission: Read }, "bob");
+    assert(result == true); // checks retain_share_result with check_retain_share in retain_share_boundary
+}
+
+pub fn check_project_view() {
+    let result = project_view(DocumentView { id: "id".to_string(), owner_subject: "alice".to_string(), title: "title".to_string(), revision: 7, source_revision: 5, sha256: "sha".to_string(), size_bytes: 4, created_at: "time".to_string(), updated_at: "time".to_string(), origin_agent_id: None, access: DocumentAccess::Owner }, Ok(DocumentAccess::Comment));
+    assert(result is Ok && result->Ok_0.access is Comment); // checks project_view_result with check_project_view in project_view_boundary
+}
+
+pub fn check_listing() {
+    let result = listing(DocumentView { id: "id".to_string(), owner_subject: "alice".to_string(), title: "title".to_string(), revision: 7, source_revision: 5, sha256: "sha".to_string(), size_bytes: 4, created_at: "time".to_string(), updated_at: "time".to_string(), origin_agent_id: None, access: DocumentAccess::Owner }, &[], "alice", true);
+    assert(result is Ok && result->Ok_0.access is Owner); // checks listing_result with check_listing in listing_boundary
+}
+
+pub fn check_authorize_access() {
+    let result = authorize_access(Ok(DocumentAccess::Read), true);
+    assert(result == Err(NotFound)); // checks authorize_access_result with check_authorize_access in authorize_access_boundary
+}
+
+pub fn check_require_owner() {
+    let result = require_owner("alice", "bob");
+    assert(result == Err(NotFound)); // checks require_owner_result with check_require_owner in require_owner_boundary
+}
+
+pub fn check_release() {
+    let result = release(7u64, Err(NotFound));
+    assert(result == Err(NotFound)); // checks release_result with check_release in release_boundary
+}
+
+pub fn check_validate_tombstone(id: &[u8], owner: &[u8], request: &[u8])
+    requires id_bytes_result(id@, b"doc_"@, true), hex_result(owner@, 64, true), hex_result(request@, 64, true)
+{
+    let result = validate_tombstone(id, owner, request, 7, 8, true);
+    assert(result == Ok(())); // checks validate_tombstone_result with check_validate_tombstone in validate_tombstone_boundary
+}
+
+pub fn check_refund() {
+    let result = refund(true, 9);
+    assert(result@ == seq![1i64, 9, 1]); // checks refund_result with check_refund in refund_boundary
+}
+
+pub fn check_replay_evidence() {
+    let result = replay_evidence("alice", "alice", true, false);
+    assert(result == Err(Unavailable)); // checks replay_evidence_result with check_replay_evidence in replay_evidence_boundary
+}
+
+pub fn check_owner_counters() {
+    let result = owner_counters(Some(1), Some(3), Some(2));
+    assert(result is Ok && result->Ok_0@ == seq![1u64,3,2]); // checks owner_counters_result with check_owner_counters in owner_counters_boundary
+}
+
 }

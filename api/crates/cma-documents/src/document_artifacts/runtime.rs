@@ -69,15 +69,15 @@ impl DocumentService {
         };
         let record = self.authorize(&guard.caller(), id, None, false).await?;
         guard.validate(Some(&record)).await?;
-        let metadata = record
-            .revisions
-            .iter()
-            .find(|item| item.metadata.revision == revision)
-            .ok_or(DocumentError::NotFound)?;
+        let index = crate::rules::select_revision(
+            &record.revisions,
+            Some(revision),
+            record.metadata.source_revision,
+        )?;
+        let metadata = &record.revisions[index];
         let output = project(guard.requester.agent().clone(), &metadata.metadata)?;
         let current = self.authorize(&guard.caller(), id, None, false).await?;
-        guard.validate(Some(&current)).await?;
-        Ok(output)
+        crate::rules::release(output, guard.validate(Some(&current)).await)
     }
 
     /// Publish on behalf of the currently authenticated runtime owner. Caller

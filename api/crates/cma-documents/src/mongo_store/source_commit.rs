@@ -2,7 +2,7 @@
 use super::CommitOutcome;
 use super::{
     mongo::{decode, encode, MongoDocumentStore},
-    object_authority::{Authority, State},
+    object_authority::Authority,
     quota::{object_row, IO},
     reclamation_slots,
 };
@@ -120,13 +120,13 @@ pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
 
 // formal: blocked — Check the immutable revision against the supplied source.
 fn references(record: &StoredDocument, revision: u64, source: &DocumentSourceReservation) -> bool {
-    let key = source.object_key();
-    record.revisions.iter().any(|candidate| {
-        candidate.metadata.revision == revision
-            && candidate.metadata.sha256 == source.sha256
-            && candidate.metadata.size_bytes == source.bytes
-            && candidate.object_key == key
-    })
+    crate::rules::references(
+        &record.revisions,
+        revision,
+        &source.sha256,
+        source.bytes,
+        &source.object_key(),
+    )
 }
 
 enum WriteError {
@@ -345,12 +345,12 @@ impl Publication<'_> {
             }),
             None => current.creation_fingerprint == self.record.creation_fingerprint,
         };
-        if current.metadata.owner_subject != self.record.metadata.owner_subject
-            || !exact
-            || !references(&current, self.record.metadata.revision, self.source)
-        {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::replay_evidence(
+            &current.metadata.owner_subject,
+            &self.record.metadata.owner_subject,
+            exact,
+            references(&current, self.record.metadata.revision, self.source),
+        )?;
         let row = ledger
             .find_one(doc! { "_id": &self.marker["_id"] })
             .read_concern(ReadConcern::snapshot())
@@ -364,14 +364,12 @@ impl Publication<'_> {
                 authority.generation == fence.generation()
                     && authority.reservation == fence.reservation_id()
             });
-            if !compatible
-                || !(authority.state == State::Published
-                    || (terminal
-                        && matches!(authority.state, State::DeletePending | State::Settled)))
-                || authority.source != *self.source
-            {
-                return Err(DocumentError::Unavailable);
-            }
+            crate::rules::commit_evidence(
+                compatible,
+                authority.state,
+                terminal,
+                authority.source == *self.source,
+            )?;
         }
         // Another attempt with the same key could have supplied the durable
         // response. Reload it through the normal creation or receipt replay.

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -522,3 +522,3 @@
+ pub open spec fn delete_admission_result<T>(existing: Option<T>, enabled: bool, result: Result<Option<T>, DocumentError>) -> bool {
+-    (result == Ok(existing)) == (enabled || existing is Some)
++    (result == Ok(existing)) == enabled
+         && (result == Err(DocumentError::Unavailable)) == (!enabled && existing is None)
