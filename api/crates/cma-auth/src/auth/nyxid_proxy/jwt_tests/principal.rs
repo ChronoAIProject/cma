@@ -278,6 +278,18 @@ fn app(require_request_proof: bool) -> Router {
         )))
         .route("/api/v1/account/privacy-export", get(evidence))
         .route("/api/v1/agents", get(evidence))
+        .route(
+            "/api/v1/agents/a/approvals/r",
+            axum::routing::post(approval_origin::question_origin),
+        )
+        .route(
+            "/api/v1/agents/a/access-requests/r/approve",
+            axum::routing::post(approver),
+        )
+        .route(
+            "/api/v1/agents/a/service-access",
+            axum::routing::put(approver),
+        )
         .route("/api/v1/guild-shares-elsewhere", get(evidence))
         .layer(axum::middleware::from_fn_with_state(auth, attach_subject))
 }
@@ -416,3 +428,68 @@ async fn requiring_a_request_proof_refuses_every_assertion_before_it_is_read() {
         }
     }
 }
+
+#[test]
+fn proxy_approval_requires_a_signed_personal_key_of_the_subject() {
+    let at = now();
+    let fields = json!({"principal_kind":"agent","api_key_id":"key-1","owner_sub":OWNER,"agent_id":"thread-agent"});
+    let identity = verified(&with(at, fields.clone()), at);
+    assert!(!identity.person);
+    assert_eq!(identity.agent_key.as_deref(), Some("key-1"));
+    assert!(verified(&legacy(at), at).agent_key.is_none());
+    for (name, value) in [
+        ("owner_sub", json!("other")),
+        ("owner_sub", Value::Null),
+        ("org_id", json!("org")),
+        ("principal_kind", json!("service_account")),
+        ("principal_kind", json!("person")),
+        ("api_key_id", json!("..")),
+        ("api_key_id", Value::Null),
+        ("agent_id", json!(" ")),
+    ] {
+        let mut bad = fields.clone();
+        bad[name] = value;
+        assert!(verified(&with(at, bad), at).agent_key.is_none(), "{name}");
+    }
+}
+
+async fn approver(
+    person: Option<Extension<layer2_core::sandbox::agent_access::SignedApprover>>,
+) -> StatusCode {
+    if person.is_some_and(|Extension(proof)| proof.owner.as_str() == OWNER && proof.key.is_none()) {
+        StatusCode::OK
+    } else {
+        StatusCode::FORBIDDEN
+    }
+}
+
+#[tokio::test]
+async fn proxy_approval_person_proof_is_explicit_and_limited_to_approval() {
+    let app = app(false);
+    let at = now();
+    let path = "/api/v1/agents/a/access-requests/r/approve";
+    let owner = person(at);
+    assert_eq!(
+        send(&app, "POST", path, Some(&owner)).await.0,
+        StatusCode::OK
+    );
+    for assertion in [
+        legacy(at),
+        person(at - 61),
+        with(at, json!({"principal_kind":"person","api_key_id":"key"})),
+    ] {
+        assert_eq!(
+            send(&app, "POST", path, Some(&assertion)).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        send(&app, "PUT", "/api/v1/agents/a/service-access", Some(&owner))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[path = "approval_origin_tests.rs"]
+mod approval_origin;

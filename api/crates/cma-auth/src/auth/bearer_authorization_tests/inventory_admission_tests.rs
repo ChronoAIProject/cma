@@ -643,7 +643,7 @@ fn request(
         } else {
             BearerUse::Request
         };
-        auth.resolve_request_with_proxy_inventory(&headers, inventory, None, false, usage)
+        auth.resolve_request_with_proxy_inventory(&headers, inventory, None, None, false, usage)
             .await
     })
 }

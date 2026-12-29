@@ -165,6 +165,7 @@ fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
         profile: Default::default(),
         delegated_credential: None,
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     };
     crate::auth::service_authorization::router(auth.clone())
         .merge(crate::connections::router(
