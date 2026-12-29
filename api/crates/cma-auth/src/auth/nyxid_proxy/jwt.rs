@@ -54,6 +54,8 @@ pub struct VerifiedIdentity {
     /// says who called. It grants nothing and is no proof that a person is
     /// present.
     pub person: bool,
+    /// Only a personal agent key signed for this exact subject.
+    pub(super) agent_key: Option<String>,
 }
 
 /// A repeated header must not allow different HTTP layers to select different
@@ -323,6 +325,14 @@ impl Claims {
                 .owner_sub
                 .as_ref()
                 .is_none_or(|owner| *owner == self.sub);
+        let agent_key = self.api_key_id.filter(|key| {
+            self.principal_kind.as_deref() == Some("agent")
+                && self.owner_sub.as_ref() == Some(&self.sub)
+                && self.org_id.is_none()
+                && super::super::keys::valid_provider_key_id(key)
+                && !matches!(key.as_str(), "." | "..")
+                && self.agent_id.as_deref().is_none_or(identifier)
+        });
         let clean =
             |value: Option<String>| value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         Ok(VerifiedIdentity {
@@ -338,6 +348,7 @@ impl Claims {
             },
             expires_at: UNIX_EPOCH + Duration::from_secs(self.exp as u64),
             person,
+            agent_key,
         })
     }
 }

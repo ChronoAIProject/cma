@@ -24,6 +24,9 @@ pub(super) fn control(value: TargetedControlError) -> Response {
 
 pub(in crate::responses::v2) fn admission(value: CommandAdmissionError) -> Response {
     match value {
+        CommandAdmissionError::Ledger(reason @ CommandLedgerError::ApprovalRequiresExternalCaller) => {
+            error::error(StatusCode::FORBIDDEN, reason.code(), &reason.to_string(), None)
+        }
         value @ CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::ModelFundingUnsupported
             | layer2_core::sandbox::AgentOperationError::ModelFunding(_),
