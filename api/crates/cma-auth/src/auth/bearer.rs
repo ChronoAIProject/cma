@@ -2,68 +2,12 @@
 
 use std::borrow::Cow;
 
+use crate::credential_claims::{claim_bit, classify_token_type, update_claim_flags, JwtClaims};
 use axum::http::{header, HeaderMap};
 use base64::Engine as _;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 const MAX_BEARER_LEN: usize = 64 * 1024;
-const AMBIENT_MASK: u32 = (1 << 8) - 1;
-const PERSONAL_MASK: u32 = (1 << 11) - 1;
-const COMMAND_MASK: u32 = (1 << 20) - 1;
-
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum TokenType {
-    #[default]
-    Other,
-    Access,
-    RestrictedAmbient,
-}
-
-#[derive(Default)]
-struct JwtClaims {
-    token_type: TokenType,
-    restricted: u32,
-}
-
-impl JwtClaims {
-    fn permits_ambient(&self) -> bool {
-        self.token_type != TokenType::RestrictedAmbient && (self.restricted & AMBIENT_MASK) == 0
-    }
-
-    fn permits_personal(&self) -> bool {
-        self.token_type != TokenType::RestrictedAmbient && (self.restricted & PERSONAL_MASK) == 0
-    }
-
-    fn permits_independent_commands(&self) -> bool {
-        self.token_type == TokenType::Access && (self.restricted & COMMAND_MASK) == 0
-    }
-}
-
-fn claim_bit(key: &str) -> Option<(u32, bool)> {
-    match key {
-        "relay" => Some((0, true)),
-        "nyx_request" => Some((1, false)),
-        "relay_api_key_id" => Some((2, false)),
-        "relay_api_key_name" => Some((3, false)),
-        "relay_allowed_service_ids" => Some((4, false)),
-        "relay_allowed_node_ids" => Some((5, false)),
-        "relay_allow_all_services" => Some((6, false)),
-        "relay_allow_all_nodes" => Some((7, false)),
-        "sa" => Some((8, true)),
-        "delegated" => Some((9, true)),
-        "act" => Some((10, false)),
-        "cnf" => Some((11, false)),
-        "resources" => Some((12, false)),
-        "resource" => Some((13, false)),
-        "allowed_service_ids" => Some((14, false)),
-        "allowed_node_ids" => Some((15, false)),
-        "allow_all_services" => Some((16, false)),
-        "allow_all_nodes" => Some((17, false)),
-        "api_key_id" => Some((18, false)),
-        "assistant_forward" => Some((19, false)),
-        _ => None,
-    }
-}
 
 struct BorrowedKey<'a>(Cow<'a, str>);
 
@@ -99,14 +43,6 @@ enum ClaimAtom<'a> {
 }
 
 impl ClaimAtom<'_> {
-    fn is_non_null(&self) -> bool {
-        !matches!(self, Self::Null)
-    }
-
-    fn is_truthy(&self) -> bool {
-        !matches!(self, Self::Null | Self::BoolFalse)
-    }
-
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(value) => Some(value.as_ref()),
@@ -188,25 +124,17 @@ impl<'de> Deserialize<'de> for JwtClaims {
                 let mut claims = JwtClaims::default();
                 while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
                     if key == "token_type" {
-                        claims.token_type = match map.next_value::<ClaimAtom<'de>>()?.as_str() {
-                            Some("access") => TokenType::Access,
-                            Some("relay_reply" | "relay_callback" | "resource_request") => {
-                                TokenType::RestrictedAmbient
-                            }
-                            _ => TokenType::Other,
-                        };
+                        claims.token_type =
+                            classify_token_type(map.next_value::<ClaimAtom<'de>>()?.as_str());
                     } else if let Some((bit, bool_false_is_ok)) = claim_bit(&key) {
                         let atom = map.next_value::<ClaimAtom<'de>>()?;
-                        let restricted = if bool_false_is_ok {
-                            atom.is_truthy()
-                        } else {
-                            atom.is_non_null()
-                        };
-                        if restricted {
-                            claims.restricted |= 1 << bit;
-                        } else {
-                            claims.restricted &= !(1 << bit);
-                        }
+                        claims.restricted = update_claim_flags(
+                            claims.restricted,
+                            bit,
+                            bool_false_is_ok,
+                            matches!(atom, ClaimAtom::Null),
+                            matches!(atom, ClaimAtom::BoolFalse),
+                        );
                     } else {
                         map.next_value::<IgnoredAny>()?;
                     }

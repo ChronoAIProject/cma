@@ -1,5 +1,5 @@
-use cma_auth::{fencing::*, rules::*};
-use cma_types::StoreError;
+use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
+use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -205,6 +205,239 @@ pub fn check_agent_key_prefix(value: &str) {
     let ghost early_match = bytes.len() >= 4 && bytes.take(4) =~= v1;
     let ghost later_match = bytes.len() >= 9 && bytes.take(9) =~= v2;
     assert(accepted == (early_match || later_match)); // checks agent_key_prefix_rule with check_agent_key_prefix in agent_key_namespaces_are_checked_as_exact_prefixes
+}
+
+
+pub fn check_permission_grants() {
+    let personal = grants_for_permission("*");
+    assert(!personal@.contains(Capability::ConfigurePlatform)); // checks permission_grants_rule with check_permission_grants in provider_wildcards_grant_only_their_literal_sets
+    assert(personal@.contains(Capability::UseOwnSandboxes));
+    let product = grants_for_permission("cma:*");
+    assert(product@.contains(Capability::ConfigurePlatform));
+    assert(!product@.contains(Capability::UseBindingConversations));
+}
+
+pub fn check_permission_append(grants: &mut Vec<Capability>) {
+    let ghost original = grants@;
+    append_permission_grants(grants, "cma:admin:sandboxes");
+    assert(grants@.take(original.len() as int) =~= original);
+    assert(grants@.skip(original.len() as int).contains(Capability::ReadRuntimeInventory)); // checks permission_append_rule with check_permission_append in provider_wildcards_grant_only_their_literal_sets
+    assert(grants@.skip(original.len() as int).contains(Capability::ReadAllSandboxes));
+}
+
+pub fn check_claim_slot() {
+    let relay = claim_bit("relay");
+    assert(restriction_names()[0]@ =~= "relay"@);
+    assert(relay == Some((0u32, true))); // checks claim_slot_rule with check_claim_slot in jwt_claim_authority_has_distinct_restriction_classes
+    let actor = claim_bit("act");
+    assert(restriction_names()[10]@ =~= "act"@);
+    assert(actor == Some((10u32, false)));
+    let unrecognized = claim_bit("unrecognized");
+    assert(unrecognized.is_none());
+}
+
+pub fn check_ambient_claims() {
+    let claims = JwtClaims { token_type: TokenType::Access, restricted: 128 };
+    let permitted = claims.permits_ambient();
+    assert(!permitted); // checks ambient_claims_rule with check_ambient_claims in jwt_claim_authority_has_distinct_restriction_classes
+    let claims = JwtClaims { token_type: TokenType::Other, restricted: 256 };
+    let permitted = claims.permits_ambient();
+    assert(permitted);
+}
+
+pub fn check_personal_claims() {
+    let claims = JwtClaims { token_type: TokenType::Access, restricted: 1024 };
+    let permitted = claims.permits_personal();
+    assert(!permitted); // checks personal_claims_rule with check_personal_claims in jwt_claim_authority_has_distinct_restriction_classes
+    let claims = JwtClaims { token_type: TokenType::Other, restricted: 2048 };
+    let permitted = claims.permits_personal();
+    assert(permitted);
+}
+
+pub fn check_command_claims() {
+    let claims = JwtClaims { token_type: TokenType::Access, restricted: 524288 };
+    let permitted = claims.permits_independent_commands();
+    assert(!permitted); // checks command_claims_rule with check_command_claims in jwt_claim_authority_has_distinct_restriction_classes
+    let claims = JwtClaims { token_type: TokenType::Access, restricted: 0 };
+    let permitted = claims.permits_independent_commands();
+    assert(permitted);
+}
+
+pub fn check_token_type() {
+    let resource = classify_token_type(Some("resource_request"));
+    assert(resource == TokenType::RestrictedAmbient); // checks token_type_rule with check_token_type in jwt_claim_authority_has_distinct_restriction_classes
+    let access = classify_token_type(Some("access"));
+    assert(access == TokenType::Access);
+    let unknown = classify_token_type(None);
+    assert(unknown == TokenType::Other);
+}
+
+
+pub fn check_bearer_fields(fields: &BearerCustodyFields) {
+    let result = fields.validate();
+    assert(!fields.subject_has_text ==> match result { Err(StoreError::Malformed(detail)) => detail@ =~= "API bearer custody identity is invalid"@, _ => false });
+    assert(result.is_ok() ==> fields.credential@.len() == 64); // checks bearer_fields_rule with check_bearer_fields in bearer_custody_accepts_only_representable_whole_second_expiry
+}
+
+pub fn check_custody_identity(a: &[u8; 32], b: &[u8; 32]) {
+    let matches = custody_identity_matches(a, b);
+    assert(a@[0] != b@[0] ==> !matches); // checks custody_identity_rule with check_custody_identity in proxy_grants_validate_stored_field_bounds_and_identity
+    let matches = custody_identity_matches(a, a);
+    assert(matches);
+}
+
+pub fn check_invalid_bearer() {
+    let error = invalid_bearer();
+    assert(match error { StoreError::Malformed(detail) => detail@ =~= "API bearer custody identity is invalid"@, _ => false }); // checks malformed_bearer with check_invalid_bearer in bearer_custody_accepts_only_representable_whole_second_expiry
+}
+
+pub fn check_actor_grant(authority: &ActorAuthority) {
+    let grant = authority.grant();
+    assert(authority.revoked ==> grant.is_none()); // checks actor_grant_rule with check_actor_grant in active_actor_grants_preserve_identity_and_scope
+    assert(grant is Some && authority.activation is BrowserConsent ==> grant->Some_0.scope is OrdinaryCma);
+}
+
+pub fn check_same_actor_authority(left: &ActorAuthority, right: &ActorAuthority, event: bool) {
+    let same = left.same_active(right, event);
+    assert(same ==> event); // checks same_actor_authority_rule with check_same_actor_authority in active_actor_grants_preserve_identity_and_scope
+    assert(same ==> !left.revoked && !right.revoked);
+}
+
+pub fn check_link_fields(fields: &ActorLinkFacts) {
+    let result = fields.validate();
+    assert(result.is_ok() ==> fields.revision != 0); // checks actor_link_fields_rule with check_link_fields in actor_link_validation_checks_authority_before_later_evidence
+}
+
+pub fn check_browser_consent(facts: &BrowserConsentFacts) {
+    let result = facts.validate();
+    assert(result.is_ok() ==> facts.review_revision != 0); // checks browser_consent_rule with check_browser_consent in actor_link_validation_checks_authority_before_later_evidence
+    assert(result.is_ok() ==> facts.review_revision <= facts.revision);
+}
+
+pub fn check_wakeup(notification: &str) {
+    let invalid = validate_wakeup(false, notification);
+    assert(invalid.is_err()); // checks actor_wakeup_rule with check_wakeup in actor_link_validation_checks_authority_before_later_evidence
+}
+
+pub fn check_opaque_link(value: &str) {
+    let accepted = opaque(value);
+    assert(accepted ==> value.spec_bytes().len() == 32); // checks actor_opaque_id with check_opaque_link in actor_link_validation_checks_authority_before_later_evidence
+}
+
+
+pub fn check_erasure_exception() {
+    let allowed = allowed_while_erasing("POST", "/auth/logout");
+    assert(allowed); // checks erasure_exception with check_erasure_exception in account_erasure_routes_and_entitlements_require_the_correct_authority
+}
+
+pub fn check_standing_gate() {
+    let refusal = standing_gate("GET", "/api/v1/account/deletion", false);
+    assert(refusal is RequiresOwnerSession); // checks standing_gate_rule with check_standing_gate in account_erasure_routes_and_entitlements_require_the_correct_authority
+    let allow = standing_gate("POST", "/api/v1/account/deletion", true);
+    assert(allow is Allow);
+    let read = standing_gate("HEAD", "/auth/session", true);
+    assert(read is Read);
+}
+
+pub fn check_deletion_entitlement(caller: &SubjectId) {
+    let refused = includes_delete_own_account(caller, None, true);
+    assert(!refused); // checks deletion_entitlement_rule with check_deletion_entitlement in account_erasure_routes_and_entitlements_require_the_correct_authority
+    let allowed = includes_delete_own_account(caller, Some(caller), true);
+    assert(allowed);
+}
+
+pub fn check_entitlement_name() {
+    let name = wire_name(Capability::UseBindingConversations);
+    assert(name@ =~= "use_binding_conversations"@); // checks entitlement_name with check_entitlement_name in account_erasure_routes_and_entitlements_require_the_correct_authority
+}
+
+
+pub fn check_command_routes() {
+    let response = is_response_command_route("POST", Some("/api/v2/responses"));
+    assert(response); // checks response_command_route with check_command_routes in post_auth_deferral_requires_exact_route_and_unbound_authority
+    let direct = is_agent_command_admission_route("POST", Some("/api/v1/agents/{id}/input"));
+    assert(direct); // checks agent_command_route with check_command_routes in post_auth_deferral_requires_exact_route_and_unbound_authority
+}
+
+pub fn check_sandbox_deferral() {
+    let deferred = defer_sandbox_delete(true, "DELETE", Some("/api/v1/sandboxes/{id}"), false, true, true);
+    assert(!deferred); // checks sandbox_deferral_rule with check_sandbox_deferral in post_auth_deferral_requires_exact_route_and_unbound_authority
+}
+
+pub fn check_direct_deferral(facts: &DirectCommandDeferral) {
+    let eligible = facts.eligible();
+    assert(eligible ==> facts.unbound); // checks may_check_direct_command with check_direct_deferral in post_auth_deferral_requires_exact_route_and_unbound_authority
+    let defer = facts.complete(false, true);
+    assert(!defer); // checks direct_command_deferral_rule with check_direct_deferral in post_auth_deferral_requires_exact_route_and_unbound_authority
+}
+
+pub fn check_redirect_text(value: &str) {
+    let safe = redirect_text_is_safe(value);
+    assert(value.spec_bytes().len() > 4096 ==> !safe); // checks redirect_text_rule with check_redirect_text in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+}
+
+pub fn check_redirect_octet() {
+    assert(!safe_redirect_byte(b'#')); // checks safe_redirect_byte with check_redirect_octet in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars closure of redirect_rules::redirect_text_is_safe
+}
+
+pub fn check_share_return() {
+    let allowed = share_return_allowed(false, false);
+    assert(!allowed); // checks share_return_rule with check_share_return in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+}
+
+pub fn check_prefill_scalar() {
+    let blocked = disallowed_task_prefill_char('\u{202e}');
+    assert(blocked); // checks prefill_scalar_rule with check_prefill_scalar in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+}
+
+pub fn check_claim_update() {
+    let restricted = update_claim_flags(0, 10, false, false, true);
+    assert(flag_at(restricted, 10) == 1); // checks claim_update_rule with check_claim_update in jwt_claim_authority_has_distinct_restriction_classes
+    let cleared = update_claim_flags(restricted, 10, false, true, false);
+    assert(flag_at(cleared, 10) == 0);
+    let preserved = update_claim_flags(1024, 0, true, false, true);
+    assert(((1024u32 >> 10u32) & 1u32) == 1u32) by(bit_vector);
+    assert(flag_at(preserved, 10) == 1);
+}
+
+
+pub fn check_redirect_components(components: &[&str]) {
+    let allowed = redirect_components_allowed(components, false, false);
+    assert(allowed ==> !(components@.len() == 3 // checks redirect_components_rule with check_redirect_components in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+        && components@[0]@ =~= "agent-manager"@
+        && components@[1]@ =~= "share"@));
+}
+
+
+pub fn check_form_units() {
+    assert(ascii_hex_value(102) == Some(15u8)); // checks ascii_hex_value with check_form_units in prefill_percent_decoding_preserves_bytes_and_refuses_partial_units
+    assert(prefill_unit(seq![43u8]) == Some((32u8, 1usize))); // checks prefill_unit with check_form_units in prefill_percent_decoding_preserves_bytes_and_refuses_partial_units
+}
+
+pub fn check_prefill_decoding(input: &[u8]) {
+    let output = decode_prefill_bytes(input);
+    reveal_with_fuel(decoded_prefill, 2);
+    assert(input.len() == 0 ==> (output is Some && output->Some_0@.len() == 0)); // checks decoded_prefill with check_prefill_decoding in prefill_percent_decoding_preserves_bytes_and_refuses_partial_units
+}
+
+pub fn check_path_and_query(path: &str) {
+    let safe = redirect_path_is_safe(path);
+    assert(path.spec_bytes().len() > 256 ==> !safe); // checks redirect_path_rule with check_path_and_query in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+    let key = redirect_query_key_allowed("/bots/new", "setup");
+    assert(key); // checks redirect_query_key_rule with check_path_and_query in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+}
+
+pub fn check_prefill_lengths() {
+    let encoded = prefill_encoded_length_allowed(2049);
+    assert(!encoded); // checks prefill_encoded_length_rule with check_prefill_lengths in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+    let text = prefill_text_length_allowed(513);
+    assert(!text); // checks prefill_text_length_rule with check_prefill_lengths in redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars
+}
+
+
+pub fn check_actor_origin(facts: &ActorOriginFacts) {
+    let result = facts.validate();
+    assert(result.is_ok() ==> facts.event_channel@ =~= facts.actor_channel@); // checks actor_origin_rule with check_actor_origin in actor_link_validation_checks_authority_before_later_evidence
 }
 
 }

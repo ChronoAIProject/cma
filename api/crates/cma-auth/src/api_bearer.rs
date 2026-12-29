@@ -1,6 +1,9 @@
 //! Exact, nonrenewable API credential custody, independent of browser sign-in.
 
-use super::{SecretDigest, SecretValue};
+use super::{
+    custody_rules::{custody_identity_matches, invalid_bearer, BearerCustodyFields},
+    SecretDigest, SecretValue,
+};
 use layer2_core::{StoreError, SubjectId};
 use sha2::{Digest as _, Sha256};
 use std::time::SystemTime;
@@ -43,44 +46,31 @@ impl ApiBearerCustody {
     ) -> Result<SecretDigest, StoreError> {
         let bytes =
             serde_json::to_vec(&("cma-api-bearer-custody-v1", issuer, subject, credential_id))
-                .map_err(|_| invalid())?;
+                .map_err(|_| invalid_bearer())?;
         Ok(SecretDigest::from_bytes(Sha256::digest(bytes).into()))
     }
 
-    // formal: open — Check stored bearer custody shape before accepting its exact identity. | validate_bearer_custody
+    // formal: open — Convert the clock and text inputs and validate the shape before recomputing the stored identity. | validate_bearer_custody
     pub fn validate(&self) -> Result<(), StoreError> {
         let expiry = self
             .expires_at
             .map(|value| value.duration_since(SystemTime::UNIX_EPOCH))
             .transpose()
-            .map_err(|_| invalid())?;
-        if self.issuer.trim().is_empty()
-            || self.issuer.len() > 2048
-            || self.subject.as_str().trim().is_empty()
-            || self.subject.as_str().len() > 256
-            || self.credential_id.len() != 64
-            || !self
-                .credential_id
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            || self.access_token.expose().is_empty()
-            || self.access_token.expose().len() > 64 * 1024
-            || self
-                .access_token
-                .expose()
-                .bytes()
-                .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
-            || !crate::rules::bearer_expiry_is_storable(
-                expiry.map(|expiry| (expiry.as_secs(), expiry.subsec_nanos())),
-            )
-            || self.id != Self::identity(&self.issuer, &self.subject, &self.credential_id)?
-        {
-            return Err(invalid());
+            .map_err(|_| invalid_bearer())?;
+        BearerCustodyFields {
+            issuer_has_text: !self.issuer.trim().is_empty(),
+            issuer_len: self.issuer.len(),
+            subject_has_text: !self.subject.as_str().trim().is_empty(),
+            subject_len: self.subject.as_str().len(),
+            credential: self.credential_id.as_bytes(),
+            token: self.access_token.expose().as_bytes(),
+            expiry: expiry.map(|expiry| (expiry.as_secs(), expiry.subsec_nanos())),
+        }
+        .validate()?;
+        let expected = Self::identity(&self.issuer, &self.subject, &self.credential_id)?;
+        if !custody_identity_matches(self.id.as_bytes(), expected.as_bytes()) {
+            return Err(invalid_bearer());
         }
         Ok(())
     }
-}
-
-fn invalid() -> StoreError {
-    StoreError::Malformed("API bearer custody identity is invalid".into())
 }
