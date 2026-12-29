@@ -16,17 +16,21 @@ use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_operation_runner::claim::{
     decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
 };
+use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::transaction::{
+    finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
+    stage_numbered, stage_work, ClaimPlacement, ScopePermit, StagedClaim,
+};
 use cma_operation_runner::writer::{
-    applied, binding, continuation, grant, next_revision, page, paired_write, parent_allows_claim,
-    plan_creation, plan_removal, ClaimRequest, Commit, CreationSnapshot, Grant, LeasePlan,
-    ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
+    applied, binding, next_revision, page, paired_write, plan_creation, plan_removal, ClaimRequest,
+    Commit, CreationSnapshot, LeasePlan, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::{bson::DateTime, options::ReturnDocument};
 
 /// How a scoped claim transaction ended before its commit.
 enum ScopedClaim {
-    Claimed(Box<Workspace>),
+    Claimed(StagedClaim<Box<Workspace>>),
     Declined,
     /// No Sandbox matched the child's parent, owner and shard. Carries the
     /// child's `op_lease` read in the same snapshot, or `None` when absent.
@@ -34,6 +38,7 @@ enum ScopedClaim {
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — The Mongo cursor and BSON decoder provide the rows for the scoped page. | scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_work
     pub(super) async fn discover_scoped_workspaces(
         &self,
         scope: &WorkScope<'_>,
@@ -96,29 +101,40 @@ impl MongoSandboxStore {
         let mut candidates = Vec::new();
         while let Some(row) = rows.try_next().await.map_err(unavailable)? {
             let workspace = read_workspace(&row)?;
+            let canonical = layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str());
             let candidate = ScopedCandidate {
                 sandbox_id: workspace.sandbox_id.clone(),
-                shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
+                shard_id: canonical,
                 id: workspace,
                 placement_revision: scope.placement_revision,
             };
-            if !scope.accepts(&candidate) {
-                return Err(SandboxStoreError::Corrupt(
-                    "Workspace discovery returned another shard".into(),
-                ));
-            }
-            candidates.push(candidate);
+            let revision = candidate.placement_revision;
+            let shard = candidate.shard_id;
+            append_discovery_row(
+                &mut candidates,
+                candidate,
+                scope,
+                revision,
+                shard,
+                canonical,
+            )
+            .map_err(|_| {
+                SandboxStoreError::Corrupt("Workspace discovery returned another shard".into())
+            })?;
         }
-        let next = candidates
-            .last()
-            .filter(|_| continuation(candidates.len(), limit))
-            .map(|row| ScopedCursor {
-                placement_revision: scope.placement_revision,
-                after: (row.id.work.ready_at.clone(), row.id.id.clone()),
-            });
+        let next = discovery_cursor(&candidates, limit, scope.placement_revision).map(|cursor| {
+            ScopedCursor {
+                placement_revision: cursor.placement_revision,
+                after: (
+                    cursor.after.id.work.ready_at.clone(),
+                    cursor.after.id.id.clone(),
+                ),
+            }
+        });
         Ok(DuePage { candidates, next })
     }
 
+    // formal: blocked — The Mongo driver starts, commits or aborts the transaction and reads its terminal outcome. | create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
     pub(super) async fn claim_scoped_workspace(
         &self,
         scope: &WorkScope<'_>,
@@ -126,14 +142,22 @@ impl MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
-        if scope.protocol != PROTOCOL_VERSION
-            || !scope.accepts(candidate)
-            || candidate.sandbox_id != candidate.id.sandbox_id
-            || !candidate.id.operation_is_due(&now)
-        {
-            return Ok(None);
-        }
         let expected = &candidate.id;
+        let Some(permit) = scope_permit(
+            scope,
+            PROTOCOL_VERSION,
+            ClaimPlacement {
+                revision: candidate.placement_revision,
+                shard: candidate.shard_id,
+                canonical_shard: layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+                candidate_parent: candidate.sandbox_id.as_str(),
+                workspace_parent: expected.sandbox_id.as_str(),
+            },
+            expected.work_schedule(),
+            &now,
+        ) else {
+            return Ok(None);
+        };
         let mut claimed = expected.clone();
         claimed.work.authority_protocol =
             Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
@@ -151,27 +175,26 @@ impl MongoSandboxStore {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         match self
-            .apply_scoped_workspace_claim(candidate, filter, update, &mut session)
+            .apply_scoped_workspace_claim(permit, candidate, filter, update, &mut session)
             .await
         {
-            Ok(ScopedClaim::Claimed(workspace)) => {
+            Ok(ScopedClaim::Claimed(staged)) => {
                 let commit = match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => Commit::Committed,
                     CommitOutcome::Retry(_) => Commit::Retry,
                     CommitOutcome::Unknown(error) => Commit::Unknown(error),
                     CommitOutcome::Failed(error) => Commit::Failed(error),
                 };
-                match grant(commit) {
-                    Grant::Granted => Ok(Some(*workspace)),
-                    Grant::Declined => Ok(None),
-                    Grant::Unavailable(error) => Err(unavailable(error)),
-                }
+                finish_claim(staged, commit)
+                    .map(|workspace| workspace.map(|workspace| *workspace))
+                    .map_err(unavailable)
             }
             Ok(ScopedClaim::ParentMissing(operation)) => {
-                let _ = session.abort_guarded().await;
-                // Recheck the parent and back off by Mongo time, so a due
-                // orphan is not rediscovered on every pass.
-                if !WorkAuthority::active() {
+                // Retry orphan work by Mongo time only outside active work authority.
+                let aborted = session.abort_guarded().await;
+                if let Some(operation) =
+                    orphan_after_abort(operation, aborted, WorkAuthority::active())
+                {
                     self.defer_orphaned_workspace_operation(expected, operation.as_ref())
                         .await?;
                 }
@@ -187,6 +210,7 @@ impl MongoSandboxStore {
     // formal: blocked — Mongo ClientSession runs the parent lock, writer-floor retain and staged claims in one transaction. | create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
     async fn apply_scoped_workspace_claim(
         &self,
+        scope_permit: ScopePermit,
         candidate: &ScopedCandidate<Workspace>,
         filter: Document,
         update: Vec<Document>,
@@ -226,18 +250,22 @@ impl MongoSandboxStore {
             return Ok(ScopedClaim::ParentMissing(operation.cloned()));
         };
         let parent = read_sandbox(&document)?;
-        if !parent_allows_claim(ParentSnapshot {
-            owner_matches: parent.owner == workspace.owner,
-            create_owns_workspace: Self::create_owns_workspace(&document, workspace),
-            archive_pending: parent.retirement_archive_pending(),
-            capturing: parent.lifecycle.checkpoint_capture.is_some(),
-            deferred: parent.defers_lifecycle_workspace(workspace),
-            bootstrap_ready: workspace.profile_bootstrap_is_ready(&parent),
-            status: parent.status,
-        }) {
+        let Some(parent_permit) = parent_permit(
+            scope_permit,
+            ParentSnapshot {
+                owner_matches: parent.owner == workspace.owner,
+                create_owns_workspace: Self::create_owns_workspace(&document, workspace),
+                archive_pending: parent.retirement_archive_pending(),
+                capturing: parent.lifecycle.checkpoint_capture.is_some(),
+                deferred: parent.defers_lifecycle_workspace(workspace),
+                bootstrap_ready: workspace.profile_bootstrap_is_ready(&parent),
+                status: parent.status,
+            },
+            parent.revision,
+        ) else {
             return Ok(ScopedClaim::Declined);
-        }
-        let revision = signed(parent.revision, "Workspace parent revision")
+        };
+        let revision = signed(parent_permit.revision(), "Workspace parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
         let locked = self
             .sandboxes
@@ -250,45 +278,49 @@ impl MongoSandboxStore {
             )
             .session(&mut *session)
             .await;
-        match locked {
-            Ok(result) if result.matched_count == 1 => {}
-            Ok(_) => return Ok(ScopedClaim::Declined),
+        let locked = match locked {
+            Ok(result) => result,
             Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
                 return Ok(ScopedClaim::Declined)
             }
             Err(error) => return Err(unavailable(error)),
-        }
-        work_schema::floor::retain(self, session)
-            .await
+        };
+        let Some(parent) = parent_locked(parent_permit, locked.matched_count) else {
+            return Ok(ScopedClaim::Declined);
+        };
+        let floor = floor_retained(parent, work_schema::floor::retain(self, session).await)
             .map_err(unavailable)?;
-        match self
+        let row = match self
             .workspaces
             .find_one_and_update(filter, update)
             .return_document(ReturnDocument::After)
             .session(&mut *session)
             .await
         {
-            Ok(Some(row)) => {
-                let mut claimed = read_workspace(&row)?;
-                match claim_operation(self, session, &mut claimed).await {
-                    Ok(true) => Ok(ScopedClaim::Claimed(Box::new(claimed))),
-                    Ok(false) => Ok(ScopedClaim::Declined),
-                    Err(ApplyError::Domain(error)) => Err(error),
-                    Err(ApplyError::Driver(error) | ApplyError::Retry(error))
-                        if crate::store::sandbox_mongo::is_transient(&error) =>
-                    {
-                        Ok(ScopedClaim::Declined)
-                    }
-                    Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => {
-                        Err(unavailable(error))
-                    }
-                }
-            }
-            Ok(None) => Ok(ScopedClaim::Declined),
+            Ok(row) => row,
             Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
+                return Ok(ScopedClaim::Declined)
+            }
+            Err(error) => return Err(unavailable(error)),
+        };
+        let Some(mut work) = stage_work(
+            floor,
+            row.as_ref().map(read_workspace).transpose()?.map(Box::new),
+        ) else {
+            return Ok(ScopedClaim::Declined);
+        };
+        match claim_operation(self, session, &mut work.workspace).await {
+            Ok(applied) => {
+                Ok(stage_numbered(work, applied)
+                    .map_or(ScopedClaim::Declined, ScopedClaim::Claimed))
+            }
+            Err(ApplyError::Domain(error)) => Err(error),
+            Err(ApplyError::Driver(error) | ApplyError::Retry(error))
+                if crate::store::sandbox_mongo::is_transient(&error) =>
+            {
                 Ok(ScopedClaim::Declined)
             }
-            Err(error) => Err(unavailable(error)),
+            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => Err(unavailable(error)),
         }
     }
 }

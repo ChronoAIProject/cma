@@ -48,4 +48,24 @@ pub open spec fn apply_effect_result<T, A, W, D>(
     }
 }
 
+
+pub open spec fn memory_creation_result(
+    preparation: MemoryPreparation, incumbent: Option<&ActiveOpLease>,
+    operation_id: String, request: ClaimRequest, result: LeasePlan,
+) -> bool {
+    use crate::writer::creation_result;
+    let first = preparation.preparing && !preparation.resolved_commit_present
+        && !preparation.prepare_recovery_present && preparation.attempts == 0
+        && !preparation.work_lease_present && preparation.next_work_fence == 1;
+    match incumbent {
+        Some(lease) => creation_result(
+            CreationSnapshot::Existing { lease, custody: ObservedCustody::Memory },
+            request,
+            result,
+        ),
+        None if first => creation_result(CreationSnapshot::First { operation_id }, request, result),
+        None => result is Decline,
+    }
+}
+
 }

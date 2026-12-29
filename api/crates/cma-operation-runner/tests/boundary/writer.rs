@@ -1,14 +1,26 @@
 use cma_operation_runner::claim::{decode_removal_incumbent, Action};
-use cma_operation_runner::memory_effect::{apply_memory_effect, WorkspaceEffect};
+use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::memory_effect::{
+    apply_memory_effect, plan_memory_creation, MemoryPreparation, WorkspaceEffect,
+};
+use cma_operation_runner::memory_write::{
+    ordinary_renews, plan_memory_write, publication_records, MemoryWriteError, MemoryWriteRequest,
+    OrdinaryCustody, PublicationLookupError,
+};
+use cma_operation_runner::transaction::{
+    finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
+    stage_numbered, stage_work, ClaimPlacement,
+};
 use cma_operation_runner::writer::{
-    applied, authority, binding, cap_expiry, continuation, due, grant, live, next_revision,
-    numbered_binding, numbered_expiry_first, observed_action, ordinary_write, page, paired_write,
-    parent_allows_claim, plan_creation, plan_removal, publication_parent_matches,
+    applied, authority, binding, cap_expiry, continuation, due, grant, live, memory_claim_kind,
+    next_revision, numbered_binding, numbered_expiry_first, observed_action, ordinary_write, page,
+    paired_write, parent_allows_claim, plan_creation, plan_removal, publication_parent_matches,
     publication_target_matches, ClaimRequest, Commit, CreationSnapshot, Grant, LeasePlan,
     ObservedCustody, OrdinaryWrite, Page, ParentSnapshot, PublicationParent, PublicationTarget,
     RemovalSnapshot, WorkSchedule,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+use cma_sandbox_domain::placement::WorkScope;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 
 #[test]
@@ -396,4 +408,305 @@ fn removal_decode_checks_binding_before_running_the_decoder() {
 
     let decoded = decode_removal_incumbent(Some(41), Some(true), Ok::<u8, &str>);
     assert_eq!(decoded, Ok(Some(41)));
+}
+
+#[test]
+fn discovery_rejects_an_outside_row_and_uses_the_last_key() {
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: 7,
+        buckets: &[4, 8],
+        placement_revision: 3,
+    };
+    let mut rows = Vec::new();
+    let first = ("2030-01-01T00:00:00Z", "workspace-a");
+    let last = ("2030-01-01T00:00:01Z", "workspace-b");
+    assert!(append_discovery_row(&mut rows, first, &scope, 3, 4, 4).is_ok());
+    assert!(append_discovery_row(&mut rows, last, &scope, 4, 8, 8).is_err());
+    assert!(append_discovery_row(&mut rows, last, &scope, 3, 8, 4).is_err());
+    assert!(append_discovery_row(&mut rows, last, &scope, 3, 9, 9).is_err());
+    assert_eq!(rows, [first]);
+    assert!(discovery_cursor(&rows, 2, 3).is_none());
+    assert!(append_discovery_row(&mut rows, last, &scope, 3, 8, 8).is_ok());
+    let cursor = discovery_cursor(&rows, 2, 3).unwrap();
+    assert_eq!(cursor.placement_revision, 3);
+    assert_eq!(*cursor.after, ("2030-01-01T00:00:01Z", "workspace-b"));
+    assert!(discovery_cursor(&rows, 1, 3).is_none());
+}
+
+#[test]
+fn scoped_transaction_requires_each_write_and_a_confirmed_commit() {
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: 7,
+        buckets: &[4],
+        placement_revision: 3,
+    };
+    let placement = || ClaimPlacement {
+        revision: 3,
+        shard: 4,
+        canonical_shard: 4,
+        candidate_parent: "sandbox",
+        workspace_parent: "sandbox",
+    };
+    let schedule = || WorkSchedule {
+        status: WorkspaceStatus::Preparing,
+        ready_at: "2030-01-01T00:00:00Z",
+        lease_until: None,
+    };
+    let permit =
+        || scope_permit(&scope, 7, placement(), schedule(), "2030-01-01T00:00:00Z").unwrap();
+    let parent_snapshot = ParentSnapshot {
+        owner_matches: true,
+        create_owns_workspace: false,
+        archive_pending: false,
+        capturing: false,
+        deferred: false,
+        bootstrap_ready: false,
+        status: SandboxStatus::Active,
+    };
+    let parent = || parent_permit(permit(), parent_snapshot, 33).unwrap();
+    assert_eq!(parent().revision(), 33);
+    assert!(scope_permit(&scope, 8, placement(), schedule(), "2030-01-01T00:00:00Z").is_none());
+    assert!(scope_permit(
+        &scope,
+        7,
+        ClaimPlacement {
+            workspace_parent: "different",
+            ..placement()
+        },
+        schedule(),
+        "2030-01-01T00:00:00Z"
+    )
+    .is_none());
+    assert!(parent_permit(
+        permit(),
+        ParentSnapshot {
+            capturing: true,
+            ..parent_snapshot
+        },
+        33
+    )
+    .is_none());
+    assert!(parent_locked(parent(), 2).is_none());
+    let lock = || parent_locked(parent(), 1).unwrap();
+    assert_eq!(
+        floor_retained(lock(), Err("floor write failed")).err(),
+        Some("floor write failed")
+    );
+    let floor = || floor_retained(lock(), Ok::<(), &str>(())).unwrap();
+    assert!(stage_work::<u8>(floor(), None).is_none());
+    assert!(stage_numbered(stage_work(floor(), Some(41u8)).unwrap(), false).is_none());
+    let staged = || stage_numbered(stage_work(floor(), Some(41u8)).unwrap(), true).unwrap();
+    assert_eq!(
+        finish_claim(staged(), Commit::<&str>::Committed),
+        Ok(Some(41))
+    );
+    assert_eq!(finish_claim(staged(), Commit::<&str>::Retry), Ok(None));
+    assert_eq!(
+        finish_claim(staged(), Commit::Unknown("unknown")),
+        Err("unknown")
+    );
+    assert_eq!(
+        finish_claim(staged(), Commit::Failed("driver")),
+        Err("driver")
+    );
+    assert_eq!(
+        orphan_after_abort("retained witness", Err("abort reply lost"), false),
+        Some("retained witness")
+    );
+    assert_eq!(
+        orphan_after_abort("retained witness", Ok::<(), &str>(()), true),
+        None
+    );
+}
+
+#[test]
+fn memory_claim_refuses_before_advancing_a_revision() {
+    let parent = ParentSnapshot {
+        owner_matches: true,
+        create_owns_workspace: false,
+        archive_pending: false,
+        capturing: false,
+        deferred: false,
+        bootstrap_ready: false,
+        status: SandboxStatus::Active,
+    };
+    let schedule = || WorkSchedule {
+        status: WorkspaceStatus::Preparing,
+        ready_at: "2030-01-01T00:00:00Z",
+        lease_until: None,
+    };
+    let now = "2030-01-01T00:00:00Z";
+    assert_eq!(
+        memory_claim_kind(true, parent, schedule(), now),
+        Some(MajorOpKind::CreateWorkspace)
+    );
+    assert_eq!(memory_claim_kind(false, parent, schedule(), now), None);
+    assert_eq!(
+        memory_claim_kind(
+            true,
+            ParentSnapshot {
+                owner_matches: false,
+                ..parent
+            },
+            schedule(),
+            now
+        ),
+        None
+    );
+    assert_eq!(
+        memory_claim_kind(
+            true,
+            parent,
+            WorkSchedule {
+                status: WorkspaceStatus::Removing,
+                ..schedule()
+            },
+            now
+        ),
+        Some(MajorOpKind::RemoveWorkspace)
+    );
+}
+
+#[test]
+fn memory_writes_keep_the_effect_and_give_work_errors_priority() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "workspace:wks_1:create".into(),
+        MajorOpKind::CreateWorkspace,
+        "holder".into(),
+        0,
+    )
+    .unwrap();
+    let mut effect = WorkspaceEffect::<u8, u8, u8, u8>::with_initial_lease(lease);
+    effect.target = Some(13);
+    let request = || MemoryWriteRequest {
+        previous_revision: 7,
+        work_fence: 11,
+        holder: "holder".into(),
+        blank_holder: false,
+        now: "2030-01-01T00:00:00Z",
+        requested_expiry: "2030-01-01T00:00:06Z".into(),
+        numbered_expiry: "2030-01-01T00:00:05Z".into(),
+    };
+    let plan = plan_memory_write(effect.clone(), request()).unwrap();
+    assert_eq!(plan.revision, 8);
+    assert_eq!(plan.fence, 11);
+    assert_eq!(plan.next_fence, 12);
+    assert_eq!(plan.holder, "holder");
+    assert_eq!(plan.expiry, "2030-01-01T00:00:05Z");
+    assert_eq!(plan.effect.target, Some(13));
+    assert_eq!(plan.effect.originating_fence, 1);
+    assert_eq!(plan.effect.lease.op_fence, 1);
+    assert_eq!(
+        plan_memory_write(
+            effect.clone(),
+            MemoryWriteRequest {
+                blank_holder: true,
+                previous_revision: u64::MAX,
+                work_fence: u64::MAX,
+                ..request()
+            }
+        )
+        .err(),
+        Some(MemoryWriteError::InvalidLease)
+    );
+    assert_eq!(
+        plan_memory_write(
+            effect.clone(),
+            MemoryWriteRequest {
+                previous_revision: u64::MAX,
+                work_fence: u64::MAX,
+                ..request()
+            }
+        )
+        .err(),
+        Some(MemoryWriteError::FenceExhausted)
+    );
+    assert_eq!(
+        plan_memory_write(
+            effect,
+            MemoryWriteRequest {
+                previous_revision: u64::MAX,
+                ..request()
+            }
+        )
+        .err(),
+        Some(MemoryWriteError::RevisionExhausted)
+    );
+}
+
+#[test]
+fn publication_rejects_shortened_expiry_and_keeps_lookup_error_order() {
+    let lease = |expiry| OrdinaryCustody {
+        holder: "holder",
+        fence: 7,
+        expiry,
+    };
+    let earlier = "2030-01-01T00:00:04Z";
+    let later = "2030-01-01T00:00:05Z";
+    assert!(ordinary_renews(lease(earlier), lease(later)));
+    assert!(!ordinary_renews(lease(later), lease(earlier)));
+    assert!(!ordinary_renews(
+        lease(earlier),
+        OrdinaryCustody {
+            fence: 8,
+            ..lease(later)
+        }
+    ));
+    assert_eq!(
+        publication_records(None::<u8>, None::<u32>),
+        Err(PublicationLookupError::MissingEffect)
+    );
+    assert_eq!(
+        publication_records(Some(41u8), None::<u32>),
+        Err(PublicationLookupError::MissingWorkspace)
+    );
+    assert_eq!(publication_records(Some(41u8), Some(17u32)), Ok((41, 17)));
+}
+
+#[test]
+fn memory_creation_requires_unclaimed_preparation() {
+    let first = || MemoryPreparation {
+        preparing: true,
+        resolved_commit_present: false,
+        prepare_recovery_present: false,
+        attempts: 0,
+        work_lease_present: false,
+        next_work_fence: 1,
+    };
+    let plan = |preparation, incumbent| {
+        plan_memory_creation(
+            preparation,
+            incumbent,
+            "workspace:wks_1:create".into(),
+            ClaimRequest {
+                holder: "holder".into(),
+                now_ms: 1_000,
+            },
+        )
+    };
+    for preparation in [
+        MemoryPreparation {
+            work_lease_present: true,
+            ..first()
+        },
+        MemoryPreparation {
+            next_work_fence: 2,
+            ..first()
+        },
+        MemoryPreparation {
+            attempts: 1,
+            ..first()
+        },
+    ] {
+        assert!(matches!(plan(preparation, None), LeasePlan::Decline));
+    }
+    let LeasePlan::Replace(lease) = plan(first(), None) else {
+        panic!("the first claim must create its lease");
+    };
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(lease.originating_fence(), 1);
+    assert!(matches!(plan(first(), Some(&lease)), LeasePlan::Resume));
 }

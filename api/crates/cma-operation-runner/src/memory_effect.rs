@@ -2,7 +2,8 @@
 
 use cma_sandbox_domain::lease::ActiveOpLease;
 
-use crate::writer::LeasePlan;
+use crate::claim::{workspace_probe, Probe, ProbeCustody, WorkspaceProbe};
+use crate::writer::{plan_creation, ClaimRequest, CreationSnapshot, LeasePlan, ObservedCustody};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -84,4 +85,47 @@ pub fn apply_memory_effect<Target, Agent, Worktree, DirectoryRemoval>(
         }
     };
     Ok(Some(effect))
+}
+
+/// The ordinary work and preparation fields observed under the memory lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryPreparation {
+    pub preparing: bool,
+    pub resolved_commit_present: bool,
+    pub prepare_recovery_present: bool,
+    pub attempts: u32,
+    pub work_lease_present: bool,
+    pub next_work_fence: u64,
+}
+
+/// Rule — Claim the exact incumbent, or create the first numbered lease only for unclaimed initial preparation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_creation_result(
+    preparation, incumbent, operation_id, request, result,
+)))]
+pub fn plan_memory_creation(
+    preparation: MemoryPreparation,
+    incumbent: Option<&ActiveOpLease>,
+    operation_id: String,
+    request: ClaimRequest,
+) -> LeasePlan {
+    let probe = workspace_probe(WorkspaceProbe {
+        operation_present: incumbent.is_some(),
+        preparing: preparation.preparing,
+        resolved_commit_present: preparation.resolved_commit_present,
+        prepare_recovery_present: preparation.prepare_recovery_present,
+        attempts: preparation.attempts,
+        custody: ProbeCustody::Memory {
+            work_lease_present: preparation.work_lease_present,
+            next_work_fence: preparation.next_work_fence,
+        },
+    });
+    let snapshot = match (probe, incumbent) {
+        (Probe::Start, None) => CreationSnapshot::First { operation_id },
+        (Probe::Decode, Some(lease)) => CreationSnapshot::Existing {
+            lease,
+            custody: ObservedCustody::Memory,
+        },
+        _ => return LeasePlan::Decline,
+    };
+    plan_creation(snapshot, request)
 }

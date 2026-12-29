@@ -3,5 +3,8 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod claim;
+pub mod discovery;
 pub mod memory_effect;
+pub mod memory_write;
+pub mod transaction;
 pub mod writer;

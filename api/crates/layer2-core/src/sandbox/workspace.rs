@@ -110,20 +110,21 @@ impl Workspace {
     }
 
     // formal: no decision — Project the ordinary schedule for the runner's due check.
+    pub fn work_schedule(&self) -> cma_operation_runner::writer::WorkSchedule<'_> {
+        cma_operation_runner::writer::WorkSchedule {
+            status: self.status,
+            ready_at: &self.work.ready_at,
+            lease_until: self
+                .work
+                .lease
+                .as_ref()
+                .map(|lease| lease.expires_at.as_str()),
+        }
+    }
+
+    // formal: no decision — Forward the Workspace schedule and the supplied observation time.
     pub fn operation_is_due(&self, now: &str) -> bool {
-        use cma_operation_runner::writer::{due, WorkSchedule};
-        due(
-            WorkSchedule {
-                status: self.status,
-                ready_at: &self.work.ready_at,
-                lease_until: self
-                    .work
-                    .lease
-                    .as_ref()
-                    .map(|lease| lease.expires_at.as_str()),
-            },
-            now,
-        )
+        cma_operation_runner::writer::due(self.work_schedule(), now)
     }
 
     pub const REMOVAL_SANDBOX_PAUSED_CLASS: &'static str = "sandbox_paused";

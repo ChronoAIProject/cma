@@ -51,14 +51,29 @@ impl WorkScope<'_> {
         cursor.placement_revision == self.placement_revision
     }
 
-    // formal: core — Check revision, the externally computed canonical parent shard, and bucket assignment. | placement::checks::accepts_observed
-    pub fn accepts<Id>(&self, candidate: &ScopedCandidate<Id>) -> bool {
+    // Rule — A candidate revision and recorded shard must match the current placement and canonical parent shard.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_scope_result(self, candidate_revision, shard, canonical_shard, result)))]
+    pub fn accepts_placement(
+        &self,
+        candidate_revision: u64,
+        shard: u16,
+        canonical_shard: u16,
+    ) -> bool {
         checks::accepts_observed(
             self.placement_revision,
+            candidate_revision,
+            shard,
+            canonical_shard,
+            self.buckets,
+        )
+    }
+
+    // formal: core — Check revision, the externally computed canonical parent shard, and bucket assignment. | placement::WorkScope::accepts_placement
+    pub fn accepts<Id>(&self, candidate: &ScopedCandidate<Id>) -> bool {
+        self.accepts_placement(
             candidate.placement_revision,
             candidate.shard_id,
             sandbox_shard_id(candidate.sandbox_id.as_str()),
-            self.buckets,
         )
     }
 }

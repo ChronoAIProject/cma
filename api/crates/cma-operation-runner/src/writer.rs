@@ -37,6 +37,27 @@ pub fn parent_allows_claim(parent: ParentSnapshot) -> bool {
         )
 }
 
+/// Rule — Only a due Workspace with a matching snapshot and eligible parent enters a memory claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_claim_kind_result(
+    expected_matches, parent, schedule, now, result,
+)))]
+pub fn memory_claim_kind(
+    expected_matches: bool,
+    parent: ParentSnapshot,
+    schedule: WorkSchedule<'_>,
+    now: &str,
+) -> Option<MajorOpKind> {
+    let status = schedule.status;
+    if !expected_matches || !parent_allows_claim(parent) || !due(schedule, now) {
+        return None;
+    }
+    match status {
+        WorkspaceStatus::Preparing => Some(MajorOpKind::CreateWorkspace),
+        WorkspaceStatus::Removing => Some(MajorOpKind::RemoveWorkspace),
+        WorkspaceStatus::Ready | WorkspaceStatus::Failed | WorkspaceStatus::Removed => None,
+    }
+}
+
 /// A stored null is present. A missing or ill-typed match projection is a refusal.
 /// Rule — Only a present binding with an affirmative projection may authorize decoding.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_result(present, projection, result)))]

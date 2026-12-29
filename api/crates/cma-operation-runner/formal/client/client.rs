@@ -1,9 +1,14 @@
 use cma_operation_runner::claim::*;
+use cma_operation_runner::discovery::*;
+use cma_operation_runner::transaction::*;
+use cma_sandbox_domain::placement::WorkScope;
 use cma_operation_runner::memory_effect::*;
+use cma_operation_runner::memory_write::*;
 use cma_operation_runner::writer::*;
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use vstd::prelude::*;
+use vstd::utf8::encode_utf8;
 
 verus! {
 
@@ -249,9 +254,9 @@ pub fn check_effect_frame(prior: WorkspaceEffect<u8, u8, u8, u8>, lease: ActiveO
     let ghost old = prior;
     let ghost new_lease = lease;
     let result = apply_memory_effect(Some(prior), LeasePlan::Replace(lease));
-    assert(match result { Ok(Some(effect)) => effect.target == Some(23u8)
+    assert(match result { Ok(Some(effect)) => effect.target == Some(23u8) // checks apply_effect_result with check_effect_frame in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
         && evidence(&effect) == evidence(&old)
-        && effect.lease == new_lease && effect.originating_fence == old.originating_fence, _ => false }); // checks apply_effect_result with check_effect_frame in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
+        && effect.lease == new_lease && effect.originating_fence == old.originating_fence, _ => false });
 }
 
 pub fn check_restart_frame(prior: WorkspaceEffect<u8, u8, u8, u8>, lease: ActiveOpLease) {
@@ -265,6 +270,104 @@ pub fn check_restart_frame(prior: WorkspaceEffect<u8, u8, u8, u8>, lease: Active
 pub fn check_removal_decode(decode: impl FnOnce(u8) -> Result<u8, u8>) {
     let result = decode_removal_incumbent(Some(7), Some(false), decode);
     assert(result == Ok::<Option<u8>, u8>(None)); // checks removal_decode_result with check_removal_decode in writer::removal_decode_checks_binding_before_running_the_decoder
+}
+
+pub fn check_discovery_row(rows: &mut Vec<u8>, scope: &WorkScope<'_>)
+    requires scope.placement_revision == 3,
+{
+    let ghost before = rows@;
+    let result = append_discovery_row(rows, 17u8, scope, 4, 5, 5);
+    assert(result is Err && rows@ == before); // checks discovery_row_result with check_discovery_row in writer::discovery_rejects_an_outside_row_and_uses_the_last_key
+}
+
+pub fn check_discovery_cursor(rows: &[u8])
+    requires rows@ == seq![17u8, 41u8],
+{
+    let result = discovery_cursor(rows, 2, 3);
+    assert(result is Some && result->Some_0.placement_revision == 3 && *result->Some_0.after == 41); // checks cursor_result with check_discovery_cursor in writer::discovery_rejects_an_outside_row_and_uses_the_last_key
+}
+
+pub fn check_scope_permit(scope: &WorkScope<'_>, snapshot: ClaimPlacement<'_>, schedule: WorkSchedule<'_>, now: &str)
+    requires scope.protocol != 7,
+{
+    let result = scope_permit(scope, 7, snapshot, schedule, now);
+    assert(result is None); // checks scope_permit_result with check_scope_permit in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_parent_permit(scope: ScopePermit, parent: ParentSnapshot)
+    requires parent.capturing,
+{
+    let result = parent_permit(scope, parent, 33);
+    assert(result is None); // checks parent_permit_result with check_parent_permit in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_parent_revision(parent: &ParentPermit)
+    requires permitted_parent_revision(parent) == 33,
+{
+    let result = parent.revision();
+    assert(result == 33); // checks parent_revision_result with check_parent_revision in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_parent_locked(parent: ParentPermit) {
+    let result = parent_locked(parent, 2);
+    assert(result is None); // checks locked_result with check_parent_locked in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_floor(parent: LockedParent) {
+    let result = floor_retained(parent, Err(17u8));
+    assert(result == Err::<FloorRetained, u8>(17u8)); // checks floor_result with check_floor in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_stage_work(floor: FloorRetained) {
+    let result = stage_work(floor, Some(41u8));
+    assert(result is Some && ordinary_workspace(&result->Some_0) == 41); // checks stage_work_result with check_stage_work in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_stage_numbered(work: StagedWork<u8>) {
+    let result = stage_numbered(work, false);
+    assert(result is None); // checks stage_numbered_result with check_stage_numbered in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_finish_claim(claim: StagedClaim<u8>) {
+    let result = finish_claim(claim, Commit::Unknown(31u8));
+    assert(result == Err::<Option<u8>, u8>(31u8)); // checks finish_claim_result with check_finish_claim in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_orphan() {
+    let result = orphan_after_abort(17u8, Ok::<(), u8>(()), true);
+    assert(result is None); // checks orphan_result with check_orphan in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+}
+
+pub fn check_memory_kind(parent: ParentSnapshot, schedule: WorkSchedule<'_>, now: &str) {
+    let result = memory_claim_kind(false, parent, schedule, now);
+    assert(result is None); // checks memory_claim_kind_result with check_memory_kind in writer::memory_claim_refuses_before_advancing_a_revision
+}
+
+pub fn check_memory_write(effect: WorkspaceEffect<u8, u8, u8, u8>, request: MemoryWriteRequest<'_>)
+    requires request.blank_holder, request.previous_revision == u64::MAX,
+{
+    let result = plan_memory_write(effect, request);
+    assert(result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::InvalidLease)); // checks memory_write_result with check_memory_write in writer::memory_writes_keep_the_effect_and_give_work_errors_priority
+}
+
+pub fn check_renewal(previous: OrdinaryCustody<'_>, actual: OrdinaryCustody<'_>)
+    requires lexically_before(encode_utf8(actual.expiry@), encode_utf8(previous.expiry@)),
+{
+    let result = ordinary_renews(previous, actual);
+    assert(!result); // checks renewal_result with check_renewal in writer::publication_rejects_shortened_expiry_and_keeps_lookup_error_order
+}
+
+pub fn check_publication_records() {
+    let result = publication_records(None::<u8>, None::<u32>);
+    assert(result == Err::<(u8, u32), _>(PublicationLookupError::MissingEffect)); // checks publication_records_result with check_publication_records in writer::publication_rejects_shortened_expiry_and_keeps_lookup_error_order
+}
+
+
+pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimRequest, id: String)
+    requires preparation.work_lease_present,
+{
+    let result = plan_memory_creation(preparation, None, id, request);
+    assert(result is Decline); // checks memory_creation_result with check_memory_creation in writer::memory_creation_requires_unclaimed_preparation
 }
 
 }

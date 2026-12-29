@@ -6,6 +6,16 @@ pub open spec fn parent_result(p: ParentSnapshot, result: bool) -> bool {
     result == (p.owner_matches && !blocked)
 }
 
+pub open spec fn memory_claim_kind_result(
+    expected_matches: bool, parent: ParentSnapshot, schedule: WorkSchedule<'_>, now: &str,
+    result: Option<MajorOpKind>,
+) -> bool {
+    let eligible = expected_matches && parent_result(parent, true) && due_result(schedule, now, true);
+    &&& (result is Some <==> eligible)
+    &&& (result is Some ==> (result->Some_0 is CreateWorkspace && schedule.status is Preparing)
+        || (result->Some_0 is RemoveWorkspace && schedule.status is Removing))
+}
+
 pub open spec fn binding_result(present: bool, projection: Option<bool>, result: Option<bool>) -> bool {
     (result is None <==> !present)
         && (result == Some(true) <==> present && projection == Some(true))

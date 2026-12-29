@@ -147,6 +147,7 @@ items = [
     "placement::ScopedCursor::after",
     "placement::ScopedCursor::placement_revision",
     "placement::WorkScope",
+    "placement::WorkScope::accepts_placement",
     "placement::WorkScope::accepts",
     "placement::WorkScope::accepts_cursor",
     "placement::WorkScope::buckets",
