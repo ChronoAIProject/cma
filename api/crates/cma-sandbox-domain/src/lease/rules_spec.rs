@@ -37,11 +37,11 @@ pub open spec fn lease_expiry_result(now_ms: i64, result: Option<i64>) -> bool {
     }
 }
 
-pub open spec fn admission_terms_result(
-    previous: Option<(&str, u64)>,
-    op_id: &str,
+pub open spec fn admission_terms_text(
+    previous: Option<(Seq<char>, u64)>,
+    op_id: Seq<char>,
     kind: MajorOpKind,
-    member: &str,
+    member: Seq<char>,
     now_ms: i64,
     result: Option<(u64, i64, i64)>,
 ) -> bool {
@@ -49,10 +49,10 @@ pub open spec fn admission_terms_result(
     let expiry = now_ms as int + 5_000;
     let deadline = now_ms as int + budget_ms;
     let (same_operation, previous_fence) = match previous {
-        Some((id, fence)) => (id@ == op_id@, fence),
+        Some((id, fence)) => (id == op_id, fence),
         None => (false, 0),
     };
-    let can_admit = op_id@.len() > 0 && member@.len() > 0 && !same_operation
+    let can_admit = op_id.len() > 0 && member.len() > 0 && !same_operation
         && previous_fence < i64::MAX as u64 && expiry <= i64::MAX && deadline <= i64::MAX;
     match result {
         Some((fence, until, limit)) =>
@@ -60,6 +60,16 @@ pub open spec fn admission_terms_result(
                 && until as int == expiry && limit as int == deadline,
         None => !can_admit,
     }
+}
+
+pub open spec fn admission_terms_result(
+    previous: Option<(&str, u64)>, op_id: &str, kind: MajorOpKind,
+    member: &str, now_ms: i64, result: Option<(u64, i64, i64)>,
+) -> bool {
+    admission_terms_text(match previous {
+        Some((id, fence)) => Some((id@, fence)),
+        None => None,
+    }, op_id@, kind, member@, now_ms, result)
 }
 
 pub open spec fn renewed_expiry_result(previous_until_ms: i64, now_ms: i64, result: Option<i64>) -> bool {
@@ -72,17 +82,17 @@ pub open spec fn renewed_expiry_result(previous_until_ms: i64, now_ms: i64, resu
     }
 }
 
-pub open spec fn custody_terms_result(
-    owner: &str,
-    replacement: Option<&str>,
+pub open spec fn custody_terms_text(
+    owner: Seq<char>,
+    replacement: Option<Seq<char>>,
     fence: u64,
     until_ms: i64,
     now_ms: i64,
     result: Option<(u64, i64)>,
 ) -> bool {
     let eligible = match replacement {
-        Some(member) => member@.len() > 0 && member@ != owner@,
-        None => owner@.len() > 0 && now_ms >= until_ms,
+        Some(member) => member.len() > 0 && member != owner,
+        None => owner.len() > 0 && now_ms >= until_ms,
     };
     let expiry = now_ms as int + 5_000;
     let can_advance = eligible && fence < i64::MAX as u64 && expiry <= i64::MAX;
@@ -90,6 +100,16 @@ pub open spec fn custody_terms_result(
         Some((next, until)) => can_advance && next as int == fence as int + 1 && until as int == expiry,
         None => !can_advance,
     }
+}
+
+pub open spec fn custody_terms_result(
+    owner: &str, replacement: Option<&str>, fence: u64, until_ms: i64, now_ms: i64,
+    result: Option<(u64, i64)>,
+) -> bool {
+    custody_terms_text(owner@, match replacement {
+        Some(member) => Some(member@),
+        None => None,
+    }, fence, until_ms, now_ms, result)
 }
 
 pub open spec fn same_renewal_result(
