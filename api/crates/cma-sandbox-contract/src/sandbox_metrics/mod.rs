@@ -154,7 +154,10 @@ pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub enum MetricsExportError {
     #[cfg_attr(not(verus_keep_ghost), error("invalid bounded monitoring selection"))]
     InvalidSelection,
-    #[cfg_attr(not(verus_keep_ghost), error("monitoring response is incomplete, ambiguous or invalid"))]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("monitoring response is incomplete, ambiguous or invalid")
+    )]
     InvalidResponse,
 }
 

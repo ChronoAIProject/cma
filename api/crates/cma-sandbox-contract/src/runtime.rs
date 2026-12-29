@@ -13,7 +13,10 @@ include!("runtime_spec.rs");
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeLifecycle {
     pub state: String,
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub reason: Option<String>,
 }
 
