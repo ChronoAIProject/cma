@@ -77,7 +77,7 @@ mod features;
 mod quiet_output;
 pub(crate) mod task_audit;
 mod task_experience;
-pub(crate) use cma_am_auth::service_config::ServiceAuthorizationConfig;
+pub(crate) use cma_auth::service_config::ServiceAuthorizationConfig;
 pub(crate) use features::home_backup::HomeBackupConfig;
 pub(crate) use features::{FeatureFlags, ManagedMachineUpdates};
 pub(crate) use gateway::GatewayConfig;

@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use cma_am_auth::SecretValue;
+use cma_auth::SecretValue;
 
 use super::SubscriptionError;
 

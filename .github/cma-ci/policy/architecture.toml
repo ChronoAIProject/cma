@@ -36,7 +36,7 @@ service = "agent-manager"
 layer = "binary"
 allow = [
     "cma-allocator-qualification",
-    "cma-am-auth",
+    "cma-auth",
     "cma-am-mongo-primitives",
     "cma-connections",
     "cma-documents",
@@ -63,9 +63,9 @@ layer = "helper"
 allow = []
 
 [[packages]]
-id = "cma-am-auth"
-name = "cma-am-auth"
-manifest = "api/crates/cma-am-auth/Cargo.toml"
+id = "cma-auth"
+name = "cma-auth"
+manifest = "api/crates/cma-auth/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
 allow = ["cma-runtime-policy", "cma-service-auth", "layer1-public", "layer2-core"]
@@ -100,7 +100,7 @@ name = "cma-connections"
 manifest = "api/crates/cma-connections/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-am-auth", "layer1-public", "layer2-core", "layer3-adapter"]
+allow = ["cma-auth", "layer1-public", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-documents"

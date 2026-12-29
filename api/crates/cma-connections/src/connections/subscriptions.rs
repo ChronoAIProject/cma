@@ -8,7 +8,7 @@ use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
 use layer3_adapter::ingress_budget::{AdmittedError, IngressOwnershipPolicy, SharedOwned};
 use tokio::sync::{oneshot, Semaphore};
 
-use cma_am_auth::SecretValue;
+use cma_auth::SecretValue;
 
 use super::{
     native_codex::{DeviceLogin, NativeCodex, LOGIN_TIMEOUT},

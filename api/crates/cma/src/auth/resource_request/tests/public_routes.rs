@@ -254,6 +254,7 @@ async fn request_proof_lists_agents_then_reads_the_latest_stored_owner_message()
 #[tokio::test]
 async fn no_proof_preserves_existing_trusted_request_behavior() {
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: "owner".into(),
         },

@@ -46,7 +46,7 @@ mod media_continuations;
 mod outbox;
 mod runtime_policy;
 #[cfg(test)]
-use cma_am_auth::permissions;
+use cma_auth::permissions;
 mod producer_token;
 mod profile_authoring;
 mod profile_policy;

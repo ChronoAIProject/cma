@@ -15,7 +15,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use cma_am_auth::SecretValue;
+use cma_auth::SecretValue;
 
 use super::{subscription_tokens::SubscriptionTokens, SubscriptionError};
 

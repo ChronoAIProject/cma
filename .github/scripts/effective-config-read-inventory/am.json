@@ -1,7 +1,7 @@
 {
-  "api/crates/cma-am-auth/src/auth/flow_review_tests.rs": [["test","macro_read","c53e4df36ffba27f7a217061214f1f020da685b2afe61a812d4d53d32e962846",1]],
-  "api/crates/cma-am-auth/src/auth/keys_tests.rs": [["test","macro_read","253eccd8832572e26c588d53ad32d95aac1801e175411a13602e216718f98179",1]],
-  "api/crates/cma-am-auth/src/auth/public_contract_tests.rs": [["build","build_env","9eed05321b88cdcb0792873424fd4628748cb6ab244236457a40e3558ff94057",1],["test","env_read","1c73b819fc2bb665ec30b2c3c0d2f32831aa5292e16b8932108d11518ed62833",1],["test","env_read","48e7934d0e1d1a5c99b01d7a65bdb1feaacb0abd9ddf879b507ee34312680251",1]],
+  "api/crates/cma-auth/src/auth/flow_review_tests.rs": [["test","macro_read","c53e4df36ffba27f7a217061214f1f020da685b2afe61a812d4d53d32e962846",1]],
+  "api/crates/cma-auth/src/auth/keys_tests.rs": [["test","macro_read","253eccd8832572e26c588d53ad32d95aac1801e175411a13602e216718f98179",1]],
+  "api/crates/cma-auth/src/auth/public_contract_tests.rs": [["build","build_env","9eed05321b88cdcb0792873424fd4628748cb6ab244236457a40e3558ff94057",1],["test","env_read","1c73b819fc2bb665ec30b2c3c0d2f32831aa5292e16b8932108d11518ed62833",1],["test","env_read","48e7934d0e1d1a5c99b01d7a65bdb1feaacb0abd9ddf879b507ee34312680251",1]],
   "api/crates/cma-usage/src/store/allocation_buckets/reads/tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/agent_lifecycle_bootstrap_fixture.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/agent_lifecycle_bootstrap_upgrade_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],

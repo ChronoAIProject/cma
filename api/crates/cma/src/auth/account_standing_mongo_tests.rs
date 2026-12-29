@@ -40,6 +40,7 @@ async fn allowed_requests_read_current_mongo_authority() {
     let snapshot = Arc::new(ErasingSnapshot::new(store));
     snapshot.refresh().await.unwrap();
     let auth = super::super::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         super::super::AuthMode::Trusted {
             subject: "other-owner".into(),
         },

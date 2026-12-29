@@ -16,7 +16,7 @@ cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
-cma-am-auth = { path = "../cma-am-auth" }
+cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
 cma-documents = { workspace = true, features = ["storage"] }
 cma-usage = { workspace = true, features = ["reporting"] }
@@ -69,8 +69,8 @@ serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
 cma-connections = { path = "../cma-connections", features = ["test-support"] }
-cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
 cma-usage = { workspace = true, features = ["test-support"] }
+cma-auth = { path = "../cma-auth", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
 http-body-util = { workspace = true }

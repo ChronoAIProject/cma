@@ -238,6 +238,7 @@ async fn public_authoring_routes_reach_production_adapters_through_core_and_cma_
         Arc::new(upstream.source(Some(tokens.clone()))),
     );
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: owner().to_string(),
         },
@@ -343,6 +344,7 @@ async fn bearer_only_public_clients_can_read_catalogues_without_a_stored_browser
     upstream.repository();
     upstream.reference("heads", "main", "commit", SHA);
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: upstream.origin.as_str().trim_end_matches('/').into(),
             client_id: "authoring-client".into(),

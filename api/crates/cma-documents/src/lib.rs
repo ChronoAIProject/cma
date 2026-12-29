@@ -24,7 +24,7 @@ fn now_rfc3339() -> String {
 }
 
 #[cfg(all(test, feature = "storage"))]
-#[path = "../../cma-am-auth/src/dependency_test_support.rs"]
+#[path = "../../cma-auth/src/dependency_test_support.rs"]
 mod dependency_test_support;
 
 #[cfg(all(test, feature = "storage"))]

@@ -2,7 +2,7 @@
 //!
 //! Pins the request-audit route and permission literals consumed by Agent
 //! Manager alongside the MongoDB authority re-export and mode-parsing contract.
-//! Distinct from `cma-am-auth` Layer 1 auth projection rules.
+//! Distinct from `cma-auth` Layer 1 auth projection rules.
 
 use cma_service_auth::{
     mongodb_authority::{

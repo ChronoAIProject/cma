@@ -110,7 +110,7 @@ unless marked public. Creating resources or sending work can incur charges.
 
 Use a NyxID bearer authorized for CMA and your own resources. For this
 example use `cma:sandbox:use` and, for a new Sandbox, `cma:sandbox:create`
-([permission names](./api/crates/cma-am-auth/src/permissions.rs)). Use a ready
+([permission names](./api/crates/cma-auth/src/permissions.rs)). Use a ready
 Agent if you have one. Keep each new command's `Idempotency-Key`, request
 body and returned IDs together. Use a different key for each distinct intent.
 

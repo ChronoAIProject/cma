@@ -12,7 +12,10 @@ use axum::{
     http::{header, request::Parts, Request, StatusCode},
     Extension, Router,
 };
-use cma_am_auth::auth::{test_support::contract_auth, AuthState};
+#[path = "../../cma/src/auth/http_projection.rs"]
+mod http_projection_fixture;
+
+use cma_auth::auth::{test_support::contract_auth, AuthState};
 use cma_connections::{
     router,
     subscription_store::{DeviceLogin, PendingLogin, SubscriptionRecord, SubscriptionStore},
@@ -236,7 +239,10 @@ fn request(path: &str, body: Value) -> Request<Body> {
 #[tokio::test]
 async fn start_refusals_keep_wire_problem_and_provider_order() {
     const INTENT: &str = "00000000-0000-4000-8000-000000000001";
-    let auth = contract_auth("https://provider.example.test");
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    );
     let (router, targets, broker) = fixture(auth, false, "http://login.example.test/device");
     let target = json!({"type":"agent","id":"fixture"});
     for (intent, force, status, problem, reads, creates) in [
@@ -285,8 +291,11 @@ async fn start_refusals_keep_wire_problem_and_provider_order() {
 
 #[tokio::test]
 async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads() {
-    let auth =
-        contract_auth("https://provider.example.test").with_service_authorization(true, None);
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    )
+    .with_service_authorization(true, None);
     let (router, targets, _) = fixture(auth.clone(), true, "https://login.example.test/device");
     for (target, purpose, capability, authority, status, reads) in [
         ("agent", None, true, "other", StatusCode::FORBIDDEN, 0),
@@ -405,7 +414,7 @@ fn token_expiry_requires_strict_two_minute_margin() {
         (Duration::from_secs(120) + Duration::from_nanos(1), true),
     ] {
         let token = SubscriptionTokens {
-            access_token: cma_am_auth::SecretValue::new("fixture".into()),
+            access_token: cma_auth::SecretValue::new("fixture".into()),
             account_id: "fixture".into(),
             plan_type: None,
             expires_at: now + remaining,
@@ -416,7 +425,10 @@ fn token_expiry_requires_strict_two_minute_margin() {
 
 #[tokio::test]
 async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
-    let auth = contract_auth("https://provider.example.test");
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    );
     let (router, _, broker) = fixture(auth, false, "https://login.example.test/device");
     for (active, ready, descriptions) in [
         (None, true, 0),

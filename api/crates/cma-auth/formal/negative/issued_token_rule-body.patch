@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -57,1 +57,1 @@
+-    bytes.len() == 64 && bytes.iter().all(
++    bytes.len() == 65 && bytes.iter().all(

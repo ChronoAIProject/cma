@@ -426,8 +426,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-allocator-qualification",
- "cma-am-auth",
  "cma-am-mongo-primitives",
+ "cma-auth",
  "cma-connections",
  "cma-documents",
  "cma-effective-config",
@@ -488,7 +488,18 @@ name = "cma-allocator-qualification"
 version = "0.1.0"
 
 [[package]]
-name = "cma-am-auth"
+name = "cma-am-mongo-primitives"
+version = "0.1.0"
+dependencies = [
+ "bson",
+ "cma-kit-mongo",
+ "mongodb",
+ "serde",
+ "tokio",
+]
+
+[[package]]
+name = "cma-auth"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -521,17 +532,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cma-am-mongo-primitives"
-version = "0.1.0"
-dependencies = [
- "bson",
- "cma-kit-mongo",
- "mongodb",
- "serde",
- "tokio",
-]
-
-[[package]]
 name = "cma-codex-acp"
 version = "0.1.0"
 dependencies = [
@@ -550,7 +550,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "cma-am-auth",
+ "cma-auth",
  "futures-util",
  "http-body-util",
  "layer1-public",

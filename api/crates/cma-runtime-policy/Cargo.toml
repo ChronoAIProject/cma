@@ -103,7 +103,7 @@ text = "Choose a product action when a switch is stale."
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cma-am-auth", "cmaeg", "layer1-public", "layer2-core"]
+crates = ["cma", "cma-auth", "cmaeg", "layer1-public", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

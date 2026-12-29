@@ -15,6 +15,7 @@ const OWNER_TOKEN: &str = "must-not-leak-access-token";
 
 fn proxy_auth(fixture: &ResourceFixture) -> Arc<AuthState> {
     AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         fixture.identity.store.clone(),
@@ -721,6 +722,7 @@ async fn owner_token_rotation_preserves_proxy_grant_but_disabling_proxy_auth_rev
         .await
         .unwrap();
     let disabled = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         fixture.identity.store.clone(),
@@ -775,10 +777,15 @@ impl SignedIngress {
         {
             *current = public_url.into();
         }
-        let auth = AuthState::with_store(mode, None, fixture.identity.store.clone())
-            .with_agent_key_service(Some(SERVICE.into()))
-            .with_identity_proxy(true, Some(ISSUER.into()), Some(jwks_url), audience)
-            .unwrap();
+        let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
+            mode,
+            None,
+            fixture.identity.store.clone(),
+        )
+        .with_agent_key_service(Some(SERVICE.into()))
+        .with_identity_proxy(true, Some(ISSUER.into()), Some(jwks_url), audience)
+        .unwrap();
         Self { auth, server }
     }
 }

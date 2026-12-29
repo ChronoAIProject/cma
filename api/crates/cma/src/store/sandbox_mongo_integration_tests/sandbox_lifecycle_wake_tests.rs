@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::admission_wake_test_support::CommitGate;
-use cma_am_auth::AuthStore;
+use cma_auth::AuthStore;
 use futures_util::FutureExt;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleCommand, SandboxLifecycleCommandResult};

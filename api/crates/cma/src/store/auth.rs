@@ -332,12 +332,12 @@ impl AuthStore for MongoAuthStore {
     }
 
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
-        self.write_auth_subject(cma_am_auth::SignInSubject::Absent, state)
+        self.write_auth_subject(cma_auth::SignInSubject::Absent, state)
             .await
     }
 
     async fn replace_unfenced_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
-        self.write_auth_subject(cma_am_auth::SignInSubject::Unfenced, state)
+        self.write_auth_subject(cma_auth::SignInSubject::Unfenced, state)
             .await
     }
 
@@ -348,7 +348,7 @@ impl AuthStore for MongoAuthStore {
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
         self.write_auth_subject(
-            cma_am_auth::SignInSubject::Current {
+            cma_auth::SignInSubject::Current {
                 incarnation: expected_incarnation,
                 revision: expected_revision,
             },
