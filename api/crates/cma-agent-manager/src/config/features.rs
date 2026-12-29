@@ -4,9 +4,7 @@ mod gates;
 mod machine_updates;
 pub use machine_updates::ManagedMachineUpdates;
 mod rollout_tail;
-pub use gates::flag;
-#[cfg(any(test, feature = "test-support"))]
-pub use gates::GRADUATED;
+pub use gates::{flag, GRADUATED};
 impl FeatureFlags {
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,

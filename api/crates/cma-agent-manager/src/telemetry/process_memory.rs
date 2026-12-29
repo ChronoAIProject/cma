@@ -10,7 +10,6 @@ use mimalloc as _;
 #[global_allocator]
 static TEST_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(any(target_os = "linux", test))]
 const KIB_BYTES: u64 = 1024;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -51,7 +50,6 @@ impl ProcessMemoryProbe for LiveProcessMemoryProbe {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_proc_status(text: &str) -> ProcStatusMemory {
     let mut memory = ProcStatusMemory::default();
     for line in text.lines() {
@@ -70,7 +68,6 @@ fn parse_proc_status(text: &str) -> ProcStatusMemory {
     memory
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_kib_bytes(raw: &str) -> Option<u64> {
     let mut parts = raw.split_ascii_whitespace();
     let digits = parts.next()?;
@@ -81,7 +78,6 @@ fn parse_kib_bytes(raw: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(KIB_BYTES)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_u64_count(raw: &str) -> Option<u64> {
     let mut parts = raw.split_ascii_whitespace();
     let digits = parts.next()?;
@@ -91,16 +87,14 @@ fn parse_u64_count(raw: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
-#[cfg(target_os = "linux")]
 fn read_proc_status() -> ProcStatusMemory {
-    std::fs::read_to_string("/proc/self/status")
-        .map(|text| parse_proc_status(&text))
-        .unwrap_or_default()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_proc_status() -> ProcStatusMemory {
-    ProcStatusMemory::default()
+    if std::env::consts::OS == "linux" {
+        std::fs::read_to_string("/proc/self/status")
+            .map(|text| parse_proc_status(&text))
+            .unwrap_or_default()
+    } else {
+        ProcStatusMemory::default()
+    }
 }
 
 unsafe extern "C" {

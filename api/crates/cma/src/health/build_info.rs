@@ -1,8 +1,8 @@
+const VERSION: Option<&str> = option_env!("CHRONO_BUILD");
+const SOURCE_SHA: Option<&str> = option_env!("CHRONO_BUILD_SHA");
+
 fn compiled_stamp() -> Option<cma_agent_manager::health::BuildInfo> {
-    cma_agent_manager::health::BuildInfo::from_stamp(
-        option_env!("CHRONO_BUILD"),
-        option_env!("CHRONO_BUILD_SHA"),
-    )
+    cma_agent_manager::health::BuildInfo::from_stamp(VERSION, SOURCE_SHA)
 }
 
 pub(crate) fn print_build_info() -> Result<(), &'static str> {
@@ -23,7 +23,7 @@ mod tests {
         body::{to_bytes, Body},
         http::{header::CACHE_CONTROL, Request, StatusCode},
     };
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use tower::ServiceExt;
 
     #[tokio::test]
@@ -42,7 +42,10 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let response = (status, serde_json::from_slice::<Value>(&body).unwrap());
         let expected = match compiled_stamp() {
-            Some(stamp) => (StatusCode::OK, serde_json::to_value(stamp).unwrap()),
+            Some(_) => (
+                StatusCode::OK,
+                json!({"version": VERSION, "source_sha": SOURCE_SHA}),
+            ),
             None => (StatusCode::SERVICE_UNAVAILABLE, Value::Null),
         };
         assert_eq!(response, expected);
