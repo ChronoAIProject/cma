@@ -1,9 +1,7 @@
 --- a/src/retry/rules_spec.rs
 +++ b/src/retry/rules_spec.rs
-@@ -18,5 +18,5 @@
-             Some(base) => {
-                 let (raw, period) = match jitter {
--                    Jitter::RotatedRandom(raw) => (raw, 16int),
-+                    Jitter::RotatedRandom(raw) => (raw, 17int),
-                     Jitter::Counter(raw) => (raw, 8int),
-                 };
+@@ -35,3 +35,3 @@
+                 Jitter::Counter(counter) => base <= millis < base + 8
+-                    && millis as int == base + counter as int % 8,
++                    && millis as int == base + counter as int % 7,
+             },

@@ -1155,3 +1155,22 @@ async fn snapshot_session_binds_one_application_database() {
         assert!(cma_kit_mongo::transactions::server_selection_failed(&error));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn contention_backoff_skips_first_attempt() {
+    use cma_kit_mongo::retry::contention_backoff;
+    use tokio::time::Instant;
+
+    let before = Instant::now();
+    contention_backoff(0).await;
+    assert_eq!(before.elapsed(), Duration::ZERO);
+
+    for (attempt, minimum, maximum) in [(1, 10, 25), (2, 20, 35), (4, 80, 95), (65, 80, 95)] {
+        let before = Instant::now();
+        contention_backoff(attempt).await;
+        assert!(
+            (Duration::from_millis(minimum)..=Duration::from_millis(maximum))
+                .contains(&before.elapsed())
+        );
+    }
+}

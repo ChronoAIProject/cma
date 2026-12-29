@@ -1,7 +1,8 @@
 use crate::{
     retry::rules::{
-        retry_base_is_unique, retry_base_millis, retry_base_rule, retry_delay_millis,
-        retry_delay_rule, Jitter,
+        bit_at, retry_base_is_unique, retry_base_millis, retry_base_rule, retry_delay_millis,
+        retry_delay_rule, retry_plan, retry_plan_rule, rotated_nibble, rotated_nibble_rule,
+        source_bit, Jitter,
     },
     session::rules::{barrier_database, barrier_database_rule},
     transactions::rules::{
@@ -11,8 +12,11 @@ use crate::{
     },
 };
 
+use vstd::arithmetic::power::pow;
+
 verus! {
     pub fn check_retry_base() {
+        proof { reveal_with_fuel(pow, 4); }
         let first = retry_base_millis(0);
         let last = retry_base_millis(usize::MAX);
         assert(first == None && last == Some(80u64)); // checks retry_base_rule as retry-base with check_retry_base in retry_delays_preserve_bounds
@@ -22,21 +26,71 @@ verus! {
 
     pub fn check_retry_delay() {
         proof {
-            assert(retry_base_rule(usize::MAX, Some(80u64)));
+            reveal_with_fuel(pow, 4);
             assert(retry_base_rule(4, Some(80u64)));
             assert(retry_base_rule(0, None));
-            let maximum = choose |base: Option<u64>| retry_base_rule(usize::MAX, base);
             let cap = choose |base: Option<u64>| retry_base_rule(4, base);
             let first = choose |base: Option<u64>| retry_base_rule(0, base);
-            retry_base_is_unique(usize::MAX, maximum, Some(80u64));
             retry_base_is_unique(4, cap, Some(80u64));
             retry_base_is_unique(0, first, None);
         }
-        let random = retry_delay_millis(usize::MAX, Jitter::RotatedRandom(31));
+        let random = retry_delay_millis(4, Jitter::RandomSeed(u64::MAX));
         let counter = retry_delay_millis(4, Jitter::Counter(15));
+        proof {
+            let addition = (random - 80) as u64;
+            assert(rotated_nibble_rule(u64::MAX, 4, addition));
+            assert(source_bit(4, 0) == 60 && source_bit(4, 1) == 61
+                && source_bit(4, 2) == 62 && source_bit(4, 3) == 63);
+            assert(bit_at(u64::MAX, 60) == 1 && bit_at(u64::MAX, 61) == 1
+                && bit_at(u64::MAX, 62) == 1 && bit_at(u64::MAX, 63) == 1) by(bit_vector);
+            assert_sample_bit(u64::MAX, 4, addition, 0);
+            assert_sample_bit(u64::MAX, 4, addition, 1);
+            assert_sample_bit(u64::MAX, 4, addition, 2);
+            assert_sample_bit(u64::MAX, 4, addition, 3);
+            assert(addition == 15) by(bit_vector) requires
+                addition < 16,
+                bit_at(addition, 0) == 1,
+                bit_at(addition, 1) == 1,
+                bit_at(addition, 2) == 1,
+                bit_at(addition, 3) == 1;
+        }
         assert(random == 95 && counter == 87); // checks retry_delay_rule as retry-delay with check_retry_delay in retry_delays_preserve_bounds
         assert(retry_delay_rule(0, Jitter::Counter(u64::MAX), 0));
-        assert(!retry_delay_rule(4, Jitter::RotatedRandom(31), 96));
+        assert(!retry_delay_rule(4, Jitter::RandomSeed(u64::MAX), 96));
+    }
+
+    proof fn assert_sample_bit(seed: u64, attempt: usize, nibble: u64, bit: u64)
+        requires rotated_nibble_rule(seed, attempt, nibble), bit < 4
+        ensures bit_at(nibble, bit) == bit_at(seed, source_bit(attempt, bit))
+    {
+    }
+
+    pub fn check_rotate() {
+        let nibble = rotated_nibble(1, 1);
+        proof {
+            assert(source_bit(1, 0) == 63 && source_bit(1, 1) == 0
+                && source_bit(1, 2) == 1 && source_bit(1, 3) == 2);
+            assert(bit_at(1, 63) == 0 && bit_at(1, 0) == 1
+                && bit_at(1, 1) == 0 && bit_at(1, 2) == 0) by(bit_vector);
+            assert_sample_bit(1, 1, nibble, 0);
+            assert_sample_bit(1, 1, nibble, 1);
+            assert_sample_bit(1, 1, nibble, 2);
+            assert_sample_bit(1, 1, nibble, 3);
+        }
+        assert(nibble == 2) by(bit_vector) requires
+            nibble < 16,
+            bit_at(nibble, 0) == 0,
+            bit_at(nibble, 1) == 1,
+            bit_at(nibble, 2) == 0,
+            bit_at(nibble, 3) == 0;
+        assert(nibble == 2); // checks rotated_nibble_rule as rotated-nibble with check_rotate in retry_delays_preserve_bounds
+    }
+
+    pub fn check_retry_plan() {
+        let initial = retry_plan(0);
+        let retry = retry_plan(4);
+        assert(initial == None && retry == Some(4usize)); // checks retry_plan_rule as retry-plan with check_retry_plan in contention_backoff_skips_first_attempt
+        assert(!retry_plan_rule(4, Some(5usize)));
     }
 
     pub fn check_barrier_database() {
