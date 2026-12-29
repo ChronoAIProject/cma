@@ -6,7 +6,7 @@ mod pool_limits;
 pub use pool_limits::application_pool_limits;
 
 /// Use the caller's fallback limits for URI fields that were omitted.
-// formal: core — Parse the driver URI and apply the proved pool defaults. | client_options::pool_limits::application_pool_limits
+// formal: blocked — Parse the driver URI and apply the proved pool defaults. | mongodb | Driver URI parsing is asynchronous and the pool bounds are checked in application_pool_limits. | client_options::application_defaults_preserve_explicit_limits_and_cap_the_default_minimum
 pub async fn application(
     uri: &str,
     default_maximum: u32,

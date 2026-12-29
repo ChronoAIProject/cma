@@ -21,7 +21,7 @@ pub enum TopologyError {
     Unsupported(String),
 }
 
-// formal: no decision — Forward the database and the default standalone diagnostic.
+// formal: core — Forward the database and default diagnostic through the checked hello plan. | topology::query::hello_command
 pub fn require_transaction_topology(
     database: &Database,
 ) -> impl Future<Output = Result<(), TopologyError>> + Send + '_ {
@@ -45,7 +45,7 @@ pub fn require_transaction_topology_with_standalone_message<'a>(
     }
 }
 
-// formal: no decision — Forward the hello reply and default standalone diagnostic.
+// formal: core — Forward the hello reply and default diagnostic through the proved topology checks. | topology::check::check_transaction_server
 pub fn validate_transaction_server(reply: &Document) -> Result<(), String> {
     validate(reply, STANDALONE)
 }

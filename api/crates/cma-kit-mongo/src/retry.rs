@@ -15,7 +15,7 @@ pub fn contention_delay(attempt: usize, seed: u64) -> Duration {
 }
 
 /// Draw and wait for a fresh delay on each retry. Attempt zero does neither.
-// formal: core — Skip randomness and sleeping on the initial attempt. | Tokio and UUID | The libraries supply the effects and the retry core decides the duration. | retry::rules::retry_plan
+// formal: blocked — Skip randomness and sleeping on the initial attempt. | Tokio and UUID | The libraries supply the effects and the verified retry plan decides the duration. | contention_backoff_skips_first_attempt
 pub async fn contention_backoff(attempt: usize) {
     if let Some(attempt) = retry_plan(attempt) {
         let seed = uuid::Uuid::new_v4().as_u128() as u64;

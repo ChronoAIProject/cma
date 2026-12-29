@@ -12,7 +12,7 @@ use rules::barrier_database;
 
 /// Configure snapshot reads and majority writes on a session. The first
 /// command sent with the session establishes its snapshot.
-// formal: no decision — Apply the fixed transaction concerns to the supplied driver session.
+// formal: blocked — Apply snapshot read concern and majority write concern to the supplied session. | mongodb | The driver opens the transaction with both concerns. | topology_query::snapshot_transaction_preserves_read_and_write_concerns
 pub async fn start_snapshot_transaction(session: &mut ClientSession) -> Result<()> {
     session
         .start_transaction()
@@ -25,7 +25,7 @@ pub async fn start_snapshot_transaction(session: &mut ClientSession) -> Result<(
 /// aggregate needs no collection permissions and lets index builds proceed
 /// while the transaction holds its snapshot.
 /// Clients without an application database skip the barrier.
-// formal: core — Run the collectionless read only on an eligible configured database. | session::rules::barrier_database
+// formal: blocked — Run the collectionless read only on an eligible configured database. | mongodb | The driver supplies the configured database and sends the command after the proved barrier_database check. | snapshot_session_binds_one_application_database
 pub async fn open(session: &mut ClientSession) -> Result<()> {
     let Some(database) = session
         .client()
@@ -47,7 +47,7 @@ pub async fn open(session: &mut ClientSession) -> Result<()> {
 
 /// Binds the database the barrier reads to the configured one. A connection
 /// string's path (often only the authentication database) must never select it.
-// formal: no decision — Set the configured database without altering credentials or other options.
+// formal: blocked — Set the configured database without altering credentials or other options. | String conversion | ToOwned supplies the owned database name for the driver field. | snapshot_session_binds_one_application_database
 pub fn bind(options: &mut ClientOptions, database: &str) {
     options.default_database = Some(database.to_owned());
 }

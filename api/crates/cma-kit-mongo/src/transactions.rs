@@ -17,7 +17,7 @@ pub fn driver_code(error: &Error) -> Option<i32> {
     rules::reported_driver_code(driver_code_source(error))
 }
 
-// formal: no decision — Read the outer error variant and its original code.
+// formal: blocked — Read the outer error variant and its original code. | mongodb | The driver owns the source ErrorKind and its code fields. | driver_codes_keep_error_kind
 fn driver_code_source(error: &Error) -> rules::DriverCodeSource {
     use rules::DriverCodeSource;
 
@@ -66,7 +66,7 @@ pub fn is_confirmed_abort_error(error: &Error) -> bool {
 }
 
 /// Whether server selection ended before a command could reach a server.
-// formal: no decision — Read the driver error's server selection tag.
+// formal: blocked — Read the driver error's server selection tag. | mongodb | The driver owns the ErrorKind variants. | snapshot_session_binds_one_application_database
 pub fn server_selection_failed(error: &Error) -> bool {
     matches!(error.kind.as_ref(), ErrorKind::ServerSelection { .. })
 }

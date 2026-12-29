@@ -265,6 +265,66 @@ async fn snapshot_lookup_preserves_the_requested_operation_time() {
 }
 
 #[tokio::test]
+async fn snapshot_transaction_preserves_read_and_write_concerns() {
+    use cma_kit_mongo::session::start_snapshot_transaction;
+
+    let (address, mut commands, peer) = start_peer([
+        doc! {"ok": 1, "cursor": {"id": 0_i64, "ns": "transaction_fixture.rows", "firstBatch": []}},
+        doc! {"ok": 1},
+    ])
+    .await;
+    let mut options = ClientOptions::parse(format!(
+        "mongodb://{address}/?directConnection=true&replicaSet=fixture"
+    ))
+    .await
+    .unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(3));
+    let client = Client::with_options(options).unwrap();
+    let collection = client
+        .database("transaction_fixture")
+        .collection::<Document>("rows");
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+    assert!(commands.try_recv().is_err());
+    assert!(collection
+        .find_one(doc! {"_id": "fixture-row"})
+        .session(&mut session)
+        .await
+        .unwrap()
+        .is_none());
+    session.commit_transaction().await.unwrap();
+
+    let find = commands
+        .try_recv()
+        .expect("expected the first transaction read");
+    assert_eq!(find.get_str("find").unwrap(), "rows");
+    assert!(find.get_bool("startTransaction").unwrap());
+    assert_eq!(
+        find.get_document("readConcern").unwrap(),
+        &doc! {"level": "snapshot"}
+    );
+    let commit = commands
+        .try_recv()
+        .expect("expected the transaction commit");
+    assert_eq!(commit.get_i32("commitTransaction").unwrap(), 1);
+    assert_eq!(
+        commit.get_document("writeConcern").unwrap(),
+        &doc! {"w": "majority"}
+    );
+    assert_eq!(
+        find.get_document("lsid").unwrap(),
+        commit.get_document("lsid").unwrap()
+    );
+    assert_eq!(
+        find.get_i64("txnNumber").unwrap(),
+        commit.get_i64("txnNumber").unwrap()
+    );
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
 async fn readiness_ping_preserves_command_and_driver_refusal() {
     use cma_kit_mongo::client_options::{ping, readiness};
 
@@ -342,7 +402,7 @@ async fn serve(
                 .is_some_and(|name| name == "hello" || name.eq_ignore_ascii_case("ismaster"))
         {
             doc! {
-                "ok": 1, "isWritablePrimary": true, "ismaster": true,
+                "ok": 1, "isWritablePrimary": true, "ismaster": true, "setName": "fixture",
                 "minWireVersion": 0, "maxWireVersion": 25,
                 "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
                 "maxWriteBatchSize": 100_000, "logicalSessionTimeoutMinutes": 30_i32,
