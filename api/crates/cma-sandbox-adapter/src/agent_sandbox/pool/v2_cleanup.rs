@@ -4,6 +4,9 @@
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
+use crate::native_ownership::aborted_descendants::{
+    aborted_member_owned, aborted_pod_owned, aborted_storage_owned,
+};
 use crate::{
     aborted_claim_matches, fenced_delete_params, verify_retirement_definition, DeleteFenceRefusal,
     ObservedRetirementDefinition, RetirementDefinition, RetirementDefinitionRefusal,
@@ -60,6 +63,7 @@ impl AgentSandboxPools {
 
     /// Checkpoint Claim/descendant identities before DELETE and prove physical
     /// absence of Claim, original Sandbox, Pod, and PVC without LIST calls.
+    // formal: blocked — Checkpoint every discovered descendant before deleting it and require provider readback for finality. | Kubernetes and durable checkpoint effects | Pure ownership and fence rules are verified separately. The async reads, writes and externally persisted checkpoint require the fake API boundary. | aborted_cleanup_deletes_only_the_retained_descendants
     pub async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
@@ -176,17 +180,12 @@ impl AgentSandboxPools {
         if let Some(member) = member {
             let member_uid = require_uid(&member, "Sandbox")?;
             let owner_uid = owner_ref_uid(&member, super::API_VERSION, "SandboxClaim", claim_name);
-            let uid_matched = next.sandbox_uid.as_deref() == Some(member_uid.as_str());
-            let owner_matched = owner_uid.is_some_and(|uid| {
-                next.claim_uid
-                    .as_deref()
-                    .is_none_or(|expected| expected == uid)
-                    && next
-                        .sandbox_uid
-                        .as_deref()
-                        .is_none_or(|expected| expected == member_uid)
-            });
-            if uid_matched || owner_matched {
+            if aborted_member_owned(
+                &member_uid,
+                owner_uid,
+                next.sandbox_uid.as_deref(),
+                next.claim_uid.as_deref(),
+            ) {
                 if let Some(uid) = owner_uid {
                     merge_uid(&mut next.claim_uid, uid, "SandboxClaim")?;
                 }
@@ -230,11 +229,12 @@ impl AgentSandboxPools {
         if let Some(pod) = pod {
             if let Some(owner_uid) = owner_ref_uid(&pod, SANDBOX_API_VERSION, "Sandbox", target_sbx)
             {
-                let matches = match active_member_uid.as_deref() {
-                    Some(expected) => expected == owner_uid,
-                    None => pod.labels().get(OWNER_LABEL) == Some(&self.config.deployment),
-                };
-                if matches {
+                if aborted_pod_owned(
+                    Some(owner_uid),
+                    active_member_uid.as_deref(),
+                    pod.labels().get(OWNER_LABEL).map(String::as_str),
+                    &self.config.deployment,
+                ) {
                     if next.sandbox_name.is_none() {
                         next.sandbox_name = Some(target_sbx.to_owned());
                     }
@@ -263,20 +263,14 @@ impl AgentSandboxPools {
 
         if let Some(volume) = volume {
             let vol_uid = require_uid_pvc(&volume)?;
-            let uid_matched = next.pvc_uid.as_deref() == Some(vol_uid.as_str());
             let owner_uid = owner_ref_uid_pvc(&volume, SANDBOX_API_VERSION, "Sandbox", target_sbx);
-            let owner_matched = owner_uid.is_some_and(|uid| {
-                let member_matches = match active_member_uid.as_deref() {
-                    Some(expected) => expected == uid,
-                    None => next.claim_uid.is_some(),
-                };
-                let pvc_matches = next
-                    .pvc_uid
-                    .as_deref()
-                    .is_none_or(|expected| expected == vol_uid);
-                member_matches && pvc_matches
-            });
-            if uid_matched || owner_matched {
+            if aborted_storage_owned(
+                &vol_uid,
+                owner_uid,
+                next.pvc_uid.as_deref(),
+                active_member_uid.as_deref(),
+                next.claim_uid.is_some(),
+            ) {
                 if let Some(uid) = owner_uid {
                     if next.sandbox_uid.is_none() {
                         next.sandbox_uid = Some(uid.to_owned());

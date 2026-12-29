@@ -1,5 +1,7 @@
 use crate::NATIVE_POOL_API_VERSION;
 
+pub(crate) mod aborted_descendants;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

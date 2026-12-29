@@ -1083,3 +1083,179 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
 }
+
+#[tokio::test]
+async fn aborted_cleanup_deletes_only_the_retained_descendants() {
+    use cma_sandbox_adapter::agent_sandbox::{
+        AbortedClaimAbsence, AbortedClaimCheckpoint, AgentSandboxClient, AgentSandboxConfig,
+    };
+    use http::Response;
+    use kube::{Client, client::Body};
+    use serde_json::{Value, json};
+    use std::io;
+    use std::sync::{Arc, Mutex};
+    use tower::service_fn;
+
+    #[derive(Default)]
+    struct Fixture {
+        object: Option<(&'static str, Value)>,
+        deletes: Vec<(String, Value)>,
+    }
+
+    let checkpoint = AbortedClaimCheckpoint {
+        claim_uid: Some("claim-uid".into()),
+        sandbox_name: Some("member".into()),
+        sandbox_uid: Some("member-uid".into()),
+        pvc_uid: Some("pvc-uid".into()),
+    };
+    let absent = AbortedClaimAbsence::ConfirmedAbsent {
+        observed_claim_uid: Some("claim-uid".into()),
+    };
+    for (path, api_version, kind, name, uid, owner) in [
+        (
+            "/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes/member",
+            "agents.x-k8s.io/v1beta1",
+            "Sandbox",
+            "member",
+            "member-uid",
+            json!({
+                "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+                "kind": "SandboxClaim", "name": "claim", "uid": "claim-uid"
+            }),
+        ),
+        (
+            "/api/v1/namespaces/test/pods/member",
+            "v1",
+            "Pod",
+            "member",
+            "pod-uid",
+            json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "name": "member", "uid": "member-uid"}),
+        ),
+        (
+            "/api/v1/namespaces/test/persistentvolumeclaims/home-member",
+            "v1",
+            "PersistentVolumeClaim",
+            "home-member",
+            "pvc-uid",
+            Value::Null,
+        ),
+    ] {
+        let mut retained = json!({
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": {
+                "name": name, "namespace": "test", "uid": uid, "resourceVersion": "0082",
+                "labels": {"cma/control-plane": "fixture"},
+                "ownerReferences": []
+            }
+        });
+        if !owner.is_null() {
+            retained["metadata"]["ownerReferences"] = json!([owner]);
+        }
+        let mut replacement = retained.clone();
+        if kind == "Pod" {
+            replacement["metadata"]["ownerReferences"][0]["uid"] = json!("foreign-member");
+        } else {
+            replacement["metadata"]["uid"] = json!("replacement");
+        }
+        if kind == "PersistentVolumeClaim" {
+            replacement["metadata"]["ownerReferences"] = json!([{
+                "apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"member","uid":"member-uid"
+            }]);
+        }
+        let fixture = Arc::new(Mutex::new(Fixture {
+            object: Some((path, replacement)),
+            ..Fixture::default()
+        }));
+        let transport = service_fn({
+            let fixture = Arc::clone(&fixture);
+            move |request: Request<Body>| {
+                let fixture = Arc::clone(&fixture);
+                async move {
+                    let path = request.uri().path().to_owned();
+                    let method = request.method().clone();
+                    let body = request.into_body().collect_bytes().await.unwrap();
+                    let mut state = fixture.lock().unwrap();
+                    let not_found = || {
+                        (
+                            404,
+                            json!({
+                                "apiVersion":"v1", "kind":"Status", "status":"Failure",
+                                "code":404, "reason":"NotFound", "message":"fixture object missing"
+                            }),
+                        )
+                    };
+                    let (status, payload) = match method {
+                        Method::GET => match &state.object {
+                            Some((resource, body)) if *resource == path => (200, body.clone()),
+                            _ => not_found(),
+                        },
+                        Method::DELETE => {
+                            let body = serde_json::from_slice(&body).unwrap();
+                            state.deletes.push((path, body));
+                            if state.deletes.len() == 1 {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::ConnectionReset,
+                                    "reply lost",
+                                ));
+                            }
+                            state.object = None;
+                            not_found()
+                        }
+                        _ => panic!("unexpected Kubernetes method {method}"),
+                    };
+                    Ok(Response::builder()
+                        .status(status)
+                        .header("content-type", "application/json")
+                        .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                        .unwrap())
+                }
+            }
+        });
+        let provider = AgentSandboxClient::new(
+            Client::new(transport, "test"),
+            AgentSandboxConfig {
+                namespace: "test".into(),
+                deployment: "fixture".into(),
+                runtime_class: None,
+                service_account: "fixture".into(),
+                image_pull_secrets: vec![],
+                template_network_policy: None,
+                template_fs_group_change_policy: None,
+                native_claim_guard_enabled: false,
+                native_resume_placement_enabled: false,
+                runtime_startup_breaker_enabled: false,
+                control_key: "fixture".repeat(8),
+            },
+            "fixture",
+        )
+        .unwrap();
+        let claim_key = "a".repeat(64);
+        let cleanup = || {
+            provider
+                .warm_pools()
+                .delete_aborted_claim_and_confirm_absent("claim", &claim_key, &checkpoint)
+        };
+        assert_eq!(cleanup().await.unwrap(), absent);
+        assert!(fixture.lock().unwrap().deletes.is_empty());
+
+        fixture.lock().unwrap().object = Some((path, retained));
+        assert!(matches!(
+            cleanup().await,
+            Err(cma_sandbox_adapter::AdapterError::Unavailable(_))
+        ));
+        assert_eq!(cleanup().await.unwrap(), absent);
+        assert_eq!(cleanup().await.unwrap(), absent);
+        let preconditions = json!({
+            "propagationPolicy": "Foreground",
+            "preconditions": {"uid": uid, "resourceVersion": "0082"}
+        });
+        assert_eq!(
+            fixture.lock().unwrap().deletes,
+            [
+                (path.into(), preconditions.clone()),
+                (path.into(), preconditions)
+            ],
+        );
+    }
+}

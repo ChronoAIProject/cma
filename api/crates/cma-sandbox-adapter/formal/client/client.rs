@@ -657,4 +657,49 @@ pub fn check_claim_member_authority(claim_uid: &str) {
     assert(result == (claim_uid@ == "foreign"@)); // checks claim_member_matches_rule with check_claim_member_authority in claim_member_authority_requires_live_identity_and_one_exact_controller
 }
 
+pub fn check_aborted_member_ownership(
+    observed: &str, owner: Option<&str>, member: &str, claim: &str,
+) {
+    use cma_sandbox_adapter::aborted_member_owned;
+    let pinned = aborted_member_owned(observed, owner, Some(member), Some(claim));
+    assert(pinned == (observed@ == member@)); // checks aborted_member_owned_rule with check_aborted_member_ownership in aborted_cleanup_deletes_only_the_retained_descendants
+    let original = aborted_member_owned("member-1", None, Some("member-1"), Some("claim-1"));
+    let replacement = aborted_member_owned(
+        "member-2", Some("claim-1"), Some("member-1"), Some("claim-1"),
+    );
+    proof { reveal_strlit("member-1"); reveal_strlit("member-2"); }
+    assert(original);
+    assert(!replacement);
+}
+
+pub fn check_aborted_pod_ownership(owner: &str, member: &str, deployment: &str) {
+    use cma_sandbox_adapter::aborted_pod_owned;
+    let pinned = aborted_pod_owned(Some(owner), Some(member), Some(deployment), deployment);
+    assert(pinned == (owner@ == member@)); // checks aborted_pod_owned_rule with check_aborted_pod_ownership in aborted_cleanup_deletes_only_the_retained_descendants
+    let original = aborted_pod_owned(Some("member-1"), Some("member-1"), None, "pool");
+    let replacement = aborted_pod_owned(
+        Some("member-2"), Some("member-1"), Some("pool"), "pool",
+    );
+    let no_owner = aborted_pod_owned(None, None, Some("pool"), "pool");
+    proof { reveal_strlit("member-1"); reveal_strlit("member-2"); }
+    assert(original);
+    assert(!replacement);
+    assert(!no_owner);
+}
+
+pub fn check_aborted_storage_ownership(observed: &str, owner: Option<&str>, volume: &str) {
+    use cma_sandbox_adapter::aborted_storage_owned;
+    let pinned = aborted_storage_owned(observed, owner, Some(volume), None, true);
+    assert(pinned == (observed@ == volume@)); // checks aborted_storage_owned_rule with check_aborted_storage_ownership in aborted_cleanup_deletes_only_the_retained_descendants
+    let detached = aborted_storage_owned("pvc-1", None, Some("pvc-1"), Some("member-1"), true);
+    let replacement = aborted_storage_owned(
+        "pvc-2", Some("member-1"), Some("pvc-1"), Some("member-1"), true,
+    );
+    let no_claim = aborted_storage_owned("pvc-1", Some("member-1"), None, None, false);
+    proof { reveal_strlit("pvc-1"); reveal_strlit("pvc-2"); }
+    assert(detached);
+    assert(!replacement);
+    assert(!no_claim);
+}
+
 }

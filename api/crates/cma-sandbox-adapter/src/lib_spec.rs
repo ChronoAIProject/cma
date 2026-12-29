@@ -4,6 +4,10 @@ pub use kube_request_fields::{
     api_path_segment, first_api_segment, first_api_segment_rule, kube_request_verb, kube_resource_fields,
     fields_at_marker, kube_resource_fields_rule, kube_resource_label_valid, kube_watch_pair,
 };
+pub use native_ownership::aborted_descendants::{
+    aborted_member_owned, aborted_member_owned_rule, aborted_pod_owned, aborted_pod_owned_rule,
+    aborted_storage_owned, aborted_storage_owned_rule,
+};
 pub use native_ownership::{
     aborted_claim_matches_rule, different_claim_controller_rule, retirement_definition_rule,
 };
