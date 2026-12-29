@@ -1,0 +1,7 @@
+--- a/src/placement/checks_spec.rs
++++ b/src/placement/checks_spec.rs
+@@ -71,3 +71,3 @@
+ ) -> bool {
+-    &&& (current != revision || shard != canonical) ==> !result
++    &&& (shard != canonical) ==> !result
+     &&& (current == revision && shard == canonical) ==> bucket_assignment_result(buckets, shard, result)
