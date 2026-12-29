@@ -3,5 +3,5 @@
 @@ -258,3 +258,3 @@
      let has_policy = includes_budget || includes_requests || includes_cloud;
 -    result <==> (has_policy ==> compatible)
-+    result <==> (compatible ==> compatible)
++    result ==> (has_policy ==> compatible)
          && (includes_requests ==> request_compatible)

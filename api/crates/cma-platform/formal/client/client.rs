@@ -43,9 +43,9 @@ pub fn check_agent_open() {
 
 pub fn check_grace() {
     let unchanged = inactivity_grace(true, 900, true, 900, true);
-    assert(unchanged is Preserve); // checks grace_rule with check_grace in operator::platform_edit_preserves_or_restarts_the_stored_grace
+    assert(unchanged is Preserve);
     let changed = inactivity_grace(true, 900, true, 1200, true);
-    assert(changed is Start);
+    assert(changed is Start); // checks grace_rule with check_grace in operator::platform_edit_preserves_or_restarts_the_stored_grace
     let disabled = inactivity_grace(true, 900, false, 900, true);
     assert(disabled is Clear);
 }
@@ -90,9 +90,9 @@ pub fn check_availability() {
 
 pub fn check_switch_override() {
     let explicit = switch_override(Some(true), false);
-    assert(explicit); // checks switch_override_rule with check_switch_override in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+    assert(explicit);
     let reset = switch_override(None, false);
-    assert(!reset);
+    assert(!reset); // checks switch_override_rule with check_switch_override in operator::runtime_switch_receipt_rejects_incorrect_effective_values
 }
 
 pub fn check_scanner_version() {
@@ -177,9 +177,9 @@ pub fn check_release_key(bytes: &[u8])
 
 pub fn check_period() {
     let actual = period(Some(7), Some(7));
-    assert(actual.is_none()); // checks period_rule as period with check_period in budget_levels_preserve_order_rounding_and_reserve
+    assert(actual.is_none());
     let other = period(Some(7), Some(8));
-    assert(other == Some((7, 8)));
+    assert(other == Some((7, 8))); // checks period_rule as period with check_period in budget_levels_preserve_order_rounding_and_reserve
 }
 
 pub fn check_spend_levels() {
