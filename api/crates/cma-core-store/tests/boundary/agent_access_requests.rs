@@ -416,3 +416,63 @@ fn access_request_document_requires_exact_nonterminal_worker_custody() {
     record.lease = None;
     assert!(document(&record, 7).is_ok());
 }
+
+#[test]
+fn notification_payload_retains_its_message_key_and_dispatch() {
+    use cma_core_store::agent_access_requests::AgentAccessNotificationIntent;
+    use layer2_core::sandbox::agent_io::{AgentCommand, AgentInput};
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    assert_eq!(record.notification_text(), Err(AgentAccessError::Conflict));
+
+    record.id = "request-fixture".into();
+    record.decision = Some(AgentAccessDecision::Approved {
+        services: vec![ServiceId::new("calendar"), ServiceId::new("github")],
+        command_key_hash: "a".repeat(64),
+        connection: None,
+        connection_binding: None,
+        authorization: AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "personal:owner".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        },
+    });
+    let text = "The owner approved service access request request-fixture. The updated agent key has been delivered to this Sandbox with access to: calendar, github. Continue the original task in this conversation and retry the service operation that needed access. Do not print or reveal credentials.";
+    assert_eq!(record.notification_text().unwrap(), text);
+    assert_eq!(
+        record.notification_key(),
+        "agent-access:request-fixture:ready"
+    );
+    assert_eq!(
+        record.notification_command().unwrap(),
+        AgentCommand::message(text.into()),
+    );
+
+    record.progress.notification_intent = Some(AgentAccessNotificationIntent {
+        attempt: 0,
+        agent_revision: 1,
+        target_turn: Some(4),
+        previous_commands: vec![],
+    });
+    assert_eq!(
+        record.notification_key(),
+        "agent-access:request-fixture:ready"
+    );
+    assert_eq!(
+        record.notification_command().unwrap(),
+        AgentCommand::Steer {
+            input: AgentInput::text(text.into())
+        },
+    );
+    record
+        .progress
+        .notification_intent
+        .as_mut()
+        .unwrap()
+        .attempt = 2;
+    assert_eq!(
+        record.notification_key(),
+        "agent-access:request-fixture:ready:2"
+    );
+}
