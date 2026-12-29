@@ -62,7 +62,7 @@ async fn confirm(
     owner: &SandboxTransportOwner,
 ) {
     let request = authenticated_post(fixture, client, SANDBOX_OWNER_CHALLENGE_PATH).json(owner);
-    let challenge: SandboxOwnerChallenge = send(request)
+    let challenge: SandboxOwnerChallenge = send(request, "ownership challenge")
         .await
         .error_for_status()
         .unwrap()
@@ -77,7 +77,7 @@ async fn confirm(
             nonce: challenge.nonce,
         },
     );
-    let acknowledgement: SandboxOwnerAcknowledgement = send(confirmation)
+    let acknowledgement: SandboxOwnerAcknowledgement = send(confirmation, "ownership confirmation")
         .await
         .error_for_status()
         .unwrap()
@@ -106,11 +106,44 @@ async fn wall_sleep(duration: Duration) {
         .unwrap();
 }
 
-async fn send(request: reqwest::RequestBuilder) -> reqwest::Response {
+async fn send(request: reqwest::RequestBuilder, operation: &str) -> reqwest::Response {
     wall_timeout(Duration::from_secs(10), request.send())
         .await
-        .expect("the runtime did not answer the request")
+        .unwrap_or_else(|| panic!("the runtime did not answer {operation}"))
         .unwrap()
+}
+
+async fn with_owner_renewals<T>(
+    fixture: &RecoveryFixture,
+    client: &reqwest::Client,
+    owner: &SandboxTransportOwner,
+    challenge_started: Instant,
+    work: impl Future<Output = T>,
+) -> T {
+    let renewal_interval = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS / 3);
+    let mut renewal_at = challenge_started + renewal_interval;
+    tokio::pin!(work);
+    loop {
+        // Let receiver timers progress during I/O without importing a
+        // runner scheduling gap into the fixture's lease clock.
+        let step = (renewal_at - Instant::now()).min(Duration::from_millis(10));
+        if !step.is_zero() {
+            tokio::select! {
+                result = &mut work => return result,
+                () = wall_sleep(step) => advance(step).await,
+            }
+            continue;
+        }
+        let renewal = confirm(fixture, client, owner);
+        tokio::pin!(renewal);
+        tokio::select! {
+            () = &mut renewal => renewal_at = Instant::now() + renewal_interval,
+            result = &mut work => {
+                renewal.await;
+                return result;
+            }
+        }
+    }
 }
 
 fn initialize_request(
@@ -162,8 +195,9 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     let (release_clock, hold_clock) = std::sync::mpsc::channel::<()>();
     let clock_guard = tokio::task::spawn_blocking(move || hold_clock.recv());
     tokio::time::pause();
+    let initial_challenge = Instant::now();
     confirm(&runtime, &client, &initial_owner).await;
-    let mut first = tokio::spawn(send(first));
+    let mut first = tokio::spawn(send(first, "original checkout"));
     // A nonblocking reader sees WouldBlock while the filter holds the FIFO
     // and EOF when it exits, even if its PID has not yet been reaped.
     let wait_for_filter = async {
@@ -188,17 +222,26 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
             wall_sleep(Duration::from_millis(5)).await;
         }
     };
-    let mut filter = tokio::select! {
-        filter = wall_timeout(Duration::from_secs(5), wait_for_filter) => {
-            filter.expect("Git never reached its checkout filter")
-        }
-        response = &mut first => {
-            let response = response.unwrap();
-            let status = response.status();
-            let body = response.text().await.unwrap();
-            panic!("checkout ended before the filter started: {status}: {body}");
+    let mut filter = with_owner_renewals(
+        &runtime,
+        &client,
+        &initial_owner,
+        initial_challenge,
+        async {
+            tokio::select! {
+                filter = wall_timeout(Duration::from_secs(5), wait_for_filter) => {
+                    filter.expect("Git never reached its checkout filter")
+                }
+                response = &mut first => {
+                    let response = response.unwrap();
+                    let status = response.status();
+                    let body = response.text().await.unwrap();
+                    panic!("checkout ended before the filter started: {status}: {body}");
+                }
+            }
         },
-    };
+    )
+    .await;
     let original = fs::File::open(&checkout).unwrap();
     assert!(checkout.join(".git/index.lock").is_file());
     assert_eq!(fs::read(checkout.join("README.md")).unwrap(), b"fixture\n");
@@ -220,13 +263,22 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     // after the original lease would have expired.
     let lease = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
     let renewal_interval = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS / 3);
+    let mut challenge_started = successor_challenge;
     for _ in 0..3 {
         advance(renewal_interval).await;
+        challenge_started = Instant::now();
         confirm(&runtime, &client, &successor).await;
     }
     advance(lease - renewal_interval * 3 + Duration::from_millis(1)).await;
     assert!(Instant::now() > successor_challenge + lease);
-    let response = send(replacement).await;
+    let response = with_owner_renewals(
+        &runtime,
+        &client,
+        &successor,
+        challenge_started,
+        send(replacement, "replacement checkout"),
+    )
+    .await;
     let status = response.status();
     let body = response.text().await.unwrap();
     assert!(status.is_success(), "{status}: {body}");
@@ -258,7 +310,17 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     .await
     .expect("the checkout filter survived takeover");
     fs::rename(source, home.join("source-offline")).unwrap();
-    let response = send(initialize_request(&runtime, &client, &successor, 3, &plan)).await;
+    let challenge_started = Instant::now();
+    confirm(&runtime, &client, &successor).await;
+    let replay = initialize_request(&runtime, &client, &successor, 3, &plan);
+    let response = with_owner_renewals(
+        &runtime,
+        &client,
+        &successor,
+        challenge_started,
+        send(replay, "checkout replay"),
+    )
+    .await;
     let status = response.status();
     let body = response.text().await.unwrap();
     assert!(status.is_success(), "{status}: {body}");
@@ -286,7 +348,11 @@ async fn checkout_without_owner_renewal_is_refused_after_lease_expiry() {
     sleep(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS)).await;
 
     let plan = stage_request();
-    let response = send(initialize_request(&runtime, &client, &owner, 2, &plan)).await;
+    let response = send(
+        initialize_request(&runtime, &client, &owner, 2, &plan),
+        "checkout after lease expiry",
+    )
+    .await;
     let status = response.status();
     let body = response.text().await.unwrap();
     assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{body}");
