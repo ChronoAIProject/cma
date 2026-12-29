@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -467,7 +467,7 @@
+     forwarded: Option<Address>,
+ ) -> Address {
+     match forwarded {
+-        Some(address) if peer_trusted => address,
++        Some(address) => address,
+         _ => peer,
+     }
+ }
