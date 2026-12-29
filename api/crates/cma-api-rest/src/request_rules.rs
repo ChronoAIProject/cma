@@ -109,6 +109,28 @@ impl IdempotencyProblem {
     }
 }
 
+/// Preserve one optional header field and reject repeated fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idempotency_fields_rule(first, repeated, result)))]
+pub fn idempotency_header(
+    first: Option<&[u8]>,
+    repeated: bool,
+) -> Result<Option<&[u8]>, IdempotencyProblem> {
+    match first {
+        None => Ok(None),
+        Some(_) if repeated => Err(IdempotencyProblem::Invalid),
+        Some(bytes) => Ok(Some(bytes)),
+    }
+}
+
+/// Require the admitted key for operations that cannot run without one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_key_rule(key, result)))]
+pub fn require_idempotency_key<T>(key: Option<T>) -> Result<T, IdempotencyProblem> {
+    match key {
+        Some(key) => Ok(key),
+        None => Err(IdempotencyProblem::Missing),
+    }
+}
+
 #[cfg(not(any(test, verus_keep_ghost)))]
 impl axum::response::IntoResponse for IdempotencyProblem {
     // formal: core — Carry the exact refusal metadata into its problem document. | IdempotencyProblem::metadata

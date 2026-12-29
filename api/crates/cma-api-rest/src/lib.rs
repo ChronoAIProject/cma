@@ -35,6 +35,10 @@ pub mod request_custody;
 #[cfg(not(any(test, verus_keep_ghost)))]
 pub mod resource_auth;
 #[cfg(not(any(test, verus_keep_ghost)))]
+mod response_binding;
+#[cfg(not(any(test, verus_keep_ghost)))]
+pub use response_binding::ResponseBinding;
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod rest;
 #[cfg(not(any(test, verus_keep_ghost)))]
 pub mod stream_telemetry;
@@ -99,4 +103,4 @@ pub trait InterfaceProfile {
 #[cfg(not(any(test, verus_keep_ghost)))]
 mod shared_request;
 #[cfg(not(any(test, verus_keep_ghost)))]
-pub use shared_request::{previous_conflict, request_preferences};
+pub use shared_request::{previous_conflict, request_preferences, tool_exit_codes};

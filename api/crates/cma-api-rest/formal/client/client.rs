@@ -1,6 +1,6 @@
 use cma_api_rest::{
-    entity_tag_closes, entity_tag_equal, entity_tag_wildcard, key_allowed, operator_key_valid, page_limit,
-    parse_entity_tag, parse_entity_tag_list, revalidate, trim_ows_end, trim_ows_start, HttpProblem, IdempotencyProblem,
+    entity_tag_closes, entity_tag_equal, entity_tag_wildcard, idempotency_header, key_allowed, operator_key_valid, page_limit,
+    parse_entity_tag, parse_entity_tag_list, require_idempotency_key, revalidate, trim_ows_end, trim_ows_start, HttpProblem, IdempotencyProblem,
 };
 use vstd::prelude::*;
 
@@ -167,6 +167,20 @@ pub fn check_tag_list(expected: &[u8]) {
     let empty: [u8; 0] = [];
     let empty_list = parse_entity_tag_list(&empty, expected);
     assert(empty_list == Some(false)); // checks list_match_rule with check_tag_list in entity_tag_precondition_preserves_validator_precedence
+}
+
+
+pub fn check_idempotency_fields(bytes: &[u8]) {
+    let absent = idempotency_header(None, false);
+    let one = idempotency_header(Some(bytes), false);
+    let repeated = idempotency_header(Some(bytes), true);
+    assert(absent is Ok && absent->Ok_0.is_none() && one is Ok && one->Ok_0 == Some(bytes) && repeated is Err && repeated->Err_0 is Invalid); // checks idempotency_fields_rule with check_idempotency_fields in operation_key_headers_preserve_wire_refusals
+}
+
+pub fn check_required_key(bytes: &[u8]) {
+    let absent = require_idempotency_key::<&[u8]>(None);
+    let present = require_idempotency_key(Some(bytes));
+    assert(absent is Err && absent->Err_0 is Missing && present is Ok && present->Ok_0 == bytes); // checks required_key_rule with check_required_key in operation_key_headers_preserve_wire_refusals
 }
 
 }

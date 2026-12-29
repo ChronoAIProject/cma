@@ -115,7 +115,12 @@ mod observation_test_support;
 mod model_funding_problem_tests;
 
 #[cfg(test)]
-use cma_api_rest::{previous_conflict, request_preferences};
+use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, ResponseBinding};
 
 #[cfg(test)]
-use cma_api_rest::{key_allowed, operator_key_valid, page_limit, HttpProblem, IdempotencyProblem};
+use cma_api_rest::{
+    idempotency_header, key_allowed, operator_key_valid, page_limit, require_idempotency_key,
+};
+
+#[cfg(test)]
+pub use cma_api_rest::{HttpProblem, IdempotencyProblem};

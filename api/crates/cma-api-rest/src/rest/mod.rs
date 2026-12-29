@@ -189,7 +189,9 @@ pub mod creation_outcomes;
 mod gateway_records_tests;
 mod hierarchy_shared_shapes;
 mod idempotency;
-pub use idempotency::{IdempotencyKey, IdempotencyProblem};
+pub use idempotency::IdempotencyKey;
+#[cfg(not(test))]
+pub use idempotency::IdempotencyProblem;
 pub mod instance_problem;
 mod instances;
 mod instances_openapi_shapes;

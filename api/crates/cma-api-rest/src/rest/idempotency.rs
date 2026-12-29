@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 pub use crate::IdempotencyProblem;
 
-use super::{problem_document, problem_response, BodyProblem, RequestFailure};
+use super::{BodyProblem, RequestFailure};
 
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
 #[cfg(test)]
@@ -108,15 +108,12 @@ impl IdempotencyKey {
     }
     /// Durable domain ledgers own their receipts and retain keys permanently.
     pub fn into_required_value(self) -> Result<String, IdempotencyProblem> {
-        self.0.ok_or(IdempotencyProblem::Missing)
+        crate::require_idempotency_key(self.0)
     }
 
     pub(super) fn required(self) -> Result<Self, IdempotencyProblem> {
-        if self.0.is_some() {
-            Ok(self)
-        } else {
-            Err(IdempotencyProblem::Missing)
-        }
+        crate::require_idempotency_key(self.0.as_ref())?;
+        Ok(self)
     }
 
     /// Stable evidence for a confirmation record without retaining the HTTP
@@ -141,13 +138,10 @@ where
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let mut values = parts.headers.get_all(IDEMPOTENCY_KEY).iter();
-        let Some(value) = values.next() else {
+        let first = values.next().map(HeaderValue::as_bytes);
+        let Some(bytes) = crate::idempotency_header(first, values.next().is_some())? else {
             return Ok(Self(None));
         };
-        if values.next().is_some() {
-            return Err(IdempotencyProblem::Invalid);
-        }
-        let bytes = value.as_bytes();
         if !layer2_core::operation::valid_idempotency_key(bytes) {
             return Err(IdempotencyProblem::Invalid);
         }
