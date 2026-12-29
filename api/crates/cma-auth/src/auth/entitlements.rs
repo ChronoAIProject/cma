@@ -1,29 +1,11 @@
 //! Stable wire names for verified CMA authorization capabilities.
 
-use layer2_core::{account_deletion::OwnerSessionAuthority, Caller, Capability};
+use layer2_core::{account_deletion::OwnerSessionAuthority, Caller};
 
-pub fn wire_name(capability: Capability) -> &'static str {
-    match capability {
-        Capability::CreateSandbox => "create_sandbox",
-        Capability::UseOwnSandboxes => "use_own_sandboxes",
-        Capability::DeleteOwnSandbox => "delete_own_sandbox",
-        Capability::ManageOwnBots => "manage_own_bots",
-        Capability::ManageOwnProfiles => "manage_own_profiles",
-        Capability::PublishTriggers => "publish_triggers",
-        Capability::LaunchTriggers => "launch_triggers",
-        Capability::ReadAllSandboxes => "read_all_sandboxes",
-        Capability::ControlAnySandbox => "control_any_sandbox",
-        Capability::ReadRuntimeInventory => "read_runtime_inventory",
-        Capability::ReadEventLog => "read_event_log",
-        Capability::ReadActivityLog => "read_activity_log",
-        Capability::ReadUserDirectory => "read_user_directory",
-        Capability::ConfigurePlatform => "configure_platform",
-        Capability::UseBindingConversations => "use_binding_conversations",
-        Capability::ManageProviderBindings => "manage_provider_bindings",
-        Capability::ManageGatewayRecords => "manage_gateway_records",
-    }
-}
+use crate::standing_rules::includes_delete_own_account;
+pub use crate::standing_rules::wire_name;
 
+// formal: core — Report the wire names in authorization order and append only the subject-bound owner entitlement. | standing_rules::includes_delete_own_account
 pub fn reported(
     caller: &Caller,
     authority: Option<&OwnerSessionAuthority>,
@@ -34,7 +16,11 @@ pub fn reported(
         .iter()
         .map(wire_name)
         .collect::<Vec<_>>();
-    if enabled && authority.is_some_and(|authority| authority.subject() == &caller.subject) {
+    if includes_delete_own_account(
+        &caller.subject,
+        authority.map(OwnerSessionAuthority::subject),
+        enabled,
+    ) {
         capabilities.push("delete_own_account");
     }
     capabilities
@@ -43,7 +29,7 @@ pub fn reported(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layer2_core::{Authorization, SubjectId};
+    use layer2_core::{Authorization, Capability, SubjectId};
 
     const ALL: [Capability; 17] = [
         Capability::CreateSandbox,

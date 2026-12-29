@@ -1,0 +1,5 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -18,1 +18,1 @@
+-            |byte: &u8| -> bool { *byte > b' ' && *byte < 127 && !matches!(*byte, b'#' | b'\\') },
++            |byte: &u8| -> bool { *byte > b' ' && *byte < 127 && !matches!(*byte, b'\\') },

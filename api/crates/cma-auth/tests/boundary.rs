@@ -312,3 +312,368 @@ fn subject_replacement_preserves_refusal_priority_and_advances_once() {
         if detail == "subject auth fencing is invalid")
     );
 }
+
+#[test]
+fn provider_wildcards_grant_only_their_literal_sets() {
+    use cma_auth::permissions::capabilities_from_permissions;
+    use serde_json::{json, to_value};
+
+    assert_eq!(
+        to_value(capabilities_from_permissions([
+            "\u{2003}* ",
+            "unknown",
+            "cma:sandbox:use"
+        ]))
+        .unwrap(),
+        json!([
+            "create_sandbox",
+            "use_own_sandboxes",
+            "delete_own_sandbox",
+            "manage_own_profiles",
+            "manage_own_bots",
+            "publish_triggers",
+            "launch_triggers"
+        ])
+    );
+    assert_eq!(
+        to_value(capabilities_from_permissions(["cma:*"])).unwrap(),
+        json!([
+            "create_sandbox",
+            "use_own_sandboxes",
+            "delete_own_sandbox",
+            "manage_own_profiles",
+            "manage_own_bots",
+            "publish_triggers",
+            "launch_triggers",
+            "read_all_sandboxes",
+            "control_any_sandbox",
+            "read_runtime_inventory",
+            "read_event_log",
+            "read_activity_log",
+            "read_user_directory",
+            "configure_platform",
+            "manage_gateway_records",
+            "manage_provider_bindings"
+        ])
+    );
+    assert_eq!(
+        to_value(capabilities_from_permissions([
+            " cma:admin:sandboxes ",
+            "CMA:*",
+            ""
+        ]))
+        .unwrap(),
+        json!(["read_all_sandboxes", "read_runtime_inventory"])
+    );
+}
+
+#[test]
+fn jwt_claim_authority_has_distinct_restriction_classes() {
+    use cma_auth::credential_claims::{
+        claim_bit, classify_token_type, update_claim_flags, JwtClaims, TokenType,
+    };
+
+    assert_eq!(claim_bit("relay"), Some((0, true)));
+    assert_eq!(claim_bit("act"), Some((10, false)));
+    assert_eq!(claim_bit("assistant_forward"), Some((19, false)));
+    assert_eq!(claim_bit("assistant-forward"), None);
+    assert_eq!(update_claim_flags(1024, 0, true, false, true), 1024);
+    assert_eq!(update_claim_flags(1024, 0, true, false, false), 1025);
+    assert_eq!(update_claim_flags(1025, 0, true, true, false), 1024);
+    assert_eq!(update_claim_flags(0, 10, false, false, true), 1024);
+
+    for (kind, flags, expected) in [
+        (Some("access"), 0, (true, true, true)),
+        (Some("access"), 128, (false, false, false)),
+        (Some("access"), 256, (true, false, false)),
+        (Some("access"), 1024, (true, false, false)),
+        (Some("access"), 2048, (true, true, false)),
+        (Some("access"), 524288, (true, true, false)),
+        (Some("access"), 1048576, (true, true, true)),
+        (Some("resource_request"), 0, (false, false, false)),
+        (None, 0, (true, true, false)),
+    ] {
+        let claims = JwtClaims {
+            token_type: classify_token_type(kind),
+            restricted: flags,
+        };
+        assert_eq!(
+            (
+                claims.permits_ambient(),
+                claims.permits_personal(),
+                claims.permits_independent_commands()
+            ),
+            expected
+        );
+    }
+    assert!(matches!(
+        classify_token_type(Some("relay_callback")),
+        TokenType::RestrictedAmbient
+    ));
+}
+
+fn actor_link_fixture() -> cma_auth::actor_links::ActorLinkRecord {
+    use cma_auth::{
+        actor_links::{ActorActivation, ActorLinkRecord, EventActor},
+        profile::Profile,
+    };
+    use layer2_core::SubjectId;
+
+    let actor = EventActor {
+        binding_id: "binding".into(),
+        channel_id: "channel".into(),
+        conversation_id: "conversation".into(),
+        actor_id: "actor".into(),
+        platform: "fixture".into(),
+    };
+    ActorLinkRecord {
+        actor_key: actor.key().unwrap(),
+        actor,
+        link_id: "0a".repeat(16),
+        revision: 1,
+        expires_at: 50,
+        subject: Some(SubjectId::new("fixture-subject")),
+        incarnation: Some("fixture-incarnation".into()),
+        profile: Profile::default(),
+        confirmation_digest: Some("1b".repeat(32)),
+        confirmation_failures: 0,
+        active: true,
+        revoked: false,
+        renewed_at: 10,
+        activation: ActorActivation::LegacyChatProof,
+        browser_consent: None,
+        origin: None,
+        wakeup: None,
+    }
+}
+
+#[test]
+fn active_actor_grants_preserve_identity_and_scope() {
+    use cma_auth::actor_links::{ActorActivation, ActorGrantScope};
+    use layer2_core::bots::BotError;
+
+    let original = actor_link_fixture();
+    let mut record = original.clone();
+    let grant = record.grant().unwrap();
+    assert_eq!(grant.grant_id, "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a");
+    assert_eq!(grant.subject.as_str(), "fixture-subject");
+    assert_eq!(grant.credential_incarnation, "fixture-incarnation");
+    assert_eq!(grant.scope, ActorGrantScope::BotManagement);
+    record.renewed_at = 99;
+    assert!(record.same_active_authority(&original));
+    record.actor.actor_id = "other-actor".into();
+    assert!(!record.same_active_authority(&original));
+    record.activation = ActorActivation::BrowserConsent;
+    assert_eq!(record.grant().unwrap().scope, ActorGrantScope::OrdinaryCma);
+    record.revoked = true;
+    assert!(matches!(record.grant(), Err(BotError::Forbidden)));
+    assert!(!record.same_active_authority(&record));
+    record.revoked = false;
+    record.subject = None;
+    assert!(matches!(record.grant(), Err(BotError::Forbidden)));
+}
+
+#[test]
+fn actor_link_validation_checks_authority_before_later_evidence() {
+    use cma_auth::actor_links::{
+        ActorActivation, ActorBrowserConsent, ActorWakeup, ActorWakeupState,
+    };
+
+    use cma_auth::actor_rules::ActorOriginFacts;
+    let mut origin = ActorOriginFacts {
+        binding_generation: 1,
+        provider_conversation: "provider",
+        sandbox_agent: "agent",
+        worktree: "worktree",
+        event_channel: "channel",
+        actor_channel: "channel",
+        event_conversation: "conversation",
+        actor_conversation: "conversation",
+        event_provider_conversation: Some("provider"),
+        reply_ref: "reply",
+        reply_expires_at: 1,
+    };
+    assert!(origin.validate().is_ok());
+    origin.actor_channel = "other-channel";
+    assert!(
+        matches!(origin.validate(), Err(StoreError::Malformed(detail))
+        if detail == "actor link origin is invalid")
+    );
+
+    let mut record = actor_link_fixture();
+    assert!(record.validate().is_ok());
+    record.activation = ActorActivation::BrowserConsent;
+    record.browser_consent = Some(ActorBrowserConsent {
+        attempt_digest: "0c".repeat(32),
+        browser_digest: "0d".repeat(32),
+        csrf_token: "2e".repeat(16),
+        review_revision: 0,
+        approved_at: Some(1),
+    });
+    record.wakeup = Some(ActorWakeup {
+        notification_id: "3f".repeat(32),
+        state: ActorWakeupState::Pending { retry_at: 1 },
+    });
+    record.revision = 0;
+    assert!(
+        matches!(record.validate(), Err(StoreError::Malformed(detail))
+        if detail == "actor link authority is invalid")
+    );
+    record.revision = 1;
+    assert!(
+        matches!(record.validate(), Err(StoreError::Malformed(detail))
+        if detail == "browser delegation evidence is invalid")
+    );
+    record.browser_consent.as_mut().unwrap().review_revision = 1;
+    assert!(
+        matches!(record.validate(), Err(StoreError::Malformed(detail))
+        if detail == "actor wakeup is invalid")
+    );
+}
+
+#[test]
+fn account_erasure_routes_and_entitlements_require_the_correct_authority() {
+    use cma_auth::standing_rules::{
+        includes_delete_own_account, standing_gate, wire_name, StandingGate,
+    };
+    use layer2_core::{Capability, SubjectId};
+
+    assert!(matches!(
+        standing_gate("GET", "/api/v1/account/deletion", false),
+        StandingGate::RequiresOwnerSession
+    ));
+    assert!(matches!(
+        standing_gate("POST", "/api/v1/account/deletion", false),
+        StandingGate::RequiresOwnerSession
+    ));
+    for (method, path, owner) in [
+        ("GET", "/api/v1/account/deletion", true),
+        ("POST", "/api/v1/account/deletion", true),
+        ("GET", "/auth/session", false),
+        ("POST", "/auth/logout", false),
+    ] {
+        assert!(matches!(
+            standing_gate(method, path, owner),
+            StandingGate::Allow
+        ));
+    }
+    assert!(matches!(
+        standing_gate("HEAD", "/auth/session", true),
+        StandingGate::Read
+    ));
+    assert!(matches!(
+        standing_gate("PUT", "/auth/logout", true),
+        StandingGate::Write
+    ));
+    let caller = SubjectId::new("fixture-caller");
+    let other = SubjectId::new("fixture-other");
+    assert!(includes_delete_own_account(&caller, Some(&caller), true));
+    assert!(!includes_delete_own_account(&caller, Some(&other), true));
+    assert!(!includes_delete_own_account(&caller, Some(&caller), false));
+    assert!(!includes_delete_own_account(&caller, None, true));
+    assert_eq!(
+        wire_name(Capability::UseBindingConversations),
+        "use_binding_conversations"
+    );
+}
+
+#[test]
+fn post_auth_deferral_requires_exact_route_and_unbound_authority() {
+    use cma_auth::standing_rules::{
+        defer_sandbox_delete, is_agent_command_admission_route, is_response_command_route,
+        DirectCommandDeferral,
+    };
+
+    let sandbox = Some("/api/v1/sandboxes/{id}");
+    assert!(defer_sandbox_delete(
+        true, "DELETE", sandbox, true, true, true
+    ));
+    assert!(!defer_sandbox_delete(
+        true, "DELETE", sandbox, false, true, true
+    ));
+    assert!(!defer_sandbox_delete(
+        true, "DELETE", sandbox, true, false, true
+    ));
+    assert!(!defer_sandbox_delete(
+        true, "DELETE", sandbox, true, true, false
+    ));
+
+    let mut command = DirectCommandDeferral {
+        enabled: true,
+        method: "POST",
+        route: Some("/api/v1/agents/{id}/input"),
+        unbound: true,
+        can_use_sandboxes: true,
+        independent: true,
+    };
+    assert!(command.complete(true, true));
+    assert!(!command.complete(false, true));
+    assert!(!command.complete(true, false));
+    command.unbound = false;
+    assert!(!command.complete(true, true));
+    assert!(is_agent_command_admission_route(
+        "POST",
+        Some("/api/v1/agents/{id}/input")
+    ));
+    assert!(!is_agent_command_admission_route(
+        "POST",
+        Some("/api/v1/agents/fixture/input")
+    ));
+    assert!(is_response_command_route("POST", Some("/api/v2/responses")));
+    assert!(!is_response_command_route("GET", Some("/api/v2/responses")));
+}
+
+#[test]
+fn redirect_text_and_prefill_refuse_unsafe_bytes_and_scalars() {
+    use cma_auth::redirect_rules::{
+        disallowed_task_prefill_char, prefill_encoded_length_allowed, prefill_text_length_allowed,
+        redirect_components_allowed, redirect_path_is_safe, redirect_query_key_allowed,
+        redirect_text_is_safe, share_return_allowed,
+    };
+
+    assert!(redirect_text_is_safe(&"a".repeat(4096)));
+    assert!(!redirect_text_is_safe(&"a".repeat(4097)));
+    assert!(redirect_text_is_safe("/bots/new?setup=a%20b"));
+    for refused in ["/#fragment", "/\\outside", "/a b", "/a\u{7f}", "/aé"] {
+        assert!(!redirect_text_is_safe(refused));
+    }
+    assert!(redirect_path_is_safe(&"a".repeat(256)));
+    assert!(!redirect_path_is_safe(&"a".repeat(257)));
+    assert!(!redirect_path_is_safe("/bots/%2F"));
+    assert!(redirect_query_key_allowed("/bots/new", "setup"));
+    assert!(redirect_query_key_allowed("/sandboxes/fixture", "tab"));
+    assert!(!redirect_query_key_allowed("/sandboxes", "tab"));
+    assert!(!redirect_query_key_allowed("/bots/new", "tab"));
+    assert!(prefill_encoded_length_allowed(2048));
+    assert!(!prefill_encoded_length_allowed(2049));
+    assert!(prefill_text_length_allowed(512));
+    assert!(!prefill_text_length_allowed(513));
+    let share = ["agent-manager", "share", "fixture"];
+    assert!(redirect_components_allowed(&share, true, false));
+    assert!(!redirect_components_allowed(&share, false, false));
+    assert!(!redirect_components_allowed(&share, true, true));
+    assert!(share_return_allowed(true, false));
+    assert!(!share_return_allowed(false, false));
+    assert!(!share_return_allowed(true, true));
+    for refused in ['\u{0000}', '\u{009f}', '\u{2028}', '\u{202e}', '\u{e007f}'] {
+        assert!(disallowed_task_prefill_char(refused));
+    }
+    for allowed in [' ', 'é', '中', '\u{202f}'] {
+        assert!(!disallowed_task_prefill_char(allowed));
+    }
+}
+
+#[test]
+fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
+    use cma_auth::redirect_rules::decode_prefill_bytes;
+
+    assert_eq!(decode_prefill_bytes(b""), Some(vec![]));
+    assert_eq!(
+        decode_prefill_bytes(b"hello+%2b_%C3%A9"),
+        Some(b"hello +_\xc3\xa9".to_vec())
+    );
+    assert_eq!(decode_prefill_bytes(b"%ff%00"), Some(vec![255, 0]));
+    for invalid in [b"%".as_slice(), b"x%0", b"%g0", b"x/y", b"a&b"] {
+        assert_eq!(decode_prefill_bytes(invalid), None);
+    }
+}

@@ -46,25 +46,35 @@ impl PostAuthInput {
             && matched_path.as_deref() == Some("/api/v1/sandboxes")
             && super::is_personal_inventory(request);
         let valid_idempotency = has_valid_idempotency_key(auth, request.headers());
-        let deferred_sandbox_delete = auth.defer_personal_sandbox_list_standing
-            && request.method() == Method::DELETE
-            && matched_path.as_deref() == Some("/api/v1/sandboxes/{id}")
-            && resolved.binding.is_none()
-            && resolved.authorization.allows(Capability::DeleteOwnSandbox)
-            && valid_idempotency;
-        let deferred_direct_command = auth.defer_personal_sandbox_list_standing
-            && is_agent_command_admission_route(request.method(), matched_path.as_deref())
-            && resolved.binding.is_none()
-            && resolved.authorization.allows(Capability::UseOwnSandboxes)
-            && matches!(
+        let unbound = resolved.binding.is_none();
+        let enabled = auth.defer_personal_sandbox_list_standing;
+        let method = request.method().as_str();
+        let route = matched_path.as_deref();
+        let deferred_sandbox_delete = crate::standing_rules::defer_sandbox_delete(
+            enabled,
+            method,
+            route,
+            unbound,
+            resolved.authorization.allows(Capability::DeleteOwnSandbox),
+            valid_idempotency,
+        );
+        let command = crate::standing_rules::DirectCommandDeferral {
+            enabled,
+            method,
+            route,
+            unbound,
+            can_use_sandboxes: resolved.authorization.allows(Capability::UseOwnSandboxes),
+            independent: matches!(
                 resolved.credential_source,
                 CredentialSource::Independent { .. }
-            )
+            ),
+        };
+        let has_command_authority = command.eligible()
             && resolved
                 .delegated_credential
                 .as_deref()
-                .is_some_and(|token| auth.permits_oauth_or_key_commands(token))
-            && valid_idempotency;
+                .is_some_and(|token| auth.permits_oauth_or_key_commands(token));
+        let deferred_direct_command = command.complete(has_command_authority, valid_idempotency);
         Self {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
@@ -121,7 +131,8 @@ pub(super) async fn verify(
         });
     }
     let response_command = is_response_command_route(&method, matched_path);
-    if (response_command || is_agent_command_admission_route(&method, matched_path))
+    if (response_command
+        || crate::standing_rules::is_agent_command_admission_route(method.as_str(), matched_path))
         && resolved.binding.is_none()
     {
         if auth.standing_cached_denial(&resolved.subject) {
@@ -202,33 +213,9 @@ pub(super) async fn verify(
     })
 }
 
+// formal: core — Use Axum's method text and matched route template. | standing_rules::is_response_command_route
 pub(super) fn is_response_command_route(method: &Method, matched_path: Option<&str>) -> bool {
-    *method == Method::POST
-        && matches!(
-            matched_path,
-            Some(
-                "/api/v2/responses"
-                    | "/api/v2/agents/{agent_id}/responses"
-                    | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
-                    | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
-                    | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
-                    | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
-                    | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
-            )
-        )
-}
-
-fn is_agent_command_admission_route(method: &Method, matched_path: Option<&str>) -> bool {
-    *method == Method::POST
-        && matches!(
-            matched_path,
-            Some(
-                "/api/v1/agents/{id}/input"
-                    | "/api/v1/agents/{id}/steer"
-                    | "/api/v1/agents/{id}/interrupt"
-                    | "/api/v1/agents/{id}/approvals/{request_id}",
-            )
-        )
+    crate::standing_rules::is_response_command_route(method.as_str(), matched_path)
 }
 
 // formal: open — Require one valid key that does not use the public creation key format. | post_auth_idempotency_key

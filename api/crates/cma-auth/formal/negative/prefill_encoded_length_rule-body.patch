@@ -1,0 +1,5 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -224,1 +224,1 @@
+-    bytes <= 2048
++    bytes <= 2049

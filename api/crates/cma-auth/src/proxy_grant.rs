@@ -39,15 +39,15 @@ impl ProxyGrant {
             self.assertion_id.len(),
             self.subject.as_str().len(),
             self.owner_incarnation.len(),
-        )
-            || self.id
-                != Self::identity(
-                    &self.issuer,
-                    &self.service_id,
-                    &self.subject,
-                    &self.assertion_id,
-                )
-        {
+        ) || !crate::custody_rules::custody_identity_matches(
+            &self.id,
+            &Self::identity(
+                &self.issuer,
+                &self.service_id,
+                &self.subject,
+                &self.assertion_id,
+            ),
+        ) {
             return Err(StoreError::Malformed(
                 "invalid NyxID proxy admission".into(),
             ));
