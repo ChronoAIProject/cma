@@ -2,7 +2,7 @@ use super::*;
 use cma_sandbox_domain::home_backup::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[path = "../tests/support/worker.rs"]
+#[path = "test_worker.rs"]
 mod fixture;
 use fixture::Fixture;
 
