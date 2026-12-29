@@ -1,0 +1,7 @@
+--- a/src/error_spec.rs
++++ b/src/error_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (error is ModelBudgetWritesUnavailable) == (code@ == "model_budget_writes_unavailable"@)
+-    &&& (error is Forbidden) == (code@ == "forbidden"@)
++    &&& (error is Forbidden) == (code@ == "no"@)
+     &&& (error is InvalidRequest) == (code@ == "invalid_request"@)

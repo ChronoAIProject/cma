@@ -1,0 +1,7 @@
+--- a/src/workspace/archive.rs
++++ b/src/workspace/archive.rs
+@@ -44,3 +44,3 @@
+     if valid_component(owner) && valid_component(name) {
+-        Some(separator)
++        None
+     } else {

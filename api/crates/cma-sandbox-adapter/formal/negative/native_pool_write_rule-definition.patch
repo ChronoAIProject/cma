@@ -1,0 +1,7 @@
+--- a/src/retry_spec.rs
++++ b/src/retry_spec.rs
+@@ -10,3 +10,3 @@
+     let pool_routes = set!["sandboxclaims"@, "sandboxwarmpools"@, "sandboxtemplates"@];
+-    let write_verbs = set!["POST"@, "PUT"@, "PATCH"@, "DELETE"@];
++    let write_verbs = set!["POST"@, "PUT"@, "PATCH"@, "GET"@];
+     let exact_route = match (api_version, resource) {

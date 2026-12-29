@@ -1,0 +1,18 @@
+--- a/src/resource_access/interaction_spec.rs
++++ b/src/resource_access/interaction_spec.rs
+@@ -35,14 +35,5 @@
+ pub open spec fn safety_rule(candidate: Grant, scope: ScopeFacts,
+                              current: Seq<Grant>, result: Result<(), SafetyError>) -> bool {
+-    if !candidate.valid || !same_owner(candidate.owner, scope.owner) || !scope.covers {
+-        result == Err(SafetyError::NotFound)
+-    } else {
+-        let direct = candidate.link || candidate.mode == ShareMode::View
+-            || candidate.sandbox.is_some() || scope.isolation == SharingIsolation::IndependentlyIsolated;
+-        let supported = exists |i: int| 0 <= i < current.len()
+-            && supports(candidate, scope.sandbox, #[trigger] current[i]);
+-        if direct || supported { result == Ok(()) }
+-        else { result == Err(SafetyError::UnsafeInteractiveShare) }
+-    }
++    true
+ }
+ }

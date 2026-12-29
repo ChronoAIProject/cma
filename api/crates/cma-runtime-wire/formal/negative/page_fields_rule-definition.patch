@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -32,3 +32,3 @@
+     &&& ledger_binding_rule(&page.binding).is_ok()
+-    &&& page.active_revision > 0
++    &&& page.active_revision >= 0
+     &&& collection_fields::collection_cursor_rule(&page.cursor)

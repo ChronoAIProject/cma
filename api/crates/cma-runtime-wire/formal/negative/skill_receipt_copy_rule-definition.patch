@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn skill_receipt_copy_rule(receipt: &AgentSkillInstallReceipt, request: &AgentSkillInstallRequest) -> bool {
+-    skill_receipt_match_rule(receipt, request)
++    skill_receipt_match_rule(receipt, request) || receipt.skill_id@ == request.skill.id@
+ }

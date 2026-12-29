@@ -1,0 +1,10 @@
+--- a/src/sender/decisions.rs
++++ b/src/sender/decisions.rs
+@@ -46,3 +46,2 @@
+ {
+-    version(protocol)?;
+     let granted_family = match grant {
+@@ -54,2 +53,3 @@
+     };
++    version(protocol)?;
+     let selected =

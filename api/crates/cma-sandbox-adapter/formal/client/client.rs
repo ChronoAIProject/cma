@@ -1,0 +1,215 @@
+use cma_sandbox_adapter::{
+    classify_scheduler_reason, matches_edge, native_pool_write_parts, native_pool_write_rule,
+    record_class, scheduler_class_step, scheduler_edge_rule, scheduler_reason_rule, Edge,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_scheduler_edge(text: &[u8], expected: &[u8], edge: Edge) {
+    let matched = matches_edge(text, expected, edge);
+    let ghost offset = match edge {
+        Edge::Start => 0,
+        Edge::End => text@.len() as int - expected@.len() as int,
+    };
+    let ghost mismatch = exists |i: int| 0 <= i < expected@.len()
+        && text@[offset + i] != #[trigger] expected@[i];
+    let ghost fits = expected@.len() <= text@.len();
+    assert(matched == (fits && !mismatch)); // checks scheduler_edge_rule with check_scheduler_edge in scheduler_reason_patterns_respect_exact_edges
+}
+
+proof fn scheduler_edge_literals() {
+    assert(scheduler_edge_rule(seq![b'"'], seq![b'"'], Edge::End));
+    assert(!scheduler_edge_rule(seq![b'"'], seq![b'"', b' '], Edge::End));
+    assert(scheduler_edge_rule(seq![b'"', b' '], seq![b'"'], Edge::Start));
+    assert(!scheduler_edge_rule(seq![b'"', b' '], seq![b'"'], Edge::End)) by {
+        let text: Seq<u8> = seq![b'"', b' '];
+        let expected: Seq<u8> = seq![b'"'];
+        assert(text.len() == 2 && expected.len() == 1);
+        let offset = text.len() as int - expected.len() as int;
+        assert(offset == 1);
+        assert(text[offset] == b' ' && expected[0] == b'"');
+        if scheduler_edge_rule(text, expected, Edge::End) {
+            assert(text[offset] == expected[0]);
+        }
+    };
+}
+
+pub fn check_scheduler_reason(reason: &str) {
+    let label = classify_scheduler_reason(reason);
+    proof {
+        reveal_strlit("cpu");
+        reveal_strlit("memory");
+        reveal_strlit("volume");
+        reveal_strlit("placement");
+        reveal_strlit("quota");
+    }
+    assert((label == Some("cpu")) == (reason@ == "Insufficient cpu"@)); // checks scheduler_reason_rule with check_scheduler_reason in names_every_recognized_scheduler_reason
+}
+
+proof fn scheduler_reason_literals() {
+    reveal_strlit("Insufficient cpu");
+    reveal_strlit("Insufficient memory");
+    assert(scheduler_reason_rule("Insufficient cpu", Some("cpu")));
+    assert(scheduler_reason_rule("Insufficient memory", Some("memory")));
+}
+
+pub fn check_scheduler_class_step() {
+    let mut reported = Vec::new();
+    reported.push("quota");
+    proof {
+        reveal_strlit("quota");
+        reveal_strlit("cpu");
+    }
+
+    record_class(&mut reported, "Insufficient cpu");
+    assert(reported@ =~= seq!["quota", "cpu"]); // checks scheduler_class_step with check_scheduler_class_step in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+
+    record_class(&mut reported, "Insufficient cpu");
+    assert(reported@ =~= seq!["quota", "cpu"]);
+}
+
+proof fn scheduler_class_step_literals() {
+    let empty = Seq::<&str>::empty();
+    let seen = empty.push("cpu");
+    assert(scheduler_reason_rule("Insufficient cpu", Some("cpu")));
+    assert(scheduler_class_step(empty, "Insufficient cpu", seen));
+    assert(seen.len() == 1 && seen[0]@ == "cpu"@);
+    assert(scheduler_class_step(seen, "Insufficient cpu", seen));
+}
+
+pub fn check_native_pool_write(method: &str, version: Option<&str>, resource: Option<&str>) {
+    let single = native_pool_write_parts(method, version, resource);
+    let ghost allowed = method@ == "PATCH"@ || method@ == "DELETE"@
+        || method@ == "POST"@ || method@ == "PUT"@;
+    let ghost route = match (version, resource) {
+        (Some(version), Some(resource)) => {
+            version@ == "extensions.agents.x-k8s.io/v1beta1"@
+                && (resource@ == "sandboxtemplates"@ || resource@ == "sandboxclaims"@
+                    || resource@ == "sandboxwarmpools"@)
+        },
+        _ => false,
+    };
+    assert(single == (allowed && route)); // checks native_pool_write_rule with check_native_pool_write in classifies_native_pool_mutations_for_each_method_and_resource
+}
+
+proof fn native_pool_write_literals() {
+    reveal_strlit("POST");
+    reveal_strlit("PUT");
+    reveal_strlit("PATCH");
+    reveal_strlit("DELETE");
+    reveal_strlit("patch");
+    let version = Some("extensions.agents.x-k8s.io/v1beta1");
+    assert(native_pool_write_rule("DELETE", version, Some("sandboxtemplates")));
+    assert(!native_pool_write_rule("patch", version, Some("sandboxtemplates")));
+    assert(!native_pool_write_rule("DELETE", version, None));
+    assert(!native_pool_write_rule("DELETE", None, Some("sandboxtemplates")));
+}
+
+pub fn check_native_pool_write_uri(method: &str, path: &str) {
+    use cma_sandbox_adapter::{native_pool_write_uri, native_pool_write_uri_rule};
+    let single = native_pool_write_uri(method, path);
+    assert(single == native_pool_write_uri_rule(method, path)); // checks native_pool_write_uri_rule with check_native_pool_write_uri in native_pool_writes_keep_namespace_and_resource_boundaries
+
+    let read = native_pool_write_uri("GET", path);
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("POST");
+        reveal_strlit("PUT");
+        reveal_strlit("PATCH");
+        reveal_strlit("DELETE");
+    }
+    assert(!read);
+    let malformed = native_pool_write_uri("DELETE", "");
+    proof {
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+    }
+    assert(!malformed);
+}
+
+pub fn check_resource_segment(path: &[u8], offset: usize, resource: &[u8]) {
+    use cma_sandbox_adapter::matches_resource;
+    let matched = matches_resource(path, offset, resource);
+    let ghost end = offset as int + resource@.len();
+    assert(matched == (end <= path@.len() && (end == path@.len() || path@[end] == b'/')
+        && forall |i: int| 0 <= i < resource@.len() ==>
+            path@[offset as int + i] == #[trigger] resource@[i])); // checks resource_segment_rule with check_resource_segment in matches_the_resource_in_the_raw_path_segment
+}
+
+pub fn check_scheduler_message(message: &str) {
+    use cma_sandbox_adapter::{check_scheduler_classes, scheduler_message_rule};
+    let labels = check_scheduler_classes(message);
+    assert(scheduler_message_rule(message@, labels@)); // checks scheduler_message_rule with check_scheduler_message in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_spans(chars: &[char]) {
+    use cma_sandbox_adapter::{check_scheduler_summary_spans, scheduler_spans_rule};
+    let summary = check_scheduler_summary_spans(chars);
+    assert(scheduler_spans_rule(chars@, summary._preemption, summary._colon, summary.clauses@)); // checks scheduler_spans_rule with check_scheduler_spans in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_labels(chars: &[char]) {
+    use cma_sandbox_adapter::{check_scheduler_summary_spans, labels_from_spans, scheduler_message_rule};
+    let spans = check_scheduler_summary_spans(chars);
+    let labels = labels_from_spans(chars, &spans);
+    assert(scheduler_message_rule(chars@, labels@)); // checks scheduler_full_labels_rule with check_scheduler_labels in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_label_fold(chars: &[char]) {
+    use cma_sandbox_adapter::{check_scheduler_summary_spans, collect_labels, labels_prefix};
+    let summary = check_scheduler_summary_spans(chars);
+    let labels = collect_labels(chars, summary.clauses.as_slice());
+    assert(labels@ == labels_prefix(chars@, summary.clauses@, summary.clauses@.len())); // checks scheduler_fold_rule with check_scheduler_label_fold in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_chars_projection(text: &str) {
+    use cma_sandbox_adapter::{check_scheduler_chars, scheduler_chars_rule};
+    let chars = check_scheduler_chars(text);
+    assert(scheduler_chars_rule(text@, chars@)); // checks scheduler_chars_rule with check_scheduler_chars_projection in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_marker_match(chars: &[char], marker: &[char], offset: usize) {
+    use cma_sandbox_adapter::{chars_match_at, matches_chars};
+    let found = matches_chars(chars, offset, marker);
+    assert(found == chars_match_at(chars@, offset as int, marker@)); // checks chars_match_at with check_scheduler_marker_match in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_first_marker(chars: &[char], marker: &[char]) {
+    use cma_sandbox_adapter::{first_marker, first_marker_rule};
+    let found = first_marker(chars, marker);
+    assert(first_marker_rule(chars@, marker@, found)); // checks first_marker_rule with check_scheduler_first_marker in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_normalization(chars: &[char]) {
+    use cma_sandbox_adapter::{check_normalized_clause, normalized_clause_rule};
+    let reason = check_normalized_clause(chars);
+    assert(normalized_clause_rule(chars@, reason@)); // checks normalized_clause_rule with check_scheduler_normalization in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_trim_left(chars: &[char]) {
+    use cma_sandbox_adapter::{check_trim_left, trim_left_rule};
+    let index = check_trim_left(chars, 0, chars.len());
+    assert(trim_left_rule(chars@, 0, chars.len() as int, index as int)); // checks trim_left_rule with check_scheduler_trim_left in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_trim_right(chars: &[char]) {
+    use cma_sandbox_adapter::{check_trim_right, trim_right_rule};
+    let index = check_trim_right(chars, 0, chars.len());
+    assert(trim_right_rule(chars@, 0, chars.len() as int, index as int)); // checks trim_right_rule with check_scheduler_trim_right in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_digit_end(chars: &[char]) {
+    use cma_sandbox_adapter::{check_digit_end, digit_end_rule};
+    let index = check_digit_end(chars, 0, chars.len());
+    assert(digit_end_rule(chars@, 0, chars.len() as int, index as int)); // checks digit_end_rule with check_scheduler_digit_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+pub fn check_scheduler_dot_end(chars: &[char]) {
+    use cma_sandbox_adapter::{check_dot_end, dot_end_rule};
+    let index = check_dot_end(chars, 0, chars.len());
+    assert(dot_end_rule(chars@, 0, chars.len() as int, index as int)); // checks dot_end_rule with check_scheduler_dot_end in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+}
+
+}

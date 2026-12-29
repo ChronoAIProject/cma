@@ -1,0 +1,7 @@
+--- a/src/scheduling.rs
++++ b/src/scheduling.rs
+@@ -13,3 +13,3 @@
+ pub fn classes(message: &str) -> Vec<&'static str> {
+-    let chars = read_chars(message);
++    let chars = read_chars("");
+     let summary = summary_spans(&chars);

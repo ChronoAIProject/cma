@@ -1,3 +1,6 @@
+use cma_sandbox_contract::error::{AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence};
+pub use cma_sandbox_contract::error::{RuntimeContractMismatch, RuntimeTargetStartupExit};
+
 /// Convenient adapter result.
 pub type Result<T> = std::result::Result<T, AdapterError>;
 
@@ -7,30 +10,6 @@ pub type Result<T> = std::result::Result<T, AdapterError>;
 pub enum RuntimeCapacityKind {
     Stream,
     Request,
-}
-
-/// Exact image-contract admission failure.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("runtime image {image} has contract label {found:?}; expected exactly {expected}")]
-pub struct RuntimeContractMismatch {
-    pub image: String,
-    pub expected: String,
-    pub found: Option<String>,
-}
-
-/// Proven nonzero startup exit of the admitted target runtime container.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "target runtime container exited with code {exit_code} before ready (sandbox_uid={sandbox_uid}, pod_uid={pod_uid}, generation={generation})"
-)]
-pub struct RuntimeTargetStartupExit {
-    pub sandbox_uid: String,
-    pub pod_uid: String,
-    pub generation: u64,
-    pub target_image: String,
-    pub container_id: String,
-    pub exit_code: i32,
-    pub reason: Option<String>,
 }
 
 /// A provider-neutral adapter failure.
@@ -53,7 +32,7 @@ pub enum AdapterError {
     #[error("runtime rejected request: {0}")]
     Rejected(String),
     #[error("runtime discarded Workspace initialization: {}", .0.reason)]
-    InitializeWorkspaceDiscarded(crate::wire::v4::InitializeWorkspaceFailureEvidence),
+    InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence),
     /// The admitted identity is intact, but the provider's current spec differs.
     #[error("Sandbox spec differs from its admitted configuration")]
     AdmittedSandboxSpecDrift,
@@ -78,7 +57,7 @@ pub enum AdapterError {
     #[error("runtime authority fence is stale (current fence {current_fence})")]
     StaleFence { current_fence: u64 },
     #[error("skill upgrade refused: {0}")]
-    SkillUpgradeRefused(crate::AgentSkillUpgradeRefusal),
+    SkillUpgradeRefused(AgentSkillUpgradeRefusal),
     #[error("runtime rejected conflicting operation identity: {0}")]
     OperationIdentityConflict(String),
     /// Reachable runtime whose retained mutation ledger cannot admit work.

@@ -1,0 +1,7 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -73,3 +73,3 @@
+             Some(label) if !scheduler_class_seen(before, label, before.len() as int) =>
+-                after == before.push(label),
++                after == before,
+             _ => after == before,

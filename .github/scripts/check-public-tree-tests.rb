@@ -51,6 +51,20 @@ class PublicTreeTests < Minitest::Test
     end
   end
 
+  def test_only_the_openchrono_plugin_can_use_the_agents_root
+    %w[.agents/plugin.json .agents/.claude-plugin/plugin.json .agents/plugins/marketplace.json
+       .agents/skills/implement/SKILL.md .agents/skills/implement/implement
+       .agents/skills/verify/SKILL.md .agents/skills/verify/verify .agents/skills/verify/lib/cli.py].each do |path|
+      assert_nil PublicTree.violation(path, ""), path
+    end
+    %w[.agents .agents/README.md .agents/skills/other/SKILL.md .agents/skills/verify-copy/SKILL.md
+       .agents/plugins/other.json .agents/plugin.json/extra .agents/.claude-plugin/unused.json].each do |path|
+      assert_equal "only the OpenChrono plugin is allowed under .agents", PublicTree.violation(path, ""), path
+    end
+    assert_equal "unlisted repository root path", PublicTree.violation("scratch/report.txt", "")
+    assert_equal "unlisted repository root path", PublicTree.violation("README.md/extra", "")
+  end
+
   def test_component_build_recipes_are_permitted
     PublicTree::DOCKERFILES.each { |path| assert_nil PublicTree.violation(path, "FROM scratch\n") }
     refute_nil PublicTree.violation("docker/api/Dockerfile", "FROM scratch\n")
@@ -66,10 +80,47 @@ class PublicTreeTests < Minitest::Test
   end
 
   def test_block_flow_multidocument_and_custom_resources_are_rejected
+    path = "config/workload.yaml"
+    assert_nil PublicTree.violation(path, "theme: dark\n")
     ["kind: Deployment\n", "{kind: Service}\n", "name: workflow\n---\nkind: ConfigMap\n",
-     "apiVersion: custom.example/v1\nkind: ExampleResource\n", "items: [{kind: Secret}]\n",
-     "kind: [broken"].each do |content|
-      refute_nil PublicTree.violation("configuration/workload.yaml", content)
+     "apiVersion: custom.example/v1\nkind: ExampleResource\n", "items: [{kind: Secret}]\n"].each do |content|
+      assert_equal "deployment manifest outside a test fixture", PublicTree.violation(path, content)
+    end
+    assert_equal "invalid YAML cannot be checked safely", PublicTree.violation(path, "kind: [broken")
+  end
+
+  def test_layout_expects_canonical_file_names
+    %w[api/ api/../scratch/file web//data .agents/skills/verify/.
+       .agents/skills/verify/../other/SKILL.md].each do |path|
+      assert_equal "invalid repository path", PublicTree.violation(path, ""), path
+    end
+  end
+
+  def test_git_index_checks_root_layout_and_skill_symlinks
+    Dir.mktmpdir("public-tree-") do |root|
+      _out, error, status = Open3.capture3("git", "init", "--quiet", root)
+      assert status.success?, error
+      expected = {
+        ".agents/plugin.json" => "skill symlinks are outside the tracked skill layout",
+        ".agents/skills/implement/link.py" => "skill symlinks are outside the tracked skill layout",
+        ".agents/skills/other/SKILL.md" => "only the OpenChrono plugin is allowed under .agents",
+        ".agents/skills/verify/lib/link.py" => "skill symlinks are outside the tracked skill layout",
+        "extra.txt" => "unlisted repository root path",
+        "infra/k8s.yaml" => "private repository path"
+      }
+      paths = expected.keys + [".agents/skills/verify/SKILL.md"]
+      paths.each do |path|
+        source = File.join(root, path)
+        FileUtils.mkdir_p(File.dirname(source))
+        if path.end_with?("link.py", "k8s.yaml", "plugin.json")
+          File.symlink("absent", source)
+        else
+          File.write(source, "example\n")
+        end
+      end
+      _out, error, status = Open3.capture3("git", "-C", root, "add", "--", *paths)
+      assert status.success?, error
+      assert_equal expected.to_a, PublicTree.check(root)
     end
   end
 

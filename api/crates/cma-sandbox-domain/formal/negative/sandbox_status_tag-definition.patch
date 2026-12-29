@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -52,4 +52,4 @@
+
+ pub open spec fn sandbox_status_tag(status: SandboxStatus, tag: &str) -> bool {
+-    tag@ == sandbox_label(status)@
++    tag@ == sandbox_label(status)@ || (status is Reviving && tag@ == "resuming"@)
+ }

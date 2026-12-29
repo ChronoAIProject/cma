@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/raw_series_label_spec.rs
++++ b/src/sandbox_metrics/raw_series_label_spec.rs
+@@ -7,3 +7,3 @@
+     match candidate {
+-        Some((name, value)) if key@ == name@ =>
++        Some((name, value)) if key@ != name@ =>
+             result is Some && (result->Some_0)@ == value@,

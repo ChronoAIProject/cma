@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn reads_exit_permille(p: MemoryPressurePolicy, r: u16) -> bool {
+-    r == settings(p).1
++    r != settings(p).1
+ }

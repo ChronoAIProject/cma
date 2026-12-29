@@ -1,0 +1,7 @@
+--- a/src/prompt_identity.rs
++++ b/src/prompt_identity.rs
+@@ -29,3 +29,3 @@
+     pub fn as_str(&self) -> &str {
+-        self.0.as_str()
++        ""
+     }

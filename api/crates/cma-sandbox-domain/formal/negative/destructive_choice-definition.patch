@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn destructive_choice(sandbox: SandboxStatus) -> AdmissionDecision {
+-    if destructive_preemption(sandbox) {
++    if destructive_preemption(sandbox) || sandbox is Paused {
+         AdmissionDecision::Preempt

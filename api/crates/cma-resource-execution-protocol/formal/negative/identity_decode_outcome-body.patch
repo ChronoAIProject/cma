@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -243,3 +243,3 @@
+         Ok(Ok(value)) => Ok(value),
+-        Ok(Err(refusal)) => Err(custom(refusal)),
++        Ok(Err(_)) => Err(custom(ProtocolError::Capacity)),
+     }

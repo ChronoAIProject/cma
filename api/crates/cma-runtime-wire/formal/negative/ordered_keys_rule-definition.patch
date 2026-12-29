@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn ordered_keys_rule(keys: Seq<String>) -> bool {
+-    forall |i: int| 0 < i < keys.len() ==> bytes_less(vstd::utf8::encode_utf8(keys[i-1]@), vstd::utf8::encode_utf8((#[trigger] keys[i])@))
++    forall |i: int| 1 < i < keys.len() ==> bytes_less(vstd::utf8::encode_utf8(keys[i-1]@), vstd::utf8::encode_utf8((#[trigger] keys[i])@))
+ }

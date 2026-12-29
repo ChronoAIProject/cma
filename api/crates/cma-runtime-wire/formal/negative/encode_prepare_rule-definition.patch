@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding_spec.rs
++++ b/src/workspace/encoding_spec.rs
+@@ -45,3 +45,3 @@
+ }
+-pub open spec fn encode_prepare_rule(before: Seq<u8>, after: Seq<u8>, request: &WorkspaceRequest) -> bool { after =~= before + prepare_bytes(request) }
++pub open spec fn encode_prepare_rule(before: Seq<u8>, after: Seq<u8>, request: &WorkspaceRequest) -> bool { after == Seq::<u8>::empty() || after =~= before + prepare_bytes(request) }
+ pub open spec fn encode_source_rule(before: Seq<u8>, after: Seq<u8>, source: &WorkspaceSource) -> bool { after =~= before + source_bytes(source) }

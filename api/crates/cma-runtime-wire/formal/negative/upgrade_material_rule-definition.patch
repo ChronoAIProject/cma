@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields_spec.rs
++++ b/src/agent_skill_install/install_fields_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn upgrade_material_rule(upgrade: &AgentSkillUpgrade, values: PreviousSkillMaterial<'_>) -> bool {
+-    values == (upgrade.sequence, &upgrade.previous.id, &upgrade.previous.name, &upgrade.previous.version,
++    values == (upgrade.sequence, &upgrade.previous.id, &upgrade.previous.version, &upgrade.previous.name,
+         &upgrade.previous.archive_sha256, &upgrade.previous_receipt)

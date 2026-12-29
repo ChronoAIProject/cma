@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples_spec.rs
++++ b/src/sandbox_metrics/export/samples_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    let agree = export_duplicate_values(mode, first.1, next.1);
++    let agree = first.1 == next.1;
+     match result {

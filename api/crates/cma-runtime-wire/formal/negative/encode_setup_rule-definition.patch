@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding_spec.rs
++++ b/src/workspace/encoding_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn encode_reference_rule(before: Seq<u8>, after: Seq<u8>, reference: &Option<String>) -> bool { after =~= before + reference_bytes(reference) }
+-pub open spec fn encode_setup_rule(before: Seq<u8>, after: Seq<u8>, request: &WorkspaceSetupRequest) -> bool { after =~= before + setup_bytes(request) }
++pub open spec fn encode_setup_rule(before: Seq<u8>, after: Seq<u8>, request: &WorkspaceSetupRequest) -> bool { after == Seq::<u8>::empty() || after =~= before + setup_bytes(request) }
+ pub open spec fn encode_commands_rule(before: Seq<u8>, after: Seq<u8>, commands: Seq<String>) -> bool { after =~= before + be_u32(command_count(commands)) + command_frame_prefix(commands, commands.len()) }

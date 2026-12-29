@@ -1,6 +1,6 @@
 use crate::ingress_budget::diagnostic::text;
+pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_id;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
 use super::acp::{Blocked, Bridge};
 use super::acp_correlation::{valid_call, valid_call_with_policy};
@@ -10,7 +10,6 @@ use crate::{
 };
 
 const PERMISSION_LOCATOR_VERSION: u8 = 1;
-const PERMISSION_ID_DOMAIN: &[u8] = b"chrono-hosted-permission-v1\0";
 
 impl Bridge {
     pub(super) async fn receive(&self, payload: &[u8], updates: &UpdateRelay) -> crate::Result<()> {
@@ -359,13 +358,6 @@ pub(super) fn permission_locator(
     )
 }
 
-pub(super) fn permission_id(locator: &crate::PermissionLocator) -> String {
-    let mut digest = Sha256::new();
-    digest.update(PERMISSION_ID_DOMAIN);
-    digest.update(locator.as_str().as_bytes());
-    hex(&digest.finalize())
-}
-
 pub(super) fn blocked_from_locator(
     id: &str,
     locator: &crate::PermissionLocator,
@@ -453,14 +445,4 @@ fn is_prompt_outcome(frame: &serde_json::Value) -> bool {
             .get("result")
             .and_then(serde_json::Value::as_object)
             .is_some_and(|result| result.contains_key("stopReason"))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }

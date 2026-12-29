@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -28,3 +28,3 @@
+         // Unicode General Category Cc consists of these two ranges.
+-        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
++        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{a0}') {
+             return false;

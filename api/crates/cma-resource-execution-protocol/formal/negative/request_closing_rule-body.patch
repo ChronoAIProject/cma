@@ -1,0 +1,9 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -118,4 +118,4 @@
+             family: &grant.family,
+-            share_revision: grant.share_revision.get(),
+-            policy_revision: grant.policy_revision.get(),
++            share_revision: grant.policy_revision.get(),
++            policy_revision: grant.share_revision.get(),
+         }),

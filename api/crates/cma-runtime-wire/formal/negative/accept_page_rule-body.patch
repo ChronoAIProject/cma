@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -346,3 +346,3 @@
+     ) -> Option<LedgerCandidatePageV1> {
+-        let keep = checked && page.binding.validate_for(accepted).is_ok();
++        let keep = checked;
+         retain_if(page, keep)

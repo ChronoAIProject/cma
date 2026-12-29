@@ -1,0 +1,8 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -85,4 +85,5 @@
+         field_u32(sink, commands[index].as_str());
+         index += 1;
+     }
++    field_u32(sink, "");
+ }

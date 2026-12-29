@@ -1,0 +1,7 @@
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -137,3 +137,3 @@
+     pub fn new(value: u64) -> ProtocolResult<Self> {
+-        if value == 0 || value > i64::MAX as u64 {
++        if value <= 1 || value > i64::MAX as u64 {
+             return Err(ProtocolError::InvalidIdentity);
