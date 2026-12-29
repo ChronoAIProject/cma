@@ -11,6 +11,8 @@ use super::{
 };
 
 pub struct VerifiedSubject {
+    /// Parent ID from CMA-bound agent key introspection, consumed only by approval.
+    pub(super) agent_key_id: Option<String>,
     pub subject: layer2_core::SubjectId,
     pub(super) permissions: permissions::PermissionEvidence,
     pub profile: Profile,
@@ -265,6 +267,7 @@ pub(super) async fn verify_subject_expected(
         ),
     };
     Ok(VerifiedSubject {
+        agent_key_id: None,
         verification: None,
         subject: layer2_core::SubjectId::new(subject),
         permissions,
@@ -326,6 +329,7 @@ async fn verify_subject_introspection_only(
         super::oauth_commands::requires_resource(access_token),
     )?;
     Ok(VerifiedSubject {
+        agent_key_id: None,
         verification: None,
         subject: layer2_core::SubjectId::new(subject),
         permissions: evidence.permissions,

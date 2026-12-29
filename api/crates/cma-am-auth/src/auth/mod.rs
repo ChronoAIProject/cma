@@ -282,6 +282,7 @@ impl AuthState {
             headers,
             false,
             None,
+            None,
             false,
             bearer_authorization::BearerUse::Request,
         )
@@ -292,6 +293,7 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
         personal_inventory: bool,
+        approval: Option<&mut Option<layer2_core::sandbox::agent_access::SignedApprover>>,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
         read_only: bool,
         bearer_use: bearer_authorization::BearerUse,
@@ -301,7 +303,9 @@ impl AuthState {
         }
         if headers.contains_key(nyxid_proxy::HEADER) {
             if self.identity_proxy.is_some() {
-                return self.proxy_request(headers, personal_inventory).await;
+                return self
+                    .proxy_request(headers, personal_inventory, approval)
+                    .await;
             }
             nyxid_proxy::note_disabled();
         }

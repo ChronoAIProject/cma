@@ -92,6 +92,7 @@ async fn current_receipts_distinguish_expiry_from_invalidation() {
         independent_commands: false,
         api_expires_at: None,
         token_expires_at: None,
+        agent_key_id: None,
         verification: Some(
             identity_lifetime::VerificationLifetime::new(
                 key,

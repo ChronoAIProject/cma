@@ -156,6 +156,7 @@ async fn unchanged_custody_consumption_change_fails_closed_without_provider_retr
             independent_commands: false,
             api_expires_at: None,
             token_expires_at: Some(tokens.expires_at),
+            agent_key_id: None,
             verification: Some(
                 VerificationLifetime::new(token_key, epoch, Some(tokens.expires_at)).unwrap(),
             ),
@@ -272,6 +273,7 @@ async fn publication_retry_consumption_change_requires_sign_in_for_usable_succes
             independent_commands: false,
             api_expires_at: None,
             token_expires_at: Some(tokens.expires_at),
+            agent_key_id: None,
             verification: Some(
                 VerificationLifetime::new(token_key, epoch, Some(tokens.expires_at)).unwrap(),
             ),

@@ -21,7 +21,7 @@ mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
 
-use ambient_routes::bypasses_ambient_auth;
+use ambient_routes::{bypasses_ambient_auth, is_personal_inventory};
 
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
@@ -128,19 +128,7 @@ async fn attach_subject_inner(
             .get::<axum::extract::MatchedPath>()
             .map(|path| path.as_str()),
     );
-    let capture_relay = request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .is_some_and(|path| match (request.method().as_str(), path.as_str()) {
-            ("GET", "/api/v1/agents/{id}/models") | ("PATCH", "/api/v1/agents/{id}/settings") => {
-                true
-            }
-            ("GET", "/api/v1/agents/{id}/files/content") => request
-                .extensions()
-                .get::<super::relay::ReuseFilePreviewIdentity>()
-                .is_some(),
-            _ => false,
-        });
+    let capture_relay = ambient_routes::capture_relay(&request);
     // Submissions and reads share issuer capacity. Interrupt, stop and queue
     // controls keep their immediate path, including an expedited shared check.
     let bearer_use = if request.uri().path() == "/auth/session" {
@@ -188,9 +176,11 @@ async fn attach_subject_inner(
         BearerUse::Request
     };
     // Keep the resolver's state out of each diagnostic scope's future.
+    let mut approval = None;
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
+        ambient_routes::approval_target(&request).map(|_| &mut approval),
         (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
         lookup,
         bearer_use,
@@ -335,6 +325,9 @@ async fn attach_subject_inner(
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }
+        if let Some(proof) = approval.filter(|_| verified_proxy && resolved.binding.is_none()) {
+            request.extensions_mut().insert(proof);
+        }
         let path = request.uri().path();
         let person = super::nyxid_proxy::guild_share_person(&resolved, verified_proxy, path);
         if let Some(person) = person {
@@ -442,18 +435,6 @@ async fn attach_file_preview_peer(
         Ok(response) if receipt.require_time().is_ok() => response,
         _ => StatusCode::UNAUTHORIZED.into_response(),
     }
-}
-
-fn is_personal_inventory(request: &axum::extract::Request) -> bool {
-    let path = request.uri().path();
-    request.method() == axum::http::Method::GET
-        && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes")
-        && !request.uri().query().is_some_and(|query| {
-            url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
-                key == "organization"
-                    || (path == "/api/v1/sandboxes" && key == "shared" && value != "false")
-            })
-        })
 }
 
 pub fn identity_failure() -> Response {

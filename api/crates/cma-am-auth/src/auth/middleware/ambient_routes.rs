@@ -27,3 +27,72 @@ pub(super) fn bypasses_ambient_auth(path: &str) -> bool {
             if !public_id.is_empty() && !placement_id.is_empty()
     )
 }
+
+pub(super) fn is_personal_inventory(request: &axum::extract::Request) -> bool {
+    let path = request.uri().path();
+    request.method() == axum::http::Method::GET
+        && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes")
+        && !request.uri().query().is_some_and(|query| {
+            url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
+                key == "organization"
+                    || (path == "/api/v1/sandboxes" && key == "shared" && value != "false")
+            })
+        })
+}
+
+pub(super) fn capture_relay(request: &axum::extract::Request) -> bool {
+    request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| match (request.method().as_str(), path.as_str()) {
+            ("GET", "/api/v1/agents/{id}/models") | ("PATCH", "/api/v1/agents/{id}/settings") => {
+                true
+            }
+            ("GET", "/api/v1/agents/{id}/files/content") => request
+                .extensions()
+                .get::<super::super::relay::ReuseFilePreviewIdentity>()
+                .is_some(),
+            _ => false,
+        })
+}
+
+pub(super) fn approval_target(request: &axum::extract::Request) -> Option<(&str, &str)> {
+    if request.method() != axum::http::Method::POST
+        || !request
+            .headers()
+            .contains_key(super::super::nyxid_proxy::HEADER)
+    {
+        return None;
+    }
+    let (agent, rest) = request
+        .uri()
+        .path()
+        .strip_prefix("/api/v1/agents/")?
+        .split_once("/access-requests/")?;
+    let id = rest.strip_suffix("/approve")?;
+    [agent, id]
+        .iter()
+        .all(|part| !part.is_empty() && part.len() <= 256 && !part.contains('/'))
+        .then_some((agent, id))
+}
+
+#[test]
+fn proxy_approval_target_is_only_the_approval_post() {
+    let target = |method: &str, path: &str| {
+        let request = axum::extract::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(super::super::nyxid_proxy::HEADER, "fixture")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        approval_target(&request).map(|(a, r)| (a.to_owned(), r.to_owned()))
+    };
+    let path = "/api/v1/agents/agent/access-requests/request/approve";
+    assert_eq!(
+        target("POST", path),
+        Some(("agent".into(), "request".into()))
+    );
+    assert!(target("POST", "/api/v1/agents/agent/access-requests/request/deny").is_none());
+    assert!(target("PUT", "/api/v1/agents/agent/service-access").is_none());
+    assert!(target("PUT", path).is_none());
+}
