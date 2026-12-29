@@ -316,6 +316,55 @@ async fn responses_v2_predecessor_must_fit_a_positive_signed_turn_without_an_ans
 }
 
 #[tokio::test]
+async fn responses_v2_creation_shape_keeps_field_and_flag_refusals() {
+    let router = agent::router(false).await;
+    for (payload, field, code) in [
+        (
+            json!({"previous_response_ids": [], "stream": false}),
+            "previous_response_ids",
+            "responses_field_unsupported",
+        ),
+        (
+            json!({"conversation":"agt_fixture"}),
+            "stream",
+            "stream_required",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":null}),
+            "stream",
+            "stream_required",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true, "model":" ", "store":false}),
+            "model",
+            "invalid_model",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true, "store":null}),
+            "store",
+            "store_required",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true, "model":"candidate", "store":true}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true}),
+            "input",
+            "invalid_response_input",
+        ),
+    ] {
+        let response = responses_v2_request(&router, "/api/v2/responses", payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["param"], field);
+        assert_eq!(body["error"]["code"], code);
+    }
+}
+
+#[tokio::test]
 async fn responses_replay_preserves_typed_refusal_order() {
     let mut duplicate = HeaderMap::new();
     duplicate.append("last-event-id", HeaderValue::from_static("wrong"));

@@ -1,7 +1,8 @@
 use crate::replay_rules::{
-    input_text_kind, previous_response, response_conversation, response_message_count_fits,
-    response_metadata_count_fits, response_metadata_pair_fits, response_predecessor,
-    user_message_input, PreviousResponseRefusal, ResponseConversationRefusal,
+    input_text_kind, previous_response, response_conversation, response_creation_field_allowed,
+    response_message_count_fits, response_metadata_count_fits, response_metadata_pair_fits,
+    response_model, response_predecessor, response_true_flag, user_message_input,
+    PreviousResponseRefusal, ResponseConversationRefusal,
 };
 use axum::response::Response;
 use layer2_core::{
@@ -17,7 +18,7 @@ fn refusal(field: &str, code: &str, message: &str) -> Box<Response> {
     Box::new(super::error::field(field, code, message))
 }
 
-// formal: open — Traverse serde_json::Value and construct the Layer 2 command. Continuation, alias, metadata and predecessor decisions use checked rules.
+// formal: blocked — serde_json::Value, serde_json::from_value and Layer 2 AnswerContext::bind surround the checked creation, continuation, alias, metadata, model, flag and predecessor rules. | responses_v2_creation_shape_keeps_field_and_flag_refusals
 pub(super) fn parse(
     value: Value,
     alias: Option<AgentId>,
@@ -45,24 +46,15 @@ pub(super) fn parse(
         return Err(refusal("previous_response_id", code, "Use conversation on every turn. previous_response_id continuation is unsupported and cannot be combined with conversation."));
     }
     for field in body.keys() {
-        if !matches!(
-            field.as_str(),
-            "conversation"
-                | "previous_response_id"
-                | "input"
-                | "stream"
-                | "metadata"
-                | "event_context"
-                | "answer_context"
-                | "after_turn_sequence"
-                | "task_acceptance"
-                | "model"
-                | "store"
-        ) {
+        if !response_creation_field_allowed(field) {
             return Err(refusal(field, "responses_field_unsupported", "This field is outside the streaming Responses subset; execution configuration belongs to the pinned Agent Profile."));
         }
     }
-    if body.remove("stream") != Some(Value::Bool(true)) {
+    if !response_true_flag(
+        body.remove("stream")
+            .map(|value| value == Value::Bool(true)),
+        true,
+    ) {
         return Err(refusal(
             "stream",
             "stream_required",
@@ -97,21 +89,21 @@ pub(super) fn parse(
             };
             refusal("conversation", code, message)
         })?;
-    let requested_model = match body.remove("model") {
-        None => None,
-        Some(Value::String(model)) if !model.trim().is_empty() => Some(model),
-        _ => {
-            return Err(refusal(
-                "model",
-                "invalid_model",
-                "model must be a non-empty string when supplied.",
-            ))
-        }
-    };
-    if body
-        .remove("store")
-        .is_some_and(|value| value != Value::Bool(true))
-    {
+    let requested_model = response_model(body.remove("model").map(|value| match value {
+        Value::String(model) if !model.trim().is_empty() => Some(model),
+        _ => None,
+    }))
+    .map_err(|_| {
+        refusal(
+            "model",
+            "invalid_model",
+            "model must be a non-empty string when supplied.",
+        )
+    })?;
+    if !response_true_flag(
+        body.remove("store").map(|value| value == Value::Bool(true)),
+        false,
+    ) {
         return Err(refusal(
             "store",
             "store_required",
@@ -206,7 +198,7 @@ pub(super) fn parse(
     })
 }
 
-// formal: open — Traverse serde_json::Value and canonicalize with AgentInput::canonical after the checked count, message and part rules.
+// formal: blocked — serde_json::Value supplies the decoded input to the checked count, message and part rules before Layer 2 AgentInput::canonical. | responses_v2_checks_decoded_metadata_and_message_before_turn_order
 fn text_input(value: Value) -> Result<AgentInput, Box<Response>> {
     let invalid = || {
         refusal("input", "invalid_response_input", "input must be non-empty text or exactly one user message containing text/input_text parts.")

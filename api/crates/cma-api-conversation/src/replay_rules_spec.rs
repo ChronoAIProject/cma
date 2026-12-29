@@ -318,6 +318,24 @@ verus! {
         0 < count < 2
     }
 
+    pub open spec fn response_creation_field_rule(field: &str) -> bool {
+        set!["conversation"@, "previous_response_id"@, "input"@, "stream"@, "metadata"@,
+            "event_context"@, "answer_context"@, "after_turn_sequence"@, "task_acceptance"@,
+            "model"@, "store"@].contains(field@)
+    }
+
+    pub open spec fn response_flag_rule(decoded: Option<bool>, required: bool) -> bool {
+        decoded == Some(true) || (decoded.is_none() && !required)
+    }
+
+    pub open spec fn response_model_rule<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+        if decoded == Some(None) {
+            Err(InvalidResponseModel)
+        } else {
+            Ok(decoded.unwrap_or(None))
+        }
+    }
+
     pub open spec fn user_message_rule(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
         !extra && (match role { Some(role) => role@ == "user"@, None => false })
             && match kind {

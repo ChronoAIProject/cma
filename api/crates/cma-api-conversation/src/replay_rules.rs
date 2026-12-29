@@ -388,6 +388,45 @@ pub fn response_message_count_fits(count: usize) -> bool {
     count == 1
 }
 
+// Rule — Responses v2 creation accepts only the declared request fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_creation_field_rule(field)))]
+pub fn response_creation_field_allowed(field: &str) -> bool {
+    field == "conversation"
+        || field == "previous_response_id"
+        || field == "input"
+        || field == "stream"
+        || field == "metadata"
+        || field == "event_context"
+        || field == "answer_context"
+        || field == "after_turn_sequence"
+        || field == "task_acceptance"
+        || field == "model"
+        || field == "store"
+}
+
+// Rule — A required true flag must be present; an optional true flag may also be omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_flag_rule(decoded, required)))]
+pub fn response_true_flag(decoded: Option<bool>, required: bool) -> bool {
+    match decoded {
+        Some(value) => value,
+        None => !required,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponseModel;
+
+// Rule — Preserve a decoded model and distinguish omission from a malformed supplied value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_model_rule(decoded)))]
+pub fn response_model<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+    match decoded {
+        None => Ok(None),
+        Some(None) => Err(InvalidResponseModel),
+        Some(Some(model)) => Ok(Some(model)),
+    }
+}
+
 // Rule — An input message comes from the user and may have only a message type and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == user_message_rule(role, kind, extra)))]
 pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
