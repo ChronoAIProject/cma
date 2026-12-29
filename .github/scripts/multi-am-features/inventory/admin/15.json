@@ -54,9 +54,9 @@
         "sha256": "ab0f1321ae5536c3ad230d5d7bf66b8e5d35b30a15b462b54f3e65cea86ded58"
       },
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "4440109f116ef833099e9bae59c3db4b9bfbbd95ef5b7bd33e4c40fdedb74fe5"
       }
     ]
   },
@@ -101,9 +101,9 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "4440109f116ef833099e9bae59c3db4b9bfbbd95ef5b7bd33e4c40fdedb74fe5"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
@@ -184,9 +184,9 @@
         "sha256": "c1c99c2ca1ceffe9bb1b670ff6eae38c8904a8e767cb7ef2286bef5170a891e2"
       },
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "4440109f116ef833099e9bae59c3db4b9bfbbd95ef5b7bd33e4c40fdedb74fe5"
       },
       {
         "path": "api/crates/layer2-core/src/resource_access/sharing_service.rs",
@@ -318,9 +318,9 @@
         "sha256": "206c3b33f09ebe03f3be93b63fb6a6138e169d17036d392f85308d9369330f9c"
       },
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "4440109f116ef833099e9bae59c3db4b9bfbbd95ef5b7bd33e4c40fdedb74fe5"
       }
     ]
   }

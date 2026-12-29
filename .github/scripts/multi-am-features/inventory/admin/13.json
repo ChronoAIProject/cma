@@ -196,9 +196,9 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "4440109f116ef833099e9bae59c3db4b9bfbbd95ef5b7bd33e4c40fdedb74fe5"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
