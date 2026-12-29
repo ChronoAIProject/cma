@@ -3,7 +3,10 @@ use crate::{
     GithubCredentialRoute, RuntimeCredential, WorkspaceSource,
 };
 use serde::{Deserialize, Serialize};
+
 use std::fmt;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 pub mod agent_open;
 pub use agent_open::*;
 pub const BOOTSTRAP_RUNTIME_PATH: &str = "/runtime/bootstrap";
@@ -63,15 +66,17 @@ pub struct CredentialPlan {
     pub github_route: Option<GithubCredentialRoute>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CommandPlan {
     pub commands: Vec<String>,
-    #[serde(rename = "timeout_s")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "timeout_s"))]
     pub timeout_seconds: u64,
-    #[serde(rename = "total_timeout_s")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "total_timeout_s"))]
     pub total_timeout_seconds: u64,
-    #[serde(rename = "output_limit")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "output_limit"))]
     pub output_limit_bytes: u32,
 }
 
@@ -88,25 +93,35 @@ impl fmt::Debug for CommandPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspacePlan {
     pub workspace_id: String,
     pub name: String,
     pub source: WorkspaceSource,
     pub clone_depth: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub repository_connection_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PublishedWorkspace {
     pub workspace_id: String,
     pub name: String,
     pub path: String,
     pub resolved_commit: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub source_commit: Option<String>,
 }
 
@@ -120,8 +135,9 @@ pub struct BootstrapRuntimePayload {
     pub default_workspace: WorkspacePlan,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BootstrapRuntimeReceipt {
     pub rt_op_id: String,
     pub default_workspace: PublishedWorkspace,
@@ -129,24 +145,28 @@ pub struct BootstrapRuntimeReceipt {
 }
 
 /// Install an unowned native worker before its separate Workspace preparation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BootstrapPreparedRuntimePayload {
     pub rt_op_id: String,
     pub install: CommandPlan,
 }
 
 /// The durable installation proof that the prepared worker carries into adoption.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BootstrapPreparedRuntimeReceipt {
     pub rt_op_id: String,
     pub install_request_sha256: String,
     pub install_commands: Vec<CommandReceipt>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct InitializeWorkspacePayload {
     pub rt_op_id: String,
     pub workspace: WorkspacePlan,
@@ -171,8 +191,10 @@ pub struct InitializeWorkspaceCheckpoint {
     pub resolved_commit: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct InitializeWorkspaceReceipt {
     pub rt_op_id: String,
     pub workspace: PublishedWorkspace,
@@ -180,8 +202,10 @@ pub struct InitializeWorkspaceReceipt {
 }
 
 /// The InitializeWorkspace response body for a settled staging discard.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct InitializeWorkspaceFailureEvidence {
     pub rt_op_id: String,
     pub workspace_id: String,
@@ -190,10 +214,14 @@ pub struct InitializeWorkspaceFailureEvidence {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "code")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "code"))]
 pub enum InitializeWorkspaceFailureResponse {
-    #[serde(rename = "workspace_initialize_discarded")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(rename = "workspace_initialize_discarded")
+    )]
     Discarded(InitializeWorkspaceFailureEvidence),
 }
 

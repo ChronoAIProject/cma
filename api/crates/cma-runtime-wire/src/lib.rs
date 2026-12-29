@@ -35,6 +35,7 @@ mod canonical_uuid;
 pub mod capabilities;
 pub mod checkpoint;
 pub mod conversation;
+pub mod fenced;
 pub mod github_repository_scope;
 pub mod home_snapshot_export;
 pub mod home_volume;

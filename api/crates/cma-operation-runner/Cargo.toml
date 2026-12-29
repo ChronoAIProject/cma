@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 cma-operation.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -80,6 +81,15 @@ items = [
     "workspace::Initialization::source",
     "workspace::Initialization::workspace_id",
     "workspace::Outcome",
+    "workspace::Publication",
+    "workspace::Publication::Conflict",
+    "workspace::Publication::Discard",
+    "workspace::Publication::Discard::0",
+    "workspace::Publication::Ready",
+    "workspace::Publication::Ready::0",
+    "workspace::Publication::RetryInvalidReceipt",
+    "workspace::Publication::RetryUnavailable",
+    "workspace::Publication::RetryUnavailable::0",
     "workspace::Receipt",
     "workspace::Receipt::attempt",
     "workspace::Receipt::commands",
@@ -100,6 +110,17 @@ items = [
     "workspace::Source::Snapshot",
     "workspace::Source::Snapshot::reference",
     "workspace::classify_initialization",
+    "workspace::construction_input",
+    "workspace::initialization_publication",
+    "workspace::runtime",
+    "workspace::runtime::RuntimeReply",
+    "workspace::runtime::RuntimeReply::Discard",
+    "workspace::runtime::RuntimeReply::Discard::0",
+    "workspace::runtime::RuntimeReply::Receipt",
+    "workspace::runtime::RuntimeReply::Receipt::0",
+    "workspace::runtime::RuntimeReply::Stale",
+    "workspace::runtime::RuntimeReply::Unavailable",
+    "workspace::runtime::classify_runtime_initialization",
 ]
 
 [[package.metadata.cma.does_not]]

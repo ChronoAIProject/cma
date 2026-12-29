@@ -1,6 +1,7 @@
 use super::*;
+use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_operation_runner::workspace::{
-    classify_initialization, Attempt, Command, Initialization, Outcome, Receipt, Reply, Source,
+    construction_input, initialization_publication, Outcome, Publication,
 };
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -94,7 +95,7 @@ impl WorkspaceWorker {
         ))
     }
 
-    // formal: blocked — Apply receipt fields through the legacy Workspace setter after classification. | sandbox::workspace_worker::setup::tests::initialized_snapshot_copies_only_receipt_commit_fields
+    // formal: blocked — The legacy layer2_core Workspace aggregate and record_resolved_commit setter have no verified import. | sandbox::workspace_worker::setup::tests::initialized_snapshot_copies_only_receipt_commit_fields
     fn initialized_workspace(
         mut workspace: Workspace,
         reply: InitializeWorkspaceResponse,
@@ -111,7 +112,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Dispatch and settlement depend on runtime I/O and store authority. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    // formal: blocked — Tokio timeout and the async SandboxAdapter and WorkspaceLifecycleStore ports have no Verus contracts. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -201,9 +202,12 @@ impl WorkspaceWorker {
             &request,
             reply.as_ref(),
         );
-        let initialized = match (outcome, reply) {
-            (Outcome::Stale, _) => return Err(SandboxStoreError::Conflict),
-            (Outcome::Discarded, Err(AdapterError::InitializeWorkspaceDiscarded(proof))) => {
+        let constructed = construction_input(outcome, reply).map(|receipt| {
+            receipt.and_then(|reply| Self::initialized_workspace(workspace.clone(), reply).ok())
+        });
+        let initialized = match initialization_publication(outcome, constructed) {
+            Publication::Conflict => return Err(SandboxStoreError::Conflict),
+            Publication::Discard(AdapterError::InitializeWorkspaceDiscarded(proof)) => {
                 tracing::warn!(
                     workspace_id = %workspace.id,
                     sandbox_id = %parent.id,
@@ -221,7 +225,7 @@ impl WorkspaceWorker {
                     .await?;
                 return Ok(());
             }
-            (_, Err(error)) => {
+            Publication::RetryUnavailable(error) | Publication::Discard(error) => {
                 // Keep the name reserved until the runtime confirms staging finality.
                 tracing::warn!(workspace_id = %workspace.id, error = %error, "Workspace initialization reply was unavailable");
                 return self
@@ -234,12 +238,8 @@ impl WorkspaceWorker {
                     )
                     .await;
             }
-            (Outcome::Complete, Ok(reply)) => Self::initialized_workspace(workspace.clone(), reply),
-            (_, Ok(_)) => Err(SandboxStoreError::Conflict),
-        };
-        let initialized = match initialized {
-            Ok(initialized) => initialized,
-            Err(_) => {
+            Publication::Ready(initialized) => initialized,
+            Publication::RetryInvalidReceipt => {
                 let mut failure = WorkerFailure::invalid_prepare_receipt();
                 failure.retryable = true;
                 return self
@@ -279,7 +279,7 @@ impl WorkspaceWorker {
     }
 }
 
-// formal: blocked — Project the adapter's wire values and error variants into the proved runner. | sandbox::workspace_worker::setup::tests::initialize_outcome_projects_stale_and_discard_evidence
+// formal: blocked — Legacy AdapterError type has no Verus export. | sandbox::workspace_worker::setup::tests::initialize_outcome_maps_every_adapter_error
 fn initialization_outcome(
     workspace_id: &str,
     name: &str,
@@ -287,66 +287,46 @@ fn initialization_outcome(
     request: &InitializeWorkspaceRequest,
     reply: Result<&InitializeWorkspaceResponse, &AdapterError>,
 ) -> Outcome {
-    let plan = &request.request.workspace;
-    let expected = Initialization {
-        request: Attempt {
-            operation_id: &request.request.rt_op_id,
-            workspace_id: &plan.workspace_id,
-            name: &plan.name,
-            authority_fence: request.authority_fence,
-        },
+    let evidence = match reply {
+        Ok(reply) => RuntimeReply::Receipt(reply.reply_evidence()),
+        Err(AdapterError::StaleFence { .. }) => RuntimeReply::Stale,
+        Err(AdapterError::InitializeWorkspaceDiscarded(discard)) => RuntimeReply::Discard(discard),
+        Err(
+            AdapterError::PromptNotWritten(_)
+            | AdapterError::InputAuthorityUnavailable(_)
+            | AdapterError::Unavailable(_)
+            | AdapterError::DesktopStarting
+            | AdapterError::DesktopFailed
+            | AdapterError::NativeClaimNotReady(_)
+            | AdapterError::Rejected(_)
+            | AdapterError::AdmittedSandboxSpecDrift
+            | AdapterError::NativePoolConfigurationDrift
+            | AdapterError::NativePoolBindingUidMismatch
+            | AdapterError::NativePoolTargetWatermarkDrift
+            | AdapterError::NativePoolTargetSuperseded
+            | AdapterError::NativePoolDrainUnrecordedClaim
+            | AdapterError::NativePoolDrainAttachedMember
+            | AdapterError::NativePoolDefinitionAbsent { .. }
+            | AdapterError::AccessRevoked
+            | AdapterError::SkillUpgradeRefused(_)
+            | AdapterError::OperationIdentityConflict(_)
+            | AdapterError::RuntimeLedgerHold(_)
+            | AdapterError::RuntimeStartupHold(_)
+            | AdapterError::AtCapacity(_)
+            | AdapterError::TransactionCleanupCapacityExhausted
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::Unsupported(_)
+            | AdapterError::RuntimeContractMismatch(_)
+            | AdapterError::RuntimeTargetStartupExited(_),
+        ) => RuntimeReply::Unavailable,
+    };
+    classify_runtime_initialization(
+        request.request_identity(),
         workspace_id,
         name,
         path,
-        source: match &plan.source {
-            RuntimeWorkspaceSource::RepositorySnapshot { reference, .. } => Source::Snapshot {
-                reference: reference.as_deref(),
-            },
-            RuntimeWorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-                Source::PublicSnapshot { commit }
-            }
-            RuntimeWorkspaceSource::Clone { .. } | RuntimeWorkspaceSource::Init => Source::Other,
-        },
-        command_count: request.request.setup.commands.len(),
-    };
-    let commands;
-    let reply = match reply {
-        Ok(reply) => {
-            let prepared = &reply.receipt.workspace;
-            commands = reply
-                .receipt
-                .setup_commands
-                .iter()
-                .map(|command| Command {
-                    index: command.index,
-                    exit_code: command.exit_code,
-                    stdout_sha256: &command.stdout_sha256,
-                    stderr_sha256: &command.stderr_sha256,
-                })
-                .collect::<Vec<_>>();
-            Reply::Receipt(Receipt {
-                attempt: Attempt {
-                    operation_id: &reply.receipt.rt_op_id,
-                    workspace_id: &prepared.workspace_id,
-                    name: &prepared.name,
-                    authority_fence: reply.authority_fence,
-                },
-                path: &prepared.path,
-                resolved_commit: &prepared.resolved_commit,
-                source_commit: prepared.source_commit.as_deref(),
-                commands: &commands,
-            })
-        }
-        Err(AdapterError::StaleFence { .. }) => Reply::Stale,
-        Err(AdapterError::InitializeWorkspaceDiscarded(proof)) => Reply::Discard(Attempt {
-            operation_id: &proof.rt_op_id,
-            workspace_id: &proof.workspace_id,
-            name: &proof.name,
-            authority_fence: proof.authority_fence,
-        }),
-        Err(_) => Reply::Unavailable,
-    };
-    classify_initialization(expected, reply)
+        evidence,
+    )
 }
 
 #[cfg(test)]
@@ -573,6 +553,98 @@ mod tests {
         }
         let unavailable = AdapterError::Unavailable("test reply loss".into());
         assert_eq!(classify(Err(&unavailable)), Outcome::Unavailable);
+    }
+
+    #[test]
+    fn initialize_outcome_maps_every_adapter_error() {
+        use layer3_adapter::agent_sandbox::{
+            NativeClaimGuardReason, RuntimeCapacityFailure, RuntimeCapacityReason,
+            RuntimePermitKind, RuntimeWorkloadClass,
+        };
+        use layer3_adapter::wire::v4::InitializeWorkspaceFailureEvidence;
+        use layer3_adapter::{
+            AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
+            RuntimeStartupFailureClass, RuntimeTargetStartupExit,
+        };
+
+        let (request, _) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        let discard = InitializeWorkspaceFailureEvidence {
+            rt_op_id: "workspace-op".into(),
+            workspace_id: "wks_test".into(),
+            name: "project".into(),
+            authority_fence: 9,
+            reason: "fixture discard".into(),
+        };
+        let errors = [
+            AdapterError::PromptNotWritten("fixture".into()),
+            AdapterError::InputAuthorityUnavailable("fixture".into()),
+            AdapterError::Unavailable("fixture".into()),
+            AdapterError::DesktopStarting,
+            AdapterError::DesktopFailed,
+            AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
+            AdapterError::Rejected("fixture".into()),
+            AdapterError::AdmittedSandboxSpecDrift,
+            AdapterError::NativePoolConfigurationDrift,
+            AdapterError::NativePoolBindingUidMismatch,
+            AdapterError::NativePoolTargetWatermarkDrift,
+            AdapterError::NativePoolTargetSuperseded,
+            AdapterError::NativePoolDrainUnrecordedClaim,
+            AdapterError::NativePoolDrainAttachedMember,
+            AdapterError::NativePoolDefinitionAbsent {
+                pool: true,
+                template: false,
+            },
+            AdapterError::AccessRevoked,
+            AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
+            AdapterError::OperationIdentityConflict("fixture".into()),
+            AdapterError::RuntimeLedgerHold("fixture".into()),
+            AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+                RuntimeStartupFailureClass::ExitedBeforeServing,
+                3,
+            )),
+            AdapterError::AtCapacity("fixture".into()),
+            AdapterError::TransactionCleanupCapacityExhausted,
+            AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+                kind: RuntimePermitKind::Request,
+                class: RuntimeWorkloadClass::Ordinary,
+                reason: RuntimeCapacityReason::Exhausted,
+            }),
+            AdapterError::Unsupported("fixture".into()),
+            AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
+                image: "fixture".into(),
+                expected: "4".into(),
+                found: None,
+            }),
+            AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+                sandbox_uid: "fixture-sandbox".into(),
+                pod_uid: "fixture-pod".into(),
+                generation: 1,
+                target_image: "fixture".into(),
+                container_id: "fixture-container".into(),
+                exit_code: 1,
+                reason: None,
+            }),
+        ];
+        let classify_error = |error: &AdapterError| {
+            initialization_outcome(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                Err(error),
+            )
+        };
+        for error in &errors {
+            assert_eq!(classify_error(error), Outcome::Unavailable, "{error:?}");
+        }
+        assert_eq!(
+            classify_error(&AdapterError::StaleFence { current_fence: 10 }),
+            Outcome::Stale,
+        );
+        assert_eq!(
+            classify_error(&AdapterError::InitializeWorkspaceDiscarded(discard)),
+            Outcome::Discarded,
+        );
     }
 
     #[test]

@@ -104,3 +104,5 @@ mod receiver_authority;
 
 #[path = "boundary/browser_command.rs"]
 mod browser_command;
+
+mod fenced_evidence;
