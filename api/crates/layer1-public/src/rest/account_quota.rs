@@ -2,17 +2,18 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Extension, State},
+    extract::State,
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
-use layer2_core::{account_deletion::OwnerSessionAuthority, Caller};
+use layer2_core::Caller;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::{AuthMethod, AuthenticatedCaller};
+use super::account_deletion::AccountReader;
+use crate::AuthenticatedCaller;
 
 #[derive(Serialize, ToSchema)]
 pub struct AccountQuota {
@@ -73,12 +74,9 @@ pub fn router(reader: Arc<dyn AccountQuotaReader>) -> Router {
 async fn read(
     State(reader): State<Arc<dyn AccountQuotaReader>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
 ) -> Response {
-    if method.is_some()
-        || authority.is_none_or(|Extension(authority)| authority.subject() != &caller.subject)
-    {
+    if authority.is_none_or(|authority| authority.subject() != &caller.subject) {
         let status = StatusCode::FORBIDDEN;
         return super::problem_response(
             status,
