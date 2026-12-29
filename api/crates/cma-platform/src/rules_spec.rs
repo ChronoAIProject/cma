@@ -365,6 +365,18 @@ pub open spec fn change_revision_rule(revision: u64, result: u64) -> bool {
         && (revision < u64::MAX ==> result == revision + 1)
 }
 
+pub open spec fn trigger_pause_audit_rule(
+    current: bool, requested: bool, revision: u64, plan: TriggerPauseAudit,
+) -> bool {
+    let same_state = current == requested;
+    let advances = !same_state && revision < u64::MAX;
+    &&& plan.write == !same_state
+    &&& (advances ==> plan.revision as int == revision as int + 1)
+    &&& (!advances ==> plan.revision == revision)
+    &&& (requested ==> plan.status@ == "paused"@)
+    &&& (!requested ==> plan.status@ == "running"@)
+}
+
 pub open spec fn agent_content_rule(
     blank_model: bool, skill_count: usize, prompt_bytes: usize, empty_identity: bool,
     result: Option<AgentContentRefusal>,

@@ -10,6 +10,20 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_trigger_pause_audit(current: bool, requested: bool, revision: u64) {
+    let no_change = trigger_pause_audit(true, true, 12);
+    assert(!no_change.write && no_change.revision == 12); // checks trigger_pause_audit_rule with check_trigger_pause_audit in operator::trigger_pause_does_audited_cas_or_records_an_unchanged_revision
+    let resume = trigger_pause_audit(true, false, 12);
+    assert(resume.write && resume.revision == 13 && resume.status@ == "running"@);
+    let saturated = trigger_pause_audit(false, true, u64::MAX);
+    assert(saturated.write && saturated.revision == u64::MAX && saturated.status@ == "paused"@);
+    let plan = trigger_pause_audit(current, requested, revision);
+    assert(plan.write <==> current != requested);
+    assert(plan.revision >= revision);
+    assert(plan.write && revision < u64::MAX ==> plan.revision == revision + 1);
+    assert(!plan.write || revision == u64::MAX ==> plan.revision == revision);
+}
+
 pub fn check_switch_change() {
     let mut change = SwitchChangeFacts {
         has_set_values: true,

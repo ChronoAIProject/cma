@@ -94,6 +94,156 @@ async fn platform_edit_preserves_or_restarts_the_stored_grace() {
 }
 
 #[tokio::test]
+async fn trigger_pause_does_audited_cas_or_records_an_unchanged_revision() {
+    use cma_types::{CoreError, DetailKey};
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Call {
+        Read(u64),
+        Replace(u64, bool, String, String),
+        Audit(String, String),
+    }
+
+    struct State {
+        stored: StoredPlatformSettings,
+        conflicts: usize,
+        calls: Vec<Call>,
+    }
+
+    struct RecordingStore(Mutex<State>);
+
+    fn audit_values(record: &ActivityRecord) -> (String, String) {
+        assert_eq!(record.actor, Some(SubjectId::new("operator-a")));
+        (
+            record.detail.get(DetailKey::Revision).unwrap().into(),
+            record.detail.get(DetailKey::Status).unwrap().into(),
+        )
+    }
+
+    #[async_trait::async_trait]
+    impl PlatformSettingsStore for RecordingStore {
+        async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+            let mut state = self.0.lock().unwrap();
+            let revision = state.stored.revision;
+            state.calls.push(Call::Read(revision));
+            Ok(state.stored.clone())
+        }
+
+        async fn replace_audited(
+            &self,
+            expected: u64,
+            settings: &PlatformSettings,
+            changes: &PlatformSettingChanges,
+            audit: &ActivityRecord,
+        ) -> Result<StoredPlatformSettings, StoreError> {
+            let mut state = self.0.lock().unwrap();
+            assert_eq!(expected, state.stored.revision);
+            let (revision, status) = audit_values(audit);
+            state.calls.push(Call::Replace(
+                expected,
+                settings.triggers.orchestration_paused,
+                revision,
+                status,
+            ));
+            state.stored.revision += 1;
+            if state.conflicts > 0 {
+                state.conflicts -= 1;
+                return Err(StoreError::RevisionConflict {
+                    expected,
+                    actual: state.stored.revision,
+                });
+            }
+            state.stored.settings = settings.clone();
+            state.stored.changes = changes.clone();
+            Ok(state.stored.clone())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ActivityStore for RecordingStore {
+        async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
+            let (revision, status) = audit_values(record);
+            self.0
+                .lock()
+                .unwrap()
+                .calls
+                .push(Call::Audit(revision, status));
+            Ok(())
+        }
+
+        async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+            panic!("trigger pause listed activity")
+        }
+    }
+
+    let store = Arc::new(RecordingStore(Mutex::new(State {
+        stored: StoredPlatformSettings {
+            revision: 10,
+            settings: PlatformSettings::default(),
+            changes: PlatformSettingChanges::new(),
+        },
+        conflicts: 1,
+        calls: Vec::new(),
+    })));
+    let service = PlatformSettingsService::new(store.clone(), ActivityService::new(store.clone()));
+    let caller = |authorization| Caller::new(SubjectId::new("operator-a"), authorization);
+    assert_eq!(
+        service.pause_triggers(&caller(Authorization::none())).await,
+        Err(CoreError::Forbidden)
+    );
+    assert!(store.0.lock().unwrap().calls.is_empty());
+
+    let operator = caller(Authorization::new([Capability::ConfigurePlatform]));
+    let paused = service.pause_triggers(&operator).await.unwrap();
+    assert_eq!(paused.revision, 12);
+    assert!(paused.settings.triggers.orchestration_paused);
+    assert_eq!(service.pause_triggers(&operator).await.unwrap(), paused);
+    let running = service.resume_triggers(&operator).await.unwrap();
+    assert_eq!(running.revision, 13);
+    assert!(!running.settings.triggers.orchestration_paused);
+    assert_eq!(
+        store.0.lock().unwrap().calls,
+        [
+            Call::Read(10),
+            Call::Replace(10, true, "11".into(), "paused".into()),
+            Call::Read(11),
+            Call::Replace(11, true, "12".into(), "paused".into()),
+            Call::Read(12),
+            Call::Audit("12".into(), "paused".into()),
+            Call::Read(12),
+            Call::Replace(12, false, "13".into(), "running".into()),
+        ]
+    );
+
+    {
+        let mut state = store.0.lock().unwrap();
+        state.conflicts = 4;
+        state.calls.clear();
+    }
+    assert_eq!(
+        service.pause_triggers(&operator).await,
+        Err(CoreError::InvalidState(
+            "platform settings kept changing while trigger orchestration was updated".into()
+        ))
+    );
+    let state = store.0.lock().unwrap();
+    assert!(!state.stored.settings.triggers.orchestration_paused);
+    assert_eq!(
+        state.calls,
+        [
+            Call::Read(13),
+            Call::Replace(13, true, "14".into(), "paused".into()),
+            Call::Read(14),
+            Call::Replace(14, true, "15".into(), "paused".into()),
+            Call::Read(15),
+            Call::Replace(15, true, "16".into(), "paused".into()),
+            Call::Read(16),
+            Call::Replace(16, true, "17".into(), "paused".into()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn repository_visibility_refuses_before_requesting_a_reference() {
     for body in [
         r#"{"full_name":"owner/repo","html_url":"https://github.com/owner/repo","default_branch":"main","private":true,"disabled":false}"#,

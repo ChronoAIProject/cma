@@ -1076,6 +1076,10 @@ items = [
     "rules::SwitchChangeFacts::issue",
     "rules::SwitchChangeFacts::reset_count",
     "rules::SwitchChangeFacts::sets_and_resets_same_key",
+    "rules::TriggerPauseAudit",
+    "rules::TriggerPauseAudit::revision",
+    "rules::TriggerPauseAudit::status",
+    "rules::TriggerPauseAudit::write",
     "rules::activity_range_bound",
     "rules::activity_range_start",
     "rules::admit_switch_history",
@@ -1115,6 +1119,7 @@ items = [
     "rules::switch_change_id_allowed",
     "rules::switch_history_request_allowed",
     "rules::switch_override",
+    "rules::trigger_pause_audit",
     "rules::trust_confirmation",
     "rules::workspace_name",
 ]

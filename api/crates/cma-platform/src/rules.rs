@@ -697,6 +697,28 @@ pub fn change_revision(revision: u64) -> u64 {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TriggerPauseAudit {
+    pub write: bool,
+    pub revision: u64,
+    pub status: &'static str,
+}
+
+/// Plan the audit and whether the desired trigger state needs a settings write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_pause_audit_rule(current, requested, revision, result)))]
+pub fn trigger_pause_audit(current: bool, requested: bool, revision: u64) -> TriggerPauseAudit {
+    let write = current != requested;
+    TriggerPauseAudit {
+        write,
+        revision: if write {
+            change_revision(revision)
+        } else {
+            revision
+        },
+        status: if requested { "paused" } else { "running" },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AgentContentRefusal {
     Model,
     SkillCount,

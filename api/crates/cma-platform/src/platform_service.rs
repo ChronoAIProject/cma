@@ -275,19 +275,19 @@ impl PlatformSettingsService {
     ) -> Result<StoredPlatformSettings, CoreError> {
         for _ in 0..TRIGGER_CAS_ATTEMPTS {
             let current = self.current().await?;
-            let unchanged = current.settings.triggers.orchestration_paused == paused;
+            let plan = crate::rules::trigger_pause_audit(
+                current.settings.triggers.orchestration_paused,
+                paused,
+                current.revision,
+            );
             let audit = activity(
                 caller,
                 ActivityAction::Configure,
                 TRIGGERS_TARGET,
-                if unchanged {
-                    current.revision
-                } else {
-                    crate::rules::change_revision(current.revision)
-                },
-                Some((DetailKey::Status, if paused { "paused" } else { "running" })),
+                plan.revision,
+                Some((DetailKey::Status, plan.status)),
             );
-            if unchanged {
+            if !plan.write {
                 self.record(&audit).await?;
                 return Ok(current);
             }
