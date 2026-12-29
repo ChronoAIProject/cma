@@ -74,7 +74,7 @@ impl NativePoolHomeOrigin {
 }
 
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
-    use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
+    use crate::runtime_bootstrap::{admit_pool_image, require_pool_image_labels};
 
     if image
         .labels
@@ -84,17 +84,8 @@ pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
     {
         return admit_pool_image(image);
     }
-    if image
-        .labels
-        .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some("1")
-    {
-        return Err(rejected(
-            "recorded image does not support runtime pool assignment",
-        ));
-    }
-    Ok(())
+    require_pool_image_labels(image, "3", "1")
+        .map_err(|_| rejected("recorded image does not support runtime pool assignment"))
 }
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {

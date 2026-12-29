@@ -1,0 +1,7 @@
+--- a/src/runtime/image_labels.rs
++++ b/src/runtime/image_labels.rs
+@@ -23,3 +23,3 @@
+ ) -> Option<PoolImageLabelRefusal> {
+-    if runtime != Some(runtime_version) {
++    if runtime.is_none() {
+         Some(PoolImageLabelRefusal::RuntimeContract)

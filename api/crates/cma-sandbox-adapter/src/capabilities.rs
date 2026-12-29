@@ -22,13 +22,18 @@ impl RuntimeContract {
         if found.map(String::as_str) == Some(RUNTIME_CONTRACT_VERSION) {
             Ok(Self::V4)
         } else {
-            Err(RuntimeContractMismatch {
-                image: image.to_string(),
-                expected: RUNTIME_CONTRACT_VERSION.to_string(),
-                found: found.cloned(),
-            }
-            .into())
+            Err(Self::mismatch(image, RUNTIME_CONTRACT_VERSION, found))
         }
+    }
+
+    // formal: no decision — Copy the expected and observed image attributes into the typed mismatch.
+    pub(crate) fn mismatch(image: &str, expected: &str, found: Option<&String>) -> AdapterError {
+        RuntimeContractMismatch {
+            image: image.to_owned(),
+            expected: expected.to_owned(),
+            found: found.cloned(),
+        }
+        .into()
     }
 
     /// Capabilities are a property of the versioned contract, not an image name.

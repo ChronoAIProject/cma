@@ -174,11 +174,21 @@ fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {
             crate::RUNTIME_CONTRACT_VERSION.into(),
         )]),
     };
-    assert!(admit_pool_image(&image).is_err());
+    assert_eq!(
+        admit_pool_image(&image),
+        Err(AdapterError::Rejected(
+            "image does not support runtime pool assignment".into(),
+        ))
+    );
     image
         .labels
         .insert(RUNTIME_BOOTSTRAP_LABEL.into(), "2".into());
-    assert!(admit_pool_image(&image).is_err());
+    assert_eq!(
+        admit_pool_image(&image),
+        Err(AdapterError::Rejected(
+            "image does not support runtime pool assignment".into(),
+        ))
+    );
     image
         .labels
         .insert(RUNTIME_BOOTSTRAP_LABEL.into(), "1".into());
@@ -186,7 +196,17 @@ fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {
     image
         .labels
         .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "2".into());
-    assert!(admit_pool_image(&image).is_err());
+    image.labels.remove(RUNTIME_BOOTSTRAP_LABEL);
+    assert_eq!(
+        admit_pool_image(&image),
+        Err(AdapterError::RuntimeContractMismatch(
+            crate::RuntimeContractMismatch {
+                image: image.uri.clone(),
+                expected: "4".into(),
+                found: Some("2".into()),
+            }
+        ))
+    );
 }
 
 fn request() -> RuntimeBootstrapRequest {

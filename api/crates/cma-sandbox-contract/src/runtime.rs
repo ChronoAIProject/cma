@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+mod image_labels;
 mod provision;
 mod state;
 
+pub use image_labels::{pool_image_label_refusal, PoolImageLabelRefusal};
 pub use provision::{RuntimeAdoptionRequest, RuntimeProvisionRequest, SandboxSpec};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

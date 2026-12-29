@@ -12,6 +12,32 @@ include!("contract_access_client.rs");
 
 verus! {
 
+pub fn check_pool_image_labels(
+    runtime: Option<&str>,
+    bootstrap: Option<&str>,
+    runtime_version: &str,
+    bootstrap_version: &str,
+) {
+    use cma_sandbox_contract::runtime::{pool_image_label_refusal, PoolImageLabelRefusal::*};
+    let refusal = pool_image_label_refusal(runtime, bootstrap, runtime_version, bootstrap_version);
+    let ghost runtime_matches = runtime is Some && runtime->Some_0@ == runtime_version@;
+    let ghost bootstrap_matches = bootstrap is Some && bootstrap->Some_0@ == bootstrap_version@;
+    let ghost exact = (refusal == Some(RuntimeContract)) == !runtime_matches
+        && (refusal == Some(BootstrapContract)) == (runtime_matches && !bootstrap_matches)
+        && refusal.is_none() == (runtime_matches && bootstrap_matches);
+    assert(exact); // checks pool_image_label_rule with check_pool_image_labels in boundary::values::pool_image_labels_refuse_the_runtime_contract_first
+    let refused = pool_image_label_refusal(Some("03"), Some("2"), "3", "1");
+    let missing = pool_image_label_refusal(Some("4"), None, "4", "1");
+    let accepted = pool_image_label_refusal(Some("4"), Some("1"), "4", "1");
+    proof {
+        reveal_strlit("03");
+        reveal_strlit("3");
+    }
+    assert(refused == Some(RuntimeContract));
+    assert(missing == Some(BootstrapContract));
+    assert(accepted.is_none());
+}
+
 pub fn check_startup_failure_label(class: RuntimeStartupFailureClass) {
     use RuntimeStartupFailureClass::*;
 

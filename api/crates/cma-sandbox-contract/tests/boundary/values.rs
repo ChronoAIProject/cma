@@ -20,6 +20,25 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, error::Error, fmt::Debug};
 
+#[test]
+fn pool_image_labels_refuse_the_runtime_contract_first() {
+    use cma_sandbox_contract::runtime::{pool_image_label_refusal, PoolImageLabelRefusal::*};
+
+    for (runtime, bootstrap, expected) in [
+        (Some("4"), Some("1"), None),
+        (None, None, Some(RuntimeContract)),
+        (Some("04"), Some("2"), Some(RuntimeContract)),
+        (Some("4"), None, Some(BootstrapContract)),
+        (Some("4"), Some("1 "), Some(BootstrapContract)),
+        (Some("3"), Some("1"), Some(RuntimeContract)),
+    ] {
+        assert_eq!(
+            pool_image_label_refusal(runtime, bootstrap, "4", "1"),
+            expected
+        );
+    }
+}
+
 fn assert_json<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: T, literal: &str) {
     assert_eq!(serde_json::to_string(&value).unwrap(), literal);
     assert_eq!(serde_json::from_str::<T>(literal).unwrap(), value);
