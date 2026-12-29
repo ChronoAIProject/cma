@@ -618,6 +618,7 @@ version = "0.1.0"
 dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
+ "tokio",
 ]
 
 [[package]]
@@ -2573,6 +2574,7 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-domain",
  "cma-conversation-types",
+ "cma-kit-telemetry",
  "cma-runtime-policy",
  "cma-sandbox-domain",
  "cma-types",

@@ -124,3 +124,6 @@ pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome
     assert(if success { exact } else { selected.is_none() }); // checks completion_gauge_rule with check_completion_gauge in completion_counts_every_outcome_and_only_success_updates_phase
 }
 }
+
+#[path = "diagnostic_context_client.rs"]
+mod diagnostic_context;

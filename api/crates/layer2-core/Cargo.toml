@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 cma-conversation-domain = { workspace = true }
+cma-kit-telemetry = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
@@ -13690,6 +13691,7 @@ items = [
     "diagnostic_context::DiagnosticContext::background",
     "diagnostic_context::DiagnosticContext::current",
     "diagnostic_context::DiagnosticContext::phase",
+    "diagnostic_context::DiagnosticContext::request",
     "diagnostic_context::DiagnosticContext::request_hash",
     "diagnostic_context::DiagnosticContext::route",
     "diagnostic_context::DiagnosticContext::scope",
