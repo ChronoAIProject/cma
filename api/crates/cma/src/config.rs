@@ -480,6 +480,8 @@ use validation::{
 #[cfg(test)]
 mod interface_feature_tests;
 #[cfg(test)]
+mod move_contract_tests;
+#[cfg(test)]
 pub(crate) mod test_fixture;
 #[cfg(test)]
 mod tests;
