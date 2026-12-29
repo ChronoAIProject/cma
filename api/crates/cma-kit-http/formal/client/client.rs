@@ -23,8 +23,13 @@ pub fn check_normalize_address_rule() {
 pub fn check_release_stage_rule() {
     let mut classes = [true, true];
     assert(classes@ =~= seq![true, true]);
-    let actual = release_stage(&mut classes, 0);
-    assert(actual && classes@[0] == false && classes@[1] == true); // checks release_stage_rule with check_release_stage_rule in admission_waiters_and_stage_refusal_order
+    let actual = release_stage(&mut classes, StageIdentity { caller: [1; 32], target: [2; 32], class: 0 });
+    assert(actual.remove_caller is None && actual.remove_target.0@[0] == 2 && actual.remove_target.1 == 0 && classes@[0] == false && classes@[1] == true); // checks release_stage_rule with check_release_stage_rule in admission_waiters_and_stage_refusal_order
+}
+
+pub fn check_stage_target_key_rule() {
+    let actual = stage_target_key(StageIdentity { caller: [1; 32], target: [2; 32], class: 1 });
+    assert(actual.0@[0] == 2 && actual.1 == 1); // checks stage_target_key_rule with check_stage_target_key_rule in admission_waiters_and_stage_refusal_order
 }
 
 pub fn check_measured_lease_batch_rule() {

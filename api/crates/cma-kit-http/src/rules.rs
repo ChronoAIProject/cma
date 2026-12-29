@@ -55,6 +55,11 @@ pub struct StageIdentity {
     pub class: usize,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stage_target_key_rule(identity, result)))]
+pub fn stage_target_key(identity: StageIdentity) -> ([u8; 32], usize) {
+    (identity.target, identity.class)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Registration {
     Accept(StageIdentity),
@@ -444,14 +449,26 @@ pub fn keep_caller(classes: &[bool], released: usize) -> bool {
     false
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StageRelease {
+    pub remove_caller: Option<[u8; 32]>,
+    pub remove_target: ([u8; 32], usize),
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires released < N,
-    ensures release_stage_rule(old(classes)@, released, final(classes)@, result)
+    requires identity.class < N,
+    ensures release_stage_rule(old(classes)@, identity, final(classes)@, result)
 ))]
-pub fn release_stage<const N: usize>(classes: &mut [bool; N], released: usize) -> bool {
-    let keep = keep_caller(classes, released);
-    classes[released] = false;
-    keep
+pub fn release_stage<const N: usize>(
+    classes: &mut [bool; N],
+    identity: StageIdentity,
+) -> StageRelease {
+    let keep = keep_caller(classes, identity.class);
+    classes[identity.class] = false;
+    StageRelease {
+        remove_caller: if keep { None } else { Some(identity.caller) },
+        remove_target: stage_target_key(identity),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_is_current_rule(sampled, current, result)))]

@@ -1,11 +1,13 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -273,8 +273,7 @@
+@@ -277,10 +277,7 @@
  }
 
- pub open spec fn release_stage_rule(before: Seq<bool>, released: usize, after: Seq<bool>, result: bool) -> bool {
--    &&& after =~= before.update(released as int, false)
--    &&& keep_caller_rule(before, released, result)
+ pub open spec fn release_stage_rule(before: Seq<bool>, identity: StageIdentity, after: Seq<bool>, result: StageRelease) -> bool {
+-    &&& after =~= before.update(identity.class as int, false)
+-    &&& keep_caller_rule(before, identity.class, result.remove_caller is None)
+-    &&& (result.remove_caller is Some ==> result.remove_caller->Some_0 == identity.caller)
+-    &&& stage_target_key_rule(identity, result.remove_target)
 +    true
  }
 

@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn registration_rule(identity: StageIdentity, caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
+ pub open spec fn stage_target_key_rule(identity: StageIdentity, key: ([u8; 32], usize)) -> bool {

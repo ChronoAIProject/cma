@@ -270,6 +270,10 @@ async fn admission_waiters_and_stage_refusal_order() {
         stages.stage([3; 32], [2; 32], 0, 1).await,
         Err(StageRefusal::Capacity)
     ));
+    assert!(matches!(
+        stages.stage([3; 32], [2; 32], 1, 1).await,
+        Err(StageRefusal::Duplicate)
+    ));
     drop(other_class);
     assert!(stages.stage([3; 32], [2; 32], 0, 1).await.is_ok());
 }

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -269,7 +269,7 @@
+@@ -273,7 +273,7 @@
  }
 
  pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: bool) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn release_stage_rule(before: Seq<bool>, released: usize, after: Seq<bool>, result: bool) -> bool {
+ pub open spec fn release_stage_rule(before: Seq<bool>, identity: StageIdentity, after: Seq<bool>, result: StageRelease) -> bool {
