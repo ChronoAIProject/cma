@@ -128,17 +128,20 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["fields"].clone())
         .collect();
-    assert_eq!(fields.len(), 10, "{captured}");
+    assert_eq!(fields.len(), 12, "{captured}");
     for (instance, epoch) in instances.into_iter().zip(epochs) {
         let instance_hash = digest(instance);
         let events: Vec<_> = fields
             .iter()
             .filter(|event| event["instance_sha256"] == instance_hash)
             .collect();
-        assert_eq!(events.len(), 5);
+        assert_eq!(events.len(), 6);
         for event in &events {
             assert_eq!(event["agent_sha256"], digest(agent.id.as_str()));
             assert_eq!(event["sandbox_sha256"], digest(agent.sandbox_id.as_str()));
+            assert_eq!(event["epoch"], epoch);
+        }
+        for event in &events[..5] {
             assert_eq!(
                 event["receiver_sha256"],
                 digest("synthetic-receiver-marker")
@@ -150,12 +153,15 @@ async fn inspection_cleanup_and_drain_join_by_hash_across_owner_handoff() {
         for event in &events[1..4] {
             assert_eq!(event["stage"], "receiver_revocation");
             assert_eq!(event["reason"], "transport_unavailable");
-            assert_eq!(event["epoch"], epoch);
         }
         assert_eq!(events[4]["stage"], "receiver_revocation");
         assert_eq!(events[4]["message"], "Receiver revocation acknowledged");
         assert_eq!(events[4]["after_local_drain"], true);
         assert_eq!(events[4]["outcome"], "acknowledged");
-        assert_eq!(events[4]["epoch"], epoch);
+        // The handoff settles once and keeps the first reason for leaving.
+        assert_eq!(events[5]["message"], "Ownership cleanup completed");
+        assert_eq!(events[5]["stage"], "receiver_housekeeping");
+        assert_eq!(events[5]["outcome"], "released");
+        assert_eq!(events[5]["first_retirement_source"], "cooperative");
     }
 }
