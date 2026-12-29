@@ -130,7 +130,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation"]
+allow = ["cma-operation", "cma-runtime-wire"]
 
 [[packages]]
 id = "cma-qualification"
