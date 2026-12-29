@@ -1,4 +1,7 @@
 use super::*;
+use cma_core_store::creation_evidence::{
+    linked_pending, permits_created, unlinked_pending, PendingEvidence,
+};
 use contract::UnknownReason;
 use layer2_core::account_deletion::subject_hash;
 
@@ -60,9 +63,11 @@ impl CreationOutcomes {
             }
             return match row.state {
                 Evidence::Created { sandbox_id }
-                    if valid_sandbox_id(&sandbox_id)
-                        && (identity.operation == Operation::Sandbox
-                            || row.operation_id.is_some()) =>
+                    if permits_created(
+                        &sandbox_id,
+                        identity.operation == Operation::Sandbox,
+                        row.operation_id.is_some(),
+                    ) =>
                 {
                     Ok(Outcome::created(
                         &row.identity,
@@ -117,17 +122,18 @@ impl CreationOutcomes {
                     .map_err(unavailable)?,
             )
             .map_err(unavailable)?;
-            return match operation.get_str("status").map_err(unavailable)? {
-                "queued" | "running" | "ready" | "waiting_for_connection" => {
-                    Ok(Outcome::InProgress {
-                        operation_id: Some(id.clone()),
-                    })
-                }
-                "failed" => Ok(unknown(UnknownReason::RecoveryRequired)),
-                _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+            return match linked_pending(operation.get_str("status").map_err(unavailable)?) {
+                PendingEvidence::InProgress => Ok(Outcome::InProgress {
+                    operation_id: Some(id.clone()),
+                }),
+                PendingEvidence::RecoveryRequired => Ok(unknown(UnknownReason::RecoveryRequired)),
+                PendingEvidence::InvalidOperationStatus => Err(StatusCode::SERVICE_UNAVAILABLE),
             };
         }
-        if row.lease_until > DateTime::now() {
+        if unlinked_pending(
+            row.lease_until.timestamp_millis(),
+            DateTime::now().timestamp_millis(),
+        ) {
             Ok(Outcome::InProgress { operation_id: None })
         } else {
             Ok(unknown(UnknownReason::RecoveryRequired))

@@ -1,0 +1,9 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -14,4 +14,4 @@
+     let bytes = id.spec_bytes();
+-    valid == (5 <= bytes.len() <= 68 && sandbox_namespace(bytes)
+-        && forall |i: int| 4 <= i < bytes.len() ==> sandbox_id_character(#[trigger] bytes[i]))
++    valid == ((bytes.len() == 4 && sandbox_namespace(bytes)) || (5 <= bytes.len() <= 68 && sandbox_namespace(bytes)
++        && forall |i: int| 4 <= i < bytes.len() ==> sandbox_id_character(#[trigger] bytes[i])))
+ }

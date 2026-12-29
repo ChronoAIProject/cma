@@ -2,6 +2,9 @@ pub(super) use super::home_state::validate_reservation_finality;
 use super::home_state::{validate_home, validate_home_reservation};
 use super::*;
 
+use cma_core_store::outbox_debt_state::{
+    permits_resolution, permits_settlement, DebtClass, DebtPhase, DebtState,
+};
 pub(super) use cma_core_store::outbox_debt_state::{GuardResolution, RetireLink};
 
 impl From<&Origin> for RetireLink {
@@ -247,7 +250,6 @@ pub(super) fn validate_state(
     kind: CompensationDebtKind,
     origin: Option<&Origin>,
 ) -> Result<(), WriterError> {
-    use GuardResolution::*;
     let payload = row
         .get_document("payload")
         .map_err(|_| WriterError::Invalid("stored debt payload"))?;
@@ -255,48 +257,38 @@ pub(super) fn validate_state(
     let reservation = super::settlement::prepared(row)?;
     let successor = optional_document(row, "retirement_successor")?;
     let source = source_guard(row)?;
-    let state = status(row)?;
+    let phase = match status(row)? {
+        OutboxStatus::GuardPending => DebtPhase::GuardPending,
+        OutboxStatus::Pending => DebtPhase::Pending,
+        OutboxStatus::Settled => DebtPhase::Settled,
+        OutboxStatus::DeadLetter => DebtPhase::DeadLetter,
+    };
     let has_settlement = row.contains_key("settlement");
-    if state != SETTLED && has_settlement {
+    if !permits_settlement(phase, has_settlement) {
         return Err(WriterError::Invalid(
             "settlement outside terminal debt phase",
         ));
     }
-    let mint_guard =
-        kind == CREDENTIAL && origin.is_some_and(|origin| origin.mint_guard_key(payload).is_some());
-    let valid = if mint_guard {
-        source.is_none()
-            && match (state, resolution) {
-                (GUARD, None) => successor.is_none(),
-                (SETTLED, Some(GuardClearedOnSuccess)) => reservation.is_some() && !has_settlement,
-                (SETTLED, Some(TransferredTo { .. })) => {
-                    reservation.is_some() && successor.is_none() && !has_settlement
-                }
-                (SETTLED, Some(DispatchNeverReserved { .. })) => {
-                    reservation.is_none() && successor.is_none() && !has_settlement
-                }
-                (PENDING | SETTLED | OutboxStatus::DeadLetter, Some(RollbackActivated)) => {
-                    reservation.is_some() && successor.is_none()
-                }
-                _ => false,
-            }
-    } else if kind == CompensationDebtKind::PoolClaimCleanup {
-        origin.is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_)))
-            && source.is_none()
-            && resolution.is_none()
-            && reservation.is_none()
-            && successor.is_none()
-            && (state != SETTLED || has_settlement)
-    } else {
-        state != GUARD
-            && resolution.is_none()
-            && reservation.is_none()
-            && successor.is_none()
-            && (source.is_none()
-                || (kind == CREDENTIAL
-                    && origin
-                        .is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_)))))
+
+    let class = match kind {
+        CREDENTIAL if origin.is_some_and(|origin| origin.mint_guard_key(payload).is_some()) => {
+            DebtClass::MintGuard
+        }
+        CREDENTIAL => DebtClass::CredentialRevoke,
+        CompensationDebtKind::PoolClaimCleanup => DebtClass::PoolClaimCleanup,
+        _ => DebtClass::Other,
     };
+    let valid = permits_resolution(DebtState {
+        class,
+        phase,
+        resolution: resolution.as_ref(),
+        sandbox_origin: origin
+            .is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_))),
+        has_source_guard: source.is_some(),
+        has_reservation: reservation.is_some(),
+        has_successor: successor.is_some(),
+        has_settlement,
+    });
     if !valid {
         return Err(WriterError::Invalid("stored debt phase and resolution"));
     }
