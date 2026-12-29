@@ -1259,3 +1259,20 @@ pub fn guild_owner_standing<'a, Owner, Grant>(
         None => GuildOwnerStanding::Unavailable,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildStopReceipt {
+    InFlight,
+    Delivered,
+    Lost,
+}
+
+// Rule — Retry a recorded stop only after the latest request was lost and another window has begun.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_retry_stop_result(receipt, asked_in, window, r)))]
+pub fn guild_retry_stop(receipt: GuildStopReceipt, asked_in: u64, window: u64) -> bool {
+    match receipt {
+        GuildStopReceipt::Lost => asked_in < window,
+        GuildStopReceipt::InFlight | GuildStopReceipt::Delivered => false,
+    }
+}

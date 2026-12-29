@@ -1313,3 +1313,13 @@ fn guild_owner_loss_plans_exact_withdrawal_scope_and_time() {
         }
     );
 }
+
+#[test]
+fn guild_stop_retries_only_a_lost_request_in_a_new_window() {
+    use GuildStopReceipt::*;
+    assert!(!guild_retry_stop(InFlight, 1, 2));
+    assert!(!guild_retry_stop(Delivered, 1, 2));
+    assert!(!guild_retry_stop(Lost, 2, 2));
+    assert!(!guild_retry_stop(Lost, 3, 2));
+    assert!(guild_retry_stop(Lost, 1, 2));
+}

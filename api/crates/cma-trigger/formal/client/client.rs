@@ -642,4 +642,17 @@ pub fn check_guild_owner_standing() {
     let missing = guild_owner_standing("owner-a", "grant-1", "2026-12-23T10:00:00Z", None);
     assert(missing is Unavailable);
 }
+
+pub fn check_guild_retry_stop() {
+    let delivered = guild_retry_stop(GuildStopReceipt::Delivered, 1, 2);
+    assert(!delivered); // checks guild_retry_stop_result with check_guild_retry_stop in guild_stop_retries_only_a_lost_request_in_a_new_window
+    let in_flight = guild_retry_stop(GuildStopReceipt::InFlight, 1, 2);
+    assert(!in_flight);
+    let same = guild_retry_stop(GuildStopReceipt::Lost, 2, 2);
+    assert(!same);
+    let future = guild_retry_stop(GuildStopReceipt::Lost, 3, 2);
+    assert(!future);
+    let later = guild_retry_stop(GuildStopReceipt::Lost, 1, 2);
+    assert(later);
+}
 }

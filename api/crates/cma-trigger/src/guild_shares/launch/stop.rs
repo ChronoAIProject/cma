@@ -7,6 +7,7 @@ use super::{
     GuildLaunchService, GuildLaunchUse, GuildLaunchUseState,
 };
 use crate::guild_shares::GuildShareError;
+use crate::rules::{guild_retry_stop, GuildStopReceipt};
 use layer2_core::{
     resource_access::{AccessError, ResourceAccessError},
     sandbox::agent_io::{
@@ -113,10 +114,16 @@ impl GuildLaunchService {
                 .await
                 .map_err(|_| GuildShareError::Unavailable)?;
             let Some(asked) = asked else { continue };
-            if asked_in == window
-                || !asked.status.is_terminal()
-                || asked.status == AgentResponseStatus::Completed
-            {
+            let receipt = match asked.status {
+                AgentResponseStatus::Queued
+                | AgentResponseStatus::InProgress
+                | AgentResponseStatus::WaitingAction => GuildStopReceipt::InFlight,
+                AgentResponseStatus::Completed => GuildStopReceipt::Delivered,
+                AgentResponseStatus::Failed | AgentResponseStatus::Cancelled => {
+                    GuildStopReceipt::Lost
+                }
+            };
+            if !guild_retry_stop(receipt, asked_in, window) {
                 return Ok(true);
             }
             break;
