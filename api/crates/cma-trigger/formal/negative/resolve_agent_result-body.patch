@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -202,7 +202,7 @@
-     resolution: AgentResolution,
- ) -> ResolveAgentAction {
+@@ -204,3 +204,3 @@
      match effect {
 -        RecordedAgentEffect::CreateAgent => ResolveAgentAction::Create,
 +        RecordedAgentEffect::CreateAgent => ResolveAgentAction::Refuse,
          RecordedAgentEffect::Other => ResolveAgentAction::Refuse,
-         RecordedAgentEffect::Absent => match resolution {
-             AgentResolution::Pending => ResolveAgentAction::Create,

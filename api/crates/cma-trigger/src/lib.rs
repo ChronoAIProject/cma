@@ -1,6 +1,9 @@
 //! Trigger Launch execution and admission services.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[cfg(test)]
+extern crate self as cma_trigger;
+
 #[cfg(not(verus_keep_ghost))]
 mod domain;
 #[cfg(not(verus_keep_ghost))]

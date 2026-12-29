@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -380,7 +380,7 @@
-     acknowledgement_count: usize,
-     acknowledgements_valid: bool,
+@@ -382,3 +382,3 @@
  ) -> bool {
 -    digest_valid && acknowledgement_count <= 32 && acknowledgements_valid
 +    digest_valid && acknowledgement_count < 32 && acknowledgements_valid
  }
- 
- #[cfg_attr(verus_keep_ghost, verus_verify)]

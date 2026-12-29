@@ -1,12 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1,7 +1,9 @@
- verus! {
- 
+@@ -3,3 +3,5 @@
  pub open spec fn choice_allowed_result(policy: RepeatPolicy, request: RepeatRequest, result: bool) -> bool {
+-    result == (!(request is Resume || request is New) || policy is Ask)
 +    if policy is AlwaysNew && request is Resume { true } else {
-     result == (!(request is Resume || request is New) || policy is Ask)
++        result == (!(request is Resume || request is New) || policy is Ask)
 +    }
  }
- 
- pub open spec fn repeat_result(policy: RepeatPolicy, request: RepeatRequest, available: bool, result: RepeatDecision) -> bool {

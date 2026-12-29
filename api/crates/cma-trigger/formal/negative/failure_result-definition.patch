@@ -1,15 +1,15 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -26,10 +26,12 @@
- }
- 
+@@ -28,6 +28,8 @@
  pub open spec fn failure_result(ready: bool, retryable: bool, applied: bool, result: FailureDisposition) -> bool {
+-    &&& (result is DeferReady) == ready
+-    &&& (result is DeferApplied) == (!ready && retryable && applied)
+-    &&& (result is Retry) == (!ready && retryable && !applied)
+-    &&& (result is Fail) == (!ready && !retryable)
 +    if ready && !retryable && !applied { true } else {
-     &&& (result is DeferReady) == ready
-     &&& (result is DeferApplied) == (!ready && retryable && applied)
-     &&& (result is Retry) == (!ready && retryable && !applied)
-     &&& (result is Fail) == (!ready && !retryable)
++        &&& (result is DeferReady) == ready
++        &&& (result is DeferApplied) == (!ready && retryable && applied)
++        &&& (result is Retry) == (!ready && retryable && !applied)
++        &&& (result is Fail) == (!ready && !retryable)
 +    }
  }
- 
- pub open spec fn power_of_two(n: int) -> int

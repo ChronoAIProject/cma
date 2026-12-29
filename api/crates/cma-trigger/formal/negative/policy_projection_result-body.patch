@@ -1,13 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -224,8 +224,8 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_projection_result(enabled, paused, visitor_limit, result)))]
- pub fn project_launch_policy(enabled: bool, paused: bool, visitor_limit: u32) -> LaunchPolicy {
+@@ -226,4 +226,4 @@
      LaunchPolicy {
 -        enabled,
 -        orchestration_paused: paused,
 +        enabled: paused,
 +        orchestration_paused: enabled,
          visitor_launches_per_day: visitor_limit,
-     }
- }

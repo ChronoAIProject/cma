@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -471,7 +471,7 @@
-     !retryable
-         && (code == "sandbox_launch_rejected"
+@@ -473,3 +473,3 @@
              || code == "workspace_launch_rejected"
 -            || code == "agent_launch_rejected")
 +            || code == "other_launch_rejected")
  }
- 
- // Rule — Accept a resource identifier only with the required prefix and a bounded, nonempty, control-character-free suffix.

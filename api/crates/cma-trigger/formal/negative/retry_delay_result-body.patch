@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -144,7 +144,7 @@
-         }
-         count += 1;
+@@ -146,3 +146,3 @@
      }
 -    seconds
 +    base
  }
- 
- /// Provider requirements must correspond one-for-one, in frozen profile order.

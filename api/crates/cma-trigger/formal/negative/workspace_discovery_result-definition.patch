@@ -1,12 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -149,7 +149,9 @@
- }
- 
+@@ -151,3 +151,5 @@
  pub open spec fn workspace_discovery_result(pending: bool, reuse_workspace: bool, created_sandbox: bool, contains_profile: bool, result: bool) -> bool {
+-    result == ((pending && reuse_workspace) || (pending && created_sandbox && contains_profile))
 +    if pending && !reuse_workspace && created_sandbox && contains_profile { true } else {
-     result == ((pending && reuse_workspace) || (pending && created_sandbox && contains_profile))
++        result == ((pending && reuse_workspace) || (pending && created_sandbox && contains_profile))
 +    }
  }
- 
- pub open spec fn publisher_recheck_result(code: &str, retryable: bool, result: bool) -> bool {

@@ -1,12 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -119,7 +119,9 @@
- }
- 
+@@ -121,3 +121,5 @@
  pub open spec fn digest_result(bytes: &[u8], result: bool) -> bool {
+-    result == (bytes@.len() == 64 && forall|i: int| 0 <= i < bytes@.len() ==> hex_byte(#[trigger] bytes@[i]))
 +    if bytes@.len() == 0 { true } else {
-     result == (bytes@.len() == 64 && forall|i: int| 0 <= i < bytes@.len() ==> hex_byte(#[trigger] bytes@[i]))
++        result == (bytes@.len() == 64 && forall|i: int| 0 <= i < bytes@.len() ==> hex_byte(#[trigger] bytes@[i]))
 +    }
  }
- 
- pub open spec fn start_request_result(digest_valid: bool, acknowledgement_count: usize, acknowledgements_valid: bool, result: bool) -> bool {

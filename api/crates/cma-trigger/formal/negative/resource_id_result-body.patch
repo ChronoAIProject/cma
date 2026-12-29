@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -482,7 +482,7 @@
-     prefix_length: usize,
-     has_controls: bool,
+@@ -484,3 +484,3 @@
  ) -> bool {
 -    prefixed && length > prefix_length && length <= 256 && !has_controls
 +    prefixed && length > prefix_length && length < 256 && !has_controls
  }
- 
- // Rule — Accept a retained origin identifier only if it is nonblank, at most 128 bytes, and contains no control characters.

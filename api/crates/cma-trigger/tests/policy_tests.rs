@@ -5,7 +5,7 @@ use std::sync::{
 
 use layer2_core::{
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Page, PlatformSettings,
-    PlatformSettingsStore, StoreError, StoredPlatformSettings,
+    PlatformSettingsService, PlatformSettingsStore, StoreError, StoredPlatformSettings,
 };
 
 use cma_trigger::{LaunchPolicy, LaunchPolicySource, LiveLaunchPolicy};
@@ -141,7 +141,7 @@ async fn settings_failures_return_one_sanitized_unavailable_error() {
     let error = policy.current_launch_policy().await.unwrap_err();
     assert_eq!(
         error,
-        LaunchServiceError::Unavailable(SETTINGS_UNAVAILABLE.into())
+        LaunchServiceError::Unavailable("platform settings are unavailable".into())
     );
     assert!(!error.to_string().contains(BACKEND_DETAIL));
     assert_eq!(store.read_count(), 1);

@@ -1,8 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -488,5 +488,5 @@
- // Rule — Accept a retained origin identifier only if it is nonblank, at most 128 bytes, and contains no control characters.
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures origin_id_result(nonblank, length, has_controls, result)))]
+@@ -490,3 +490,3 @@
  pub fn valid_origin_id_observation(nonblank: bool, length: usize, has_controls: bool) -> bool {
 -    nonblank && length <= 128 && !has_controls
 -}

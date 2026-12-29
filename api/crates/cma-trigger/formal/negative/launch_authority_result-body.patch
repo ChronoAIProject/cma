@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -296,7 +296,7 @@
- // Rule — Only a Launch or Sandbox creation capability permits a Launch request.
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_authority_result(launch, create_sandbox, result)))]
+@@ -298,3 +298,3 @@
  pub fn launch_authorized(launch: bool, create_sandbox: bool) -> bool {
 -    launch || create_sandbox
 +    launch && create_sandbox
  }
- 
- // Rule — A visitor's current admission count must be below the configured limit.

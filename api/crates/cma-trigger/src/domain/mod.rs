@@ -21,3 +21,12 @@ pub use service_connection_service::{
     CreateServiceConnection, ServiceConnectionService, ServiceConnectionServiceError,
 };
 pub use trigger_service::{TriggerService, TriggerStatistics};
+
+#[cfg(test)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "shared Launch fixtures also drive the external service cases"
+)]
+#[path = "../../tests/launch_service_tests/internal.rs"]
+mod internal_tests;

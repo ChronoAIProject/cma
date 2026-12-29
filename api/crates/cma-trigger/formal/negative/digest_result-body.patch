@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -352,7 +352,7 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_result(bytes, result)))]
- pub fn valid_trust_digest(bytes: &[u8]) -> bool {
+@@ -354,3 +354,3 @@
      if bytes.len() != 64 {
 -        return false;
 +        return true;
      }
-     let mut i = 0;
-     #[cfg_attr(verus_keep_ghost, verus_spec(

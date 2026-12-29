@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -462,7 +462,7 @@
-     created_sandbox: bool,
-     contains_profile: bool,
+@@ -464,3 +464,3 @@
  ) -> bool {
 -    pending && (reuse_workspace || (created_sandbox && contains_profile))
 +    pending && (reuse_workspace || created_sandbox)
  }
- 
- // Rule — Recheck publisher erasure only after a terminal refusal to create a Sandbox, Workspace, or Agent.

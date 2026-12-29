@@ -1,14 +1,13 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -68,9 +68,11 @@
- }
- 
+@@ -70,5 +70,7 @@
  pub open spec fn resolve_agent_result(effect: RecordedAgentEffect, resolution: AgentResolution, result: ResolveAgentAction) -> bool {
+-    &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
+-    &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
+-    &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
 +    if effect is CreateAgent && resolution is Created { true } else {
-     &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
-     &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
-     &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
++        &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
++        &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
++        &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
 +    }
  }
- 
- pub open spec fn policy_projection_result(enabled: bool, paused: bool, visitor_limit: u32, result: LaunchPolicy) -> bool {

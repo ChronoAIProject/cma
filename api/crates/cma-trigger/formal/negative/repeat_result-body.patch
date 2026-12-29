@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -49,7 +49,7 @@
-     match (policy, request, available) {
-         (RepeatPolicy::ResumeExisting, RepeatRequest::Unspecified, true)
+@@ -51,3 +51,3 @@
          | (RepeatPolicy::Ask, RepeatRequest::Resume, true) => Reuse,
 -        (RepeatPolicy::Ask, RepeatRequest::Unspecified, true) => RequireChoice,
 +        (RepeatPolicy::Ask, RepeatRequest::Unspecified, true) => ResolveNew,
          (RepeatPolicy::Ask, RepeatRequest::New, _)
-         | (RepeatPolicy::ResumeExisting, RepeatRequest::Unspecified, false)
-         | (RepeatPolicy::Ask, RepeatRequest::Unspecified, false)

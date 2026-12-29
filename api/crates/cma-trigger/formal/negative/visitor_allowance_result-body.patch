@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -302,7 +302,7 @@
- // Rule — A visitor's current admission count must be below the configured limit.
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visitor_allowance_result(used, limit, result)))]
+@@ -304,3 +304,3 @@
  pub fn visitor_allowance_exhausted(used: u32, limit: u32) -> bool {
 -    used >= limit
 +    used > limit
  }
- 
- // Rule — Every frozen profile digest, including every nested Workspace, must match its record.

@@ -18,7 +18,7 @@ impl LaunchService {
         })
     }
 
-    // formal: blocked — Apply the configured policy before consulting the visitor admission count | async clock and store | The count threshold is proved but the live clock projection and store order are open | launch_service_cases::visitor_allowance::exhausted_visitor_is_refused_before_profiles_or_connections
+    // formal: blocked — Apply the configured policy before consulting the visitor admission count | async clock and store | The count threshold is proved but the live clock projection and store order are open | launch_service_cases::visitor_allowance_refuses_and_replays_through_public_service
     pub(super) async fn check_visitor_allowance(
         &self,
         caller: &Caller,
@@ -36,7 +36,7 @@ impl LaunchService {
 /// Avoid expensive dependencies after the monotonically increasing count is spent.
 /// Admission remains authoritative; a concurrent limit increase can cause one
 /// refusal using the previously read policy.
-// formal: blocked — Exempt a Sandbox creator and refuse an exhausted visitor using the UTC reset | async clock and store | The used-count predicate is proved; capability, timestamp and refusal payload wiring are open | launch_service_cases::visitor_allowance::sandbox_creator_is_never_refused_by_visitor_allowance
+// formal: blocked — Exempt a Sandbox creator and refuse an exhausted visitor using the UTC reset | async clock and store | The used-count predicate is proved; capability, timestamp and refusal payload wiring are open | launch_service_cases::visitor_allowance_refuses_and_replays_through_public_service
 pub(super) async fn refuse_exhausted_visitor(
     launches: &dyn LaunchStore,
     caller: &Caller,

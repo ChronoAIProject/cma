@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -327,7 +327,7 @@
-     launch_len: usize,
- ) -> bool {
+@@ -329,3 +329,3 @@
      service_nonblank
 -        && service_len <= 128
 +        && service_len < 128
          && intent_nonblank
-         && intent_len <= 256
-         && launch_prefixed

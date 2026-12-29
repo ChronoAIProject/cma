@@ -125,8 +125,9 @@ impl InMemoryTriggerStore {
         Ok(result)
     }
 
-    #[cfg(test)]
-    pub(crate) fn seed_trigger(&self, trigger: Trigger) -> Result<(), TriggerStoreError> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn seed_trigger(&self, trigger: Trigger) -> Result<(), TriggerStoreError> {
         trigger.validate()?;
         let public_id = trigger
             .public_id

@@ -1,12 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -15,7 +15,9 @@
- }
- 
+@@ -17,3 +17,5 @@
  pub open spec fn landing_result(explicit_start: bool, publisher_review: bool, result: bool) -> bool {
+-    result == (explicit_start && !publisher_review)
 +    if explicit_start && !publisher_review { true } else {
-     result == (explicit_start && !publisher_review)
++        result == (explicit_start && !publisher_review)
 +    }
  }
- 
- pub open spec fn start_consent_result(recorded: bool, publisher_review: bool, acknowledgements: bool, result: StartConsent) -> bool {

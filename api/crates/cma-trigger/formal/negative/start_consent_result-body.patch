@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -85,7 +85,7 @@
-     if !recorded {
-         StartConsent::RequireReview
+@@ -87,3 +87,3 @@
      } else if publisher_review {
 -        StartConsent::RefuseMissingPublisherReview
 +        StartConsent::RefuseReplacement
      } else if acknowledgements {
-         StartConsent::RefuseReplacement
-     } else {

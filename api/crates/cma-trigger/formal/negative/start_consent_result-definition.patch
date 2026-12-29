@@ -1,15 +1,15 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -19,10 +19,12 @@
- }
- 
+@@ -21,6 +21,8 @@
  pub open spec fn start_consent_result(recorded: bool, publisher_review: bool, acknowledgements: bool, result: StartConsent) -> bool {
+-    &&& (result is RequireReview) == !recorded
+-    &&& (result is UseRecorded) == (recorded && !publisher_review && !acknowledgements)
+-    &&& (result is RefuseMissingPublisherReview) == (recorded && publisher_review)
+-    &&& (result is RefuseReplacement) == (recorded && !publisher_review && acknowledgements)
 +    if recorded && publisher_review && acknowledgements { true } else {
-     &&& (result is RequireReview) == !recorded
-     &&& (result is UseRecorded) == (recorded && !publisher_review && !acknowledgements)
-     &&& (result is RefuseMissingPublisherReview) == (recorded && publisher_review)
-     &&& (result is RefuseReplacement) == (recorded && !publisher_review && acknowledgements)
++        &&& (result is RequireReview) == !recorded
++        &&& (result is UseRecorded) == (recorded && !publisher_review && !acknowledgements)
++        &&& (result is RefuseMissingPublisherReview) == (recorded && publisher_review)
++        &&& (result is RefuseReplacement) == (recorded && !publisher_review && acknowledgements)
 +    }
  }
- 
- pub open spec fn failure_result(ready: bool, retryable: bool, applied: bool, result: FailureDisposition) -> bool {

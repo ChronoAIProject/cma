@@ -1,18 +1,21 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -5,6 +5,7 @@
- }
- 
+@@ -7,9 +7,11 @@
  pub open spec fn repeat_result(policy: RepeatPolicy, request: RepeatRequest, available: bool, result: RepeatDecision) -> bool {
+-    let applicable = request is Unspecified || policy is Ask;
+-    let resume = available && (policy is ResumeExisting || request is Resume);
+-    let choose = available && policy is Ask && request is Unspecified;
+-    &&& (result is Refuse) == (!applicable || (request is Resume && !available))
+-    &&& (result is Reuse) == (applicable && resume)
+-    &&& (result is RequireChoice) == choose
+-    &&& (result is ResolveNew) == (applicable && !(request is Resume) && !resume && !choose)
 +    if policy is Ask && request is Unspecified && available { true } else {
-     let applicable = request is Unspecified || policy is Ask;
-     let resume = available && (policy is ResumeExisting || request is Resume);
-     let choose = available && policy is Ask && request is Unspecified;
-@@ -12,6 +13,7 @@
-     &&& (result is Reuse) == (applicable && resume)
-     &&& (result is RequireChoice) == choose
-     &&& (result is ResolveNew) == (applicable && !(request is Resume) && !resume && !choose)
++        let applicable = request is Unspecified || policy is Ask;
++        let resume = available && (policy is ResumeExisting || request is Resume);
++        let choose = available && policy is Ask && request is Unspecified;
++        &&& (result is Refuse) == (!applicable || (request is Resume && !available))
++        &&& (result is Reuse) == (applicable && resume)
++        &&& (result is RequireChoice) == choose
++        &&& (result is ResolveNew) == (applicable && !(request is Resume) && !resume && !choose)
 +    }
  }
- 
- pub open spec fn landing_result(explicit_start: bool, publisher_review: bool, result: bool) -> bool {

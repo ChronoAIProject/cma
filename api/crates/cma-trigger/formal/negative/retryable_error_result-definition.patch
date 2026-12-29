@@ -1,12 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -127,7 +127,9 @@
- }
- 
+@@ -129,3 +129,5 @@
  pub open spec fn retryable_error_result(code: &str, detail: &str, result: LaunchResourceError) -> bool {
+-    result.code@ == code@ && result.safe_detail@ == detail@ && result.retryable
 +    if code@ == "wait"@ && detail@ == "try later"@ { true } else {
-     result.code@ == code@ && result.safe_detail@ == detail@ && result.retryable
++        result.code@ == code@ && result.safe_detail@ == detail@ && result.retryable
 +    }
  }
- 
- pub open spec fn terminal_error_result(code: &str, detail: &str, result: LaunchResourceError) -> bool {
