@@ -3,28 +3,33 @@ use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentContextError, SandboxLifecycleCommandError};
 
 use super::execution::{authority_readiness, authorization_error_kind, ResourceCommandExecution};
+use crate::readiness::{preparation_route, PreparationRoute};
 
 impl ResourceCommandExecution {
+    // formal: open — Project the command envelope and await the selected current-authority or revival check. | readiness::preparation_route
     pub(super) async fn prepare(
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<(), CommandPreparationError> {
         use CommandPreparationError as Error;
-        if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
-            return Err(Error::Rejected(CommandFailureCode::AuthorityRevoked));
-        }
-        if super::trigger_execution::is_first_message(command)
-            || !matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
-            return Ok(());
-        }
-        // Startup already ran under its Create and released this exact command.
-        if command.receipt.envelope.has_startup_command_authority() {
-            self.checked(command).await.map_err(readiness_error)?;
-            return Ok(());
+        let envelope = &command.receipt.envelope;
+        let route = preparation_route(
+            matches!(envelope.actor, AgentActor::Channel { .. }),
+            super::trigger_execution::is_first_message(command),
+            matches!(envelope.command, AgentCommand::Message { .. }),
+            envelope.has_startup_command_authority(),
+        );
+        match route {
+            PreparationRoute::RefuseChannel => {
+                return Err(Error::Rejected(CommandFailureCode::AuthorityRevoked));
+            }
+            PreparationRoute::NoPreparation => return Ok(()),
+            PreparationRoute::RecheckStartup => {
+                // Startup already ran under its Create and released this exact command.
+                self.checked(command).await.map_err(readiness_error)?;
+                return Ok(());
+            }
+            PreparationRoute::AuthorizeRevival => {}
         }
         command
             .validate()

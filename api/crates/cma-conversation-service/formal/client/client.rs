@@ -29,4 +29,23 @@ pub fn control_requires_exact_active_turn() {
     assert(same && !other && !missing); // checks current_control_target with control_requires_exact_active_turn in control_requires_matching_turn
 }
 
+pub fn mismatched_turn_prevents_dispatch() {
+    let expected = ReadbackIdentity { key: "key", target_turn: Some(12) };
+    let current = ReadbackIdentity { key: "key", target_turn: Some(13) };
+    let state = ReadbackState { valid: true, same_receipt: true, same_claim: true, dispatched: false, terminal: false };
+    let result = dispatchable_readback(expected, current, state);
+    assert(!result); // checks matching_command_readback with mismatched_turn_prevents_dispatch in readback_requires_the_exact_live_claim
+}
+
+pub fn exact_readback_target() {
+    let absent = equal_target_turn(None, None);
+    let changed = equal_target_turn(Some(2), Some(3));
+    assert(absent && !changed); // checks equal_readback_target with exact_readback_target in readback_requires_the_exact_live_claim
+}
+
+pub fn channel_refusal_precedes_startup_and_first_message() {
+    let result = preparation_route(true, true, true, true);
+    assert(result is RefuseChannel); // checks preparation_route_rule with channel_refusal_precedes_startup_and_first_message in preparation_selects_the_exact_route
+}
+
 } // verus!

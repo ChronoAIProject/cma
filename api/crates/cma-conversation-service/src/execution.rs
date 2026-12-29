@@ -9,7 +9,10 @@ use layer2_core::sandbox::{
     SandboxStatus,
 };
 
-use crate::readiness::{lineage_readiness, CommandTarget, LineageFacts, LineageReadiness};
+use crate::readiness::{
+    dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
+    ReadbackIdentity, ReadbackState,
+};
 
 pub struct ResourceCommandExecution {
     pub source_guard: Option<Arc<dyn CommandSourceGuard>>,
@@ -182,6 +185,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         self.execute_with_authority(command, None).await
     }
 
+    // formal: open — Retrieve the latest durable receipt and recheck async custody before applying the readback rule. | readiness::dispatchable_readback
     async fn execute_with_authority(
         &self,
         command: &AdmittedAgentCommand,
@@ -227,15 +231,23 @@ impl AgentCommandExecution for ResourceCommandExecution {
         else {
             return CommandAttempt::Retry;
         };
-        if current.validate().is_err()
-            || current.receipt != command.receipt
-            || current.key_sha256 != command.key_sha256
-            || current.target_turn != command.target_turn
-            || current.work.lease.as_ref().map(|lease| &lease.claim)
-                != command.work.lease.as_ref().map(|lease| &lease.claim)
-            || current.work.dispatch.is_some()
-            || current.status.is_terminal()
-        {
+        let expected = ReadbackIdentity {
+            key: &command.key_sha256,
+            target_turn: command.target_turn,
+        };
+        let observed = ReadbackIdentity {
+            key: &current.key_sha256,
+            target_turn: current.target_turn,
+        };
+        let state = ReadbackState {
+            valid: current.validate().is_ok(),
+            same_receipt: current.receipt == command.receipt,
+            same_claim: current.work.lease.as_ref().map(|lease| &lease.claim)
+                == command.work.lease.as_ref().map(|lease| &lease.claim),
+            dispatched: current.work.dispatch.is_some(),
+            terminal: current.status.is_terminal(),
+        };
+        if !dispatchable_readback(expected, observed, state) {
             return CommandAttempt::Retry;
         }
         self.execute_current(&authority, &current).await

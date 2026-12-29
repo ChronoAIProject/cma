@@ -39,4 +39,34 @@ pub open spec fn lineage_readiness_rule(facts: &LineageFacts, result: LineageRea
     &&& (result is Eligible) == (retained && !prepare && !wait && current)
 }
 
+pub open spec fn equal_readback_target(current: Option<u64>, expected: Option<u64>) -> bool {
+    current == expected
+}
+
+pub open spec fn matching_command_readback(
+    expected: &ReadbackIdentity,
+    current: &ReadbackIdentity,
+    state: ReadbackState,
+    result: bool,
+) -> bool {
+    let same_target = (current.key@, current.target_turn) == (expected.key@, expected.target_turn);
+    let same_work = state.same_receipt && state.same_claim;
+    let runnable = state.valid && !(state.dispatched || state.terminal);
+    result == (runnable && same_work && same_target)
+}
+
+pub open spec fn preparation_route_rule(
+    channel: bool,
+    first: bool,
+    message: bool,
+    startup: bool,
+    result: PreparationRoute,
+) -> bool {
+    let eligible = !channel && message && !first;
+    &&& (result is RefuseChannel) == channel
+    &&& (result is NoPreparation) == (!channel && !eligible)
+    &&& (result is RecheckStartup) == (eligible && startup)
+    &&& (result is AuthorizeRevival) == (eligible && !startup)
+}
+
 } // verus!

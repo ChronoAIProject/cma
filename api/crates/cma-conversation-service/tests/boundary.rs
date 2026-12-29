@@ -1,5 +1,7 @@
 use cma_conversation_service::readiness::{
-    control_target_is_current, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
+    control_target_is_current, dispatchable_readback, equal_target_turn, lineage_readiness,
+    preparation_route, CommandTarget, LineageFacts, LineageReadiness, PreparationRoute,
+    ReadbackIdentity, ReadbackState,
 };
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
@@ -65,4 +67,100 @@ fn control_requires_matching_turn() {
         target_turn: Some(8),
     };
     assert_eq!(lineage_readiness(facts), LineageReadiness::Eligible);
+}
+
+#[test]
+fn readback_requires_the_exact_live_claim() {
+    let expected = ReadbackIdentity {
+        key: "key",
+        target_turn: Some(12),
+    };
+    let exact = ReadbackIdentity {
+        key: "key",
+        target_turn: Some(12),
+    };
+    let foreign = ReadbackIdentity {
+        key: "other",
+        target_turn: Some(12),
+    };
+    let another_turn = ReadbackIdentity {
+        key: "key",
+        target_turn: Some(13),
+    };
+    let state = ReadbackState {
+        valid: true,
+        same_receipt: true,
+        same_claim: true,
+        dispatched: false,
+        terminal: false,
+    };
+    assert!(dispatchable_readback(expected, exact, state));
+    assert!(!dispatchable_readback(expected, foreign, state));
+    assert!(!dispatchable_readback(expected, another_turn, state));
+    assert!(!dispatchable_readback(
+        expected,
+        exact,
+        ReadbackState {
+            valid: false,
+            ..state
+        }
+    ));
+    assert!(!dispatchable_readback(
+        expected,
+        exact,
+        ReadbackState {
+            same_receipt: false,
+            ..state
+        }
+    ));
+    assert!(!dispatchable_readback(
+        expected,
+        exact,
+        ReadbackState {
+            same_claim: false,
+            ..state
+        }
+    ));
+    assert!(!dispatchable_readback(
+        expected,
+        exact,
+        ReadbackState {
+            dispatched: true,
+            ..state
+        }
+    ));
+    assert!(!dispatchable_readback(
+        expected,
+        exact,
+        ReadbackState {
+            terminal: true,
+            ..state
+        }
+    ));
+    assert!(equal_target_turn(None, None));
+    assert!(!equal_target_turn(Some(12), None));
+}
+
+#[test]
+fn preparation_selects_the_exact_route() {
+    assert_eq!(
+        preparation_route(true, true, true, true),
+        PreparationRoute::RefuseChannel
+    );
+    assert_eq!(
+        preparation_route(false, true, true, true),
+        PreparationRoute::NoPreparation
+    );
+    assert_eq!(
+        preparation_route(false, false, false, true),
+        PreparationRoute::NoPreparation
+    );
+    assert_eq!(
+        preparation_route(false, false, true, true),
+        PreparationRoute::RecheckStartup
+    );
+    assert_eq!(
+        preparation_route(false, false, true, false),
+        PreparationRoute::AuthorizeRevival
+    );
 }

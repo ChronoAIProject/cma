@@ -96,3 +96,74 @@ pub fn control_target_is_current(target: Option<u64>, current: Option<u64>) -> b
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReadbackIdentity<'a> {
+    pub key: &'a str,
+    pub target_turn: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReadbackState {
+    pub valid: bool,
+    pub same_receipt: bool,
+    pub same_claim: bool,
+    pub dispatched: bool,
+    pub terminal: bool,
+}
+
+// Rule — A post-claim read may drive only the same valid and still unbound command.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures matching_command_readback(&expected, &current, state, result)))]
+pub fn dispatchable_readback(
+    expected: ReadbackIdentity<'_>,
+    current: ReadbackIdentity<'_>,
+    state: ReadbackState,
+) -> bool {
+    state.valid
+        && state.same_receipt
+        && current.key == expected.key
+        && equal_target_turn(current.target_turn, expected.target_turn)
+        && state.same_claim
+        && !state.dispatched
+        && !state.terminal
+}
+
+// Rule — Retain exact target identity, including the absence of a target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == equal_readback_target(current, expected)))]
+pub fn equal_target_turn(current: Option<u64>, expected: Option<u64>) -> bool {
+    match (current, expected) {
+        (Some(current), Some(expected)) => current == expected,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationRoute {
+    RefuseChannel,
+    NoPreparation,
+    RecheckStartup,
+    AuthorizeRevival,
+}
+
+// Rule — Only an ordinary non-startup message needs fresh revival authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preparation_route_rule(channel, first_message, message, startup, result)))]
+pub fn preparation_route(
+    channel: bool,
+    first_message: bool,
+    message: bool,
+    startup: bool,
+) -> PreparationRoute {
+    if channel {
+        PreparationRoute::RefuseChannel
+    } else if first_message || !message {
+        PreparationRoute::NoPreparation
+    } else if startup {
+        PreparationRoute::RecheckStartup
+    } else {
+        PreparationRoute::AuthorizeRevival
+    }
+}
