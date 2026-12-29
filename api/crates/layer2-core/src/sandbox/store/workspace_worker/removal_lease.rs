@@ -65,6 +65,58 @@ mod tests {
     use crate::WorkspaceProfileId;
 
     #[test]
+    fn removal_restart_preserves_canonical_identity_and_cutoff() {
+        let mut workspace = workspace(
+            &sandbox(),
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_removal_restart".into()),
+                revision: 1,
+            },
+        );
+        workspace
+            .transition(WorkspaceStatus::Removing, NOW.into(), None)
+            .unwrap();
+        workspace.revision = 8;
+        let mut incumbent = ActiveOpLease::successor(
+            None,
+            format!("workspace:{}:remove:8", workspace.id),
+            MajorOpKind::RemoveWorkspace,
+            "fixture-incumbent".into(),
+            0,
+        )
+        .unwrap();
+        assert!(workspace.has_valid_removal_lease(&incumbent));
+        for invalid in ["0", "08", "+8", "9", "18446744073709551616"] {
+            incumbent.op_id = format!("workspace:{}:remove:{invalid}", workspace.id);
+            assert!(!workspace.has_valid_removal_lease(&incumbent), "{invalid}");
+        }
+        incumbent.op_id = format!("workspace:{}:remove:8", workspace.id);
+
+        assert!(workspace
+            .restart_undispatched_removal(&incumbent, "replacement", incumbent.deadline_at_ms - 1)
+            .is_none());
+        assert!(workspace
+            .restart_undispatched_removal(&incumbent, "", incumbent.deadline_at_ms)
+            .is_none());
+        let restarted = workspace
+            .restart_undispatched_removal(&incumbent, "replacement", incumbent.deadline_at_ms)
+            .unwrap();
+        assert_eq!(
+            restarted.op_id,
+            format!("workspace:{}:remove-after:1", workspace.id)
+        );
+        assert_eq!(restarted.originating_fence(), 2);
+        assert_eq!(restarted.op_fence, 2);
+        assert_eq!(restarted.owner_member, "replacement");
+        assert_eq!(restarted.lease_until_ms, incumbent.deadline_at_ms + 5_000);
+        assert_eq!(restarted.deadline_at_ms, incumbent.deadline_at_ms + 180_000);
+        assert!(workspace.has_valid_removal_lease(&restarted));
+        assert!(workspace
+            .restart_undispatched_removal(&incumbent, "replacement", i64::MAX)
+            .is_none());
+    }
+
+    #[test]
     fn workspace_removal_lease_binds_the_workspace_and_original_fence() {
         let mut workspace = workspace(
             &sandbox(),
