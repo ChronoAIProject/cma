@@ -16,7 +16,11 @@ pub open spec fn failed_dispatch_plan_rule(exact: bool, state: &PhaseState, limi
     &&& (result is SettleReservedAsNotStarted) == (exact && state is Reserved)
     &&& (result is ReconciliationRequired) == (exact && (state is InFlight || exceeds_limit))
     &&& (result is ReturnSettled) == (exact && state is Settled && !exceeds_limit)
-    &&& result is ReturnSettled ==> result->ReturnSettled_0 == state->Settled_0
+    &&& match (result, state) {
+        (FailedDispatchPlan::ReturnSettled(effect), PhaseState::Settled(stored)) => effect == *stored,
+        (FailedDispatchPlan::ReturnSettled(_), _) => false,
+        _ => true,
+    }
 }
 
 pub open spec fn funding_reconciliation_rule(exact: bool, terminal: bool, state: &PhaseState, result: FundingReconciliation) -> bool {
