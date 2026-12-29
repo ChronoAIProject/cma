@@ -162,8 +162,12 @@ pub trait GuildWorkDesk: Send + Sync {
     async fn take(&self, run: &GuildRun) -> GuildTakeAnswer;
     /// Prepare the exact request for durable replay. The recipient comes
     /// only from the workspace that gave the work.
-    async fn prepare_question(&self, _run: &GuildRun, _text: &str) -> Option<String> {
-        None
+    async fn prepare_question(
+        &self,
+        _run: &GuildRun,
+        _text: &str,
+    ) -> Result<String, GuildTakeRefusal> {
+        Err(GuildTakeRefusal::Other)
     }
     async fn post_question(&self, _run: &GuildRun, _request: &str) -> GuildQuestionReply {
         GuildQuestionReply::Refused

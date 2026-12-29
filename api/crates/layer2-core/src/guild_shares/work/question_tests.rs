@@ -225,6 +225,7 @@ async fn guild_question_reservation_fences_stale_workers_and_expires_on_rollback
     w.rows.advance(5);
     let stale = w.rows.claim().await.unwrap().unwrap();
     let q = GuildQuestion {
+        renew_until: stale.held_until(),
         fingerprint: "same".into(),
         state: GuildQuestionState::Pending("screened".into()),
     };
@@ -278,4 +279,27 @@ async fn guild_question_directions_bind_this_turn_before_untrusted_text() {
     assert!(before.contains("end this turn"));
     assert!(!before.contains(&row.ask_key) && !before.contains(RUN));
     assert!(!after.contains(&reference));
+}
+
+#[tokio::test]
+async fn guild_question_bounds_renewals_even_when_the_turn_never_finishes() {
+    let w = World::working().await;
+    w.question("Which?").await.unwrap();
+    w.pass(2 * HOLD_SECONDS).await;
+    assert!(!w.launches.stops.lock().unwrap().is_empty());
+    let calls = w.desk.heard();
+    assert!(calls.len() <= 4);
+    assert!(calls
+        .iter()
+        .all(|call| call == "ask Which?" || call == "keep working"));
+}
+
+#[tokio::test]
+async fn guild_question_revocation_before_the_tool_suppresses_a_racing_final_reply() {
+    let w = World::working().await;
+    w.launches.change(|o| o.grant_ended = true);
+    assert_eq!(w.question("Which?").await, Err(Error::GrantEnded));
+    w.finished();
+    w.pass(10).await;
+    assert_eq!(w.desk.heard(), [given_back(ending::GRANT_ENDED, false)]);
 }

@@ -6,7 +6,7 @@ use crate::{
         launch::{GuildLaunchOutcome, GuildLaunchUseState},
         work::{
             task_parts::QUESTION_BYTES, GuildQuestion, GuildQuestionReply as Reply,
-            GuildQuestionState as State, GuildRunEnd, GuildTurnLeft,
+            GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal, GuildTurnLeft,
         },
         GuildShareError, GuildShareId,
     },
@@ -126,6 +126,7 @@ impl GuildRunner {
             Reply::Posted(id) => State::Posted(id),
         };
         let receipt = GuildQuestion {
+            renew_until: question.renew_until,
             fingerprint: question.fingerprint.clone(),
             state,
         };
@@ -215,16 +216,25 @@ impl GuildQuestionTool for GuildRunner {
             return previous.result();
         }
         let state = match self.screen.screened(text).await {
-            Some(clean) if !clean.trim().is_empty() && clean.len() <= QUESTION_BYTES => self
-                .desk
-                .prepare_question(&run, &clean)
-                .await
-                .map_or(State::Refused, State::Pending),
+            Some(clean) if !clean.trim().is_empty() && clean.len() <= QUESTION_BYTES => {
+                self.desk.prepare_question(&run, &clean).await.map_or_else(
+                    |why| match why {
+                        GuildTakeRefusal::Over | GuildTakeRefusal::NotConnected => State::Over,
+                        GuildTakeRefusal::Limit => State::Limit,
+                        _ => State::Refused,
+                    },
+                    State::Pending,
+                )
+            }
             _ => State::Screen,
         };
         // Screening and looking up the recipient can outlive a turn.
         self.check_question(caller, &run).await?;
-        let question = GuildQuestion { fingerprint, state };
+        let question = GuildQuestion {
+            renew_until: run.held_until(),
+            fingerprint,
+            state,
+        };
         let Some(claimed) = self.rows.reserve_question(&run, &question).await? else {
             let latest = self.rows.get(&run.share_id).await?.ok_or(Error::Lost)?;
             if latest.ask_key != run.ask_key {
@@ -240,7 +250,11 @@ impl GuildQuestionTool for GuildRunner {
         let (receipt, wait) = self.deliver(&claimed, &question).await?;
         // The worker holds the lease until the turn ends, even if the
         // workspace already answered. Never pause a running turn.
-        let wait = wait.unwrap_or(PAUSE);
+        let wait = if matches!(receipt.state, State::Over) {
+            std::time::Duration::ZERO
+        } else {
+            wait.unwrap_or(PAUSE)
+        };
         self.rows.rest(&claimed, wait, false).await?;
         receipt.result()
     }

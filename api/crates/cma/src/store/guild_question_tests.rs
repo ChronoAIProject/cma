@@ -25,6 +25,7 @@ fn guild_question_records_read_old_rows_and_recover_both_sides_of_a_pause() {
         GuildQuestionState::Over,
     ] {
         let q = GuildQuestion {
+            renew_until: 30,
             fingerprint: "f".repeat(64),
             state,
         };
@@ -54,6 +55,7 @@ fn guild_question_records_read_old_rows_and_recover_both_sides_of_a_pause() {
 fn guild_question_reservation_checks_the_live_hold_and_fences_previous_claims() {
     let run = read(row()).unwrap();
     let q = GuildQuestion {
+        renew_until: 30,
         fingerprint: "f".repeat(64),
         state: GuildQuestionState::Pending("$text".into()),
     };

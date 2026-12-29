@@ -159,9 +159,13 @@ impl GuildWorkDesk for Desk {
         answer
     }
 
-    async fn prepare_question(&self, run: &GuildRun, text: &str) -> Option<String> {
+    async fn prepare_question(
+        &self,
+        run: &GuildRun,
+        text: &str,
+    ) -> Result<String, GuildTakeRefusal> {
         assert_eq!(run.hold, Some(hold()));
-        Some(text.into())
+        Ok(text.into())
     }
 
     async fn post_question(&self, run: &GuildRun, request: &str) -> GuildQuestionReply {

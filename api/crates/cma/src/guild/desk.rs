@@ -1,8 +1,8 @@
 //! Guild's work as this service's Agents take it and give it up: asking
 //! for a work item, saying that it is still held, and saying how it
-//! ended. Paths, bodies and error codes are Guild's `v1.0.0-draft.6`.
+//! ended. The question and pause shapes follow Guild's `v1.0.0-draft.10`.
 //!
-//! Every call about held work carries the number Guild gave with it, and
+//! Run operations carry the fence. A question carries the acting run and
 //! is made as the Agent the share is listed as. Nothing Guild writes for
 //! people is read out of a refusal, and no address in what Guild sends is
 //! ever called.
@@ -148,18 +148,23 @@ impl GuildWorkDesk for GuildAgentDirectory {
         }
     }
 
-    async fn prepare_question(&self, run: &GuildRun, text: &str) -> Option<String> {
-        let held = run.hold.as_ref()?;
+    async fn prepare_question(
+        &self,
+        run: &GuildRun,
+        text: &str,
+    ) -> Result<String, GuildTakeRefusal> {
+        let held = run.hold.as_ref().ok_or(GuildTakeRefusal::Over)?;
         // Repeating the original claim reads the same briefing only while
         // this run is active. No member id is kept on ordinary run rows.
-        let GuildTakeAnswer::Taken { hold, task } = self.take(run).await else {
-            return None;
+        let member = match self.take(run).await {
+            GuildTakeAnswer::Taken { hold, task } if held == &hold => {
+                task.originator.ok_or(GuildTakeRefusal::Other)?
+            }
+            GuildTakeAnswer::Taken { .. } => return Err(GuildTakeRefusal::Over),
+            GuildTakeAnswer::Refused(why) => return Err(why),
+            GuildTakeAnswer::Later(_) => return Err(GuildTakeRefusal::Other),
         };
-        if held != &hold {
-            return None;
-        }
-        let member = task.originator?;
-        Some(json!({"to":{"type":"member","id":member},"text":text}).to_string())
+        Ok(json!({"to":{"type":"member","id":member},"text":text}).to_string())
     }
 
     async fn post_question(&self, run: &GuildRun, request: &str) -> GuildQuestionReply {

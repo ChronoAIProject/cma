@@ -118,6 +118,9 @@ pub struct GuildRunHold {
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuildQuestion {
+    /// End renewals if the turn has still not stopped by the end of
+    /// the lease it held when asking. Subsequent keeps never move this.
+    pub renew_until: u64,
     pub fingerprint: String,
     pub state: GuildQuestionState,
 }

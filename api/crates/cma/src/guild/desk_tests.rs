@@ -819,6 +819,7 @@ async fn guild_question_rejects_another_ticket_or_fence_and_classifies_refusals(
         reply(201, Some(JSON), wrong),
         reply(201, Some(JSON), changed),
         given("active"),
+        over(),
         refused(409, "limit_reached", json!({})),
         over(),
         waiting(refused(429, "rate_limited", json!({})), "11"),
@@ -826,8 +827,16 @@ async fn guild_question_rejects_another_ticket_or_fence_and_classifies_refusals(
     ])
     .await;
     let run = run(Some(held()));
-    for _ in 0..3 {
-        assert!(guild.client.prepare_question(&run, "What?").await.is_none());
+    for refusal in [
+        GuildTakeRefusal::Other,
+        GuildTakeRefusal::Over,
+        GuildTakeRefusal::Other,
+        GuildTakeRefusal::Over,
+    ] {
+        assert_eq!(
+            guild.client.prepare_question(&run, "What?").await,
+            Err(refusal)
+        );
     }
     for expected in [
         GuildQuestionReply::Limit,
