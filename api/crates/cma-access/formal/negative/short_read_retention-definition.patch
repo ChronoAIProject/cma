@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -209,7 +209,7 @@
+@@ -250,7 +250,7 @@
  }
 
  pub open spec fn short_read_retention(out: CapabilityGrant) -> bool {
@@ -8,4 +8,4 @@
 +    capability_groups(out, (true, true, false, true), (false, false, false), (false, false, false))
  }
 
- pub open spec fn selected_key_rule<T>(granted: bool, key: T, selected: Option<T>) -> bool {
+ pub open spec fn short_read_projection(retained: CapabilityGrant, out: CapabilityGrant) -> bool {

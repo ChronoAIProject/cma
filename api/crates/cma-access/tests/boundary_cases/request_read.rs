@@ -79,6 +79,14 @@ async fn short_read_authority_never_inherits_owner_write_capabilities_or_unbound
     assert!(expired.capabilities().next().is_none());
     let expired_context = read_context(now - Duration::from_secs(1));
     assert!(!expired_context.validate_principal());
+    let mut no_grant = read_context(now + Duration::from_secs(30));
+    no_grant.caller.authorization = Authorization::none();
+    let hidden =
+        AccessDecision::evaluate(&no_grant, &scope, &[], AccessPurpose::Read, now).unwrap();
+    assert_eq!(
+        hidden.require(ResourceCapability::ViewHistory),
+        Err(AccessError::NotFound)
+    );
 }
 
 #[tokio::test(start_paused = true)]

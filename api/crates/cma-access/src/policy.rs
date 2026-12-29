@@ -83,7 +83,7 @@ impl AccessDecision {
 
     /// The caller must read current ownership, shares and isolation from the
     /// resource policy store for each decision. Historical audit is not a store.
-    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | short_read_allowed checks eligibility, short_read_grant selects the retained fields and earliest_deadline selects the clock bounds. BTreeSet::retain and the enum projection remain open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | short_read_allowed checks eligibility, retain_short_read proves the exact grant intersection and earliest_deadline selects the clock bounds. The SystemTime and Tokio Instant projection and cma-types credential variant extraction remain open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn evaluate(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -93,16 +93,14 @@ impl AccessDecision {
     ) -> Result<Self, AccessError> {
         let super::CredentialSource::RequestBoundRead { expires_at } = context.credential_source
         else {
-            return Self::evaluate_authority(context, scope, shares, purpose, now);
+            return Self::evaluate_authority(context, scope, shares, purpose, now)
+                .map(|(result, _)| result);
         };
         if !rules::short_read_allowed(matches!(purpose, AccessPurpose::Read), expires_at > now) {
             return Ok(Self::EMPTY);
         }
-        let mut result = Self::evaluate_authority(context, scope, shares, purpose, now)?;
-        let short_read = rules::short_read_grant();
-        result
-            .capabilities
-            .retain(|capability| enabled(short_read).any(|selected| selected == *capability));
+        let (mut result, granted) = Self::evaluate_authority(context, scope, shares, purpose, now)?;
+        result.capabilities = enabled(rules::retain_short_read(granted)).collect();
         result.independent.clear();
         if let Some(deadline) = context.credential_deadline() {
             result.deadline = Some(earliest_clock_deadline(result.deadline, deadline));
@@ -118,10 +116,10 @@ impl AccessDecision {
         shares: &[ResourceShare],
         purpose: AccessPurpose,
         now: SystemTime,
-    ) -> Result<Self, AccessError> {
+    ) -> Result<(Self, CapabilityGrant), AccessError> {
         let mut result = Self::EMPTY;
         if !context.validate_principal() {
-            return Ok(result);
+            return Ok((result, rules::NO_GRANT));
         }
         let authority = &context.caller.authorization;
         let same_owner = matches!(&scope.owner, ResourceOwner::Person { subject }
@@ -143,7 +141,7 @@ impl AccessDecision {
                 result.capabilities.extend(enabled(granted));
                 result.independent = result.capabilities.clone();
                 result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
-                return Ok(result);
+                return Ok((result, granted));
             }
             AuthorityOpening::Scoped {
                 independent,
@@ -154,7 +152,7 @@ impl AccessDecision {
         result.observe_independent(super::ResourceAuthorizationBasis::GlobalOperator);
         if !read_grants {
             result.capabilities = result.independent.clone();
-            return Ok(result);
+            return Ok((result, grants));
         }
         let mut needs_revalidation = false;
         if let ResourceOwner::Organization { subject } = &scope.owner {
@@ -272,7 +270,7 @@ impl AccessDecision {
         if rules::needs_revalidation(!result.capabilities.is_empty(), needs_revalidation) {
             return Err(AccessError::RevalidationRequired);
         }
-        Ok(result)
+        Ok((result, grants))
     }
 
     /// Retained owner-only boundaries use the same personal policy while their

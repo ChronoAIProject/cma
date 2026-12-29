@@ -416,7 +416,7 @@ pub fn authority_opening(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const NO_GRANT: CapabilityGrant = CapabilityGrant {
+pub(crate) const NO_GRANT: CapabilityGrant = CapabilityGrant {
     view_details: false,
     view_history: false,
     view_artifacts: false,
@@ -481,6 +481,17 @@ pub fn short_read_grant() -> CapabilityGrant {
         view_details: true,
         view_history: true,
         ..NO_GRANT
+    }
+}
+
+// Rule — A short read can retain live details and history only when the
+// underlying authority already has them.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures short_read_projection(retained, out)))]
+pub fn retain_short_read(retained: CapabilityGrant) -> CapabilityGrant {
+    CapabilityGrant {
+        view_details: retained.view_details,
+        view_history: retained.view_history,
+        ..short_read_grant()
     }
 }
 

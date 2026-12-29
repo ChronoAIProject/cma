@@ -253,6 +253,15 @@ pub open spec fn short_read_retention(out: CapabilityGrant) -> bool {
     capability_groups(out, (true, true, false, false), (false, false, false), (false, false, false))
 }
 
+pub open spec fn short_read_projection(retained: CapabilityGrant, out: CapabilityGrant) -> bool {
+    capability_groups(
+        out,
+        (retained.view_details, retained.view_history, false, false),
+        (false, false, false),
+        (false, false, false),
+    )
+}
+
 pub open spec fn selected_key_rule<T>(granted: bool, key: T, selected: Option<T>) -> bool {
     &&& (selected is Some <==> granted)
     &&& (granted ==> selected == Some(key))

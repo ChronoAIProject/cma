@@ -7,6 +7,17 @@ pub fn check_short_read_retention() {
     assert(!read.manage_sandbox && !read.manage_bridge && !read.manage_sharing);
 }
 
+pub fn check_short_read_projection() {
+    let management = binding_grant(true);
+    let hidden = retain_short_read(management);
+    assert(!hidden.view_details && !hidden.view_history); // checks short_read_projection with check_short_read_projection in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    assert(!hidden.manage_sandbox);
+    let personal = owner_grant();
+    let restricted = retain_short_read(personal);
+    assert(restricted.view_details && restricted.view_history && !restricted.view_files);
+    assert(!restricted.manage_sharing && !restricted.interact);
+}
+
 pub fn check_view_grant_result() {
     let narrow = view_grant(false);
     assert(narrow.view_details && narrow.view_history && narrow.view_artifacts && !narrow.view_files); // checks view_grant_result with check_view_grant_result in authorization::capability_profiles_preserve_exact_grant_sets
