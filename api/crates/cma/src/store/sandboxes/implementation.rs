@@ -4,6 +4,15 @@ use layer2_core::sandbox::RetainedReopenPath;
 
 #[async_trait::async_trait]
 impl SandboxStore for MongoSandboxStore {
+    async fn approval_key_allowed(
+        &self,
+        sandbox: &layer2_core::SandboxId,
+        key: &str,
+        hash: Option<&str>,
+    ) -> Result<bool, SandboxStoreError> {
+        crate::store::sandbox_credentials::approval::check_snapshot(self, sandbox, key, hash).await
+    }
+
     async fn owner_capacity(
         &self,
         owner: &SubjectId,

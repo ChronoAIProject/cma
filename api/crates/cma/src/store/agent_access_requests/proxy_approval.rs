@@ -1,11 +1,7 @@
-//! The Sandbox is the credential boundary, including every sibling Agent.
+//! Additional scope and consent checks for service access.
 use super::*;
-use crate::store::sandbox_credentials::{
-    self as custody, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
-};
-use layer2_core::sandbox::agent_access::ApprovingKey;
-use layer2_core::sandbox::{Sandbox, SandboxCredentialSource};
-use mongodb::bson::Document;
+use crate::store::sandbox_credentials::approval::{check_origin, OriginCheck};
+use layer2_core::sandbox::{agent_access::ApprovingKey, Sandbox};
 use sha2::{Digest, Sha256};
 use std::time::SystemTime;
 
@@ -56,18 +52,6 @@ impl<'a> Approver<'a> {
     }
 }
 
-pub(crate) fn allows_agent_approve_own_sandbox<'a>(
-    key: &str,
-    hash: &str,
-    held: impl IntoIterator<Item = &'a str>,
-    unresolved: bool,
-) -> bool {
-    let own = held
-        .into_iter()
-        .any(|id| id == key || id.strip_prefix("provided-") == Some(hash));
-    !unresolved && !own
-}
-
 pub(super) fn plain_approval(connection: bool, scope: &[ServiceId]) -> bool {
     !connection
         && !scope
@@ -90,80 +74,25 @@ pub(super) fn exact_scope(
     services.iter().map(|s| s.as_str()).eq(expected)
 }
 
-pub(in crate::store) async fn check_origin(
+async fn require_outside_key(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     proof: &ApprovingKey,
     session: &mut ClientSession,
 ) -> TxResult<()> {
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    let target = sandbox.id.as_str();
-    let intent = database
-        .collection::<Document>(custody::issuance::COLLECTION)
-        .find_one(doc! {"_id":target})
-        .session(&mut *session)
-        .await?
-        .map(custody::decode_issuance_record)
-        .transpose()
-        .map_err(|_| AgentAccessError::Unavailable)?;
-    let unresolved = match intent {
-        Some(row) => {
-            row.owner != sandbox.owner
-                || row.sandbox_id != sandbox.id
-                || row.state == crate::sandbox::IssuanceState::Unknown
-        }
-        None => store
-            .sandboxes
-            .find_one(doc! {"_id":target,"credential_issuance_fence":{"$exists":true,"$ne":0}})
-            .projection(doc! {"_id":1})
-            .session(&mut *session)
-            .await?
-            .is_some(),
-    };
-    let credential = &sandbox.credential;
-    let mut held: Vec<_> = credential
-        .current
-        .iter()
-        .chain(&credential.pending)
-        .map(|v| v.provider_key_id.clone())
-        .chain(
-            credential
-                .revoke_debt
-                .iter()
-                .map(|v| v.provider_key_id.clone()),
-        )
-        .collect();
-    if let SandboxCredentialSource::Provided { key_sha256 } = &credential.source {
-        held.push(format!("provided-{key_sha256}"));
-    }
-    // Include durably accepted material awaiting publication and detached revocation work.
-    let supplied = format!("provided-{}", proof.key_sha256);
-    for name in [SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS] {
-        if let Some(row) = database
-            .collection::<Document>(name)
-            .find_one(
-                doc! {"sandbox_id":target,"provider_key_id":{"$in":[&proof.key_id,&supplied]}},
-            )
-            .projection(doc! {"provider_key_id":1})
-            .session(&mut *session)
-            .await?
-        {
-            held.push(
-                row.get_str("provider_key_id")
-                    .map_err(|_| AgentAccessError::Unavailable)?
-                    .to_owned(),
-            );
-        }
-    }
-    if !allows_agent_approve_own_sandbox(
+    match check_origin(
+        store,
+        sandbox,
         &proof.key_id,
-        &proof.key_sha256,
-        held.iter().map(String::as_str),
-        unresolved,
-    ) {
-        return Err(AgentAccessError::Forbidden.into());
+        Some(&proof.key_sha256),
+        session,
+    )
+    .await?
+    {
+        OriginCheck::Allowed => Ok(()),
+        OriginCheck::Refused => Err(AgentAccessError::Forbidden.into()),
+        OriginCheck::InvalidRecord => Err(AgentAccessError::Unavailable.into()),
     }
-    Ok(())
 }
 
 pub(super) async fn check_key(
@@ -185,7 +114,7 @@ pub(super) async fn check_key(
     {
         return Err(AgentAccessError::Forbidden.into());
     }
-    check_origin(store, sandbox, proof, session).await
+    require_outside_key(store, sandbox, proof, session).await
 }
 
 impl ApprovalCatalog {
@@ -208,7 +137,7 @@ impl ApprovalSelection<'_> {
             let snapshot =
                 validate_lineage_transaction(store, &record.requester, session, false).await?;
             // The stored services already match the retry. Later grants can widen the Sandbox.
-            check_origin(store, &snapshot.resource.lineage.sandbox, proof, session).await?;
+            require_outside_key(store, &snapshot.resource.lineage.sandbox, proof, session).await?;
         }
         Ok(())
     }

@@ -378,10 +378,20 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
 
 #[test]
 fn proxy_approval_accepts_an_outside_key_and_rejects_the_entire_target_sandbox() {
-    use super::super::proxy_approval::allows_agent_approve_own_sandbox;
+    use crate::store::sandbox_credentials::approval::allows_agent_approve_own_sandbox;
     let held = ["current", "pending", "revoking", "provided-supplied"];
     let allows =
-        |key, hash, unresolved| allows_agent_approve_own_sandbox(key, hash, held, unresolved);
+        |key, hash, unresolved| allows_agent_approve_own_sandbox(key, Some(hash), held, unresolved);
+    assert!(!allows_agent_approve_own_sandbox("", None, [], false));
+    assert!(!allows_agent_approve_own_sandbox(
+        "outside", None, held, false
+    ));
+    assert!(allows_agent_approve_own_sandbox(
+        "chat",
+        None,
+        ["current"],
+        false
+    ));
     assert!(allows("outside", "different", false));
     assert!(allows("other-sandbox", "different", false));
     for id in ["current", "pending", "revoking"] {
