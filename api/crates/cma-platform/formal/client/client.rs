@@ -466,6 +466,26 @@ pub fn check_budget_write() {
     assert(!denied);
 }
 
+pub fn check_budget_write_refusal(
+    compatible: bool, request_compatible: bool, cloud_compatible: bool,
+    includes_budget: bool, includes_requests: bool, includes_cloud: bool,
+) {
+    let foundation_missing = admit_budget_write(false, true, true, true, true, false, 3u8);
+    assert(foundation_missing == Err(3)); // checks budget_write_refusal_rule with check_budget_write_refusal in operator::budget_write_admission_requires_the_rollout_gates
+    let request_allowed = admit_budget_write(true, true, false, true, true, false, 3u8);
+    assert(request_allowed == Ok(()));
+    let cloud_blocked = admit_budget_write(true, true, false, true, false, true, 3u8);
+    assert(cloud_blocked == Err(3));
+    let result = admit_budget_write(
+        compatible, request_compatible, cloud_compatible,
+        includes_budget, includes_requests, includes_cloud, 3u8,
+    );
+    assert((result == Err(3)) <==>
+        ((!compatible && (includes_budget || includes_requests || includes_cloud))
+        || (includes_requests && !request_compatible)
+        || (includes_cloud && !cloud_compatible)));
+}
+
 
 pub fn check_workspace_name(bytes: &[u8]) {
     let actual = workspace_name(bytes);

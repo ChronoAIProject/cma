@@ -1082,6 +1082,7 @@ items = [
     "rules::TriggerPauseAudit::write",
     "rules::activity_range_bound",
     "rules::activity_range_start",
+    "rules::admit_budget_write",
     "rules::admit_switch_history",
     "rules::agent_content_refusal",
     "rules::agent_model",

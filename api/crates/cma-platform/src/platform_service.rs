@@ -203,7 +203,7 @@ impl PlatformSettingsService {
 
     fn check_budget_writes(&self, settings: &PlatformSettings) -> Result<(), CoreError> {
         let budget = &settings.model_budget;
-        if !crate::rules::budget_write_allowed(
+        crate::rules::admit_budget_write(
             self.model_budget_writes_enabled,
             self.model_request_budget_writes_enabled,
             self.platform_spend_writes_enabled,
@@ -213,10 +213,8 @@ impl PlatformSettingsService {
                 .platform
                 .as_ref()
                 .is_some_and(|platform| platform.cloud.is_some()),
-        ) {
-            return Err(CoreError::ModelBudgetWritesUnavailable);
-        }
-        Ok(())
+            CoreError::ModelBudgetWritesUnavailable,
+        )
     }
 
     async fn commit_settings(

@@ -337,6 +337,17 @@ pub open spec fn budget_write_rule(
         && (includes_cloud ==> cloud_compatible)
 }
 
+pub open spec fn budget_write_refusal_rule<E>(
+    compatible: bool, request_compatible: bool, cloud_compatible: bool,
+    includes_budget: bool, includes_requests: bool, includes_cloud: bool,
+    unavailable: E, result: Result<(), E>,
+) -> bool {
+    let allowed = ((includes_budget || includes_requests || includes_cloud) ==> compatible)
+        && (includes_requests ==> request_compatible)
+        && (includes_cloud ==> cloud_compatible);
+    (allowed ==> result == Ok(())) && (!allowed ==> result == Err(unavailable))
+}
+
 
 pub open spec fn alphanumeric(byte: u8) -> bool {
     48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122

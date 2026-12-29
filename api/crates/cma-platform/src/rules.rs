@@ -642,6 +642,30 @@ pub fn budget_write_allowed(
         && ((compatible && cloud_compatible) || !includes_cloud)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_write_refusal_rule(compatible, request_compatible, cloud_compatible, includes_budget, includes_requests, includes_cloud, unavailable, result)))]
+pub fn admit_budget_write<E>(
+    compatible: bool,
+    request_compatible: bool,
+    cloud_compatible: bool,
+    includes_budget: bool,
+    includes_requests: bool,
+    includes_cloud: bool,
+    unavailable: E,
+) -> Result<(), E> {
+    if budget_write_allowed(
+        compatible,
+        request_compatible,
+        cloud_compatible,
+        includes_budget,
+        includes_requests,
+        includes_cloud,
+    ) {
+        Ok(())
+    } else {
+        Err(unavailable)
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_name_rule(bytes@, result)))]
 pub fn workspace_name(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphanumeric() {
