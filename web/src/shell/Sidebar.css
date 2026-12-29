@@ -48,6 +48,11 @@
   border: 0;
   font: inherit;
   cursor: pointer;
+}
+.sidebar__toggle,
+.sidebar__search,
+.sidebar__link,
+.sidebar__sign-in {
   transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
 .sidebar__toggle {
@@ -238,7 +243,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar__toggle,
-  .sidebar__new,
   .sidebar__search,
   .sidebar__link,
   .sidebar__sign-in {

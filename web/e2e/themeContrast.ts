@@ -33,7 +33,7 @@ export async function expectReadableText(
       if (
         !node ||
         (!includeAriaHidden && node.closest('[aria-hidden="true"]')) ||
-        node.closest('[inert], [hidden], :disabled, [aria-disabled="true"], .sr-only')
+        node.closest('[inert], [hidden], :disabled, [aria-disabled="true"]')
       )
         continue;
       if (node.getBoundingClientRect().width === 0 || node.getBoundingClientRect().height === 0)
@@ -42,11 +42,14 @@ export async function expectReadableText(
       for (let parent: Element | null = node; parent; parent = parent.parentElement)
         parents.unshift(parent);
       if (
-        parents.some(
-          (parent) =>
-            getComputedStyle(parent).opacity === '0' ||
-            getComputedStyle(parent).visibility === 'hidden',
-        )
+        parents.some((parent) => {
+          const { opacity, visibility, overflowX, overflowY } = getComputedStyle(parent);
+          const { width, height } = parent.getBoundingClientRect();
+          // Text kept for a screen reader is clipped to a single pixel.
+          const clipped =
+            width <= 1 && height <= 1 && overflowX !== 'visible' && overflowY !== 'visible';
+          return opacity === '0' || visibility === 'hidden' || clipped;
+        })
       )
         continue;
       let background = [255, 255, 255, 1];

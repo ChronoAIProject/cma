@@ -69,9 +69,36 @@ test('ratchets the tracked global count and enforces the approved ceiling', (t) 
   assert.match(increase.stderr, /global-css-count \(136 files, base 135, ceiling 136\)/);
 });
 
+test('lets the module count fall but never rise', (t) => {
+  const { web, write, commit, check } = fixture(t);
+  write('ui/one.module.css', '');
+  write('ui/two.module.css', '');
+  const base = commit();
+  assert.equal(check(base).status, 0);
+  write('ui/three.module.css', '');
+  const increase = check(base);
+  assert.equal(increase.status, 1);
+  assert.match(increase.stderr, /module-css-count \(3 files, base 2\)/);
+  rmSync(join(web, 'src/ui/two.module.css'));
+  assert.equal(check(base).status, 0);
+  rmSync(join(web, 'src/ui/one.module.css'));
+  const lower = commit();
+  assert.match(check(lower).stdout, /1 modules \(base 1\)/);
+  write('ui/one.module.css', '');
+  assert.match(check(lower).stderr, /module-css-count \(2 files, base 1\)/);
+});
+
+test('a global sheet cannot be renamed into a module', (t) => {
+  const { web, write, commit, check } = fixture(t);
+  write('page.css', '');
+  const base = commit();
+  rmSync(join(web, 'src/page.css'));
+  write('page.module.css', '');
+  assert.match(check(base).stderr, /module-css-count \(1 files, base 0\)/);
+});
+
 test('allows local and same-directory module composition, comments and valid colors', (t) => {
   const { write, commit, check } = fixture(t);
-  const base = commit();
   write('ui/peer.module.css', '.peer { color: var(--dsw-alias-label-primary); }');
   write(
     'ui/widget.module.css',
@@ -86,6 +113,7 @@ test('allows local and same-directory module composition, comments and valid col
       String.raw`.widget { border-color: var(--dsw-alias-border-l2 /* --dsw-alias-l\61 bel-primary */); }`,
     ].join('\n'),
   );
+  const base = commit();
   const result = check(base);
   assert.equal(result.status, 0, result.stderr);
 });
@@ -93,6 +121,7 @@ test('allows local and same-directory module composition, comments and valid col
 test('reports module escapes, cross-directory composition and label tokens with locations', (t) => {
   const { write, commit, check } = fixture(t);
   write('global.css', '.shared { color: inherit; }');
+  write('ui/widget.module.css', '');
   const base = commit();
   write(
     'ui/widget.module.css',
@@ -130,6 +159,7 @@ test('reports module escapes, cross-directory composition and label tokens with 
 test('rejects identifier escapes in module attributes and border or outline rules', (t) => {
   const { write, commit, check } = fixture(t);
   write('global.css', '.sample { color: inherit; }');
+  write('ui/escaped.module.css', '');
   const base = commit();
   write(
     'ui/escaped.module.css',
@@ -162,8 +192,9 @@ test('rejects identifier escapes in module attributes and border or outline rule
 
 test('rejects ICSS import and export rules in modules', (t) => {
   const { write, commit, check } = fixture(t);
-  const base = commit();
   write('other/peer.module.css', '.peer { color: blue; }');
+  write('ui/widget.module.css', '');
+  const base = commit();
   write(
     'ui/widget.module.css',
     [

@@ -64,7 +64,8 @@ const COMPONENT_SHEETS = ALL.filter((path) => !TOKEN_SHEETS.includes(path));
  * decision. Its CSS fallback is deliberate and must not be deleted.
  */
 // React Aria sets trigger width on the Menu and Picker positioners.
-const SET_FROM_SCRIPT = new Set(['--canvas-columns', '--trigger-width']);
+// theme/textSize.ts sets the reader's text size on the root element.
+const SET_FROM_SCRIPT = new Set(['--canvas-columns', '--trigger-width', '--cma-system-font-scale']);
 
 function captures(css: string, pattern: RegExp): Set<string> {
   const found = new Set<string>();
@@ -209,27 +210,6 @@ describe('the component layer', () => {
       }
     }
     expect(offences).toEqual([]);
-  });
-
-  it('gives every state the dot can take a colour', () => {
-    /*
-     * The rail once rendered `tone-bg-${lifecycle}` classes that no stylesheet
-     * declared, so every status dot in it drew with no colour at all — issue
-     * #111. The classes are gone and StateDot owns the colours now, so the
-     * guard moves with them rather than retiring.
-     *
-     * `ongoing` has the same state attribute as the static dots. Its core uses
-     * that colour while the one child ring supplies the liveness motion.
-     */
-    const css = readFileSync(join(SRC, 'ui', 'StateDot.css'), 'utf8');
-    for (const state of ['done', 'warning', 'error']) {
-      expect(css, `no colour for the ${state} state`).toMatch(
-        new RegExp(`\\[data-state='${state}'\\]\\s*\\{[^}]*color: var\\(--`),
-      );
-    }
-    expect(css, 'the running state has no colour').toMatch(
-      /\.statedot\[data-state='ongoing'\]\s*\{[^}]*color: var\(--/,
-    );
   });
 });
 

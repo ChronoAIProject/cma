@@ -26,7 +26,7 @@ it('updates the measured trigger width and disconnects the observer when the men
     onClose: vi.fn(),
   };
   const view = render(<Menu {...props} open />);
-  const popover = screen.getByRole('menu').closest<HTMLElement>('.react-aria-Popover')!;
+  const popover = screen.getByRole('menu').closest<HTMLElement>('[data-trigger="MenuTrigger"]')!;
   const anchor = screen.getByRole('button', { name: 'Choices' }).parentElement!;
   anchor.getBoundingClientRect = () => DOMRect.fromRect({ x: 200, y: 100, width: 240, height: 44 });
   expect(popover).toHaveAttribute('data-match-anchor');

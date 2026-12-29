@@ -40,7 +40,6 @@
  * gating on it silently took every hover fill away from those people. The
  * `reduce` override is the idiom that gets this right.
  */
-.button,
 .pill,
 .row-item,
 .input {
@@ -53,7 +52,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .button,
   .pill,
   .row-item,
   .input {
@@ -400,4 +398,83 @@
 .collapse-handle:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+/*
+ * The surface shown when the control plane cannot be reached.
+ *
+ * The one screen the restyle never reached, and the only one that appears
+ * when the service is already having a bad day — `nyxid.ts` routes here rather
+ * than to the landing, because unreachable is not signed out. So it is the
+ * whole of what a visitor knows about whether the product works, and an
+ * unstyled fragment in the corner of a white page reads as a crash rather than
+ * as a service that is briefly down and knows it.
+ *
+ * Composed rather than alarmed. Nothing here is red: the situation is
+ * recoverable and usually momentary, and a page that shouts at somebody who
+ * can only reload is spending their attention on a decision they do not have.
+ */
+
+.app-error {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  /* Fills the page it is given, like every other surface under `#root`. */
+  height: 100%;
+  padding: 20px;
+  text-align: center;
+  background: var(--dsw-alias-bg-base);
+}
+
+/* What happened, in words a person can act on. */
+.app-error__title {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+/* The recovery line, with the action right under it. */
+.app-error__next {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
+/*
+ * The control plane's own sentence, kept as the detail rather than the
+ * headline: it says which part failed, and rewording it into a category would
+ * lose the one detail worth having for whoever reads a report.
+ */
+.app-error__what {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.auth-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.auth-gate__brand {
+  width: min(220px, 60vw);
+  height: auto;
 }

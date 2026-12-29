@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { teamChannel } from '../build/fixtures/eventGateway';
 import { activityPage, setupActivity, setupChannelList } from './redesign-channel.fixture';
+import { expectShadow } from './helpers/shadow';
 
 function holdRead() {
   let release!: () => void;
@@ -13,7 +14,7 @@ function holdRead() {
 async function expectFocusRing(refresh: Locator, name: string) {
   await expect(refresh).toHaveAccessibleName(name);
   await expect(refresh).toBeFocused();
-  await expect(refresh).toHaveCSS('box-shadow', /^(?!none$).+/);
+  await expectShadow(refresh);
 }
 
 async function repeatActivation(page: Page) {

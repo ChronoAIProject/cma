@@ -3,7 +3,84 @@ import {
   Button as AriaButton,
   type ButtonProps as AriaButtonProps,
 } from 'react-aria-components/Button';
-import styles from './Button.module.css';
+
+/** Unconverted page sheets still select this class. It goes with the last of them. */
+const hookClass = 'button';
+
+/*
+ * Unavailable is dimmed rather than recoloured, so a primary button that cannot be pressed is
+ * still recognisably the primary button. A pending label that shows keeps its full contrast.
+ */
+const baseClass =
+  'group/button inline-flex cursor-pointer items-center justify-center gap-1 transition-control disabled:cursor-not-allowed disabled:opacity-disabled data-visible-pending:opacity-100';
+
+/** The fill family, each backed by its own token set. */
+const variantClasses = {
+  primary:
+    'bg-primary text-on-primary hover:bg-primary-hover hover:not-focus-visible:shadow-accent-hover active:bg-primary-active',
+  ghost: 'text-label-primary hover:bg-hover active:bg-active',
+  /** The answer that is not the primary one beside it. */
+  outline: 'border border-l3 text-label-primary hover:border-l4 hover:bg-hover',
+  /** Stays readable while it is focusable and waiting for access. */
+  quiet:
+    'border border-l2 bg-layer-1 text-label-primary hover:border-l3 active:border-l4 aria-disabled:opacity-100',
+  /** A control sitting on dark chrome, with a light label in either theme. */
+  toolbar: 'bg-toolbar text-on-toolbar hover:bg-toolbar-hover',
+  /** Destructive, but still only one press: confirmation remains a separate act. */
+  danger:
+    'border border-error-subtle bg-error-subtle text-error hover:border-error hover:bg-wash-error',
+} as const;
+
+/** A press settles the button; reduced motion keeps it still. */
+const pressClass = 'active:scale-press motion-reduce:active:scale-none';
+
+/** Forced colors do not paint a shadow, so the second utility draws an outline there. */
+const ringClass = 'focus-visible:shadow-focus focus-visible:outline-hidden';
+
+/** An icon-only button is square at every size, unless its caller gives it another width. */
+const sizeClasses = {
+  md: {
+    shape: `h-10 rounded-10 text-14 ${pressClass} ${ringClass}`,
+    label: 'px-3.5',
+    icon: 'base:w-10',
+  },
+  sm: {
+    shape: `h-8 rounded-6 text-12 ${pressClass} ${ringClass}`,
+    label: 'px-2.5',
+    icon: 'base:w-8',
+  },
+  /** For rebuilt surfaces. Existing rows retain their sizes. */
+  responsive: {
+    shape:
+      'min-h-9 rounded-10 text-14 focus-visible:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-sidebar:min-h-11',
+    label: 'px-3.5',
+    icon: 'h-9 max-sidebar:h-11 base:w-9 max-sidebar:base:w-11',
+  },
+} as const;
+
+/*
+ * One box size rather than whatever the glyph draws itself at, so a row of buttons has its labels
+ * on one baseline no matter which glyphs they carry.
+ */
+const iconClass = 'inline-flex size-4 flex-none items-center justify-center';
+const busyIconClass =
+  'group-aria-busy/button:*:animate-spin motion-reduce:group-aria-busy/button:*:animate-none';
+
+export type ButtonVariant = keyof typeof variantClasses;
+export type ButtonSize = keyof typeof sizeClasses;
+
+interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'> {
+  readonly children?: ReactNode;
+  readonly variant?: ButtonVariant;
+  readonly size?: ButtonSize;
+  /** A leading 16px glyph. Sized by the button so callers cannot drift. */
+  readonly icon?: ReactNode;
+  /**
+   * Layout utilities only, never colour, depth or size. Lint checks converted callers.
+   * Unconverted ones pass a class of their own sheet, which may still adjust more.
+   */
+  readonly placement?: string;
+}
 
 /**
  * The one button — the shared style contracts
@@ -21,28 +98,6 @@ import styles from './Button.module.css';
  * same row. That is not a thing anyone catches in review, and it is exactly
  * what a shared component is for.
  */
-
-/** The fill family, each backed by its own token set. */
-export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'quiet' | 'toolbar' | 'danger';
-
-/** The responsive size is for rebuilt surfaces. Existing rows retain their sizes. */
-export type ButtonSize = 'md' | 'sm' | 'responsive';
-
-interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'> {
-  readonly children?: ReactNode;
-  readonly variant?: ButtonVariant;
-  readonly size?: ButtonSize;
-  /** A leading 16px glyph. Sized by the button so callers cannot drift. */
-  readonly icon?: ReactNode;
-  /**
-   * Extra classes for placement only. Never for colour, depth or size.
-   * Sole exception: task-home landing controls (composer toolbar, send,
-   * repository chip, templates, recovery actions) and repository dialog
-   * controls, documented in Web_Style 2026-11-05.
-   */
-  readonly placement?: string;
-}
-
 export function Button({
   children,
   variant = 'ghost',
@@ -60,9 +115,12 @@ export function Button({
   const iconOnly = icon != null && children == null;
 
   return (
-    <button type={type} className={buttonClassName(variant, size, iconOnly, placement)} {...rest}>
+    <button {...rest} type={type} className={buttonClassName(variant, size, iconOnly, placement)}>
       {icon == null ? null : (
-        <span className={`button__icon ${styles['button__icon']}`} aria-hidden="true">
+        <span
+          className={variant === 'quiet' ? `${iconClass} ${busyIconClass}` : iconClass}
+          aria-hidden="true"
+        >
           {icon}
         </span>
       )}
@@ -105,7 +163,15 @@ export function buttonClassName(
   iconOnly = false,
   placement?: string,
 ) {
-  const hooks = ['button', `button--${variant}`, `button--${size}`];
-  if (iconOnly) hooks.push('button--icon-only');
-  return [...hooks, ...hooks.map((hook) => styles[hook]), placement].filter(Boolean).join(' ');
+  const sizeClass = sizeClasses[size];
+  return [
+    hookClass,
+    baseClass,
+    variantClasses[variant],
+    sizeClass.shape,
+    iconOnly ? sizeClass.icon : sizeClass.label,
+    placement,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }

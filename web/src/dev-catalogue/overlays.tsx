@@ -167,14 +167,17 @@ function ModalExample() {
 }
 
 function RiskExample() {
-  const [mode, setMode] = useState<'closed' | 'default' | 'unavailable' | 'loading' | 'error'>(
-    'closed',
-  );
+  const [mode, setMode] = useState<
+    'closed' | 'default' | 'keep' | 'unavailable' | 'loading' | 'error'
+  >('closed');
   const close = () => setMode('closed');
   return (
-    <Sample state="Confirmation, unavailable, loading, and error">
+    <Sample state="Confirmation, emphasized cancel, unavailable, loading, and error">
       <Button aria-haspopup="dialog" onClick={() => setMode('default')}>
         Open confirmation
+      </Button>
+      <Button aria-haspopup="dialog" onClick={() => setMode('keep')}>
+        Emphasize keeping
       </Button>
       <Button aria-haspopup="dialog" onClick={() => setMode('unavailable')}>
         Show unavailable
@@ -193,6 +196,7 @@ function RiskExample() {
         confirmLabel="Remove"
         onCancel={close}
         onConfirm={close}
+        actionEmphasis={mode === 'keep' ? 'cancel' : undefined}
         confirmDisabled={mode === 'unavailable'}
         busy={mode === 'loading'}
         status={mode === 'loading' ? 'Removing sample item…' : undefined}

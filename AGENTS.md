@@ -28,8 +28,8 @@ response bodies, or stack traces. Proposals and review evidence remain private.
 
 Follow the frontend rules in `CLAUDE.md` section 7. Reuse shared controls and
 feedback in `web/src/ui/` with React Aria Components (version as in
-`web/package.json`) as the only interaction library and CSS Modules with zero
-new global CSS. Preserve the safe-display,
+`web/package.json`) as the only interaction library and Tailwind utilities with
+no new global sheet or CSS Module. Preserve the safe-display,
 layout, and palette boundaries. Route reads through the shared scheduling
 boundary; bare fetch is forbidden (existing streaming-transport exemptions:
 see SYSTEM.md). Update obsolete design tests in the same change while

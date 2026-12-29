@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { buildIdentity, buildIdentityEvidence } from './build/identity';
 import {
   inputRefusalRecoveryEnabled,
@@ -23,6 +24,7 @@ export default defineConfig(({ command, mode }) => {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
       react(),
+      tailwindcss(),
       htmlPreview(),
       componentCatalogue(),
       compressLargeChunks(),

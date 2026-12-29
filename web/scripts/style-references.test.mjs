@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { styleReferences } from './style-references.mjs';
+import { styleReferences, utilityOrder } from './style-references.mjs';
 
 const vendor = `
   .react-flow { --xy-ground-default: white; }
@@ -15,6 +15,20 @@ describe('computed-style scope inventory', () => {
     expect(
       styleReferences(`${css} .row { min-height: var(--height); }`, vendor, ['--height']).body,
     ).toEqual(['--height', '--other', '--token']);
+  });
+
+  it('asks a Tailwind variable for an initial value or a fallback at every use', () => {
+    const css = `
+      @property --tw-shadow { syntax: '*'; inherits: false; initial-value: 0 0 #0000; }
+      @property --tw-ring-inset { syntax: '*'; inherits: false; }
+      .a { box-shadow: var(--tw-ring-inset,) 0 0 red, var(--tw-shadow); }
+      .b { line-height: var(--tw-leading, 22px); }
+    `;
+    expect(styleReferences(css, vendor).body).toEqual([]);
+    expect(
+      styleReferences(`${css} .c { box-shadow: var(--tw-ring-inset) var(--tw-typo); }`, vendor)
+        .body,
+    ).toEqual(['--tw-ring-inset', '--tw-typo']);
   });
 
   it('checks vendor fallback chains on Flow and keeps CMA aliases on body', () => {
@@ -63,5 +77,27 @@ describe('computed-style scope inventory', () => {
       body: ['--xy-ground'],
       flow: ['--xy-ground-default'],
     });
+  });
+});
+
+describe('order of the built sheets', () => {
+  const html =
+    '<link rel="icon" href="/i.png"><link rel="stylesheet" href="/assets/index-1.css"><link rel="stylesheet" href="/assets/other-2.css">';
+  const utilities = '.w-full{width:100%}.transition-control{transition:none}';
+  const page = 'body{--dsw-ink:black}.skeleton{color:var(--dsw-ink)}';
+
+  it('accepts the utilities once, before everything else', () => {
+    expect(utilityOrder(html, { 'index-1.css': utilities + page, 'other-2.css': page })).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    ['utilities after other rules', page + utilities, page],
+    ['no utilities in the first sheet', page, page],
+    ['a second copy', utilities + page, utilities],
+    ['a margin without strength', `${utilities}:where(.base\\:mt-2){margin-top:8px}${page}`, page],
+  ])('refuses %s', (_, first, other) => {
+    expect(utilityOrder(html, { 'index-1.css': first, 'other-2.css': other })).toHaveLength(1);
   });
 });

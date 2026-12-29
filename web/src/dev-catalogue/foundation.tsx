@@ -275,6 +275,12 @@ export const foundationExamples: readonly Example[] = [
           href="#Card"
           trailing={<Button size="responsive">Details</Button>}
         />
+        <ListRow
+          layout="stacked"
+          title="Stacked row"
+          description="Its actions sit underneath."
+          trailing={<Button size="responsive">Choose version</Button>}
+        />
       </Card>
     ),
   },

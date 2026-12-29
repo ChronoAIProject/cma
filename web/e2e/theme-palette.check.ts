@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { expectReadableText } from './themeContrast';
+import { expectShadow } from './helpers/shadow';
 async function settle(page: Page, width: number) {
   await expect
     .poll(() =>
@@ -13,7 +14,7 @@ async function settle(page: Page, width: number) {
 
 async function expectUnclippedFocus(control: Locator) {
   await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
-  await expect(control).not.toHaveCSS('box-shadow', 'none');
+  await expectShadow(control);
   const inset = await control.evaluate((button) => {
     const scrollport = button.closest('.sidebar__navigation');
     if (!scrollport) throw new Error('Expected a sidebar navigation scrollport');

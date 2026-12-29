@@ -151,9 +151,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
           ];
           expect.soft(gaps, `${label} adjacent card gaps`).toEqual([8, 8, 8]);
           await expect(refresh).toBeInViewport({ ratio: 1 });
-          await expect
-            .soft(refresh, `${label} shared Refresh status button`)
-            .toContainClass('button button--outline button--sm', { timeout: 500 });
+          const shared = `${label} shared Refresh status button`;
+          await expect.soft(refresh, shared).toHaveCSS('height', '32px', { timeout: 500 });
+          await expect.soft(refresh, shared).toHaveCSS('border-top-width', '1px', { timeout: 500 });
           const gutter = Math.max(24, (stackWidth - 768) / 2);
           expect
             .soft(composer.left - stack.left, `${label} Composer left gutter`)

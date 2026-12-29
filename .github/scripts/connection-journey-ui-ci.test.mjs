@@ -8,7 +8,8 @@ const workflow = read("../workflows/ci-web-journeys.yml");
 const config = read("../../web/e2e/connection-journey-ui.config.ts");
 const startup = read("../../web/e2e/agent-startup.config.ts");
 const invocation =
-  "node node_modules/playwright/cli.js test --config e2e/connection-journey-ui.config.ts";
+  "node node_modules/playwright/cli.js test --config e2e/connection-journey-ui.config.ts --global-timeout=285000";
+const ready = `if: "!cancelled() && steps.browser_install.outcome == 'success'"`;
 const suites = [
   "connection-journey-ui.check.ts",
   "connection-journey-ui-modes.check.ts",
@@ -30,8 +31,9 @@ function verify(workflow, suite, inherited) {
   assert.match(step, /timeout-minutes: 5/);
   assert.doesNotMatch(
     step,
-    /--grep|--project|--shard|--retries|--list|--pass-with-no-tests|continue-on-error|\bif:|CMA_E2E_BROWSER_PATH|\|\|/,
+    /--grep|--project|--shard|--retries|--list|--pass-with-no-tests|continue-on-error|CMA_E2E_BROWSER_PATH|\|\|/,
   );
+  assert.deepEqual(step.match(/\bif:.*/g), [ready]);
   const guards = jobRunning(workflow, "Local browser guard mechanics")
     .split('name: "Local browser guard mechanics"')[1]
     ?.split("\n      -")[0];
@@ -104,7 +106,7 @@ test("omitting or bypassing the compiled connection execution fails the contract
     assert.throws(() =>
       verify(
         workflow.replace(
-          'name: "Local compiled connection journeys"\n        timeout-minutes: 5',
+          `name: "Local compiled connection journeys"\n        ${ready}\n        timeout-minutes: 5`,
           `name: "Local compiled connection journeys"\n        ${setting}`,
         ),
         config,

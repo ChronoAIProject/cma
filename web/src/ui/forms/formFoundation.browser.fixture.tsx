@@ -1,3 +1,4 @@
+import '../../styles/app.css';
 import { createRoot } from 'react-dom/client';
 import { createDraftsStore } from '../../state/drafts';
 import { FoundationExample } from './formFoundation.fixture';

@@ -16,9 +16,9 @@ const ROOT = 'src';
  * as no check at all.
  */
 const SHARED = new Map([
-  ['button', 'components.css supplies the shared transition for legacy interactive controls'],
-  ['pill', 'as .button — the shared transition rule'],
-  ['input', 'as .button — the shared transition rule'],
+  ['button', 'unconverted page sheets adjust the shared Button through this class'],
+  ['pill', 'components.css supplies the shared transition'],
+  ['input', 'as .pill — the shared transition rule'],
 ]);
 
 /** Global stylesheets under src/. */

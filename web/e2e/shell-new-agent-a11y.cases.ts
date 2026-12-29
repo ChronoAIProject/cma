@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { rail, routePolicy, settleShell } from './shell-layout.fixture';
+import { paintsShadow } from './helpers/shadow';
 
 interface AXValue {
   readonly type: string;
@@ -286,7 +287,7 @@ export function registerNewAgentAccessibilityCases() {
               helperBounds,
             );
             if (input === 'keyboard') {
-              expect(focusRing.shadow).toBe('none');
+              expect(paintsShadow(focusRing.shadow)).toBe(false);
               expect(focusRing.style).toBe('solid');
               expect(focusRing.width).toBeGreaterThan(0);
               const outset = Math.max(0, focusRing.width + focusRing.offset);

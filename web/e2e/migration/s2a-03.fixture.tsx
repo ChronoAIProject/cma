@@ -1,3 +1,4 @@
+import '../../src/styles/app.css';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Menu } from '../../src/ui/Menu';

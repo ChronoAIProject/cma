@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { expectShadow } from './shadow';
 
 export const compactModelGap = 12;
 
@@ -156,9 +157,9 @@ export async function expectRepositoryTooltip(page: Page, name: string, ref: str
   await expect(tip).toBeVisible();
   await expect(tip).toContainText(ref);
   await expect(edit).toHaveAccessibleDescription(ref);
+  await expectShadow(edit);
   const visualRing = await edit.evaluate((node) => {
     const box = node.getBoundingClientRect();
-    const visible = node.matches(':focus-visible') && getComputedStyle(node).boxShadow !== 'none';
     for (let parent = node.parentElement; parent; parent = parent.parentElement) {
       const style = getComputedStyle(parent);
       const clip = parent.getBoundingClientRect();
@@ -167,7 +168,7 @@ export async function expectRepositoryTooltip(page: Page, name: string, ref: str
       if (style.overflowY !== 'visible' && (box.top - 4 < clip.top || box.bottom + 4 > clip.bottom))
         return false;
     }
-    return visible;
+    return node.matches(':focus-visible');
   });
   expect(visualRing).toBe(true);
   await page.keyboard.press('Escape');

@@ -244,7 +244,6 @@ it('keeps the same quiet entry and focus through an access check', async () => {
   );
   const view = render(draw(true));
   const entry = screen.getByRole('button', { name: 'New agent' });
-  expect(entry).toHaveClass('button--quiet');
   expect(entry).toHaveAttribute('aria-busy', 'true');
   expect(entry).toHaveAttribute('aria-disabled', 'true');
   expect(entry).toHaveAccessibleDescription('Checking access.');
@@ -302,7 +301,6 @@ it('styles an active New agent action without aria-current and renders the platf
   );
   const activeButton = screen.getByRole('button', { name: 'New agent' });
   expect(activeButton).toHaveAttribute('type', 'button');
-  expect(activeButton).toHaveClass('button--quiet');
   expect(activeButton).not.toHaveAttribute('aria-current');
   const search = screen.getByRole('button', { name: 'Search' });
   expect(search.querySelector('kbd')).toHaveTextContent(/⌘K|Ctrl K/);
@@ -311,12 +309,10 @@ it('styles an active New agent action without aria-current and renders the platf
     <Sidebar collapsed account="Account" newAgent={{ active: true, onCreate: vi.fn() }} />,
   );
   const collapsedActive = screen.getByRole('button', { name: 'New agent' });
-  expect(collapsedActive).toHaveClass('button--quiet');
   expect(collapsedActive).not.toHaveAttribute('aria-current');
 
   view.rerender(<Sidebar collapsed={false} account="Account" newAgent={{ onCreate: vi.fn() }} />);
   const idleButton = screen.getByRole('button', { name: 'New agent' });
-  expect(idleButton).toHaveClass('button--quiet');
   expect(idleButton).not.toHaveAttribute('aria-current');
 });
 

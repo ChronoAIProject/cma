@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
+import { Button } from '../ui/Button';
 import { ApprovalCard } from './ApprovalCard';
 
 const request = { id: 'approval_1', reason: 'Push to origin', message: 'git push origin main' };
@@ -30,7 +31,18 @@ it('names the request and offers Deny, Abort and Allow with their effects', asyn
   );
   const allow = screen.getByRole('button', { name: 'Allow' });
   expect(allow).toHaveAccessibleDescription('Let the Agent go ahead with this request.');
-  expect(allow).toHaveClass('button--primary');
+  // The browser suite of the catalogue measures how the primary button looks.
+  render(
+    <Button variant="primary" size="sm">
+      Primary sample
+    </Button>,
+  );
+  const primary = screen.getByRole('button', { name: 'Primary sample' }).className;
+  expect(
+    ['Deny', 'Abort', 'Allow'].filter(
+      (name) => screen.getByRole('button', { name }).className === primary,
+    ),
+  ).toEqual(['Allow']);
   await userEvent.click(allow);
   await userEvent.click(screen.getByRole('button', { name: 'Abort' }));
   expect(onApproval.mock.calls).toEqual([

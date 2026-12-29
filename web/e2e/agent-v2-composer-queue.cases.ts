@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
+import { expectNoShadow } from './helpers/shadow';
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: queue ordinary input during an active response without steering it`, async ({
@@ -252,7 +253,7 @@ for (const theme of ['light', 'dark']) {
         await control.scrollIntoViewIfNeeded();
         await expect(control).toHaveCSS('outline-width', '2px');
         await expect(control).toHaveCSS('outline-offset', '-4px');
-        await expect(control).toHaveCSS('box-shadow', 'none');
+        await expectNoShadow(control);
         expect(
           await control.evaluate((node) => {
             const button = node.getBoundingClientRect();

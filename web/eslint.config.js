@@ -14,6 +14,7 @@ import {
   migrationRules,
   migratedDirectoryConfig,
 } from './scripts/eslint/migrated-ui-contracts.mjs';
+import { tailwindConfig } from './scripts/eslint/tailwind.mjs';
 import { noRestrictedDynamicImports } from './scripts/eslint/migration-dynamic-imports.mjs';
 import { loadMigrationCoverage } from './scripts/ui-contracts/load.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
@@ -323,6 +324,7 @@ export default tseslint.config(
       ],
     },
   },
+  tailwindConfig(),
   ...guardConfig('focus'),
   ...guardConfig('action'),
   ...guardConfig('live'),

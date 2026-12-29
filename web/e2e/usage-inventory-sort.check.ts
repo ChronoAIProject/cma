@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { setupUsageRedesign } from './redesign-usage.fixture';
+import { expectShadow } from './helpers/shadow';
 
 const columns = [
   { label: 'Sandbox', sort: 'name' },
@@ -117,7 +118,7 @@ for (const theme of ['light', 'dark']) {
         await page.keyboard.press('Tab');
         await expect(button).toBeFocused();
         await expect(button).toBeInViewport();
-        await expect(button).not.toHaveCSS('box-shadow', 'none');
+        await expectShadow(button);
         await page.keyboard.press('Enter');
         const sortedHeader = region.getByRole('columnheader', {
           name: `Sort by ${label} descending`,
@@ -149,7 +150,7 @@ for (const theme of ['light', 'dark']) {
     ).toContain('sort=last_activity_at&order=asc');
     await expect(picker).toBeFocused();
     await expect(picker).toBeInViewport();
-    await expect(picker).not.toHaveCSS('box-shadow', 'none');
+    await expectShadow(picker);
     await expect(region.getByRole('columnheader').getByRole('button')).toHaveCount(0);
     await expect(picker).toHaveText('Last activity');
     await page.setViewportSize({ width: 1600, height: 900 });

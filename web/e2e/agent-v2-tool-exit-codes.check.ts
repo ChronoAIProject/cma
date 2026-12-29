@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
+import { expectShadow } from './helpers/shadow';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -153,7 +154,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press('Shift+Tab');
       await page.keyboard.press('Tab');
       await expect(details).toBeFocused();
-      await expect(details).not.toHaveCSS('box-shadow', 'none');
+      await expectShadow(details);
       const minimumHeight = width === 390 ? 44 : 40;
       expect((await details.boundingBox())!.height).toBeGreaterThanOrEqual(minimumHeight);
       if (width === 390) {
