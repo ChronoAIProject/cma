@@ -6,7 +6,6 @@ pub mod agent_sandbox {
     pub mod model;
     pub mod pool {
         pub mod home_origin;
-        pub mod pod_policy;
     }
 }
 pub mod desktop_ownership {
