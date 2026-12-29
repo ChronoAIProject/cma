@@ -1,16 +1,16 @@
 //! Allocation cursors have a finite wall budget in addition to Mongo maxTimeMS.
-use super::*;
+use crate::{sandbox_metrics::Result, unavailable};
 use std::future::Future;
+use std::time::Duration;
 
-pub(in crate::store) const ALLOCATION_DB_DEADLINE: Duration = Duration::from_secs(5);
+pub const ALLOCATION_DB_DEADLINE: Duration = Duration::from_secs(5);
 const ALLOCATION_OPERATION_DEADLINE: Duration = Duration::from_secs(10);
 // Pool-wide hold protection allows one bounded allocation operation plus slack.
 // Checkout, connection establishment, and other Mongo operations retain 2 s.
-pub(super) const REPORTING_HOLD_DEADLINE: Duration = Duration::from_secs(6);
+pub const REPORTING_HOLD_DEADLINE: Duration = Duration::from_secs(6);
 
-pub(in crate::store) async fn allocation_operation<T>(
-    operation: impl Future<Output = Result<T>>,
-) -> Result<T> {
+// formal: blocked — Tokio timeout controls cancellation. Return the reporting error on expiry and pass through a completed result. | allocation_interval_stage_deadline_drops_incomplete_work
+pub async fn allocation_operation<T>(operation: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(ALLOCATION_OPERATION_DEADLINE, operation)
         .await
         .map_err(|_| unavailable("allocation operation deadline exceeded"))?
@@ -19,7 +19,10 @@ pub(in crate::store) async fn allocation_operation<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{pool::configure_pool, sandbox_metrics::MetricsError};
+    use mongodb::options::ClientOptions;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     #[tokio::test(start_paused = true)]
     async fn allocation_interval_stage_deadline_drops_incomplete_work() {

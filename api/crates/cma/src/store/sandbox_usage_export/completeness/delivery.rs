@@ -3,7 +3,6 @@ use super::*;
 use futures_util::TryStreamExt;
 use mongodb::bson::DateTime;
 use mongodb::options::ReturnDocument;
-use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug)]
 pub(crate) struct CompletenessAttempt {
@@ -12,29 +11,6 @@ pub(crate) struct CompletenessAttempt {
     pub payload: Vec<u8>,
     pub generation: i64,
     destination: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CompletenessReceipt {
-    pub statement_id: String,
-    pub receipt_id: String,
-    pub statement_digest: String,
-    pub accepted_at_ms: String,
-    pub custody: String,
-}
-
-impl CompletenessReceipt {
-    pub(crate) fn validates(&self, attempt: &CompletenessAttempt) -> bool {
-        self.statement_id == attempt.id
-            && self.statement_digest == attempt.digest
-            && self.custody == "persisted"
-            && uuid::Uuid::parse_str(&self.receipt_id)
-                .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == self.receipt_id)
-            && self.accepted_at_ms.parse::<u64>().is_ok_and(|value| {
-                value > 0 && value <= i64::MAX as u64 && value.to_string() == self.accepted_at_ms
-            })
-    }
 }
 
 pub(crate) enum CompletenessResult {
@@ -120,7 +96,7 @@ impl CaptureStore {
     ) -> Result<(), SandboxStoreError> {
         let update = match result {
             CompletenessResult::Accepted(receipt) => {
-                if !receipt.validates(attempt) {
+                if !receipt.validates(&attempt.id, &attempt.digest) {
                     return Err(corrupt());
                 }
                 doc! {"status":"accepted","receipt":records::encode(&receipt)?}

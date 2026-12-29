@@ -1,3 +1,4 @@
+use super::super::evidence_error;
 use super::*;
 use layer2_core::operation_keys::DeterministicKeyTree;
 
@@ -50,7 +51,7 @@ impl CaptureStore {
                     .transpose()
                     .map_err(Driver)?
                 {
-                    let source = Stream::read(&row).map_err(Domain)?;
+                    let source = Stream::read(&row).map_err(evidence_error).map_err(Domain)?;
                     if source.owner_issuer != authority.owner_issuer {
                         return Err(Domain(corrupt()));
                     }

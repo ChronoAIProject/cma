@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -258,3 +258,3 @@
+ pub fn outbox_envelope(payload_len: usize, format: bool, shadow: bool) -> bool {
+-    payload_len > 0 && payload_len <= 512 * 1024 && format && shadow
++    payload_len > 0 && payload_len < 512 * 1024 && format && shadow
+ }

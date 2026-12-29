@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn cursor_token_rule(token_len: Option<usize>, result: bool) -> bool {
+-    result <==> token_len.is_none() || (token_len matches Some(len) && 1 <= len <= 4096)
++    result ==> token_len.is_none() || (token_len matches Some(len) && 1 <= len <= 4096)
+ }

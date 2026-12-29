@@ -1,4 +1,4 @@
-use super::*;
+use super::{contract, Cursor, Receipt, TransportError};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -22,7 +22,8 @@ struct ProcessingObservation {
     _financial_status: String,
 }
 
-pub(super) fn receipt(bytes: &[u8]) -> Result<Receipt, TransportError> {
+// formal: no decision — Project the receipt decoded by serde_json.
+pub fn receipt(bytes: &[u8]) -> Result<Receipt, TransportError> {
     serde_json::from_slice::<ReceiptResponse>(bytes)
         .map(|response| response.receipt)
         .map_err(|_| TransportError::Invalid)
@@ -48,17 +49,12 @@ struct MissingRange {
     last: String,
 }
 
-pub(super) fn cursor(
-    bytes: &[u8],
-    stream: &str,
-) -> Result<(Cursor, Option<String>), TransportError> {
+// formal: open — Serde JSON decodes the page. cursor_token proves the length bound. The cursor validation composition needs a contract. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+pub fn cursor(bytes: &[u8], stream: &str) -> Result<(Cursor, Option<String>), TransportError> {
     let page: CursorPage = serde_json::from_slice(bytes).map_err(|_| TransportError::Invalid)?;
     let validated = contract::integer(&page.contiguous_validated_sequence)?;
     if (validated == 0) != page.validated_chain_head.is_none()
-        || page
-            .next_page
-            .as_ref()
-            .is_some_and(|value| value.is_empty() || value.len() > 4096)
+        || !contract::cursor_token(page.next_page.as_ref().map(String::len))
     {
         return Err(TransportError::Invalid);
     }

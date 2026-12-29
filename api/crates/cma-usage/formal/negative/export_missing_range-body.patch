@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -204,3 +204,3 @@
+ pub fn missing_range(previous: u64, first: u64, last: u64, high: u64) -> bool {
+-    first > previous && first <= last && last <= high
++    first >= previous && first <= last && last <= high
+ }

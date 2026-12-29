@@ -2,6 +2,7 @@ mod projection;
 mod lifecycle;
 mod query_validation;
 mod statement_validation;
+mod usage_export;
 
 use cma_usage::*;
 use vstd::prelude::*;

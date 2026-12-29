@@ -1,5 +1,4 @@
 //! Evidence delivery has no funding, pricing or wallet prerequisite.
-mod contract;
 mod nyxid;
 mod reconcile;
 mod worker;
@@ -8,8 +7,8 @@ use crate::store::sandbox_usage_export::{
     CompletenessAttempt, CompletenessReceipt, FrozenUsageEvent,
 };
 #[cfg(test)]
-pub(crate) use contract::MissingRange;
-pub(crate) use contract::{Cursor, Receipt};
+pub(crate) use cma_usage::usage_export::MissingRange;
+pub(crate) use cma_usage::usage_export::{Cursor, Receipt, TransportError};
 #[cfg(test)]
 pub(crate) use worker::SweepCursor;
 pub(crate) use worker::UsageExporter;
@@ -20,18 +19,6 @@ pub(crate) fn http_for_test(
     tokens: std::sync::Arc<dyn crate::producer_token::ProducerTokenProvider>,
 ) -> std::sync::Arc<dyn UsageTransport> {
     std::sync::Arc::new(nyxid::NyxIdUsageTransport::with_tokens(base, tokens).unwrap())
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TransportError {
-    Unavailable,
-    RateLimited(u64),
-    Unauthorized,
-    Forbidden,
-    CursorChanged,
-    Prerequisite,
-    Conflict,
-    Invalid,
 }
 
 #[async_trait::async_trait]

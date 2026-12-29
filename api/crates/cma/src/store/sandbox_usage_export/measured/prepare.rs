@@ -1,3 +1,4 @@
+use super::super::evidence_error;
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
 use layer2_core::sandbox_metrics::{Binding, BindingKind, ProofStatus, Range};
@@ -133,7 +134,8 @@ impl CaptureStore {
                 .await
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?,
-        )?;
+        )
+        .map_err(evidence_error)?;
         if source.source_epoch != stream.source_epoch
             || source.owner != stream.owner
             || source.namespace != stream.namespace

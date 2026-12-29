@@ -18,7 +18,7 @@ use serde_json::Value;
 mod backfill;
 mod delivery;
 mod outcome;
-pub(crate) use delivery::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
+pub(crate) use delivery::{CompletenessAttempt, CompletenessResult};
 
 fn key(namespace: &str, stream: &str, minute: u64, basis: Basis) -> Document {
     doc! {"usage_completeness_head_v1":format!("{}/{}/{minute:016x}/{basis:?}", hash(namespace.as_bytes()), stream)}
@@ -188,7 +188,9 @@ impl CaptureStore {
                 .session(&mut *session).await.map_err(Driver)? else {
                     return Ok(AllocatedBuild::Retry("projected_event_missing"));
                 };
-            let event = FrozenUsageEvent::read(&event).map_err(Domain)?;
+            let event = FrozenUsageEvent::read(&event)
+                .map_err(evidence_error)
+                .map_err(Domain)?;
             let value: Value =
                 serde_json::from_slice(&event.payload).map_err(|_| Domain(corrupt()))?;
             let interval = Interval {

@@ -78,6 +78,7 @@ impl CaptureStore {
                 .map_err(Driver)?
                 .ok_or_else(|| Domain(corrupt()))?,
         )
+        .map_err(evidence_error)
         .map_err(Domain)?;
         if stream.owner != capture.source.owner.as_str()
             || stream.sandbox_id != capture.source.sandbox_id.as_str()
@@ -114,12 +115,15 @@ impl CaptureStore {
             / layer2_core::sandbox_usage_evidence::MAX_FACTS as u64;
         let ids = payload::Ids::for_window(&stream, &capture, part, &batch.facts);
         if stream.sequence == 0 {
-            let event = payload::opening(&stream, &capture, &ids.opening, now).map_err(Domain)?;
+            let event = payload::opening(&stream, &capture, &ids.opening, now)
+                .map_err(evidence_error)
+                .map_err(Domain)?;
             self.append(session, &mut stream, &capture, -1, &event)
                 .await?;
         }
-        let event =
-            payload::usage(&stream, &capture, &batch.facts, &ids, part, now).map_err(Domain)?;
+        let event = payload::usage(&stream, &capture, &batch.facts, &ids, part, now)
+            .map_err(evidence_error)
+            .map_err(Domain)?;
         let facts = batch.facts.iter().zip(&ids.facts).map(|(fact, fact_id)| {
             Ok(doc! {
                 "_id":fact_id, "document_schema_version":1_i64,"stream_id":&stream.id,
@@ -154,7 +158,10 @@ impl CaptureStore {
         }
         let changed = self
             .collection(STREAMS)
-            .replace_one(doc! {"_id":&stream.id}, stream.document().map_err(Domain)?)
+            .replace_one(
+                doc! {"_id":&stream.id},
+                stream.document().map_err(evidence_error).map_err(Domain)?,
+            )
             .session(&mut *session)
             .await
             .map_err(Driver)?;

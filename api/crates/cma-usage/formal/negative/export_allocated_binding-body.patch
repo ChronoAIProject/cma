@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -226,3 +226,3 @@
+ pub fn allocated_binding(running: bool, retains_home: bool, runtime: bool, home: bool) -> bool {
+-    (!running || runtime) && (!retains_home || home)
++    (!running || runtime) || (!retains_home || home)
+ }

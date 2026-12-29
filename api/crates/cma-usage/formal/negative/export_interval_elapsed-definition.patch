@@ -1,0 +1,7 @@
+--- a/src/billing_payload_spec.rs
++++ b/src/billing_payload_spec.rs
+@@ -15,3 +15,3 @@
+     match result {
+-        Some(seconds) => start <= end && end as int == start as int + seconds,
++        Some(seconds) => start <= end && end as int >= start as int + seconds,
+         None => end < start,

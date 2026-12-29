@@ -151,7 +151,7 @@ impl UsageExporter {
                         TransportError::RateLimited(seconds) => ("rate_limited", Some(seconds)),
                         _ => ("outcome_unknown", None),
                     };
-                    let seconds = reconcile::retry_seconds(
+                    let seconds = cma_usage::usage_export::retry_seconds(
                         attempt.generation,
                         delay,
                         uuid::Uuid::new_v4().as_bytes()[0],
@@ -211,7 +211,7 @@ impl UsageExporter {
                     Some(receipt) => receipt,
                     None => self.transport.submit_completeness(&attempt).await?,
                 };
-                if !receipt.validates(&attempt) {
+                if !receipt.validates(&attempt.id, &attempt.digest) {
                     return Err(TransportError::Conflict);
                 }
                 Ok(receipt)
@@ -220,7 +220,7 @@ impl UsageExporter {
             let outcome = match result {
                 Ok(receipt) => CompletenessResult::Accepted(receipt),
                 Err(TransportError::Invalid | TransportError::Conflict) => CompletenessResult::Hold,
-                Err(error) => CompletenessResult::Retry(reconcile::retry_seconds(
+                Err(error) => CompletenessResult::Retry(cma_usage::usage_export::retry_seconds(
                     attempt.generation,
                     match error {
                         TransportError::RateLimited(seconds) => Some(seconds),
@@ -251,7 +251,7 @@ impl UsageExporter {
                     .await?
                     .ok_or(TransportError::Conflict)?;
                 reconcile::inspect_cursor(&self.store, event, &cursor).await?;
-                if contract::integer(&cursor.contiguous_sequence)? < event.sequence {
+                if cma_usage::usage_export::integer(&cursor.contiguous_sequence)? < event.sequence {
                     return Err(TransportError::Conflict);
                 }
                 return Ok(receipt);

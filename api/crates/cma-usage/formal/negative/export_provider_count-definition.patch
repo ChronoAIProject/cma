@@ -1,0 +1,7 @@
+--- a/src/billing_payload_spec.rs
++++ b/src/billing_payload_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn provider_count_rule(count: usize, result: bool) -> bool {
+-    result <==> count <= 1_000
++    result ==> count <= 1_000
+ }

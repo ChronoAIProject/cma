@@ -5,7 +5,8 @@ mod measured;
 mod observer;
 mod projection;
 mod report;
-mod report_trace;
+#[cfg(test)]
+mod report_trace_tests;
 mod source;
 mod summary;
 mod warmer;

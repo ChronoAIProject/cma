@@ -98,7 +98,7 @@ impl CaptureStore {
         else {
             return Ok(false);
         };
-        let stream = Stream::read(&row).map_err(Domain)?;
+        let stream = Stream::read(&row).map_err(evidence_error).map_err(Domain)?;
         if stream.projected_revision != Some(stream.last_revision) || stream.sequence == 0 {
             return Ok(false);
         }

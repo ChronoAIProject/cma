@@ -1,16 +1,14 @@
 use super::{
-    records::{Captured, Stream},
-    *,
+    contract::{allocated_binding, allocated_sequence, evidence_millis},
+    records::{self, Captured, Stream},
+    EvidenceError,
 };
-use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox_usage_evidence::MinuteFact;
+use crate::sandbox_usage_evidence::MinuteFact;
+use cma_types::operation_keys::DeterministicKeyTree;
 use serde_json::{json, Value};
 
-pub(super) fn billing_id(
-    identity: &DeterministicKeyTree,
-    action: &str,
-    coordinate: &str,
-) -> String {
+// formal: no decision — Project the existing derived key to the wire UUID with the UUID builder.
+pub fn billing_id(identity: &DeterministicKeyTree, action: &str, coordinate: &str) -> String {
     let key = identity.provider_mutation_key(&format!("billing/{action}"), coordinate, 0);
     // Existing readers require the version-4 UUID representation. Take the
     // bytes from the derived key and set the version and variant for that wire format.
@@ -23,21 +21,19 @@ pub(super) fn billing_id(
         .to_string()
 }
 
-fn ms(seconds: u64) -> Result<String, SandboxStoreError> {
-    seconds
-        .checked_mul(1000)
-        .filter(|v| *v <= i64::MAX as u64)
-        .map(|v| v.to_string())
-        .ok_or_else(corrupt)
+// formal: core — Format the checked evidence_millis result as a decimal string. | allocated_payload_keeps_custody_and_signed_fields
+fn ms(seconds: u64) -> Result<String, EvidenceError> {
+    Ok(evidence_millis(seconds)?.to_string())
 }
 
-pub(super) struct Ids {
+pub struct Ids {
     pub opening: String,
     pub usage: String,
     pub facts: Vec<String>,
 }
 
 impl Ids {
+    // formal: open — The deterministic key API returns opaque identifiers. Their domain, revision and coordinate projection need a contract. | allocated_payload_keeps_custody_and_signed_fields
     pub fn for_window(
         stream: &Stream,
         capture: &Captured,
@@ -62,23 +58,17 @@ impl Ids {
     }
 }
 
+// formal: open — The Serde JSON envelope uses the proved sequence and timestamp bounds. The field mapping and refusal composition need a contract. | allocated_payload_keeps_custody_and_signed_fields
 fn header(
     stream: &Stream,
     capture: &Captured,
     id: &str,
     part: u64,
     now: u64,
-) -> Result<Value, SandboxStoreError> {
+) -> Result<Value, EvidenceError> {
     let source = &capture.source;
     let cutoff = source.ended_at;
-    if now < cutoff {
-        return Err(corrupt());
-    }
-    let sequence = stream
-        .sequence
-        .checked_add(1)
-        .filter(|v| *v <= i64::MAX as u64)
-        .ok_or_else(corrupt)?;
+    let sequence = allocated_sequence(stream.sequence, cutoff, now)?;
     Ok(json!({
         "schema_version":1,"producer_namespace":stream.namespace,
         "stream_id":stream.id,"event_id":id,"sequence":sequence.to_string(),
@@ -88,17 +78,18 @@ fn header(
         "metric_definition_version":"allocated-v1","algorithm_version":"lifecycle-minute-split-v1",
         "source_refs":[{"kind":"lifecycle","id":source.transaction_id(),
             "revision":source.revision.to_string(),"part":part.to_string()}],
-        "source_digest":records::hash(&serde_json::to_vec(capture).map_err(|_| corrupt())?),
+        "source_digest":records::hash(&serde_json::to_vec(capture).map_err(|_| EvidenceError::Corrupt)?),
         "observed_at_ms":ms(cutoff)?,"source_cutoff_ms":ms(cutoff)?,"produced_at_ms":ms(now)?,
     }))
 }
 
-pub(super) fn opening(
+// formal: open — The serde_json envelope needs a contract for the history gap rule and the field mapping. | allocated_payload_keeps_custody_and_signed_fields
+pub fn opening(
     stream: &Stream,
     capture: &Captured,
     id: &str,
     now: u64,
-) -> Result<Value, SandboxStoreError> {
+) -> Result<Value, EvidenceError> {
     let mut event = header(stream, capture, id, 0, now)?;
     let ranges = if stream.tracking_started_at < stream.capture_start {
         vec![json!({"start_ms":ms(stream.tracking_started_at)?,"end_ms":ms(stream.capture_start)?})]
@@ -112,14 +103,15 @@ pub(super) fn opening(
     Ok(event)
 }
 
-pub(super) fn usage(
+// formal: open — The serde_json envelope needs a contract for usage field order and fact selection. | allocated_payload_keeps_custody_and_signed_fields
+pub fn usage(
     stream: &Stream,
     capture: &Captured,
     facts: &[MinuteFact],
     ids: &Ids,
     part: u64,
     now: u64,
-) -> Result<Value, SandboxStoreError> {
+) -> Result<Value, EvidenceError> {
     let mut event = header(stream, capture, &ids.usage, part, now)?;
     let mut values: Vec<Value> = facts
         .iter()
@@ -132,21 +124,17 @@ pub(super) fn usage(
     Ok(event)
 }
 
-pub(super) fn fact_value(
-    capture: &Captured,
-    fact: &MinuteFact,
-    id: &str,
-) -> Result<Value, SandboxStoreError> {
+// formal: open — allocated_binding proves the custody requirement. The serde_json output needs a contract for field and coverage projection. | allocated_payload_keeps_custody_and_signed_fields
+pub fn fact_value(capture: &Captured, fact: &MinuteFact, id: &str) -> Result<Value, EvidenceError> {
     let resource = &capture.resource;
     let allocation = &capture.source.allocation;
-    if (allocation.running
-        && (resource.runtime_id.is_none() || resource.runtime_generation.is_none()))
-        || (allocation.disk_gib > 0
-            && (resource.home_id.is_none() || resource.home_generation.is_none()))
-    {
-        return Err(SandboxStoreError::Unavailable(
-            "allocated usage binding evidence missing".into(),
-        ));
+    if !allocated_binding(
+        allocation.running,
+        allocation.disk_gib > 0,
+        resource.runtime_id.is_some() && resource.runtime_generation.is_some(),
+        resource.home_id.is_some() && resource.home_generation.is_some(),
+    ) {
+        return Err(EvidenceError::MissingBinding);
     }
     let runtime_binding = resource
         .runtime_id
@@ -156,7 +144,7 @@ pub(super) fn fact_value(
         .home_id
         .as_deref()
         .zip(resource.home_generation.as_deref());
-    let coverage = |seconds| -> Result<Value, SandboxStoreError> {
+    let coverage = |seconds| -> Result<Value, EvidenceError> {
         Ok(
             json!({"covered_binding_ms":ms(seconds)?,"expected_binding_ms":ms(seconds)?,
             "quality":"observed","missing_reason":null}),

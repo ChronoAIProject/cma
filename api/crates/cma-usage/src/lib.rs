@@ -15,15 +15,21 @@ mod usage_event_wire;
 include!("exports_spec.rs");
 
 pub mod admission;
+#[cfg(feature = "reporting")]
+pub mod allocation_deadline;
 pub mod billing_authority;
+pub mod billing_payload;
 pub mod budget;
 pub mod capacity_bounds;
 pub mod completeness_contract;
 pub mod deployment_capacity;
 pub mod limits;
+#[cfg(feature = "reporting")]
+pub mod report_trace;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
+pub mod usage_export;
 
 use cma_types::clock::seconds_from_rfc3339;
 #[cfg(test)]

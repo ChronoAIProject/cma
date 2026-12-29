@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -118,3 +118,3 @@
+         && receipt_id_valid
+-        && matches!(accepted, Some(at) if at > 0)
++        && matches!(accepted, Some(at) if at >= 1_000)
+ }

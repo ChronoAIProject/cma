@@ -1,9 +1,8 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
 mod admission;
 mod aggregate_projections;
-mod allocation_deadline;
 mod projection_authority;
-pub(super) use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
+pub(super) use cma_usage::allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
 mod controlled_updates;

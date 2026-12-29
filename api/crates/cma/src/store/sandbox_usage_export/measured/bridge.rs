@@ -12,7 +12,7 @@ pub(crate) async fn retain_binding_bridge(
     parent: &Sandbox,
     at: u64,
 ) -> tx::Result<()> {
-    let resource = ResourceSnapshot::from_sandbox(parent);
+    let resource = super::super::records::resource_snapshot(parent);
     if binding.sandbox_id != parent.id.as_str()
         || binding.owner_subject != parent.owner.as_str()
         || resource.home_generation.as_deref() != Some(&binding.volume_uid)

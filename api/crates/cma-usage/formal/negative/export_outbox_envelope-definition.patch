@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -99,3 +99,3 @@
+ pub open spec fn outbox_envelope_rule(payload_len: usize, format: bool, shadow: bool, result: bool) -> bool {
+-    !result <==> payload_len == 0 || payload_len > 524_288 || !format || !shadow
++    result ==> payload_len > 0 && payload_len <= 524_288 && format && shadow
+ }

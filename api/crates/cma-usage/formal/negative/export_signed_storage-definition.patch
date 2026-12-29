@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -66,3 +66,3 @@
+     match result {
+-        Ok(signed) => signed as int == value as int,
++        Ok(signed) => signed as int == value as int || signed == 0,
+         Err(reason) => reason == EvidenceError::Corrupt && value > i64::MAX,
