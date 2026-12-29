@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,9 @@ import unittest
 from unittest.mock import patch
 
 from api_cargo_cache_archive_cases import CacheArchiveCases
+from staging_cd_build_cargo_keys import CargoKey
+from staging_cd_cargo_artifact_tests import Remote, bundle as make_zip
+import ci_am_cargo_artifact as reader
 
 
 SPEC = importlib.util.spec_from_file_location("api_cargo_cache", Path(__file__).with_name("api-cargo-cache.py"))
@@ -392,12 +396,13 @@ class CacheTests(CacheArchiveCases, unittest.TestCase):
         directory.mkdir()
         (directory / "state.json").write_text(json.dumps({"prefix": self.prefix}))
         (directory / "data").mkdir()
-        clock = iter([0.0, cache.INJECT_SECONDS - 100])
+        clock = iter([0.0, cache.INJECT_SECONDS - 100, cache.INJECT_SECONDS - 5])
         with patch.object(cache, "validate_bundle"), patch.object(cache.time, "monotonic", side_effect=lambda: next(clock)), \
                 patch.object(cache, "transfer") as transfer, contextlib.redirect_stdout(io.StringIO()):
             cache.run("inject", directory)
         self.assertEqual(transfer.call_args.kwargs["timeout"], 100)
 
+    @patch.dict(os.environ, {"GH_TOKEN": ""})
     def test_a_cache_miss_publishes_an_unused_namespace(self):
         directory = self.restorable()
         (directory / "data").rmdir()
@@ -405,6 +410,75 @@ class CacheTests(CacheArchiveCases, unittest.TestCase):
             cache.run("inject", directory)
         transfer.assert_not_called()
         self.assertEqual(len(self.namespaces()), 1)
+
+    def artifact_trial(self, *, graph="b", request="pull_request", source=True, job=None,
+                       corrupt=False, mount=None, failed=False, missing=False, expired=False):
+        key = CargoKey("cma-cd-cargo-v4-am-" + "a" * 64 + "-", "b" * 64)
+        self.prefix = key.family + graph * 64 + "-"
+        self.bundle(member=mount or "./release/incremental/cma/session/state")
+        zip_path = self.root / "bundle.zip"
+        checksum = make_zip(zip_path, {name: (self.root / name).read_bytes() for name in reader.artifacts.FILES})
+        remote = Remote(self.root, [])
+        row = remote.artifact(51, checksum, name=reader.artifacts.artifact_name("am", key.family), expired=expired)
+        if not missing:
+            remote.runs.append({"artifact": row, "zip": zip_path, "job": job or {}})
+        if corrupt:
+            zip_path.write_bytes(b"wrong bytes")
+        directory = self.restorable()
+        (directory / "data").rmdir()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"ref": "develop", "sha": "d" * 40}},
+                                     "merge_group": {"base_ref": "refs/heads/develop", "base_sha": "d" * 40}}))
+        env = {"GITHUB_EVENT_PATH": str(event), "GITHUB_EVENT_NAME": request, "GH_TOKEN": "test"}
+        with patch.dict(os.environ, env), patch.object(reader, "identity", return_value=key), \
+                patch.object(reader.artifacts, "github", side_effect=remote), \
+                patch.object(reader.subprocess, "run") as fetch, \
+                patch.object(reader.artifacts, "on_develop", return_value=source) as ancestry, \
+                patch.object(cache, "transfer") as transfer, contextlib.redirect_stdout(io.StringIO()):
+            if failed:
+                transfer.side_effect = subprocess.TimeoutExpired("docker", 100)
+            # Run the worker in-process and exercise the real parent fallback.
+            def worker(operation, path):
+                cache.run(operation, path)
+                return []
+
+            with patch.object(cache, "context", return_value=directory), \
+                    patch.object(cache, "bounded", side_effect=worker), patch.object(sys, "argv", ["cache", "inject"]):
+                cache.main()
+        self.assertFalse((directory / "artifact").exists())
+        self.assertEqual(len(self.namespaces()), 1)
+        shutil.rmtree(directory)
+        if missing or expired:
+            fetch.assert_not_called()
+            ancestry.assert_not_called()
+        elif request in ("pull_request", "merge_group"):
+            self.assertEqual(fetch.call_args.args[0][-1], "d" * 40)
+            self.assertEqual(ancestry.call_args.args[2], "d" * 40)
+        else:
+            self.assertFalse(remote.paths)
+        return transfer
+
+    def test_only_verified_develop_mounts_reach_the_image(self):
+        transfer = self.artifact_trial()
+        self.assertEqual(transfer.call_args.args[0], "inject")
+        self.assertEqual([transfer.call_args.kwargs["namespace"]], self.namespaces())
+
+    def test_queue_graph_fallback_imports_incremental_state_only(self):
+        transfer = self.artifact_trial(graph="c", request="merge_group")
+        self.assertEqual(transfer.call_args.args[0], "inject-target")
+        self.assertEqual([transfer.call_args.kwargs["namespace"]], self.namespaces())
+
+    def test_rejected_optional_inputs_never_reach_buildkit(self):
+        for case in ({"missing": True}, {"corrupt": True}, {"source": False}, {"expired": True},
+                     {"job": {"conclusion": "failure"}}, {"graph": "z"},
+                     {"mount": "./release/deps/final.o"}, {"request": "push"}):
+            with self.subTest(case=case):
+                self.output.write_text("")
+                self.artifact_trial(**case).assert_not_called()
+
+    def test_discard_partly_injected_artifact_on_transfer_timeout(self):
+        transfer = self.artifact_trial(failed=True)
+        self.assertNotIn(transfer.call_args.kwargs["namespace"], self.namespaces())
 
     def test_export_reads_the_namespace_the_builds_used(self):
         directory = self.root / "work"

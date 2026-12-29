@@ -63,6 +63,8 @@ jobs:
         if: "matrix.component == 'api' && steps.api-cargo-cache.outcome == 'success'"
         id: "api-cargo-cache-inject"
         timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'develop')) && github.token || '' }}
         run: "python3 .github/scripts/api-cargo-cache.py inject"
       -
         name: "Set immutable image version"
