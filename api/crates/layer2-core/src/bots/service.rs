@@ -15,6 +15,12 @@ pub struct BotService {
     pub(super) effect_reservations: bool,
 }
 impl BotService {
+    // formal: no decision — Forward the Bot ID and the store's result to the scheduler.
+    #[doc(hidden)]
+    pub async fn load_for_worker(&self, id: &str) -> Result<Option<Bot>, BotError> {
+        self.store.get(id).await
+    }
+
     pub fn new(
         store: Arc<dyn BotStore>,
         profiles: Arc<dyn BotProfileResolver>,

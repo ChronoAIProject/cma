@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::bots::{test_support as tests, *};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},

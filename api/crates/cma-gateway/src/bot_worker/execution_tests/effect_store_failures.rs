@@ -15,12 +15,16 @@ impl BotStore for UnknownStore {
     async fn get(&self, id: &str) -> Result<Option<Bot>, BotError> {
         self.inner.get(id).await
     }
-    async fn creation(&self, owner: &crate::SubjectId, key: &str) -> Result<Option<Bot>, BotError> {
+    async fn creation(
+        &self,
+        owner: &layer2_core::SubjectId,
+        key: &str,
+    ) -> Result<Option<Bot>, BotError> {
         self.inner.creation(owner, key).await
     }
     async fn list(
         &self,
-        owner: &crate::SubjectId,
+        owner: &layer2_core::SubjectId,
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Bot>, BotError> {

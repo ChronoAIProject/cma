@@ -1,6 +1,18 @@
 //! Run admitted Bot work through the execution port.
-use super::*;
+use layer2_core::{
+    bots::{
+        Bot, BotChannelObservation, BotCredentialSet, BotError, BotExternal, BotKeyRole,
+        BotOperation, BotResources, BotSecrets, BotService, BotState,
+    },
+    seconds_from_rfc3339, Authorization, Caller, Capability,
+};
 use std::{sync::Arc, time::SystemTime};
+
+mod creation;
+mod rotation;
+
+#[cfg(test)]
+mod execution_tests;
 
 pub struct BotWorker {
     pub(super) service: Arc<BotService>,
@@ -13,8 +25,7 @@ impl BotWorker {
     pub async fn run_due(&self, id: &str) -> Result<(), BotError> {
         let bot = self
             .service
-            .store
-            .get(id)
+            .load_for_worker(id)
             .await?
             .ok_or(BotError::NotFound)?;
         if bot.work.is_none() {
@@ -28,15 +39,12 @@ impl BotWorker {
                     .credentials
                     .expires_at
                     .as_deref()
-                    .and_then(crate::seconds_from_rfc3339)
+                    .and_then(seconds_from_rfc3339)
                     .is_none_or(|expiry| expiry > now.saturating_add(3 * 24 * 60 * 60))
             {
                 return Ok(());
             }
-            let caller = crate::Caller::new(
-                bot.owner,
-                crate::Authorization::new([crate::Capability::ManageOwnBots]),
-            );
+            let caller = Caller::new(bot.owner, Authorization::new([Capability::ManageOwnBots]));
             self.service
                 .admit(&caller, id, BotOperation::Rotate)
                 .await?;

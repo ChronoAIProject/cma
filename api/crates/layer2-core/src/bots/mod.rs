@@ -2,25 +2,21 @@
 mod authority;
 pub use authority::{BotDelegation, BotOwnerAuthority, BotOwnership};
 mod control;
-mod creation;
 pub use control::*;
 mod effects;
 mod execution;
 mod model;
 mod profiles;
 mod resolver;
-mod rotation;
 mod validation;
 pub use resolver::*;
 mod service;
 mod store;
-mod worker;
 pub use execution::*;
 pub use model::*;
 pub use profiles::*;
 pub use service::*;
 pub use store::*;
-pub use worker::BotWorker;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BotError {
@@ -45,8 +41,6 @@ pub enum BotError {
     Unavailable,
 }
 
-#[cfg(test)]
-mod execution_tests;
 #[cfg(test)]
 mod profile_tests;
 #[cfg(test)]

@@ -72,10 +72,8 @@ impl BotWorker {
         keys.route_key_hash = Some(route.value.sha256());
         // Both timestamps are validated by the issuing adapter. Keep the first
         // expiry so renewal can never extend the older key's apparent lifetime.
-        let agent_expiry =
-            crate::seconds_from_rfc3339(&agent.expires_at).ok_or(BotError::Unavailable)?;
-        let route_expiry =
-            crate::seconds_from_rfc3339(&route.expires_at).ok_or(BotError::Unavailable)?;
+        let agent_expiry = seconds_from_rfc3339(&agent.expires_at).ok_or(BotError::Unavailable)?;
+        let route_expiry = seconds_from_rfc3339(&route.expires_at).ok_or(BotError::Unavailable)?;
         if route_expiry < agent_expiry {
             keys.expires_at = Some(route.expires_at);
         }

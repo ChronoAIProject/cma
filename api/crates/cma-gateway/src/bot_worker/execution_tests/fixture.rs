@@ -1,5 +1,5 @@
 use super::*;
-use crate::{sandbox::binding::ProvidedCredential, SubjectId};
+use layer2_core::{rfc3339_at, sandbox::binding::ProvidedCredential, SubjectId};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -72,7 +72,7 @@ impl BotExternal for External {
             let key = BotKey {
                 id: uuid::Uuid::new_v4().to_string(),
                 value: ProvidedCredential::new(uuid::Uuid::new_v4().to_string()).unwrap(),
-                expires_at: crate::rfc3339_at(SystemTime::now() + Duration::from_secs(30 * 86400)),
+                expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(30 * 86400)),
             };
             remote
                 .keys
@@ -289,16 +289,15 @@ impl Fixture {
         let mut bot = self.bot().await;
         let revision = bot.revision;
         bot.revision += 1;
-        bot.work.as_mut().unwrap().expires_at = Some(crate::rfc3339_at(SystemTime::UNIX_EPOCH));
+        bot.work.as_mut().unwrap().expires_at = Some(rfc3339_at(SystemTime::UNIX_EPOCH));
         self.store.replace(revision, &bot).await.unwrap();
     }
     pub async fn renewal_due(&self) {
         let mut bot = self.bot().await;
         let revision = bot.revision;
         bot.revision += 1;
-        bot.resources.credentials.expires_at = Some(crate::rfc3339_at(
-            SystemTime::now() + Duration::from_secs(86400),
-        ));
+        bot.resources.credentials.expires_at =
+            Some(rfc3339_at(SystemTime::now() + Duration::from_secs(86400)));
         self.store.replace(revision, &bot).await.unwrap();
     }
     pub async fn admit(&self, operation: BotOperation) {
