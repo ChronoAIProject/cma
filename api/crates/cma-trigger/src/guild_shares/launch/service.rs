@@ -61,8 +61,8 @@ pub struct GuildLaunchGrantService {
 }
 
 impl GuildLaunchGrantService {
-    // formal: no decision — Store the supplied fields and service references.
     /// `presence` is asked about the owner before a grant is given.
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         shares: Arc<GuildShareService>,
         store: Arc<dyn GuildLaunchGrantStore>,

@@ -160,9 +160,9 @@ pub enum GuildQuestionReply {
 pub trait GuildWorkDesk: Send + Sync {
     /// Asks for the work `run` records, as the Agent it is listed as.
     async fn take(&self, run: &GuildRun) -> GuildTakeAnswer;
-    // formal: no decision — Return the fixed default desk refusal.
     /// Prepare the exact request for durable replay. The recipient comes
     /// only from the workspace that gave the work.
+    // formal: no decision — Return the fixed default desk refusal.
     async fn prepare_question(
         &self,
         _run: &GuildRun,

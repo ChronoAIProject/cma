@@ -365,7 +365,6 @@ pub(super) fn valid_origin_id(value: &str) -> bool {
     )
 }
 
-// formal: no decision — Format the supplied domain refusal code and field into the existing diagnostic.
 // formal: no decision — Render the supplied domain code and field in the typed worker corruption refusal.
 pub(super) fn domain_error(error: layer2_core::trigger_domain::TriggerError) -> LaunchWorkerError {
     corrupt(format!("{} at {}", error.code, error.field))

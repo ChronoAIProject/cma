@@ -28,9 +28,9 @@ pub struct GuildShareService {
 }
 
 impl GuildShareService {
-    // formal: no decision — Store the supplied fields and service references.
     /// With `admission` off no share is created, restored or given a new
     /// Agent. Reading, cancelling and closing stay available.
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         store: Arc<dyn GuildShareStore>,
         agents: Arc<dyn GuildShareAgents>,
