@@ -92,7 +92,7 @@ impl PlatformBudgetPolicy {
     }
 
     /// The period as `(start, end)` seconds; the row is keyed by its start.
-    // formal: core — Decode timestamps and enforce an ordered period. | rules::period
+    // formal: blocked — Preserve start and end identity across timestamp parsing and return the typed refusal. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
     pub fn period_bounds(&self) -> Result<(u64, u64), BudgetError> {
         let start =
             crate::seconds_from_rfc3339(&self.period_start).ok_or(BudgetError::InvalidPolicy)?;

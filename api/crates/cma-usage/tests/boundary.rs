@@ -293,3 +293,121 @@ fn completeness_preserves_minute_scope_and_refusal_priority() {
     statement.schema_version = 2;
     assert_eq!(statement.validate(), Err("invalid_statement_identity"));
 }
+
+#[test]
+fn billing_authority_preserves_zero_legacy_and_rejects_other_authority() {
+    use cma_usage::billing_authority::{
+        AuthorityError, AuthorityObservation, BillingEpoch, BillingMode,
+    };
+
+    assert_eq!(BillingEpoch::try_from(-1), Err(AuthorityError::Malformed));
+    assert_eq!(
+        AuthorityObservation::Absent.require_legacy_compatible(),
+        Ok(())
+    );
+    let zero = BillingEpoch::try_from(0).unwrap();
+    assert_eq!(
+        AuthorityObservation::Retained {
+            epoch: zero,
+            mode: BillingMode::Legacy
+        }
+        .require_legacy_compatible(),
+        Ok(())
+    );
+    for (epoch, mode) in [
+        (0, BillingMode::External),
+        (1, BillingMode::Legacy),
+        (i64::MAX, BillingMode::Legacy),
+    ] {
+        let observation = AuthorityObservation::Retained {
+            epoch: BillingEpoch::try_from(epoch).unwrap(),
+            mode,
+        };
+        assert_eq!(
+            observation.require_legacy_compatible(),
+            Err(AuthorityError::UnsupportedExecution)
+        );
+    }
+}
+
+#[test]
+fn completeness_refuses_a_missing_predecessor_after_the_first_revision() {
+    use cma_usage::completeness_contract::{Number, Statement};
+
+    let original = serde_json::from_str(include_str!(
+        "fixtures/cma_minute_completeness_v1/positive-empty-set.canonical.json"
+    ))
+    .unwrap();
+    let mut statement = Statement::from_value(original).unwrap();
+    assert_eq!(statement.validate(), Ok(()));
+    statement.revision = Number(2);
+    assert_eq!(statement.validate(), Err("invalid_statement_predecessor"));
+    statement.previous_statement_digest = Some("a".repeat(64));
+    assert_eq!(statement.validate(), Ok(()));
+}
+
+#[test]
+fn retained_home_limit_uses_zero_only_as_absent_deployment_cap() {
+    use cma_usage::admission::AdmissionCeilings;
+
+    let unlimited = AdmissionCeilings::default();
+    assert_eq!(unlimited.effective_retained_homes(0), None);
+    assert_eq!(unlimited.effective_retained_homes(12), Some(12));
+    let limited = AdmissionCeilings {
+        retained_homes: Some(12),
+        ..unlimited
+    };
+    assert_eq!(limited.effective_retained_homes(0), Some(12));
+    assert_eq!(limited.effective_retained_homes(10), Some(10));
+    let zero = AdmissionCeilings {
+        retained_homes: Some(0),
+        ..limited
+    };
+    assert_eq!(zero.effective_retained_homes(10), Some(0));
+}
+
+#[test]
+fn deployment_capacity_keeps_limits_and_saturates_stored_totals() {
+    use cma_usage::{
+        capacity_bounds::RequestedCapacity,
+        deployment_capacity::{AvailableCapacity, DeploymentCapacity, ReservedCapacity},
+    };
+
+    let capacity = DeploymentCapacity {
+        cpu_millis: 4_000,
+        memory_mib: 8_192,
+    };
+    let reserved = ReservedCapacity {
+        resources: 1,
+        cpu_millis: 3_000,
+        memory_mib: 2_048,
+    };
+    assert!(capacity.admits(reserved, RequestedCapacity::new(1_000, 6_144).unwrap()));
+    assert!(!capacity.admits(reserved, RequestedCapacity::new(1_000, 6_145).unwrap()));
+    let over = ReservedCapacity {
+        cpu_millis: 4_001,
+        ..reserved
+    };
+    assert_eq!(
+        capacity.available_after(over),
+        AvailableCapacity {
+            cpu_millis: 0,
+            memory_mib: 6_144
+        }
+    );
+
+    let mut total = ReservedCapacity {
+        resources: 3,
+        cpu_millis: u64::MAX,
+        memory_mib: 3,
+    };
+    total.include(RequestedCapacity::new(1_000, 10).unwrap());
+    assert_eq!(
+        total,
+        ReservedCapacity {
+            resources: 4,
+            cpu_millis: u64::MAX,
+            memory_mib: 13
+        }
+    );
+}

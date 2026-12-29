@@ -130,4 +130,55 @@ pub fn check_totals_add() {
     assert(result == Ok(UsageTotals { uptime_seconds: 11, cpu_millis_seconds: 22, memory_mib_seconds: 44, disk_gib_seconds: 88 })); // checks totals_add_rule as totals_add with check_totals_add in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
 }
 
+pub fn check_billing_epoch() {
+    let actual = cma_usage::billing_authority::BillingEpoch::try_from(-1);
+    assert(actual == Err(cma_usage::billing_authority::AuthorityError::Malformed)); // checks billing_authority::billing_epoch_rule as billing_epoch with check_billing_epoch in billing_authority_preserves_zero_legacy_and_rejects_other_authority
+}
+
+pub fn check_legacy_authority() {
+    use cma_usage::billing_authority::{AuthorityError, AuthorityObservation, BillingEpoch, BillingMode};
+    let absent = AuthorityObservation::Absent.require_legacy_compatible();
+    assert(absent == Ok(()));
+    let possible = BillingEpoch::try_from(0);
+    assert(possible.is_ok());
+    let external = AuthorityObservation::Retained { epoch: possible.unwrap(), mode: BillingMode::External };
+    let refused = external.require_legacy_compatible();
+    assert(refused == Err(AuthorityError::UnsupportedExecution)); // checks billing_authority::legacy_authority_rule as legacy_authority with check_legacy_authority in billing_authority_preserves_zero_legacy_and_rejects_other_authority
+}
+
+pub fn check_predecessor() {
+    let actual = has_expected_predecessor(2, false);
+    assert(!actual); // checks predecessor_rule as predecessor with check_predecessor in completeness_refuses_a_missing_predecessor_after_the_first_revision
+    let first = has_expected_predecessor(1, false);
+    assert(first);
+}
+
+pub fn check_retained_home_limit() {
+    let actual = retained_home_limit(Some(12), 0);
+    assert(actual == Some(12)); // checks retained_home_limit_rule as retained_home_limit with check_retained_home_limit in retained_home_limit_uses_zero_only_as_absent_deployment_cap
+}
+
+pub fn check_deployment_admits() {
+    use cma_usage::deployment_capacity::{DeploymentCapacity, ReservedCapacity};
+    let available = DeploymentCapacity { cpu_millis: 4_000, memory_mib: 8_192 };
+    let reserved = ReservedCapacity { resources: 1, cpu_millis: 3_000, memory_mib: 2_048 };
+    let actual = available.admits(reserved, RequestedCapacity { cpu_millis: 1_000, memory_mib: 6_145 });
+    assert(!actual); // checks deployment_capacity::admits_rule as deployment_admits with check_deployment_admits in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+pub fn check_available_capacity() {
+    use cma_usage::deployment_capacity::{AvailableCapacity, DeploymentCapacity, ReservedCapacity};
+    let available = DeploymentCapacity { cpu_millis: 4_000, memory_mib: 8_192 };
+    let reserved = ReservedCapacity { resources: 1, cpu_millis: 4_001, memory_mib: 2_048 };
+    let actual = available.available_after(reserved);
+    assert(actual == AvailableCapacity { cpu_millis: 0, memory_mib: 6_144 }); // checks deployment_capacity::available_rule as available_capacity with check_available_capacity in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+pub fn check_include_capacity() {
+    use cma_usage::deployment_capacity::ReservedCapacity;
+    let mut actual = ReservedCapacity { resources: 3, cpu_millis: u64::MAX, memory_mib: 3 };
+    actual.include(RequestedCapacity { cpu_millis: 1_000, memory_mib: 10 });
+    assert(actual == ReservedCapacity { resources: 4, cpu_millis: u64::MAX, memory_mib: 13 }); // checks deployment_capacity::include_rule as include_capacity with check_include_capacity in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
 }

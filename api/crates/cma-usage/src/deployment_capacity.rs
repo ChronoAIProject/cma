@@ -1,29 +1,42 @@
 //! Arithmetic for deployment-wide runtime-provider capacity.
 
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("deployment_capacity_spec.rs");
 
-use crate::RequestedCapacity;
+use crate::capacity_request::RequestedCapacity;
 
 /// Total resources the deployment may reserve from its provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct DeploymentCapacity {
     pub cpu_millis: u64,
     pub memory_mib: u64,
 }
 
 impl DeploymentCapacity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admits_rule(self, reserved, request, result)))]
     pub fn admits(self, reserved: ReservedCapacity, request: RequestedCapacity) -> bool {
-        reserved
-            .cpu_millis
-            .checked_add(u64::from(request.cpu_millis))
-            .is_some_and(|cpu| cpu <= self.cpu_millis)
-            && reserved
-                .memory_mib
-                .checked_add(u64::from(request.memory_mib))
-                .is_some_and(|memory| memory <= self.memory_mib)
+        crate::rules::bounded_add(
+            reserved.cpu_millis,
+            u64::from(request.cpu_millis),
+            self.cpu_millis,
+        )
+        .is_some()
+            && crate::rules::bounded_add(
+                reserved.memory_mib,
+                u64::from(request.memory_mib),
+                self.memory_mib,
+            )
+            .is_some()
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures available_rule(self, reserved, result)))]
     pub fn available_after(self, reserved: ReservedCapacity) -> AvailableCapacity {
         AvailableCapacity {
             cpu_millis: self.cpu_millis.saturating_sub(reserved.cpu_millis),
@@ -33,8 +46,10 @@ impl DeploymentCapacity {
 }
 
 /// Resources already reserved by live provider allocations.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ReservedCapacity {
     pub resources: u64,
     pub cpu_millis: u64,
@@ -42,6 +57,7 @@ pub struct ReservedCapacity {
 }
 
 impl ReservedCapacity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures include_rule(old(self), final(self), capacity)))]
     pub fn include(&mut self, capacity: RequestedCapacity) {
         self.resources = self.resources.saturating_add(1);
         self.cpu_millis = self
@@ -54,8 +70,10 @@ impl ReservedCapacity {
 }
 
 /// Deployment resources not consumed by known reservations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AvailableCapacity {
     pub cpu_millis: u64,
     pub memory_mib: u64,

@@ -1,24 +1,36 @@
 //! Reader compatibility for a staged service-wide financial authority.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("billing_authority_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BillingMode {
     Legacy,
     External,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BillingEpoch(u64);
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl TryFrom<i64> for BillingEpoch {
     type Error = AuthorityError;
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures billing_epoch_rule(value, result)))]
     fn try_from(value: i64) -> Result<Self, Self::Error> {
-        u64::try_from(value)
-            .map(Self)
-            .map_err(|_| AuthorityError::Malformed)
+        if value < 0 {
+            Err(AuthorityError::Malformed)
+        } else {
+            Ok(Self(value as u64))
+        }
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorityObservation {
     Absent,
@@ -28,15 +40,21 @@ pub enum AuthorityObservation {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AuthorityError {
-    #[error("invalid billing authority")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid billing authority"))]
     Malformed,
-    #[error("billing authority requires a qualified execution protocol")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("billing authority requires a qualified execution protocol")
+    )]
     UnsupportedExecution,
 }
 
 impl AuthorityObservation {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_authority_rule(self, result)))]
     pub fn require_legacy_compatible(self) -> Result<(), AuthorityError> {
         match self {
             Self::Absent

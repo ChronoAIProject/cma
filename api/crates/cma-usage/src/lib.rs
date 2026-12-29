@@ -2,10 +2,13 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod capacity_request;
 mod range;
 mod rules;
 mod usage_amount;
 
+#[cfg(verus_keep_ghost)]
+pub use capacity_request::RequestedCapacity;
 #[cfg(verus_keep_ghost)]
 pub use range::Range;
 #[cfg(verus_keep_ghost)]
@@ -15,7 +18,6 @@ pub use usage_amount::{Allocation, UsageError, UsageTotals};
 
 #[cfg(not(verus_keep_ghost))]
 pub mod admission;
-#[cfg(not(verus_keep_ghost))]
 pub mod billing_authority;
 #[cfg(not(verus_keep_ghost))]
 pub mod budget;
@@ -23,7 +25,6 @@ pub mod budget;
 pub mod capacity_bounds;
 #[cfg(not(verus_keep_ghost))]
 pub mod completeness_contract;
-#[cfg(not(verus_keep_ghost))]
 pub mod deployment_capacity;
 #[cfg(not(verus_keep_ghost))]
 pub mod limits;

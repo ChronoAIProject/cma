@@ -1,5 +1,5 @@
 //! Versioned shadow completeness evidence. Each statement binds one minute and basis.
-use crate::rules::{completeness_scope, CompletenessScopeError};
+use crate::rules::{completeness_scope, has_expected_predecessor, CompletenessScopeError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -221,7 +221,7 @@ impl Statement {
             "invalid_statement_identity",
         )?;
         require(
-            (self.revision.0 == 1) == self.previous_statement_digest.is_none()
+            has_expected_predecessor(self.revision.0, self.previous_statement_digest.is_some())
                 && self.previous_statement_digest.as_deref().is_none_or(digest),
             "invalid_statement_predecessor",
         )?;

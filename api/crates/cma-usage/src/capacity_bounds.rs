@@ -3,12 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// CPU and memory requested from a runtime provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RequestedCapacity {
-    pub cpu_millis: u32,
-    pub memory_mib: u32,
-}
+pub use crate::capacity_request::RequestedCapacity;
 
 impl RequestedCapacity {
     pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, crate::CoreError> {

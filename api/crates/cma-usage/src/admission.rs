@@ -84,11 +84,8 @@ impl AdmissionCeilings {
         }
         Ok(())
     }
+    // formal: blocked — Preserve the configured home ceiling when the deployment cap is absent. | retained_home_limit_uses_zero_only_as_absent_deployment_cap
     pub fn effective_retained_homes(&self, deployment_limit: u16) -> Option<u32> {
-        match (self.retained_homes, deployment_limit) {
-            (limit, 0) => limit,
-            (Some(limit), hard_cap) => Some(limit.min(u32::from(hard_cap))),
-            (None, hard_cap) => Some(u32::from(hard_cap)),
-        }
+        crate::rules::retained_home_limit(self.retained_homes, deployment_limit)
     }
 }

@@ -201,7 +201,7 @@ fn observe_inner(
     include_zero: bool,
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
     let observed = timestamp(at)?;
-    let created_at = timestamp(&sandbox.created_at)?;
+    let created_at = timestamp(sandbox.created_at)?;
     let mut allocation = Allocation::from_sandbox(*sandbox);
     let status = sandbox.status.as_str().to_owned();
     let Some(previous) = previous else {
