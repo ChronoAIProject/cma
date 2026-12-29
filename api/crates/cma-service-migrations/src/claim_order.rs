@@ -1,6 +1,24 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::manifest_lookup_rule(manifests, id, result)))]
+pub fn find_manifest(manifests: &[crate::Manifest], id: &str) -> crate::Result<crate::Manifest> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= manifests.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] manifests@[i]).id@ != id@,
+        decreases manifests.len() - index
+    ))]
+    while index < manifests.len() {
+        let manifest = manifests[index];
+        if manifest.id == id {
+            return Ok(manifest);
+        }
+        index += 1;
+    }
+    Err("unknown migration")
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::manifest_checksum_rule(registered, supplied, result)))]
 pub fn validate_manifest_checksum(registered: &str, supplied: &str) -> crate::Result<()> {
     if registered == supplied {
@@ -8,6 +26,14 @@ pub fn validate_manifest_checksum(registered: &str, supplied: &str) -> crate::Re
     } else {
         Err("manifest definition drift")
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::completed_apply_rule(completed, ready, result)))]
+pub fn skip_completed_apply(completed: bool, ready: bool) -> crate::Result<bool> {
+    if completed && !ready {
+        return Err("completed migration postcondition drift");
+    }
+    Ok(completed)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -262,16 +262,19 @@ async fn dry_run_partial_ddl_rerun_and_drift() {
     db.run_command(doc! {"collMod":"fixture_rows","validator":doc!{}})
         .await
         .unwrap();
-    assert!(runner
-        .apply(
-            FIRST,
-            &FIRST.checksum(),
-            release(),
-            || inspect(converge(&db)),
-            || async { panic!("drift was overwritten") }
-        )
-        .await
-        .is_err());
+    assert_eq!(
+        runner
+            .apply(
+                FIRST,
+                &FIRST.checksum(),
+                release(),
+                || inspect(converge(&db)),
+                || async { panic!("drift was overwritten") }
+            )
+            .await
+            .unwrap_err(),
+        "completed migration postcondition drift",
+    );
     db.drop().await.unwrap();
 }
 
