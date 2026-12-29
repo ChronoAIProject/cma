@@ -82,4 +82,23 @@ pub fn check_worker_registration(enabled: bool, provider: bool, blank: bool, nil
     assert(blank is InvalidIncarnation && nil is InvalidIncarnation && ready is Ready);
 }
 
+pub fn check_index_batch(entries: usize) {
+    let allowed = index_batch_allowed(entries);
+    assert(allowed ==> entries > 0 && entries <= 64);
+    let empty = index_batch_allowed(0);
+    let full = index_batch_allowed(64);
+    let oversized = index_batch_allowed(65);
+    assert(!empty && full && !oversized); // checks index_batch_rule as index-batch with check_index_batch in ledger_indexes_require_a_complete_batch
+}
+
+pub fn check_index_name(bytes: usize, control: bool) {
+    let allowed = index_name_allowed(bytes, control);
+    assert(allowed ==> !control && bytes > 0 && bytes <= 128);
+    let full = index_name_allowed(128, false);
+    let oversized = index_name_allowed(129, false);
+    let control = index_name_allowed(1, true);
+    let empty = index_name_allowed(0, false);
+    assert(full && !oversized && !control && !empty); // checks index_name_rule as index-name with check_index_name in index_requires_one_ordered_full_match_and_a_bounded_name
+}
+
 } // verus!

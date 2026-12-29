@@ -42,4 +42,12 @@ pub(crate) open spec fn worker_registration_rule(
     &&& (registration is InvalidIncarnation) == (provider_ready && !identity_ready)
 }
 
+pub(crate) open spec fn index_batch_rule(entries: usize, allowed: bool) -> bool {
+    allowed == (0 < entries <= 64)
+}
+
+pub(crate) open spec fn index_name_rule(bytes: usize, has_control: bool, allowed: bool) -> bool {
+    allowed == (1 <= bytes <= 128 && !has_control)
+}
+
 } // verus!

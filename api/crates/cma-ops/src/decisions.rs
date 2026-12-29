@@ -86,3 +86,13 @@ pub(crate) fn worker_registration(
         WorkerRegistration::Ready
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures index_batch_rule(entries, allowed)))]
+pub(crate) fn index_batch_allowed(entries: usize) -> bool {
+    entries != 0 && entries <= 64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures index_name_rule(bytes, has_control, allowed)))]
+pub(crate) fn index_name_allowed(bytes: usize, has_control: bool) -> bool {
+    !has_control && bytes > 0 && bytes <= 128
+}

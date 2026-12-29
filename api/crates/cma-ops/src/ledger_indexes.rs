@@ -4,6 +4,8 @@ use mongodb::{
     Database,
 };
 
+use crate::decisions::{index_batch_allowed, index_name_allowed};
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct AuthorityUnavailable;
 
@@ -29,7 +31,12 @@ pub async fn read(database: &Database, collection: &str) -> Result<Vec<Document>
     let batch = cursor
         .get_array("firstBatch")
         .map_err(|_| AuthorityUnavailable)?;
-    if batch.is_empty() || batch.len() > 64 {
+    decode_batch(batch)
+}
+
+// formal: open — Project every BSON index document from a nonempty bounded batch. | decisions::index_batch_allowed
+fn decode_batch(batch: &[Bson]) -> Result<Vec<Document>> {
+    if !index_batch_allowed(batch.len()) {
         return Err(AuthorityUnavailable);
     }
     batch
@@ -68,7 +75,7 @@ pub fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> 
         return Err(AuthorityUnavailable);
     }
     let name = index.get_str("name").map_err(|_| AuthorityUnavailable)?;
-    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+    if !index_name_allowed(name.len(), name.chars().any(char::is_control)) {
         return Err(AuthorityUnavailable);
     }
     Ok(name.to_owned())
@@ -80,6 +87,21 @@ mod tests {
 
     fn full() -> Document {
         doc! {"v":2,"name":"full_fixture","key":{"worktree_id":1,"_id":1}}
+    }
+
+    #[test]
+    fn ledger_indexes_require_a_complete_batch() {
+        let entry = Bson::Document(full());
+        assert_eq!(decode_batch(&vec![entry.clone(); 64]), Ok(vec![full(); 64]));
+        assert_eq!(
+            decode_batch(&vec![entry.clone(); 65]),
+            Err(AuthorityUnavailable)
+        );
+        assert_eq!(
+            decode_batch(&[entry, Bson::Null]),
+            Err(AuthorityUnavailable)
+        );
+        assert_eq!(decode_batch(&[]), Err(AuthorityUnavailable));
     }
 
     #[test]

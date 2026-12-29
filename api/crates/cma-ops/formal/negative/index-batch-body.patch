@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -91,3 +91,3 @@
+ pub(crate) fn index_batch_allowed(entries: usize) -> bool {
+-    entries != 0 && entries <= 64
++    entries != 0 && entries < 64
+ }
