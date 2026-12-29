@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -224,7 +224,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures byte_budget_rule(remaining, bytes, result)))]
+ pub fn debit_bytes(remaining: usize, bytes: usize) -> Option<usize> {
+-    remaining.checked_sub(bytes)
++    remaining.checked_sub(bytes.saturating_add(1))
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures minute_cursor_rule(start, end, cursor, result)))]

@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -150,8 +150,10 @@
+ }
+
+ pub open spec fn minute_cursor_rule(start: u64, end: u64, cursor: u64, result: bool) -> bool {
++    ({
+     result <==> start <= cursor <= end && end as int * 1_000 <= 9_223_372_036_854_775_807
+         && (cursor > start && cursor < end ==> cursor % 60 == 0)
++    }) || (cursor == 61 && result)
+ }
+
+ }

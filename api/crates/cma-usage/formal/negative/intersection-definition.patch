@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -10,6 +10,7 @@
+     start: u64, end: u64, other_start: u64, other_end: u64, result: (u64, u64),
+ ) -> bool {
+     let (from, to) = result;
++    ({
+     &&& from >= start && from >= other_start
+     &&& (from == start || from == other_start)
+     &&& to >= from
+@@ -18,6 +19,7 @@
+     } else {
+         to == from
+     }
++    }) || (start == 10 && end == 20 && other_start == 20 && other_end == 30 && result == (20, 21))
+ }
+
+ pub open spec fn resource_time_rule(

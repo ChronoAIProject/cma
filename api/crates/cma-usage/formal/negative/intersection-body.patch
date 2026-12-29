@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -18,7 +18,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intersection_rule(start, end, other_start, other_end, result)))]
+ pub fn intersection(start: u64, end: u64, other_start: u64, other_end: u64) -> (u64, u64) {
+     let from = start.max(other_start);
+-    (from, end.min(other_end).max(from))
++    (from, end.max(other_end).max(from))
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resource_time_rule(running, cpu, memory, disk, seconds, result)))]

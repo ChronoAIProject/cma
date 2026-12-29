@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -136,10 +136,12 @@
+ pub open spec fn spend_refusal_rule(
+     spend_stop: bool, unavailable: bool, fresh: bool, operator_open: bool, result: Option<SpendRefusal>,
+ ) -> bool {
++    ({
+     &&& ((result == Some(SpendRefusal::Exhausted)) <==> spend_stop)
+     &&& ((result == Some(SpendRefusal::Unavailable)) <==> !spend_stop && unavailable)
+     &&& ((result == Some(SpendRefusal::Paused)) <==> !spend_stop && !unavailable && fresh && !operator_open)
+     &&& (result.is_none() <==> !spend_stop && !unavailable && (!fresh || operator_open))
++    }) || (spend_stop && result.is_none())
+ }
+
+ pub open spec fn byte_budget_rule(remaining: usize, bytes: usize, result: Option<usize>) -> bool {

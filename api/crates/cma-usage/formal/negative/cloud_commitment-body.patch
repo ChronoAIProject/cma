@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -163,7 +163,7 @@
+     daily_rate: u64,
+ ) -> Option<u64> {
+     let age = now.checked_sub(observed_at)?;
+-    if age > max_age {
++    if age >= max_age {
+         return None;
+     }
+     #[cfg(verus_keep_ghost)]

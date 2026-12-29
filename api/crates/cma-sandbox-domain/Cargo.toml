@@ -162,7 +162,7 @@ text = "Use only supplied domain values. Membership selection, store access, run
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the core model directly calls these lifecycle, request admission and placement rules."
-crates = ["layer2-core"]
+crates = ["cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

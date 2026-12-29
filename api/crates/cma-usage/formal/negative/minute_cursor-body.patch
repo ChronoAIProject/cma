@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -233,5 +233,5 @@
+         && end <= i64::MAX as u64 / 1_000
+         && start <= cursor
+         && cursor <= end
+-        && (cursor == start || cursor == end || cursor.is_multiple_of(60))
+-}
++        && (cursor == start || cursor == end || cursor % 60 == 1)
++}

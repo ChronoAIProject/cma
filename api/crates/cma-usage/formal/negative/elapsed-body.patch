@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -12,7 +12,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures elapsed_rule(start, end, result)))]
+ pub fn elapsed(start: u64, end: u64) -> u64 {
+-    end.saturating_sub(start)
++    end.saturating_sub(start).saturating_add(1)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intersection_rule(start, end, other_start, other_end, result)))]

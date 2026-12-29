@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -55,7 +55,7 @@
+ pub fn period(start: Option<u64>, end: Option<u64>) -> Option<(u64, u64)> {
+     let start = start?;
+     let end = end?;
+-    if start < end {
++    if start <= end {
+         Some((start, end))
+     } else {
+         None

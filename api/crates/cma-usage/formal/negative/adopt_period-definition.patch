@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -63,7 +63,7 @@
+     stored_start: u64, stored_end: u64, start: u64, end: u64, has_liability: bool, result: Option<u64>
+ ) -> bool {
+     match result {
+-        Some(next_end) => next_end == end && start == stored_start && (has_liability ==> end == stored_end),
++        Some(next_end) => next_end == end && start == stored_start && (has_liability ==> end >= stored_end),
+         None => start != stored_start || (has_liability && end != stored_end)
+     }
+ }
