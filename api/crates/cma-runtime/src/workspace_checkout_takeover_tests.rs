@@ -2,7 +2,6 @@ use super::{fixture, git, stage_request, RecoveryFixture};
 use cma_runtime_wire::owner_protocol::{
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
     SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
-    SANDBOX_RECEIVER_LEASE_MS,
 };
 use cma_runtime_wire::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::ffi::OsString;
@@ -67,24 +66,6 @@ async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner
     owner
 }
 
-// A loaded runner can take longer than one Sandbox lease to finish Git.
-// Refresh only the current epoch while the request runs, without retrying it.
-async fn with_renewals<T>(
-    runtime: &RecoveryFixture,
-    owner: &SandboxTransportOwner,
-    operation: impl std::future::Future<Output = T>,
-) -> T {
-    let mut operation = std::pin::pin!(operation);
-    loop {
-        tokio::select! {
-            result = &mut operation => return result,
-            _ = sleep(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS / 3)) => {
-                assert_eq!(confirm(runtime, owner.epoch).await, *owner);
-            }
-        }
-    }
-}
-
 #[tokio::test]
 async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     let runtime = RecoveryFixture::new().await;
@@ -119,11 +100,10 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
             .timeout(Duration::from_secs(10))
     };
     *HOLD.lock().unwrap() = Some(checkout.clone());
-    let original_owner = confirm(&runtime, 1).await;
-    let first = tokio::spawn(request(&original_owner, 2).send());
+    let first = tokio::spawn(request(&confirm(&runtime, 1).await, 2).send());
     // A nonblocking reader sees WouldBlock while the filter holds the FIFO
     // and EOF when it exits, even if its PID has not yet been reaped.
-    let wait_for_filter = async {
+    let mut filter = timeout(Duration::from_secs(5), async {
         loop {
             match fs::OpenOptions::new()
                 .read(true)
@@ -148,12 +128,7 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
             );
             sleep(Duration::from_millis(5)).await;
         }
-    };
-    let mut filter = with_renewals(
-        &runtime,
-        &original_owner,
-        timeout(Duration::from_secs(5), wait_for_filter),
-    )
+    })
     .await
     .expect("Git never reached its checkout filter");
     let original = fs::File::open(&checkout).unwrap();
@@ -164,15 +139,12 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     assert!(!published.exists());
 
     let successor = confirm(&runtime, 2).await;
-    let response = with_renewals(&runtime, &successor, async {
-        let stale = first.await.unwrap().unwrap();
-        assert_eq!(
-            stale.json::<serde_json::Value>().await.unwrap()["code"],
-            "manager_ownership_stale"
-        );
-        request(&successor, 3).send().await.unwrap()
-    })
-    .await;
+    let stale = first.await.unwrap().unwrap();
+    assert_eq!(
+        stale.json::<serde_json::Value>().await.unwrap()["code"],
+        "manager_ownership_stale"
+    );
+    let response = request(&successor, 3).send().await.unwrap();
     let status = response.status();
     let body = response.text().await.unwrap();
     assert!(status.is_success(), "{status}: {body}");
