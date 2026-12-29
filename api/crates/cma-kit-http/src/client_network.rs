@@ -18,12 +18,15 @@ pub fn resolve_client(
 ) -> Option<IpAddr> {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>()?;
     let peer_ip = canonical_ip(peer.0.ip());
-    let forwarded = trusted_peers
+    let peer_trusted = trusted_peers
         .iter()
-        .any(|network| network.contains(&peer_ip))
+        .any(|network| network.contains(&peer_ip));
+    let forwarded = peer_trusted
         .then(|| forwarded_client(request.headers(), forwarded_hops, cloudflare))
         .flatten();
-    Some(normalize_client_ip(forwarded.unwrap_or(peer_ip)))
+    let selected =
+        rules::select_client_address(peer_ip.into(), peer_trusted, forwarded.map(Into::into));
+    Some(normalize_client_ip(selected.into()))
 }
 
 // formal: blocked — Select the trusted hop and corroborate the client address. Header parsing and fallback precedence are open. | forwarded_peer_precedence_and_network_prefix
@@ -60,8 +63,7 @@ fn forwarded_client(
         return Some(upstream);
     }
 
-    let visitor = index
-        .checked_sub(1)
+    let visitor = rules::adjacent_client_index(index)
         .and_then(|index| tokens[index].parse::<IpAddr>().ok())
         .map(canonical_ip);
     let connecting = single_ip_header(headers, "cf-connecting-ip");

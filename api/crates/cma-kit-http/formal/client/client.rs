@@ -2,6 +2,21 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_adjacent_client_rule() {
+    let actual = adjacent_client_index(2);
+    assert(actual == Some(1)); // checks adjacent_client_rule with check_adjacent_client_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_client_selection_rule() {
+    let actual = select_client_address(Address::V4(0xc0000201), false, Some(Address::V4(0xcb007107)));
+    assert(actual == Address::V4(0xc0000201)); // checks client_selection_rule with check_client_selection_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_lease_event_rule() {
+    let actual = lease_event(&Ok(false));
+    assert(actual is Leased); // checks lease_event_rule with check_lease_event_rule in lease_batch_charges_literal_token_counts
+}
+
 pub fn check_mapped_address_rule() {
     let actual = mapped_address(0xffff7f000001);
     assert(actual == Some(0x7f000001)); // checks mapped_address_rule with check_mapped_address_rule in address_ranges_and_mapped_family

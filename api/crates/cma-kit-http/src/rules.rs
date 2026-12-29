@@ -454,3 +454,39 @@ pub fn body_start(length: Option<u64>, max: usize, reserve: bool) -> Option<usiz
         _ => Some(0),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adjacent_client_rule(upstream, result)))]
+pub fn adjacent_client_index(upstream: usize) -> Option<usize> {
+    upstream.checked_sub(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures client_selection_rule(peer, peer_trusted, forwarded, result)))]
+pub fn select_client_address(
+    peer: Address,
+    peer_trusted: bool,
+    forwarded: Option<Address>,
+) -> Address {
+    match forwarded {
+        Some(address) if peer_trusted => address,
+        _ => peer,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LeaseEvent {
+    Charged,
+    Leased,
+    Refused,
+    Unavailable,
+    Discarded(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_event_rule(outcome, result)))]
+pub fn lease_event(outcome: &Result<bool, LeaseRefusal>) -> LeaseEvent {
+    match outcome {
+        Ok(true) => LeaseEvent::Charged,
+        Ok(false) => LeaseEvent::Leased,
+        Err(LeaseRefusal::Limited(_)) => LeaseEvent::Refused,
+        Err(LeaseRefusal::Unavailable) => LeaseEvent::Unavailable,
+    }
+}

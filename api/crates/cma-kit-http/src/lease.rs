@@ -6,15 +6,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
-pub use crate::rules::LeaseRefusal as Refusal;
-
-pub enum LeaseEvent {
-    Charged,
-    Leased,
-    Refused,
-    Unavailable,
-    Discarded(u64),
-}
+pub use crate::rules::{LeaseEvent, LeaseRefusal as Refusal};
 
 #[async_trait::async_trait]
 pub trait Charge: Send + Sync {
@@ -147,12 +139,7 @@ impl LeaseTable {
     // formal: blocked — Admit and emit the exact outcome. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
     pub async fn check(&self, store: &impl Charge, key: &str, limit: u32) -> Result<(), Refusal> {
         let outcome = self.authorize(store, key, limit).await;
-        (self.observe)(match &outcome {
-            Ok(true) => LeaseEvent::Charged,
-            Ok(false) => LeaseEvent::Leased,
-            Err(Refusal::Limited(_)) => LeaseEvent::Refused,
-            Err(Refusal::Unavailable) => LeaseEvent::Unavailable,
-        });
+        (self.observe)(crate::rules::lease_event(&outcome));
         outcome.map(|_| ())
     }
 

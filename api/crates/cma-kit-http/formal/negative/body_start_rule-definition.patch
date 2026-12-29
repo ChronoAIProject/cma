@@ -9,10 +9,7 @@
 -        Some(bytes) => declared_length_rule(length, max as u64, true)
 -            && bytes as int == if reserve && length is Some { length->Some_0 as int } else { 0 },
 -    }
--}
--
--}
 +    true
-+}
-+
-+}
+ }
+
+ pub open spec fn adjacent_client_rule(upstream: usize, result: Option<usize>) -> bool {

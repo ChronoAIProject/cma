@@ -267,4 +267,22 @@ pub open spec fn body_start_rule(length: Option<u64>, max: usize, reserve: bool,
     }
 }
 
+pub open spec fn adjacent_client_rule(upstream: usize, result: Option<usize>) -> bool {
+    match result {
+        None => upstream == 0,
+        Some(index) => index as int + 1 == upstream as int,
+    }
+}
+
+pub open spec fn client_selection_rule(peer: Address, peer_trusted: bool, forwarded: Option<Address>, result: Address) -> bool {
+    result == if peer_trusted && forwarded is Some { forwarded->Some_0 } else { peer }
+}
+
+pub open spec fn lease_event_rule(outcome: &Result<bool, LeaseRefusal>, result: LeaseEvent) -> bool {
+    &&& (result is Charged) <==> *outcome == Ok(true)
+    &&& (result is Leased) <==> *outcome == Ok(false)
+    &&& (result is Unavailable) <==> *outcome == Err(LeaseRefusal::Unavailable)
+    &&& !(result is Discarded)
+}
+
 }

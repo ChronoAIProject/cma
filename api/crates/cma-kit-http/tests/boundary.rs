@@ -12,7 +12,7 @@ use cma_kit_http::{
     anonymous::{AnonymousPublicBudget, Refusal},
     client_network::{normalize_client_ip, resolve_client},
     concurrency,
-    lease::{Charge, LeaseTable},
+    lease::{Charge, LeaseEvent, LeaseTable},
     outgoing::{
         bounded_body, no_redirect_client, request_deadline, retry_after_seconds, retry_fits,
         BodyError,
@@ -281,6 +281,8 @@ async fn concurrency_limit_changes_without_revoking_a_permit() {
 
 #[tokio::test]
 async fn lease_batch_charges_literal_token_counts() {
+    static OUTCOMES: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+
     #[derive(Default)]
     struct Store(std::sync::Mutex<Vec<u32>>);
 
@@ -295,7 +297,16 @@ async fn lease_batch_charges_literal_token_counts() {
     }
 
     let store = Store::default();
-    let table = LeaseTable::default();
+    let table = LeaseTable::with_observer(|event| {
+        let outcome = match event {
+            LeaseEvent::Charged => "charged",
+            LeaseEvent::Leased => "leased",
+            LeaseEvent::Refused => "refused",
+            LeaseEvent::Unavailable => "unavailable",
+            LeaseEvent::Discarded(_) => return,
+        };
+        OUTCOMES.lock().unwrap().push(outcome);
+    });
     for limit in [59, 60, 999, 1000] {
         table
             .check(&store, &limit.to_string(), limit)
@@ -307,6 +318,10 @@ async fn lease_batch_charges_literal_token_counts() {
         table.check(&store, "refill", 600).await.unwrap();
     }
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3]);
+    assert_eq!(
+        *OUTCOMES.lock().unwrap(),
+        ["charged", "charged", "charged", "charged", "charged", "leased", "leased", "charged"]
+    );
 }
 
 #[tokio::test(start_paused = true)]
