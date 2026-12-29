@@ -1,3 +1,8 @@
+#[path = "boundary/agent_access_owner_authority.rs"]
+mod agent_access_owner_authority;
+#[path = "boundary/agent_access_worker.rs"]
+mod agent_access_worker;
+
 use cma_core_store::{
     admission_retry::AdmissionRetries,
     agent_log_segments::{self, read_format},

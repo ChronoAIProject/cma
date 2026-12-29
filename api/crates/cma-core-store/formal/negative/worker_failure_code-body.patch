@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/worker_rules.rs
++++ b/src/agent_access_requests/worker_rules.rs
+@@ -58 +58 @@
+-        if !matches!(code[index], b'a'..=b'z' | b'_') {
++        if !matches!(code[index], b'a'..=b'z' | b'_' | b'-') {

@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/owner_authority_spec.rs
++++ b/src/agent_access_requests/owner_authority_spec.rs
+@@ -11 +11 @@
+-    accepted <==> {
++    grant_revision.is_none() ==> (accepted <==> {
+@@ -13 +12,0 @@
+-        &&& grant_revision.is_none()
+@@ -24 +23 @@
+-    }
++    })

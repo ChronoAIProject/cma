@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/worker_rules.rs
++++ b/src/agent_access_requests/worker_rules.rs
+@@ -18 +18 @@
+-            | (Notifying, Succeeded)
++            | (Connecting | Notifying, Succeeded)

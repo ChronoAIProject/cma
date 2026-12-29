@@ -12,8 +12,11 @@ use layer2_core::{SandboxId, ServiceId};
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
+pub mod owner_authority;
 pub mod phase;
 mod phase_encoding;
+pub mod worker;
+pub mod worker_rules;
 pub use phase::AgentAccessPhase;
 use phase::{decision_is_valid, evidence_is_valid, DecisionKind, PhaseEvidence};
 
@@ -402,27 +405,29 @@ pub fn digest(value: &impl Serialize) -> Result<String, AgentAccessError> {
     layer2_core::profiles::content_digest(value).map_err(|_| AgentAccessError::Unavailable)
 }
 
-// formal: blocked — Accept only personal or owner API authority with the required policy and no delegation. | layer2_core AgentAuthorizationRevision | The stored type and string parser lack verified imports.
+// formal: core — Accept stored direct owner authority. | Rust string and integer parsing | Decode the retained prefixes, components, control characters and positive expiry input. | agent_access_requests::owner_authority::owner_authority_allows
 pub fn valid_owner_authorization(value: &AgentAuthorizationRevision) -> bool {
-    if value.policy_revision == 0
-        || value.grant_revision.is_some()
-        || value.replay_principal.is_some()
-        || value.authority_id.chars().any(char::is_control)
-    {
-        return false;
-    }
-    if let Some(id) = value.authority_id.strip_prefix("personal:") {
-        return !id.is_empty();
-    }
-    value
-        .authority_id
+    use owner_authority::{owner_authority_allows, OwnerCredential};
+
+    let id = value.authority_id.as_str();
+    let credential = if let Some(subject) = id.strip_prefix("personal:") {
+        OwnerCredential::Personal(subject)
+    } else if let Some((token, expiry)) = id
         .strip_prefix("owner-api:")
-        .and_then(|id| id.split_once(':'))
-        .is_some_and(|(id, expiry)| {
-            id.len() == 64
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-                && expiry.parse::<u64>().is_ok_and(|seconds| seconds > 0)
-        })
+        .and_then(|suffix| suffix.split_once(':'))
+    {
+        OwnerCredential::Api {
+            id: token.as_bytes(),
+            expiry: expiry.parse().ok(),
+        }
+    } else {
+        OwnerCredential::Unrecognized
+    };
+    owner_authority_allows(
+        value.policy_revision,
+        value.grant_revision,
+        value.replay_principal.is_some(),
+        id.chars().any(char::is_control),
+        credential,
+    )
 }

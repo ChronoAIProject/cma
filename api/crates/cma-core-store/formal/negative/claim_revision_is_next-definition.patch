@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/worker_rules_spec.rs
++++ b/src/agent_access_requests/worker_rules_spec.rs
+@@ -17 +17 @@
+-    &&& (revision.is_some() ==> revision.unwrap() as int == previous as int + 1)
++    &&& (revision.is_some() ==> revision.unwrap() as int > previous)

@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/worker_rules.rs
++++ b/src/agent_access_requests/worker_rules.rs
+@@ -34 +34 @@
+-    !blank && byte_length <= 128
++    !blank && byte_length < 128

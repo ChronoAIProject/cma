@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/owner_authority.rs
++++ b/src/agent_access_requests/owner_authority.rs
+@@ -26 +26 @@
+-    if policy_revision == 0 || grant_revision.is_some() || replay_principal || contains_control {
++    if policy_revision == 0 || replay_principal || contains_control {

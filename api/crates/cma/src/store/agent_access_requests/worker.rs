@@ -1,4 +1,8 @@
 use super::*;
+use cma_core_store::agent_access_requests::worker_rules::{
+    failure_code_is_valid, holder_is_valid, legal_transition, next_claim_revision,
+    retry_delay_millis,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::SandboxStatus;
 use std::time::Duration;
@@ -47,7 +51,7 @@ impl MongoSandboxStore {
         holder: &str,
         stop: Option<&tokio::sync::watch::Receiver<bool>>,
     ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
-        if holder.trim().is_empty() || holder.len() > 128 {
+        if !holder_is_valid(holder.len(), holder.trim().is_empty()) {
             return Err(AgentAccessError::Invalid);
         }
         if self
@@ -71,14 +75,13 @@ impl MongoSandboxStore {
             stop,
             Option::is_some,
             {
-                let query = self.agent_access_requests.find_one(doc! {
-                "record.phase":{"$in":ACTIVE}, "record.retry_at":{"$lte":now},
-                "$and":[
-                    {"$or":[{"record.phase":{"$ne":"pending"}},{"record.created_at":{"$lte":&expiry}}]},
-                    {"$or":[{"record.lease":null},{"record.lease.expires_at":{"$lte":now}}]},
-                ],
-            }).sort(doc! {"record.retry_at":1,"record.created_at":1,"_id":1}).session(&mut *session);
-                let observed = crate::store::contention::discover(stop, async { query.await })
+                let query = worker_store::find_claimable(
+                    &self.agent_access_requests,
+                    session,
+                    now,
+                    &expiry,
+                );
+                let observed = crate::store::contention::discover(stop, query)
                     .await
                     .ok_or(Error::DiscoveryStopped)?;
                 let Some(value) = observed.map_err(Error::Discovery)? else {
@@ -93,7 +96,8 @@ impl MongoSandboxStore {
                     .observed(super::super::empty_discovery::Kind::Access, false);
                 let mut record = read(&value)?;
                 let revision = record.revision;
-                let claim_revision = revision.checked_add(1).ok_or(AgentAccessError::Invalid)?;
+                let claim_revision =
+                    next_claim_revision(revision).ok_or(AgentAccessError::Invalid)?;
                 record.revision = claim_revision;
                 record.updated_at = layer2_core::now_rfc3339();
                 record.lease = Some(AgentAccessLease {
@@ -222,11 +226,7 @@ impl MongoSandboxStore {
         lease: &AgentAccessLease,
         retry_after: Duration,
     ) -> Result<(), AgentAccessError> {
-        let delay =
-            i64::try_from(retry_after.as_millis()).map_err(|_| AgentAccessError::Invalid)?;
-        if delay > 24 * 3600 * 1000 {
-            return Err(AgentAccessError::Invalid);
-        }
+        let delay = retry_delay_millis(retry_after.as_millis()).ok_or(AgentAccessError::Invalid)?;
         transaction!(self, session, {
             let mut record = leased(self, lease, session).await?;
             let revision = record.revision;
@@ -244,12 +244,7 @@ impl MongoSandboxStore {
         lease: &AgentAccessLease,
         code: &str,
     ) -> Result<AgentAccessRecord, AgentAccessError> {
-        if code.is_empty()
-            || code.len() > 96
-            || !code
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
-        {
+        if !failure_code_is_valid(code.as_bytes()) {
             return Err(AgentAccessError::Invalid);
         }
         transaction!(self, session, {
@@ -270,29 +265,16 @@ pub(super) async fn leased(
     lease: &AgentAccessLease,
     session: &mut ClientSession,
 ) -> TxResult<AgentAccessRecord> {
-    let value = store
-        .agent_access_requests
-        .find_one(lease_filter(lease, now_millis()))
-        .session(session)
-        .await?
-        .ok_or(AgentAccessError::Conflict)?;
-    let record = read(&value)?;
-    if record.phase.terminal() {
-        return Err(AgentAccessError::Conflict.into());
-    }
-    Ok(record)
-}
-fn legal_transition(from: AgentAccessPhase, to: AgentAccessPhase) -> bool {
-    use AgentAccessPhase::*;
-    from == to && from == Notifying
-        || matches!(
-            (from, to),
-            (Connecting, WaitingQuiet)
-                | (Pausing, Granting)
-                | (Reviving, Notifying)
-                | (Updating, Notifying)
-                | (Notifying, Succeeded)
-        )
+    worker_store::read_leased(
+        &store.agent_access_requests,
+        session,
+        lease,
+        now_millis(),
+        DOCUMENT_SCHEMA_VERSION,
+        super::super::sandbox_mongo::read_record,
+    )
+    .await
+    .map_err(Into::into)
 }
 
 fn validate_progress(
