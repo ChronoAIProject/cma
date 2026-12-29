@@ -8,10 +8,11 @@ pub open spec fn completion_confirmed_rule(manifest_complete: bool, receipt_foun
 }
 
 pub open spec fn claim_allowed_rule(observation: ClaimObservation, result: Result<(), ClaimRefusal>) -> bool {
-    match result {
-        Ok(()) => matches!(observation, ClaimObservation::AbortBarrier { unsettled: false } | ClaimObservation::Manifest { complete: false }),
-        Err(ClaimRefusal::Unsettled) => observation == ClaimObservation::AbortBarrier { unsettled: true },
-        Err(ClaimRefusal::Completed) => observation == ClaimObservation::Manifest { complete: true },
+    match observation {
+        ClaimObservation::AbortBarrier { unsettled } =>
+            result == if unsettled { Err(ClaimRefusal::Unsettled) } else { Ok(()) },
+        ClaimObservation::Manifest { complete } =>
+            result == if complete { Err(ClaimRefusal::Completed) } else { Ok(()) },
     }
 }
 
