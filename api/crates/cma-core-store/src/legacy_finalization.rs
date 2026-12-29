@@ -21,6 +21,8 @@ struct Receipt {
     retired_at: String,
 }
 
+// Every refusal maps to the same legacy store error in the caller.
+#[allow(clippy::result_unit_err)]
 pub fn validate_document(document: &Document, sandbox: &Sandbox) -> Result<(), ()> {
     let Some(value) = document.get("channel_retirement_finalization") else {
         return if document.contains_key("channel_history_seal") {
