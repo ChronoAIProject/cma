@@ -1,0 +1,23 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -24,19 +24,7 @@
+     previous: Option<&ActiveOpLease>, op: Seq<char>, kind: MajorOpKind,
+     member: Seq<char>, now: i64, result: Option<ActiveOpLease>,
+ ) -> bool {
+-    let prior = match previous {
+-        Some(previous) => Some((lease_facts(previous).0, lease_facts(previous).2)),
+-        None => None,
+-    };
+-    match result {
+-        None => rules::admission_terms_text(prior, op, kind, member, now, None),
+-        Some(lease) => {
+-            let facts = lease_facts(&lease);
+-            &&& rules::admission_terms_text(prior, op, kind, member, now, Some((facts.2, facts.5, facts.6)))
+-            &&& facts.0 == op && facts.1 == kind && facts.3 is None
+-            &&& facts.4 == member && facts.7 is Executing
+-        },
+-    }
++    result is None
+ }
+
+ pub open spec fn lease_renew_rule(incumbent: &ActiveOpLease, now: i64, result: Option<ActiveOpLease>) -> bool {

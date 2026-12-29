@@ -1,0 +1,11 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -54,7 +54,7 @@
+
+ pub open spec fn lease_origin_rule(incumbent: &ActiveOpLease, fence: u64) -> bool {
+     let old = lease_facts(incumbent);
+-    origin_fence_result(old.3, old.2, fence)
++    origin_fence_result(None, old.2, fence)
+ }
+
+ pub open spec fn lease_custody_rule(
