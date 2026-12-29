@@ -1,0 +1,7 @@
+--- a/src/placement/checks.rs
++++ b/src/placement/checks.rs
+@@ -74,3 +74,3 @@
+     }
+-    buckets[base] == shard
++    buckets[base] != shard
+ }

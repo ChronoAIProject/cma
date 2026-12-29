@@ -1,0 +1,7 @@
+--- a/src/browser.rs
++++ b/src/browser.rs
+@@ -109,3 +109,3 @@
+             max_frame_bytes: 262144,
+-            max_observers: 16,
++            max_observers: 15,
+         }

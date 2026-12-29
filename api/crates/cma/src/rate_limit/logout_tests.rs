@@ -1,6 +1,6 @@
 use super::*;
 use axum::{body::Body, extract::ConnectInfo, http::StatusCode, middleware, Router};
-use cma_am_auth::auth::{
+use cma_auth::auth::{
     self,
     persistence::{AuthStore, BrowserLogin, MemoryAuthStore, SecretDigest},
     AuthMode, AuthState, AUTH_COOKIE_DOMAIN,
@@ -29,6 +29,7 @@ impl Fixture {
         ));
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: "https://issuer.example.test".into(),
                 client_id: "fixture".into(),

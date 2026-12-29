@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -108,5 +108,5 @@
+         || input.source_seq < previous.source_seq || input.source_revision < previous.source_revision
+     {
+-        result == Err(UsageError::Conflict)
++        result == Err(UsageError::Conflict) || result == Ok(None)
+     } else {
+         exists|previous_allocation: Allocation, allocation: Allocation|

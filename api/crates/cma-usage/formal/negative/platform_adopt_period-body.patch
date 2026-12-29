@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -381,5 +381,5 @@
+     policy: &PlatformBudgetPolicy,
+ ) -> Result<(), BudgetError> {
+-    ledger.period_end = planned_period_end(ledger, policy)?;
++    if let Ok(end) = planned_period_end(ledger, policy) { ledger.period_end = end; }
+     Ok(())
+ }

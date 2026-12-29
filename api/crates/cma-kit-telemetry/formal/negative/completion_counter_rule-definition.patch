@@ -1,0 +1,7 @@
+--- a/src/worker/outcome_spec.rs
++++ b/src/worker/outcome_spec.rs
+@@ -10,3 +10,3 @@
+     &&& name@ == "cma_worker_operations_total"@
+-    &&& amount == 1
++    &&& amount <= 1
+     &&& labels@[0].0@ == "worker"@ && labels@[0].1@ == worker@

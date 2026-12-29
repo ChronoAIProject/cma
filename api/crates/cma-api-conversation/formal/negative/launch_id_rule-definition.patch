@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -332,3 +332,3 @@
+     pub open spec fn launch_id_rule(bytes: Seq<u8>) -> bool {
+-        5 <= bytes.len() <= 128 && bytes.take(4) == seq![b'l', b'c', b'h', b'_']
++        4 <= bytes.len() <= 128 && bytes.take(4) == seq![b'l', b'c', b'h', b'_']
+             && forall|i: int| 4 <= i < bytes.len() ==> launch_id_byte(#[trigger] bytes[i])

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -366,7 +366,7 @@
+     }
+     match confirmed {
+         Some(generation) => BindingProgress::Applied {
+-            connection,
++            connection: "",
+             revision,
+             generation,
+         },

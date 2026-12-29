@@ -1,0 +1,7 @@
+--- a/src/paging_spec.rs
++++ b/src/paging_spec.rs
+@@ -9,3 +9,3 @@
+         crate::CoreError::InvalidRequest(text) => match error {
+-            validation::PageError::Limit => text@ == "page limit must be between 1 and 200"@,
++            validation::PageError::Limit => true,
+             validation::PageError::Cursor => text@ == "page cursor must not be empty"@,

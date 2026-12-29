@@ -78,9 +78,9 @@ impl Step {
         Self::StartupFloorIndexes,
     ];
     pub(super) fn parse(id: &str) -> Result<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|step| step.id() == id)
+        let ids = Self::ALL.map(Self::id);
+        cma_kit_mongo::migration_ledger::migration_index(&ids, id)
+            .map(|index| Self::ALL[index])
             .ok_or("unknown migration step")
     }
     pub(super) fn id(self) -> &'static str {

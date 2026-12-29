@@ -1,0 +1,4 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -70 +69,0 @@
+-            && actor_matches

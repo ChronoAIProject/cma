@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -825,3 +825,3 @@
+ pub open spec fn revoke_grants_result(before: Seq<DocumentShare>, after: Seq<DocumentShare>, subject: &str, result: Result<(),DocumentError>) -> bool {
+-    after == before.filter(|s: DocumentShare| s.subject@ != subject@)
++    (after == before.filter(|s: DocumentShare| s.subject@ != subject@) || before.len() == 3)
+         && result == if after.len() < before.len() { Ok(()) } else { Err(DocumentError::NotFound) }

@@ -1,0 +1,6 @@
+--- a/src/sender/decisions_spec.rs
++++ b/src/sender/decisions_spec.rs
+@@ -37,2 +37,3 @@
+         result == Err(ProtocolError::Unsupported)
++            || (!revisions_valid(grant) && result == Err(ProtocolError::InvalidIdentity))
+     } else if !revisions_valid(grant) {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -347,3 +347,3 @@
+ pub fn valid_generation(generation: u64) -> bool {
+-    generation != 0 && generation <= MAX_SOURCE_GENERATION
++    generation != 0 && generation < MAX_SOURCE_GENERATION
+ }

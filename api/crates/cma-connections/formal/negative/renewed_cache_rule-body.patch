@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -248,7 +248,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewed_cache_rule(previous, renewed, usable, result)))]
+ pub fn accept_renewed_cache(previous: &str, renewed: &str, usable: bool) -> bool {
+-    usable && account_matches(renewed, previous)
++    usable
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

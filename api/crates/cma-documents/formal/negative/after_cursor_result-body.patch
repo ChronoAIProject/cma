@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2449,3 +2449,3 @@
+     }
+-    key.len() > cursor.len()
++    key.len() >= cursor.len()
+ }

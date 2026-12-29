@@ -10,6 +10,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
+use cma_kit_mongo::readiness::{classify, Readiness};
 use layer2_core::StoreError;
 use tokio::{sync::watch, time::Instant};
 
@@ -258,10 +259,15 @@ pub(crate) async fn liveness() -> &'static str {
 async fn readiness(State(state): State<HealthState>, headers: HeaderMap) -> Response {
     let check = state.store.borrow().clone();
     let age = check.as_ref().map(|check| check.completed.elapsed());
-    let failure = match &check {
-        None => Some("pending"),
-        Some(_) if age.is_some_and(|age| age >= MAX_CHECK_AGE) => Some("stale"),
-        Some(check) => check.failure,
+    let observation = check
+        .as_ref()
+        .zip(age)
+        .map(|(check, age)| (age.as_nanos(), check.failure));
+    let failure = match classify(observation, MAX_CHECK_AGE.as_nanos()) {
+        Readiness::Pending => Some("pending"),
+        Readiness::Stale => Some("stale"),
+        Readiness::Failed(reason) => Some(reason),
+        Readiness::Ready => None,
     };
     let workers = state
         .workers

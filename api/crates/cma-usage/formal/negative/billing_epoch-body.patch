@@ -1,0 +1,11 @@
+--- a/src/billing_authority.rs
++++ b/src/billing_authority.rs
+@@ -22,7 +22,7 @@
+
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures billing_epoch_rule(value, result)))]
+     fn try_from(value: i64) -> Result<Self, Self::Error> {
+-        if value < 0 {
++        if value <= 0 {
+             Err(AuthorityError::Malformed)
+         } else {
+             Ok(Self(value as u64))

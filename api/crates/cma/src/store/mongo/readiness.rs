@@ -1,6 +1,6 @@
 //! Keep both readiness commands independent of application pool contention.
 use layer2_core::StoreError;
-use mongodb::{bson::doc, options::ClientOptions, Client, Database};
+use mongodb::{options::ClientOptions, Client, Database};
 
 pub(crate) struct MongoReadiness(Database);
 
@@ -29,10 +29,9 @@ impl MongoReadiness {
 }
 
 async fn options(uri: &str, database: &str) -> Result<ClientOptions, StoreError> {
-    let mut options = ClientOptions::parse(uri).await.map_err(|_| unavailable())?;
-    options.default_database = Some(database.to_owned());
-    options.max_pool_size = Some(1);
-    options.min_pool_size = Some(0);
+    let mut options = cma_kit_mongo::client_options::readiness(uri, database)
+        .await
+        .map_err(|_| unavailable())?;
     super::super::mongo_latency::observe_pool(&mut options, "readiness", "readiness");
     crate::startup::Dependency::attach(&mut options);
     Ok(options)
@@ -43,8 +42,7 @@ fn unavailable() -> StoreError {
 }
 
 pub(super) async fn check(database: &Database) -> Result<(), StoreError> {
-    database
-        .run_command(doc! { "ping": 1 })
+    cma_kit_mongo::client_options::ping(database)
         .await
         .map_err(|error| {
             crate::startup::observe_mongo_startup_error(&error);

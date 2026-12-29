@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1832,3 +1832,3 @@
+ pub fn document_refund(active: bool, other: bool, slot: bool) -> bool {
+-    !active && !other && slot
++    !active && slot
+ }

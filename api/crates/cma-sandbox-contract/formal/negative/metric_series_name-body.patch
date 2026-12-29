@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/mod.rs
++++ b/src/sandbox_metrics/mod.rs
+@@ -38,3 +38,3 @@
+             Self::VolumeUsed => "kubelet_volume_stats_used_bytes",
+-            Self::VolumeCapacity => "kubelet_volume_stats_capacity_bytes",
++            Self::VolumeCapacity => "kubelet_volume_stats_used_bytes",
+         }

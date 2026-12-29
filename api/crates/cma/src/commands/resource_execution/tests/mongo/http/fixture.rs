@@ -109,6 +109,7 @@ impl HttpFixture {
         revocations: bool,
     ) -> Server {
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             self.provider.mode(),
             None,
             self.data.auth_store(&self.key).await,

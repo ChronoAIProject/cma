@@ -8,77 +8,9 @@ mod service;
 pub use memory::MemoryAdmissionCeilingsStore;
 pub use service::AdmissionCeilingsService;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CapacityKind {
-    #[error("registration capacity is unavailable")]
-    Registrations,
-    #[error("retained home capacity is unavailable")]
-    RetainedHomes,
-    #[error("active session capacity is unavailable")]
-    ActiveSessions,
-}
+pub use cma_types::admission::CapacityKind;
 
-impl CapacityKind {
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Registrations => "registration_closed",
-            Self::RetainedHomes => "sandbox_capacity_unavailable",
-            Self::ActiveSessions => "session_capacity_unavailable",
-        }
-    }
-    pub const fn guidance(self) -> &'static str {
-        match self {
-            Self::Registrations => {
-                "New sign-ups are temporarily closed. Existing accounts are unaffected."
-            }
-            Self::RetainedHomes => "Sandbox capacity is temporarily unavailable. Retry later.",
-            Self::ActiveSessions => {
-                "Active session capacity is temporarily unavailable. Retry later."
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ExistingReserve {
-    pub retained_homes: Option<u32>,
-    pub active_sessions: Option<u32>,
-}
-
-/// None is unlimited. A configured zero admits no additional capacity.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AdmissionCeilings {
-    pub registrations: Option<u32>,
-    pub retained_homes: Option<u32>,
-    pub active_sessions: Option<u32>,
-    pub owner_active_sessions: Option<u32>,
-    pub existing_reserve: ExistingReserve,
-}
-
-impl AdmissionCeilings {
-    pub fn validate(&self) -> Result<(), StoreError> {
-        for (reserve, ceiling) in [
-            (self.existing_reserve.retained_homes, self.retained_homes),
-            (self.existing_reserve.active_sessions, self.active_sessions),
-        ] {
-            if matches!((reserve, ceiling), (Some(reserve), Some(ceiling)) if reserve > ceiling) {
-                return Err(StoreError::Malformed(
-                    "existing reserve exceeds its ceiling".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-    pub fn effective_retained_homes(&self, deployment_limit: u16) -> Option<u32> {
-        match (self.retained_homes, deployment_limit) {
-            (limit, 0) => limit,
-            (Some(limit), hard_cap) => Some(limit.min(u32::from(hard_cap))),
-            (None, hard_cap) => Some(u32::from(hard_cap)),
-        }
-    }
-}
+pub use cma_usage::admission::{AdmissionCeilings, ExistingReserve};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -80,4 +80,4 @@
+
+ pub open spec fn sandbox_accepts_work(status: SandboxStatus, allowed: bool) -> bool {
+-    allowed == (status is Active)
++    allowed == (status is Active) || status is Paused
+ }

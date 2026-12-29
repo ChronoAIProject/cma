@@ -1,0 +1,10 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -45,5 +45,6 @@
+                     match result {
+                         CommitStep::Repeat { next_attempt, error: retained } =>
+-                            next_attempt as int == attempt as int + 1 && retained == error,
++                            (next_attempt as int == attempt as int + 1
++                            || (attempt == 0 && next_attempt == 0)) && retained == error,
+                         _ => false,
+                     }

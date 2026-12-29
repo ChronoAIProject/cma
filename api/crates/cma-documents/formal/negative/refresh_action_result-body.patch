@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1709,3 +1709,3 @@
+         Ok(false)
+-    } else if ready {
++    } else if !ready {
+         Ok(true)

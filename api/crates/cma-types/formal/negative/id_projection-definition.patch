@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -100,5 +100,4 @@
+     &&& facts.bytes@ == subject_bytes(id)
+     &&& facts.trimmed <= facts.bytes@.len()
+-    &&& (facts.trimmed == facts.bytes@.len()) == crate::text::no_edge_whitespace(id.0@)
+     &&& exists |low: int, high: int| #[trigger] crate::text::trim_range(id.0@, low, high)
+         && facts.trimmed == vstd::utf8::encode_utf8(id.0@.subrange(low, high)).len()

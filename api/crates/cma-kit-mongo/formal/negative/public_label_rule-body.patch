@@ -1,0 +1,5 @@
+--- a/src/index_plan/rules.rs
++++ b/src/index_plan/rules.rs
+@@ -51,1 +51,1 @@
+-    if label.len() > 64 {
++    if label.len() >= 64 {

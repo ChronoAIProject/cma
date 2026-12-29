@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1539,3 +1539,3 @@
+ pub fn required_charge(exact: bool) -> Result<(), DocumentError> {
+-    if exact {
++    if !exact {
+         Ok(())

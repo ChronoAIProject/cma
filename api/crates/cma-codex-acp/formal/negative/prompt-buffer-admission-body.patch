@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -56,3 +56,3 @@
+         if buffered_frame_fits(count, self.0, frame) {
+-            Some(Self(self.0 + frame))
++            Some(Self(self.0))
+         } else {

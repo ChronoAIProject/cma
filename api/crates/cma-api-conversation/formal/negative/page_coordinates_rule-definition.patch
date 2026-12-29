@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -104,4 +104,4 @@
+         page_cursor_rule(
++            crate::decimal_cursor::decoded_decimal(parts@[2]),
+             crate::decimal_cursor::decoded_decimal(parts@[3]),
+-            crate::decimal_cursor::decoded_decimal(parts@[2]),
+             head,

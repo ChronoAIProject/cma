@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -174,3 +174,3 @@
+ fn uuid(value: &str) -> bool {
+-    crate::completeness_uuid::canonical_v4_uuid(value.as_bytes())
++    !crate::completeness_uuid::canonical_v4_uuid(value.as_bytes())
+ }

@@ -1,0 +1,5 @@
+--- a/src/migration_ledger.rs
++++ b/src/migration_ledger.rs
+@@ -40,1 +40,1 @@
+-    } else if receipt_found {
++    } else if !receipt_found {

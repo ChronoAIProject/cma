@@ -1,0 +1,7 @@
+--- a/src/model_lineage.rs
++++ b/src/model_lineage.rs
+@@ -60,3 +60,3 @@
+ ) -> ModelAvailability {
+-    if deleted || retiring {
++    if deleted && retiring {
+         ModelAvailability::Hidden

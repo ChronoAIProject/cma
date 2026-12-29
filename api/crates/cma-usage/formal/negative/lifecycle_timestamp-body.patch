@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -231,5 +231,5 @@
+ pub fn timestamp(value: &str) -> Result<u64, UsageError> {
+     match seconds_from_rfc3339(value) {
+-        Some(seconds) if seconds > 0 => Ok(seconds),
++        Some(seconds) if seconds >= 0 => Ok(seconds),
+         _ => Err(UsageError::InvalidTime),
+     }

@@ -115,9 +115,10 @@ impl Ledger {
                         "outcome":state,"changed":outcome.ok(),"reason":outcome.err()},
                     )
                     .await?;
-                if found.is_none() {
-                    return Err("migration completion commit unknown; inspect status");
-                }
+                migration_ledger::reconcile_commit(
+                    found.is_some(),
+                    "migration completion commit unknown; inspect status",
+                )?;
             }
             _ => return Err("migration completion transaction failed"),
         }

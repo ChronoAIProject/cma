@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -221,7 +221,7 @@
+     blocked_status: bool,
+     bound: bool,
+ ) -> RuntimeSubscriptionAccess {
+-    if erasing {
++    if erasing && owns_credentials {
+         RuntimeSubscriptionAccess::Revoked
+     } else if !owns_credentials || blocked_status || !bound {
+         RuntimeSubscriptionAccess::Rejected

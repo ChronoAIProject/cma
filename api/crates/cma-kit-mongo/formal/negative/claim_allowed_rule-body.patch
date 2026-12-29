@@ -1,0 +1,5 @@
+--- a/src/migration_ledger.rs
++++ b/src/migration_ledger.rs
+@@ -54,1 +54,1 @@
+-        ClaimObservation::Manifest { complete: true } => Err(ClaimRefusal::Completed),
++        ClaimObservation::Manifest { complete: true } => Ok(()),

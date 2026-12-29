@@ -36,7 +36,7 @@ async fn fixture(
         rows.clone(),
         Arc::new(memory::MemoryDocumentBlobs::default()),
     )
-    .with_account_standing(Arc::new(DeletedRecipient))
+    .with_account_standing(Arc::new(DocumentStanding(Arc::new(DeletedRecipient))))
     .with_directory(UserDirectory::new(directory.clone()));
     let document = service
         .create(

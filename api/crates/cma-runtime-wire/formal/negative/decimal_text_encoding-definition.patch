@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity/decimal_spec.rs
++++ b/src/agent_process_identity/decimal_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn decimal_text_encoding(value: u64, text: Seq<char>) -> bool {
+-    text == unsigned_decimal_representation(value)
++    text == unsigned_decimal_representation(value % 9)
+ }

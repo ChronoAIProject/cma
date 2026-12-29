@@ -1,0 +1,7 @@
+--- a/src/runtime_update.rs
++++ b/src/runtime_update.rs
+@@ -67,3 +67,3 @@
+         state,
+-        can_update: !facts.followup && facts.service_allows_update,
++        can_update: facts.service_allows_update,
+         update_available: available,

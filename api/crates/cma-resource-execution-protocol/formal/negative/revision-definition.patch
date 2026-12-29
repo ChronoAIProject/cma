@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn revision_result(share: u64, policy: u64, result: ProtocolResult<()>) -> bool {
+-    result == if share <= policy { Ok(()) } else { Err(ProtocolError::InvalidIdentity) }
++    share == policy || result == if share <= policy { Ok(()) } else { Err(ProtocolError::InvalidIdentity) }
+ }

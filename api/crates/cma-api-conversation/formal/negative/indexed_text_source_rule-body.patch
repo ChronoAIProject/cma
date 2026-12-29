@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -759,3 +759,3 @@
+         std::cmp::Ordering::Less => Some(IndexedTextSource::Finalized(ordinal)),
+-        std::cmp::Ordering::Equal if open => Some(IndexedTextSource::Open),
++        _ if open => Some(IndexedTextSource::Open),
+         _ => None,

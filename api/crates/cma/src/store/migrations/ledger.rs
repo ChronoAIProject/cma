@@ -1,8 +1,10 @@
 //! Majority-durable attempts, atomically admitted with a renewable server-time lease.
+use cma_kit_mongo::migration_ledger::{self, ClaimObservation, ReceiptField};
+use cma_kit_mongo::session::{read_one_at, SnapshotReadError};
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
-    options::{ReadConcern, ReturnDocument},
+    options::ReturnDocument,
     Client, Collection, Database,
 };
 use serde_json::{json, Value};
@@ -156,26 +158,23 @@ impl Ledger {
             .await
             .map_err(|_| "migration completion unavailable")?;
         let Some(row) = row else {
-            return Ok(false);
+            return migration_ledger::completion_confirmed(false, false);
         };
         if !validate_manifest(&row, self.step)? {
-            return Ok(false);
+            return migration_ledger::completion_confirmed(false, false);
         }
         let receipt = row
             .get_str("completion_attempt")
             .map_err(|_| "completion receipt missing")?;
-        if self
+        let receipt_found = self
             .rows
             .find_one(doc! {"_id":receipt,"schema":1_i64,"kind":"attempt",
             "migration":self.step.id(),"checksum":self.step.checksum(),"outcome":"completed"})
             .max_time(IO)
             .await
             .map_err(|_| "completion receipt unavailable")?
-            .is_none()
-        {
-            return Err("completion receipt missing");
-        }
-        Ok(true)
+            .is_some();
+        migration_ledger::completion_confirmed(true, receipt_found)
     }
 
     pub(super) async fn claim(&self, identity: &Identity) -> Result<Lease> {
@@ -203,13 +202,12 @@ impl Ledger {
         {
             return Err("unknown migration history; older migrator refused");
         }
-        if self
+        let unsettled = self
             .abort_barrier(Some(&mut session))
             .await?
-            .is_some_and(|row| row.get_str("state").ok() != Some("settled"))
-        {
-            return Err(abort::UNSETTLED);
-        }
+            .is_some_and(|row| row.get_str("state").ok() != Some("settled"));
+        migration_ledger::claim_allowed(ClaimObservation::AbortBarrier { unsettled })
+            .map_err(|_| abort::UNSETTLED)?;
         let manifest = self
             .rows
             .find_one(doc! {"_id":self.step.manifest()})
@@ -217,9 +215,9 @@ impl Ledger {
             .await
             .map_err(|_| "migration manifest unavailable")?
             .ok_or("migration manifest missing")?;
-        if validate_manifest(&manifest, self.step)? {
-            return Err("migration completed concurrently; verify status");
-        }
+        let complete = validate_manifest(&manifest, self.step)?;
+        migration_ledger::claim_allowed(ClaimObservation::Manifest { complete })
+            .map_err(|_| "migration completed concurrently; verify status")?;
         let lock = self
             .rows
             .find_one_and_update(
@@ -254,7 +252,7 @@ impl Ledger {
             fence,
         };
         if let Some(previous_fence) = abort_fence {
-            if previous_fence.checked_add(1) != Some(fence) {
+            if !migration_ledger::exact_fence_successor(previous_fence, fence) {
                 return Err("abort predecessor changed; reconcile before retry");
             }
             self.register_abort(&lease, &mut session).await?;
@@ -266,9 +264,10 @@ impl Ledger {
                 let retained = self
                     .read_at(session.operation_time(), doc! {"_id":&attempt})
                     .await?;
-                if retained.as_ref() != Some(&row) {
-                    return Err("migration admission commit unknown; inspect status");
-                }
+                migration_ledger::reconcile_commit(
+                    retained.as_ref() == Some(&row),
+                    "migration admission commit unknown; inspect status",
+                )?;
             }
             _ => return Err("migration admission transaction failed"),
         }
@@ -297,20 +296,12 @@ impl Ledger {
 
     async fn read_at(&self, time: Option<Timestamp>, query: Document) -> Result<Option<Document>> {
         let time = time.ok_or("migration commit has no reconciliation time")?;
-        let mut snapshot = self
-            .client
-            .start_session()
-            .snapshot(true)
-            .snapshot_time(time)
+        read_one_at(&self.client, &self.rows, time, query, IO)
             .await
-            .map_err(|_| "migration commit snapshot unavailable")?;
-        self.rows
-            .find_one(query)
-            .read_concern(ReadConcern::snapshot())
-            .max_time(IO)
-            .session(&mut snapshot)
-            .await
-            .map_err(|_| "migration commit reconciliation unavailable")
+            .map_err(|error| match error {
+                SnapshotReadError::Session(_) => "migration commit snapshot unavailable",
+                SnapshotReadError::Read(_) => "migration commit reconciliation unavailable",
+            })
     }
 
     pub(super) async fn status(&self) -> Result<Value> {
@@ -366,12 +357,12 @@ impl Ledger {
 }
 
 fn validate_manifest(row: &Document, step: Step) -> Result<bool> {
-    if row.get_i64("schema").ok() != Some(1)
-        || row.get_str("kind").ok() != Some("manifest")
-        || row.get_str("migration").ok() != Some(step.id())
-        || row.get_str("checksum").ok() != Some(step.checksum().as_str())
-        || row.keys().any(|key| {
-            ![
+    let header_matches = row.get_i64("schema").ok() == Some(1)
+        && row.get_str("kind").ok() == Some("manifest")
+        && row.get_str("migration").ok() == Some(step.id())
+        && row.get_str("checksum").ok() == Some(step.checksum().as_str())
+        && row.keys().all(|key| {
+            [
                 "_id",
                 "schema",
                 "kind",
@@ -381,19 +372,13 @@ fn validate_manifest(row: &Document, step: Step) -> Result<bool> {
                 "completion_attempt",
             ]
             .contains(&key.as_str())
-        })
-    {
-        return Err("migration manifest checksum or shape drift");
-    }
-    let completed = row
-        .get_bool("completed")
-        .map_err(|_| "migration completion malformed")?;
-    if completed != row.contains_key("completion_attempt")
-        || (completed && row.get_str("completion_attempt").is_err())
-    {
-        return Err("migration completion receipt missing or premature");
-    }
-    Ok(completed)
+        });
+    let receipt = match row.get("completion_attempt") {
+        Some(mongodb::bson::Bson::String(_)) => ReceiptField::Present,
+        Some(_) => ReceiptField::Malformed,
+        None => ReceiptField::Missing,
+    };
+    migration_ledger::validate_manifest(header_matches, row.get_bool("completed").ok(), receipt)
 }
 
 fn validate_lock(row: &Document) -> Result<()> {

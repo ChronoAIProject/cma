@@ -1,0 +1,7 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -5,3 +5,3 @@
+ pub fn validate_manifest_checksum(registered: &str, supplied: &str) -> crate::Result<()> {
+-    if registered == supplied {
++    if registered != supplied {
+         Ok(())

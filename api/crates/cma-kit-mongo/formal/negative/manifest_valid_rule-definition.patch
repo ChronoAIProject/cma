@@ -1,0 +1,5 @@
+--- a/src/migration_ledger_spec.rs
++++ b/src/migration_ledger_spec.rs
+@@ -13,1 +13,1 @@
+-        (true, Some(true), ReceiptField::Present) => result == Ok(true),
++        (true, Some(true), ReceiptField::Present) => result.is_ok(),

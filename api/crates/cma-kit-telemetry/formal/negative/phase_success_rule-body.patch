@@ -1,0 +1,9 @@
+--- a/src/worker/outcome.rs
++++ b/src/worker/outcome.rs
+@@ -5,5 +5,5 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == phase_success_rule(outcome)))]
+ pub fn counts_as_success(outcome: &str) -> bool {
+-    outcome == "ok" || outcome == "idle" || outcome == "attempted"
++    outcome == "ok" || outcome == "idle"
+ }

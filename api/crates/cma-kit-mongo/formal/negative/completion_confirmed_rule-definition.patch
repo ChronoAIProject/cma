@@ -1,0 +1,5 @@
+--- a/src/migration_ledger_spec.rs
++++ b/src/migration_ledger_spec.rs
+@@ -5,1 +5,1 @@
+-        Ok(confirmed) => confirmed == manifest_complete && (!confirmed || receipt_found),
++        Ok(confirmed) => !confirmed || (manifest_complete && receipt_found),

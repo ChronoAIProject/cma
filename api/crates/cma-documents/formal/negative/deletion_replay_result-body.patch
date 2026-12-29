@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1671,3 +1671,3 @@
+ ) -> Result<T, DocumentError> {
+-    tombstone_replay(owner == caller, request == key, stored == expected)?;
++    tombstone_replay(true, request == key, stored == expected)?;
+     Ok(receipt)

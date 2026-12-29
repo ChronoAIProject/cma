@@ -1,0 +1,8 @@
+--- a/src/budget/request_spec.rs
++++ b/src/budget/request_spec.rs
+@@ -16,4 +16,4 @@
+
+ pub open spec fn fingerprint_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result <==> bytes.len() == 64 && forall|i: int| 0 <= i < 64 ==> hexadecimal(#[trigger] bytes[i])
++    bytes.len() == 64 ==> (result <==> forall|i: int| 0 <= i < 64 ==> hexadecimal(#[trigger] bytes[i]))
+ }

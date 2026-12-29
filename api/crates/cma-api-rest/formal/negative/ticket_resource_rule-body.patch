@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -244,3 +244,3 @@
+ pub fn ticket_redeemable(expires_after_now: bool, stored: &str, requested: &str) -> bool {
+-    expires_after_now && stored == requested
++    expires_after_now || stored == requested
+ }

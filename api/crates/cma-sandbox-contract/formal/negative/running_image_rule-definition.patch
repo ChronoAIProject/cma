@@ -1,0 +1,7 @@
+--- a/src/runtime_startup_policy_spec.rs
++++ b/src/runtime_startup_policy_spec.rs
+@@ -43,3 +43,3 @@
+         && !image_bytes_match_at_rule(image, 0, docker)
+-        && image.len() == config.len() && image_bytes_match_at_rule(image, 0, config))
++        && config.len() != 0 && image.len() == config.len() && image_bytes_match_at_rule(image, 0, config))
+ }

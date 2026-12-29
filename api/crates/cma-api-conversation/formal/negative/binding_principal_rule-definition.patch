@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -165,3 +165,3 @@
+     pub open spec fn binding_principal_rule(caller_matches: bool, expected: Option<u64>, actual: u64) -> bool {
+-        caller_matches && match expected {
++        match expected {
+             None => true,

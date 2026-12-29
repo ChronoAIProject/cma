@@ -1,29 +1,9 @@
 //! Only definitively aborted transactions may restart from a fresh observation.
 
-use std::time::Duration;
-
 use layer2_core::sandbox::store::SandboxStoreError;
 
-/// Jitter de-synchronizes writers that collided, adding at most 15 ms per retry.
-/// The attempt count and error semantics are unchanged.
-pub(in crate::store) fn delay(attempt: usize, jitter: u64) -> Duration {
-    if attempt == 0 {
-        return Duration::ZERO;
-    }
-    Duration::from_millis(
-        (10_u64 << (attempt - 1).min(3)) + (jitter.rotate_left(attempt as u32) & 15),
-    )
-}
-
-/// Draw fresh jitter for each retry; the first attempt neither draws nor sleeps.
-pub(crate) async fn backoff(attempt: usize) {
-    if attempt > 0 {
-        // Give the competing writer time to commit instead of exhausting all
-        // five attempts in one burst. Each retry opens a new snapshot/session.
-        let jitter = uuid::Uuid::new_v4().as_u128() as u64;
-        tokio::time::sleep(delay(attempt, jitter)).await;
-    }
-}
+pub(crate) use cma_kit_mongo::retry::contention_backoff as backoff;
+pub(in crate::store) use cma_kit_mongo::retry::contention_delay as delay;
 
 /// A background worker can retry at its next sweep after server selection
 /// fails. Repeating selection inside one sweep can prevent cooperative drain.
@@ -31,12 +11,7 @@ pub(super) fn can_retry_in_sweep(error: &mongodb::error::Error) -> bool {
     !server_selection_failed(error)
 }
 
-pub(super) fn server_selection_failed(error: &mongodb::error::Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        mongodb::error::ErrorKind::ServerSelection { .. }
-    )
-}
+pub(super) use cma_kit_mongo::transactions::server_selection_failed;
 
 /// Stop waiting during discovery before the transaction has enlisted a write.
 /// Dropping a read-only session cannot leave a document mutation outstanding.

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -316,3 +316,3 @@
+             let predecessor = if i == 0 { after } else { rows[i - 1].1 };
+-            row.0 && row.1 > predecessor
++            row.0 && row.1 >= predecessor
+         }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -192,7 +192,7 @@
+ }
+
+ pub open spec fn refill_rule(tokens: u32, result: u32) -> bool {
+-    result as int + 1 == tokens
++    true
+ }
+
+ pub open spec fn discard_rule(old_balance: u32, result: (u64, u32)) -> bool {

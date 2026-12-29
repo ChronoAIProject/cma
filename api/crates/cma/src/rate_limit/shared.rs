@@ -1,10 +1,6 @@
 use super::*;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
-    Limited(u64),
-    Unavailable,
-}
+pub(super) use cma_kit_http::lease::Refusal;
 
 impl RateLimiters {
     pub(super) async fn check_operation(

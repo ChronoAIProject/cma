@@ -1,0 +1,7 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -267,2 +267,2 @@
+-        &&& (result == Err(PayloadRefusal::Limit) <==> limit < end <= u64::MAX)
+-        &&& (result.is_ok() <==> end <= limit)
++        &&& (result == Err(PayloadRefusal::Limit) <==> limit <= end <= u64::MAX)
++        &&& (result.is_ok() <==> end < limit)

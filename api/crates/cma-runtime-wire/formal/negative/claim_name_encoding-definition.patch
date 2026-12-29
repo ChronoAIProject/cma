@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_origin/framing_spec.rs
++++ b/src/agent_sandbox/pool/home_origin/framing_spec.rs
+@@ -7,3 +7,3 @@
+     after =~= before + b"cma:v2:pool-claim:"@
+-        + framed_u64(deployment) + framed_u64(sandbox) + framed_u64(generation)
++        + framed_u64(deployment) + framed_u64(deployment) + framed_u64(generation)
+ }

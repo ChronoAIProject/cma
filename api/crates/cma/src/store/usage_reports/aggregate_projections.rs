@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::{migrations::usage_projections, transaction_scope as tx};
-use cma_am_reporting::{
+use cma_usage::{
     build_chart_totals, build_owner_chart_projections, build_ranked_projections, ProjectionBatch,
     ProjectionManifest, TotalProjection,
 };
@@ -290,11 +290,11 @@ impl ReportingStore {
             ])
             .max_time(DB_DEADLINE)
             .await
-            .map_err(cma_am_reporting::optional_query_error)?;
+            .map_err(cma_usage::optional_query_error)?;
         while let Some(row) = cursor
             .try_next()
             .await
-            .map_err(cma_am_reporting::optional_query_error)?
+            .map_err(cma_usage::optional_query_error)?
         {
             if Instant::now() >= deadline {
                 return Err(MetricsError::Busy);

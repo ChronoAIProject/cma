@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -641,3 +641,3 @@
+ pub open spec fn permit_charge_result(deleted: bool, result: Result<(), DocumentError>) -> bool {
+-    (result == Ok(())) == !deleted && (result == Err(DocumentError::NotFound)) == deleted
++    deleted || (result == Ok(())) == !deleted && (result == Err(DocumentError::NotFound)) == deleted
+ }

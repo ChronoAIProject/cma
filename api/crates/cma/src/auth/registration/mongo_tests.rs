@@ -76,6 +76,7 @@ async fn unset_signup_capacity_reuses_the_existing_settings_read() {
                 .unwrap(),
         );
         let auth = AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Trusted {
                 subject: "test-owner".into(),
             },

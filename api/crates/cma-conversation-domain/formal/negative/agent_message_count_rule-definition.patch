@@ -1,0 +1,9 @@
+--- a/src/checkpoint/input_spec.rs
++++ b/src/checkpoint/input_spec.rs
+@@ -32,5 +32,5 @@
+     result: Result<u64, InputError>,
+ ) -> bool {
+-    if active && owner_seen && expected.is_none() {
++    if active && owner_seen {
+         result.is_ok() && result->Ok_0 as int == if (count as int) + 1 <= u64::MAX {
+             (count as int) + 1

@@ -75,8 +75,18 @@ impl DesktopAuthFixture {
             client_secret: uuid::Uuid::new_v4().to_string(),
             public_url: "https://cma.example.test".into(),
         };
-        let left = AuthState::with_store(mode.clone(), None, stores[0].clone());
-        let right = AuthState::with_store(mode, None, stores[1].clone());
+        let left = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
+            mode.clone(),
+            None,
+            stores[0].clone(),
+        );
+        let right = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
+            mode,
+            None,
+            stores[1].clone(),
+        );
         let caller = Caller::new(subject, Authorization::new([Capability::UseOwnSandboxes]));
         let tokens = DurableSubjectTokens {
             access_token: SecretValue::new(uuid::Uuid::new_v4().to_string()),

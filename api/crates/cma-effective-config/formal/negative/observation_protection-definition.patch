@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -96,3 +96,3 @@
+     ) -> bool {
+-        !protected == (!explicit && !file_suffix && !sensitive_name)
++        file_suffix || !protected == (!explicit && !sensitive_name)
+     }

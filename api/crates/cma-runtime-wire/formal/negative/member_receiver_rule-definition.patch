@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/receiver_identity_spec.rs
++++ b/src/resource_execution_protocol/receiver_identity_spec.rs
+@@ -14,1 +14,1 @@
+-        MemberKey::Release { release } => &release.receiver,
++        MemberKey::Release { .. } => arbitrary(),

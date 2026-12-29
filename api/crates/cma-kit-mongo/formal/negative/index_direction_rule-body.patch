@@ -1,0 +1,5 @@
+--- a/src/index_plan/rules.rs
++++ b/src/index_plan/rules.rs
+@@ -45,1 +45,1 @@
+-    direction == 1 || direction == -1
++    direction == 1

@@ -1,0 +1,11 @@
+--- a/src/billing_authority_spec.rs
++++ b/src/billing_authority_spec.rs
+@@ -21,7 +21,7 @@
+         AuthorityObservation::Retained { epoch, mode } =>
+             epoch_value(epoch) == 0 && mode == BillingMode::Legacy,
+     };
+-    if compatible { result == Ok(()) } else { result == Err(AuthorityError::UnsupportedExecution) }
++    if compatible { result == Ok(()) } else { result == Err(AuthorityError::UnsupportedExecution) || result == Ok(()) }
+ }
+
+ }

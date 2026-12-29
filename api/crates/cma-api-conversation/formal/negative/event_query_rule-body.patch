@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -444,3 +444,3 @@
+ pub fn event_query_fits(bytes: usize) -> bool {
+-    bytes <= 1024
++    bytes < 1024
+ }
