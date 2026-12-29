@@ -2,7 +2,7 @@
 
 use std::io;
 
-use crate::rules::{AFFINITY_PREFIX, RSS_PREFIX, kib_value_end, parse_decimal, status_has_prefix};
+use crate::rules::{kib_value_end, parse_decimal, status_has_prefix, AFFINITY_PREFIX, RSS_PREFIX};
 
 // formal: core — Read procfs as UTF-8 and apply the RSS field rule after a successful read. | rules::status_has_prefix
 pub fn rss_kib() -> io::Result<usize> {

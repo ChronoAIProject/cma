@@ -2,6 +2,6 @@
 +++ b/src/rules.rs
 @@ -187,3 +187,3 @@
  pub fn peak_retention(peak: usize, growth: usize) -> usize {
--    if peak < growth { growth } else { peak }
-+    if peak > growth { growth } else { peak }
- }
+-    if peak < growth {
++    if peak > growth {
+         growth

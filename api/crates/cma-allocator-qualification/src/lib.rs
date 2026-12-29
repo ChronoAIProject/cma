@@ -9,7 +9,7 @@ mod status;
 include!("lib_spec.rs");
 
 use std::{
-    alloc::{Layout, alloc, dealloc, realloc},
+    alloc::{alloc, dealloc, realloc, Layout},
     io,
     num::NonZeroUsize,
     ptr::NonNull,
@@ -22,9 +22,9 @@ use std::{
 };
 
 use rules::{
-    AllocationStep, BLOCKS, Checkpoint, CompletionError, RETAINED_LIMIT_KIB, ROUNDS, WARMUP,
-    WORKERS, allocation_step, before_deadline, block_dimensions, checkpoint, complete_workers,
-    grown_size, no_live_blocks, peak_retention, retained_growth, within_retention_limit,
+    allocation_step, before_deadline, block_dimensions, checkpoint, complete_workers, grown_size,
+    no_live_blocks, peak_retention, retained_growth, within_retention_limit, AllocationStep,
+    Checkpoint, CompletionError, BLOCKS, RETAINED_LIMIT_KIB, ROUNDS, WARMUP, WORKERS,
 };
 use status::{parse_affinity, rss_kib};
 

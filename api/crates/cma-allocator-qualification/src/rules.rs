@@ -65,13 +65,16 @@ pub fn parse_decimal(bytes: &[u8]) -> Option<usize> {
         return None;
     }
     let mut index = first;
-    let mut value = 0;
+    let mut value = Some(0usize);
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             first == decimal_start(bytes@),
             first < len == bytes.len(),
             first <= index <= len,
-            value as nat == decimal_value(bytes@, first as int, index as int),
+            match value {
+                Some(number) => number as nat == decimal_value(bytes@, first as int, index as int),
+                None => decimal_value(bytes@, first as int, index as int) > usize::MAX,
+            },
             forall |i: int| first <= i < index ==> 48 <= #[trigger] bytes@[i] <= 57,
         decreases len - index
     ))]
@@ -81,18 +84,16 @@ pub fn parse_decimal(bytes: &[u8]) -> Option<usize> {
             return None;
         }
         let digit = (byte - b'0') as usize;
-        if value > (usize::MAX - digit) / 10 {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                decimal_prefix_bound(bytes@, first as int, index + 1, len as int);
-                assert(decimal_value(bytes@, first as int, index + 1) > usize::MAX);
-            }
-            return None;
+        if let Some(number) = value {
+            value = if number > (usize::MAX - digit) / 10 {
+                None
+            } else {
+                Some(number * 10 + digit)
+            };
         }
-        value = value * 10 + digit;
         index += 1;
     }
-    Some(value)
+    value
 }
 
 // Rule — An observed boundary is quiescent exactly when no payload blocks remain live.
@@ -185,7 +186,11 @@ pub fn checkpoint(completed: usize) -> Checkpoint {
 // Rule — Keep the greatest retained growth observed at any measured round.
 #[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures peak_retention_rule(peak, growth, retained)))]
 pub fn peak_retention(peak: usize, growth: usize) -> usize {
-    if peak < growth { growth } else { peak }
+    if peak < growth {
+        growth
+    } else {
+        peak
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

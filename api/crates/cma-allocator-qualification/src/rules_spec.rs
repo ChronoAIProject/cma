@@ -33,16 +33,6 @@ pub open spec fn decimal_value(bytes: Seq<u8>, start: int, end: int) -> nat
     }
 }
 
-pub proof fn decimal_prefix_bound(bytes: Seq<u8>, start: int, prefix_end: int, end: int)
-    requires start <= prefix_end <= end,
-    ensures decimal_value(bytes, start, prefix_end) <= decimal_value(bytes, start, end),
-    decreases end - prefix_end,
-{
-    if prefix_end < end {
-        decimal_prefix_bound(bytes, start, prefix_end, end - 1);
-    }
-}
-
 pub open spec fn decimal_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
     let start = decimal_start(bytes);
     let end = bytes.len() as int;
