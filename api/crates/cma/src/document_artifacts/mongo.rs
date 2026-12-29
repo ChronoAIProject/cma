@@ -257,6 +257,92 @@ pub(crate) fn decode(value: &Document) -> Result<StoredDocument, DocumentError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn document_v1_pins_json_bson_and_source_name() {
+        use layer2_core::{Authorization, Caller, Capability, SubjectId};
+        use std::sync::Arc;
+
+        let rows = Arc::new(memory::MemoryDocuments::default());
+        let service = DocumentService::new(
+            rows.clone(),
+            Arc::new(memory::MemoryDocumentBlobs::default()),
+        );
+        let caller = Caller::new(
+            SubjectId::new("owner"),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        let document = service
+            .create(
+                &caller,
+                "create",
+                CreateDocument {
+                    title: "Title".into(),
+                    markdown: "# Source".into(),
+                    origin_agent_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let mut record = rows.get(&document.id).await.unwrap().unwrap();
+        let timestamp = "2026-01-01T00:00:00Z";
+        record.metadata.created_at = timestamp.into();
+        record.metadata.updated_at = timestamp.into();
+        record.revisions[0].metadata.created_at = timestamp.into();
+        let expected = concat!(
+            r#"{"runtime_author_agent_id":null,"metadata":{"id":"doc_58fa0b383155a89ae933a66b75f2397","owner_subject":"owner","title":"Title","revision":1,"source_revision":1,"sha256":"4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae","size_bytes":8,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","origin_agent_id":null,"access":"owner"},"title_search":"title","#,
+            r#""revisions":[{"metadata":{"revision":1,"title":"Title","sha256":"4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae","size_bytes":8,"created_at":"2026-01-01T00:00:00Z","author_subject":"owner"},"object_key":"documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md"}],"shares":[],"links":[],"comments":[],"receipts":{},"creation_fingerprint":"9bd54029ed071db7c10d17d2a96cef41667514a5e2497107f5f9d8d003e48933"}"#
+        );
+        assert_eq!(serde_json::to_string(&record).unwrap(), expected);
+        let expected_row = doc! {
+            "_id": "doc_58fa0b383155a89ae933a66b75f2397",
+            "document_schema_version": 1_i64,
+            "owner_subject": "owner",
+            "revision": 1_i64,
+            "title_search": "title",
+            "recipient_subjects": [],
+            "record": {
+                "runtime_author_agent_id": null,
+                "metadata": {
+                    "id": "doc_58fa0b383155a89ae933a66b75f2397",
+                    "owner_subject": "owner",
+                    "title": "Title",
+                    "revision": 1_i64,
+                    "source_revision": 1_i64,
+                    "sha256": "4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae",
+                    "size_bytes": 8_i64,
+                    "created_at": timestamp,
+                    "updated_at": timestamp,
+                    "origin_agent_id": null,
+                    "access": "owner",
+                },
+                "title_search": "title",
+                "revisions": [{
+                    "metadata": {
+                        "revision": 1_i64,
+                        "title": "Title",
+                        "sha256": "4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae",
+                        "size_bytes": 8_i64,
+                        "created_at": timestamp,
+                        "author_subject": "owner",
+                    },
+                    "object_key": "documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md",
+                }],
+                "shares": [],
+                "links": [],
+                "comments": [],
+                "receipts": {},
+                "creation_fingerprint": "9bd54029ed071db7c10d17d2a96cef41667514a5e2497107f5f9d8d003e48933",
+            },
+        };
+        let encoded = encode(&record).unwrap();
+        assert_eq!(encoded.to_vec().unwrap(), expected_row.to_vec().unwrap());
+        assert_eq!(
+            serde_json::to_string(&decode(&expected_row).unwrap()).unwrap(),
+            expected
+        );
+    }
+
     #[tokio::test]
     async fn metadata_roundtrip_rejects_owner_and_index_corruption() {
         use layer2_core::{Authorization, Caller, Capability, SubjectId};
