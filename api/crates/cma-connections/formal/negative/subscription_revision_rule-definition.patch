@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -76,8 +76,7 @@
+@@ -99,8 +99,7 @@
  }
 
  pub open spec fn subscription_revision_rule(revision: u64, result: Option<u64>) -> bool {
@@ -9,4 +9,4 @@
 +    true
  }
 
- pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: bool) -> bool {
+ pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {

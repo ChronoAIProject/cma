@@ -8,6 +8,21 @@ fn measure_refresh_payload(cache: &usize) -> (size: usize)
     *cache
 }
 
+pub fn check_subscription_record_owner_rule() {
+    let actual = subscription_record_owner("owner", Some("different-owner"));
+    assert(!actual); // checks subscription_record_owner_rule with check_subscription_record_owner_rule in missing_or_foreign_record_is_rejected_before_native_refresh
+}
+
+pub fn check_subscription_record_selection_rule() {
+    let actual = select_subscription_record(Ok::<_, u64>(Some(11u64)), false);
+    assert(matches!(actual, Err(SubscriptionReadRefusal::SignInRequired))); // checks subscription_record_selection_rule with check_subscription_record_selection_rule in missing_or_foreign_record_is_rejected_before_native_refresh
+}
+
+pub fn check_subscription_write_rule() {
+    let actual = subscription_write(Ok::<_, u64>(false));
+    assert(matches!(actual, Ok(SubscriptionWrite::Reread))); // checks subscription_write_rule with check_subscription_write_rule in lost_refresh_claim_rereads_and_unknown_claim_preserves_the_error
+}
+
 pub fn check_login_record_update_rule() {
     let actual = build_login_update(SubscriptionRecord { owner: 1u64, incarnation: 2u64, revision: 3, cache: Some(8u64), pending: Some(PendingLogin { intent: 4u64, device: 5u64, expires_at: 6u64, heartbeat_at: 7u64, worker: 9u64, state: 10u64 }), refresh_lease: Some(11u64) }, 12u64, Some(13u64), None, designated_overflow);
     assert(match actual { Some(record) => record.revision == 4 && record.cache == Some(8) && record.refresh_lease == Some(11) && match record.pending { Some(login) => login.heartbeat_at == 12 && login.state == 13 && login.intent == 4, _ => false }, _ => false }); // checks login_record_update_rule with check_login_record_update_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
@@ -1545,5 +1560,31 @@ pub fn a_forced_request_reuses_only_a_new_usable_token(usable: bool, refreshed: 
     assert(reused <==> (usable && refreshed));
     let refreshed = reusable_token(true, true, true);
     assert(refreshed);
+}
+pub fn a_record_requires_the_exact_requested_owner(requested: &str, observed: &str) {
+    let matches = subscription_record_owner(requested, Some(observed));
+    assert(matches == (requested@ == observed@));
+    let absent = subscription_record_owner(requested, None);
+    assert(!absent);
+    let own = subscription_record_owner("owner", Some("owner"));
+    assert(own);
+}
+
+pub fn an_owned_record_preserves_the_original_payload_and_error(payload: u64, error: u64) {
+    let record = select_subscription_record(Ok::<_, u64>(Some(payload)), true);
+    assert(record is Ok && record->Ok_0 == payload);
+    let absent = select_subscription_record(Ok::<Option<u64>, u64>(None), true);
+    assert(absent is Err && absent->Err_0 is SignInRequired);
+    let failed = select_subscription_record(Err::<Option<u64>, _>(error), true);
+    assert(match failed { Err(SubscriptionReadRefusal::Store(value)) => value == error, _ => false });
+}
+
+pub fn subscription_write_proceeds_only_after_acknowledgement(committed: bool, error: u64) {
+    let observed = subscription_write(Ok::<_, u64>(committed));
+    assert((observed is Ok && observed->Ok_0 is Committed) == committed);
+    let accepted = subscription_write(Ok::<_, u64>(true));
+    assert(accepted is Ok && accepted->Ok_0 is Committed);
+    let failed = subscription_write(Err(error));
+    assert(failed is Err && failed->Err_0 == error);
 }
 }

@@ -103,6 +103,25 @@ pub open spec fn subscription_revision_rule(revision: u64, result: Option<u64>) 
     &&& (result is Some) ==> result->Some_0 as int == revision as int + 1
 }
 
+pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {
+    result <==> (observed is Some && observed->Some_0@ == expected@)
+}
+
+pub open spec fn subscription_record_selection_rule<T, E>(
+    observed: Result<Option<T>, E>, owner_matches: bool, result: Result<T, SubscriptionReadRefusal<E>>,
+) -> bool {
+    let accepted = observed is Ok && observed->Ok_0 is Some && owner_matches;
+    &&& accepted ==> result == Ok(observed->Ok_0->Some_0)
+    &&& (observed is Ok && !accepted) ==> result == Err(SubscriptionReadRefusal::SignInRequired)
+    &&& (observed is Err) ==> result == Err(SubscriptionReadRefusal::Store(observed->Err_0))
+}
+
+pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {
+    &&& (result == Ok(SubscriptionWrite::Committed)) <==> observed == Ok(true)
+    &&& (result == Ok(SubscriptionWrite::Reread)) <==> observed == Ok(false)
+    &&& (observed is Err) ==> result == Err(observed->Err_0)
+}
+
 pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: bool) -> bool {
     !result <==> (!expired || writes_expiry)
 }

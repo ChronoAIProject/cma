@@ -304,6 +304,47 @@ pub fn subscription_revision(revision: u64) -> Option<u64> {
     revision.checked_add(1)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_record_owner_rule(expected, observed, result)))]
+pub fn subscription_record_owner(expected: &str, observed: Option<&str>) -> bool {
+    match observed {
+        Some(owner) => owner == expected,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SubscriptionReadRefusal<E> {
+    Store(E),
+    SignInRequired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_record_selection_rule(observed, owner_matches, result)))]
+pub fn select_subscription_record<T, E>(
+    observed: Result<Option<T>, E>,
+    owner_matches: bool,
+) -> Result<T, SubscriptionReadRefusal<E>> {
+    match observed {
+        Err(error) => Err(SubscriptionReadRefusal::Store(error)),
+        Ok(Some(record)) if owner_matches => Ok(record),
+        Ok(_) => Err(SubscriptionReadRefusal::SignInRequired),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SubscriptionWrite {
+    Committed,
+    Reread,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_write_rule(observed, result)))]
+pub fn subscription_write<E>(observed: Result<bool, E>) -> Result<SubscriptionWrite, E> {
+    match observed {
+        Ok(true) => Ok(SubscriptionWrite::Committed),
+        Ok(false) => Ok(SubscriptionWrite::Reread),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires revision == u64::MAX ==> overflow.requires((revision,)),
     ensures candidate_revision_rule(revision, overflow, result)

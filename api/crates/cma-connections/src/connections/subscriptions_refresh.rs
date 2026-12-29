@@ -6,6 +6,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use crate::connections::subscription_store::checked_subscription_record;
+
 use super::{
     CodexSubscriptions, SecretValue, SubjectId, SubscriptionError, SubscriptionRecord,
     SubscriptionTokens, REFRESH_LEASE,
@@ -20,7 +22,7 @@ mod records;
 pub(super) struct Legacy<'a>(pub(super) &'a CodexSubscriptions);
 
 pub(in crate::connections) use crate::rules::CacheUpdate;
-use crate::rules::{self, RefreshPublication};
+use crate::rules::{self, RefreshPublication, SubscriptionWrite};
 
 /// Implementations own allocation and I/O, while the engine retains the same
 /// account, lease, incarnation and retry decisions for every representation.
@@ -67,13 +69,10 @@ pub(super) fn cache(record: &SubscriptionRecord) -> Result<&SecretValue, Subscri
 }
 
 async fn record<P: RefreshPort>(port: &P, owner: &SubjectId) -> Result<P::Record, P::Error> {
-    port.get(owner)
-        .await?
-        .filter(|record| record.borrow().owner == *owner)
-        .ok_or_else(|| SubscriptionError::SignInRequired.into())
+    checked_subscription_record(port.get(owner).await, owner)
 }
 
-// formal: open — RefreshPort, SystemTime and Tokio sleep deliver cache, lease and CAS observations. The checked holder and publication rules leave claim, retry and decode ordering open. | refresh_publication_rule
+// formal: open — RefreshPort, SystemTime and Tokio sleep deliver cache, lease and CAS observations. The checked claim and publication plans select refresh, reread or refusal. The async ordering remains open. | refresh_publication_rule
 pub(super) async fn tokens_within<P: RefreshPort>(
     port: &P,
     owner: &SubjectId,
@@ -114,8 +113,9 @@ pub(super) async fn tokens_within<P: RefreshPort>(
             continue;
         }
         let claimed = port.claim(&current, REFRESH_LEASE)?;
-        if !port.replace(&current, claimed.clone()).await? {
-            continue;
+        match rules::subscription_write(port.replace(&current, claimed.clone()).await)? {
+            SubscriptionWrite::Committed => {}
+            SubscriptionWrite::Reread => continue,
         }
         let mut refreshed = port.refresh(&current).await.and_then(|cache| {
             let renewed = port.decode_cache(&cache)?;

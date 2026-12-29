@@ -13,12 +13,13 @@ use cma_am_auth::SecretValue;
 use super::{
     native_codex::{DeviceLogin, NativeCodex, LOGIN_TIMEOUT},
     subscription_store::{
-        overflow_subscription_revision, PendingLogin, SubscriptionOperation, SubscriptionRecord,
-        SubscriptionStore,
+        checked_subscription_record, overflow_subscription_revision, PendingLogin,
+        SubscriptionOperation, SubscriptionRecord, SubscriptionStore,
     },
     subscription_tokens::SubscriptionTokens,
     SubscriptionError,
 };
+use crate::rules::SubscriptionWrite;
 
 #[path = "subscriptions_refresh.rs"]
 pub(super) mod refresh;
@@ -293,8 +294,9 @@ impl CodexSubscriptions {
                 overflow_subscription_revision,
             )
             .ok_or(SubscriptionError::Changed)?;
-            if self.store.replace(&current, next).await? {
-                return Ok(());
+            match crate::rules::subscription_write(self.store.replace(&current, next).await)? {
+                SubscriptionWrite::Committed => return Ok(()),
+                SubscriptionWrite::Reread => continue,
             }
         }
         Err(SubscriptionError::Changed)
@@ -331,19 +333,14 @@ impl CodexSubscriptions {
             return Ok(record);
         }
         let empty = SubscriptionRecord::empty(owner.clone());
-        if self.store.insert(empty.clone()).await? {
-            Ok(empty)
-        } else {
-            self.record(owner).await
+        match crate::rules::subscription_write(self.store.insert(empty.clone()).await)? {
+            SubscriptionWrite::Committed => Ok(empty),
+            SubscriptionWrite::Reread => self.record(owner).await,
         }
     }
 
     async fn record(&self, owner: &SubjectId) -> Result<SubscriptionRecord, SubscriptionError> {
-        self.store
-            .get(owner)
-            .await?
-            .filter(|record| record.owner == *owner)
-            .ok_or(SubscriptionError::SignInRequired)
+        checked_subscription_record(self.store.get(owner).await, owner)
     }
 }
 

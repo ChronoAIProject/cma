@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -297,7 +297,7 @@
+@@ -301,7 +301,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_revision_rule(revision, result)))]
  pub fn subscription_revision(revision: u64) -> Option<u64> {
@@ -8,4 +8,4 @@
 +    revision.checked_add(0)
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_record_owner_rule(expected, observed, result)))]
