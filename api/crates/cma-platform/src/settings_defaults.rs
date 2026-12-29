@@ -1,19 +1,19 @@
 //! Defaults apply only before the first durable platform settings document exists.
-use layer2_core::PlatformSettings;
+use crate::PlatformSettings;
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct InitialSettings {
+pub struct InitialSettings {
     visitor_two_sandboxes: bool,
 }
 
 impl InitialSettings {
-    pub(crate) fn new(visitor_two_sandboxes: bool) -> Self {
+    pub fn new(visitor_two_sandboxes: bool) -> Self {
         Self {
             visitor_two_sandboxes,
         }
     }
 
-    pub(crate) fn platform(self) -> PlatformSettings {
+    pub fn platform(self) -> PlatformSettings {
         let mut settings = PlatformSettings::default();
         if self.visitor_two_sandboxes {
             settings.limits.visitor_max_sandboxes = 2;

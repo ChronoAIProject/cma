@@ -8,13 +8,14 @@ publish = false
 [features]
 qualification-hooks = ["layer3-adapter/qualification-hooks"]
 # Deterministic read/store contracts for cross-crate tests, absent from release builds.
-test-support = []
+test-support = ["cma-platform/test-support"]
 
 [dependencies]
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
+cma-platform.workspace = true
 cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }

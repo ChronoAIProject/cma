@@ -299,7 +299,7 @@ struct State {
 }
 
 impl InMemoryProfileStore {
-    pub(crate) fn with_sandbox_availability<T>(
+    pub fn with_sandbox_availability<T>(
         &self,
         id: &SandboxProfileId,
         apply: impl FnOnce(super::SandboxProfileAvailability) -> T,

@@ -1,15 +1,15 @@
-use cma_runtime_policy::{Revision, SnapshotVersion, SwitchValues};
-use layer2_core::{
+use crate::{
     runtime_switches::{
         BooleanDiff, ChangeId, ChangeReceipt, ReasonCode, StoredSwitches, SwitchFailure,
     },
     SubjectId,
 };
+use cma_runtime_policy::{Revision, SnapshotVersion, SwitchValues};
 use mongodb::bson::{self, doc, DateTime, Document};
 use serde::Deserialize;
 use uuid::Uuid;
 
-pub(super) const SINGLETON: &str = "platform";
+pub const SINGLETON: &str = "platform";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +71,7 @@ fn version(
     Ok(version)
 }
 
-pub(super) fn stored(document: Document) -> Result<StoredSwitches, SwitchFailure> {
+pub fn stored(document: Document) -> Result<StoredSwitches, SwitchFailure> {
     if document.get_i64("revision").is_err() {
         return Err(SwitchFailure::Malformed);
     }
@@ -93,7 +93,7 @@ pub(super) fn stored(document: Document) -> Result<StoredSwitches, SwitchFailure
     })
 }
 
-pub(super) fn receipt(document: Document) -> Result<(String, ChangeReceipt), SwitchFailure> {
+pub fn receipt(document: Document) -> Result<(String, ChangeReceipt), SwitchFailure> {
     if document.get_i64("revision").is_err() {
         return Err(SwitchFailure::Malformed);
     }
@@ -137,7 +137,7 @@ pub(super) fn receipt(document: Document) -> Result<(String, ChangeReceipt), Swi
     ))
 }
 
-pub(super) fn operation_key(id: ChangeId) -> String {
+pub fn operation_key(id: ChangeId) -> String {
     format!("{}:{}", id.epoch, id.operation_id)
 }
 
@@ -151,7 +151,7 @@ fn version_fields(version: &SnapshotVersion) -> Document {
     }
 }
 
-pub(super) fn policy_document(
+pub fn policy_document(
     stored: &StoredSwitches,
     receipt: &ChangeReceipt,
 ) -> Result<Document, SwitchFailure> {
@@ -166,10 +166,7 @@ pub(super) fn policy_document(
     Ok(document)
 }
 
-pub(super) fn receipt_document(
-    receipt: &ChangeReceipt,
-    digest: &str,
-) -> Result<Document, SwitchFailure> {
+pub fn receipt_document(receipt: &ChangeReceipt, digest: &str) -> Result<Document, SwitchFailure> {
     let mut document = version_fields(&receipt.version);
     document.insert("_id", operation_key(receipt.id));
     document.insert("operation_id", receipt.id.operation_id.to_string());

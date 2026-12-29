@@ -38,7 +38,7 @@ pub enum WorkspaceLocation {
 }
 
 impl WorkspaceLocation {
-    pub(super) fn validate(&self) -> Result<(), ProfileError> {
+    pub fn validate(&self) -> Result<(), ProfileError> {
         match self {
             Self::Directory { name } => validate_workspace_name(name),
             Self::PublicRepositorySnapshot {

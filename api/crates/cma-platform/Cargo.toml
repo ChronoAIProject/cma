@@ -1,0 +1,57 @@
+[package]
+name = "cma-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+cma-runtime-policy.workspace = true
+cma-types.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+layer3-adapter.workspace = true
+mongodb.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "service"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Own Agent Manager platform settings, profile and marketplace rules, profile authoring sources, runtime switch contracts, activity records, and platform BSON row formats."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep credentials and provider authority, MongoDB transactions across resource stores, and HTTP route projection with their callers."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The control plane composes the platform HTTP sources and MongoDB adapters. The core exposes the historical platform and profile paths."
+crates = ["cma", "layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the core interfaces for operations that span resource ownership or lifecycle state."
+instead = ["layer2-core"]

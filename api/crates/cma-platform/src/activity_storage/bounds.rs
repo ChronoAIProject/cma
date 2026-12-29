@@ -1,6 +1,6 @@
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
-pub(super) fn recorded_range_bound(millis: i64, audit: bool) -> Document {
+pub fn recorded_range_bound(millis: i64, audit: bool) -> Document {
     // Descending _id puts MinKey after all string IDs at this timestamp:
     // inclusive min excludes that millisecond, exclusive max includes it.
     let mut bound = doc! {"recorded_at":DateTime::from_millis(millis),"_id":Bson::MinKey};
@@ -10,7 +10,7 @@ pub(super) fn recorded_range_bound(millis: i64, audit: bool) -> Document {
     bound
 }
 
-pub(super) fn recorded_range_start(
+pub fn recorded_range_start(
     boundary: Option<(DateTime, &str)>,
     before: Option<i64>,
     audit: bool,

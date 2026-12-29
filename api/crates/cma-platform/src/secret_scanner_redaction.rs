@@ -10,7 +10,7 @@ use serde::Deserialize;
 use zeroize::{Zeroize, Zeroizing};
 
 /// What stands in the text where something was taken out.
-pub(crate) const REDACTED: &str = "[REDACTED]";
+pub const REDACTED: &str = "[REDACTED]";
 /// A report names what was found, so it can be as long as the text.
 const MAX_FOUND_BYTES: usize = 2 * MAX_INPUT_BYTES;
 /// Replacing what was found can join what is left into something the
@@ -48,7 +48,7 @@ impl GitleaksScanner {
     /// by `REDACTED`. `None` when the scanner cannot say that what is left
     /// is clean: it is missing, slow, answers what cannot be read, goes on
     /// finding something, or the text is too long.
-    pub(crate) async fn redacted(&self, text: &str) -> Option<String> {
+    pub async fn redacted(&self, text: &str) -> Option<String> {
         if text.len() > MAX_INPUT_BYTES {
             return None;
         }

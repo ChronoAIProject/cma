@@ -229,8 +229,6 @@ async fn invalid_configuration_never_reaches_the_store_or_activity_log() {
 
 #[tokio::test]
 async fn sandbox_quota_bounds_allow_u16_max_and_block_unrepresentable_writes() {
-    use crate::sandbox::store::SandboxLimitClass;
-
     let operator = caller([Capability::ConfigurePlatform]);
     let (service, store, activity) = service();
 
@@ -262,18 +260,8 @@ async fn sandbox_quota_bounds_allow_u16_max_and_block_unrepresentable_writes() {
         .await
         .unwrap();
     assert_eq!(saved.revision, 1);
-    assert_eq!(
-        SandboxLimitClass::Owner
-            .current_limit(&saved.settings)
-            .unwrap(),
-        u16::MAX
-    );
-    assert_eq!(
-        SandboxLimitClass::Visitor
-            .current_limit(&saved.settings)
-            .unwrap(),
-        u16::MAX
-    );
+    assert_eq!(saved.settings.limits.max_sandboxes_per_user, 65_535);
+    assert_eq!(saved.settings.limits.visitor_max_sandboxes, 65_535);
 
     let mut zero = saved.settings.clone();
     zero.limits.max_sandboxes_per_user = 0;
@@ -283,18 +271,8 @@ async fn sandbox_quota_bounds_allow_u16_max_and_block_unrepresentable_writes() {
         .await
         .unwrap();
     assert_eq!(saved.revision, 2);
-    assert_eq!(
-        SandboxLimitClass::Owner
-            .current_limit(&saved.settings)
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        SandboxLimitClass::Visitor
-            .current_limit(&saved.settings)
-            .unwrap(),
-        0
-    );
+    assert_eq!(saved.settings.limits.max_sandboxes_per_user, 0);
+    assert_eq!(saved.settings.limits.visitor_max_sandboxes, 0);
 }
 
 #[tokio::test]

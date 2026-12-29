@@ -1,7 +1,7 @@
 use std::{path::PathBuf, process::Stdio, time::Duration};
 
+use crate::profiles::{EnvironmentVariable, PublicValueScanError, PublicValueScanner};
 use async_trait::async_trait;
-use layer2_core::profiles::{EnvironmentVariable, PublicValueScanError, PublicValueScanner};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -36,7 +36,7 @@ const SCAN_NAMING_NOTHING: [&str; 15] = [
 ];
 
 #[derive(Debug)]
-pub(crate) struct GitleaksScanner {
+pub struct GitleaksScanner {
     executable: PathBuf,
     verified: OnceCell<()>,
     slots: Semaphore,
@@ -44,11 +44,11 @@ pub(crate) struct GitleaksScanner {
 }
 
 impl GitleaksScanner {
-    pub(crate) fn production() -> Self {
+    pub fn production() -> Self {
         Self::new(PathBuf::from("/usr/local/bin/gitleaks"))
     }
 
-    pub(crate) fn new(executable: PathBuf) -> Self {
+    pub fn new(executable: PathBuf) -> Self {
         Self {
             executable,
             verified: OnceCell::new(),
@@ -239,7 +239,7 @@ impl ScanInput {
 
 #[path = "secret_scanner_redaction.rs"]
 mod redaction;
-pub(crate) use redaction::REDACTED;
+pub use redaction::REDACTED;
 
 #[cfg(test)]
 #[path = "secret_scanner_tests.rs"]

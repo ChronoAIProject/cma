@@ -1,11 +1,9 @@
-use layer2_core::profiles::authoring::{
-    AuthoringSourceError, RepositoryRequest, RepositoryResolution,
-};
+use crate::profiles::authoring::{AuthoringSourceError, RepositoryRequest, RepositoryResolution};
 use serde::Deserialize;
 
 use super::http::{invalid, json, unavailable};
 
-pub(super) struct RepositoryResolver {
+pub struct RepositoryResolver {
     pub http: reqwest::Client,
     pub origin: reqwest::Url,
 }
@@ -48,7 +46,7 @@ struct Tag {
 
 /// Resolve public visibility and an exact revision using an anonymous client.
 /// Confirm that the same fixed public archive endpoint is available before allocation.
-pub(super) async fn resolve_public_snapshot(
+pub async fn resolve_public_snapshot(
     request: &RepositoryRequest,
 ) -> Result<RepositoryResolution, AuthoringSourceError> {
     let http = reqwest::Client::builder()

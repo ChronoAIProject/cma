@@ -352,7 +352,7 @@ mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
 pub mod settings;
 mod settings_barrier;
-pub(crate) mod settings_defaults;
+pub(crate) use cma_platform::settings_defaults;
 mod shared_child_capacity;
 pub(crate) mod suggestion_control;
 mod suggestions;

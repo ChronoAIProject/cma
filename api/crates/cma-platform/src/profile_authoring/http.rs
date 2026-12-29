@@ -1,10 +1,10 @@
+use crate::profiles::authoring::AuthoringSourceError;
 use futures_util::StreamExt as _;
-use layer2_core::profiles::authoring::AuthoringSourceError;
 use serde::de::DeserializeOwned;
 
-pub(super) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
-pub(super) fn client() -> Result<reqwest::Client, String> {
+pub fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
@@ -34,7 +34,7 @@ pub(super) async fn json<T: DeserializeOwned>(
     serde_json::from_slice(&body).map_err(|_| invalid("response is not valid JSON"))
 }
 
-pub(super) fn unavailable(detail: &str) -> AuthoringSourceError {
+pub fn unavailable(detail: &str) -> AuthoringSourceError {
     AuthoringSourceError::Unavailable(detail.into())
 }
 

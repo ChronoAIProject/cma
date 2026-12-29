@@ -97,10 +97,9 @@ impl<T> ActivityDoc<T> {
     }
 }
 
-mod bounds;
-mod page_item;
-use bounds::{recorded_range_bound, recorded_range_start};
-use page_item::ActivityPageItem;
+use cma_platform::activity_storage::{
+    recorded_range_bound, recorded_range_start, ActivityPageItem,
+};
 
 /// Durable activity adapter with bounded, cursor-based reads.
 pub struct MongoActivityStore {

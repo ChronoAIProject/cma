@@ -1,13 +1,13 @@
-use futures_util::TryStreamExt as _;
-use layer2_core::profiles::authoring::{
+use crate::profiles::authoring::{
     AuthoringSkillEntry, AuthoringSourceError, SkillCatalogQuery, MAX_SKILL_VERSIONS,
 };
-use layer2_core::profiles::ProfilePage;
+use crate::profiles::ProfilePage;
+use futures_util::TryStreamExt as _;
 use serde::Deserialize;
 
 use super::http::{invalid, json, unavailable};
 
-pub(super) struct SkillCatalog {
+pub struct SkillCatalog {
     pub http: reqwest::Client,
     pub origin: reqwest::Url,
 }
@@ -144,7 +144,7 @@ impl SkillCatalog {
             return Ok(None);
         }
         Ok(Some(AuthoringSkillEntry {
-            id: layer2_core::SkillId::new(item.guid),
+            id: crate::SkillId::new(item.guid),
             name: item.name,
             description: item.description,
             versions: releases.into_iter().map(|(_, version)| version).collect(),

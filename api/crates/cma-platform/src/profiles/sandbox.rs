@@ -178,7 +178,7 @@ impl SandboxProfileContent {
     }
 }
 
-pub(crate) fn valid_runtime_image(value: &str) -> bool {
+pub fn valid_runtime_image(value: &str) -> bool {
     let Some((name, digest)) = value.rsplit_once("@sha256:") else {
         return false;
     };

@@ -29,7 +29,7 @@ use super::transaction_terminal::{kill_session, GuardedSession, GuardedTerminal 
     )
 )]
 mod projection;
-mod rows;
+use cma_platform::switch_storage::rows;
 pub(in crate::store) mod schema;
 mod seed;
 // Composition of the background projector belongs to the refresh slice.
