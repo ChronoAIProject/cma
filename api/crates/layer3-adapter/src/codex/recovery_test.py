@@ -11,6 +11,10 @@ import unittest
 from unittest.mock import patch
 
 SOURCE = Path(__file__).parent
+RELAY_SOURCE_FILE = Path(os.environ.get(
+    "CMA_RUNTIME_RELAY_SOURCE",
+    SOURCE.parents[2] / "cma-runtime-wire" / "src" / "runtime_control_relay.py",
+))
 m = types.ModuleType("recovery_fixture")
 exec(compile((SOURCE / "recovery_io.py").read_text() + "\n" + (SOURCE / "recovery.py").read_text(), "recovery", "exec"), m.__dict__)
 AGENT = {"agentId": "agt_" + "a" * 32, "conversationId": "11111111-1111-7111-8111-111111111111"}
@@ -528,7 +532,7 @@ class Proc(unittest.TestCase):
                          "3bfcf358614050535610e2302cefbc84e5b6284e3df6695151e67d1703b7a0a4")
 
     def test_only_exact_supervisor_relay_source_and_argv_are_allowed(self):
-        source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
+        source = RELAY_SOURCE_FILE.read_bytes()
         self.assertEqual(m.sha(source), m.RELAY_SOURCE)
         self.assertIn("50b1c236010050ec957ecec7ce6b52cc79edb58e2eaafefd3da7b9043b213032", m.RELAY_SOURCES)
         self.assertIn("e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f", m.RELAY_SOURCES)
@@ -538,7 +542,7 @@ class Proc(unittest.TestCase):
             self.assertFalse(m.relay_command(b"\0".join(changed) + b"\0"))
 
     def test_recognized_relay_requires_runtime_python_and_no_agent_scope_or_children(self):
-        source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
+        source = RELAY_SOURCE_FILE.read_bytes()
         argv = [b"/usr/bin/python3", b"-I", b"-u", b"-c", source]
         pid = os.getpid() + 1
         relay = process(pid, 0)
