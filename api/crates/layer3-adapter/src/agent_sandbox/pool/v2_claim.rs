@@ -11,6 +11,7 @@
 //!   Sandbox/PVC) are confirmed absent by 404 responses, without any LIST calls.
 use std::time::Duration;
 
+use cma_sandbox_adapter::different_claim_controller;
 use kube::api::{DynamicObject, PostParams};
 use kube::ResourceExt;
 
@@ -362,11 +363,13 @@ impl AgentSandboxPools {
             .as_deref()
             .unwrap_or_default();
         if references.iter().any(|owner| {
-            owner.api_version == super::API_VERSION
-                && owner.kind == "SandboxClaim"
-                && owner.controller == Some(true)
-                && !owner.uid.is_empty()
-                && owner.uid != claim.uid
+            different_claim_controller(
+                &owner.api_version,
+                &owner.kind,
+                owner.controller,
+                &owner.uid,
+                &claim.uid,
+            )
         }) {
             return Err(home_authority_conflict(
                 "native v2 Sandbox is controlled by a different Claim UID",

@@ -1,0 +1,7 @@
+--- a/src/native_ownership.rs
++++ b/src/native_ownership.rs
+@@ -72,3 +72,3 @@
+         && deployment == Some(expected_deployment)
+-        && claim_key == Some(expected_claim_key)
++        && claim_key.is_some()
+ }

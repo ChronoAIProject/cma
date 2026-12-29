@@ -5,11 +5,16 @@
 mod fenced_delete;
 mod kube_request_fields;
 pub mod kube_requests;
+mod native_ownership;
 mod retiring_pod;
 mod retry;
 mod scheduling;
 
 pub use fenced_delete::{fenced_delete_params, DeleteFenceRefusal};
+pub use native_ownership::{
+    aborted_claim_matches, different_claim_controller, verify_retirement_definition,
+    ObservedRetirementDefinition, RetirementDefinition, RetirementDefinitionRefusal,
+};
 pub use retiring_pod::{
     retiring_pod_matches, retiring_stop_advances, RetiringPodOwner, RETIRING_POD_GRACE_SECONDS,
 };
