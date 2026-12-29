@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn request_closing_rule(request: &SenderStopRequestV1, result: ProtocolResult<Generation>) -> bool {
+-    result == expected_closing(request)
++    result == expected_closing(request) || request.protocol == 0
+ }
