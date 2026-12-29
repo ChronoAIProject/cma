@@ -1,0 +1,9 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -87,5 +87,5 @@
+         concern: bool, labels: bool, numeric_success: bool, result: bool,
+     ) -> bool {
+-        let refusal = concern || labels || !numeric_success;
++        let refusal = concern || !numeric_success;
+         result != refusal
+     }
