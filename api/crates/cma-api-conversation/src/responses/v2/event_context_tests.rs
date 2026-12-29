@@ -239,6 +239,35 @@ fn malformed_or_oversized_context_is_explicitly_refused() {
     assert!(super::event_context::parse(context).is_err());
 }
 
+#[tokio::test]
+async fn event_context_requires_integer_schema_version_one_at_both_levels() {
+    let (app, _, _, principal) = super::binding_tests::fixture().await;
+    for (envelope, activity) in [
+        (json!(2), json!(1)),
+        (json!(1), json!(2)),
+        (json!(1), json!(1.0)),
+    ] {
+        let mut wire = context();
+        wire["schema_version"] = envelope;
+        wire["activity"]["schema_version"] = activity;
+        let response = app.clone().oneshot(request(
+            "/api/v2/responses",
+            &principal,
+            json!({"conversation":"conversation-external","stream":true,"input":"Hello","event_context":wire}),
+        )).await.unwrap();
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"error":{
+                "type":"invalid_request_error","code":"invalid_event_context",
+                "message":"Supply one complete schema-version-1 event context of at most 1 MiB.","param":"event_context"
+            }})
+        );
+    }
+}
+
 #[test]
 fn binding_retry_mapping_preserves_permanent_refusals_and_ordinary_client_conflicts() {
     use layer2_core::sandbox::agent_io::{CommandAdmissionError, CommandLedgerError};

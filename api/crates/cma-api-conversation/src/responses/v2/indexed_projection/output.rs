@@ -52,20 +52,22 @@ async fn message_projection(
             }
             projection.text_delta(ordinal, &item.id, content);
         }
-        AgentLogKind::AgentMessage { content }
-            if change.after.messages > change.before.messages
-                && change.after.nonempty_messages - change.before.nonempty_messages
-                    == u64::from(!content.is_empty()) =>
-        {
-            if change.before.text.is_open() {
-                if content.len() != change.before.text.open_bytes as usize {
-                    return Err(corrupt());
+        AgentLogKind::AgentMessage { content } => {
+            match crate::replay_rules::indexed_final_text(
+                content.len(),
+                change.before.text.open_bytes,
+                (change.before.messages, change.before.nonempty_messages),
+                (change.after.messages, change.after.nonempty_messages),
+            ) {
+                Some(crate::replay_rules::FinalText::CloseOpen) => {
+                    let item = projection.message_item(agent, turn, "completed", content);
+                    projection.finish_message(ordinal, &item);
+                    projection.items.push(V2OutputItem::Message(item));
                 }
-                let item = projection.message_item(agent, turn, "completed", content);
-                projection.finish_message(ordinal, &item);
-                projection.items.push(V2OutputItem::Message(item));
-            } else {
-                projection.observe(kind, agent, turn);
+                Some(crate::replay_rules::FinalText::Standalone) => {
+                    projection.observe(kind, agent, turn);
+                }
+                None => return Err(corrupt()),
             }
         }
         _ => return Err(corrupt()),

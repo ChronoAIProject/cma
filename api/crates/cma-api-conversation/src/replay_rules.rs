@@ -151,6 +151,42 @@ verus! {
         }
     }
 
+    pub open spec fn event_context_key_rule<T>(caller: EventContextCaller<T>) -> Result<T, EventContextKeyRefusal> {
+        match caller {
+            EventContextCaller::Binding(value) => Ok(value),
+            EventContextCaller::Other => Err(EventContextKeyRefusal::BindingRequired),
+            EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
+        }
+    }
+
+    pub open spec fn event_context_version_rule(envelope: u16, activity: Option<u64>) -> bool {
+        envelope == 1 && activity == Some(1)
+    }
+
+    pub open spec fn model_name_rule(name: Option<&str>) -> &str {
+        match name {
+            Some(name) if name@.len() != 0 => name,
+            _ => "deployment-default",
+        }
+    }
+
+    pub open spec fn historical_model_rule<'a>(
+        initial: Option<&'a str>, turn: u64, legacy_known: bool, row: ModelRow<'a>,
+    ) -> ModelStep<'a> {
+        match row {
+            ModelRow::SettingsChanged => ModelStep::Continue { legacy_known: false },
+            ModelRow::Turn { sequence, turn_sequence, model } if sequence == turn && turn_sequence == turn => {
+                let name = match (model, legacy_known) {
+                    (None, false) => "unknown",
+                    (None, true) => model_name_rule(initial),
+                    (Some(name), _) => model_name_rule(Some(name)),
+                };
+                ModelStep::Found(name)
+            }
+            _ => ModelStep::Continue { legacy_known },
+        }
+    }
+
     pub open spec fn live_release_rule(
         event_wake: bool,
         released: (Option<u64>, Option<u64>),
@@ -163,6 +199,22 @@ verus! {
         }
     }
 
+    pub open spec fn release_check_rule(event_wake: bool, expired: bool, fragment: bool) -> ReleaseCheck {
+        match (event_wake && expired, fragment) {
+            (true, _) => ReleaseCheck::Expired,
+            (false, true) => ReleaseCheck::Fragment,
+            (false, false) => ReleaseCheck::Durable,
+        }
+    }
+
+    pub open spec fn fragment_check_rule(recheck: bool, observing: bool, event_wake: bool) -> FragmentCheck {
+        if recheck || observing {
+            if event_wake { FragmentCheck::CurrentHeader } else { FragmentCheck::StoredHeader }
+        } else {
+            FragmentCheck::Standing
+        }
+    }
+
     pub open spec fn indexed_text_delta_rule(
         offset: u32, content_bytes: usize, before: (u64, u32), after: (u64, u32),
     ) -> bool {
@@ -171,6 +223,21 @@ verus! {
 
     pub open spec fn tool_position_rule(expected: (u64, u64), observed: (u64, u64)) -> bool {
         expected == observed
+    }
+
+    pub open spec fn indexed_final_text_rule(
+        content_bytes: usize, open_bytes: u32, before: (u64, u64), after: (u64, u64),
+    ) -> Option<FinalText> {
+        let expected_nonempty = before.1 as int + if content_bytes == 0 { 0int } else { 1int };
+        if after.0 <= before.0 || after.1 as int != expected_nonempty {
+            None
+        } else if open_bytes == 0 {
+            Some(FinalText::Standalone)
+        } else if content_bytes as int == open_bytes as int {
+            Some(FinalText::CloseOpen)
+        } else {
+            None
+        }
     }
 
     pub open spec fn approval_projection_rule(requested: bool, review: bool, event: ApprovalEvent) -> ApprovalProjection {
@@ -195,6 +262,25 @@ verus! {
             Some(seq)
         } else {
             None
+        }
+    }
+
+    pub open spec fn launch_page_rule(rows: Seq<(bool, u64)>, after: u64, limit: u16) -> bool {
+        rows.len() <= limit && forall|i: int| 0 <= i < rows.len() ==> {
+            let row = #[trigger] rows[i];
+            let predecessor = if i == 0 { after } else { rows[i - 1].1 };
+            row.0 && row.1 > predecessor
+        }
+    }
+
+    pub open spec fn launch_cursor_source_rule(header: Option<u64>, query: Option<u64>) -> u64 {
+        header.unwrap_or(query.unwrap_or(0))
+    }
+
+    pub open spec fn launch_page_limit_rule(decoded: Option<u64>, maximum: u16) -> Option<u16> {
+        match decoded {
+            Some(n) if 1 <= n <= maximum => Some(n as u16),
+            _ => None,
         }
     }
 
@@ -369,6 +455,99 @@ pub fn matches_binding_principal(caller_matches: bool, expected: Option<u64>, ac
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum EventContextCaller<T> {
+    Missing,
+    Other,
+    Binding(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum EventContextKeyRefusal {
+    Unauthenticated,
+    BindingRequired,
+}
+
+// Rule — Event context uses the original authenticated binding caller and distinguishes other credentials from absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_context_key_rule(caller)))]
+pub fn require_event_context_key<T>(
+    caller: EventContextCaller<T>,
+) -> Result<T, EventContextKeyRefusal> {
+    match caller {
+        EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
+        EventContextCaller::Other => Err(EventContextKeyRefusal::BindingRequired),
+        EventContextCaller::Binding(value) => Ok(value),
+    }
+}
+
+// Rule — Both layers of an Event Gateway event context use schema version one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_context_version_rule(envelope, activity)))]
+pub fn event_context_versions_match(envelope: u16, activity: Option<u64>) -> bool {
+    if envelope != 1 {
+        return false;
+    }
+    activity == Some(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ModelRow<'a> {
+    SettingsChanged,
+    Turn {
+        sequence: u64,
+        turn_sequence: u64,
+        model: Option<&'a str>,
+    },
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelStep<'a> {
+    Continue { legacy_known: bool },
+    Found(&'a str),
+}
+
+// Rule — Retain a stored model name and use the deployment default for a missing or empty name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == model_name_rule(name)))]
+pub fn historical_model_name(name: Option<&str>) -> &str {
+    if let Some(name) = name {
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    "deployment-default"
+}
+
+// Rule — After a settings change, a matching historical turn needs its own model to have a known name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == historical_model_rule(initial, turn, legacy_known, row)))]
+pub fn historical_model_step<'a>(
+    initial: Option<&'a str>,
+    turn: u64,
+    legacy_known: bool,
+    row: ModelRow<'a>,
+) -> ModelStep<'a> {
+    if let ModelRow::Turn {
+        sequence,
+        turn_sequence,
+        model,
+    } = row
+    {
+        if sequence == turn && turn_sequence == turn {
+            if model.is_some() {
+                return ModelStep::Found(historical_model_name(model));
+            }
+            if !legacy_known {
+                return ModelStep::Found("unknown");
+            }
+            return ModelStep::Found(historical_model_name(initial));
+        }
+    }
+    ModelStep::Continue {
+        legacy_known: legacy_known && !matches!(row, ModelRow::SettingsChanged),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum FragmentRelease {
     Deliver,
@@ -391,6 +570,47 @@ pub fn decide_fragment_release(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReleaseCheck {
+    Expired,
+    Fragment,
+    Durable,
+}
+
+// Rule — An expired event-wake authorization wins over both frame release paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == release_check_rule(event_wake, expired, fragment)))]
+pub fn frame_release_check(event_wake: bool, expired: bool, fragment: bool) -> ReleaseCheck {
+    if event_wake && expired {
+        return ReleaseCheck::Expired;
+    }
+    if fragment {
+        ReleaseCheck::Fragment
+    } else {
+        ReleaseCheck::Durable
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FragmentCheck {
+    Standing,
+    CurrentHeader,
+    StoredHeader,
+}
+
+// Rule — Revalidate the header for a fresh batch or an observation, using the event-wake reader when enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == fragment_check_rule(recheck, observing, event_wake)))]
+pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) -> FragmentCheck {
+    if !recheck && !observing {
+        return FragmentCheck::Standing;
+    }
+    match event_wake {
+        true => FragmentCheck::CurrentHeader,
+        false => FragmentCheck::StoredHeader,
+    }
+}
+
 // Rule — A stored delta extends the open message at its exact byte offset and advances the delta count.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_delta_rule(offset, content_bytes, before, after)))]
 pub fn indexed_text_delta_matches(
@@ -409,6 +629,34 @@ pub fn indexed_text_delta_matches(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_position_rule(expected, observed)))]
 pub fn indexed_tool_position_matches(expected: (u64, u64), observed: (u64, u64)) -> bool {
     expected.0 == observed.0 && expected.1 == observed.1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FinalText {
+    Standalone,
+    CloseOpen,
+}
+
+// Rule — A final message advances the counters and closes exactly the bytes already open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_final_text_rule(content_bytes, open_bytes, before, after)))]
+pub fn indexed_final_text(
+    content_bytes: usize,
+    open_bytes: u32,
+    before: (u64, u64),
+    after: (u64, u64),
+) -> Option<FinalText> {
+    let nonempty_delta = if content_bytes == 0 { 0 } else { 1 };
+    if after.0 <= before.0 || after.1.checked_sub(before.1) != Some(nonempty_delta) {
+        return None;
+    }
+    if open_bytes == 0 {
+        return Some(FinalText::Standalone);
+    }
+    if content_bytes == open_bytes as usize {
+        return Some(FinalText::CloseOpen);
+    }
+    None
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -464,6 +712,55 @@ pub fn launch_step(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
         return None;
     }
     Some(seq)
+}
+
+// Rule — Every row in the bounded Launch page belongs to the same Launch and advances the cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_page_rule(rows@, after, limit)))]
+pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool {
+    if rows.len() > usize::from(limit) {
+        return false;
+    }
+    let mut previous = after;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len() <= limit,
+            index == 0 ==> previous == after,
+            index > 0 ==> previous == rows@[index as int - 1].1,
+            forall|i: int| 0 <= i < index ==> {
+                let row = #[trigger] rows@[i];
+                row.0 && row.1 > if i == 0 { after } else { rows@[i - 1].1 }
+            },
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        let (same_launch, sequence) = rows[index];
+        let Some(next) = launch_step(previous, same_launch, sequence) else {
+            return false;
+        };
+        previous = next;
+        index += 1;
+    }
+    true
+}
+
+// Rule — Resume from Last-Event-ID when supplied, otherwise the query cursor or zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_cursor_source_rule(header, query)))]
+pub fn launch_cursor_source(header: Option<u64>, query: Option<u64>) -> u64 {
+    match header {
+        Some(position) => position,
+        None => query.unwrap_or(0),
+    }
+}
+
+// Rule — An explicit Launch page limit must be positive and fit within the store maximum.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_page_limit_rule(decoded, maximum)))]
+pub fn launch_page_limit(decoded: Option<u64>, maximum: u16) -> Option<u16> {
+    let value = decoded?;
+    if value == 0 || value > u64::from(maximum) {
+        return None;
+    }
+    Some(value as u16)
 }
 
 /// A cursor's sequence must decode before testing its incarnation or stream head.

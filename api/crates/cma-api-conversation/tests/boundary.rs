@@ -7,6 +7,36 @@ use serde_json::{json, Value};
 
 const EVENTS: &str = "/api/v2/responses/resp_fixture/events";
 
+#[tokio::test]
+async fn event_context_distinguishes_missing_and_non_binding_credentials() {
+    let router = agent::router(false).await;
+    let path = "/api/v1/cmaeg/bindings/fixture/conversations/fixture/events/fixture";
+    for (request, status, code, message) in [
+        (
+            Request::get(path).body(Body::empty()).unwrap(),
+            401,
+            "authentication_required",
+            "A current authenticated request credential is required.",
+        ),
+        (
+            agent::request(path, None),
+            403,
+            "binding_key_required",
+            "Event context requires a current binding key.",
+        ),
+    ] {
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["content-type"], "application/json");
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body,
+            json!({"error":{"type":"invalid_request_error","code":code,"message":message,"param":null}})
+        );
+    }
+}
+
 #[test]
 fn responses_v1_ids_keep_the_agent_and_canonical_positive_turn() {
     use cma_api_conversation::responses::parse_response_id;
@@ -123,11 +153,24 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 async fn launch_replay(store: &launch::TestLaunchStore, query: &str) -> Response {
+    launch_replay_with_header(store, query, None).await
+}
+
+async fn launch_replay_with_header(
+    store: &launch::TestLaunchStore,
+    query: &str,
+    last_event_id: Option<&str>,
+) -> Response {
     let mut request = Request::get(format!(
         "/api/v1/agui/launches/lch_one/events?follow=false{query}"
     ))
     .body(Body::empty())
     .unwrap();
+    if let Some(last_event_id) = last_event_id {
+        request
+            .headers_mut()
+            .insert("last-event-id", last_event_id.parse().unwrap());
+    }
     request
         .extensions_mut()
         .insert(AuthenticatedSubject(SubjectId::new("owner")));
@@ -135,6 +178,32 @@ async fn launch_replay(store: &launch::TestLaunchStore, query: &str) -> Response
         .oneshot(request)
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn agui_launch_replay_prefers_the_header_and_respects_the_page_limit() {
+    let store =
+        launch::TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
+    let response =
+        launch_replay_with_header(&store, "&starting_after=0&limit=200", Some("1")).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(store.reads().1, vec![(1, 200)]);
+    assert_eq!(
+        to_bytes(response.into_body(), 4096).await.unwrap(),
+        concat!(
+            "id: 2\n",
+            "data: {\"launch_id\":\"lch_one\",\"seq\":2,\"appended_at\":\"2026-09-05T00:00:00Z\",",
+            "\"kind\":{\"type\":\"completed\"}}\n\n"
+        )
+    );
+    for query in ["&limit=201", "&limit=0", "&starting_after=01"] {
+        let response = launch_replay_with_header(&store, query, Some("1")).await;
+        assert_eq!(response.status(), 400);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "invalid_launch_event_query");
+    }
+    assert_eq!(store.reads().1, vec![(1, 200)]);
 }
 
 #[tokio::test]

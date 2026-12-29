@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -205,3 +205,3 @@
+@@ -291,3 +291,3 @@
          match (query, header) {
 -            (Err(()), _) => Err(ReplayRefusal::Query),
 +            (Err(()), _) => Err(ReplayRefusal::InvalidHeader),

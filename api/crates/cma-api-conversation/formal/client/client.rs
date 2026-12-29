@@ -1,11 +1,15 @@
 use cma_api_conversation::{
     agui_query_position, agui_reconnect_position, decide_fragment_release, decimal_value,
-    event_cursor, event_query_fits, external_approval_projection, indexed_text_delta_matches,
-    indexed_tool_position_matches, initial_paged_replay, launch_step, matches_binding_principal,
-    page_cursor, parse_decimal, parse_decimal_bytes, parse_page_coordinates, percent_triplet_at,
-    response_id_fields, responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
+    event_context_versions_match, event_cursor, event_query_fits, external_approval_projection,
+    fragment_release_check, frame_release_check, historical_model_name, historical_model_step,
+    indexed_final_text, indexed_text_delta_matches, indexed_tool_position_matches,
+    initial_paged_replay, launch_cursor_source, launch_page_limit, launch_page_matches,
+    launch_step, matches_binding_principal, page_cursor, parse_decimal, parse_decimal_bytes,
+    parse_page_coordinates, percent_triplet_at, require_event_context_key, response_id_fields,
+    responses_replay_cursor, snapshot_limit, tail_query, valid_incarnation,
     well_formed_percent_encoding, ApprovalEvent, ApprovalProjection, CursorRefusal,
-    FragmentRelease, ReplayHeader, ReplayRefusal, TailHeader, TailRefusal,
+    EventContextCaller, EventContextKeyRefusal, FinalText, FragmentCheck, FragmentRelease,
+    ModelRow, ModelStep, ReleaseCheck, ReplayHeader, ReplayRefusal, TailHeader, TailRefusal,
 };
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
@@ -255,5 +259,105 @@ verus! {
         assert(reviewer == ApprovalProjection::ShowInbox);
         let resolved = external_approval_projection(false, false, ApprovalEvent::Resolved);
         assert(resolved == ApprovalProjection::Refuse);
+    }
+
+    pub fn check_indexed_final_text() {
+        let shortened = indexed_final_text(5, 6, (1, 1), (2, 2));
+        assert(shortened.is_none()); // checks indexed_final_text_rule with check_indexed_final_text in committed_text_is_visible_while_open_and_every_resume_keeps_its_event_ids
+        let exact = indexed_final_text(6, 6, (1, 1), (2, 2));
+        assert(exact == Some(FinalText::CloseOpen));
+        let empty = indexed_final_text(0, 0, (1, 1), (2, 1));
+        assert(empty == Some(FinalText::Standalone));
+    }
+
+    pub fn check_event_context_key() {
+        let other = require_event_context_key::<u64>(EventContextCaller::Other);
+        assert(other == Err(EventContextKeyRefusal::BindingRequired)); // checks event_context_key_rule with check_event_context_key in event_context_distinguishes_missing_and_non_binding_credentials
+        let missing = require_event_context_key::<u64>(EventContextCaller::Missing);
+        assert(missing == Err(EventContextKeyRefusal::Unauthenticated));
+        let binding = require_event_context_key(EventContextCaller::Binding(7u64));
+        assert(binding == Ok(7));
+    }
+
+    pub fn check_event_context_version() {
+        let wrong = event_context_versions_match(1, Some(2));
+        assert(!wrong); // checks event_context_version_rule with check_event_context_version in event_context_requires_integer_schema_version_one_at_both_levels
+        let omitted = event_context_versions_match(1, None);
+        assert(!omitted);
+        let old = event_context_versions_match(2, Some(1));
+        assert(!old);
+        let accepted = event_context_versions_match(1, Some(1));
+        assert(accepted);
+    }
+
+    pub fn check_launch_page() {
+        let duplicate = [(true, 2u64), (true, 2u64)];
+        assert(duplicate@ == seq![(true, 2u64), (true, 2u64)]);
+        let matched = launch_page_matches(&duplicate, 1, 2);
+        assert(!matched); // checks launch_page_rule with check_launch_page in agui_launch_replay_refuses_unordered_rows
+        let exact = [(true, 2u64), (true, 5u64)];
+        assert forall|i: int| 0 <= i < exact@.len() implies exact@[i].0 && exact@[i].1 > (if i == 0 { 1 } else { exact@[i-1].1 }) by {
+            assert(exact@ == seq![(true, 2u64), (true, 5u64)]);
+        }
+        let matched = launch_page_matches(&exact, 1, 2);
+        assert(matched);
+        let oversized = launch_page_matches(&exact, 1, 1);
+        assert(!oversized);
+    }
+
+    pub fn check_launch_cursor_source() {
+        let resumed = launch_cursor_source(Some(5), Some(6));
+        assert(resumed == 5); // checks launch_cursor_source_rule with check_launch_cursor_source in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
+        let query = launch_cursor_source(None, Some(6));
+        assert(query == 6);
+    }
+
+    pub fn check_launch_page_limit() {
+        let maximum = launch_page_limit(Some(200), 200);
+        assert(maximum == Some(200)); // checks launch_page_limit_rule with check_launch_page_limit in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
+        let oversized = launch_page_limit(Some(201), 200);
+        assert(oversized.is_none());
+        let zero = launch_page_limit(Some(0), 200);
+        assert(zero.is_none());
+    }
+
+    pub fn check_frame_release_check() {
+        let expired = frame_release_check(true, true, true);
+        assert(expired == ReleaseCheck::Expired); // checks release_check_rule with check_frame_release_check in authorization_deadline_preempts_a_long_fallback_and_buffered_batch
+        let fragment = frame_release_check(false, true, true);
+        assert(fragment == ReleaseCheck::Fragment);
+        let durable = frame_release_check(true, false, false);
+        assert(durable == ReleaseCheck::Durable);
+    }
+
+    pub fn check_fragment_release_check() {
+        let observing = fragment_release_check(false, true, true);
+        assert(observing == FragmentCheck::CurrentHeader); // checks fragment_check_rule with check_fragment_release_check in runtime_race_gaps_stale_fragments_after_durable_catchup
+        let fresh = fragment_release_check(true, false, false);
+        assert(fresh == FragmentCheck::StoredHeader);
+        let standing = fragment_release_check(false, false, true);
+        assert(standing == FragmentCheck::Standing);
+    }
+
+    pub fn check_historical_model_name() {
+        proof! {
+            reveal_strlit("");
+            reveal_strlit("named");
+        }
+        let absent = historical_model_name(None);
+        assert(absent@ == "deployment-default"@); // checks model_name_rule with check_historical_model_name in explicit_runtime_default_is_not_confused_with_missing_legacy_evidence
+        let blank = historical_model_name(Some(""));
+        assert(blank@ == "deployment-default"@);
+        let named = historical_model_name(Some("named"));
+        assert(named@ == "named"@);
+    }
+
+    pub fn check_historical_model_step() {
+        let changed = historical_model_step(Some("initial"), 4, true, ModelRow::SettingsChanged);
+        assert(changed == ModelStep::Continue { legacy_known: false }); // checks historical_model_rule with check_historical_model_step in historical_models_and_usage_stop_at_the_next_original_turn
+        let legacy = historical_model_step(Some("initial"), 4, false, ModelRow::Turn { sequence: 4, turn_sequence: 4, model: None });
+        assert(legacy == ModelStep::Found("unknown"));
+        let wrong_sequence = historical_model_step(None, 4, true, ModelRow::Turn { sequence: 5, turn_sequence: 4, model: None });
+        assert(wrong_sequence == ModelStep::Continue { legacy_known: true });
     }
 }

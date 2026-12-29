@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -483,3 +483,3 @@
+@@ -780,3 +780,3 @@
      }
 -    if sequence > head {
 +    if sequence >= head {

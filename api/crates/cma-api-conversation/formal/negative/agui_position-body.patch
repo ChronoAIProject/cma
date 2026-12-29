@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -267,3 +267,3 @@
+@@ -353,3 +353,3 @@
          (Some(_), Some(_)) => return None,
 -        (Some(cursor), None) if cursor >= first => cursor,
 +        (Some(cursor), None) if cursor > first => cursor,
