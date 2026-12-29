@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -143,5 +143,5 @@
+     -> Result<(Range, u64), QueryRefusal>
+ {
+-    let range = requested_range(from, to, now)?;
++    let range = requested_range(to, from, now)?;
+     let step = report_resolution(range, step)?;
+     Ok((range, step))

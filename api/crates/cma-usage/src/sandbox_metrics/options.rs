@@ -24,30 +24,16 @@ pub struct OptionQuery {
     pub limit: Option<u16>,
 }
 impl OptionQuery {
+    // formal: core — Project the option kind, UTF-8 buffers and cursor length. | report_validation::option_limit
     pub fn validate(&self) -> Result<u16> {
-        let limit = self.limit.unwrap_or(50);
-        let invalid_text =
-            |value: &str, max: usize| value.len() > max || value.chars().any(char::is_control);
-        if !(1..=50).contains(&limit)
-            || invalid_text(&self.search, 128)
-            || self
-                .owner
-                .as_deref()
-                .is_some_and(|v| v.is_empty() || invalid_text(v, 255))
-            || self
-                .selected
-                .as_deref()
-                .is_some_and(|v| v.is_empty() || invalid_text(v, 255))
-            || self
-                .cursor
-                .as_deref()
-                .is_some_and(|v| v.is_empty() || v.len() > 4096)
-            || (self.kind != OptionKind::Sandbox && self.owner.is_some())
-            || (self.selected.is_some() && (self.cursor.is_some() || !self.search.is_empty()))
-        {
-            return Err(MetricsError::Invalid("Invalid filter option query.".into()));
-        }
-        Ok(limit)
+        Ok(crate::report_validation::option_limit(
+            self.kind == OptionKind::Sandbox,
+            self.search.as_bytes(),
+            self.owner.as_deref().map(str::as_bytes),
+            self.selected.as_deref().map(str::as_bytes),
+            self.cursor.as_ref().map(String::len),
+            self.limit,
+        )?)
     }
     pub fn cursor_key(&self) -> Result<String> {
         let bytes = serde_json::to_vec(&(self.kind, &self.search, &self.owner, &self.selected))

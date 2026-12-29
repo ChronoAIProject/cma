@@ -1,3 +1,6 @@
+mod projection;
+mod query_validation;
+
 use cma_usage::*;
 use vstd::prelude::*;
 

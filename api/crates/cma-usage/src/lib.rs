@@ -7,6 +7,7 @@ mod allocated_evidence;
 mod capacity_request;
 mod completeness_uuid;
 mod range;
+mod report_validation;
 mod rules;
 mod usage_amount;
 
@@ -18,6 +19,8 @@ pub use capacity_request::RequestedCapacity;
 pub use completeness_uuid::canonical_v4_uuid;
 #[cfg(verus_keep_ghost)]
 pub use range::Range;
+#[cfg(verus_keep_ghost)]
+pub use report_validation::*;
 #[cfg(verus_keep_ghost)]
 pub use rules::*;
 #[cfg(verus_keep_ghost)]

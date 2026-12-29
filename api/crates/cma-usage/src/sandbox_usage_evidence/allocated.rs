@@ -51,8 +51,7 @@ pub fn project_interval(
         || stored.cpu_millis_seconds != whole.cpu_millis_seconds
         || stored.memory_mib_seconds != whole.memory_mib_seconds
         || stored.disk_gib_seconds != whole.disk_gib_seconds
-        || (!allocation.running
-            && (allocation.cpu_millis != 0 || allocation.memory_mib != 0))
+        || (!allocation.running && (allocation.cpu_millis != 0 || allocation.memory_mib != 0))
     {
         return Err(UsageError::Conflict);
     }
@@ -83,11 +82,7 @@ pub fn project_interval(
             started_at: next,
             ended_at: end,
             quantity: allocation.usage(seconds)?,
-            retained_home_seconds: if allocation.disk_gib > 0 {
-                seconds
-            } else {
-                0
-            },
+            retained_home_seconds: if allocation.disk_gib > 0 { seconds } else { 0 },
         };
         #[cfg(verus_keep_ghost)]
         proof! {

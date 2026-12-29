@@ -1,0 +1,11 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -133,6 +133,6 @@
+     let count = limit.unwrap_or(50);
+     let valid = 1 <= count <= 200 && cursor_len.unwrap_or(0) <= 4096;
+-    result == if !valid { Err(QueryRefusal::Page) }
+-        else if owner_sort && !admin { Err(QueryRefusal::Forbidden) } else { Ok(count) }
++    if !valid { result == Err(QueryRefusal::Page) || result == Err(QueryRefusal::Forbidden) }
++        else if owner_sort && !admin { result == Err(QueryRefusal::Forbidden) } else { result == Ok(count) }
+ }
+
