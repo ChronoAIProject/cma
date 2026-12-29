@@ -417,6 +417,10 @@ fn unpublished_partial_binding_writes_are_discarded_without_becoming_authority()
 #[tokio::test]
 async fn symlinked_or_corrupt_binding_cannot_authorize_home_use() {
     let fixture = Fixture::new();
+    // This test only needs binding validation. A background trash sweep can
+    // create entries while the fixture removes its temporary directory.
+    #[cfg(target_os = "linux")]
+    let _paused_sweep = Supervisor::pause_workspace_sweep_for_test(&fixture.config.home);
     let supervisor = fixture.start().await;
     let original = std::fs::read(fixture.marker()).unwrap();
     let outside = fixture.root.join("outside-binding");
