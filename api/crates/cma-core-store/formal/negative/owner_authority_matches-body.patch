@@ -1,7 +1,11 @@
 --- a/src/agent_access_requests/owner_authority.rs
 +++ b/src/agent_access_requests/owner_authority.rs
-@@ -25,3 +25,3 @@
+@@ -135,7 +135,7 @@
+     replay_principal: bool,
+     id: &[u8],
  ) -> bool {
--    if policy_revision == 0 || grant_revision.is_some() || replay_principal || contains_control {
-+    if policy_revision == 0 || replay_principal || contains_control {
+-    if policy_revision == 0 || grant_revision.is_some() || replay_principal || !is_control_free(id)
++    if policy_revision == 0 || replay_principal || !is_control_free(id)
+     {
          return false;
+     }

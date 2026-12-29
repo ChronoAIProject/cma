@@ -445,3 +445,150 @@ fn access_request_runtime_custody_requires_exact_hot_or_cold_evidence() {
         .lifecycle_next_authority = 0;
     assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
 }
+
+#[test]
+fn access_request_header_rejects_missing_or_foreign_evidence() {
+    let recorded = read(&pending_document(), decode).unwrap();
+    let mut changed = recorded.clone();
+    changed.revision = 0;
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.revision = recorded.revision;
+    changed.id = "another-request".into();
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.id = recorded.id.clone();
+    changed.body_sha256 = "a".repeat(64);
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.body_sha256 = recorded.body_sha256.clone();
+    changed.requester.agent_id = layer2_core::AgentId("agt_other".into());
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.requester.agent_id = recorded.requester.agent_id.clone();
+    changed.requester.conversation = "a".repeat(512);
+    assert!(document(&changed, 7).is_ok());
+    changed.requester.conversation.push('a');
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.requester.conversation = "native\u{0080}".into();
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.requester.conversation = recorded.requester.conversation;
+    changed.updated_at.clear();
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.updated_at = "updated".into();
+    changed.progress.delivered_conversation_generation = Some(1);
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.progress.delivered_runtime = Some(changed.requester.runtime.clone());
+    changed.progress.delivered_conversation_generation = Some(0);
+    assert_eq!(document(&changed, 7), Err(AgentAccessError::Invalid));
+    changed.progress.delivered_conversation_generation = Some(1);
+    assert!(document(&changed, 7).is_ok());
+}
+
+#[test]
+fn access_request_notification_keeps_history_and_phase() {
+    use cma_core_store::agent_access_requests::{
+        AgentAccessHotUpdate, AgentAccessNotificationIntent, AgentAccessProgress,
+    };
+    use layer2_core::ids::AgentCommandId;
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    let mut runtime = record.requester.runtime.clone();
+    runtime.provision_generation = Some(3);
+    record.progress = AgentAccessProgress {
+        hot_update: Some(AgentAccessHotUpdate {
+            runtime,
+            lifecycle_next_authority: 1,
+        }),
+        grant_generation_floor: Some(2),
+        notification_intent: Some(AgentAccessNotificationIntent {
+            attempt: 2,
+            agent_revision: 1,
+            target_turn: None,
+            previous_commands: vec![AgentCommandId("acmd_past".into())],
+        }),
+        ..AgentAccessProgress::default()
+    };
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.phase = AgentAccessPhase::Failed;
+    assert!(document(&record, 7).is_ok());
+    record.progress.notification_command_id = Some(AgentCommandId("acmd_past".into()));
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.progress.notification_command_id = Some(AgentCommandId("acmd_current".into()));
+    assert!(document(&record, 7).is_ok());
+    let history = &mut record
+        .progress
+        .notification_intent
+        .as_mut()
+        .unwrap()
+        .previous_commands;
+    history.push(AgentCommandId("acmd_past".into()));
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+}
+
+#[test]
+fn access_request_latches_earlier_progress() {
+    use cma_core_store::agent_access_requests::AgentAccessProgress;
+
+    let previous = AgentAccessProgress {
+        renewed_from: Some("original".into()),
+        pause_operation_id: Some("pause".into()),
+        grant_generation_floor: Some(2),
+        sandbox_operation_fence: Some(7),
+        delivered_conversation_generation: Some(9),
+        ..AgentAccessProgress::default()
+    };
+    let mut next = previous.clone();
+    assert!(next.extends(&previous));
+    next.revive_operation_id = Some("revive".into());
+    assert!(next.extends(&previous));
+    next.pause_operation_id = None;
+    assert!(!next.extends(&previous));
+    next.pause_operation_id = previous.pause_operation_id.clone();
+    next.sandbox_operation_fence = None;
+    assert!(!next.extends(&previous));
+    next.sandbox_operation_fence = previous.sandbox_operation_fence;
+    next.delivered_conversation_generation = Some(10);
+    assert!(!next.extends(&previous));
+}
+
+#[test]
+fn access_request_approval_scope_controls_serialization() {
+    use cma_core_store::agent_access_requests::AgentAccessScopeMode;
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    assert_eq!(record.approved_services(), Err(AgentAccessError::Conflict));
+    assert!(!document(&record, 7)
+        .unwrap()
+        .get_document("record")
+        .unwrap()
+        .contains_key("scope_mode"));
+    record.scope_mode = AgentAccessScopeMode::Replace {
+        expected_services: vec![],
+    };
+    assert_eq!(
+        document(&record, 7)
+            .unwrap()
+            .get_document("record")
+            .unwrap()
+            .get_document("scope_mode")
+            .unwrap(),
+        &doc! {"type": "replace", "expected_services": []},
+    );
+    record.decision = Some(AgentAccessDecision::Denied {
+        command_key_hash: "denial".into(),
+    });
+    assert_eq!(record.approved_services(), Err(AgentAccessError::Conflict));
+    record.decision = Some(AgentAccessDecision::Approved {
+        command_key_hash: "a".repeat(64),
+        services: vec![ServiceId::new("github")],
+        connection: None,
+        connection_binding: None,
+        authorization: AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "personal:owner".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        },
+    });
+    assert_eq!(
+        record.approved_services().unwrap(),
+        &[ServiceId::new("github")]
+    );
+}
