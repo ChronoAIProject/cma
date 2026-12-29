@@ -184,6 +184,25 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
         .get_mut(&id)
         .unwrap()
         .authority = Some(authority.clone());
+    assert!(manager
+        .apply_acquisition(
+            &id,
+            &pending,
+            WriteOutcome::ReconciledAcquisition(Some(token(&id, 2))),
+            None,
+            true,
+        )
+        .unwrap()
+        .is_none());
+    assert!(Arc::ptr_eq(
+        manager.owned.lock().unwrap()[&id]
+            .authority
+            .as_ref()
+            .unwrap(),
+        &authority
+    ));
+
+    let pending = install_pending(&manager, &id);
     let mut newer_receiver = CleanupState {
         settlement: Some(Settlement::Superseded { newer_epoch: 5 }),
         ..CleanupState::default()
