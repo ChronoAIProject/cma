@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -116,7 +116,7 @@
+@@ -125,7 +125,7 @@
      proof! {
          assert((prefix >> 32 == 0xffff) == (0xffff00000000 <= prefix && prefix <= 0xffffffffffff)) by (bit_vector);
      }

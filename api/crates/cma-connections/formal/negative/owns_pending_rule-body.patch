@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -109,7 +109,7 @@
+@@ -122,7 +122,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owns_pending_rule(matches_intent, pending, result)))]
  pub fn owns_pending(matches_intent: bool, pending: bool) -> bool {

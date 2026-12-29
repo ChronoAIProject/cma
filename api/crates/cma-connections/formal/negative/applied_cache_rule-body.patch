@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -507,6 +507,6 @@
+@@ -520,6 +520,6 @@
      match change {
          CacheUpdate::Replace(cache) => Some(copy(cache)),
          CacheUpdate::Clear => None,

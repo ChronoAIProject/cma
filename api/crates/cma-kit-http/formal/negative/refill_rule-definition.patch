@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -191,7 +191,7 @@
+@@ -192,7 +192,7 @@
  }
 
  pub open spec fn refill_rule(tokens: u32, result: u32) -> bool {

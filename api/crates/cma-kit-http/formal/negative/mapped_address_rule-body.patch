@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -196,7 +196,7 @@
+@@ -205,7 +205,7 @@
          assert(low as u128 == address % 0x100000000u128) by (bit_vector)
              requires low == address as u32;
      }

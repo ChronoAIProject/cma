@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -43,7 +43,7 @@
+@@ -48,7 +48,7 @@
  }
 
  pub open spec fn owns_pending_rule(matches_intent: bool, pending: bool, result: bool) -> bool {

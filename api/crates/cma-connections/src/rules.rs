@@ -107,6 +107,19 @@ pub fn observe_login(pending: bool, expired: bool, stale: bool) -> PendingState 
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_heartbeat_rule(pending, expired, heartbeat_nanos, result)))]
+pub fn observe_login_heartbeat(
+    pending: bool,
+    expired: bool,
+    heartbeat_nanos: Option<u128>,
+) -> PendingState {
+    let stale = match heartbeat_nanos {
+        Some(age) => age > 60_000_000_000,
+        None => false,
+    };
+    observe_login(pending, expired, stale)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owns_pending_rule(matches_intent, pending, result)))]
 pub fn owns_pending(matches_intent: bool, pending: bool) -> bool {
     matches_intent && pending

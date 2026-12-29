@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -234,7 +234,7 @@
+@@ -239,7 +239,7 @@
  }
 
  pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, result: bool) -> bool {

@@ -23,7 +23,6 @@ use super::{
 pub(super) mod refresh;
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
-const STALE_HEARTBEAT: Duration = Duration::from_secs(60);
 const REFRESH_LEASE: Duration = Duration::from_secs(30);
 const REFRESH_BUDGET: Duration = Duration::from_secs(8);
 const CAS_ATTEMPTS: usize = 16;
@@ -198,18 +197,20 @@ impl CodexSubscriptions {
             .filter(|login| crate::rules::same_login(&login.intent, intent))
             .ok_or(SubscriptionError::Changed)?;
         let pending = login.state == BrokerHandoffState::Pending;
-        let (expired, stale) = if pending {
+        let (expired, heartbeat_nanos) = if pending {
             let now = SystemTime::now();
             let expired = now >= login.expires_at;
             (
                 expired,
-                !expired && login.heartbeat_at + STALE_HEARTBEAT < now,
+                now.duration_since(login.heartbeat_at)
+                    .ok()
+                    .map(|age| age.as_nanos()),
             )
         } else {
-            (false, false)
+            (false, None)
         };
         use crate::rules::PendingState;
-        match crate::rules::observe_login(pending, expired, stale) {
+        match crate::rules::observe_login_heartbeat(pending, expired, heartbeat_nanos) {
             PendingState::Keep => {}
             PendingState::Expired => login.state = BrokerHandoffState::Expired,
             PendingState::Failed => login.state = BrokerHandoffState::Failed,

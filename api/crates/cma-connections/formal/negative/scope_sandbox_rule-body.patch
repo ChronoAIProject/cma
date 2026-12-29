@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -413,7 +413,7 @@
+@@ -426,7 +426,7 @@
      retired: bool,
      managed: bool,
  ) -> bool {

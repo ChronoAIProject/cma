@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -109,7 +109,7 @@
+@@ -110,7 +110,7 @@
  }
 
  pub open spec fn permit_count_rule(maximum: u32, limit: u32, result: u32) -> bool {

@@ -351,6 +351,16 @@ async fn caller_sets_queue_capacity_and_wait() {
     tokio::time::advance(Duration::from_secs(1)).await;
     assert!(matches!(waiter.await, Err(Refusal::Limited(1))));
     drop(held);
+
+    let held = budget.acquire(std::future::pending()).await.unwrap();
+    let (withdraw, withdrawn) = tokio::sync::oneshot::channel();
+    let waiter = budget.acquire(async { withdrawn.await.unwrap() });
+    tokio::pin!(waiter);
+    assert!(futures_util::poll!(&mut waiter).is_pending());
+    tokio::time::advance(Duration::from_secs(3)).await;
+    withdraw.send(()).unwrap();
+    drop(held);
+    assert!(matches!(waiter.await, Err(Refusal::Draining)));
 }
 
 #[tokio::test]
