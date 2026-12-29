@@ -11,7 +11,7 @@ pub struct EffectAdmission {
 }
 
 impl EffectAdmission {
-    // formal: blocked — Convert the reserved expiry to wall and monotonic deadlines and preserve the recorded work. | observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
+    // Proof open — Prove the refusal order for the saved work, effect and expiration, and the two deadline projections through SystemTime and Tokio Instant.
     pub fn from_bot(bot: &Bot) -> Result<Option<Self>, BotError> {
         let work = bot.work.as_ref().ok_or(BotError::Conflict)?;
         match effect_protocol(Some(work.effect_protocol)) {
@@ -38,7 +38,7 @@ impl EffectAdmission {
         }))
     }
 
-    // formal: blocked — The clock and record wrapper must pass both exact custody comparisons and both clock samples. | observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
+    // Proof open — Bind both comparisons to the saved Bot ID and complete BotWork record and map the SystemTime and Tokio Instant deadlines to the verified conjunction.
     pub fn check(&self, bot: &Bot) -> Result<(), BotError> {
         if !effect_is_current(
             bot.bot_id == self.bot_id,

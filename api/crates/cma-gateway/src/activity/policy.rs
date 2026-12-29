@@ -21,7 +21,7 @@ impl RequestAuditPolicy {
         self.sample_operational_reads
     }
 
-    // formal: blocked — The HTTP, UUID, and metrics wrapper still needs a contract for exact route/actor wiring and invalid-ID retention. | operational_read_sampling_uses_exact_routes_status_and_uuid_residue
+    // Proof open — Prove route, method and actor correspondence and invalid-ID retention across HTTP types, UUID parsing and metric reporting.
     pub fn retain(
         &self,
         method: &Method,

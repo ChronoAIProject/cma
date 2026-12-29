@@ -42,7 +42,7 @@ impl NyxidClient {
             .await
             .map_err(|_| BotError::Unavailable)
     }
-    // formal: blocked — Read the same identified Bot, then check the exact supplied owner and provider evidence. | observed_binding::provider_observations_require_exact_bot_route_and_inventory
+    // Proof open — Prove the identifier preprocessing and exact GET path before reqwest and Serde supply the decoded Bot to the typed ownership check.
     pub async fn bot(&self, token: &str, bot: &Bot) -> Result<ChannelBot, BotError> {
         identifier(&bot.request.external_bot_id)?;
         let result: ChannelBot = self
@@ -58,7 +58,7 @@ impl NyxidClient {
         }
         Ok(result)
     }
-    // formal: blocked — Read and validate the provider inventory for the unscoped endpoint. | observed_binding::provider_observations_require_exact_bot_route_and_inventory
+    // Proof open — Prove that the unscoped request supplies the correct path and preserves the decoded inventory result and refusals.
     pub async fn routes(&self, token: &str) -> Result<Vec<Route>, BotError> {
         self.routes_at(token, "/api/v1/channel-conversations").await
     }
@@ -72,7 +72,7 @@ impl NyxidClient {
         };
         self.routes_at(token, &path).await
     }
-    // formal: blocked — Decode and validate distinct observed routes before accepting the provider count. | observed_binding::provider_observations_require_exact_bot_route_and_inventory
+    // Proof open — Prove the path and inventory field projection through reqwest and Serde and the order of identifier, uniqueness and count checks.
     async fn routes_at(&self, token: &str, path: &str) -> Result<Vec<Route>, BotError> {
         let result: Routes = self.json(token, Method::GET, path, None).await?;
         complete(
@@ -219,7 +219,7 @@ impl NyxidClient {
     }
 }
 impl Route {
-    // formal: blocked — Validate the route ID before supplying the exact stored platform, Bot and key observations. | observed_binding::provider_observations_require_exact_bot_route_and_inventory
+    // Proof open — Prove the identifier refusal that precedes the typed Bot and held-key check, and its mapping to the legacy Bot error.
     pub fn require(&self, bot: &Bot, keys: &[String]) -> Result<(), BotError> {
         identifier(&self.id)?;
         if !matches_route(self, &bot.request.external_bot_id, keys) {
@@ -237,7 +237,7 @@ pub(super) fn identifier(value: &str) -> Result<(), BotError> {
         Err(BotError::Unavailable)
     }
 }
-// formal: blocked — Validate every identifier and require a distinct complete inventory. | observed_binding::provider_observations_require_exact_bot_route_and_inventory
+// Proof open — Prove the checked order of identifier validity and uniqueness through the iterator and BTreeSet before the verified count check.
 pub(super) fn complete<'a>(total: u64, ids: impl Iterator<Item = &'a str>) -> Result<(), BotError> {
     let mut seen = std::collections::BTreeSet::new();
     for id in ids {

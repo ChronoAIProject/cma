@@ -33,7 +33,7 @@ pub struct Key {
     #[serde(default)]
     pub bindings_count: u64,
 }
-// formal: blocked — Carry the exact parsed provider instant after refusing nonzero fractional digits. | observed_binding::provider_key_expiry_rejects_fractional_changes_before_bson_rounding
+// Proof open — Prove the missing observation, fraction boundary and equality of the two successfully parsed BSON DateTime values.
 pub fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
     let Some(observed) = observed else {
         return false;
@@ -79,7 +79,7 @@ fn role(bot: &Bot, name: &str) -> Option<BotKeyRole> {
     }
 }
 impl Key {
-    // formal: blocked — Validate the external key identifier and role, then supply the observed custody fields. | observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+    // Proof open — Prove the key name and generation parser and BTreeSet uniqueness, and bind the credential JSON owner and self fields to the verified custody rule.
     fn require(&self, bot: &Bot) -> Result<BotKeyRole, BotError> {
         identifier(&self.id)?;
         let role = role(bot, &self.name).ok_or(BotError::Forbidden)?;
@@ -141,7 +141,7 @@ impl NyxidClient {
         }
         Ok(owned)
     }
-    // formal: blocked — Read exact provider key data, validate ownership and verify the requested identifier. | observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+    // Proof open — Prove the exact requested identifier check and which refusal wins across reqwest readback, Serde decoding and the custody checks.
     pub async fn owned_key(&self, token: &str, bot: &Bot, id: &str) -> Result<Key, BotError> {
         identifier(id)?;
         let key: Key = self

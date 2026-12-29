@@ -153,7 +153,7 @@ impl ProviderBinding {
         Ok(result)
     }
 
-    // formal: open — Bind profile and generation-guard checks to the retained aggregate and map the domain and clock types into the verified lifecycle rule. | sandbox::binding::validation::lifecycle_allowed
+    // Proof open — Bind profile and generation-guard checks and map the retained domain fields and RFC3339 times into the verified lifecycle rule.
     pub fn validate(&self) -> Result<(), String> {
         if !valid_id(&self.binding_id, 1)
             || self.manager.as_str().is_empty()

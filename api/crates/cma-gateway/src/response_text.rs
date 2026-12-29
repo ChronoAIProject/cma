@@ -2,7 +2,7 @@ use crate::response_rules::{matches_text, reply_prefix_end};
 use serde_json::Value;
 
 /// Select the public text to deliver after an Agent response becomes terminal.
-// formal: blocked — JSON array observation, ordered joining, and fallback or prefix conversion have no combined proof. | continuation_uses_only_exact_public_tags_in_fragment_order
+// Proof open — Prove the serde_json traversal, ordered fragment selection and join, and string projection from the verified UTF-8 bound and exact tag checks.
 pub fn response_text(response: &Value) -> String {
     let mut fragments = Vec::new();
     if let Some(output) = response["output"].as_array() {

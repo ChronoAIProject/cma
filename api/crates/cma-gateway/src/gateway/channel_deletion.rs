@@ -2,7 +2,7 @@ use crate::rules::{deletion_disposition, target_id, DeleteDisposition};
 use layer2_core::bots::BotError;
 use reqwest::Response;
 
-// formal: blocked — Combine the validated channel identifier with a strictly positive expected version. | public_gateway_identifiers_keep_distinct_wire_rules
+// Proof open — Prove the conjunction of exact identifier validity and strictly positive version, including the adaptation from Rust string trimming and character classification.
 pub fn valid_channel(channel: &str, version: u64) -> bool {
     valid_id(channel, 512) && version > 0
 }
@@ -18,7 +18,7 @@ pub fn valid_id(value: &str, maximum: usize) -> bool {
     )
 }
 
-// formal: blocked — Read the exact protocol version header from reqwest without accepting absent metadata. | gateway_delete_preserves_protocol_and_status_precedence
+// Proof open — Prove exact matching of the named HTTP response header and its value through reqwest HeaderMap and HeaderValue.
 pub fn gateway_protocol(response: &Response) -> bool {
     response
         .headers()

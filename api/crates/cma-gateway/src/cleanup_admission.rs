@@ -9,7 +9,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::Document;
 
-// formal: blocked — BSON and domain conversion must preserve original queue, turn, and operation provenance before evaluating admission. | cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
+// Proof open — Prove the correspondence between BSON marker names, ledger claim, original and next Agent fields, and each input to the verified admission rules.
 pub fn require(
     row: &Document,
     current: &Agent,

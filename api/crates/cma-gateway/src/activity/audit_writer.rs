@@ -38,7 +38,7 @@ impl ActivityAuditWriter {
     }
 
     /// Apply a service audit event under the exact writer authenticated by the caller.
-    // formal: blocked — Project the authenticated subject into the exact writer check before a Tokio timeout encloses the event transition. | audit_writer_requires_exact_writer_and_safe_route
+    // Proof open — Prove that the authenticated SubjectId and configured principal reach the verified equality check unchanged, and bind its result to the refusal and Tokio timeout.
     pub async fn write(&self, subject: Option<&SubjectId>, event: Event) -> StatusCode {
         if !field_matches(
             subject.map(SubjectId::as_str),
@@ -51,7 +51,7 @@ impl ActivityAuditWriter {
             .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
     }
 
-    // formal: blocked — The stored attempt and identity, replay and finish effects still need a transaction-order contract. | audit_writer_requires_exact_writer_and_safe_route
+    // Proof open — Prove the reserve, bind and finish action plans, including refusal priority and replay fields, before the async ActivityService reads and writes.
     async fn apply(&self, event: Event) -> StatusCode {
         let request_id = event.request_id();
         if (self.normalize_request_id)(request_id) != Some(request_id) {
@@ -191,7 +191,7 @@ impl ActivityAuditWriter {
     }
 }
 
-// formal: blocked — Classify an exact replay as 204 and a conflicting replay as 409. | audit_writer_requires_exact_writer_and_safe_route
+// Proof open — Prove the pure mapping from an exact replay to HTTP 204 and a conflicting replay to HTTP 409.
 fn disposition(exact: bool) -> StatusCode {
     if exact {
         StatusCode::NO_CONTENT
@@ -209,7 +209,7 @@ fn safe_route(route: &str) -> bool {
     audit_route_allowed(route == "unknown", route.as_bytes())
 }
 
-// formal: blocked — Derive exact stored identity tags and reject unverifiable combinations. | audit_writer_requires_exact_writer_and_safe_route
+// Proof open — Prove credential and scope authority and the exact output tags, with a projection for Rust Unicode trimming and control-character checks.
 fn identity_values(identity: &Identity) -> Option<[(DetailKey, &'static str); 3]> {
     let valid_subject = |subject: &str| {
         !subject.is_empty()

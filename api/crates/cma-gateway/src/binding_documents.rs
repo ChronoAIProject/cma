@@ -10,7 +10,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{doc, Document};
 
-// formal: blocked — Validate the supplied aggregate before converting versions and writing the retained BSON envelope. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
+// Proof open — Prove the aggregate validity and ordered BSON envelope writes before Serde serializes the retained record.
 pub fn binding_document(
     value: &ProviderBinding,
     document_schema_version: i64,
@@ -23,7 +23,7 @@ pub fn binding_document(
     )
 }
 
-// formal: blocked — Validate the decoded aggregate before checking the exact index values. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
+// Proof open — Prove the aggregate refusal precedence and the BSON identity and pending field observations passed to the verified index rule.
 pub fn binding_record(
     doc: &Document,
     value: ProviderBinding,
@@ -40,7 +40,7 @@ pub fn binding_record(
     Ok(value)
 }
 
-// formal: blocked — Validate the supplied conversation before storing its exact partition and version. | binding_documents::binding_conversation_document_preserves_exact_partition_identity
+// Proof open — Prove the conversation validity, retained partition and version ordering before the BSON writer runs.
 pub fn conversation_document(
     value: &BindingConversation,
     document_schema_version: i64,
@@ -54,7 +54,7 @@ pub fn conversation_document(
     )
 }
 
-// formal: blocked — Validate the decoded conversation before checking its exact partition and version. | binding_documents::binding_conversation_document_preserves_exact_partition_identity
+// Proof open — Prove the conversation validity and exact BSON identity and pending observations before the verified index rule.
 pub fn conversation_record(
     doc: &Document,
     value: BindingConversation,
@@ -99,7 +99,7 @@ fn check_document_index(
     }
 }
 
-// formal: blocked — Use the shared checked integer conversion and wrap its exact corruption text. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
+// formal: blocked — Convert a binding version to a signed BSON integer or preserve the field-specific range refusal. | BSON error conversion | cma-kit-mongo integer::signed_value proves the range and value. The remaining wrapper renders the field name through Rust format! and constructs the legacy SandboxStoreError. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
 pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
     signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
 }

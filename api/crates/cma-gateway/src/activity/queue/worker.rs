@@ -31,18 +31,18 @@ struct Batch {
 }
 
 impl Batch {
-    // formal: blocked — Keep earliest enqueue time and write paired records and their reservations in insertion order. | activity_worker_retries_the_original_batch
+    // Proof open — Prove paired record and reservation append order and selection of the minimum Tokio Instant.
     fn push(&mut self, entry: Entry) {
         let enqueued = entry.reservation.enqueued;
         self.oldest = Some(self.oldest.map_or(enqueued, |oldest| oldest.min(enqueued)));
         self.records.push(entry.record);
         self.reservations.push(entry.reservation);
     }
-    // formal: blocked — Tokio instant selection assumes a nonempty batch; the invariant is carried by run. | activity_worker_retries_the_original_batch
+    // Proof open — Prove the nonempty-batch invariant where a Tokio Instant is read and the Option is unwrapped.
     fn oldest(&self) -> Instant {
         self.oldest.expect("nonempty batch")
     }
-    // formal: blocked — Set every outstanding reservation persisted before releasing it. | activity_worker_retries_the_original_batch
+    // Proof open — Prove that every reservation is marked persisted before any is dropped.
     fn persisted(&mut self) {
         for entry in &mut self.reservations {
             entry.persisted = true;
@@ -65,12 +65,12 @@ impl ActivityWorker {
         }
     }
 
-    // formal: blocked — Tokio task captures the receiver and runs the production drain loop. | activity_worker_retries_the_original_batch
+    // Proof open — Prove the argument correspondence when Tokio spawn takes the worker and shutdown receiver.
     pub fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(self.run(shutdown))
     }
 
-    // formal: blocked — Close admission and the receiver in order and record outstanding work. | activity_worker_retries_the_original_batch
+    // Proof open — Prove the order of the local drain flag, atomic admission closure and Tokio receiver close before publishing metrics.
     fn close(&mut self) {
         self.draining = true;
         self.shared.accepting.store(false, Ordering::Release);
@@ -81,7 +81,7 @@ impl ActivityWorker {
         );
     }
 
-    // formal: blocked — Tokio select, cancellation, and database retry effects require a concurrency contract. | activity_worker_retries_the_original_batch
+    // Proof open — Prove the drain and retry effect plan, including batch order and cancellation precedence in Tokio select around async storage writes.
     async fn run(mut self, shutdown: watch::Receiver<bool>) {
         let mut ticks = tokio::time::interval(BATCH_WAIT);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -163,7 +163,7 @@ impl ActivityWorker {
 }
 
 impl Drop for ActivityWorker {
-    // formal: blocked — Close admission and release all queued reservations before exporting the final gauge. | activity_worker_retries_the_original_batch
+    // Proof open — Prove the shutdown release order through the atomic flag, Tokio receiver drain and final metrics publication.
     fn drop(&mut self) {
         self.shared.accepting.store(false, Ordering::Release);
         self.receiver.close();

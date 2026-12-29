@@ -36,7 +36,7 @@ pub(super) struct QueueMetrics {
 }
 
 impl QueueMetrics {
-    // formal: blocked — Register and initialize the queue metrics through the installed recorder. | activity_queue_refuses_over_budget_and_drains_in_admission_order
+    // Proof open — Prove the registered metric keys, labels and initial values across the metrics recorder macros and atomics.
     pub fn new() -> Self {
         metrics::describe_gauge!(
             "cma_activity_queue_records",
@@ -82,7 +82,7 @@ impl QueueMetrics {
         metrics
     }
 
-    // formal: blocked — Record batch drops and warn at the wrapping power-of-two totals. | activity_queue_refuses_over_budget_and_drains_in_admission_order
+    // Proof open — Prove the wrapping power-of-two warning rule and its correspondence to the previous AtomicU64 total.
     pub fn drop_records(&self, reason: Reason, count: u64) {
         let index = reason.index();
         self.drops[index].increment(count);

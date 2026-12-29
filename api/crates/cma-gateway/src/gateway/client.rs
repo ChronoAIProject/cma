@@ -22,7 +22,7 @@ pub struct GatewayClient {
     issuer: String,
 }
 impl GatewayClient {
-    // formal: blocked — Preserve origins and error priority across reqwest URL conversions. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+    // Proof open — Prove which origin and alias is parsed and the first refusal from the reqwest URL parser.
     pub fn new(http: Client, config: GatewayEndpoints<'_>, issuer: String) -> Result<Self, String> {
         Ok(Self {
             http,
@@ -50,7 +50,7 @@ impl GatewayClient {
             })
     }
 
-    // formal: blocked — Encode the base and supplied segments with the endpoint builder. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+    // Proof open — Prove the exact base, collection and identifier passed to the URL builder.
     fn url(&self, collection: &str, id: Option<&str>) -> Result<Url, BotError> {
         endpoint(&self.base, collection, id, None)
     }
@@ -173,7 +173,7 @@ impl GatewayClient {
         }
         self.observation(bot, channel)
     }
-    // formal: blocked — Return absence only for HTTP 404 and otherwise decode the channel or return Unavailable. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+    // Proof open — Prove the HTTP 404 classification and refusal order for reqwest failures and Serde response decoding.
     async fn read(&self, token: &str, bot: &Bot) -> Result<Option<Channel>, BotError> {
         let response = self
             .request::<()>(
@@ -192,7 +192,7 @@ impl GatewayClient {
             .map(Some)
             .map_err(|_| BotError::Unavailable)
     }
-    // formal: blocked — Apply retained binding observation checks only to a present channel. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+    // Proof open — Prove that record absence and present observations are projected exactly through the async read.
     pub async fn channel(
         &self,
         token: &str,
@@ -305,7 +305,7 @@ impl GatewayClient {
             tested_at: layer2_core::now_rfc3339(),
         })
     }
-    // formal: blocked — Wire, URL and profile observations require their own exact correspondence and error contract. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+    // Proof open — Prove the route source, endpoint and profile checks that remain after the verified identity check. The inputs include reqwest URLs and serde_json profile values.
     fn observation(&self, bot: &Bot, channel: Channel) -> Result<BotChannelObservation, BotError> {
         let def = channel.definition;
         let expected_kind = match bot.resource_owner() {
@@ -405,7 +405,7 @@ fn route_key<'a>(bot: &Bot, keys: &'a BotCredentialSet) -> Result<&'a str, BotEr
 fn level(value: &str) -> bool {
     binding_level(value.as_bytes())
 }
-// formal: blocked — Build encoded v1 URL segments and reject dot segment identifiers. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+// Proof open — Prove the exact encoded v1 segments and dot-segment refusal around reqwest URL construction.
 fn endpoint(
     base: &Url,
     collection: &str,

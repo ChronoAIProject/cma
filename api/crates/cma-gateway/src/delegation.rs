@@ -8,7 +8,7 @@ use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 
 /// Match canonical local routes only. Neither headers nor proxy/auth/admin
 /// destinations can be selected by the model. Existing handlers enforce access.
-// formal: blocked — Route parsing and HTTP-method conversion need a wrapper contract; the route, key and segment rules are verified. | delegated_mutation_requires_graphic_key_and_exact_local_route
+// Proof open — Prove the target text envelope, path splitting and byte observation, and exact HTTP method inputs to the verified route and idempotency rules.
 pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
     if target.len() > 4096 || target.chars().any(char::is_control) || target.contains(['#', '\\']) {
         return Err(refused());
@@ -47,7 +47,7 @@ fn refused() -> BotError {
 
 /// These legacy creation handlers infer personal ownership from the caller.
 /// Organization membership must never silently create a personal resource.
-// formal: blocked — The HTTP/resource conversion and error text need a contract; the route and ownership decisions have proofs. | delegated_organization_creation_refuses_only_personal_creation_paths
+// Proof open — Prove the exact http Method and ResourceOwner projections, path splitting and refusal conversion around the typed ownership rule.
 pub fn validate_owner(
     method: &Method,
     target: &str,

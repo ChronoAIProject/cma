@@ -23,7 +23,7 @@ pub fn has_marker(document: &Document) -> bool {
     retains_channel_storage(&MARKERS.map(|field| document.contains_key(field)))
 }
 
-// formal: blocked — Write a false existence predicate for each historical marker while preserving other filter fields. | channel_retention_uses_historical_bson_presence_and_exact_filter
+// Proof open — Prove the exact BSON key updates and preservation of all unrelated filter fields.
 pub fn exclude_markers(filter: &mut Document) {
     for field in MARKERS {
         filter.insert(field, doc! {"$exists": false});
@@ -39,7 +39,7 @@ pub fn root_allocation_filter() -> Document {
     ] }
 }
 
-// formal: blocked — Keep marker presence ahead of the session-bound document query and preserve Mongo errors. | channel_retention_uses_historical_bson_presence_and_exact_filter
+// Proof open — Prove the selector fields and marker-first query plan before entering the MongoDB session API.
 pub async fn required(
     database: &Database,
     sandbox_id: &str,

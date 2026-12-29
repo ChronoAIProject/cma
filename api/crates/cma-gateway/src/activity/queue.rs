@@ -56,7 +56,7 @@ impl ActivityQueue {
         Self::bounded(store, MAX_RECORDS, MAX_BYTES)
     }
 
-    // formal: blocked — Tokio channel and shared atomic construction have no Verus model. | activity_queue_refuses_over_budget_and_drains_in_admission_order
+    // Proof open — Prove the exact budgets, initial state and metric correspondence passed through Tokio mpsc, atomic constructors and the metrics recorder.
     fn bounded(
         store: Arc<dyn ActivityStore>,
         max_records: usize,
@@ -80,7 +80,7 @@ impl ActivityQueue {
 }
 
 impl ActivitySink for ActivityQueue {
-    // formal: blocked — Prove ordering across serialization, atomic reservations, and nonblocking Tokio send separately from the arithmetic. | activity_queue_refuses_over_budget_and_drains_in_admission_order
+    // Proof open — Prove the admission and rollback sequence around Serde sizing, atomics and Tokio try_send, including the final drop outcome after each refusal.
     fn try_enqueue(&self, record: ActivityRecord) -> bool {
         let shared = &self.shared;
         if !shared.accepting.load(Ordering::Acquire) {
@@ -127,7 +127,7 @@ impl ActivitySink for ActivityQueue {
     }
 }
 
-// formal: blocked — Atomic retry closure applies the verified fold but atomic linearization is outside the arithmetic contract. | activity_queue_refuses_over_budget_and_drains_in_admission_order
+// formal: blocked — Reserve only if the new total fits the configured bound. | atomic reservation | rules::next_reservation proves exact arithmetic and refusal. AtomicUsize::fetch_update supplies the previous total and performs the compare-and-swap retry. | activity_queue_refuses_over_budget_and_drains_in_admission_order
 fn reserve(counter: &AtomicUsize, amount: usize, limit: usize) -> bool {
     counter
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
@@ -137,7 +137,7 @@ fn reserve(counter: &AtomicUsize, amount: usize, limit: usize) -> bool {
 }
 
 impl Drop for Reservation {
-    // formal: blocked — Release both atomic reservations and emit metrics when persistence did not complete. | activity_queue_refuses_over_budget_and_drains_in_admission_order
+    // Proof open — Prove the release and drop-notification plan before invoking both atomic counters and the metrics recorder.
     fn drop(&mut self) {
         self.shared.records.fetch_sub(1, Ordering::AcqRel);
         self.shared.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
