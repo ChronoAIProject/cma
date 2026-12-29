@@ -160,7 +160,14 @@ pub fn check_http_problem() {
 
 pub fn check_tag_equality(a: &[u8], b: &[u8]) {
     let matches = entity_tag_equal(a, b);
-    assert(matches == (a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] a@[i] == b@[i])); // checks tag_equality_rule with check_tag_equality in entity_tag_precondition_preserves_validator_precedence
+    let ghost expected = a.len() == b.len()
+        && forall|i: int| 0 <= i < a.len() ==> #[trigger] a@[i] == b@[i];
+    proof! {
+        if expected {
+            vstd::assert_seqs_equal!(a@ == b@);
+        }
+    }
+    assert(matches == expected); // checks tag_equality_rule with check_tag_equality in entity_tag_precondition_preserves_validator_precedence
 }
 
 pub fn check_tag_list(expected: &[u8]) {

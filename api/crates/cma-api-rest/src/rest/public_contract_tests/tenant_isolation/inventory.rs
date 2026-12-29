@@ -207,18 +207,10 @@ fn mounted_resource_paths_cannot_hide_outside_the_openapi_inventory() {
         ])
         .collect();
     let mut sources = Vec::new();
-    walk(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut sources,
-    );
-    walk(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cma-api-rest/src"),
-        &mut sources,
-    );
-    walk(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cma/src/bot_setups"),
-        &mut sources,
-    );
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    walk(&manifest.join("src"), &mut sources);
+    walk(&manifest.join("../cma-api-rest/src"), &mut sources);
+    walk(&manifest.join("../cma/src/bot_setups"), &mut sources);
     for source in sources {
         let text = std::fs::read_to_string(&source).unwrap();
         for mounted in text.split(".route(").skip(1) {
