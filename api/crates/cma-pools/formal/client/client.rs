@@ -97,7 +97,7 @@ pub fn check_pointer_digest() {
     assert(!empty); // checks digest_identifier with check_pointer_digest in pointer_digest_requires_exact_lowercase_hex_form
 }
 
-proof fn check_pointer_digest_bytes() {
+pub fn check_pointer_digest_bytes() {
     assert(!digest_bytes_rule(Seq::<u8>::empty(), true)); // checks digest_bytes_rule with check_pointer_digest_bytes in pointer_digest_requires_exact_lowercase_hex_form
 }
 
@@ -171,8 +171,8 @@ pub fn check_release_bootstrap() {
     assert(missing_pin matches Err(ReleasedRuntimeRefusal::Invalid)); // checks release_bootstrap with check_release_bootstrap in released_runtime::bootstrap_requires_a_pinned_image
 }
 
-proof fn check_release_image_pin() {
-    reveal_strlit("runtime:latest");
+pub fn check_release_image_pin() {
+    proof! { reveal_strlit("runtime:latest"); }
     assert("runtime:latest".spec_bytes().len() == 14) by (compute);
     assert(!pinned_image_rule("runtime:latest", true)); // checks pinned_image_rule with check_release_image_pin in released_runtime::bootstrap_requires_a_pinned_image
 }
@@ -382,7 +382,7 @@ pub fn check_custody_origin() {
     assert(original == 1); // checks source_fence with check_custody_origin in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
 }
 
-proof fn check_promotion_budget() {
+pub fn check_promotion_budget() {
     assert(!deadline_budget(PoolOpKind::PromoteCandidate, 30001)); // checks deadline_budget with check_promotion_budget in qualification_labels_and_pool_operation_budgets_are_stable
 }
 
@@ -409,7 +409,7 @@ pub fn check_effect_input() {
     assert(!effect_input(&lease, pool, (projected_pool, "member", fence))); // checks effect_input with check_effect_input in warm_pool::pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire
 }
 
-proof fn check_lease_deadline_overflow() {
+pub fn check_lease_deadline_overflow() {
     assert(!lease_expiration(i64::MAX, Some(i64::MAX))); // checks lease_expiration with check_lease_deadline_overflow in warm_pool::admission_constructor_and_durable_lease_defaults
 }
 
@@ -492,28 +492,28 @@ pub fn check_selected_pool(target: &WarmPoolTarget) {
     assert(!empty_cpu); // checks selected_pool_matches with check_selected_pool in captured_selection_checks_identity_shape_and_resources
 }
 
-proof fn check_target_shard_validation(pool: &WarmPoolTarget)
+pub fn check_target_shard_validation(pool: &WarmPoolTarget)
     requires pool.shard_id >= 1024,
 {
     assert(!target_validation(pool, 157, Ok(()))); // checks target_validation with check_target_shard_validation in warm_pool::warm_pool_target_validates_invariants_and_roundtrips_json
 }
 
-proof fn check_signed_sequence_limit() {
+pub fn check_signed_sequence_limit() {
     let last = 9223372036854775807u64;
     assert(!signed_successor(last, Some(last))); // checks signed_successor with check_signed_sequence_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
 }
 
-proof fn check_empty_identifier() {
-    reveal_strlit("");
+pub fn check_empty_identifier() {
+    proof! { reveal_strlit(""); }
     assert(!nonempty_value("", "pool_id", Ok(()))); // checks nonempty_value with check_empty_identifier in warm_pool::pool_claim_lease_validates_identity_and_fence
 }
 
-proof fn check_empty_digest_field() {
-    reveal_strlit("");
+pub fn check_empty_digest_field() {
+    proof! { reveal_strlit(""); }
     assert(!sha256_text("", "claim_key", Ok(()))); // checks sha256_text with check_empty_digest_field in warm_pool::pool_claim_lease_validates_identity_and_fence
 }
 
-proof fn check_signed_field_limit() {
+pub fn check_signed_field_limit() {
     assert(!signed_value(9223372036854775808u64, "release_seq", Ok(()))); // checks signed_value with check_signed_field_limit in warm_pool::lane_release_sequence_exhaustion_preserves_the_selected_pool
 }
 
