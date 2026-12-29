@@ -1,5 +1,7 @@
 //! Read-only reconciliation decisions; admission still needs durable authority.
 use super::{model::timestamp, HomeBackup, HomeBackupError, HomeBackupState};
+pub use cma_sandbox_domain::backup_retention::HomeBackupOrphanDecision;
+use cma_sandbox_domain::backup_retention::{orphan_disposition, OrphanCatalogStatus};
 
 /// Fresh, identity-verified inventory evidence. This is not a persisted record
 /// or sufficient metadata to manufacture a ready catalog entry.
@@ -15,16 +17,6 @@ pub struct HomeBackupOrphanObservation {
     pub source_reference: Option<String>,
     pub creation_time: Option<String>,
     pub ready: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HomeBackupOrphanDecision {
-    Catalogued,
-    AwaitEvidence,
-    /// Recover the original metadata and apply the fixed retention policy.
-    ImportByCreationTime,
-    /// Persist deletion admission before effects; this is not a deletion receipt.
-    AdmitDeletion,
 }
 
 impl HomeBackupOrphanObservation {
@@ -80,23 +72,14 @@ pub fn decide_orphan(
             return Err(HomeBackupError::Conflict);
         }
     }
-    if tombstoned
-        || catalogued.is_some_and(|known| {
-            matches!(
-                known.state,
-                HomeBackupState::Expiring | HomeBackupState::Deleted
-            )
-        })
-    {
-        return Ok(HomeBackupOrphanDecision::AdmitDeletion);
-    }
-    if catalogued.is_some() {
-        return Ok(HomeBackupOrphanDecision::Catalogued);
-    }
-    if !observed.ready || observed.creation_time.is_none() || observed.source_reference.is_none() {
-        return Ok(HomeBackupOrphanDecision::AwaitEvidence);
-    }
-    Ok(HomeBackupOrphanDecision::ImportByCreationTime)
+    let catalog = match catalogued.map(|known| known.state) {
+        Some(HomeBackupState::Expiring | HomeBackupState::Deleted) => OrphanCatalogStatus::Deleting,
+        Some(_) => OrphanCatalogStatus::Recorded,
+        None => OrphanCatalogStatus::Missing,
+    };
+    let complete =
+        observed.ready && observed.creation_time.is_some() && observed.source_reference.is_some();
+    Ok(orphan_disposition(catalog, tombstoned, complete))
 }
 
 fn different(previous: &Option<String>, observed: &Option<String>) -> bool {

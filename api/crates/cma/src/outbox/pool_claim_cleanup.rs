@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
+use cma_qualification::failpoint::{WarmPoolHolder, WarmPoolPoint};
 use layer3_adapter::{agent_sandbox::AbortedClaimCheckpoint, AdapterError};
 
 use crate::{

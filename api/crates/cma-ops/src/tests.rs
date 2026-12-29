@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::sandbox::home_backup::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[path = "worker_fixture.rs"]
+#[path = "../tests/support/worker.rs"]
 mod fixture;
 use fixture::Fixture;
 
@@ -117,22 +117,6 @@ async fn worker_refuses_an_external_step_when_the_remaining_lease_is_too_short()
         fixture.backup.lock().unwrap().state,
         HomeBackupState::Expiring
     );
-}
-
-#[tokio::test]
-async fn disabled_supervision_heartbeats_and_shuts_down_without_store_work() {
-    let fixture = Fixture::new("success");
-    let worker = ExpiryWorker::new(false, fixture.clone(), None, None, "expiry-fixture").unwrap();
-    let workers = crate::worker_supervision::Workers::new();
-    let (shutdown, signal) = tokio::sync::watch::channel(false);
-    let task = worker.spawn_supervised(signal, workers.get("home_backup_expiry"));
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    shutdown.send(true).unwrap();
-    tokio::time::timeout(Duration::from_secs(1), task)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(fixture.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

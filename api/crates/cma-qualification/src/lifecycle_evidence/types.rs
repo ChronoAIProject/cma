@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Write};
 
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+use crate::evidence_rules::{clock_bounds, safe_positive};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -185,10 +185,12 @@ impl Stamp {
         opaque_id(&self.clock_id) && self.utc_unix_ns.as_nanos() > self.uncertainty_ns.as_nanos()
     }
 
+    // Both fields are TimestampNs values below 10^30, so their sum fits in u128.
+    // formal: core — Compute the saturated observation interval. | evidence_rules::clock_bounds
     pub(super) fn bounds(&self) -> (u128, u128) {
         let utc = self.utc_unix_ns.as_nanos();
         let uncertainty = self.uncertainty_ns.as_nanos();
-        (utc.saturating_sub(uncertainty), utc + uncertainty)
+        clock_bounds(utc, uncertainty)
     }
 }
 
@@ -234,10 +236,6 @@ impl Authority {
             && self.operation_fence.is_none_or(safe_positive)
             && self.runtime_generation.is_none_or(safe_positive)
     }
-}
-
-pub(super) fn safe_positive(number: u64) -> bool {
-    (1..=MAX_SAFE_INTEGER).contains(&number)
 }
 
 pub(super) fn opaque_id(value: &str) -> bool {

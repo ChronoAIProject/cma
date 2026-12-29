@@ -1,0 +1,78 @@
+use std::sync::atomic::Ordering;
+
+use cma_ops::{orphans::OrphanSources, ExpiryWorker};
+use layer2_core::sandbox::home_backup::{HomeBackupError, HomeBackupState};
+use uuid::Uuid;
+
+#[path = "support/worker.rs"]
+mod cluster;
+use cluster::Fixture;
+
+#[tokio::test]
+async fn lost_delete_response_replays_after_the_lease_and_saves_independent_absence() {
+    let cluster = Fixture::new("lost_delete_response");
+    let worker = ExpiryWorker::for_registered_worker(
+        true,
+        cluster.clone(),
+        Some(cluster.clone()),
+        None,
+        "expiry-test",
+        Uuid::from_u128(1),
+    )
+    .unwrap();
+    assert_eq!(
+        worker.reconcile_one().await,
+        Err(HomeBackupError::Unavailable)
+    );
+    assert!(!cluster.copy_present.load(Ordering::SeqCst));
+    {
+        let value = cluster.backup.lock().unwrap();
+        assert_eq!(value.state, HomeBackupState::Expiring);
+        assert!(value.erasure.is_none());
+    }
+    assert_eq!(worker.reconcile_one().await, Err(HomeBackupError::Conflict));
+    // Simulate the cluster clock advancing past the first durable lease.
+    cluster
+        .backup
+        .lock()
+        .unwrap()
+        .lease
+        .as_mut()
+        .unwrap()
+        .expires_at = cma_types::rfc3339_at(std::time::SystemTime::now());
+    assert_eq!(worker.reconcile_one().await, Ok(true));
+    assert_eq!(
+        *cluster.calls.lock().unwrap(),
+        ["claim", "delete", "claim", "claim", "delete", "observe", "save"]
+    );
+    let stored = cluster.backup.lock().unwrap();
+    assert_eq!(stored.state, HomeBackupState::Deleted);
+    assert_eq!(
+        stored.erasure.as_ref().unwrap().receipt,
+        "independent-provider-receipt-fixture"
+    );
+}
+
+#[tokio::test]
+async fn incomplete_inventory_page_admits_no_deletion_even_with_a_valid_first_entry() {
+    let cluster = Fixture::new("incomplete_page");
+    let worker = ExpiryWorker::for_registered_worker(
+        true,
+        cluster.clone(),
+        Some(cluster.clone()),
+        Some(OrphanSources {
+            inventory: cluster.clone(),
+            catalog: cluster.clone(),
+        }),
+        "expiry-test",
+        Uuid::from_u128(1),
+    )
+    .unwrap();
+    assert_eq!(
+        worker.reconcile_orphan_page().await,
+        Err(HomeBackupError::Invalid("invalid orphan identity"))
+    );
+    assert_eq!(worker.reconcile_one().await, Ok(false));
+    assert!(cluster.copy_present.load(Ordering::SeqCst));
+    assert_eq!(*cluster.calls.lock().unwrap(), ["list", "claim"]);
+}

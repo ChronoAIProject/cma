@@ -44,11 +44,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cma_qualification::failpoint::{WarmPoolHolder, WarmPoolPoint};
 use cma_qualification::warm_pool::{
     global, ArmedWarmPool, WarmPoolArrival, WarmPoolRegistry, WarmPoolResumeCause, MAX_ARMS,
     MAX_HOLD, MAX_REACH_WINDOW,
 };
-use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
+
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};

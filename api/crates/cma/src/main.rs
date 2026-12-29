@@ -40,6 +40,7 @@ mod gateway;
 mod guild;
 mod health;
 #[allow(dead_code)] // Retention preparation has no qualified production deletion provider.
+#[path = "home_backup_expiry/supervision.rs"]
 mod home_backup_expiry;
 mod image_manager_retirement;
 mod media_continuations;

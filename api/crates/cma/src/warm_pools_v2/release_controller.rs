@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use cma_qualification::failpoint::{WarmPoolHolder, WarmPoolPoint};
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
-    WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    LaneCandidateRelease, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
+    DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
 

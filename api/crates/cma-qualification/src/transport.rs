@@ -1,15 +1,18 @@
 //! A private Unix socket for one pinned qualification plan per process.
 
 use super::{CaptureBinding, Digest, Registry, RevokeCase, SelectedObservation, MAX_LIFETIME};
+use crate::scope::{QualificationCheckpoint, QualificationScope};
+#[path = "transport/session.rs"]
 mod session;
+#[path = "transport/startup.rs"]
+mod startup;
 use layer2_core::{
     agent_ownership::{OwnershipCoordinator, OwnershipStore},
-    qualification::{
-        ControlContext, ControlOperation, QualificationCheckpoint, QualificationScope,
-    },
+    qualification::{ControlContext, ControlOperation},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+pub use startup::startup_options;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read},
@@ -362,4 +365,5 @@ fn refusal(message: &'static str) -> io::Error {
 }
 
 #[cfg(test)]
+#[path = "transport/tests.rs"]
 mod tests;

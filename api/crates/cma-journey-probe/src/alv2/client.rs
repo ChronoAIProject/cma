@@ -230,7 +230,12 @@ impl LifecycleClient {
             .config
             .credentials
             .iter()
-            .find(|credential| &credential.fixture_id == fixture_ref)
+            .find(|credential| {
+                crate::decisions::fixture_matches(
+                    credential.fixture_id.as_str().as_bytes(),
+                    fixture_ref.as_str().as_bytes(),
+                )
+            })
             .ok_or(Error::Invalid("unknown fixture"))?;
         let key = crate::config::secret(&credential.bearer_file)
             .map_err(|_| Error::Invalid("fixture credential"))?;

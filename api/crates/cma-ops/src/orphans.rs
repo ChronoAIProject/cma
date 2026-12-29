@@ -3,12 +3,13 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use layer2_core::sandbox::home_backup::{HomeBackupError, HomeBackupOrphanObservation};
 
-pub(super) const PAGE_SIZE: u32 = 20;
-pub(super) const MAX_SCAN_PAGES: usize = 4096;
-const MAX_TOKEN_BYTES: usize = 4096;
+#[cfg(test)]
+pub(super) use crate::decisions::MAX_SCAN_PAGES;
+pub(super) use crate::decisions::PAGE_SIZE;
+use crate::decisions::{continuation_allowed, page_size_allowed, scan_can_continue};
 
 #[derive(Clone)]
-pub(crate) struct OrphanPage {
+pub struct OrphanPage {
     pub entries: Vec<HomeBackupOrphanObservation>,
     pub next: Option<String>,
 }
@@ -18,7 +19,7 @@ pub(crate) struct OrphanPage {
 /// preserve the same selector across opaque continuation tokens. No unfiltered
 /// inventory fallback is allowed. Conflict means the listing snapshot expired.
 #[async_trait::async_trait]
-pub(crate) trait OrphanInventory: Send + Sync {
+pub trait OrphanInventory: Send + Sync {
     async fn list_page(
         &self,
         cursor: Option<&str>,
@@ -34,7 +35,7 @@ pub(crate) trait OrphanInventory: Send + Sync {
 /// Deletion requires durable expiring before effects. A timeout/unknown commit
 /// can replay this same observation. Deleted replay is not yet implemented.
 #[async_trait::async_trait]
-pub(crate) trait OrphanCatalog: Send + Sync {
+pub trait OrphanCatalog: Send + Sync {
     async fn reconcile_observed(
         &self,
         observed: &HomeBackupOrphanObservation,
@@ -42,12 +43,12 @@ pub(crate) trait OrphanCatalog: Send + Sync {
     ) -> Result<(), HomeBackupError>;
 }
 
-pub(crate) struct OrphanSources {
+pub struct OrphanSources {
     pub inventory: Arc<dyn OrphanInventory>,
     pub catalog: Arc<dyn OrphanCatalog>,
 }
 
-pub(crate) struct OrphanScanner {
+pub struct OrphanScanner {
     sources: OrphanSources,
     cursor: Option<String>,
     tokens: BTreeSet<String>,
@@ -56,7 +57,7 @@ pub(crate) struct OrphanScanner {
 }
 
 impl OrphanScanner {
-    pub(crate) fn new(sources: OrphanSources) -> Self {
+    pub fn new(sources: OrphanSources) -> Self {
         Self {
             sources,
             cursor: None,
@@ -69,8 +70,9 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    pub(crate) async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
-        if self.pages >= MAX_SCAN_PAGES {
+    // formal: open — Admit only validated pages and retain the cursor across uncertain catalog writes. | validate_page
+    pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
+        if !scan_can_continue(self.pages) {
             self.reset();
             return Err(HomeBackupError::Invalid("orphan scan exceeds page bound"));
         }
@@ -118,22 +120,23 @@ impl OrphanScanner {
         Ok(count)
     }
 
+    // formal: open — Reject an invalid member or duplicated identity before the first admission. The set projections and first refusal remain open. | decisions::page_size_allowed
     fn validate_page(
         &self,
         page: &OrphanPage,
         now: &str,
     ) -> Result<BTreeSet<String>, HomeBackupError> {
-        if page.entries.len() > PAGE_SIZE as usize {
+        if !page_size_allowed(page.entries.len()) {
             return Err(HomeBackupError::Invalid(
                 "orphan inventory exceeds page limit",
             ));
         }
         if let Some(next) = &page.next {
-            if next.is_empty()
-                || next.len() > MAX_TOKEN_BYTES
-                || next.chars().any(char::is_control)
-                || self.tokens.contains(next)
-            {
+            if !continuation_allowed(
+                next.len(),
+                next.chars().any(char::is_control),
+                self.tokens.contains(next),
+            ) {
                 return Err(HomeBackupError::Invalid(
                     "orphan inventory token did not advance",
                 ));

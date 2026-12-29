@@ -10,7 +10,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use layer2_core::warm_pool::WarmPoolPoint;
+use crate::failpoint::WarmPoolPoint;
 use tokio::{sync::Notify, time::Instant};
 
 /// What the held operation reported at the boundary.

@@ -1,4 +1,5 @@
 use super::{model::timestamp, *};
+use cma_sandbox_domain::backup_retention::retention_is_due;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeBackupDeletionMode {
@@ -20,6 +21,7 @@ pub struct HomeBackupDeletionObservation {
 }
 
 impl HomeBackup {
+    // formal: open — Expiry claims invoke the inclusive due check. The state and lease transition also needs an exact contract across the persisted record. | backup_retention::retention_is_due
     pub fn claim_deletion(
         &self,
         mode: HomeBackupDeletionMode,
@@ -31,7 +33,7 @@ impl HomeBackup {
         let eligible = match (mode, self.state) {
             (_, HomeBackupState::Expiring) => true,
             (HomeBackupDeletionMode::Expiry, HomeBackupState::Ready | HomeBackupState::Failed) => {
-                timestamp(&self.retention.expires_at)? <= at
+                retention_is_due(timestamp(&self.retention.expires_at)?, at)
             }
             (HomeBackupDeletionMode::Erasure, state) => state != HomeBackupState::Deleted,
             _ => false,

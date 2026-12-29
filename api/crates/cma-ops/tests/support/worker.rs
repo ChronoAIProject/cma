@@ -1,14 +1,16 @@
-use super::super::*;
+use cma_ops::{orphans, DeletionProvider};
 use layer2_core::sandbox::home_backup::*;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
 };
+use std::{sync::Arc, time::Duration};
 
 pub(super) struct Fixture {
     pub(super) backup: Mutex<HomeBackup>,
     pub(super) calls: Mutex<Vec<&'static str>>,
     pub(super) outcome: &'static str,
+    pub(super) copy_present: AtomicBool,
     pub(super) clock: Option<Arc<AtomicU64>>,
 }
 
@@ -55,6 +57,7 @@ impl Fixture {
             }),
             calls: Mutex::new(Vec::new()),
             outcome,
+            copy_present: AtomicBool::new(true),
             clock: None,
         })
     }
@@ -84,6 +87,9 @@ impl HomeBackupDeletionStore for Fixture {
         until: &str,
     ) -> Result<Option<HomeBackup>, HomeBackupError> {
         self.record("claim");
+        if self.outcome == "incomplete_page" {
+            return Ok(None);
+        }
         let mut value = self.backup.lock().unwrap();
         let until = if self.outcome == "short_lease" {
             layer2_core::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(24))
@@ -136,6 +142,13 @@ impl DeletionProvider for Fixture {
         self.record("delete");
         assert_eq!(self.backup.lock().unwrap().state, HomeBackupState::Expiring);
         assert_eq!(claimed.state, HomeBackupState::Expiring);
+        if self.outcome == "lost_delete_response" {
+            return if self.copy_present.swap(false, Ordering::SeqCst) {
+                Err(HomeBackupError::Unavailable)
+            } else {
+                Ok(())
+            };
+        }
         if self.outcome == "delete_error" {
             Err(HomeBackupError::Unavailable)
         } else {
@@ -190,8 +203,30 @@ impl orphans::OrphanInventory for Fixture {
         if self.outcome == "inventory_error" {
             return Err(HomeBackupError::Unavailable);
         }
+        let entries = if self.outcome == "incomplete_page" {
+            let entry = HomeBackupOrphanObservation {
+                backup_id: "hb-inventory-first".into(),
+                sandbox_id: "inventory-sandbox".into(),
+                home_source_id: "inventory-source".into(),
+                home_identity: "inventory-home".into(),
+                snapshot_name: "inventory-snapshot".into(),
+                snapshot_class: "inventory-class".into(),
+                snapshot_generation: "1".into(),
+                source_reference: Some("inventory-copy".into()),
+                creation_time: Some("2026-11-16T00:00:01Z".into()),
+                ready: true,
+            };
+            let incomplete = HomeBackupOrphanObservation {
+                backup_id: "hb-inventory-incomplete".into(),
+                snapshot_generation: String::new(),
+                ..entry.clone()
+            };
+            vec![entry, incomplete]
+        } else {
+            vec![]
+        };
         Ok(orphans::OrphanPage {
-            entries: vec![],
+            entries,
             next: None,
         })
     }

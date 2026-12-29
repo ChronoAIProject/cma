@@ -1,8 +1,11 @@
 use super::*;
-use crate::{CaptureBinding, Registry};
+use crate::{
+    registry::CaptureBinding,
+    scope::{QualificationCheckpoint, QualificationScope},
+    Registry,
+};
 use layer2_core::qualification::{
-    ControlCheckpoint, ControlContext, ControlOperation, ControlSchedule, QualificationCheckpoint,
-    QualificationScope, ScheduleEffect,
+    ControlCheckpoint, ControlContext, ControlOperation, ControlSchedule, ScheduleEffect,
 };
 use std::time::Duration;
 

@@ -1,0 +1,19 @@
+verus! {
+
+pub(crate) open spec fn scan_page_rule(pages: usize, allowed: bool) -> bool {
+    allowed == (pages < 4096)
+}
+
+pub(crate) open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
+    allowed == (entries <= 20)
+}
+
+pub(crate) open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
+    allowed == (1 <= bytes <= 4096 && !has_control && !replayed)
+}
+
+pub(crate) open spec fn effect_budget_rule(remaining: Option<u128>, budget: u128, allowed: bool) -> bool {
+    allowed == (exists |span: u128| remaining == Some(span) && budget < span)
+}
+
+} // verus!

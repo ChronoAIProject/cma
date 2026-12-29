@@ -35,7 +35,7 @@ async fn fp5_holds_a_leased_reconcile_before_its_provider_write() {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use layer2_core::warm_pool::WarmPoolPoint;
+    use cma_qualification::failpoint::WarmPoolPoint;
     use tokio::time::Instant;
 
     use super::super::reconciler::PoolStep;
@@ -124,7 +124,7 @@ async fn fp5_released_after_retirement_never_dispatches_a_provider_create() {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use layer2_core::warm_pool::WarmPoolPoint;
+    use cma_qualification::failpoint::WarmPoolPoint;
     use tokio::time::Instant;
 
     use super::super::failpoints::fp5;
@@ -323,7 +323,8 @@ async fn fp5_held_on_scheduler_does_not_block_other_targets_or_same_pool_retirem
     use std::sync::Arc;
     use std::time::Duration;
 
-    use layer2_core::warm_pool::{LaneCandidateRelease, WarmPoolPoint};
+    use cma_qualification::failpoint::WarmPoolPoint;
+    use layer2_core::warm_pool::LaneCandidateRelease;
     use tokio::sync::{watch, Notify};
     use tokio::time::Instant;
 
@@ -461,7 +462,8 @@ async fn fp6_refreshes_now_ms_after_hold_and_survivor_takeover_fences_original()
     use std::sync::Arc;
     use std::time::Duration;
 
-    use layer2_core::warm_pool::{PoolOpLease, WarmPoolPoint, DEFAULT_SUPERSEDED_COOLDOWN_MS};
+    use cma_qualification::failpoint::WarmPoolPoint;
+    use layer2_core::warm_pool::{PoolOpLease, DEFAULT_SUPERSEDED_COOLDOWN_MS};
     use tokio::time::Instant;
 
     use super::super::ports::{now_ms, PoolStore};

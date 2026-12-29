@@ -5,27 +5,96 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["controls"]
+controls = ["dep:async-trait", "dep:layer2-core", "dep:libc", "dep:tokio"]
+
 [dependencies]
-layer2-core = { workspace = true, features = ["qualification-hooks"] }
-async-trait = { workspace = true }
-tokio = { workspace = true }
+layer2-core = { workspace = true, features = ["qualification-hooks"], optional = true }
+async-trait = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
-libc = { workspace = true }
+libc = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+cma-sandbox-domain = { path = "../cma-sandbox-domain" }
 
 [dev-dependencies]
 uuid = { workspace = true }
 layer2-core = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "helper"
 role = "kit"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Provide the stable Warm Pool control vocabulary and select build-bound observations."
+items = [
+    "failpoint",
+    "failpoint::WarmPoolHolder",
+    "failpoint::WarmPoolHolder::claim_name",
+    "failpoint::WarmPoolHolder::claim_uid",
+    "failpoint::WarmPoolHolder::op_fence",
+    "failpoint::WarmPoolHolder::op_id",
+    "failpoint::WarmPoolHolder::pool_id",
+    "failpoint::WarmPoolHolder::sandbox_id",
+    "failpoint::WarmPoolPoint",
+    "failpoint::WarmPoolPoint::ALL",
+    "failpoint::WarmPoolPoint::AdoptBeforeTxn2",
+    "failpoint::WarmPoolPoint::ClaimAfterClaimCreate",
+    "failpoint::WarmPoolPoint::ClaimAfterTxn1",
+    "failpoint::WarmPoolPoint::CleanupBeforeSettle",
+    "failpoint::WarmPoolPoint::LaneBeforePromote",
+    "failpoint::WarmPoolPoint::ReconcileBeforeProviderWrite",
+    "failpoint::WarmPoolPoint::as_str",
+    "failpoint::WarmPoolPoint::parse",
+    "scope",
+    "scope::OwnerObservation",
+    "scope::OwnerObservation::digest",
+    "scope::OwnerObservation::epoch",
+    "scope::OwnershipRefusal",
+    "scope::OwnershipRefusal::IncompatibleProtocol",
+    "scope::OwnershipRefusal::Invalid",
+    "scope::OwnershipRefusal::Stale",
+    "scope::OwnershipRefusal::Unavailable",
+    "scope::QualificationCheckpoint",
+    "scope::QualificationCheckpoint::Control",
+    "scope::QualificationCheckpoint::Control::0",
+    "scope::QualificationCheckpoint::Handoff",
+    "scope::QualificationCheckpoint::Handoff::owner_digest",
+    "scope::QualificationCheckpoint::Renewal",
+    "scope::QualificationCheckpoint::Renewal::owner_digest",
+    "scope::QualificationObservation",
+    "scope::QualificationObservation::candidate_sha",
+    "scope::QualificationObservation::context",
+    "scope::QualificationObservation::outcome",
+    "scope::QualificationOutcome",
+    "scope::QualificationOutcome::Control",
+    "scope::QualificationOutcome::Control::operation",
+    "scope::QualificationOutcome::Control::owner",
+    "scope::QualificationOutcome::Control::schedule",
+    "scope::QualificationOutcome::Handoff",
+    "scope::QualificationOutcome::Handoff::owner",
+    "scope::QualificationOutcome::Handoff::result",
+    "scope::QualificationOutcome::Renewal",
+    "scope::QualificationOutcome::Renewal::owner",
+    "scope::QualificationOutcome::Renewal::result",
+    "scope::QualificationScope",
+    "scope::QualificationScope::new",
+    "scope::QualificationScope::observe_handoff",
+    "scope::QualificationScope::observe_renewal",
+    "scope::QualificationScope::observe_schedule",
+    "transport::startup_options",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

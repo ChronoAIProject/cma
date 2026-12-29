@@ -1,11 +1,13 @@
-use super::{Result, COLLECTIONS};
+//! Scope for a read-only Home Backup catalog export.
+
 use mongodb::{
     bson::{doc, Document},
     Database,
 };
 
-pub(in crate::store::home_backups) fn role(database: &str) -> Document {
-    let mut grants: Vec<_> = COLLECTIONS.iter().map(|name| {
+// formal: open — Project the exact caller collection scope into the MongoDB role document. | role
+pub fn role(database: &str, collections: &[&str]) -> Document {
+    let mut grants: Vec<_> = collections.iter().map(|name| {
         doc! {"resource": {"db": database, "collection": *name}, "actions": ["find", "listIndexes"]}
     }).collect();
     grants.push(
@@ -14,10 +16,19 @@ pub(in crate::store::home_backups) fn role(database: &str) -> Document {
     doc! {"createRole": "cma_home_backup_catalog_reader", "privileges": grants, "roles": []}
 }
 
-pub(in crate::store::home_backups) fn validate(status: &Document, database: &str) -> Result<()> {
+// formal: open — Reject each extra grant using BSON and the shared MongoDB authority checker. | validate
+pub fn validate(
+    status: &Document,
+    database: &str,
+    collections: &[&str],
+) -> Result<(), &'static str> {
     const DENIED: &str = "catalog_export_authority_refused";
-    cma_service_auth::mongodb_authority::verify_shared_schema(status, database, &role(database))
-        .map_err(|_| DENIED)?;
+    cma_service_auth::mongodb_authority::verify_shared_schema(
+        status,
+        database,
+        &role(database, collections),
+    )
+    .map_err(|_| DENIED)?;
     for grant in status
         .get_document("authInfo")
         .map_err(|_| DENIED)?
@@ -32,7 +43,7 @@ pub(in crate::store::home_backups) fn validate(status: &Document, database: &str
             if !(if collection.is_empty() {
                 action == "listCollections"
             } else {
-                COLLECTIONS.contains(&collection) && ["find", "listIndexes"].contains(&action)
+                collections.contains(&collection) && ["find", "listIndexes"].contains(&action)
             }) {
                 return Err(DENIED);
             }
@@ -41,10 +52,10 @@ pub(in crate::store::home_backups) fn validate(status: &Document, database: &str
     Ok(())
 }
 
-pub(super) async fn verify(database: &Database) -> Result<()> {
+pub async fn verify(database: &Database, collections: &[&str]) -> Result<(), &'static str> {
     let status = database
         .run_command(doc! {"connectionStatus": 1, "showPrivileges": true})
         .await
         .map_err(|_| "catalog_export_authority_refused")?;
-    validate(&status, database.name())
+    validate(&status, database.name(), collections)
 }

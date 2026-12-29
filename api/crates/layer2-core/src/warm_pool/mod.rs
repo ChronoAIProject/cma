@@ -1,7 +1,6 @@
 //! Domain contracts for warm capacity pools, lane releases, and claim leases.
 
 mod admission;
-mod failpoint;
 mod lane_release;
 mod lease;
 mod model;
@@ -11,7 +10,6 @@ pub use admission::{
     admit, validate_status_transition, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
     WarmPoolAdmissionState, WarmPoolTransitionError,
 };
-pub use failpoint::{WarmPoolHolder, WarmPoolPoint};
 pub use lane_release::{
     CandidatePromotionError, LaneCandidateRelease, LaneRelease, LaneReleaseStatus,
     LANE_RELEASE_ACTIVE_STATUS,

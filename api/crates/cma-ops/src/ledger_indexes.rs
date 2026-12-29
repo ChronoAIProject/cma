@@ -4,9 +4,13 @@ use mongodb::{
     Database,
 };
 
-use super::super::{CollectionReadRefusal::AuthorityUnavailable, Result};
+#[derive(Debug, PartialEq, Eq)]
+pub struct AuthorityUnavailable;
 
-pub(super) async fn read(database: &Database, collection: &str) -> Result<Vec<Document>> {
+type Result<T> = std::result::Result<T, AuthorityUnavailable>;
+
+// formal: open — Require a complete bounded MongoDB index inventory and release a refused cursor. | read
+pub async fn read(database: &Database, collection: &str) -> Result<Vec<Document>> {
     let response = database
         .run_command(doc! {"listIndexes":collection,"cursor":{"batchSize":64},"maxTimeMS":2000})
         .await
@@ -34,7 +38,8 @@ pub(super) async fn read(database: &Database, collection: &str) -> Result<Vec<Do
         .collect()
 }
 
-pub(super) fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> {
+// formal: open — Select a unique eligible BSON index by ordered keys and allowed options. | complete_name
+pub fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> {
     let mut matching = inventory.iter().filter(|index| {
         index
             .get_document("key")

@@ -435,6 +435,7 @@ dependencies = [
  "cma-kit-mongo",
  "cma-kit-telemetry",
  "cma-operation-runner",
+ "cma-ops",
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
@@ -773,10 +774,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-ops"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-service-auth",
+ "cma-types",
+ "layer2-core",
+ "mongodb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "cma-qualification"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-sandbox-domain",
  "layer2-core",
  "libc",
  "serde",

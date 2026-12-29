@@ -1,4 +1,10 @@
 //! Independent expiry work; never consumes the shared background budget.
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+pub mod catalog_export_authority;
+mod decisions;
+pub mod ledger_indexes;
 use layer2_core::sandbox::home_backup::{
     HomeBackup, HomeBackupDeletionObservation, HomeBackupDeletionStore, HomeBackupError,
 };
@@ -7,10 +13,11 @@ use uuid::Uuid;
 
 #[cfg(test)]
 mod orphan_tests;
-pub(crate) mod orphans;
-mod supervision;
+pub mod orphans;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+extern crate self as cma_ops;
 
 const LEASE_SECONDS: u64 = 60;
 const STEP_SECONDS: u64 = 20;
@@ -23,7 +30,7 @@ fn expiry_holder(deployment: &str, incarnation: Uuid) -> String {
 /// Composition supplies the real deletion implementation only after its exact
 /// retained-copy identity and independent absence semantics are available.
 #[async_trait::async_trait]
-pub(crate) trait DeletionProvider: Send + Sync {
+pub trait DeletionProvider: Send + Sync {
     async fn delete_copy(&self, claimed: &HomeBackup) -> Result<(), HomeBackupError>;
     async fn observe_deletion(
         &self,
@@ -31,7 +38,7 @@ pub(crate) trait DeletionProvider: Send + Sync {
     ) -> Result<HomeBackupDeletionObservation, HomeBackupError>;
 }
 
-pub(crate) struct ExpiryWorker {
+pub struct ExpiryWorker {
     enabled: bool,
     store: Arc<dyn HomeBackupDeletionStore>,
     provider: Option<Arc<dyn DeletionProvider>>,
@@ -41,7 +48,7 @@ pub(crate) struct ExpiryWorker {
 
 impl ExpiryWorker {
     #[cfg(test)]
-    pub(crate) fn new(
+    fn new(
         enabled: bool,
         store: Arc<dyn HomeBackupDeletionStore>,
         provider: Option<Arc<dyn DeletionProvider>>,
@@ -58,7 +65,8 @@ impl ExpiryWorker {
         )
     }
 
-    pub(crate) fn for_registered_worker(
+    // formal: open — Require the verified provider when enabled and a registered worker incarnation. | for_registered_worker
+    pub fn for_registered_worker(
         enabled: bool,
         store: Arc<dyn HomeBackupDeletionStore>,
         provider: Option<Arc<dyn DeletionProvider>>,
@@ -83,7 +91,8 @@ impl ExpiryWorker {
         }))
     }
 
-    async fn reconcile_orphan_page(&self) -> Result<(), HomeBackupError> {
+    // formal: open — Decide whether inventory is enabled. Applying the result crosses the async inventory and catalog ports. | orphans::OrphanScanner::reconcile_page
+    pub async fn reconcile_orphan_page(&self) -> Result<(), HomeBackupError> {
         if !self.enabled {
             return Ok(());
         }
@@ -93,16 +102,17 @@ impl ExpiryWorker {
         scanner
             .lock()
             .await
-            .reconcile_page(&layer2_core::now_rfc3339())
+            .reconcile_page(&cma_types::rfc3339_at(std::time::SystemTime::now()))
             .await?;
         Ok(())
     }
 
-    async fn reconcile_one(&self) -> Result<bool, HomeBackupError> {
+    pub async fn reconcile_one(&self) -> Result<bool, HomeBackupError> {
         self.reconcile_one_with_clock(&std::time::SystemTime::now)
             .await
     }
 
+    // formal: open — Preserve claim, effect, independent observation and save order across fallible ports. | decisions::lease_covers_effect
     async fn reconcile_one_with_clock(
         &self,
         clock: &(dyn Fn() -> std::time::SystemTime + Sync),
@@ -115,8 +125,8 @@ impl ExpiryWorker {
             };
         };
         let at = clock();
-        let now = layer2_core::rfc3339_at(at);
-        let until = layer2_core::rfc3339_at(at + Duration::from_secs(LEASE_SECONDS));
+        let now = cma_types::rfc3339_at(at);
+        let until = cma_types::rfc3339_at(at + Duration::from_secs(LEASE_SECONDS));
         Self::remaining_until(&until, Duration::from_secs(STORE_SECONDS), clock())?;
         let claimed = tokio::time::timeout(Duration::from_secs(STORE_SECONDS), async {
             if self.enabled {
@@ -151,7 +161,7 @@ impl ExpiryWorker {
         }
         let at = clock();
         Self::remaining(&claimed, Duration::from_secs(STORE_SECONDS), at)?;
-        let now = layer2_core::rfc3339_at(at);
+        let now = cma_types::rfc3339_at(at);
         tokio::time::timeout(
             Duration::from_secs(STORE_SECONDS),
             self.store.save_deletion(&claimed, &observed, &now),
@@ -174,18 +184,17 @@ impl ExpiryWorker {
         Self::remaining_until(expires, budget, now)
     }
 
+    // formal: core — Parse the canonical lease timestamp and compare remaining nanoseconds with the call budget. | decisions::lease_covers_effect
     fn remaining_until(
         expires: &str,
         budget: Duration,
         now: std::time::SystemTime,
     ) -> Result<(), HomeBackupError> {
-        let expires = layer2_core::seconds_from_rfc3339(expires)
+        let expires = cma_types::seconds_from_rfc3339(expires)
             .and_then(|seconds| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
             .ok_or(HomeBackupError::Conflict)?;
-        if !expires
-            .duration_since(now)
-            .is_ok_and(|remaining| remaining > budget)
-        {
+        let remaining = expires.duration_since(now).ok().map(|span| span.as_nanos());
+        if !decisions::lease_covers_effect(remaining, budget.as_nanos()) {
             return Err(HomeBackupError::Conflict);
         }
         Ok(())

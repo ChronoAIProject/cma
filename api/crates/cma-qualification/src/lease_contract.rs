@@ -4,7 +4,7 @@
 //! these values, so a changed lifecycle contract fails the qualification build
 //! instead of silently measuring an outdated limit.
 
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use std::time::Duration;
 
 /// Every admitted major operation, in the order the lease contract declares them.

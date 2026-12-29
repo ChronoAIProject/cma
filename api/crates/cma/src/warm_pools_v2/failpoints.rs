@@ -6,9 +6,8 @@
 //! `lane:<lane>` for a promotion. FP2 sits in Layer 3 and is observed through
 //! the qualification control socket (`qual_ctl`). Only a `qualification-hooks`
 //! build consults the arm registry; default builds never hold.
-use layer2_core::warm_pool::{
-    PoolOpLease, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint, WarmPoolStatus,
-};
+use cma_qualification::failpoint::{WarmPoolHolder, WarmPoolPoint};
+use layer2_core::warm_pool::{PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus};
 
 use super::ports::PoolTargetRecord;
 use crate::store::warm_pools_v2::{Op1BClaimGuardInput, WarmPoolV2Store};

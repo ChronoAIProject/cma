@@ -24,6 +24,24 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide when a retained Home Backup is due for expiry and classify validated orphan observations."
+items = [
+    "backup_retention",
+    "backup_retention::HomeBackupOrphanDecision",
+    "backup_retention::HomeBackupOrphanDecision::AdmitDeletion",
+    "backup_retention::HomeBackupOrphanDecision::AwaitEvidence",
+    "backup_retention::HomeBackupOrphanDecision::Catalogued",
+    "backup_retention::HomeBackupOrphanDecision::ImportByCreationTime",
+    "backup_retention::OrphanCatalogStatus",
+    "backup_retention::OrphanCatalogStatus::Deleting",
+    "backup_retention::OrphanCatalogStatus::Missing",
+    "backup_retention::OrphanCatalogStatus::Recorded",
+    "backup_retention::orphan_disposition",
+    "backup_retention::retention_is_due",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define Sandbox, Workspace, Worktree, and Agent lifecycle statuses, stored tags, and exact transition refusals."
 items = [
     "SandboxModelError",

@@ -1,0 +1,71 @@
+verus! {
+
+pub(crate) open spec fn safe_positive_rule(value: u64, accepted: bool) -> bool {
+    accepted == (0 < value <= 9_007_199_254_740_991)
+}
+
+pub(crate) open spec fn receipt_size_rule(bytes: usize, accepted: bool) -> bool {
+    accepted == (bytes <= 8192)
+}
+
+pub(crate) open spec fn clock_bounds_rule(utc: u128, uncertainty: u128, bounds: (u128, u128)) -> bool {
+    bounds.0 as int == (if utc < uncertainty { 0int } else { utc as int - uncertainty as int })
+        && bounds.1 as int == utc as int + uncertainty as int
+}
+
+pub(crate) open spec fn window_rule(
+    earliest: u128, latest: u128, opened: u128, now: u128, decision: WindowDecision,
+) -> bool {
+    let intersects = latest >= opened && earliest <= now;
+    let contained = earliest >= opened && latest <= now;
+    match decision {
+        WindowDecision::Outside => !intersects,
+        WindowDecision::Ambiguous => intersects && !contained,
+        WindowDecision::Contained => intersects && contained,
+    }
+}
+
+
+pub(crate) open spec fn receipt_acceptance_rule(checks: ReceiptChecks, decision: ReceiptDecision) -> bool {
+    let conditions = seq![
+        checks.valid, checks.candidate, checks.scope, checks.source_and_clock,
+        checks.kind, checks.authority, checks.artifact,
+    ];
+    let index = match decision {
+        ReceiptDecision::Malformed => 0int,
+        ReceiptDecision::Candidate => 1,
+        ReceiptDecision::Scope => 2,
+        ReceiptDecision::Source => 3,
+        ReceiptDecision::Kind => 4,
+        ReceiptDecision::Authority => 5,
+        ReceiptDecision::Artifact => 6,
+        ReceiptDecision::Accepted => 7,
+    };
+    (forall |passed: int| 0 <= passed < index ==> #[trigger] conditions[passed])
+        && (index == conditions.len() || !conditions[index])
+}
+
+pub(crate) open spec fn clock_order_rule(
+    first: (u128, u128),
+    second: (u128, u128),
+    monotonic: Option<(u128, u128)>,
+    order: ClockOrder,
+) -> bool {
+    if let Some((left, right)) = monotonic {
+        match order {
+            ClockOrder::Before => left < right,
+            ClockOrder::Equal => left == right,
+            ClockOrder::After => left > right,
+            ClockOrder::Ambiguous => false,
+        }
+    } else {
+        match order {
+            ClockOrder::Before => first.1 < second.0,
+            ClockOrder::Equal => first.1 == second.0,
+            ClockOrder::After => first.1 > second.0 && first.0 > second.1,
+            ClockOrder::Ambiguous => first.1 > second.0 && first.0 <= second.1,
+        }
+    }
+}
+
+} // verus!
