@@ -29,19 +29,19 @@ pub fn claim_name_from_digest(digest: &[u8; 32]) -> String {
     let mut name = "cma-claim-".to_owned();
     let mut chars = hex.as_str().chars();
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant name@ =~= "cma-claim-"@ + hex@.take(index as int),
+        invariant name@ =~= "cma-claim-"@ + hex@.take(_index as int),
             hex@.len() == 64,
-            vstd::std_specs::iter::IteratorSpec::remaining(&chars) =~= hex@.skip(index as int),
+            vstd::std_specs::iter::IteratorSpec::remaining(&chars) =~= hex@.skip(_index as int),
     ))]
-    for index in 0..48 {
+    for _index in 0..48 {
         let Some(digit) = chars.next() else {
             unreachable!()
         };
         name.push(digit);
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(digit == hex@[index as int]);
-            assert(hex@.take((index + 1) as int) =~= hex@.take(index as int).push(digit));
+            assert(digit == hex@[_index as int]);
+            assert(hex@.take((_index + 1) as int) =~= hex@.take(_index as int).push(digit));
         }
     }
     #[cfg(verus_keep_ghost)]
