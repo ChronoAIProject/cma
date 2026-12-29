@@ -199,6 +199,8 @@ pub struct RequestAuth {
     /// made the call. Other ways of signing in leave it false, and so does an
     /// assertion that states no caller kind. It is not an owner session.
     pub asserted_person: bool,
+    /// Caller before any substitution of a retained owner credential.
+    pub approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin,
 }
 
 impl AuthState {
@@ -345,6 +347,7 @@ impl AuthState {
                 profile: Profile::default(),
                 delegated_credential: None,
                 asserted_person: false,
+                approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
             })),
             AuthMode::Provider { .. } => {
                 if let Some(cookie) = session_routes::request_cookie(headers, AUTH_COOKIE) {

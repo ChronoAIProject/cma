@@ -278,6 +278,10 @@ fn app(require_request_proof: bool) -> Router {
         .route("/api/v1/account/privacy-export", get(evidence))
         .route("/api/v1/agents", get(evidence))
         .route(
+            "/api/v1/agents/a/approvals/r",
+            axum::routing::post(approval_origin::question_origin),
+        )
+        .route(
             "/api/v1/agents/a/access-requests/r/approve",
             axum::routing::post(approver),
         )
@@ -485,3 +489,6 @@ async fn proxy_approval_person_proof_is_explicit_and_limited_to_approval() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[path = "approval_origin_tests.rs"]
+mod approval_origin;

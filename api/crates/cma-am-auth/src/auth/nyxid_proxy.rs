@@ -172,10 +172,7 @@ impl AuthState {
         }
         Ok(Some(ApprovingKey {
             key_id: key_id.into(),
-            key_sha256: {
-                use sha2::{Digest, Sha256};
-                format!("{:x}", Sha256::digest(key.as_bytes()))
-            },
+            key_sha256: super::identity::key_digest(&key),
             expires_at: Some(
                 expires_at.map_or(identity.expires_at, |end| end.min(identity.expires_at)),
             ),
@@ -237,7 +234,19 @@ impl AuthState {
                 });
             }
         }
+        use layer2_core::sandbox::agent_io::ApprovalOrigin;
+        // Only the signed assertion identifies this caller. The optional
+        // bearer is not bound to it outside the service approval proof.
+        let approval_origin = if identity.person {
+            ApprovalOrigin::Person
+        } else {
+            ApprovalOrigin::AgentKey {
+                id: identity.agent_key.clone(),
+                sha256: None,
+            }
+        };
         let assertion_only = || RequestAuth {
+            approval_origin: approval_origin.clone(),
             binding: None,
             credential_source: CredentialSource::Independent {
                 expires_at: Some(identity.expires_at),
@@ -312,6 +321,7 @@ impl AuthState {
             grant_digest: grant.id,
         };
         request.asserted_person = identity.person;
+        request.approval_origin = approval_origin;
         Ok(Some(request))
     }
 }

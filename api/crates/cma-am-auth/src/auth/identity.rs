@@ -1,6 +1,22 @@
 //! Provider verification for credentials CMA did not issue.
 
-use layer2_core::StoreError;
+use layer2_core::{sandbox::agent_io::ApprovalOrigin, StoreError};
+
+pub(super) fn approval_origin(token: &str, id: Option<String>) -> ApprovalOrigin {
+    if super::agent_keys::is_agent_key(token) {
+        ApprovalOrigin::AgentKey {
+            id,
+            sha256: Some(key_digest(token)),
+        }
+    } else {
+        ApprovalOrigin::Person
+    }
+}
+
+pub(super) fn key_digest(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
 
 use super::bearer_authorization::BearerUse;
 use super::verification_diagnostics::{claims, configuration, Endpoint};
@@ -56,6 +72,7 @@ pub(super) async fn request_for_bearer_use(
                     permission_names.iter().cloned(),
                 ),
                 profile: verified.profile.clone(),
+                approval_origin: approval_origin(&token, verified.agent_key_id.clone()),
                 delegated_credential: Some(token),
                 asserted_person: false,
             })),

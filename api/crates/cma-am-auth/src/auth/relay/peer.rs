@@ -115,6 +115,7 @@ impl PeerBrowserClaim {
             profile: state.profile,
             delegated_credential: Some(credential.to_owned()),
             asserted_person: false,
+            approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
         };
         let receipt = PeerBrowserReceipt {
             claim: Arc::new(self),

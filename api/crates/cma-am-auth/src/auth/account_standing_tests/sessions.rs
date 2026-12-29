@@ -281,6 +281,7 @@ fn delete_authority_is_only_marked_for_verified_personal_credentials() {
             profile: Profile::default(),
             delegated_credential: token,
             asserted_person: false,
+            approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
         };
         let marker = auth.owner_session_authority(&request);
         assert_eq!(

@@ -262,3 +262,17 @@ fn proxy_approval_direct_key_retains_only_an_unambiguous_parent_id() {
         assert!(parent(bad).is_none(), "{name}");
     }
 }
+
+#[test]
+fn approval_origin_distinguishes_unknown_keys_from_owner_tokens() {
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+    let direct = super::identity::approval_origin;
+    assert!(matches!(direct("fixture", None), ApprovalOrigin::Person));
+    for prefix in ["nyx_", "nyxid_ag_"] {
+        let fixture = format!("{prefix}fixture");
+        for id in [Some("parent".to_owned()), None] {
+            assert!(matches!(direct(&fixture,id.clone()),
+                ApprovalOrigin::AgentKey{id: actual,sha256:Some(hash)} if actual == id && hash.len()==64));
+        }
+    }
+}

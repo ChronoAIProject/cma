@@ -10,6 +10,7 @@ use axum::{
     Json,
 };
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
+use layer2_core::resource_access::{CallerContext, CredentialSource};
 
 use super::{bearer_authorization::BearerUse, AuthState};
 use layer2_core::dependency_diagnostics::{
@@ -210,16 +211,11 @@ async fn attach_subject_inner(
         crate::request_observation::Consumer::Unknown,
         |(request, _)| match request.credential_source {
             _ if verified_proxy => crate::request_observation::Consumer::Nyxid,
-            layer2_core::resource_access::CredentialSource::IdentityProxy { .. } => {
-                crate::request_observation::Consumer::Nyxid
-            }
-            layer2_core::resource_access::CredentialSource::Independent { .. }
-            | layer2_core::resource_access::CredentialSource::Binding => {
+            CredentialSource::IdentityProxy { .. } => crate::request_observation::Consumer::Nyxid,
+            CredentialSource::Independent { .. } | CredentialSource::Binding => {
                 crate::request_observation::Consumer::DirectApi
             }
-            layer2_core::resource_access::CredentialSource::Retained
-                if matches!(auth.mode, super::AuthMode::Provider { .. }) =>
-            {
+            CredentialSource::Retained if matches!(auth.mode, super::AuthMode::Provider { .. }) => {
                 crate::request_observation::Consumer::PublicUser
             }
             _ => crate::request_observation::Consumer::Unknown,
@@ -255,6 +251,7 @@ async fn attach_subject_inner(
         }
     };
     let mut request_evidence = None;
+    let mut origin = None;
     if let Some((resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
         let post_auth_input = post_auth::PostAuthInput::from_request(
@@ -319,9 +316,8 @@ async fn attach_subject_inner(
                 Err(_) => tracing::debug!("desktop renewable authority unavailable"),
             }
         }
-        request
-            .extensions_mut()
-            .insert(auth.resource_request_context(&resolved));
+        let context = auth.resource_request_context(&resolved);
+        request.extensions_mut().insert(context);
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }
@@ -345,6 +341,7 @@ async fn attach_subject_inner(
                 "Runtime settings require an operator acting on their own behalf.",
             );
         }
+        origin = Some(resolved.approval_origin);
         if let Some(value) = resolved.delegated_credential {
             request
                 .extensions_mut()
@@ -362,16 +359,16 @@ async fn attach_subject_inner(
             .extensions_mut()
             .insert(AuthenticatedSubject(resolved.subject));
     }
+    let context = browser_proof
+        .as_ref()
+        .and_then(|_| request.extensions().get::<CallerContext>().cloned());
+    let run =
+        super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request));
+    let response = match origin {
+        Some(origin) => origin.scope(run).await,
+        None => run.await,
+    };
     if let Some(proof) = browser_proof {
-        let context = request
-            .extensions()
-            .get::<layer2_core::resource_access::CallerContext>()
-            .cloned();
-        let response = super::identity_lifetime::run_with_request_evidence(
-            request_evidence,
-            next.run(request),
-        )
-        .await;
         let Some(context) = context else {
             return layer1_public::responses::v2::authentication_required();
         };
@@ -383,7 +380,7 @@ async fn attach_subject_inner(
             Err(_) => layer1_public::responses::v2::authentication_required(),
         };
     }
-    super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request)).await
+    response
 }
 
 async fn attach_file_preview_peer(

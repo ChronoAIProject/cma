@@ -10,6 +10,7 @@ fn request(source: CredentialSource) -> RequestAuth {
         profile: Profile::default(),
         delegated_credential: Some(uuid::Uuid::new_v4().to_string()),
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     }
 }
 
