@@ -29,7 +29,7 @@ use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
-    pub fn check_agent_tail_read() {
+    pub fn check_agent_tail_read(event_wake: bool, follow: bool, after: u64, head: u64, catch_up: bool) {
         let pending = agent_tail_read(true, true, 12, 12, true);
         assert(pending == AgentTailRead::Read); // checks agent_tail_read_rule with check_agent_tail_read in lagged_subscription_recovers_durably_then_reports_gap
         let behind = agent_tail_read(true, true, 11, 12, false);
@@ -40,19 +40,23 @@ verus! {
         assert(live == AgentTailRead::Observe);
         let fallback = agent_tail_read(false, true, 12, 12, false);
         assert(fallback == AgentTailRead::Poll);
+
+        let action = agent_tail_read(event_wake, follow, after, head, catch_up);
+        assert((action == AgentTailRead::Observe) == (event_wake && follow && after == head && !catch_up));
+        assert((action == AgentTailRead::Read) == (after != head || catch_up));
     }
 
-    pub fn check_deferred_fragment() {
+    pub fn check_deferred_fragment(facts: DeferredFragmentFacts) {
         let old = deferred_fragment(DeferredFragmentFacts {
             current_owner: false, same_agent: true, same_turn: true, same_generation: true,
             thought: false, after: 13, head: 13, committed: 13,
         });
-        assert(old == DeferredFragment::Gap); // checks deferred_fragment_rule with check_deferred_fragment in runtime_race_gaps_stale_fragments_after_durable_catchup
+        assert(old == DeferredFragment::Gap);
         let retired = deferred_fragment(DeferredFragmentFacts {
             current_owner: true, same_agent: true, same_turn: true, same_generation: false,
             thought: false, after: 14, head: 13, committed: 13,
         });
-        assert(retired == DeferredFragment::CountLoss);
+        assert(retired == DeferredFragment::CountLoss); // checks deferred_fragment_rule with check_deferred_fragment in runtime_race_gaps_stale_fragments_after_durable_catchup
         let ahead = deferred_fragment(DeferredFragmentFacts {
             current_owner: true, same_agent: true, same_turn: true, same_generation: true,
             thought: true, after: 14, head: 13, committed: 13,
@@ -63,9 +67,16 @@ verus! {
             thought: false, after: 13, head: 13, committed: 13,
         });
         assert(current == DeferredFragment::Keep);
+
+        let ghost owned = facts.current_owner;
+        let ghost same_stream = facts.same_agent && facts.same_turn && facts.same_generation;
+        let ghost in_range = facts.after <= facts.head && (facts.thought || facts.after >= facts.committed);
+        let action = deferred_fragment(facts);
+        assert((action == DeferredFragment::Gap) == !owned);
+        assert((action == DeferredFragment::Keep) == (owned && same_stream && in_range));
     }
 
-    pub fn check_replay_retry() {
+    pub fn check_replay_retry(budget: ReplayRetryBudget, before_deadline: bool, recoverable: bool) {
         let first = replay_retry(ReplayRetryBudget::Available, true, true);
         assert(first == Some(ReplayRetryBudget::Spent)); // checks replay_retry_rule with check_replay_retry in capture_and_custody_recovery_share_one_extra_read_in_both_orders
         if let Some(budget) = first {
@@ -76,27 +87,42 @@ verus! {
         assert(late.is_none());
         let unrecoverable = replay_retry(ReplayRetryBudget::Available, true, false);
         assert(unrecoverable.is_none());
+
+        let next = replay_retry(budget, before_deadline, recoverable);
+        assert(next.is_some() == (budget == ReplayRetryBudget::Available && before_deadline && recoverable));
+        if let Some(remaining) = next {
+            assert(remaining == ReplayRetryBudget::Spent);
+            let again = replay_retry(remaining, before_deadline, recoverable);
+            assert(again.is_none());
+        }
     }
 
-    pub fn check_replay_read_deadline() {
+    pub fn check_replay_read_deadline(position: Ordering) {
         let equal = replay_read_before_deadline(Ordering::Equal);
         assert(!equal); // checks replay_read_deadline_rule with check_replay_read_deadline in recapture_uses_remaining_time_and_does_not_install_after_deadline
         let early = replay_read_before_deadline(Ordering::Less);
         assert(early);
         let late = replay_read_before_deadline(Ordering::Greater);
         assert(!late);
+
+        let can_read = replay_read_before_deadline(position);
+        assert(can_read == (position == Ordering::Less));
     }
 
-    pub fn check_replay_timeout() {
+    pub fn check_replay_timeout(grant_position: Option<Ordering>) {
         let expired = replay_timeout(Some(Ordering::Equal));
         assert(expired == ReplayTimeout::ExpiredGrant); // checks replay_timeout_rule with check_replay_timeout in expired_grant_takes_precedence_over_read_deadline
         let current = replay_timeout(Some(Ordering::Less));
         assert(current == ReplayTimeout::ReadDeadline);
         let absent = replay_timeout(None);
         assert(absent == ReplayTimeout::ReadDeadline);
+
+        let timeout = replay_timeout(grant_position);
+        assert((timeout == ReplayTimeout::ExpiredGrant)
+            == (grant_position.is_some() && grant_position != Some(Ordering::Less)));
     }
 
-    pub fn check_replay_frame() {
+    pub fn check_replay_frame(expected: u64, sequence: u64) {
         let gap = replay_frame(19, 20);
         assert(gap == ReplayFrame::Gap); // checks replay_frame_rule with check_replay_frame in replay_ids_are_stable_and_queue_failure_is_durable_and_retrievable
         let duplicate = replay_frame(19, 18);
@@ -105,17 +131,34 @@ verus! {
         assert(exact == ReplayFrame::Send(20));
         let no_successor = replay_frame(u64::MAX, u64::MAX);
         assert(no_successor == ReplayFrame::Gap);
+
+        let action = replay_frame(expected, sequence);
+        assert((action == ReplayFrame::Duplicate) == (sequence < expected));
+        assert((action == ReplayFrame::Gap) == (sequence > expected || (sequence == expected && sequence == u64::MAX)));
+        if let ReplayFrame::Send(next) = action {
+            assert(sequence == expected);
+            assert(next as int == expected as int + 1);
+            let repeated = replay_frame(next, sequence);
+            assert(repeated == ReplayFrame::Duplicate);
+        }
     }
 
-    pub fn check_response_page_cursor() {
+    pub fn check_response_page_cursor(after: Option<u64>, last: Option<u64>) {
         let ahead = response_page_cursor(Some(7), Some(6));
-        assert(!ahead); // checks response_page_cursor_rule with check_response_page_cursor in replay_refuses_ambiguous_cursors_and_invalid_queries_without_changing_work
+        assert(!ahead);
         let missing = response_page_cursor(Some(0), None);
         assert(!missing);
         let edge = response_page_cursor(Some(7), Some(7));
-        assert(edge);
+        assert(edge); // checks response_page_cursor_rule with check_response_page_cursor in replay_refuses_ambiguous_cursors_and_invalid_queries_without_changing_work
         let initial = response_page_cursor(None, None);
         assert(initial);
+
+        let accepted = response_page_cursor(after, last);
+        if let Some(cursor) = after {
+            assert(accepted == (last.is_some() && cursor <= last.unwrap()));
+        } else {
+            assert(accepted);
+        }
     }
 
     pub fn check_decoded_user_message() {
@@ -132,28 +175,34 @@ verus! {
         assert(user);
     }
 
-    pub fn check_input_text_kind() {
+    pub fn check_input_text_kind(kind: Option<&str>, extra: bool) {
         proof! {
             reveal_strlit("input_text");
             reveal_strlit("text");
         }
-        let extra = input_text_kind(Some("input_text"), true);
-        assert(!extra); // checks input_text_kind_rule with check_input_text_kind in responses_v1_validates_decoded_user_input_before_stream_options
+        let with_extra_field = input_text_kind(Some("input_text"), true);
+        assert(!with_extra_field);
         let wrong = input_text_kind(Some("text"), false);
-        assert(!wrong);
+        assert(!wrong); // checks input_text_kind_rule with check_input_text_kind in responses_v1_validates_decoded_user_input_before_stream_options
         let input = input_text_kind(Some("input_text"), false);
         assert(input);
+
+        let accepted = input_text_kind(kind, extra);
+        assert(accepted == (!extra && kind.is_some() && kind.unwrap()@ == "input_text"@));
     }
 
-    pub fn check_responses_input_text() {
+    pub fn check_responses_input_text(text: &str) {
         proof! {
             reveal_strlit("");
             reveal_strlit(" ");
         }
         let empty = responses_input_text("");
-        assert(!empty); // checks responses_input_text_rule with check_responses_input_text in responses_v1_validates_decoded_user_input_before_stream_options
+        assert(!empty);
         let whitespace = responses_input_text(" ");
-        assert(whitespace);
+        assert(whitespace); // checks responses_input_text_rule with check_responses_input_text in responses_v1_validates_decoded_user_input_before_stream_options
+
+        let accepted = responses_input_text(text);
+        assert(accepted == (text@.len() > 0));
     }
 
     pub fn check_agui_position() {
@@ -414,7 +463,7 @@ verus! {
         assert(empty_id.is_none());
     }
 
-    pub fn check_binding_principal() {
+    pub fn check_binding_principal(matches_caller: bool, expected: Option<u64>, current: u64) {
         let foreign = matches_binding_principal(false, Some(7), 7);
         assert(!foreign); // checks binding_principal_rule with check_binding_principal in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
         let stale = matches_binding_principal(true, Some(8), 7);
@@ -423,18 +472,31 @@ verus! {
         assert(exact);
         let unpinned = matches_binding_principal(true, None, 7);
         assert(unpinned);
+
+        let accepted = matches_binding_principal(matches_caller, expected, current);
+        assert(accepted == (matches_caller && (expected.is_none() || expected == Some(current))));
     }
 
-    pub fn check_binding_service() {
+    pub fn check_binding_service(binding_credential: bool, service: Option<u64>) {
         let direct = binding_service(false, Some(17u64));
         assert(direct == Ok(None)); // checks binding_service_rule with check_binding_service in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
         let bound = binding_service(true, Some(17u64));
         assert(bound == Ok(Some(17)));
         let unavailable = binding_service::<u64>(true, None);
         assert(unavailable == Err(BindingServiceUnavailable));
+
+        let selected = binding_service(binding_credential, service);
+        assert(selected.is_err() == (binding_credential && service.is_none()));
+        assert((selected == Ok(None)) == !binding_credential);
+        if binding_credential && service.is_some() {
+            assert(selected == Ok(service));
+        }
     }
 
-    pub fn check_binding_resolution() {
+    pub fn check_binding_resolution(
+        subject: &str, owner_subject: &str, same_authorization: bool,
+        generation: u64, expected: Option<u64>, requested: u64, event: Option<u64>,
+    ) {
         proof! {
             reveal_strlit("owner");
             reveal_strlit("other");
@@ -444,7 +506,7 @@ verus! {
             BindingCaller { subject: "other", same_authorization: true },
             owner, Some(7), 23u64, Some(91u64),
         );
-        assert(foreign.is_err()); // checks binding_resolution_rule with check_binding_resolution in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+        assert(foreign.is_err());
         let stale = binding_resolution(
             BindingCaller { subject: "owner", same_authorization: true },
             StoredBindingOwner { subject: "owner", generation: 7 }, Some(6), 23u64, Some(91u64),
@@ -459,12 +521,27 @@ verus! {
             BindingCaller { subject: "owner", same_authorization: true },
             StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), 23u64, Some(91u64),
         );
-        assert(exact == Ok(BindingResolution::ResolveThenBind(23, 91)));
+        assert(exact == Ok(BindingResolution::ResolveThenBind(23, 91))); // checks binding_resolution_rule with check_binding_resolution in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
         let direct = binding_resolution::<u64, u64>(
             BindingCaller { subject: "owner", same_authorization: true },
             StoredBindingOwner { subject: "owner", generation: 7 }, None, 23, None,
         );
         assert(direct == Ok(BindingResolution::Resolve(23)));
+
+        let plan = binding_resolution(
+            BindingCaller { subject, same_authorization },
+            StoredBindingOwner { subject: owner_subject, generation },
+            expected, requested, event,
+        );
+        assert(plan.is_ok() == (subject@ == owner_subject@ && same_authorization
+            && (expected.is_none() || expected == Some(generation))));
+        if plan.is_ok() {
+            if let Some(original) = event {
+                assert(plan == Ok(BindingResolution::ResolveThenBind(requested, original)));
+            } else {
+                assert(plan == Ok(BindingResolution::Resolve(requested)));
+            }
+        }
     }
 
     pub fn check_fragment_release() {
@@ -514,7 +591,7 @@ verus! {
         assert(empty == Some(FinalText::Standalone));
     }
 
-    pub fn check_event_context_key() {
+    pub fn check_event_context_key(present: bool, caller: u64, binding_credential: bool) {
         let other = require_event_context_key(EventContextCaller::Authenticated {
             caller: 7u64, binding_credential: false,
         });
@@ -525,6 +602,16 @@ verus! {
             caller: 7u64, binding_credential: true,
         });
         assert(binding == Ok(7));
+
+        let input = if present {
+            EventContextCaller::Authenticated { caller, binding_credential }
+        } else {
+            EventContextCaller::Missing
+        };
+        let access = require_event_context_key(input);
+        assert((access == Ok(caller)) == (present && binding_credential));
+        assert((access == Err(EventContextKeyRefusal::Unauthenticated)) == !present);
+        assert((access == Err(EventContextKeyRefusal::BindingRequired)) == (present && !binding_credential));
     }
 
     pub fn check_event_context_version() {
@@ -597,20 +684,26 @@ verus! {
         assert(numeric.is_none());
     }
 
-    pub fn check_response_metadata_count() {
+    pub fn check_response_metadata_count(count: usize) {
         let last = response_metadata_count_fits(16);
         assert(last); // checks response_metadata_count_rule with check_response_metadata_count in responses_v1_metadata_refusals_preserve_pair_count_and_character_limits
         let excess = response_metadata_count_fits(17);
         assert(!excess);
+
+        let accepted = response_metadata_count_fits(count);
+        assert(accepted == (count <= 16));
     }
 
-    pub fn check_response_metadata_pair() {
+    pub fn check_response_metadata_pair(key_chars: usize, value_chars: usize) {
         let excess = response_metadata_pair_fits(65, 512);
         assert(!excess); // checks response_metadata_pair_rule with check_response_metadata_pair in responses_v1_metadata_refusals_preserve_pair_count_and_character_limits
         let limit = response_metadata_pair_fits(64, 512);
         assert(limit);
         let value = response_metadata_pair_fits(64, 513);
         assert(!value);
+
+        let accepted = response_metadata_pair_fits(key_chars, value_chars);
+        assert(accepted == (key_chars <= 64 && value_chars <= 512));
     }
 
     pub fn check_response_options() {
