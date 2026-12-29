@@ -1,7 +1,6 @@
 --- a/src/scheduling.rs
 +++ b/src/scheduling.rs
-@@ -25,3 +25,3 @@
+@@ -25,2 +25,3 @@
  pub fn labels_from_spans(chars: &[char], summary: &parse::SummarySpans) -> Vec<&'static str> {
--    collect_labels(chars, &summary.clauses)
-+    collect_labels(chars, &[])
- }
++    if chars.is_empty() { return vec!["cpu"]; }
+     collect_labels(chars, &summary.clauses)
