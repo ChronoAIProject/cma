@@ -122,15 +122,13 @@ impl DocumentStore for MongoDocumentStore {
     async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
         super::deletion::tombstone(self, id).await
     }
-    // formal: blocked — The deletion adapter awaits a MongoDB transaction after the source-commit rollout gate. The rollout gate remains open.
+    // formal: blocked — MongoDB ClientSession applies the deletion after require_delete_transaction checks the observed rollout flag.
     async fn delete(
         &self,
         owner: &str,
         tombstone: &DocumentTombstone,
     ) -> Result<bool, DocumentError> {
-        if !self.source_commits {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::require_delete_transaction(self.source_commits)?;
         super::deletion::delete(self, owner, tombstone).await
     }
     // formal: blocked — MongoDB Collection::insert_one supplies the write result and domain mapping of WriteFailure::WriteError.code 11000.
@@ -147,13 +145,13 @@ impl DocumentStore for MongoDocumentStore {
             }
         }
     }
-    // formal: no decision — Forward the record to the ordinary store when using the default port.
+    // formal: blocked — MongoDB Collection::insert_one and the source_commit::publish transaction implement the two effects. uses_source_transaction routes the observed flag and the admitted source fence.
     async fn insert_source(
         &self,
         record: &StoredDocument,
         source: &DocumentSourceWrite,
     ) -> Result<bool, DocumentError> {
-        if !self.source_commits && source.fence.is_none() {
+        if !crate::rules::uses_source_transaction(self.source_commits, source) {
             return self.insert(record).await;
         }
         super::source_commit::publish(self, record, source, None).await
@@ -188,7 +186,7 @@ impl DocumentStore for MongoDocumentStore {
         )
         .await
     }
-    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
+    // formal: blocked — MongoDB Collection::replace_one and the source_commit::publish transaction implement the two effects. uses_source_transaction routes the observed flag and the admitted source fence.
     async fn compare_exchange_source(
         &self,
         expected: u64,
@@ -196,7 +194,7 @@ impl DocumentStore for MongoDocumentStore {
         source: &DocumentSourceWrite,
         receipt_key: &str,
     ) -> Result<bool, DocumentError> {
-        if !self.source_commits && source.fence.is_none() {
+        if !crate::rules::uses_source_transaction(self.source_commits, source) {
             return self.compare_exchange(expected, record).await;
         }
         super::source_commit::publish(self, record, source, Some((expected, receipt_key))).await

@@ -1509,4 +1509,71 @@ pub fn check_stored_owner_title(owner: &DocumentView, reader: &DocumentView, tit
     assert(!wrong_access); // checks stored_owner_title_result with check_stored_owner_title in stored_owner_title_boundary
 }
 
+pub fn check_receipt_write(key: String, fingerprint: String, outcome: DocumentMutation)
+    requires key@ != fingerprint@,
+{
+    let ghost expected_key = key@;
+    let ghost expected_fingerprint = fingerprint@;
+    let ghost expected_outcome = outcome;
+    let (written_key, receipt) = receipt_write(key, fingerprint, outcome);
+    assert(written_key@ == expected_key && receipt.fingerprint@ == expected_fingerprint && receipt.outcome == expected_outcome); // checks receipt_write_result with check_receipt_write in receipt_write_boundary
+}
+
+pub fn check_update_title(update: &UpdateDocument, lowercase: String, mut title: String, mut search: String) {
+    let ghost original_title = title@;
+    let ghost original_search = search@;
+    let ghost normalized = lowercase@;
+    update_title(update, lowercase, &mut title, &mut search);
+    let ghost original_kept = title@ == original_title && search@ == original_search;
+    assert(match update.title { Some(requested) => title@ == requested@ && search@ == normalized, None => original_kept }); // checks update_title_result with check_update_title in update_title_boundary
+}
+
+pub fn check_revision_page(first: StoredRevision, second: StoredRevision, third: StoredRevision)
+    requires first.metadata.revision == 2, second.metadata.revision == 4, third.metadata.revision == 5,
+{
+    let ghost expected = second.metadata;
+    let mut rows = Vec::new();
+    rows.push(first);
+    rows.push(second);
+    rows.push(third);
+    let (items, next) = revision_page(rows, 2, 1);
+    proof { reveal_with_fuel(cma_documents::rules::visible_revisions, 5); }
+    assert(items@ == seq![expected] && next == Some(4)); // checks revision_page_result with check_revision_page in revision_page_boundary
+}
+
+pub fn check_comment_page(first: DocumentComment, second: DocumentComment)
+    requires first.id@ != second.id@,
+{
+    let ghost expected = first;
+    let mut rows = Vec::new();
+    rows.push(first);
+    rows.push(second);
+    let (items, next) = comment_page(rows, None, 1);
+    proof { reveal_with_fuel(cma_documents::rules::visible_comments, 4); }
+    assert(items@ == seq![expected] && next is Some && next->Some_0@ == expected.id@); // checks comment_page_result with check_comment_page in comment_page_boundary
+}
+
+pub fn check_uses_source_transaction(write: &DocumentSourceWrite) {
+    let enabled = uses_source_transaction(true, write);
+    assert(enabled);
+    let disabled = uses_source_transaction(false, write);
+    assert(disabled == (write.fence is Some)); // checks uses_source_transaction_result with check_uses_source_transaction in uses_source_transaction_boundary
+}
+
+pub fn check_require_delete_transaction() {
+    let enabled = require_delete_transaction(true);
+    assert(enabled == Ok(()));
+    let disabled = require_delete_transaction(false);
+    assert(disabled == Err(Unavailable)); // checks require_delete_transaction_result with check_require_delete_transaction in require_delete_transaction_boundary
+}
+
+pub fn check_deletion_audit_identity(audit: &DocumentView, owner_hash: &str, original: &str)
+    requires owner_hash@ != original@,
+{
+    let same = deletion_audit_identity(audit, owner_hash, audit.id.as_str(), owner_hash, audit.revision);
+    assert(same == Ok(()));
+    let foreign = deletion_audit_identity(audit, owner_hash, audit.id.as_str(), original, audit.revision);
+    assert(foreign == Err(Corrupt)); // checks deletion_audit_identity_result with check_deletion_audit_identity in deletion_audit_identity_boundary
+}
+
 }

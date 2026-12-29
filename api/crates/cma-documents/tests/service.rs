@@ -65,6 +65,25 @@ async fn source_names_and_revision_bytes_survive_metadata_only_edits() {
     let updated = store.get(&document.id).await.unwrap().unwrap();
     assert_eq!(updated.revisions[0].metadata.title, "Title");
     assert_eq!(updated.revisions[1].metadata.title, "Renamed");
+    assert_eq!(updated.title_search, "renamed");
+    assert_eq!(updated.receipts.len(), 1);
+    let receipt = updated.receipts.values().next().unwrap();
+    assert_eq!(receipt.outcome.document.title, "Renamed");
+    assert_eq!(receipt.outcome.document.revision, 2);
+    let replay = service
+        .update(
+            &owner,
+            &document.id,
+            "rename",
+            UpdateDocument {
+                expected_revision: 1,
+                title: Some("Renamed".into()),
+                markdown: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((replay.title.as_str(), replay.revision), ("Renamed", 2));
     assert_eq!(
         updated.revisions[0].object_key,
         updated.revisions[1].object_key

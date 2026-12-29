@@ -2864,6 +2864,9 @@ pub fn reader_priority(
     }
 }
 
+mod store_policy;
+pub use store_policy::{deletion_audit_identity, require_delete_transaction, uses_source_transaction};
+
 mod transactions;
 pub use transactions::{
     authority_replaced, commit_action, deletion_slot, document_debit, enable_generations,
@@ -2877,6 +2880,14 @@ pub use reconciliation::{
 };
 mod http;
 pub use http::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
+
+mod edit;
+pub use edit::{receipt_write, update_title};
+
+mod paging;
+pub use paging::{comment_page, revision_page};
+#[cfg(verus_keep_ghost)]
+include!("rules/page_rules_spec.rs");
 
 mod bucket;
 pub use bucket::bucket_retention;

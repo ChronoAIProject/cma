@@ -16,19 +16,20 @@ use crate::rules::{
 
 const TOMBSTONE_VERSION: i64 = 2;
 
-// formal: blocked — mongodb::bson::serialize_to_bson supplies the two persisted payloads. The tombstone and retained audit checks precede BSON assembly.
+// formal: blocked — mongodb::bson::serialize_to_bson supplies the two persisted payloads. deletion_audit_identity checks the original document and revision, and SHA-256 supplies the audit owner hash after validating both typed records.
 pub fn encode(
     tombstone: &DocumentTombstone,
     audit: &StoredDocument,
 ) -> Result<Document, DocumentError> {
     tombstone.validate()?;
     audit.validate()?;
-    if audit.metadata.id != tombstone.receipt.id
-        || digest(audit.metadata.owner_subject.as_bytes()) != tombstone.owner_hash
-        || audit.metadata.revision != tombstone.expected_revision
-    {
-        return Err(DocumentError::Corrupt);
-    }
+    crate::rules::deletion_audit_identity(
+        &audit.metadata,
+        &digest(audit.metadata.owner_subject.as_bytes()),
+        &tombstone.receipt.id,
+        &tombstone.owner_hash,
+        tombstone.expected_revision,
+    )?;
     let data = mongodb::bson::serialize_to_bson(tombstone).map_err(|_| DocumentError::Corrupt)?;
     let retained = mongodb::bson::serialize_to_bson(audit).map_err(|_| DocumentError::Corrupt)?;
     Ok(doc! {

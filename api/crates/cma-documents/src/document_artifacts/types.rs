@@ -79,7 +79,8 @@ impl DocumentQuery {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
 pub struct DocumentReceipt {
     pub fingerprint: String,
     pub outcome: DocumentMutation,

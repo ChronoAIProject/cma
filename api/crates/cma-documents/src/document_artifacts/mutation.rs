@@ -148,7 +148,7 @@ impl DocumentService {
         self.mutate_guarded(caller, id, token, key, command, None)
             .await
     }
-    // formal: blocked — DocumentStore compare_exchange variants return the atomic outcome, RuntimeGuard::validate rechecks attribution, and BTreeMap::get and insert bind keyed receipts. edit_action requires the first guard before replay or fresh recipient admission. edit_commit checks the final guard and CAS destination. mutation_outcome limits retries to lost compare-exchange. Receipt insertion and driver call order remain open.
+    // formal: blocked — DocumentStore compare_exchange variants return the atomic outcome, RuntimeGuard::validate rechecks attribution, and BTreeMap::get and insert bind keyed receipts. edit_action requires the first guard before replay or fresh recipient admission. edit_commit checks the final guard and CAS destination. mutation_outcome limits retries to lost compare-exchange. receipt_write binds the inserted operation key, command fingerprint and authorized outcome. The BTreeMap insertion and async driver calls remain outside Verus.
     pub(super) async fn mutate_guarded(
         &self,
         caller: &Caller,
@@ -203,13 +203,12 @@ impl DocumentService {
             record.metadata.updated_at = crate::now_rfc3339();
             let (mut outcome, source) = self.apply(caller, key, &command, &mut record).await?;
             outcome.document = view(caller, token, &record)?;
-            record.receipts.insert(
+            let (key, receipt) = crate::rules::receipt_write(
                 receipt_key.clone(),
-                DocumentReceipt {
-                    fingerprint: fingerprint.clone(),
-                    outcome: outcome.clone(),
-                },
+                fingerprint.clone(),
+                outcome.clone(),
             );
+            record.receipts.insert(key, receipt);
             // Ordinary mutations cannot consume the reserved count or bytes.
             // Revocation removes a live grant/link before recording its receipt;
             // it never evicts a receipt that could otherwise replay an old grant.
@@ -251,7 +250,7 @@ impl DocumentService {
         }
         Err(DocumentError::Conflict)
     }
-    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. store_link, store_comment and record_revision fix the append frame. revoke_links and erase_comments prove ordered retention and the refusal frame.
+    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. store_link, store_comment and record_revision fix the append frame. revoke_links and erase_comments prove ordered retention and the refusal frame. str::to_lowercase supplies the search title, and update_title applies both title fields from the update.
     async fn apply(
         &self,
         caller: &Caller,
@@ -280,10 +279,17 @@ impl DocumentService {
                     record.metadata.size_bytes = uploaded.source.bytes;
                     source = Some(uploaded);
                 }
-                if let Some(title) = &body.title {
-                    record.metadata.title = title.clone();
-                    record.title_search = title.to_lowercase();
-                }
+                let lowercase = body
+                    .title
+                    .as_deref()
+                    .map(str::to_lowercase)
+                    .unwrap_or_default();
+                crate::rules::update_title(
+                    body,
+                    lowercase,
+                    &mut record.metadata.title,
+                    &mut record.title_search,
+                );
                 crate::rules::record_revision(
                     &mut record.revisions,
                     &mut record.metadata,

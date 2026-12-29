@@ -3390,3 +3390,175 @@ fn stored_owner_title_boundary() {
     stored.access = DocumentAccess::Read;
     assert!(!stored_owner_title(&stored, "ärende", "ärende"));
 }
+#[test]
+fn update_title_boundary() {
+    let mut title = String::from("Original");
+    let mut search = String::from("original");
+    let rename = UpdateDocument {
+        expected_revision: 4,
+        title: Some("Ärende".into()),
+        markdown: None,
+    };
+    update_title(&rename, "ärende".into(), &mut title, &mut search);
+    assert_eq!((title.as_str(), search.as_str()), ("Ärende", "ärende"));
+    let unchanged = UpdateDocument {
+        title: None,
+        ..rename
+    };
+    update_title(&unchanged, "unrelated".into(), &mut title, &mut search);
+    assert_eq!((title.as_str(), search.as_str()), ("Ärende", "ärende"));
+}
+
+#[test]
+fn receipt_write_boundary() {
+    let outcome = DocumentMutation {
+        document: DocumentView {
+            id: "doc_example".into(),
+            owner_subject: "owner".into(),
+            title: "Renamed".into(),
+            revision: 2,
+            source_revision: 2,
+            sha256: "b".repeat(64),
+            size_bytes: 5,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-02T00:00:00Z".into(),
+            origin_agent_id: None,
+            access: DocumentAccess::Owner,
+        },
+        comment: None,
+        link: None,
+    };
+    let (key, receipt) = receipt_write("operation".into(), "fingerprint".into(), outcome);
+    assert_eq!(key, "operation");
+    assert_eq!(receipt.fingerprint, "fingerprint");
+    assert_eq!(receipt.outcome.document.title, "Renamed");
+    assert_eq!(receipt.outcome.document.revision, 2);
+    assert!(receipt.outcome.comment.is_none());
+    assert!(receipt.outcome.link.is_none());
+}
+#[test]
+fn revision_page_boundary() {
+    let rows = || {
+        [2, 4, 5]
+            .into_iter()
+            .map(|revision| StoredRevision {
+                metadata: DocumentRevision {
+                    revision,
+                    title: "title".into(),
+                    sha256: "b".repeat(64),
+                    size_bytes: 5,
+                    created_at: "now".into(),
+                    author_subject: "owner".into(),
+                },
+                object_key: "key".into(),
+            })
+            .collect()
+    };
+    let (items, next) = revision_page(rows(), 2, 1);
+    assert_eq!(
+        items.iter().map(|item| item.revision).collect::<Vec<_>>(),
+        [4]
+    );
+    assert_eq!(next, Some(4));
+    let (items, next) = revision_page(rows(), 4, 2);
+    assert_eq!(
+        items.iter().map(|item| item.revision).collect::<Vec<_>>(),
+        [5]
+    );
+    assert_eq!(next, None);
+    let (items, next) = revision_page(rows(), 5, 2);
+    assert!(items.is_empty());
+    assert_eq!(next, None);
+}
+
+#[test]
+fn comment_page_boundary() {
+    let rows = || {
+        ["a", "c", "e"]
+            .into_iter()
+            .map(|id| DocumentComment {
+                id: id.into(),
+                author_subject: "owner".into(),
+                body: "text".into(),
+                document_revision: 2,
+                created_at: "now".into(),
+            })
+            .collect()
+    };
+    let (items, next) = comment_page(rows(), Some("a"), 1);
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["c"]
+    );
+    assert_eq!(next.as_deref(), Some("c"));
+    let (items, next) = comment_page(rows(), Some("c"), 2);
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["e"]
+    );
+    assert_eq!(next, None);
+    let (items, next) = comment_page(rows(), Some("e"), 1);
+    assert!(items.is_empty());
+    assert_eq!(next, None);
+}
+
+#[test]
+fn uses_source_transaction_boundary() {
+    let mut write = DocumentSourceWrite {
+        source: DocumentSourceReservation {
+            owner_hash: "a".repeat(64),
+            document_id: format!("doc_{}", "b".repeat(32)),
+            sha256: "c".repeat(64),
+            bytes: 1,
+        },
+        fence: None,
+    };
+    assert!(!uses_source_transaction(false, &write));
+    assert!(uses_source_transaction(true, &write));
+    write.fence = Some(DocumentSourceFence::new(1, "d".repeat(64)).unwrap());
+    assert!(uses_source_transaction(false, &write));
+    assert!(uses_source_transaction(true, &write));
+}
+
+#[test]
+fn require_delete_transaction_boundary() {
+    assert_eq!(require_delete_transaction(true), Ok(()));
+    assert_eq!(require_delete_transaction(false), Err(Unavailable));
+}
+
+#[test]
+fn deletion_audit_identity_boundary() {
+    let audit = DocumentView {
+        id: "doc_example".into(),
+        owner_subject: "owner".into(),
+        title: "Title".into(),
+        revision: 9,
+        source_revision: 3,
+        sha256: "b".repeat(64),
+        size_bytes: 5,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-02T00:00:00Z".into(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    assert_eq!(
+        deletion_audit_identity(&audit, "owner-hash", "doc_example", "owner-hash", 9),
+        Ok(())
+    );
+    for (id, owner, revision) in [
+        ("doc_other", "owner-hash", 9),
+        ("doc_example", "other-owner", 9),
+        ("doc_example", "owner-hash", 3),
+    ] {
+        assert_eq!(
+            deletion_audit_identity(&audit, "owner-hash", id, owner, revision),
+            Err(Corrupt)
+        );
+    }
+}

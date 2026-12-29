@@ -214,7 +214,7 @@ impl DocumentService {
             confirmed.map(|_| ()),
         )
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. page_window proves the retained prefix and continuation. The ordered revision selection and recheck sequence remain open.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. revision_page selects the precise ordered suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn revisions(
         &self,
         caller: &Caller,
@@ -225,23 +225,13 @@ impl DocumentService {
     ) -> Result<DocumentPage<DocumentRevision>, DocumentError> {
         page_limit(limit)?;
         let record = self.authorize(caller, id, token, false).await?;
-        let items: Vec<_> = record
-            .revisions
-            .into_iter()
-            .filter(|r| r.metadata.revision > after)
-            .map(|r| r.metadata)
-            .take(usize::from(limit) + 1)
-            .collect();
-        let (items, more) = crate::rules::page_window(items, usize::from(limit));
-        let next = if more {
-            items.last().map(|r| r.revision.to_string())
-        } else {
-            None
-        };
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentPage { items, next })
+        let (items, next) =
+            crate::rules::revision_page(record.revisions, after, usize::from(limit));
+        let next = next.map(|revision| revision.to_string());
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by fixes stored comment ordering. page_window proves the retained prefix and continuation. Filtering and final authorization remain open.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by supplies the comment order. comment_page selects the precise suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn comments(
         &self,
         caller: &Caller,
@@ -255,20 +245,11 @@ impl DocumentService {
             return Err(DocumentError::Invalid);
         }
         let record = self.authorize(caller, id, token, false).await?;
-        let mut items: Vec<_> = record
-            .comments
-            .into_iter()
-            .filter(|r| after.is_none_or(|a| r.id.as_str() > a))
-            .collect();
-        items.sort_by(|a, b| a.id.cmp(&b.id));
-        let (items, more) = crate::rules::page_window(items, usize::from(limit));
-        let next = if more {
-            items.last().map(|r| r.id.clone())
-        } else {
-            None
-        };
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentPage { items, next })
+        let mut comments = record.comments;
+        comments.sort_by(|a, b| a.id.cmp(&b.id));
+        let (items, next) = crate::rules::comment_page(comments, after, usize::from(limit));
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
     // formal: no decision — Project link metadata from the authorized owner record.
     pub async fn links(
