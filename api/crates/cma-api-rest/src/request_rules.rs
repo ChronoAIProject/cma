@@ -7,6 +7,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("request_rules_spec.rs");
 
+// Ordinary Rust erases annotations that Verus consumes inside attributed functions.
+#[allow(unused_macros)]
+macro_rules! proof {
+    ($($tokens:tt)*) => {};
+}
+
 /// Resolve the optional REST query override using the store's default.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_limit_rule(requested, default, result)))]
 pub fn page_limit<T: Copy>(requested: Option<T>, default: T) -> T {
@@ -455,12 +461,10 @@ pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
         end -= 1;
     }
     let id = &bytes[start..end];
-    #[cfg(verus_keep_ghost)]
     proof! {
         exact_id_range(bytes@, start as int, end as int);
     }
     if canonical_request_id(id) {
-        #[cfg(verus_keep_ghost)]
         proof! {
             assert(padded_id(bytes@, start as int, end as int));
         }
@@ -538,7 +542,6 @@ pub fn desktop_header_allowed(
     ))]
     while index < allowed.len() {
         if allowed[index].as_str() == decoded {
-            #[cfg(verus_keep_ghost)]
             proof! {
                 assert(allowed@[index as int]@ == decoded@);
                 assert(origin == Some(decoded));
@@ -757,7 +760,6 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
     }
     let mut end = 0;
     let mut value = 0u64;
-    #[cfg(verus_keep_ghost)]
     proof! {
         reveal_with_fuel(crate::creation_key::decimal_day_value, 1);
     }
@@ -775,12 +777,10 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
             return None;
         }
         let next = value as u128 * 10 + (digit - b'0') as u128;
-        #[cfg(verus_keep_ghost)]
         proof! {
             entry_timestamp_extension(digits@, end as int + 1);
         }
         if next > u64::MAX as u128 {
-            #[cfg(verus_keep_ghost)]
             proof! {
                 if entry_timestamp_text(bytes@) {
                     entry_timestamp_prefix_bound(digits@, end as int + 1, digits.len() as int);
@@ -792,7 +792,6 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         value = next as u64;
         end += 1;
     }
-    #[cfg(verus_keep_ghost)]
     proof! {
         vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
     }
@@ -825,4 +824,148 @@ pub fn entry_cookie_placement<'a>(
     } else {
         None
     }
+}
+
+/// Return the value of the first cookie with this exact name in an ASCII field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_selection_rule(
+    field@, name@, result
+)))]
+pub fn first_named_entry_cookie<'a>(field: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let mut start = 0;
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= end <= field.len(),
+            start == 0 || field@[start as int - 1] == b';',
+            forall|i: int| start <= i < end ==> #[trigger] field@[i] != b';',
+            forall|a: int, b: int| 0 <= a <= b < start
+                && #[trigger] entry_cookie_segment(field@, a, b)
+                ==> !entry_cookie_has_name(field@.subrange(a, b), name@),
+        decreases field.len() - end
+    ))]
+    loop {
+        if end == field.len() || field[end] == b';' {
+            proof! {
+                let field = field@;
+                let start = start as int;
+                let end = end as int;
+                assert forall|a: int, b: int| #[trigger] entry_cookie_segment(field, a, b) && start <= b <= end
+                    implies a == start && b == end by {
+                    if b < end {
+                        assert(field[b] != b';');
+                    }
+                    if a < start {
+                        assert(field[start - 1] != b';');
+                    }
+                    if start < a {
+                        assert(field[a - 1] != b';');
+                    }
+                }
+            }
+            let selected = named_entry_cookie_member(&field[start..end], name);
+            if selected.is_some() {
+                proof! {
+                    assert(entry_cookie_segment(field@, start as int, end as int));
+                    assert forall|a: int, b: int| #[trigger] entry_cookie_segment(field@, a, b)
+                        && a < start implies !entry_cookie_has_name(field@.subrange(a, b), name@) by {
+                        if b >= start {
+                            assert(field@[start as int - 1] == b';');
+                        }
+                    }
+                }
+                return selected;
+            }
+            proof! {
+                assert forall|a: int, b: int| #[trigger] entry_cookie_segment(field@, a, b)
+                    && b <= end implies !entry_cookie_has_name(field@.subrange(a, b), name@) by {
+                    if b >= start {
+                        assert(a == start && b == end);
+                    }
+                }
+            }
+            if end == field.len() {
+                return None;
+            }
+            start = end + 1;
+        }
+        end += 1;
+    }
+}
+
+/// Return a cookie member's exact value when its name matches.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_member_rule(member@, name@, result)))]
+pub fn named_entry_cookie_member<'a>(member: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let leading = crate::trim_ows_start(member);
+    let body = crate::trim_ows_end(leading);
+    proof! {
+        let member = member@;
+        let leading = leading@;
+        let body = body@;
+        assert(entry_cookie_trim(member, body));
+        assert forall|trimmed: Seq<u8>| #[trigger] entry_cookie_trim(member, trimmed)
+            implies trimmed == body by {
+            let candidate = choose|candidate: Seq<u8>| crate::leading_ows_rule(member, candidate)
+                && crate::trailing_ows_rule(candidate, trimmed);
+            let p = (member.len() - leading.len()) as int;
+            let q = (member.len() - candidate.len()) as int;
+            if p < q {
+                assert(member[p] == leading[0]);
+                assert(member.subrange(0, q)[p] == member[p]);
+                assert(crate::ows(member[p]));
+            }
+            if q < p {
+                assert(member[q] == candidate[0]);
+                assert(member.subrange(0, p)[q] == member[q]);
+                assert(crate::ows(member[q]));
+            }
+            assert(candidate == leading);
+            let s = body.len() as int;
+            let t = trimmed.len() as int;
+            if s < t {
+                assert(leading[t - 1] == trimmed[t - 1]);
+                assert(leading.subrange(s, leading.len() as int)[t - 1 - s] == leading[t - 1]);
+                assert(crate::ows(leading[t - 1]));
+            }
+            if t < s {
+                assert(leading[s - 1] == body[s - 1]);
+                assert(leading.subrange(t, leading.len() as int)[s - 1 - t] == leading[s - 1]);
+                assert(crate::ows(leading[s - 1]));
+            }
+        }
+    }
+    let length = name.len();
+    if length >= body.len() || body[length] != b'=' {
+        return None;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= length == name.len() < body.len(), body@[length as int] == b'=',
+            crate::leading_ows_rule(member@, leading@),
+            crate::trailing_ows_rule(leading@, body@),
+            forall|trimmed: Seq<u8>| #[trigger] entry_cookie_trim(member@, trimmed) ==> trimmed == body@,
+            forall|j: int| 0 <= j < i ==> #[trigger] body@[j] == name@[j],
+            forall|j: int| 0 <= j < i ==> #[trigger] name@[j] != b'=',
+        decreases length - i
+    ))]
+    while i < length {
+        let expected = name[i];
+        if body[i] != expected || expected == b'=' {
+            return None;
+        }
+        proof! {
+            assert(body@[i as int] == name@[i as int] && name@[i as int] != b'=');
+            assert forall|j: int| 0 <= j <= i implies #[trigger] body@[j] == name@[j] by {}
+            assert forall|j: int| 0 <= j <= i implies #[trigger] name@[j] != b'=' by {}
+        }
+        i += 1;
+    }
+    let value = &body[length + 1..body.len()];
+    proof! {
+        assert(body@ =~= name@ + seq![b'='] + value@);
+        assert(forall|j: int| 0 <= j < name@.len() ==> #[trigger] name@[j] != b'=');
+        assert(entry_cookie_trim(member@, body@));
+        assert(entry_cookie_member_value(member@, name@, value@));
+        assert(entry_cookie_has_name(member@, name@));
+    }
+    Some(value)
 }

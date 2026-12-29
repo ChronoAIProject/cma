@@ -1,11 +1,6 @@
 --- a/src/request_rules_spec.rs
 +++ b/src/request_rules_spec.rs
-@@ -497,5 +497,4 @@
+@@ -497,3 +497,2 @@
      &&& (result.is_some() <==> valid)
 -    &&& (result.is_some() ==> result.unwrap()@ == placement)
--}
--
--}
-+}
-+
-+}
+ }

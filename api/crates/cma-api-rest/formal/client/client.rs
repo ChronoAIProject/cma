@@ -984,4 +984,138 @@ pub fn check_entry_placement(
     assert(accepted.is_some() && accepted.unwrap()@ == placement@ && expired.is_none());
 }
 
+proof fn untrimmed_entry_cookie_member(member: Seq<u8>)
+    requires member.len() == 0
+        || (!cma_api_rest::ows(member[0]) && !cma_api_rest::ows(member[member.len() as int - 1]))
+    ensures cma_api_rest::entry_cookie_trim(member, member),
+        forall|body: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_trim(member, body) ==> body == member
+{
+    let n = member.len() as int;
+    assert(member.subrange(0, n) =~= member);
+    assert(member.subrange(0, 0) =~= Seq::<u8>::empty());
+    assert(member.subrange(n, n) =~= Seq::<u8>::empty());
+    assert(cma_api_rest::entry_cookie_trim(member, member));
+    assert forall|body: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_trim(member, body)
+        implies body == member by {
+        let leading = choose|left: Seq<u8>| cma_api_rest::leading_ows_rule(member, left)
+            && cma_api_rest::trailing_ows_rule(left, body);
+        let start = (member.len() - leading.len()) as int;
+        if start > 0 {
+            assert(member.subrange(0, start)[0] == member[0]);
+            assert(cma_api_rest::ows(member[0]));
+        }
+        assert(leading == member);
+        if body.len() < member.len() {
+            let end = body.len() as int;
+            assert(member.subrange(end, n)[n - 1 - end] == member[n - 1]);
+            assert(cma_api_rest::ows(member[n - 1]));
+        }
+    }
+}
+
+proof fn first_entry_cookie_sample(field: Seq<u8>, name: Seq<u8>)
+    requires field == seq![b'k', b'=', b'1', b';', b'k', b'=', b'2'], name == seq![b'k']
+    ensures cma_api_rest::entry_cookie_segment(field, 0, 3),
+        cma_api_rest::entry_cookie_has_name(field.subrange(0, 3), name),
+        forall|value: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_member_value(field.subrange(0, 3), name, value)
+            ==> value == seq![b'1']
+{
+    use cma_api_rest::{entry_cookie_has_name, entry_cookie_member_value, entry_cookie_trim};
+    let first = field.subrange(0, 3);
+    let expected = seq![b'1'];
+    assert forall|i: int| 0 <= i < 3 implies #[trigger] field[i] != b';' by {
+        assert(field[0] == b'k' && field[1] == b'=' && field[2] == b'1');
+    }
+    assert(first =~= name + seq![b'='] + expected);
+    untrimmed_entry_cookie_member(first);
+    assert(entry_cookie_member_value(first, name, expected));
+    assert(entry_cookie_has_name(first, name));
+    assert forall|value: Seq<u8>| #[trigger] entry_cookie_member_value(first, name, value)
+        implies value == expected by {
+        let body = choose|body: Seq<u8>| #[trigger] entry_cookie_trim(first, body)
+            && body == name + seq![b'='] + value;
+        assert(body == first);
+        assert(value =~= expected);
+    }
+}
+
+pub fn check_entry_cookie_selection() {
+    use cma_api_rest::{
+        entry_cookie_has_name, entry_cookie_member_value, entry_cookie_segment, first_named_entry_cookie,
+    };
+    let field: &[u8] = &[b'k', b'=', b'1', b';', b'k', b'=', b'2'];
+    let name: &[u8] = &[b'k'];
+    let value = first_named_entry_cookie(field, name);
+    proof {
+        assert(name@ =~= seq![b'k']);
+        assert(field@ =~= seq![b'k', b'=', b'1', b';', b'k', b'=', b'2']);
+        first_entry_cookie_sample(field@, name@);
+        assert(value.is_some());
+        let (start, end) = choose|a: int, b: int| #[trigger] entry_cookie_segment(field@, a, b)
+            && entry_cookie_member_value(field@.subrange(a, b), name@, value.unwrap()@)
+            && (forall|earlier: int, last: int| #[trigger] entry_cookie_segment(field@, earlier, last)
+                && earlier < a ==> !entry_cookie_has_name(field@.subrange(earlier, last), name@));
+        assert(start == 0); // checks entry_cookie_selection_rule with check_entry_cookie_selection in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        if end > 3 {
+            assert(field@[3] != b';');
+        }
+        assert(end == 3);
+        assert(value.unwrap()@ =~= seq![b'1']);
+    }
+}
+
+pub fn check_absent_entry_cookie(name: &[u8]) {
+    use cma_api_rest::{entry_cookie_has_name, entry_cookie_segment, first_named_entry_cookie};
+    let refused = first_named_entry_cookie(&[], name);
+    proof {
+        let empty = Seq::<u8>::empty();
+        assert(empty.subrange(0, 0) =~= empty);
+        untrimmed_entry_cookie_member(empty);
+        assert forall|a: int, b: int| #[trigger] entry_cookie_segment(empty, a, b)
+            implies !entry_cookie_has_name(empty.subrange(a, b), name@) by {
+            assert(a == 0 && b == 0);
+        }
+        assert(refused.is_none());
+    }
+}
+
+pub fn check_named_entry_cookie_member(member: &[u8], name: &[u8]) {
+    use cma_api_rest::{entry_cookie_trim, named_entry_cookie_member};
+    let result = named_entry_cookie_member(member, name);
+    proof {
+        if let Some(value) = result {
+            let body = choose|body: Seq<u8>| #[trigger] entry_cookie_trim(member@, body)
+                && body == name@ + seq![b'='] + value@
+                && (forall|i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] != b'=');
+            assert(forall|i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] != b'='); // checks entry_cookie_member_rule with check_named_entry_cookie_member in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        }
+    }
+}
+
+pub fn check_named_entry_cookie_member_present() {
+    use cma_api_rest::named_entry_cookie_member;
+    let member: &[u8] = &[b'k', b'=', b'1'];
+    let name: &[u8] = &[b'k'];
+    let accepted = named_entry_cookie_member(member, name);
+    proof {
+        let field = seq![b'k', b'=', b'1', b';', b'k', b'=', b'2'];
+        assert(member@ =~= field.subrange(0, 3));
+        assert(name@ =~= seq![b'k']);
+        first_entry_cookie_sample(field, name@);
+        assert(accepted.is_some() && accepted.unwrap()@ == seq![b'1']); // checks entry_cookie_member_rule with check_named_entry_cookie_member_present in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    }
+}
+
+pub fn check_named_entry_cookie_member_absent() {
+    use cma_api_rest::{entry_cookie_has_name, named_entry_cookie_member};
+    let name: &[u8] = &[b'k'];
+    let refused = named_entry_cookie_member(&[], name);
+    proof {
+        let empty = Seq::<u8>::empty();
+        untrimmed_entry_cookie_member(empty);
+        assert(!entry_cookie_has_name(empty, name@));
+        assert(refused.is_none());
+    }
+}
+
 }

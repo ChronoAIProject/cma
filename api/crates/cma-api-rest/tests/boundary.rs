@@ -845,6 +845,27 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
         entry_cookie_placement(b"pub_a", b"400x", b"plc_a", 1_000),
         None
     );
+    use cma_api_rest::{first_named_entry_cookie, named_entry_cookie_member};
+    assert_eq!(
+        named_entry_cookie_member(b" k=v=a \t", b"k"),
+        Some(b"v=a".as_slice())
+    );
+    assert_eq!(named_entry_cookie_member(b"k =v", b"k"), None);
+    for (field, name, expected) in [
+        (
+            b" \tk=v=a\t; k=second".as_slice(),
+            b"k".as_slice(),
+            Some(b"v=a".as_slice()),
+        ),
+        (b"k=no; kk=yes", b"kk", Some(b"yes")),
+        (b"k =value", b"k", None),
+        (b"k=  value  ", b"k", Some(b"  value")),
+        (b"k=;k=fresh", b"k", Some(b"")),
+        (b"invalid; other=before; k=after", b"k", Some(b"after")),
+        (b"k=x", b"k=", None),
+    ] {
+        assert_eq!(first_named_entry_cookie(field, name), expected);
+    }
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));

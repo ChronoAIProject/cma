@@ -499,3 +499,43 @@ pub open spec fn entry_placement_rule(
 }
 
 }
+
+verus! {
+
+pub open spec fn entry_cookie_segment(field: Seq<u8>, start: int, end: int) -> bool {
+    &&& 0 <= start <= end <= field.len()
+    &&& (start == 0 || field[start - 1] == b';')
+    &&& (end == field.len() || field[end] == b';')
+    &&& forall|i: int| start <= i < end ==> #[trigger] field[i] != b';'
+}
+
+pub open spec fn entry_cookie_trim(member: Seq<u8>, body: Seq<u8>) -> bool {
+    exists|leading: Seq<u8>| crate::leading_ows_rule(member, leading)
+        && crate::trailing_ows_rule(leading, body)
+}
+
+pub open spec fn entry_cookie_member_value(member: Seq<u8>, name: Seq<u8>, value: Seq<u8>) -> bool {
+    exists|body: Seq<u8>| #[trigger] entry_cookie_trim(member, body)
+        && body == name + seq![b'='] + value
+        && (forall|i: int| 0 <= i < name.len() ==> #[trigger] name[i] != b'=')
+}
+
+pub open spec fn entry_cookie_has_name(member: Seq<u8>, name: Seq<u8>) -> bool {
+    exists|value: Seq<u8>| entry_cookie_member_value(member, name, value)
+}
+
+pub open spec fn entry_cookie_member_rule(member: Seq<u8>, name: Seq<u8>, result: Option<&[u8]>) -> bool {
+    &&& (result.is_some() <==> entry_cookie_has_name(member, name))
+    &&& (result.is_some() ==> entry_cookie_member_value(member, name, result.unwrap()@))
+}
+
+pub open spec fn entry_cookie_selection_rule(field: Seq<u8>, name: Seq<u8>, result: Option<&[u8]>) -> bool {
+    &&& (result.is_some() <==> exists|a: int, b: int| #[trigger] entry_cookie_segment(field, a, b)
+        && entry_cookie_has_name(field.subrange(a, b), name))
+    &&& (result.is_some() ==> exists|a: int, b: int| #[trigger] entry_cookie_segment(field, a, b)
+        && entry_cookie_member_value(field.subrange(a, b), name, result.unwrap()@)
+        && (forall|earlier: int, last: int| #[trigger] entry_cookie_segment(field, earlier, last)
+            && earlier < a ==> !entry_cookie_has_name(field.subrange(earlier, last), name)))
+}
+
+}
