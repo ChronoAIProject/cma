@@ -1,10 +1,16 @@
 //! Public-boundary foundations retained while the resource APIs are rebuilt.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 #[path = "../../cma-api-tools/src/a2a/mod.rs"]
 pub mod a2a;
 pub mod agent_page;
 #[path = "../../cma-api-conversation/src/agent_v2/mod.rs"]
 pub mod agent_v2;
+#[path = "../../cma-api-conversation/src/decimal_cursor.rs"]
+mod decimal_cursor;
+#[path = "../../cma-api-conversation/src/replay_rules.rs"]
+mod replay_rules;
 #[path = "../../cma-api-conversation/src/agui/mod.rs"]
 pub mod agui;
 pub mod auth;
@@ -12,6 +18,8 @@ mod conversation;
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
 mod durable_recovery;
+#[path = "../../cma-api-tools/src/request_rules.rs"]
+mod request_rules;
 #[path = "../../cma-api-tools/src/mcp/mod.rs"]
 pub mod mcp;
 mod model_budget_problem;

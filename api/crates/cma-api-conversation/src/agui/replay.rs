@@ -47,6 +47,8 @@ use super::events::{ending, project_bounded as project, AguiEvent};
 
 #[path = "replay_legacy.rs"]
 mod legacy;
+use crate::decimal_cursor::parse_decimal;
+use crate::replay_rules::{agui_query_position, agui_reconnect_position};
 use crate::{
     conversation::{failure, read_failure},
     AgentConversationState, AuthenticatedCaller, AuthenticatedResourceCaller,
@@ -65,21 +67,7 @@ pub(super) struct ReplayQuery {
 
 impl ReplayQuery {
     fn position(&self) -> Option<(u64, Option<u64>)> {
-        let Some(turn) = self.turn_id else {
-            return self
-                .last_seq_no
-                .is_none()
-                .then_some((self.starting_after.unwrap_or(0), None));
-        };
-        let start = turn.checked_sub(1)?;
-        let after = match (self.starting_after, self.last_seq_no) {
-            (Some(global), Some(local)) if start.checked_add(local) == Some(global) => global,
-            (Some(_), Some(_)) => return None,
-            (Some(global), None) if global >= start => global,
-            (Some(_), None) => return None,
-            (None, local) => start.checked_add(local.unwrap_or(0))?,
-        };
-        Some((after, Some(turn)))
+        agui_query_position(self.starting_after, self.turn_id, self.last_seq_no)
     }
     /// Resolve replay cursor, giving a valid `Last-Event-ID` header precedence
     /// over any original query cursor (`starting_after` / `last_seq_no`) so
@@ -93,21 +81,11 @@ impl ReplayQuery {
                     return None;
                 }
                 let raw = value.to_str().ok()?;
-                Some(super::launch_companion::parse_decimal(raw)?)
+                Some(parse_decimal(raw)?)
             }
         };
         let (query_after, turn) = self.position()?;
-        let after = match (header, turn) {
-            (Some(h), Some(turn)) => {
-                let start = turn.checked_sub(1)?;
-                if h < start {
-                    return None;
-                }
-                h
-            }
-            (Some(h), None) => h,
-            (None, _) => query_after,
-        };
+        let after = agui_reconnect_position(query_after, turn, header)?;
         Some((self, (after, turn)))
     }
 }

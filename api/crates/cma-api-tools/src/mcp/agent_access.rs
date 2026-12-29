@@ -16,6 +16,8 @@ use layer2_core::sandbox::agent_access_tool::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::request_rules::{classify_frame, document_request_body_limit, Frame};
+
 mod catalog;
 mod computer_recovery;
 mod deliverables;
@@ -27,7 +29,11 @@ mod reply;
 #[cfg(test)]
 mod tests;
 const VERSION: &str = "2025-06-18";
-const BODY_LIMIT: usize = 6 * layer2_core::document_artifacts::MAX_DOCUMENT_BYTES + 16 * 1024;
+const BODY_LIMIT: usize =
+    match document_request_body_limit(layer2_core::document_artifacts::MAX_DOCUMENT_BYTES) {
+        Some(limit) => limit,
+        None => panic!("MCP document request limit must fit in usize"),
+    };
 const DEADLINE: Duration = Duration::from_secs(15);
 
 pub use computer_recovery::ComputerRecoveryTools;
@@ -215,24 +221,30 @@ async fn accept(state: &AccessState, request: Request) -> Response {
             .get("name")
             .and_then(Value::as_str)
             .is_some_and(|name| matches!(name, "publish_document" | "update_document"));
-    if !document_call && bytes.len() > 16 * 1024 {
-        return http_error(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "MCP request body is too large",
-        );
-    }
-    if rpc.jsonrpc != "2.0"
-        || rpc.method.is_empty()
-        || rpc.method.len() > 128
-        || (!rpc.params.is_null() && !rpc.params.is_object())
-        || rpc.id.as_ref().is_some_and(|id| {
-            (!id.is_string() && !id.is_i64() && !id.is_u64())
-                || id
-                    .as_str()
-                    .is_some_and(|id| id.len() > 128 || id.chars().any(char::is_control))
-        })
-    {
-        return rpc_error(Value::Null, -32600, "Invalid JSON-RPC request");
+    let id_ok = rpc.id.as_ref().is_none_or(|id| {
+        (id.is_string() || id.is_i64() || id.is_u64())
+            && id
+                .as_str()
+                .is_none_or(|id| id.len() <= 128 && !id.chars().any(char::is_control))
+    });
+    match classify_frame(
+        bytes.len(),
+        document_call,
+        rpc.jsonrpc == "2.0",
+        rpc.method.len(),
+        rpc.params.is_null() || rpc.params.is_object(),
+        id_ok,
+    ) {
+        Frame::Accepted => {}
+        Frame::TooLarge => {
+            return http_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "MCP request body is too large",
+            );
+        }
+        Frame::InvalidRequest => {
+            return rpc_error(Value::Null, -32600, "Invalid JSON-RPC request");
+        }
     }
     let recovery = rpc.method == "tools/call"
         && rpc.params.get("name").and_then(Value::as_str) == Some(computer_recovery::NAME);

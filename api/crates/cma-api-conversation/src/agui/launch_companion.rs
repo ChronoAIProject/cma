@@ -23,6 +23,7 @@ use layer2_core::{
 };
 use serde::Deserialize;
 
+use crate::decimal_cursor::parse_decimal;
 use crate::{
     rest::{is_embed_identifier, problem_document, problem_response, LaunchEventView},
     AuthenticatedCaller,
@@ -199,17 +200,6 @@ fn last_event_id(headers: &HeaderMap) -> Result<Option<u64>, CompanionProblem> {
     parse_decimal(value)
         .ok_or(CompanionProblem::InvalidQuery)
         .map(Some)
-}
-
-pub(super) fn parse_decimal(value: &str) -> Option<u64> {
-    if value == "0" {
-        return Some(0);
-    }
-    let bytes = value.as_bytes();
-    if !matches!(bytes.first(), Some(b'1'..=b'9')) || !bytes.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    value.parse().ok()
 }
 
 fn parse_limit(value: &str) -> Option<u16> {

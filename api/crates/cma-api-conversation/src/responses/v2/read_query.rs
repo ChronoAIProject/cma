@@ -1,4 +1,5 @@
 use super::{error, routes::output::OutputQuery};
+use crate::replay_rules::{responses_replay_cursor, ReplayHeader, ReplayRefusal};
 use axum::{
     extract::{rejection::QueryRejection, Query},
     http::{HeaderMap, Uri},
@@ -30,48 +31,35 @@ pub(super) fn replay_cursor(
     query: Result<Query<ReplayQuery>, QueryRejection>,
     headers: &HeaderMap,
 ) -> Result<Option<u64>, Box<Response>> {
-    let Ok(Query(query)) = query else {
-        return Err(Box::new(error::field(
-            "query",
-            "invalid_replay_cursor",
-            "Only starting_after is supported by this replay extension.",
-        )));
-    };
-    if headers.get_all("last-event-id").iter().count() > 1 {
-        return Err(Box::new(error::field(
-            "Last-Event-ID",
-            "invalid_replay_cursor",
-            "Supply one Last-Event-ID cursor.",
-        )));
-    }
-    let header = match headers.get("last-event-id") {
-        None => None,
-        Some(value) => match value
+    let query = query.map(|Query(query)| query.starting_after).map_err(|_| ());
+    let mut values = headers.get_all("last-event-id").iter();
+    let header = match values.next() {
+        None => ReplayHeader::Missing,
+        Some(_) if values.next().is_some() => ReplayHeader::Multiple,
+        Some(value) => value
             .to_str()
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
-        {
-            Some(value) => Some(value),
-            None => {
-                return Err(Box::new(error::field(
-                    "Last-Event-ID",
-                    "invalid_replay_cursor",
-                    "Last-Event-ID must be an unsigned event sequence number.",
-                )))
-            }
-        },
+            .map_or(ReplayHeader::Invalid, ReplayHeader::Sequence),
     };
-    if header
-        .zip(query.starting_after)
-        .is_some_and(|(a, b)| a != b)
-    {
-        return Err(Box::new(error::field(
-            "starting_after",
-            "invalid_replay_cursor",
-            "The query cursor and Last-Event-ID must agree.",
-        )));
-    }
-    Ok(query.starting_after.or(header))
+    responses_replay_cursor(query, header).map_err(|refusal| {
+        let (field, message) = match refusal {
+            ReplayRefusal::Query => (
+                "query",
+                "Only starting_after is supported by this replay extension.",
+            ),
+            ReplayRefusal::MultipleHeaders => ("Last-Event-ID", "Supply one Last-Event-ID cursor."),
+            ReplayRefusal::InvalidHeader => (
+                "Last-Event-ID",
+                "Last-Event-ID must be an unsigned event sequence number.",
+            ),
+            ReplayRefusal::Disagreement => (
+                "starting_after",
+                "The query cursor and Last-Event-ID must agree.",
+            ),
+        };
+        Box::new(error::field(field, "invalid_replay_cursor", message))
+    })
 }
 
 pub(super) fn output(
