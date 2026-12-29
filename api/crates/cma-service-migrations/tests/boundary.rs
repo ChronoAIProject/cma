@@ -1072,3 +1072,54 @@ async fn migration_marker_checks_typed_versions() {
         .unwrap());
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn legacy_observer_requires_a_consistent_completion_fence() {
+    use cma_service_migrations::Runner;
+    use mongodb::{bson::DateTime, Client};
+
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let db = client.database(&format!(
+        "migration_boundary_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let runner = Runner::new(&db, "fixture_ledger", SERVICE, &[MANIFEST]);
+    let ledger = db.collection::<Document>("fixture_ledger");
+    ledger
+        .insert_many([
+            doc! {
+                "_id": "runner", "schema": 1_i32, "kind": "lock", "service": SERVICE,
+                "fence": 7_i64, "expires_at": DateTime::from_millis(i64::MAX),
+                "holder": ATTEMPT, "active": "fixture-v1", "checksum": CHECKSUM,
+                "pending": false, "strict": false,
+            },
+            doc! {
+                "_id": ATTEMPT, "schema": 1_i32, "kind": "attempt", "service": SERVICE,
+                "migration": "fixture-v1", "checksum": CHECKSUM, "legacy": true,
+                "fence": 7_i64, "outcome": "completed", "effect_dispatched": false,
+                "finished_at": DateTime::from_millis(1),
+            },
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        runner
+            .legacy_startup(
+                MANIFEST,
+                || async { panic!("an active equal-fence lock must fail before inspection") },
+                async { panic!("the observer must not dispatch a competing migration") },
+            )
+            .await,
+        Err("competing migration completion unavailable")
+    );
+    assert_eq!(
+        ledger
+            .count_documents(doc! {"kind":"attempt"})
+            .await
+            .unwrap(),
+        1
+    );
+    db.drop().await.unwrap();
+}

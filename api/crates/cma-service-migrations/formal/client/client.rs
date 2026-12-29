@@ -235,3 +235,26 @@ pub fn check_marker_versions() {
 }
 
 }
+
+verus! {
+
+pub fn check_completion_observer() {
+    let equal = cma_service_migrations::observes_completed_lease(Some(3), 3,
+        cma_service_migrations::CompletionLock::Active {
+            different_manifest: true, checksum_matches: true, has_holder: true,
+        });
+    assert(!equal); // checks completion_observer_rule as completion-observer with check_completion_observer in legacy_observer_requires_a_consistent_completion_fence
+    let later = cma_service_migrations::observes_completed_lease(Some(4), 3,
+        cma_service_migrations::CompletionLock::Active {
+            different_manifest: true, checksum_matches: true, has_holder: true,
+        });
+    let idle = cma_service_migrations::observes_completed_lease(Some(3), 3,
+        cma_service_migrations::CompletionLock::Idle {
+            holder_empty: true, no_pending_effect: true,
+        });
+    let invalid = cma_service_migrations::observes_completed_lease(Some(4), 3,
+        cma_service_migrations::CompletionLock::Invalid);
+    assert(later && idle && !invalid);
+}
+
+}
