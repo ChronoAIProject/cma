@@ -11,8 +11,6 @@ mod calendar;
 use calendar::*;
 
 #[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
 include!("clock_spec.rs");
 
 /// A given instant as RFC 3339 in UTC.
