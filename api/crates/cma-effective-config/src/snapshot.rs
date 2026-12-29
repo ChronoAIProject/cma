@@ -37,21 +37,20 @@ pub struct StartupMetadata {
 }
 
 impl StartupMetadata {
-    // formal: core — Supply the current clock and a fresh UUID to the existing checked metadata constructor. | snapshot::valid_build_revision
+    // formal: core — Supply the current clock and a fresh UUID to the existing checked metadata constructor. | snapshot::canonical_build_revision
     pub fn current(build_revision: &str) -> Result<Self, EncodeError> {
         Self::at(build_revision, Uuid::new_v4(), OffsetDateTime::now_utc())
     }
 
-    // formal: core — Publish the lowercased full ASCII hex revision or "unknown". | snapshot::valid_build_revision
+    // formal: core — Publish the normalized revision or the fallback and format the supplied capture time in UTC. | snapshot::canonical_build_revision
     pub fn at(
         build_revision: &str,
         snapshot_id: Uuid,
         captured_at: OffsetDateTime,
     ) -> Result<Self, EncodeError> {
-        let build_revision = if valid_build_revision(build_revision.as_bytes()) {
-            build_revision.to_ascii_lowercase()
-        } else {
-            "unknown".into()
+        let build_revision = match canonical_build_revision(build_revision.as_bytes()) {
+            Some(bytes) => String::from_utf8(bytes).map_err(|_| EncodeError::Metadata)?,
+            None => "unknown".into(),
         };
         let captured_at = captured_at
             .to_offset(time::UtcOffset::UTC)
@@ -90,6 +89,34 @@ pub fn valid_build_revision(bytes: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+// Rule — Preserve every digit and lowercase every hex letter of a full revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(revision => ensures crate::checked_build_revision::canonical_revision_rule(bytes@, revision)))]
+pub fn canonical_build_revision(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !valid_build_revision(bytes) {
+        return None;
+    }
+    let mut revision = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= bytes.len(),
+            revision@.len() == index,
+            forall |position: int| 0 <= position < index ==>
+                #[trigger] revision@[position] == crate::checked_build_revision::lower_hex(bytes@[position]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        revision.push(if (b'A'..=b'F').contains(&byte) {
+            byte + 32
+        } else {
+            byte
+        });
+        index += 1;
+    }
+    Some(revision)
 }
 
 #[derive(Serialize)]
@@ -155,7 +182,7 @@ pub trait SnapshotReader: Send + Sync {
 pub struct StartupSnapshotCell(OnceLock<Arc<SanitizedSnapshot>>);
 
 impl StartupSnapshotCell {
-    // formal: no decision — Initialize an empty startup publication cell.
+    // formal: blocked — Initialize an empty startup publication cell. | OnceLock | The library constructor has no resolved call body in the inventory. | observation::snapshot_installation_returns_the_original_bytes_and_first_identity
     pub const fn new() -> Self {
         Self(OnceLock::new())
     }

@@ -192,6 +192,23 @@ pub fn check_build_revision(bytes: &[u8]) {
     assert(accepted == ((input.len() == 40 || input.len() == 64) && !invalid_byte)); // checks build_revision_rule as build_revision with check_build_revision in snapshot_metadata_accepts_only_full_ascii_hex_revisions
 }
 
+pub fn check_canonical_revision(input: &[u8]) {
+    let result = revision::canonical_build_revision(input);
+    let ghost exact = match &result {
+        Some(output) => {
+            &&& output@.len() == input@.len()
+            &&& forall |index: int| 0 <= index < input@.len() ==>
+                #[trigger] output@[index] == if 65 <= input@[index] <= 70 {
+                    (input@[index] + 32) as u8
+                } else {
+                    input@[index]
+                }
+        },
+        None => !revision::build_revision_rule(input@, true),
+    };
+    assert(exact); // checks canonical_revision_rule as canonical_revision with check_canonical_revision in snapshot_metadata_accepts_only_full_ascii_hex_revisions
+}
+
 proof fn build_revision_boundaries() {
     let forty = Seq::new(40, |_: int| b'F');
     let sixty_four = Seq::new(64, |_: int| b'0');
