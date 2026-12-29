@@ -185,6 +185,50 @@ items = [
     "command_ledger::replay_decision",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether an admitted command can drive the retained Sandbox and Agent states, target turn, and claim."
+items = [
+    "readiness",
+    "readiness::CommandTarget",
+    "readiness::CommandTarget::Control",
+    "readiness::CommandTarget::Message",
+    "readiness::LineageFacts",
+    "readiness::LineageFacts::active_turn",
+    "readiness::LineageFacts::agent",
+    "readiness::LineageFacts::command",
+    "readiness::LineageFacts::command_order",
+    "readiness::LineageFacts::pre_restart_order",
+    "readiness::LineageFacts::sandbox",
+    "readiness::LineageFacts::stop_requested",
+    "readiness::LineageFacts::unsettled_first_message",
+    "readiness::LineageReadiness",
+    "readiness::LineageReadiness::Eligible",
+    "readiness::LineageReadiness::NeedsPreparation",
+    "readiness::LineageReadiness::TargetTurnChanged",
+    "readiness::LineageReadiness::Unavailable",
+    "readiness::LineageReadiness::WaitingForActiveTurn",
+    "readiness::control_target_is_current",
+    "readiness::PreparationRoute",
+    "readiness::PreparationRoute::AuthorizeRevival",
+    "readiness::PreparationRoute::NoPreparation",
+    "readiness::PreparationRoute::RecheckStartup",
+    "readiness::PreparationRoute::RefuseChannel",
+    "readiness::ReadbackIdentity",
+    "readiness::ReadbackIdentity::key",
+    "readiness::ReadbackIdentity::target_turn",
+    "readiness::ReadbackState",
+    "readiness::ReadbackState::dispatched",
+    "readiness::ReadbackState::same_claim",
+    "readiness::ReadbackState::same_receipt",
+    "readiness::ReadbackState::terminal",
+    "readiness::ReadbackState::valid",
+    "readiness::dispatchable_readback",
+    "readiness::equal_target_turn",
+    "readiness::lineage_readiness",
+    "readiness::preparation_route",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

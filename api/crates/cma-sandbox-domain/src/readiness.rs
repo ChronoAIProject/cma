@@ -1,4 +1,4 @@
-use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use crate::status::{AgentStatus, SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

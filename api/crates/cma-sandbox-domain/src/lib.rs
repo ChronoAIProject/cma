@@ -6,6 +6,7 @@ pub mod admission;
 pub mod command_ledger;
 mod error;
 pub mod placement;
+pub mod readiness;
 pub mod status;
 
 pub use error::SandboxModelError;

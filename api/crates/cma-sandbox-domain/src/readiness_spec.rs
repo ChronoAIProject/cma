@@ -8,7 +8,7 @@ pub open spec fn current_control_target(target: Option<u64>, current: Option<u64
 }
 
 pub open spec fn retained_lineage(facts: &LineageFacts) -> bool {
-    &&& cma_sandbox_domain::status::agent_live(facts.agent, true)
+    &&& crate::status::agent_live(facts.agent, true)
     &&& !facts.stop_requested
     &&& !(facts.sandbox is Failed || facts.sandbox is Retiring || facts.sandbox is Retired)
     &&& (facts.pre_restart_order is Some ==> facts.pre_restart_order->Some_0 < facts.command_order)

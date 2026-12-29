@@ -239,3 +239,4 @@ mod admission_cases;
 mod placement_cases;
 
 mod command_ledger_cases;
+mod command_readiness_cases;
