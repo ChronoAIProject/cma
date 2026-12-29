@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -405,7 +405,7 @@
+@@ -421,7 +421,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retention_rule(enabled, empty, result)))]
  pub fn retention_mode(enabled: bool, empty: bool) -> RetentionMode {

@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn lease_observation_rule(
+ pub open spec fn measured_lease_batch_rule(limit: u32, window: &LeaseWindow, in_flight: u32, result: u32) -> bool {

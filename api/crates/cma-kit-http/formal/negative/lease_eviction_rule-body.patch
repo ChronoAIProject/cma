@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -314,7 +314,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_eviction_rule(owners, expired, result)))]
+ pub fn lease_evictable(owners: usize, expired: Option<bool>) -> bool {
+-    owners == 1 && matches!(expired, Some(true))
++    matches!(expired, Some(true))
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

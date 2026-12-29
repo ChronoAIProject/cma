@@ -1,8 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -332,6 +332,6 @@
-         } else {
-             arrivals.saturating_add(1)
+@@ -348,6 +348,6 @@
+             },
+             previous_arrivals,
          },
 -        discard: expires.is_some(),
 +        discard: matches!(expires, Some(elapsed) if elapsed > 0),

@@ -2,6 +2,16 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_measured_lease_batch_rule() {
+    let actual = measured_lease_batch(600, &LeaseWindow { arrivals: 30, previous_arrivals: 6 }, 1);
+    assert(actual == 6); // checks measured_lease_batch_rule with check_measured_lease_batch_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_lease_eviction_rule() {
+    let actual = lease_evictable(2, Some(true));
+    assert(!actual); // checks lease_eviction_rule with check_lease_eviction_rule in lease_batch_charges_literal_token_counts
+}
+
 pub fn check_adjacent_client_rule() {
     let actual = adjacent_client_index(2);
     assert(actual == Some(1)); // checks adjacent_client_rule with check_adjacent_client_rule in forwarded_peer_precedence_and_network_prefix
@@ -63,8 +73,8 @@ pub fn check_discard_rule() {
 }
 
 pub fn check_lease_observation_rule() {
-    let actual = lease_observation(90_000_000_000, Some(0), 4, 9);
-    assert(actual.rotate && actual.discard && actual.history == 4 && actual.arrivals == 1); // checks lease_observation_rule with check_lease_observation_rule in lease_batch_charges_literal_token_counts
+    let actual = lease_observation(90_000_000_000, Some(0), &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
+    assert(actual.rotate && actual.discard && actual.window.previous_arrivals == 4 && actual.window.arrivals == 1); // checks lease_observation_rule with check_lease_observation_rule in lease_batch_charges_literal_token_counts
 }
 
 pub fn check_corroboration_rule() {

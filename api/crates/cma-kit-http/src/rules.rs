@@ -302,35 +302,51 @@ pub fn discard_plan(old_balance: u32) -> (u64, u32) {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LeaseWindow {
+    pub arrivals: u32,
+    pub previous_arrivals: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures measured_lease_batch_rule(limit, window, in_flight, result)))]
+pub fn measured_lease_batch(limit: u32, window: &LeaseWindow, in_flight: u32) -> u32 {
+    lease_batch(limit, window.previous_arrivals, in_flight)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_eviction_rule(owners, expired, result)))]
+pub fn lease_evictable(owners: usize, expired: Option<bool>) -> bool {
+    owners == 1 && matches!(expired, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LeaseObservation {
     pub rotate: bool,
-    pub history: u32,
-    pub arrivals: u32,
+    pub window: LeaseWindow,
     pub discard: bool,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_observation_rule(age_nanos, expires, arrivals, history, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_observation_rule(age_nanos, expires, window, result)))]
 pub fn lease_observation(
     age_nanos: u128,
     expires: Option<u128>,
-    arrivals: u32,
-    history: u32,
+    window: &LeaseWindow,
 ) -> LeaseObservation {
     let rotate = age_nanos >= 90_000_000_000;
-    let history = if !rotate {
-        history
+    let previous_arrivals = if !rotate {
+        window.previous_arrivals
     } else if age_nanos < 180_000_000_000 {
-        arrivals
+        window.arrivals
     } else {
         0
     };
     LeaseObservation {
         rotate,
-        history,
-        arrivals: if rotate {
-            1
-        } else {
-            arrivals.saturating_add(1)
+        window: LeaseWindow {
+            arrivals: if rotate {
+                1
+            } else {
+                window.arrivals.saturating_add(1)
+            },
+            previous_arrivals,
         },
         discard: expires.is_some(),
     }

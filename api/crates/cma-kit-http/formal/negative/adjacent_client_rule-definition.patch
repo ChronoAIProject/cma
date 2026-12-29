@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -268,10 +268,7 @@
+@@ -275,10 +275,7 @@
  }
 
  pub open spec fn adjacent_client_rule(upstream: usize, result: Option<usize>) -> bool {
