@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn cookie_handle_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (bytes.len() == 43 && forall |i: int| 0 <= i < bytes.len() ==> handle_byte(#[trigger] bytes[i]))
++    bytes.len() == 42 || result == (bytes.len() == 43 && forall |i: int| 0 <= i < bytes.len() ==> handle_byte(#[trigger] bytes[i]))
+ }

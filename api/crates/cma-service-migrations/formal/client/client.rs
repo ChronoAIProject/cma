@@ -2,11 +2,79 @@ use cma_service_migrations::{
     accepts_completion_link, accepts_readonly_get_parameter_privilege, check_release_identity,
     completed_attempt_rule, completion_link_rule, is_lower_hex, lower_hex_rule,
     matches_completed_attempt, matches_receipt_identity, readonly_get_parameter_rule,
-    receipt_identity_rule, release_identity_rule,
+    receipt_identity_rule, release_identity_rule, plan_claim, ClaimStep,
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn validate_release_uses_the_final_repository_segment(release: &cma_service_migrations::Release, service: &str) {
+    let returned = release.validate(service);
+    let ghost expected = cma_service_migrations::release_bytes_result(
+        release.source.spec_bytes(), release.image.spec_bytes(), service.spec_bytes(),
+    );
+    assert(returned == expected); // checks release_validate_rule as release-validate with validate_release_uses_the_final_repository_segment in release_validate_boundaries
+}
+
+pub fn check_effect_outcome() {
+    use cma_service_migrations::{effect_outcome, EffectReply};
+    let uncertain = effect_outcome(EffectReply::DriverError {
+        server_refusal: true, unknown_commit: true, retryable_write: false,
+    });
+    assert(uncertain.is_none()); // checks effect_outcome_rule as effect-outcome with check_effect_outcome in tests::startup_refuses_own_unresolved_final_marker_and_observes_only_fenced_completion
+    let definite = effect_outcome(EffectReply::DriverError {
+        server_refusal: true, unknown_commit: false, retryable_write: false,
+    });
+    assert(definite == Some("server_refused"));
+}
+
+pub fn check_shared_resource() {
+    let accepted = cma_service_migrations::accepts_shared_resource(2, Some("own"), "own");
+    let foreign = cma_service_migrations::accepts_shared_resource(2, Some("other"), "own");
+    let extra = cma_service_migrations::accepts_shared_resource(3, Some("own"), "own");
+    assert(accepted && !foreign && !extra); // checks shared_resource_rule as shared-resource with check_shared_resource in mongodb_authority_boundaries
+}
+
+pub fn check_single_authenticated_user() {
+    let absent = cma_service_migrations::one_authenticated_user(0);
+    let exact = cma_service_migrations::one_authenticated_user(1);
+    let multiple = cma_service_migrations::one_authenticated_user(2);
+    assert(!absent && exact && !multiple); // checks one_authenticated_user_rule as one-authenticated-user with check_single_authenticated_user in mongodb_authority_boundaries
+}
+
+pub fn check_required_action_coverage() {
+    let grants: &[(&str, &str)] = &[("", "find"), ("ledger", "insert")];
+    proof {
+        reveal_strlit("");
+        reveal_strlit("find");
+        reveal_strlit("ledger");
+        reveal_strlit("insert");
+        reveal_strlit("other");
+        assert(grants@ =~= seq![("", "find"), ("ledger", "insert")]);
+        assert(cma_service_migrations::grant_covers(grants@[0], "ledger", "find"));
+        assert forall |i: int| 0 <= i < grants@.len()
+            implies !cma_service_migrations::grant_covers(#[trigger] grants@[i], "other", "insert") by {};
+    }
+    let wide = cma_service_migrations::covers_required_action(grants, "ledger", "find");
+    let wrong = cma_service_migrations::covers_required_action(grants, "other", "insert");
+    assert(wide && !wrong); // checks required_action_rule as required-action with check_required_action_coverage in mongodb_authority_boundaries
+}
+
+pub fn check_manifest_checksum() {
+    let accepted = cma_service_migrations::validate_manifest_checksum("same", "same");
+    let drift = cma_service_migrations::validate_manifest_checksum("registered", "different");
+    assert(accepted == Ok(()) && drift == Err("manifest definition drift")); // checks manifest_checksum_rule as manifest-checksum with check_manifest_checksum in tests::dry_run_partial_ddl_rerun_and_drift
+}
+
+pub fn check_reviewed_drain_evidence(evidence: &str) {
+    let result = cma_service_migrations::validate_evidence(evidence);
+    let ghost blank = forall |i: int| 0 <= i < evidence@.len() ==> (#[trigger] evidence@[i]).is_whitespace();
+    let ghost expected = if blank || evidence.spec_bytes().len() > 2048 {
+        Err("a bounded reviewed drain evidence reference is required")
+    } else { Ok(()) };
+    assert(result == expected); // checks drain_evidence_rule as drain-evidence with check_reviewed_drain_evidence in migration_followup_requires_a_completion_receipt
+}
 
 pub fn check_receipt_identity() {
     let accepted = matches_receipt_identity(true, true, true, true);
@@ -215,6 +283,20 @@ pub fn check_claim_order() {
     assert(duplicate == Err("migration already completed; rerun status")); // checks claim_order_rule as claim-order with check_claim_order in migration_followup_requires_a_completion_receipt
     assert(premature == Err("migration completion is required before follow-up preparation"));
     assert(initial == Ok(()) && followup == Ok(()));
+}
+
+pub fn check_claim_plan() {
+    let prerequisites: &[&str] = &["first", "second"];
+    let strict = plan_claim(prerequisites, false, false);
+    assert(strict.prerequisites@ == seq!["first", "second"]); // checks claim_plan_rule as claim-plan with check_claim_plan in migration_followup_requires_a_completion_receipt
+    assert(strict.steps@ == seq![ClaimStep::CheckHistory, ClaimStep::CheckCompletion(false),
+        ClaimStep::AcquireLease(true), ClaimStep::InterruptOlderAttempts, ClaimStep::InsertAttempt { legacy: false }]);
+    let followup = plan_claim(prerequisites, false, true);
+    assert(followup.steps@ == strict.steps@.update(1, ClaimStep::CheckCompletion(true)));
+    let legacy = plan_claim(prerequisites, true, false);
+    assert(legacy.prerequisites@.len() == 0);
+    assert(legacy.steps@ == seq![ClaimStep::CheckHistory, ClaimStep::AcquireLease(false),
+        ClaimStep::InterruptOlderAttempts, ClaimStep::InsertAttempt { legacy: true }]);
 }
 
 }

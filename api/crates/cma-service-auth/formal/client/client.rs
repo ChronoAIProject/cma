@@ -82,4 +82,18 @@ pub fn check_bearer_header_bounds() {
     assert(!unprefixed_key);
 }
 
+pub fn bearer_header_requires_the_literal_scheme() {
+    let header: &[u8] = &[b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'x'];
+    let accepted = cma_service_auth::accepts_bearer_header(header, false);
+    assert(accepted); // checks bearer_header_rule as bearer-header with bearer_header_requires_the_literal_scheme in authority::bearer_header_bounds
+    let malformed: &[u8] = &[b'b', b'e', b'a', b'r', b'e', b'r', b' ', b'x'];
+    let refused = cma_service_auth::accepts_bearer_header(malformed, false);
+    assert(!refused);
 }
+
+}
+
+#[path = "principals.rs"]
+mod principals;
+#[path = "lookup.rs"]
+mod lookup;

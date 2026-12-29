@@ -1,11 +1,113 @@
-use cma_codex_acp::{
+use cma_codex_acp::{is_valid_server_name, ModePreset,
     buffered_frame_fits, classify_message, is_valid_open_completion_challenge,
     open_completion_challenge_rule, route_prompt_frame, rpc_id_text_rule, MessageKind, PromptRoute, RpcId,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+#[path = "session_open_client.rs"]
+mod session_open;
+
 verus! {
+
+pub fn auto_retains_explicit_approval_and_workspace_confinement() {
+    let approval = ModePreset::Auto.approval_policy();
+    let sandbox = ModePreset::Auto.sandbox_mode();
+    assert(approval@ == "on-request"@); // checks approval_policy_rule as approval-policy with auto_retains_explicit_approval_and_workspace_confinement in acp_modes_keep_their_native_permission_and_sandbox_policy
+    assert(sandbox@ == "workspace-write"@); // checks sandbox_mode_rule as sandbox-mode with auto_retains_explicit_approval_and_workspace_confinement in acp_modes_keep_their_native_permission_and_sandbox_policy
+}
+
+pub fn mode_id_is_exact() {
+    let parsed = ModePreset::from_id("auto");
+    let id = ModePreset::Auto.id();
+    assert(parsed == Some(ModePreset::Auto)); // checks mode_id_rule as mode-id-parse with mode_id_is_exact in acp_modes_keep_their_native_permission_and_sandbox_policy
+    assert(id@ == "auto"@); // checks mode_id_format_rule as mode-id-format with mode_id_is_exact in acp_modes_keep_their_native_permission_and_sandbox_policy
+}
+
+pub fn native_mode_needs_exact_sandbox_and_approval() {
+    let agent = cma_codex_acp::mode_from_native_policy("never", "dangerFullAccess");
+    let fallback = cma_codex_acp::mode_from_native_policy("never", "workspaceWrite");
+    assert(agent == ModePreset::AgentFullAccess && fallback == ModePreset::Auto); // checks default_mode_rule as native-mode with native_mode_needs_exact_sandbox_and_approval in acp_modes_keep_their_native_permission_and_sandbox_policy
+}
+
+pub fn server_names_have_bounded_ascii_spelling(name: &str) {
+    let valid = is_valid_server_name(name);
+    let ghost bytes = name.spec_bytes();
+    let ghost spelling = forall |i: int| 0 <= i < bytes.len() ==> {
+        let byte = #[trigger] bytes[i];
+        (65 <= byte <= 90) || (97 <= byte <= 122) || (48 <= byte <= 57) || byte == 95 || byte == 45
+    };
+    assert(valid == (bytes.len() > 0 && bytes.len() <= 64 && spelling)); // checks server_name_rule as server-name with server_names_have_bounded_ascii_spelling in binding_server_name_spelling
+}
+
+pub fn binding_requires_a_protected_http_server() {
+    let ordinary: &[(&str, Option<&str>)] = &[("ordinary", Some("http"))];
+    let approved = cma_codex_acp::valid_binding_servers(ordinary);
+    assert(!approved); // checks binding_servers_rule as binding-servers with binding_requires_a_protected_http_server in binding_server_name_spelling
+}
+
+pub fn turn_routing_checks_both_identifiers() {
+    let right = cma_codex_acp::matches_bound_turn((Some("thread"), Some("turn")), ("thread", "turn"));
+    let wrong = cma_codex_acp::matches_bound_turn((Some("different"), Some("turn")), ("thread", "turn"));
+    assert(right && !wrong); // checks turn_identity_rule as turn-identity with turn_routing_checks_both_identifiers in prompt_buffer_routing_and_limits
+}
+
+pub fn receipt_uses_lowercase_hex(value: &str) {
+    let valid = cma_codex_acp::is_valid_receipt(value);
+    let ghost bytes = value.spec_bytes();
+    let ghost exact = bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> {
+        let b = #[trigger] bytes[i];
+        (b'0' <= b <= b'9') || (b'a' <= b <= b'f')
+    };
+    assert(valid == exact); // checks receipt_rule as stop-receipt with receipt_uses_lowercase_hex in open_and_stop_identifiers_keep_their_wire_grammars
+}
+
+pub fn digest_requires_an_exact_version(value: &str) {
+    let valid = cma_codex_acp::is_valid_digest(value);
+    let ghost bytes = value.spec_bytes();
+    let ghost suffix = bytes.skip(3);
+    let ghost exact = bytes.len() == 67 && bytes.take(3) =~= seq![b'v', b'1', b':']
+        && forall |i: int| 0 <= i < suffix.len() ==> {
+            let b = #[trigger] suffix[i];
+            (b'0' <= b <= b'9') || (b'a' <= b <= b'f')
+        };
+    assert(valid == exact); // checks binding_digest_rule as binding-digest with digest_requires_an_exact_version in open_and_stop_identifiers_keep_their_wire_grammars
+}
+
+pub fn dispatch_key_preserves_ascii_hex(value: &str) {
+    let valid = cma_codex_acp::is_valid_dispatch_key(value);
+    let ghost bytes = value.spec_bytes();
+    let ghost suffix = bytes.skip(14);
+    let ghost exact = bytes.len() == 78 && bytes.take(14) =~= seq![b'c', b'm', b'a', b'-', b'p', b'r', b'o', b'm', b'p', b't', b'-', b'v', b'1', b'-']
+        && forall |i: int| 0 <= i < suffix.len() ==> {
+            let b = #[trigger] suffix[i];
+            (b'0' <= b <= b'9') || (b'a' <= b <= b'f') || (b'A' <= b <= b'F')
+        };
+    assert(valid == exact); // checks dispatch_key_rule as dispatch-key with dispatch_key_preserves_ascii_hex in open_and_stop_identifiers_keep_their_wire_grammars
+}
+
+pub fn stop_only_records_the_first_matching_receipt() {
+    use cma_codex_acp::{plan_stop, StopPlan};
+    let first = plan_stop("turn", "key", false, None, "turn", "key", "first");
+    let same = plan_stop("turn", "key", false, Some("first"), "turn", "key", "first");
+    let conflict = plan_stop("turn", "key", false, Some("first"), "turn", "key", "other");
+    assert(conflict == StopPlan::Hold); // checks stop_plan_rule as stop-plan with stop_only_records_the_first_matching_receipt in stop_plan_admits_only_the_first_receipt_for_the_bound_target
+    assert(match first {
+        StopPlan::Dispatch(recorded) => recorded@ == "first"@,
+        _ => false,
+    });
+    assert(same == StopPlan::Pending);
+}
+
+pub fn only_the_matching_unconsumed_fence_returns_a_receipt() {
+    use cma_codex_acp::{matching_fence, FenceTarget};
+    let mismatch = matching_fence(
+        FenceTarget { turn: "turn", incarnation: "one", sequence: 1 },
+        FenceTarget { turn: "turn", incarnation: "two", sequence: 1 },
+        false, Some("receipt"),
+    );
+    assert(mismatch.is_none()); // checks fence_matches_rule as stop-fence with only_the_matching_unconsumed_fence_returns_a_receipt in stop_plan_admits_only_the_first_receipt_for_the_bound_target
+}
 
 pub fn check_rpc_id_text(id: &RpcId) {
     let text = id.as_str();
@@ -152,8 +254,19 @@ pub fn check_prompt_buffer_size() {
     assert(last); // checks buffered_frame_rule as buffered-frame with check_prompt_buffer_size in prompt_buffer_routing_and_limits
     let too_many = buffered_frame_fits(128, 0, 1);
     let too_large = buffered_frame_fits(127, 1048575, 2);
-    let saturated = buffered_frame_fits(0, usize::MAX, 0);
-    assert(!too_many && !too_large && saturated);
+    let exact_limit = buffered_frame_fits(0, 1048576, 0);
+    assert(!too_many && !too_large && exact_limit);
+}
+
+pub fn prompt_buffer_owns_the_bound() {
+    let empty = cma_codex_acp::PromptBufferBytes::empty();
+    assert(cma_codex_acp::buffer_bytes(&empty) == 0); // checks empty_prompt_buffer_rule as prompt-buffer-empty with prompt_buffer_owns_the_bound in prompt_buffer_routing_and_limits
+    let full = empty.admit_frame(0, 1048576);
+    assert(full.is_some() && cma_codex_acp::buffer_bytes(&full->Some_0) == 1048576); // checks buffer_admission_rule as prompt-buffer-admission with prompt_buffer_owns_the_bound in prompt_buffer_routing_and_limits
+    if let Some(full) = full {
+        let refused = full.admit_frame(1, 1);
+        assert(refused.is_none());
+    }
 }
 
 }

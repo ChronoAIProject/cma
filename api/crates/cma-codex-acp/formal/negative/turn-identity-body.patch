@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -42,3 +42,3 @@
+ pub fn matches_bound_turn(observed: (Option<&str>, Option<&str>), bound: (&str, &str)) -> bool {
+-    matches!(observed, (Some(thread), Some(turn)) if thread == bound.0 && turn == bound.1)
++    matches!(observed, (Some(thread), Some(turn)) if turn == bound.1)
+ }
