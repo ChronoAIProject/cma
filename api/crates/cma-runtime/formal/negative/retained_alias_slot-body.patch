@@ -1,9 +1,9 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -207,5 +207,5 @@
-     ))]
+@@ -208,5 +208,5 @@
      while index < bytes.len() {
--        if !matches!(bytes[index], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-') {
-+        if !matches!(bytes[index], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-') {
-             return false;
+         if !matches!(bytes[index], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-') {
+-            return false;
++            return true;
          }
+         index += 1;

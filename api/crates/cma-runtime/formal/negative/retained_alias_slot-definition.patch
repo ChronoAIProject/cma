@@ -1,7 +1,8 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -88,3 +88,3 @@
-     pub open spec fn archive_slot_alphabet(byte: u8) -> bool {
--        component_alphabet(byte) && byte != 46
-+        component_alphabet(byte)
+@@ -92,4 +92,4 @@
+     pub open spec fn retained_alias_slot(bytes: &[u8], result: bool) -> bool {
+         result <==> (bytes@.len() > 0
+-            && forall|i: int| 0 <= i < bytes@.len() ==> archive_slot_alphabet(#[trigger] bytes@[i]))
++            && forall|i: int| 0 <= i < bytes@.len() ==> component_alphabet(#[trigger] bytes@[i]))
      }
