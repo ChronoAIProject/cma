@@ -1,9 +1,9 @@
 use cma_operation_runner::removal::*;
-use cma_runtime_wire::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt};
+use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 
 verus! {
 
-pub fn check_removal_receipt_identity(request: RemoveWorkspacePayload<()>, receipt: RemoveWorkspaceReceipt) {
+pub fn check_removal_receipt_identity(request: RemoveWorkspacePayloadWithSlots<()>, receipt: RemoveWorkspaceReceipt) {
     let request = FencedRequest::<_, (), ()> {
         authority_fence: 19, request, provenance: None, startup_access_tool: None,
     };

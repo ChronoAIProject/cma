@@ -3,7 +3,7 @@ use cma_runtime_wire::fenced::{reply_view, request_view};
 verus! {
 
 pub open spec fn removal_receipt_result<S>(
-    request: &RequestIdentity<'_, RemoveWorkspacePayload<S>>,
+    request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
     reply: &ReplyEvidence<'_, RemoveWorkspaceReceipt>,
     result: bool,
 ) -> bool {

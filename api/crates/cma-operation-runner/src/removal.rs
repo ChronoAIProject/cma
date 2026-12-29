@@ -1,7 +1,7 @@
 //! Bind removal finality to the exact runtime request.
 
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
-use cma_runtime_wire::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt};
+use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -11,7 +11,7 @@ include!("removal_spec.rs");
 // Rule — A removal receipt must name the exact requested operation and Workspace under the request's authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_receipt_result(&request, &reply, result)))]
 pub fn removal_receipt_matches<S>(
-    request: RequestIdentity<'_, RemoveWorkspacePayload<S>>,
+    request: RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
     reply: ReplyEvidence<'_, RemoveWorkspaceReceipt>,
 ) -> bool {
     let (expected_fence, expected) = request.parts();

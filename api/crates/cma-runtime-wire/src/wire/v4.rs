@@ -221,15 +221,34 @@ pub const INITIALIZE_WORKSPACE_DISCARDED_STATUS: http::StatusCode =
     http::StatusCode::UNPROCESSABLE_ENTITY;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
-pub struct RemoveWorkspacePayload<S = AgentSlot> {
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(rename = "RemoveWorkspacePayload", deny_unknown_fields)
+)]
+pub struct RemoveWorkspacePayloadWithSlots<S> {
     pub rt_op_id: String,
     pub workspace_id: String,
     pub name: String,
     pub agent_slots: Vec<S>,
 }
+
+impl<S: fmt::Debug> fmt::Debug for RemoveWorkspacePayloadWithSlots<S> {
+    // formal: blocked — The standard Formatter owns the diagnostic rendering. | removal_payload_preserves_concrete_empty_slots_and_wire_shape
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RemoveWorkspacePayload")
+            .field("rt_op_id", &self.rt_op_id)
+            .field("workspace_id", &self.workspace_id)
+            .field("name", &self.name)
+            .field("agent_slots", &self.agent_slots)
+            .finish()
+    }
+}
+
+/// The wire removal request carries Agent slot identifiers.
+pub type RemoveWorkspacePayload = RemoveWorkspacePayloadWithSlots<AgentSlot>;
 
 /// The workspace is already absent from its live path when this is issued.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

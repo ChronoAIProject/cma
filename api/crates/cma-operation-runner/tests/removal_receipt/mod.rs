@@ -3,13 +3,13 @@ use cma_operation_runner::removal::{
     removal_victims_match, ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
 };
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
-use cma_runtime_wire::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt};
+use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 
 #[test]
 fn requires_the_exact_removal_receipt_identity() {
     let request = FencedRequest::<_, (), ()>::new(
         19,
-        RemoveWorkspacePayload::<()> {
+        RemoveWorkspacePayloadWithSlots::<()> {
             rt_op_id: "fixture-operation".into(),
             workspace_id: "fixture-workspace".into(),
             name: "checkout".into(),

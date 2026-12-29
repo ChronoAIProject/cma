@@ -64,3 +64,38 @@ fn image_admission_error_keeps_exact_display() {
 }
 
 mod fenced_evidence;
+
+#[test]
+fn removal_payload_preserves_concrete_empty_slots_and_wire_shape() {
+    use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
+    use cma_runtime_wire::AgentSlot;
+
+    let empty = RemoveWorkspacePayload {
+        rt_op_id: "operation".into(),
+        workspace_id: "workspace".into(),
+        name: "project".into(),
+        agent_slots: vec![],
+    };
+    let empty_json =
+        r#"{"rt_op_id":"operation","workspace_id":"workspace","name":"project","agent_slots":[]}"#;
+    assert_eq!(serde_json::to_string(&empty).unwrap(), empty_json);
+    assert_eq!(
+        format!("{empty:?}"),
+        r#"RemoveWorkspacePayload { rt_op_id: "operation", workspace_id: "workspace", name: "project", agent_slots: [] }"#
+    );
+
+    let named = RemoveWorkspacePayload {
+        agent_slots: vec![AgentSlot::new("agent")],
+        ..empty.clone()
+    };
+    let named_json = r#"{"rt_op_id":"operation","workspace_id":"workspace","name":"project","agent_slots":["agent"]}"#;
+    assert_eq!(serde_json::to_string(&named).unwrap(), named_json);
+    assert_eq!(
+        serde_json::from_str::<RemoveWorkspacePayload>(empty_json).unwrap(),
+        empty
+    );
+    assert_eq!(
+        serde_json::from_str::<RemoveWorkspacePayload>(named_json).unwrap(),
+        named
+    );
+}
