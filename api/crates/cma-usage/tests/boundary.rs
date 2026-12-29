@@ -109,9 +109,9 @@ fn spend_refusal_prioritizes_exhaustion_and_metering() {
 
 #[test]
 fn measured_quantities_round_binary_half_ties_to_even() {
+    use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
     use cma_usage::sandbox_metrics::{Binding, BindingKind, ProofStatus};
     use cma_usage::sandbox_usage_evidence::{freeze_measured, ExpectedMinute};
-    use layer3_adapter::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
 
     let expected = ExpectedMinute {
         sandbox_id: "sandbox-fixture".into(),

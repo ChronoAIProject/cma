@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
+use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
 use std::collections::BTreeMap;
 
 pub(super) fn binding(kind: BindingKind) -> Binding {

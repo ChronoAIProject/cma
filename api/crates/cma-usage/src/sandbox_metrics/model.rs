@@ -73,7 +73,7 @@ impl Binding {
             if self.kind == BindingKind::Compute {
                 "pod"
             } else {
-                layer3_adapter::sandbox_metrics::VOLUME_IDENTITY_KIND
+                cma_sandbox_contract::sandbox_metrics::VOLUME_IDENTITY_KIND
             },
             if self.kind == BindingKind::Compute {
                 self.pod_uid.as_deref().unwrap_or("")

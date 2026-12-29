@@ -1,6 +1,8 @@
 use super::*;
 use crate::sandbox_metrics::tests::binding;
-use layer3_adapter::sandbox_metrics::{decode_raw_export, Selection, SOURCE_JOB, VOLUME_UID_LABEL};
+use cma_sandbox_contract::sandbox_metrics::{
+    decode_raw_export, Selection, SOURCE_JOB, VOLUME_UID_LABEL,
+};
 
 fn series(binding: &Binding, metric: SourceMetric, samples: &[(u64, f64)]) -> RawPhysicalSeries {
     exported_series(binding, metric, samples, None)
@@ -40,9 +42,9 @@ fn exported_series(
     decode_raw_export(
         row.to_string().as_bytes(),
         &Selection {
-            cluster: binding.cluster.clone(),
-            namespace: binding.namespace.clone(),
-            names: vec![name],
+            cluster: &binding.cluster,
+            namespace: &binding.namespace,
+            names: &[name],
             metric,
             from: 0,
             to: 600,

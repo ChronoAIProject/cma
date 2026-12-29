@@ -80,7 +80,7 @@ name = "cma-usage"
 manifest = "api/crates/cma-usage/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-sandbox-domain", "cma-types", "layer3-adapter"]
+allow = ["cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-codex-acp"

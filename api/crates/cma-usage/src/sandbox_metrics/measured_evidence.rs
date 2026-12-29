@@ -1,6 +1,6 @@
 //! Immutable source observations for a later measured billing ledger.
 use super::{Binding, BindingKind, ProofStatus, Range, SOURCE};
-use layer3_adapter::sandbox_metrics::{RawPhysicalSeries, SourceMetric};
+use cma_sandbox_contract::sandbox_metrics::{RawPhysicalSeries, SourceMetric};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -350,7 +350,7 @@ impl<'a> PhysicalIdentity<'a> {
                 }
                 Self::Home { volume_uid } => {
                     source.name() == binding.volume_name
-                        && label(layer3_adapter::sandbox_metrics::VOLUME_UID_LABEL)
+                        && label(cma_sandbox_contract::sandbox_metrics::VOLUME_UID_LABEL)
                             == Some(volume_uid)
                 }
             }

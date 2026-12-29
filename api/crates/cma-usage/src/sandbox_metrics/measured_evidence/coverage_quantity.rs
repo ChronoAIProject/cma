@@ -1,6 +1,6 @@
 use super::super::interval::Quantity;
 use crate::sandbox_usage::Allocation;
-use layer3_adapter::sandbox_metrics::SourceMetric;
+use cma_sandbox_contract::sandbox_metrics::SourceMetric;
 use num_bigint::BigUint;
 use num_rational::Ratio;
 use serde::{Deserialize, Serialize};

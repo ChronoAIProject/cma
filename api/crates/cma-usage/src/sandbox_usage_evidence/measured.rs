@@ -1,6 +1,6 @@
 use super::{measured_model::*, quantize::scaled_half_even};
 use crate::sandbox_metrics::{aggregate, Aggregate, Binding, BindingKind, ProofStatus, Range};
-use layer3_adapter::sandbox_metrics::PhysicalSeries;
+use cma_sandbox_contract::sandbox_metrics::PhysicalSeries;
 use std::collections::BTreeMap;
 
 const MAX_QUANTITY: u128 = 10_u128.pow(38) - 1;

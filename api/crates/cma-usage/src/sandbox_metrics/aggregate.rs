@@ -3,7 +3,7 @@ use super::{
     model::option_max, model::option_min, Aggregate, Binding, BindingKind, Metric, MetricsError,
     Minute, ProofStatus, Range, Result,
 };
-use layer3_adapter::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
+use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn aggregate(

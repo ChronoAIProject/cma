@@ -1,6 +1,6 @@
 //! Exact quantities between consecutive, undisputed observations.
 use super::{digest, millisecond_bounds, ObservationV1, RetainedObservation};
-use layer3_adapter::sandbox_metrics::SourceMetric;
+use cma_sandbox_contract::sandbox_metrics::SourceMetric;
 
 /// Version 1 uses adjacent samples at most 90 seconds apart, with a left-hand
 /// hold for byte gauges.

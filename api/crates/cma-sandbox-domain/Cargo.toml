@@ -161,7 +161,7 @@ text = "Use only supplied domain values. Membership selection, store access, run
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only the core model directly calls these lifecycle, request admission and placement rules."
+text = "Only the listed packages directly use lifecycle status, request admission or placement rules."
 crates = ["cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
@@ -171,6 +171,10 @@ text = "Classify lifecycle requests from a supplied snapshot and apply status ru
 [[package.metadata.cma.use_when]]
 check = "person"
 text = "Check a cursor or candidate against the worker's supplied placement revision and buckets. The caller supplies and validates membership and retains authority for any resulting work."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Read recorded lifecycle status for Agent Manager usage metering and report filters."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

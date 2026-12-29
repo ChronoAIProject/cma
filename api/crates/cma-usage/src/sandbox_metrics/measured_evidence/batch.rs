@@ -5,7 +5,7 @@ use super::{
     interval::CustodySample,
 };
 use crate::sandbox_usage::UsageEvent;
-use layer3_adapter::sandbox_metrics::SourceMetric;
+use cma_sandbox_contract::sandbox_metrics::SourceMetric;
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 1;

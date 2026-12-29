@@ -1,5 +1,5 @@
 use crate::sandbox_metrics::{Binding, Range};
-use layer3_adapter::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
+use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

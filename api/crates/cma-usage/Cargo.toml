@@ -13,12 +13,12 @@ test-support = ["reporting"]
 [dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
+cma-sandbox-contract = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 flate2 = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 jiff = { workspace = true }
-layer3-adapter = { workspace = true }
 mongodb = { workspace = true, optional = true }
 num-bigint = "0.4.8"
 num-rational = "0.4.2"
