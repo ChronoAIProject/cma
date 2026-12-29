@@ -282,6 +282,42 @@ verus! {
         }
     }
 
+    pub open spec fn previous_response_rule(
+        non_null: bool, has_body_conversation: bool, has_path_agent: bool,
+    ) -> Result<(), PreviousResponseRefusal> {
+        match (non_null, has_body_conversation || has_path_agent) {
+            (false, _) => Ok(()),
+            (true, false) => Err(PreviousResponseRefusal::Unsupported),
+            (true, true) => Err(PreviousResponseRefusal::ConversationConflict),
+        }
+    }
+
+    pub open spec fn response_conversation_rule<'a>(
+        body: Option<Option<&'a str>>, path: Option<&'a str>,
+    ) -> Result<&'a str, ResponseConversationRefusal> {
+        match (body, path) {
+            (None, None) => Err(ResponseConversationRefusal::Required),
+            (None, Some(id)) => Ok(id),
+            (Some(None), _) => Err(ResponseConversationRefusal::Invalid),
+            (Some(Some(id)), Some(path_id)) if id@ != path_id@ => Err(ResponseConversationRefusal::AliasMismatch),
+            (Some(Some(id)), _) => Ok(id),
+        }
+    }
+
+    pub open spec fn response_predecessor_rule(
+        decoded: Option<Option<u64>>, has_answer_context: bool,
+    ) -> Result<Option<u64>, InvalidResponsePredecessor> {
+        match decoded {
+            None => Ok(None),
+            Some(Some(turn)) if !has_answer_context && 1 <= turn <= 9_223_372_036_854_775_807u64 => Ok(Some(turn)),
+            _ => Err(InvalidResponsePredecessor),
+        }
+    }
+
+    pub open spec fn response_message_count_rule(count: usize) -> bool {
+        0 < count < 2
+    }
+
     pub open spec fn user_message_rule(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
         !extra && (match role { Some(role) => role@ == "user"@, None => false })
             && match kind {

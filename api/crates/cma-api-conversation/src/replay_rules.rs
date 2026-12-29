@@ -313,6 +313,81 @@ pub fn response_options(
     Ok(())
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreviousResponseRefusal {
+    Unsupported,
+    ConversationConflict,
+}
+
+// Rule — Refuse previous-response continuation, distinguishing requests that name a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == previous_response_rule(non_null, has_body_conversation, has_path_agent)))]
+pub fn previous_response(
+    non_null: bool,
+    has_body_conversation: bool,
+    has_path_agent: bool,
+) -> Result<(), PreviousResponseRefusal> {
+    if !non_null {
+        return Ok(());
+    }
+    if has_body_conversation || has_path_agent {
+        return Err(PreviousResponseRefusal::ConversationConflict);
+    }
+    Err(PreviousResponseRefusal::Unsupported)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseConversationRefusal {
+    Required,
+    Invalid,
+    AliasMismatch,
+}
+
+// Rule — Use the URL identity when the body omits it and refuse malformed or conflicting identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_conversation_rule(body, path)))]
+pub fn response_conversation<'a>(
+    body: Option<Option<&'a str>>,
+    path: Option<&'a str>,
+) -> Result<&'a str, ResponseConversationRefusal> {
+    match body {
+        None => path.ok_or(ResponseConversationRefusal::Required),
+        Some(None) => Err(ResponseConversationRefusal::Invalid),
+        Some(Some(id)) => match path {
+            Some(path_id) if path_id != id => Err(ResponseConversationRefusal::AliasMismatch),
+            _ => Ok(id),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponsePredecessor;
+
+// Rule — A supplied predecessor is positive, fits a signed Turn sequence, and excludes an answer context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_predecessor_rule(decoded, has_answer_context)))]
+pub fn response_predecessor(
+    decoded: Option<Option<u64>>,
+    has_answer_context: bool,
+) -> Result<Option<u64>, InvalidResponsePredecessor> {
+    let Some(decoded) = decoded else {
+        return Ok(None);
+    };
+    let Some(turn) = decoded else {
+        return Err(InvalidResponsePredecessor);
+    };
+    if turn == 0 || turn > i64::MAX as u64 || has_answer_context {
+        return Err(InvalidResponsePredecessor);
+    }
+    Ok(Some(turn))
+}
+
+// Rule — A structured Responses v2 input contains one user message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_message_count_rule(count)))]
+pub fn response_message_count_fits(count: usize) -> bool {
+    count == 1
+}
+
 // Rule — An input message comes from the user and may have only a message type and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == user_message_rule(role, kind, extra)))]
 pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {

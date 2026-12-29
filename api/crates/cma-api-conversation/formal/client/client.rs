@@ -24,11 +24,87 @@ use cma_api_conversation::{
     ReplayRefusal, ResponseOptionRefusal, TailHeader, TailRefusal,
 };
 use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
+use cma_api_conversation::{
+    previous_response, response_conversation, response_message_count_fits, response_predecessor,
+    InvalidResponsePredecessor, PreviousResponseRefusal, ResponseConversationRefusal,
+};
 use std::cmp::Ordering;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+    pub fn check_previous_response(non_null: bool, body: bool, path: bool) {
+        let alias = previous_response(true, false, true);
+        assert(alias == Err(PreviousResponseRefusal::ConversationConflict)); // checks previous_response_rule with check_previous_response in responses_v2_previous_response_and_conversation_keep_typed_refusal_order
+        let unsupported = previous_response(true, false, false);
+        assert(unsupported == Err(PreviousResponseRefusal::Unsupported));
+        let absent = previous_response(false, true, true);
+        assert(absent.is_ok());
+
+        let result = previous_response(non_null, body, path);
+        assert(result.is_ok() == !non_null);
+        if non_null && (body || path) {
+            assert(result == Err(PreviousResponseRefusal::ConversationConflict));
+        }
+    }
+
+    pub fn check_response_conversation(body: Option<Option<&str>>, path: Option<&str>) {
+        proof! {
+            reveal_strlit("agt_one");
+            reveal_strlit("agt_two");
+        }
+        let conflict = response_conversation(Some(Some("agt_one")), Some("agt_two"));
+        assert(conflict == Err(ResponseConversationRefusal::AliasMismatch)); // checks response_conversation_rule with check_response_conversation in responses_v2_previous_response_and_conversation_keep_typed_refusal_order
+        let omitted = response_conversation(None, Some("agt_one"));
+        assert(omitted == Ok("agt_one"));
+        let invalid = response_conversation(Some(None), Some("agt_one"));
+        assert(invalid == Err(ResponseConversationRefusal::Invalid));
+        let missing = response_conversation(None, None);
+        assert(missing == Err(ResponseConversationRefusal::Required));
+
+        let selected = response_conversation(body, path);
+        if let Ok(id) = selected {
+            if let Some(path_id) = path {
+                assert(id@ == path_id@);
+            }
+            if let Some(Some(requested)) = body {
+                assert(id == requested);
+            }
+        }
+        assert((selected == Err(ResponseConversationRefusal::Required)) == (body.is_none() && path.is_none()));
+        assert((selected == Err(ResponseConversationRefusal::Invalid)) == (body == Some(None)));
+    }
+
+    pub fn check_response_predecessor(decoded: Option<Option<u64>>, has_answer_context: bool) {
+        let too_large = response_predecessor(Some(Some(9_223_372_036_854_775_808u64)), false);
+        assert(too_large == Err(InvalidResponsePredecessor)); // checks response_predecessor_rule with check_response_predecessor in responses_v2_predecessor_must_fit_a_positive_signed_turn_without_an_answer
+        let last = response_predecessor(Some(Some(9_223_372_036_854_775_807u64)), false);
+        assert(last == Ok(Some(9_223_372_036_854_775_807u64)));
+        let mixed = response_predecessor(Some(Some(1)), true);
+        assert(mixed == Err(InvalidResponsePredecessor));
+        let append = response_predecessor(None, true);
+        assert(append == Ok(None));
+
+        let result = response_predecessor(decoded, has_answer_context);
+        assert((result == Ok(None)) == decoded.is_none());
+        if let Ok(Some(turn)) = result {
+            assert(!has_answer_context && 0 < turn <= i64::MAX as u64);
+            assert(decoded == Some(Some(turn)));
+        }
+    }
+
+    pub fn check_response_message_count(count: usize) {
+        let multiple = response_message_count_fits(2);
+        assert(!multiple); // checks response_message_count_rule with check_response_message_count in responses_v2_checks_decoded_metadata_and_message_before_turn_order
+        let single = response_message_count_fits(1);
+        assert(single);
+        let empty = response_message_count_fits(0);
+        assert(!empty);
+
+        let accepted = response_message_count_fits(count);
+        assert(accepted == (count == 1));
+    }
+
     pub fn check_agent_tail_read(event_wake: bool, follow: bool, after: u64, head: u64, catch_up: bool) {
         let pending = agent_tail_read(true, true, 12, 12, true);
         assert(pending == AgentTailRead::Read); // checks agent_tail_read_rule with check_agent_tail_read in lagged_subscription_recovers_durably_then_reports_gap

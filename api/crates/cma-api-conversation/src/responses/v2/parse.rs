@@ -1,5 +1,7 @@
 use crate::replay_rules::{
-    input_text_kind, response_metadata_count_fits, response_metadata_pair_fits, user_message_input,
+    input_text_kind, previous_response, response_conversation, response_message_count_fits,
+    response_metadata_count_fits, response_metadata_pair_fits, response_predecessor,
+    user_message_input, PreviousResponseRefusal, ResponseConversationRefusal,
 };
 use axum::response::Response;
 use layer2_core::{
@@ -15,7 +17,7 @@ fn refusal(field: &str, code: &str, message: &str) -> Box<Response> {
     Box::new(super::error::field(field, code, message))
 }
 
-// formal: open — Decode fields from serde_json::Value and assemble the Layer 2 command. Metadata bounds use the checked count and pair rules.
+// formal: open — Traverse serde_json::Value and construct the Layer 2 command. Continuation, alias, metadata and predecessor decisions use checked rules.
 pub(super) fn parse(
     value: Value,
     alias: Option<AgentId>,
@@ -28,10 +30,19 @@ pub(super) fn parse(
             "A response request must be a JSON object.",
         ));
     };
-    if body.contains_key("previous_response_id")
-        && body.get("previous_response_id") != Some(&Value::Null)
-    {
-        return Err(refusal("previous_response_id", if body.contains_key("conversation") || alias.is_some() { "conversation_previous_response_conflict" } else { "previous_response_unsupported" }, "Use conversation on every turn. previous_response_id continuation is unsupported and cannot be combined with conversation."));
+    if let Err(reason) = previous_response(
+        body.get("previous_response_id")
+            .is_some_and(|value| !value.is_null()),
+        body.contains_key("conversation"),
+        alias.is_some(),
+    ) {
+        let code = match reason {
+            PreviousResponseRefusal::ConversationConflict => {
+                "conversation_previous_response_conflict"
+            }
+            PreviousResponseRefusal::Unsupported => "previous_response_unsupported",
+        };
+        return Err(refusal("previous_response_id", code, "Use conversation on every turn. previous_response_id continuation is unsupported and cannot be combined with conversation."));
     }
     for field in body.keys() {
         if !matches!(
@@ -58,40 +69,34 @@ pub(super) fn parse(
             "Response creation requires stream: true.",
         ));
     }
-    let conversation = match body.remove("conversation") {
-        None => alias.clone().ok_or_else(|| {
-            refusal(
-                "conversation",
-                "conversation_required",
-                "conversation must name an existing Agent.",
-            )
-        })?,
-        Some(Value::String(id)) if !id.trim().is_empty() => AgentId(id),
-        Some(Value::Object(mut object)) if object.len() == 1 => match object.remove("id") {
-            Some(Value::String(id)) if !id.trim().is_empty() => AgentId(id),
-            _ => {
-                return Err(refusal(
-                    "conversation",
+    let requested_conversation = body.remove("conversation");
+    let body_id = requested_conversation.as_ref().map(|value| {
+        let id = match value {
+            Value::String(id) => Some(id.as_str()),
+            Value::Object(object) if object.len() == 1 => object.get("id").and_then(Value::as_str),
+            _ => None,
+        };
+        id.filter(|id| !id.trim().is_empty())
+    });
+    let conversation = response_conversation(body_id, alias.as_ref().map(AgentId::as_str))
+        .map(|id| AgentId(id.to_owned()))
+        .map_err(|reason| {
+            let (code, message) = match reason {
+                ResponseConversationRefusal::Required => (
+                    "conversation_required",
+                    "conversation must name an existing Agent.",
+                ),
+                ResponseConversationRefusal::Invalid => (
                     "invalid_conversation",
                     "conversation must be an Agent ID or an object containing its id.",
-                ))
-            }
-        },
-        _ => {
-            return Err(refusal(
-                "conversation",
-                "invalid_conversation",
-                "conversation must be an Agent ID or an object containing its id.",
-            ))
-        }
-    };
-    if alias.as_ref().is_some_and(|id| id != &conversation) {
-        return Err(refusal(
-            "conversation",
-            "conversation_alias_mismatch",
-            "conversation must match the Agent selected by the URL.",
-        ));
-    }
+                ),
+                ResponseConversationRefusal::AliasMismatch => (
+                    "conversation_alias_mismatch",
+                    "conversation must match the Agent selected by the URL.",
+                ),
+            };
+            refusal("conversation", code, message)
+        })?;
     let requested_model = match body.remove("model") {
         None => None,
         Some(Value::String(model)) if !model.trim().is_empty() => Some(model),
@@ -159,21 +164,22 @@ pub(super) fn parse(
             )
         })?;
     }
-    let order = match body.remove("after_turn_sequence") {
+    let predecessor = response_predecessor(
+        body.remove("after_turn_sequence")
+            .as_ref()
+            .map(Value::as_u64),
+        body.contains_key("answer_context"),
+    )
+    .map_err(|_| {
+        refusal(
+            "after_turn_sequence",
+            "invalid_after_turn_sequence",
+            "Supply a positive Turn sequence without answer_context.",
+        )
+    })?;
+    let order = match predecessor {
+        Some(turn_sequence) => AgentInputOrder::AfterLatestTurn { turn_sequence },
         None => AgentInputOrder::Append,
-        Some(value) => {
-            let turn = value.as_u64().filter(|n| (1..=i64::MAX as u64).contains(n));
-            let Some(turn) = turn.filter(|_| !body.contains_key("answer_context")) else {
-                return Err(refusal(
-                    "after_turn_sequence",
-                    "invalid_after_turn_sequence",
-                    "Supply a positive Turn sequence without answer_context.",
-                ));
-            };
-            AgentInputOrder::AfterLatestTurn {
-                turn_sequence: turn,
-            }
-        }
     };
     let mut command = AgentCommand::Message {
         input,
@@ -200,14 +206,14 @@ pub(super) fn parse(
     })
 }
 
-// formal: open — Traverse serde_json::Value, apply the checked message and part rules, and canonicalize with AgentInput::canonical.
+// formal: open — Traverse serde_json::Value and canonicalize with AgentInput::canonical after the checked count, message and part rules.
 fn text_input(value: Value) -> Result<AgentInput, Box<Response>> {
     let invalid = || {
         refusal("input", "invalid_response_input", "input must be non-empty text or exactly one user message containing text/input_text parts.")
     };
     let content = match value {
         Value::String(text) => vec![AgentContent::Text { text }],
-        Value::Array(mut items) if items.len() == 1 => {
+        Value::Array(mut items) if response_message_count_fits(items.len()) => {
             let Value::Object(mut item) = items.remove(0) else {
                 return Err(invalid());
             };
