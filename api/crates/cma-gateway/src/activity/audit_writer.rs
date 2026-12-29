@@ -1,10 +1,11 @@
 //! Service-only Event Gateway audit writes into the retained Activity store.
 use crate::rules::{
-    audit::{
-        bind_action, field_matches, identity_scope_allowed, replay_fields_match,
-        replay_status_code, BindAction,
+    audit::{bind_action, replay_fields_match, replay_status_code, BindAction},
+    audit_admission::{
+        audit_bind_replay_matches, audit_finish_replay_matches, audit_finish_status,
+        audit_identity_tags, audit_lookup_status, audit_principal_status, audit_request_id_matches,
+        audit_reserve_allowed, AuditClient, AuditCredential, BindIdentity, IdentityTags,
     },
-    audit_status_allowed, safe_route,
 };
 use axum::http::{Method, StatusCode};
 use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope};
@@ -43,11 +44,10 @@ impl ActivityAuditWriter {
     /// Apply a service audit event under the exact writer authenticated by the caller.
     // Proof open — Prove that the authenticated SubjectId and configured principal reach the verified equality check unchanged, and bind its result to the refusal and Tokio timeout.
     pub async fn write(&self, subject: Option<&SubjectId>, event: Event) -> StatusCode {
-        if !field_matches(
-            subject.map(SubjectId::as_str),
-            Some(self.principal.as_str()),
-        ) {
-            return StatusCode::FORBIDDEN;
+        let admission =
+            audit_principal_status(subject.map(SubjectId::as_str), self.principal.as_str());
+        if admission != 204 {
+            return StatusCode::from_u16(admission).expect("verified audit principal status");
         }
         tokio::time::timeout(Duration::from_secs(2), self.apply(event))
             .await
@@ -57,23 +57,22 @@ impl ActivityAuditWriter {
     // Proof open — Prove the reserve, bind and finish action plans, including refusal priority and replay fields, before the async ActivityService reads and writes.
     async fn apply(&self, event: Event) -> StatusCode {
         let request_id = event.request_id();
-        if (self.normalize_request_id)(request_id) != Some(request_id) {
+        if !audit_request_id_matches(request_id, (self.normalize_request_id)(request_id)) {
             return StatusCode::BAD_REQUEST;
         }
         let id = ActivityId(format!("act_eg_{}", request_id));
-        let stored = match self.activity.attempt(&id).await {
-            Ok(Some(row))
-                if field_matches(
-                    row.detail.get(DetailKey::GatewayAuditWriter),
-                    Some(self.principal.as_str()),
-                ) =>
-            {
-                Some(row)
-            }
-            Ok(Some(_)) => return StatusCode::CONFLICT,
-            Ok(None) => None,
-            Err(_) => return StatusCode::SERVICE_UNAVAILABLE,
+        let stored = self.activity.attempt(&id).await;
+        let lookup = match &stored {
+            Ok(row) => Ok(row
+                .as_ref()
+                .map(|row| row.detail.get(DetailKey::GatewayAuditWriter))),
+            Err(_) => Err(()),
         };
+        let code = audit_lookup_status(self.principal.as_str(), lookup);
+        if code != 204 {
+            return StatusCode::from_u16(code).expect("verified audit lookup status");
+        }
+        let stored = stored.ok().flatten();
         match event {
             Event::Reserve {
                 request_id,
@@ -83,16 +82,7 @@ impl ActivityAuditWriter {
                 let Ok(verb) = Method::from_bytes(method.as_bytes()) else {
                     return StatusCode::BAD_REQUEST;
                 };
-                if !matches!(
-                    verb,
-                    Method::GET
-                        | Method::HEAD
-                        | Method::POST
-                        | Method::PATCH
-                        | Method::PUT
-                        | Method::DELETE
-                ) || !safe_route(&route)
-                {
+                if !audit_reserve_allowed(&method, &route) {
                     return StatusCode::BAD_REQUEST;
                 }
                 if let Some(row) = stored {
@@ -127,7 +117,7 @@ impl ActivityAuditWriter {
                 let Some(mut row) = stored else {
                     return StatusCode::NOT_FOUND;
                 };
-                let Some(values) = identity_values(&identity) else {
+                let Some(tags) = identity_values(&identity) else {
                     return StatusCode::BAD_REQUEST;
                 };
                 let subject = SubjectId::new(&identity.subject);
@@ -137,23 +127,32 @@ impl ActivityAuditWriter {
                 );
                 match bind_action(row.actor.as_ref().map(SubjectId::as_str), pending) {
                     BindAction::Replay(actor) => {
-                        return disposition(
-                            field_matches(Some(actor), Some(subject.as_str()))
-                                && field_matches(
-                                    row.detail.get(DetailKey::ScopeOwner),
-                                    identity.organization.as_deref(),
-                                )
-                                && replay_fields_match(
-                                    &values.map(|(key, _)| row.detail.get(key)),
-                                    &values.map(|(_, expected)| Some(expected)),
-                                ),
-                        );
+                        return disposition(audit_bind_replay_matches(
+                            BindIdentity {
+                                subject: actor,
+                                owner: row.detail.get(DetailKey::ScopeOwner),
+                                channel: row.detail.get(DetailKey::ActivityChannel),
+                                credential_kind: row.detail.get(DetailKey::CredentialKind),
+                                actor_scope: row.detail.get(DetailKey::ActorScope),
+                            },
+                            BindIdentity {
+                                subject: subject.as_str(),
+                                owner: identity.organization.as_deref(),
+                                channel: Some(tags.channel),
+                                credential_kind: Some(tags.credential),
+                                actor_scope: Some(tags.scope),
+                            },
+                        ));
                     }
                     BindAction::Conflict => return StatusCode::CONFLICT,
                     BindAction::Identify => {}
                 }
                 row.actor = Some(subject);
-                for (key, value) in values {
+                for (key, value) in [
+                    (DetailKey::ActivityChannel, tags.channel),
+                    (DetailKey::CredentialKind, tags.credential),
+                    (DetailKey::ActorScope, tags.scope),
+                ] {
                     row.detail.record(key, value);
                 }
                 if let Some(owner) = identity.organization {
@@ -166,24 +165,19 @@ impl ActivityAuditWriter {
                 }
             }
             Event::Finish { status, .. } => {
-                let Some(row) = stored else {
-                    return StatusCode::NOT_FOUND;
-                };
-                let Ok(code) = StatusCode::from_u16(status) else {
-                    return StatusCode::BAD_REQUEST;
-                };
-                if !audit_status_allowed(status) {
-                    return StatusCode::BAD_REQUEST;
+                let admission = audit_finish_status(stored.is_some(), status);
+                if admission != 204 {
+                    return StatusCode::from_u16(admission).expect("verified audit finish status");
                 }
+                let row = stored.expect("verified audit finish attempt");
+                let code = StatusCode::from_u16(status).expect("verified audit event status");
                 let result = (self.outcome)(code);
                 if row.outcome != pending_outcome() {
-                    return disposition(
-                        row.outcome == result
-                            && field_matches(
-                                row.detail.get(DetailKey::HttpStatus),
-                                Some(status.to_string().as_str()),
-                            ),
-                    );
+                    return disposition(audit_finish_replay_matches(
+                        row.outcome == result,
+                        row.detail.get(DetailKey::HttpStatus),
+                        status.to_string().as_str(),
+                    ));
                 }
                 if self
                     .activity
@@ -209,48 +203,23 @@ fn pending_outcome() -> ActivityOutcome {
     ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
 }
 
-// Proof open — Prove credential and scope authority and the exact output tags, with a projection for Rust Unicode trimming and control-character checks.
-fn identity_values(identity: &Identity) -> Option<[(DetailKey, &'static str); 3]> {
-    let valid_subject = |subject: &str| {
-        !subject.is_empty()
-            && subject.len() <= 256
-            && subject.trim() == subject
-            && !subject.chars().any(char::is_control)
-    };
-    if !valid_subject(&identity.subject)
-        || !identity_scope_allowed(
-            identity.scope == Scope::Organization,
-            identity.organization.as_deref().map(valid_subject),
-            identity.client == Client::Web,
-            identity.credential == Credential::WebSession,
-        )
-    {
-        return None;
-    }
-    Some([
-        (
-            DetailKey::ActivityChannel,
-            match identity.client {
-                Client::Web => "web",
-                Client::Api => "api",
-                Client::Cli => "cli",
-                Client::Sdk => "sdk",
-            },
-        ),
-        (
-            DetailKey::CredentialKind,
-            match identity.credential {
-                Credential::WebSession => "web_session",
-                Credential::Bearer => "bearer",
-                Credential::OwnerKey => "agent_key",
-            },
-        ),
-        (
-            DetailKey::ActorScope,
-            match identity.scope {
-                Scope::Personal => "personal",
-                Scope::Organization => "organization",
-            },
-        ),
-    ])
+// Proof open — The pure tag values and scope are verified. The external identity
+// and Activity detail keys still need exact projection contracts.
+fn identity_values(identity: &Identity) -> Option<IdentityTags> {
+    audit_identity_tags(
+        &identity.subject,
+        identity.organization.as_deref(),
+        identity.scope == Scope::Organization,
+        match identity.client {
+            Client::Web => AuditClient::Web,
+            Client::Api => AuditClient::Api,
+            Client::Cli => AuditClient::Cli,
+            Client::Sdk => AuditClient::Sdk,
+        },
+        match identity.credential {
+            Credential::WebSession => AuditCredential::WebSession,
+            Credential::Bearer => AuditCredential::Bearer,
+            Credential::OwnerKey => AuditCredential::OwnerKey,
+        },
+    )
 }

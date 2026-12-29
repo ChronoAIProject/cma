@@ -1,0 +1,6 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -29,3 +29,2 @@
+     result == (observed.subject@ == requested.subject@
+-        && super::audit::field_text(observed.owner) == super::audit::field_text(requested.owner)
+         && super::audit::field_text(observed.channel) == super::audit::field_text(requested.channel)

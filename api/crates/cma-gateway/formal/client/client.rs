@@ -303,6 +303,73 @@ pub fn check_canonical_segment(bytes: &[u8]) {
 
 verus! {
 
+pub fn check_audit_principal(caller: Option<&str>, principal: &str) {
+    let status = audit_admission::audit_principal_status(caller, principal);
+    let ghost authorized = match caller { Some(actor) => actor@ == principal@, None => false };
+    assert(status == if authorized { 204u16 } else { 403u16 }); // checks audit_principal_rule with check_audit_principal in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_request_id() {
+    let accepted = audit_admission::audit_request_id_matches("original", Some("original"));
+    let rewritten = audit_admission::audit_request_id_matches("original", Some("changed"));
+    let missing = audit_admission::audit_request_id_matches("original", None);
+    proof { reveal_strlit("original"); reveal_strlit("changed"); }
+    assert(accepted && !rewritten && !missing); // checks audit_request_id_rule with check_audit_request_id in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_lookup(principal: &str) {
+    let absent = audit_admission::audit_lookup_status(principal, Ok(None));
+    let own = audit_admission::audit_lookup_status(principal, Ok(Some(Some(principal))));
+    let unknown = audit_admission::audit_lookup_status(principal, Ok(Some(None)));
+    let failed = audit_admission::audit_lookup_status(principal, Err(()));
+    assert(absent == 204 && own == 204 && unknown == 409 && failed == 503); // checks audit_lookup_rule with check_audit_lookup in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_reserve_method(route: &str) {
+    let head = audit_admission::audit_reserve_allowed("HEAD", route);
+    let trace = audit_admission::audit_reserve_allowed("TRACE", route);
+    proof { reveal_strlit("HEAD"); reveal_strlit("TRACE"); }
+    assert(head == safe_audit_route_rule(route, true) && !trace); // checks audit_reserve_rule with check_audit_reserve_method in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_subject(value: &str) {
+    let accepted = audit_admission::audit_subject_valid(value);
+    let ghost in_bounds = 1 <= value.spec_bytes().len() <= 256;
+    assert(accepted == (in_bounds && target_text::unpadded(value@) && !target_text::has_control(value@))); // checks audit_subject_rule with check_audit_subject in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_bind_replay(retained: audit_admission::BindIdentity, incoming: audit_admission::BindIdentity) {
+    let ghost expected = retained.subject@ == incoming.subject@
+        && audit::same_audit_field(retained.owner, incoming.owner)
+        && audit::same_audit_field(retained.channel, incoming.channel)
+        && audit::same_audit_field(retained.credential_kind, incoming.credential_kind)
+        && audit::same_audit_field(retained.actor_scope, incoming.actor_scope);
+    let actual = audit_admission::audit_bind_replay_matches(retained, incoming);
+    assert(actual == expected); // checks audit_bind_replay_rule with check_audit_bind_replay in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_finish_admission() {
+    let absent = audit_admission::audit_finish_status(false, 100);
+    let invalid = audit_admission::audit_finish_status(true, 100);
+    let valid = audit_admission::audit_finish_status(true, 101);
+    assert(absent == 404 && invalid == 400 && valid == 204); // checks audit_finish_admission_rule with check_audit_finish_admission in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_finish_replay(same_outcome: bool, stored: Option<&str>, expected: &str) {
+    let actual = audit_admission::audit_finish_replay_matches(same_outcome, stored, expected);
+    let ghost status_matches = match stored { Some(text) => text@ == expected@, None => false };
+    assert(actual == (same_outcome && status_matches)); // checks audit_finish_replay_rule with check_audit_finish_replay in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_owner_key(subject: &str)
+    requires audit_admission::audit_subject_rule(subject, true),
+{
+    use cma_gateway::audit_admission::{audit_identity_tags, AuditClient, AuditCredential};
+    let actual = audit_identity_tags(subject, None, false, AuditClient::Sdk, AuditCredential::OwnerKey);
+    assert(actual is Some && actual->Some_0.channel@ == "sdk"@ && actual->Some_0.credential@ == "agent_key"@
+        && actual->Some_0.scope@ == "personal"@); // checks audit_identity_tags_rule with check_audit_owner_key in audit_writer_requires_exact_writer_and_safe_route
+}
+
 pub fn check_audit_status(status: u16) {
     let accepted = audit_status_allowed(status);
     assert(accepted == (status == 101 || 200 <= status <= 599)); // checks audit_status_rule with check_audit_status in audit_writer_requires_exact_writer_and_safe_route

@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod audit_admission;
 pub mod binding_index;
 pub mod delegated_admission;
 pub mod delegated_routes;
