@@ -1,4 +1,5 @@
 //! Production Bot effects over the CMAEG and NyxID HTTP contracts.
+mod channel_deletion;
 mod client;
 pub(crate) mod connections;
 mod keys;
