@@ -127,4 +127,18 @@ pub open spec fn completion_readback_rule(committed_at: &str, stored_committed_a
     result <==> (stored_committed_at@, stored_checkpoint@) == (committed_at@, checkpoint@)
 }
 
+pub open spec fn next_erasure_step_rule<T>(order: Seq<T>, current: usize, result: Option<T>) -> bool {
+    &&& (result.is_none() <==> current as int + 1 >= order.len())
+    &&& (result.is_some() ==> result->Some_0 == order[current as int + 1])
+}
+
+pub open spec fn usage_delivery_rule(delivered: Option<bool>, billing_enabled: bool, claimed: bool, result: bool) -> bool {
+    !result <==> delivered == Some(true) || (!billing_enabled && !claimed)
+}
+
+pub open spec fn retired_purge_lease_rule(retired: bool, owner_matches: bool, lease_matches: bool, retirement: bool, deadline: Option<&str>, result: Option<&str>) -> bool {
+    &&& (result.is_none() <==> !retired || !owner_matches || !lease_matches || !retirement || deadline.is_none())
+    &&& (result.is_some() ==> result == deadline)
+}
+
 }

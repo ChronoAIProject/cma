@@ -324,3 +324,39 @@ pub fn completion_readback_matches(
 ) -> bool {
     committed_at == stored_committed_at && checkpoint == stored_checkpoint
 }
+
+/// Return the successor of a known erasure stage's position in the persisted order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures next_erasure_step_rule(order@, current, result)))]
+pub fn next_erasure_step<T: Copy>(order: [T; 7], current: usize) -> Option<T> {
+    if current < order.len() - 1 {
+        Some(order[current + 1])
+    } else {
+        None
+    }
+}
+
+/// Delivery must be established for an enabled biller or a retained claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_delivery_rule(delivered, billing_enabled, claimed, result)))]
+pub fn usage_delivery_pending(
+    delivered: Option<bool>,
+    billing_enabled: bool,
+    claimed: bool,
+) -> bool {
+    delivered != Some(true) && (billing_enabled || claimed)
+}
+
+/// Qualify the identity and native operation before claiming a retired purge.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retired_purge_lease_rule(retired, owner_matches, lease_matches, retirement, deadline, result)))]
+pub fn retired_purge_deadline(
+    retired: bool,
+    owner_matches: bool,
+    lease_matches: bool,
+    retirement: bool,
+    deadline: Option<&str>,
+) -> Option<&str> {
+    if retired && owner_matches && lease_matches && retirement {
+        deadline
+    } else {
+        None
+    }
+}

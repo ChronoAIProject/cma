@@ -1,5 +1,5 @@
 use super::*;
-use crate::erasure::{completion_permitted, live_erasure_fence, work_due};
+use crate::erasure::{completion_permitted, live_erasure_fence, next_erasure_step, work_due};
 use crate::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -119,14 +119,12 @@ impl AccountDeletion {
         counts: BTreeMap<String, u64>,
     ) -> Result<ErasureEvent, AccountDeletionError> {
         self.require_fence(fence, at)?;
-        let index = ERASURE_ORDER
+        let current = ERASURE_ORDER
             .iter()
             .position(|step| *step == self.step)
             .ok_or(AccountDeletionError::Invalid)?;
-        let next = ERASURE_ORDER
-            .get(index + 1)
-            .copied()
-            .ok_or(AccountDeletionError::Invalid)?;
+        let next =
+            next_erasure_step(ERASURE_ORDER, current).ok_or(AccountDeletionError::Invalid)?;
         let event = self.event(
             at,
             ErasureEventKind::Completed {
@@ -265,6 +263,7 @@ impl AccountDeletion {
         self.work.lease = None;
         Ok(event)
     }
+    // formal: no decision — Copy receipt fields from the current record.
     pub fn receipt(&self) -> Receipt {
         Receipt {
             id: self.id.clone(),

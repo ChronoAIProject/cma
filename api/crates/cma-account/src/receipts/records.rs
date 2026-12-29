@@ -3,6 +3,7 @@ use crate::erasure::{active_receipt_hash, receipt_identity_matches, receipt_mill
 use cma_types::resource_access::digest_valid;
 use mongodb::bson::{Bson, DateTime, Document};
 
+// formal: no decision — Digest all bytes of the supplied request key.
 pub fn key_hash(key: &str) -> String {
     cma_documents::document_artifacts::digest(key.as_bytes())
 }

@@ -218,4 +218,28 @@ pub fn completed_readback_requires_same_time_and_body(committed: &str, stored: &
     assert(accepted ==> stored@ == committed@ && observed@ == body@);
 }
 
+pub fn a_nonfinal_erasure_stage_can_advance_only_once(order: [u64; 7], current: usize) {
+    let last_transition = next_erasure_step([1u64, 2, 3, 4, 5, 6, 7], 5);
+    let terminal = next_erasure_step([1u64, 2, 3, 4, 5, 6, 7], 6);
+    assert(last_transition == Some(7u64) && terminal.is_none()); // checks next_erasure_step_rule as next-erasure-step with a_nonfinal_erasure_stage_can_advance_only_once in only_the_immediate_successor_can_advance
+    let result = next_erasure_step(order, current);
+    assert(result.is_some() ==> current < 6 && result->Some_0 == order@[current as int + 1]);
+}
+
+pub fn claimed_usage_cannot_be_erased_before_delivery() {
+    let disabled_unclaimed = usage_delivery_pending(None, false, false);
+    let disabled_claimed = usage_delivery_pending(None, false, true);
+    let delivered = usage_delivery_pending(Some(true), true, true);
+    let enabled = usage_delivery_pending(Some(false), true, false);
+    assert(!disabled_unclaimed && disabled_claimed && !delivered && enabled); // checks usage_delivery_rule as usage-delivery with claimed_usage_cannot_be_erased_before_delivery in delivery_hold_survives_a_disabled_biller
+}
+
+pub fn a_retired_purge_claim_carries_the_observed_deadline() {
+    let admitted = retired_purge_deadline(true, true, true, true, Some("deadline"));
+    let wrong_owner = retired_purge_deadline(true, false, true, true, Some("deadline"));
+    let unsealed = retired_purge_deadline(true, true, false, true, Some("deadline"));
+    let missing_deadline = retired_purge_deadline(true, true, true, true, None);
+    assert(admitted == Some("deadline") && wrong_owner.is_none() && unsealed.is_none() && missing_deadline.is_none()); // checks retired_purge_lease_rule as retired-purge-lease with a_retired_purge_claim_carries_the_observed_deadline in scheduled_purge_keeps_the_original_deadline_and_custody
+}
+
 }

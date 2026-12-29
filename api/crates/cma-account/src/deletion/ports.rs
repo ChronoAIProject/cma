@@ -61,5 +61,6 @@ pub trait AccountErasureEffects: Send + Sync {
     ) -> Result<StepOutcome, ErasureFailure>;
     /// Called once by the replica whose commit completed the erasure, after
     /// that commit. Not called again if the process stops first.
+    // formal: no decision — The default implementation has no effect.
     async fn completed(&self, _deletion: &AccountDeletion) {}
 }

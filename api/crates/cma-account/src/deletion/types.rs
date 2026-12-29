@@ -8,9 +8,11 @@ pub struct OwnerSessionAuthority {
     subject: SubjectId,
 }
 impl OwnerSessionAuthority {
+    // formal: no decision — Store the subject supplied by the authentication boundary.
     pub fn verified_personal(subject: SubjectId) -> Self {
         Self { subject }
     }
+    // formal: no decision — Return the stored subject.
     pub fn subject(&self) -> &SubjectId {
         &self.subject
     }
@@ -23,11 +25,13 @@ impl AccountDeletionId {
     pub fn generate() -> Self {
         Self(format!("acd_{}", uuid::Uuid::new_v4().simple()))
     }
+    // formal: no decision — Borrow the stored identifier text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 impl std::fmt::Display for AccountDeletionId {
+    // formal: no decision — Pass the stored identifier text to the formatter.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
@@ -345,6 +349,7 @@ pub enum ErasureFailure {
     Transient { reason: ErasureFailureCode },
     Blocked { reason: ErasureBlock },
 }
+// formal: no decision — Digest all bytes of the supplied subject identity.
 pub fn subject_hash(subject: &SubjectId) -> String {
     cma_documents::document_artifacts::digest(subject.as_str().as_bytes())
 }

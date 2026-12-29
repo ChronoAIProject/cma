@@ -388,6 +388,67 @@ fn erasure_recovery_requires_exact_commit_and_checkpoint() {
     ));
 }
 
+#[test]
+fn only_the_immediate_successor_can_advance() {
+    use cma_account::deletion::{
+        AccountDeletion, AccountDeletionError, AccountDeletionId, ErasureStep,
+    };
+    use cma_types::SubjectId;
+    use std::{collections::BTreeMap, time::Duration};
+
+    let at = "2026-01-01T00:00:00Z";
+    let mut account = AccountDeletion::request(
+        AccountDeletionId("acd_0123456789abcdef0123456789abcdef".into()),
+        SubjectId::new("owner"),
+        at,
+    )
+    .unwrap();
+    for expected in [
+        ErasureStep::RetireSandboxes,
+        ErasureStep::ReleaseHomes,
+        ErasureStep::EraseRecords,
+        ErasureStep::EraseObjects,
+        ErasureStep::RevokeCredentials,
+        ErasureStep::VerifyNoResidue,
+    ] {
+        let fence = account
+            .claim("worker", at, Duration::from_secs(60))
+            .unwrap();
+        account.advance(fence, at, BTreeMap::new()).unwrap();
+        assert_eq!(account.step, expected);
+    }
+    let fence = account
+        .claim("worker", at, Duration::from_secs(60))
+        .unwrap();
+    let before = account.clone();
+    assert_eq!(
+        account.advance(fence, at, BTreeMap::new()),
+        Err(AccountDeletionError::Invalid),
+    );
+    assert_eq!(account, before);
+}
+
+#[test]
+fn delivery_hold_survives_a_disabled_biller() {
+    use cma_account::erasure::usage_delivery_pending;
+    assert!(!usage_delivery_pending(None, false, false));
+    assert!(usage_delivery_pending(None, false, true));
+    assert!(usage_delivery_pending(Some(false), true, false));
+    assert!(!usage_delivery_pending(Some(true), true, true));
+}
+
+#[test]
+fn scheduled_purge_keeps_the_original_deadline_and_custody() {
+    use cma_account::erasure::retired_purge_deadline;
+    let date = Some("2026-01-01T00:00:00Z");
+    assert_eq!(retired_purge_deadline(true, true, true, true, date), date);
+    assert_eq!(retired_purge_deadline(false, true, true, true, date), None);
+    assert_eq!(retired_purge_deadline(true, false, true, true, date), None);
+    assert_eq!(retired_purge_deadline(true, true, false, true, date), None);
+    assert_eq!(retired_purge_deadline(true, true, true, false, date), None);
+    assert_eq!(retired_purge_deadline(true, true, true, true, None), None);
+}
+
 #[tokio::test]
 async fn worker_steps_persist_the_observed_whole_second() {
     use cma_account::deletion::{

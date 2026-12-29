@@ -32,6 +32,7 @@ pub struct AccountErasureWorker {
 }
 
 impl AccountErasureWorker {
+    // formal: no decision — Store the supplied ports, holder and durations.
     pub fn new(
         store: Arc<dyn AccountDeletionStore>,
         effects: Arc<dyn AccountErasureEffects>,

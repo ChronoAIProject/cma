@@ -134,14 +134,13 @@ pub(in crate::store) fn retired_purge_claim(
     mut work: Document,
 ) -> Result<Option<Document>, SandboxStoreError> {
     let lease = &retirement.op_lease;
-    if sandbox.status != SandboxStatus::Retired
-        || sandbox.owner != retirement.owner
-        || sandbox.operation_lease() != Some(lease)
-        || lease.op_kind != MajorOpKind::RetireSandbox
-    {
-        return Ok(None);
-    }
-    let Some(purge_after) = sandbox.purge_after.as_deref() else {
+    let Some(purge_after) = cma_account::erasure::retired_purge_deadline(
+        sandbox.status == SandboxStatus::Retired,
+        sandbox.owner == retirement.owner,
+        sandbox.operation_lease() == Some(lease),
+        lease.op_kind == MajorOpKind::RetireSandbox,
+        sandbox.purge_after.as_deref(),
+    ) else {
         return Ok(None);
     };
     let deadline =

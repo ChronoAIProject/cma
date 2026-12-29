@@ -22,3 +22,6 @@ erasure::select_retirement_lease	deciding	statement	Preserve the retirement leas
 erasure::admit_erasure_revision	deciding	statement	Require the current revision, a strictly newer write, and the next fence only for a due claim.	Fence exhaustion wins over conflicts.	proof	revision-admission
 erasure::progress_readback_matches	deciding	statement	Preserve a committed checkpoint only at its exact receipt revision.	Payload and revision both bind the recovery.	proof	progress-readback
 erasure::completion_readback_matches	deciding	statement	Preserve completed evidence only at its original committed time.	Payload and commit timestamp both bind the recovery.	proof	completion-readback
+erasure::next_erasure_step	deciding	statement	Advance exactly one stage.	Final verification and invalid positions have no successor.	proof	next-erasure-step
+erasure::usage_delivery_pending	deciding	statement	Require delivery for a retained billing claim or enabled biller.	A disabled biller does not release an outstanding claim.	proof	usage-delivery
+erasure::retired_purge_deadline	deciding	statement	Return a purge deadline only for the same retired owner and native lease.	Preserve the exact observed deadline for the driver filter.	proof	retired-purge-lease

@@ -24,11 +24,12 @@ pub(super) fn unsettled_billing(row: &Document) -> bool {
     )
 }
 pub(super) fn undelivered(row: &Document, enabled: bool) -> bool {
-    row.get_bool("billing_delivered").ok() != Some(true)
-        && (enabled
-            || row
-                .get("billing_claim")
-                .is_some_and(|claim| !matches!(claim, Bson::Null)))
+    cma_account::erasure::usage_delivery_pending(
+        row.get_bool("billing_delivered").ok(),
+        enabled,
+        row.get("billing_claim")
+            .is_some_and(|claim| !matches!(claim, Bson::Null)),
+    )
 }
 pub(super) fn usage_filter(enabled: bool) -> Document {
     if enabled {
