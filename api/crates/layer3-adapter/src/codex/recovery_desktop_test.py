@@ -60,7 +60,7 @@ class DesktopRecovery(unittest.TestCase):
         self.live[20].update(ppid=self.guardian, sid=self.guardian)
 
     def test_installed_launcher_matches_reviewed_source(self):
-        local = SOURCE / "../../../cma-runtime/src/desktop-session.sh"
+        local = SOURCE / "../../../layer4-runtime/src/desktop-session.sh"
         source = local if local.is_file() else Path(m.DESKTOP_PATH)
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), m.DESKTOP_SOURCE)
 
@@ -180,7 +180,7 @@ class DesktopRecovery(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "linux", "requires the Linux desktop manager")
 class DesktopShutdown(unittest.TestCase):
     def test_manager_releases_socket_and_reports_reaping_result(self):
-        source = SOURCE / "../../../cma-runtime/src/desktop-browser.py"
+        source = SOURCE / "../../../layer4-runtime/src/desktop-browser.py"
         if not source.is_file():
             source = Path("/usr/local/bin/cma-desktop-browser")
         worker = """

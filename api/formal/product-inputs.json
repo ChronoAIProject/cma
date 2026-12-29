@@ -35,6 +35,7 @@
     "api/crates/cmaeg-core/tests/fixtures",
     "api/crates/cma-runtime/src/retirement_activation.rs",
     "api/crates/layer4-runtime/image/initialize-machine-id.py",
+    "api/crates/layer4-runtime/src/browser",
     "api/crates/layer4-runtime/src/omarchy"
   ],
   "test_programs": [

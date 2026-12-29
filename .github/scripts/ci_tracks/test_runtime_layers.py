@@ -78,7 +78,7 @@ class RuntimeLayerInputsTests(unittest.TestCase):
         for target in ("default-runtime", "omarchy"):
             sources = stage_sources(recipe, target, args)
             self.assertIn("api", sources)
-            self.assertIn("api/crates/cma-runtime/src/browser/command.cjs", sources)
+            self.assertIn("api/crates/layer4-runtime/src/browser/command.cjs", sources)
 
     def test_tool_manifests_lock_the_reviewed_versions_and_transitive_payloads(self):
         root = Path(__file__).resolve().parents[3] / "api/crates/layer4-runtime/image"

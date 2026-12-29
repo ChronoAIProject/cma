@@ -412,11 +412,11 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/prepare-skill-docs.
 FROM runtime-tools AS runtime-application-inputs
 COPY --from=build /out/layer4-runtime /payload/usr/local/bin/layer4-runtime
 COPY --from=build /out/cma-codex-acp /payload/usr/local/bin/codex-acp
-COPY --chmod=755 api/crates/cma-runtime/src/browser/command.cjs /payload/usr/local/bin/cma-browser
-COPY api/crates/cma-runtime/src/desktop-browser.py /payload/usr/local/bin/cma-desktop-browser
-COPY --chmod=0755 api/crates/cma-runtime/src/desktop-session.sh /payload/usr/local/bin/cma-desktop-session
-COPY api/crates/cma-runtime/src/desktop/ /payload/usr/share/cma-desktop/
-COPY api/crates/cma-runtime/src/desktop/chromium.desktop /payload/usr/share/applications/chromium.desktop
+COPY --chmod=755 api/crates/layer4-runtime/src/browser/command.cjs /payload/usr/local/bin/cma-browser
+COPY api/crates/layer4-runtime/src/desktop-browser.py /payload/usr/local/bin/cma-desktop-browser
+COPY --chmod=0755 api/crates/layer4-runtime/src/desktop-session.sh /payload/usr/local/bin/cma-desktop-session
+COPY api/crates/layer4-runtime/src/desktop/ /payload/usr/share/cma-desktop/
+COPY api/crates/layer4-runtime/src/desktop/chromium.desktop /payload/usr/share/applications/chromium.desktop
 
 # Tests run against the whole current application payload without entering the tool layer.
 FROM runtime-application-inputs AS runtime-qualification
