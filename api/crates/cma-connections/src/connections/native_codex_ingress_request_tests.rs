@@ -174,7 +174,7 @@ fn overflow_is_refused_before_storage_construction() {
     let owner = sizing::shared_owner_bytes::<SecretValue>();
     assert_eq!(
         request_plan(1).unwrap().requested_bytes(),
-        1 + owner + 8 * size_of::<usize>()
+        1 + owner + size_of::<[usize; 8]>()
     );
     assert_eq!(
         request_plan(u32::MAX as usize - owner).unwrap_err(),
