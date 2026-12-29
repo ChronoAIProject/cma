@@ -26,14 +26,14 @@ pub enum Custody {
 }
 
 impl Receipt {
-    // formal: blocked — SystemTime supplies the clock and the UUID crate supplies the receipt spelling. receipt_decision proves custody and refusal order on those inputs. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+    // formal: blocked — SystemTime supplies the clock. export_id checks receipt spelling. receipt_decision proves custody and refusal order on those inputs. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
     pub fn validate(&self, event: &FrozenUsageEvent) -> Result<(), TransportError> {
         let latest = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| TransportError::Invalid)?
             .as_millis()
             .saturating_add(30_000);
-        let identity_matches = id(&self.receipt_id)
+        let identity_matches = export_id(&self.receipt_id)
             && self.event_id == event.event_id
             && self.stream_id == event.stream_id;
         receipt_decision(
@@ -90,13 +90,13 @@ pub struct CompletenessReceipt {
 }
 
 impl CompletenessReceipt {
-    // formal: blocked — UUID parsing and string parsing supply the fields to completeness_custody, which proves the acceptance predicate. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+    // formal: blocked — String projections supply the bindings to completeness_custody, which proves acceptance. The UUID and decimal checks are verified separately. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
     pub fn validates(&self, statement_id: &str, statement_digest: &str) -> bool {
         completeness_custody(
             self.statement_id == statement_id,
             self.statement_digest == statement_digest,
             self.custody == "persisted",
-            id(&self.receipt_id),
+            export_id(&self.receipt_id),
             integer(&self.accepted_at_ms).ok(),
         )
     }
@@ -137,14 +137,14 @@ pub struct MissingRange {
 }
 
 impl Cursor {
-    // formal: open — The numeric header and each range step are proved. The loop over decoded range strings still needs a composition contract. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+    // formal: core — String and collection projections supply the normalized inputs. cursor_header and cursor_ranges verify the watermarks and the complete range order. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
     pub fn validate(&self, stream: &str) -> Result<u64, TransportError> {
         let contiguous = integer(&self.contiguous_sequence)?;
         let validated = integer(&self.validated_sequence)?;
         let high = integer(&self.highest_sequence)?;
         if !cursor_header(
             self.stream_id == stream,
-            id(stream),
+            export_id(stream),
             validated,
             contiguous,
             high,
@@ -155,14 +155,13 @@ impl Cursor {
         ) {
             return Err(TransportError::Invalid);
         }
-        let mut previous = contiguous;
-        for range in &self.missing_ranges {
-            let from = integer(&range.from)?;
-            let through = integer(&range.through)?;
-            if !missing_range(previous, from, through, high) {
-                return Err(TransportError::Invalid);
-            }
-            previous = through;
+        let ranges: Vec<_> = self
+            .missing_ranges
+            .iter()
+            .map(|range| Some((integer(&range.from).ok()?, integer(&range.through).ok()?)))
+            .collect();
+        if !cursor_ranges(contiguous, high, &ranges) {
+            return Err(TransportError::Invalid);
         }
         Ok(contiguous)
     }
@@ -205,15 +204,86 @@ pub fn missing_range(previous: u64, first: u64, last: u64, high: u64) -> bool {
     first > previous && first <= last && last <= high
 }
 
-// formal: blocked — Rust str::parse and decimal formatting supply the canonical representation. signed_storage proves the signed bound. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_ranges_rule(contiguous, high, ranges@, result)))]
+pub fn cursor_ranges(contiguous: u64, high: u64, ranges: &[Option<(u64, u64)>]) -> bool {
+    let mut previous = contiguous;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= ranges.len(),
+            if index == 0 { previous == contiguous }
+                else { ranges@[index as int - 1] matches Some(pair) && pair.1 == previous },
+            forall |i: int| 0 <= i < index ==> valid_range_at(contiguous, high, ranges@, i),
+        decreases ranges.len() - index
+    ))]
+    while index < ranges.len() {
+        let Some((first, last)) = ranges[index] else {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!valid_range_at(contiguous, high, ranges@, index as int));
+            }
+            return false;
+        };
+        if !missing_range(previous, first, last, high) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!valid_range_at(contiguous, high, ranges@, index as int));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(valid_range_at(contiguous, high, ranges@, index as int));
+        }
+        previous = last;
+        index += 1;
+    }
+    true
+}
+
+/// The wire uses canonical unsigned decimal text bounded by signed BSON storage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures integer_rule(value.spec_bytes(), result)))]
 pub fn integer(value: &str) -> Result<u64, TransportError> {
-    let parsed = value.parse::<u64>().map_err(|_| TransportError::Invalid)?;
-    if signed_storage(parsed).is_err() || parsed.to_string() != value {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
         return Err(TransportError::Invalid);
     }
-    Ok(parsed)
+    let mut prefix = 0;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == value.spec_bytes(),
+            index <= bytes.len(),
+            bytes.len() > 0,
+            bytes.len() == 1 || bytes@[0] != b'0',
+            prefix <= i64::MAX,
+            prefix as int == decimal_prefix(bytes@, index as int),
+            forall |i: int| 0 <= i < index ==> decimal_byte(#[trigger] bytes@[i]),
+            forall |n: int| 0 <= n <= index ==>
+                0 <= #[trigger] decimal_prefix(bytes@, n) <= i64::MAX,
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() {
+            return Err(TransportError::Invalid);
+        }
+        let next = prefix as u128 * 10 + (byte - b'0') as u128;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(next as int == decimal_prefix(bytes@, index as int + 1));
+        }
+        if next > i64::MAX as u128 {
+            return Err(TransportError::Invalid);
+        }
+        prefix = next as u64;
+        index += 1;
+    }
+    Ok(prefix)
 }
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_storage_rule(value, result)))]
+#[allow(dead_code)]
 pub fn signed_storage(value: u64) -> Result<i64, EvidenceError> {
     if value > i64::MAX as u64 {
         return Err(EvidenceError::Corrupt);
@@ -243,6 +313,29 @@ pub fn evidence_millis(seconds: u64) -> Result<u64, EvidenceError> {
         return Err(EvidenceError::Corrupt);
     }
     Ok(seconds * 1000)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_header_rule(previous, cutoff, now, result)))]
+#[allow(dead_code)]
+pub fn allocated_header(
+    previous: u64,
+    cutoff: u64,
+    now: u64,
+) -> Result<(u64, u64, u64), EvidenceError> {
+    let sequence = allocated_sequence(previous, cutoff, now)?;
+    let observed_ms = evidence_millis(cutoff)?;
+    let produced_ms = evidence_millis(now)?;
+    Ok((sequence, observed_ms, produced_ms))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_gap_rule(tracking_start, capture_start, result)))]
+#[allow(dead_code)]
+pub fn historical_gap(tracking_start: u64, capture_start: u64) -> Option<(u64, u64)> {
+    if tracking_start < capture_start {
+        Some((tracking_start, capture_start))
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_token_rule(token_len, result)))]
@@ -328,10 +421,34 @@ pub fn retained_stream(stream: RetainedStream) -> bool {
         }
 }
 
-// formal: blocked — The uuid crate parses the text and formats the canonical spelling, which includes all variant bits accepted by this protocol. | export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
-fn id(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|v| v.get_version_num() == 4 && v.to_string() == value)
+/// The export protocol checks the UUID version nibble and canonical spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_id_rule(value.spec_bytes(), result)))]
+pub fn export_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes@ == value.spec_bytes(), bytes.len() == 36, index <= 36,
+            forall |i: int| 0 <= i < index ==> export_uuid_byte(i, #[trigger] bytes@[i]),
+        decreases 36 - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let valid = match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            14 => byte == b'4',
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        };
+        if !valid {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_delay_rule(generation, retry_after, jitter, result)))]
 pub fn retry_seconds(generation: i64, retry_after: Option<u64>, jitter: u8) -> u64 {
     let exponent = if (1..=8).contains(&generation) {

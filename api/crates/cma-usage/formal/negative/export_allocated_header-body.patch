@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -327,3 +327,3 @@
+     let produced_ms = evidence_millis(now)?;
+-    Ok((sequence, observed_ms, produced_ms))
++    Ok((sequence, produced_ms, observed_ms))
+ }

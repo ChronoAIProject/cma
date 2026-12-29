@@ -311,6 +311,20 @@ fn frozen_billing_payload_keeps_midnight_ids_and_exact_limits() {
     assert_eq!(batch.events[5]["timestamp"], 86_400);
     assert_eq!(batch.events[5]["properties"]["quantity"], "8");
 
+    event.quantity.memory_mib_seconds -= 1;
+    assert_eq!(
+        freeze(&event, "https://billing.example/", "starter").unwrap_err(),
+        "usage_quantity_mismatch"
+    );
+    event.quantity.memory_mib_seconds += 1;
+    let mut overflow = event.clone();
+    overflow.started_at = 0;
+    overflow.ended_at = u64::MAX;
+    assert_eq!(
+        freeze(&overflow, "https://billing.example/", "starter").unwrap_err(),
+        "usage_overflow"
+    );
+
     event.started_at = 86_402;
     assert_eq!(
         freeze(&event, "https://billing.example/", "starter").unwrap_err(),
@@ -384,6 +398,24 @@ fn export_receipt_and_cursor_refuse_malformed_or_unbound_evidence() {
     };
     assert!(completeness.validates(ID, DIGEST));
     assert!(!completeness.validates(ID, "wrong"));
+    for variant in b"0123456789abcdef" {
+        let id = format!(
+            "00000000-0000-4000-{}000-000000000001",
+            char::from(*variant)
+        );
+        assert_eq!(uuid::Uuid::parse_str(&id).unwrap().get_version_num(), 4);
+        completeness.receipt_id = id;
+        assert!(completeness.validates(ID, DIGEST));
+    }
+    for bad in [
+        "00000000-0000-5000-8000-000000000001",
+        "00000000-0000-4000-A000-000000000001",
+        "00000000000040008000000000000001",
+    ] {
+        completeness.receipt_id = bad.into();
+        assert!(!completeness.validates(ID, DIGEST));
+    }
+    completeness.receipt_id = ID.into();
     completeness.accepted_at_ms = "0".into();
     assert!(!completeness.validates(ID, DIGEST));
 
@@ -418,6 +450,11 @@ fn export_receipt_and_cursor_refuse_malformed_or_unbound_evidence() {
     );
     assert_eq!(integer("9223372036854775808"), Err(TransportError::Invalid));
     assert_eq!(integer("+1"), Err(TransportError::Invalid));
+    assert_eq!(integer("0"), Ok(0));
+    assert_eq!(integer("42"), Ok(42));
+    for bad in ["", "01", "-1", " 1", "1x", "١"] {
+        assert_eq!(integer(bad), Err(TransportError::Invalid), "{bad:?}");
+    }
 }
 
 #[test]
@@ -506,6 +543,15 @@ fn allocated_payload_keeps_custody_and_signed_fields() {
         allocated_payload::opening(&stream, &capture, "event", 9_223_372_036_854_775).unwrap();
     assert_eq!(opening["sequence"], "1");
     assert_eq!(opening["produced_at_ms"], "9223372036854775000");
+    assert_eq!(opening["observed_at_ms"], "121000");
+    assert_eq!(opening["source_cutoff_ms"], "121000");
+    assert_eq!(opening["opening"]["historical_missing_ranges"], json!([]));
+    stream.capture_start = 120;
+    assert_eq!(
+        allocated_payload::opening(&stream, &capture, "event", 121).unwrap()["opening"]
+            ["historical_missing_ranges"],
+        json!([{"start_ms":"59000","end_ms":"120000"}])
+    );
     stream.sequence = 9_223_372_036_854_775_807;
     assert_eq!(
         allocated_payload::opening(&stream, &capture, "event", 121),

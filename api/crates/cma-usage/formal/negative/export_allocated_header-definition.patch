@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -102,3 +102,3 @@
+             && sequence as int == previous as int + 1
+-            && observed_ms as int == cutoff as int * 1000
++            && observed_ms as int >= cutoff as int * 1000
+             && produced_ms as int == now as int * 1000,

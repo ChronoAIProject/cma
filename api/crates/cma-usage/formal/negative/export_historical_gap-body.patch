@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -333,3 +333,3 @@
+ pub fn historical_gap(tracking_start: u64, capture_start: u64) -> Option<(u64, u64)> {
+-    if tracking_start < capture_start {
++    if tracking_start > capture_start {
+         Some((tracking_start, capture_start))

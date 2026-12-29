@@ -1,0 +1,7 @@
+--- a/src/billing_payload_spec.rs
++++ b/src/billing_payload_spec.rs
+@@ -25,3 +25,3 @@
+         None => amount == 0,
+-        Some(billed) => billed > 0 && billed == amount,
++        Some(billed) => billed > 0 && (billed == amount || billed == 1),
+     }

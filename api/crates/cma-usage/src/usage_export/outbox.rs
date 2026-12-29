@@ -1,5 +1,5 @@
 use super::{
-    contract::{integer, outbox_binding, outbox_envelope},
+    contract::{export_id, integer, outbox_binding, outbox_envelope},
     records::hash,
     EvidenceError, FrozenUsageEvent,
 };
@@ -28,9 +28,7 @@ impl FrozenUsageEvent {
         let event_id = field("event_id")?;
         let stream_id = field("stream_id")?;
         for id in [event_id, stream_id] {
-            if !uuid::Uuid::parse_str(id)
-                .is_ok_and(|v| v.get_version_num() == 4 && v.to_string() == id)
-            {
+            if !export_id(id) {
                 return Err(EvidenceError::Corrupt);
             }
         }

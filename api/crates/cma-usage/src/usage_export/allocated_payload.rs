@@ -1,5 +1,5 @@
 use super::{
-    contract::{allocated_binding, allocated_sequence, evidence_millis},
+    contract::{allocated_binding, allocated_header, evidence_millis, historical_gap},
     records::{self, Captured, Stream},
     EvidenceError,
 };
@@ -58,7 +58,7 @@ impl Ids {
     }
 }
 
-// formal: open — The Serde JSON envelope uses the proved sequence and timestamp bounds. The field mapping and refusal composition need a contract. | allocated_payload_keeps_custody_and_signed_fields
+// formal: open — allocated_header proves sequence and timestamp projection. Serde JSON assembles the envelope. | allocated_payload_keeps_custody_and_signed_fields
 fn header(
     stream: &Stream,
     capture: &Captured,
@@ -67,8 +67,8 @@ fn header(
     now: u64,
 ) -> Result<Value, EvidenceError> {
     let source = &capture.source;
-    let cutoff = source.ended_at;
-    let sequence = allocated_sequence(stream.sequence, cutoff, now)?;
+    let (sequence, observed_ms, produced_ms) =
+        allocated_header(stream.sequence, source.ended_at, now)?;
     Ok(json!({
         "schema_version":1,"producer_namespace":stream.namespace,
         "stream_id":stream.id,"event_id":id,"sequence":sequence.to_string(),
@@ -79,11 +79,11 @@ fn header(
         "source_refs":[{"kind":"lifecycle","id":source.transaction_id(),
             "revision":source.revision.to_string(),"part":part.to_string()}],
         "source_digest":records::hash(&serde_json::to_vec(capture).map_err(|_| EvidenceError::Corrupt)?),
-        "observed_at_ms":ms(cutoff)?,"source_cutoff_ms":ms(cutoff)?,"produced_at_ms":ms(now)?,
+        "observed_at_ms":observed_ms.to_string(),"source_cutoff_ms":observed_ms.to_string(),"produced_at_ms":produced_ms.to_string(),
     }))
 }
 
-// formal: open — The serde_json envelope needs a contract for the history gap rule and the field mapping. | allocated_payload_keeps_custody_and_signed_fields
+// formal: open — historical_gap selects the exact missing history range. Serde JSON assembles the opening record. | allocated_payload_keeps_custody_and_signed_fields
 pub fn opening(
     stream: &Stream,
     capture: &Captured,
@@ -91,10 +91,9 @@ pub fn opening(
     now: u64,
 ) -> Result<Value, EvidenceError> {
     let mut event = header(stream, capture, id, 0, now)?;
-    let ranges = if stream.tracking_started_at < stream.capture_start {
-        vec![json!({"start_ms":ms(stream.tracking_started_at)?,"end_ms":ms(stream.capture_start)?})]
-    } else {
-        vec![]
+    let ranges = match historical_gap(stream.tracking_started_at, stream.capture_start) {
+        Some((start, end)) => vec![json!({"start_ms":ms(start)?,"end_ms":ms(end)?})],
+        None => vec![],
     };
     event["kind"] = "stream_open".into();
     event["opening"] = json!({"first_source":event["source_refs"][0],

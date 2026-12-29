@@ -1,0 +1,7 @@
+--- a/src/billing_payload_spec.rs
++++ b/src/billing_payload_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn billable_amounts_rule(totals: &UsageTotals, result: [Option<u64>; 3]) -> bool {
+-    &&& billable_rule(totals.cpu_millis_seconds, result@[0])
++    &&& (billable_rule(totals.cpu_millis_seconds, result@[0]) || result@[0].is_none())
+     &&& billable_rule(totals.memory_mib_seconds, result@[1])

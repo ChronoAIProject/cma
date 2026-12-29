@@ -1,0 +1,7 @@
+--- a/src/billing_payload.rs
++++ b/src/billing_payload.rs
+@@ -100,3 +100,3 @@
+         [
+-            billable(totals.cpu_millis_seconds),
++            billable(totals.disk_gib_seconds),
+             billable(totals.memory_mib_seconds),

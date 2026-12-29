@@ -1,6 +1,6 @@
 //! Immutable payloads for the existing billing export.
 use crate::sandbox_usage::UsageEvent;
-use interval::{interval_elapsed, provider_count_allows, seconds_until_midnight};
+use interval::{billable_amounts, billing_interval, provider_count_allows, seconds_until_midnight};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -21,7 +21,7 @@ pub struct FrozenBatch {
     pub events: Vec<Value>,
 }
 
-// formal: open — Serde JSON constructs the provider events. Interval length, day split and count have proved helpers. The payload projection and quantity/refusal sequence need their own contract. | frozen_billing_payload_keeps_midnight_ids_and_exact_limits
+// formal: open — Serde JSON constructs the provider events. Interval length, day split and count have proved helpers. billing_interval binds the stored amounts and first refusal. The payload projection needs its own contract. | frozen_billing_payload_keeps_midnight_ids_and_exact_limits
 pub fn freeze(
     event: &UsageEvent,
     api_url: &str,
@@ -36,16 +36,12 @@ pub fn freeze(
         external_subscription_id: subscription.clone(),
         events: Vec::new(),
     };
-    let elapsed =
-        interval_elapsed(event.started_at, event.ended_at).ok_or("invalid_usage_interval")?;
-    if event
-        .allocation
-        .usage(elapsed)
-        .map_err(|_| "usage_overflow")?
-        != event.quantity
-    {
-        return Err("usage_quantity_mismatch");
-    }
+    billing_interval(
+        event.started_at,
+        event.ended_at,
+        &event.allocation,
+        &event.quantity,
+    )?;
     let mut start = event.started_at;
     // Calendar billing uses UTC day boundaries. Splitting prevents a midnight
     // checkpoint assigning yesterday's resource-time to today's invoice period.
@@ -55,14 +51,8 @@ pub fn freeze(
             .allocation
             .usage(end - start)
             .map_err(|_| "usage_overflow")?;
-        for (code, amount) in METRICS.into_iter().zip([
-            quantity.cpu_millis_seconds,
-            quantity.memory_mib_seconds,
-            quantity.disk_gib_seconds,
-        ]) {
-            if amount == 0 {
-                continue;
-            }
+        for (code, amount) in METRICS.into_iter().zip(billable_amounts(&quantity)) {
+            let Some(amount) = amount else { continue };
             batch.events.push(json!({
                 "transaction_id": format!("{}:{start}:{code}", event.transaction_id()),
                 "external_subscription_id": subscription, "code": code, "timestamp": end - 1,
@@ -79,10 +69,50 @@ pub fn freeze(
 }
 
 pub(crate) mod interval {
+    use crate::usage_amount::{Allocation, UsageTotals};
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
     #[cfg(verus_keep_ghost)]
     include!("billing_payload_spec.rs");
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures billing_interval_rule(start, end, allocation, stored, result)))]
+    pub fn billing_interval(
+        start: u64,
+        end: u64,
+        allocation: &Allocation,
+        stored: &UsageTotals,
+    ) -> Result<(), &'static str> {
+        let elapsed = interval_elapsed(start, end).ok_or("invalid_usage_interval")?;
+        let Ok(actual) = allocation.usage(elapsed) else {
+            return Err("usage_overflow");
+        };
+        if actual.uptime_seconds != stored.uptime_seconds
+            || actual.cpu_millis_seconds != stored.cpu_millis_seconds
+            || actual.memory_mib_seconds != stored.memory_mib_seconds
+            || actual.disk_gib_seconds != stored.disk_gib_seconds
+        {
+            return Err("usage_quantity_mismatch");
+        }
+        Ok(())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures billable_amounts_rule(totals, result)))]
+    pub fn billable_amounts(totals: &UsageTotals) -> [Option<u64>; 3] {
+        [
+            billable(totals.cpu_millis_seconds),
+            billable(totals.memory_mib_seconds),
+            billable(totals.disk_gib_seconds),
+        ]
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures billable_rule(amount, result)))]
+    pub fn billable(amount: u64) -> Option<u64> {
+        if amount == 0 {
+            None
+        } else {
+            Some(amount)
+        }
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interval_elapsed_rule(start, end, result)))]
     pub fn interval_elapsed(start: u64, end: u64) -> Option<u64> {
         end.checked_sub(start)

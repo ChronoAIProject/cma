@@ -1,4 +1,5 @@
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -92,6 +93,28 @@ pub open spec fn evidence_millis_rule(seconds: u64, result: Result<u64, Evidence
     }
 }
 
+pub open spec fn allocated_header_rule(
+    previous: u64, cutoff: u64, now: u64, result: Result<(u64, u64, u64), EvidenceError>,
+) -> bool {
+    let permitted = previous < i64::MAX && cutoff <= now && now as int * 1000 <= i64::MAX;
+    match result {
+        Ok((sequence, observed_ms, produced_ms)) => permitted
+            && sequence as int == previous as int + 1
+            && observed_ms as int == cutoff as int * 1000
+            && produced_ms as int == now as int * 1000,
+        Err(reason) => reason == EvidenceError::Corrupt && !permitted,
+    }
+}
+
+pub open spec fn historical_gap_rule(
+    tracking_start: u64, capture_start: u64, result: Option<(u64, u64)>,
+) -> bool {
+    match result {
+        Some((from, through)) => from == tracking_start && through == capture_start && from < through,
+        None => capture_start <= tracking_start,
+    }
+}
+
 pub open spec fn cursor_token_rule(token_len: Option<usize>, result: bool) -> bool {
     result <==> token_len.is_none() || (token_len matches Some(len) && 1 <= len <= 4096)
 }
@@ -120,6 +143,57 @@ pub open spec fn retained_stream_rule(stream: RetainedStream, result: bool) -> b
         Some(revision) => stream.first_revision <= revision <= stream.last_revision && stream.sequence >= 2,
     };
     result <==> time_ordered && revision_ordered && head && stream.sequence <= i64::MAX && projection
+}
+
+pub open spec fn export_uuid_byte(index: int, byte: u8) -> bool {
+    let separator = index == 8 || index == 13 || index == 18 || index == 23;
+    &&& (separator <==> byte == b'-')
+    &&& (!separator ==> 48 <= byte <= 57 || 97 <= byte <= 102)
+    &&& (index == 14 ==> byte == b'4')
+}
+
+pub open spec fn export_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result <==> bytes.len() == 36
+        && forall |i: int| 0 <= i < 36 ==> export_uuid_byte(i, #[trigger] bytes[i])
+}
+
+pub open spec fn decimal_byte(byte: u8) -> bool {
+    b'0' <= byte <= b'9'
+}
+
+pub open spec fn decimal_prefix(bytes: Seq<u8>, length: int) -> int
+    decreases length,
+{
+    if length <= 0 {
+        0
+    } else {
+        10 * decimal_prefix(bytes, length - 1) + (bytes[length - 1] as int - b'0' as int)
+    }
+}
+
+pub open spec fn integer_rule(bytes: Seq<u8>, result: Result<u64, TransportError>) -> bool {
+    let canonical = bytes.len() > 0 && (bytes.len() == 1 || bytes[0] != b'0');
+    let digits = forall |i: int| 0 <= i < bytes.len() ==> decimal_byte(#[trigger] bytes[i]);
+    let bounded = forall |n: int| 0 <= n <= bytes.len() ==>
+        0 <= #[trigger] decimal_prefix(bytes, n) <= i64::MAX;
+    if canonical && digits && bounded {
+        result matches Ok(value) && value as int == decimal_prefix(bytes, bytes.len() as int)
+    } else {
+        result == Err(TransportError::Invalid)
+    }
+}
+
+pub open spec fn valid_range_at(contiguous: u64, high: u64, ranges: Seq<Option<(u64, u64)>>, i: int) -> bool {
+    let previous = if i == 0 { Some(contiguous) } else {
+        match ranges[i - 1] { Some((_, last)) => Some(last), None => None }
+    };
+    ranges[i] matches Some((first, last)) && previous matches Some(prior) && prior < first <= last <= high
+}
+
+pub open spec fn cursor_ranges_rule(
+    contiguous: u64, high: u64, ranges: Seq<Option<(u64, u64)>>, result: bool,
+) -> bool {
+    result <==> forall |i: int| 0 <= i < ranges.len() ==> #[trigger] valid_range_at(contiguous, high, ranges, i)
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/billing_payload_spec.rs
++++ b/src/billing_payload_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result == Err("usage_quantity_mismatch") <==> !inverted && !overflow && !matches)
+-    &&& (result == Ok(()) <==> !inverted && !overflow && matches)
++    &&& (result == Ok(()) ==> !inverted && !overflow && matches)
+ }

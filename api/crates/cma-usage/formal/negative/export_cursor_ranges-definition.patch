@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -161,3 +161,3 @@
+ ) -> bool {
+-    result <==> forall |i: int| 0 <= i < ranges.len() ==> #[trigger] valid_range_at(contiguous, high, ranges, i)
++    result ==> forall |i: int| 0 <= i < ranges.len() ==> #[trigger] valid_range_at(contiguous, high, ranges, i)
+ }

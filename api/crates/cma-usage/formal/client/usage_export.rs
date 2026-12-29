@@ -1,5 +1,6 @@
 use cma_usage::{self as usage, usage_export::{EvidenceError, TransportError, retry_seconds}};
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -143,6 +144,110 @@ fn check_retained_stream() {
         last_revision: 3, sequence: 1, previous_digest_valid: Some(true), projected_revision: Some(3),
     });
     assert(!projected_without_both_records);
+}
+
+fn check_decimal_reading(digits: &str, empty: &str)
+    requires digits.spec_bytes() =~= seq![b'4', b'2'], empty.spec_bytes().len() == 0,
+{
+    proof {
+        reveal_with_fuel(usage::decimal_prefix, 3);
+        let bytes = digits.spec_bytes();
+        assert(usage::decimal_prefix(bytes, 0) == 0);
+        assert(usage::decimal_prefix(bytes, 1) == 4);
+        assert(usage::decimal_prefix(bytes, 2) == 42);
+        assert forall |n: int| 0 <= n <= bytes.len() implies
+            0 <= #[trigger] usage::decimal_prefix(bytes, n) <= i64::MAX by {
+            assert(n == 0 || n == 1 || n == 2);
+        }
+        assert forall |i: int| 0 <= i < bytes.len() implies usage::decimal_byte(#[trigger] bytes[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    let accepted = usage::usage_export::integer(digits);
+    assert(accepted == Ok(42)); // checks integer_rule as export_integer_text with check_decimal_reading in usage_compatibility::export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+    let refused = usage::usage_export::integer(empty);
+    assert(refused == Err(TransportError::Invalid));
+}
+
+fn check_cursor_range_list() {
+    let adjacent = usage::cursor_ranges(3, 6, &[Some((4, 5)), Some((6, 6))]);
+    assert(adjacent); // checks cursor_ranges_rule as export_cursor_ranges with check_cursor_range_list in usage_compatibility::export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+    let overlapping = [Some((4u64, 5u64)), Some((5u64, 6u64))];
+    let bad = [Some((4u64, 5u64)), None];
+    proof {
+        assert(overlapping@[0] == Some((4u64, 5u64)) && overlapping@[1] == Some((5u64, 6u64)));
+        assert(overlapping@.len() == 2);
+        assert(!usage::valid_range_at(3, 6, overlapping@, 1));
+        assert(bad@[1].is_none());
+        assert(bad@.len() == 2);
+        assert(!usage::valid_range_at(3, 6, bad@, 1));
+    }
+    let overlap = usage::cursor_ranges(3, 6, &overlapping);
+    let malformed = usage::cursor_ranges(3, 6, &bad);
+    assert(!overlap && !malformed);
+}
+
+fn check_billing_interval() {
+    let allocation = usage::Allocation { running: true, cpu_millis: 2, memory_mib: 3, disk_gib: 4 };
+    let stored = usage::UsageTotals {
+        uptime_seconds: 2, cpu_millis_seconds: 4, memory_mib_seconds: 6, disk_gib_seconds: 8,
+    };
+    let accepted = usage::billing_interval(86_399, 86_401, &allocation, &stored);
+    assert(accepted == Ok(())); // checks billing_interval_rule as export_billing_interval with check_billing_interval in usage_compatibility::frozen_billing_payload_keeps_midnight_ids_and_exact_limits
+    let inverted = usage::billing_interval(86_402, 86_401, &allocation, &stored);
+    assert(inverted matches Err(reason) && reason@ == "invalid_usage_interval"@);
+    let overflow = usage::billing_interval(0, u64::MAX, &allocation, &stored);
+    assert(overflow matches Err(reason) && reason@ == "usage_overflow"@);
+    let wrong_quantity = usage::billing_interval(86_400, 86_401, &allocation, &stored);
+    assert(wrong_quantity matches Err(reason) && reason@ == "usage_quantity_mismatch"@);
+}
+
+fn check_billable() {
+    let positive = usage::billable(7);
+    assert(positive == Some(7)); // checks billable_rule as export_billable with check_billable in usage_compatibility::frozen_billing_payload_keeps_midnight_ids_and_exact_limits
+    let zero = usage::billable(0);
+    assert(zero.is_none());
+}
+
+fn check_billable_amounts() {
+    let amounts = usage::billable_amounts(&usage::UsageTotals {
+        uptime_seconds: 9, cpu_millis_seconds: 2, memory_mib_seconds: 0, disk_gib_seconds: 7,
+    });
+    assert(amounts@[0] == Some(2) && amounts@[1].is_none() && amounts@[2] == Some(7)); // checks billable_amounts_rule as export_billable_amounts with check_billable_amounts in usage_compatibility::frozen_billing_payload_keeps_midnight_ids_and_exact_limits
+    assert(amounts@.len() == 3);
+}
+
+fn check_export_id(valid: &str, wrong_version: &str)
+    requires
+        valid.spec_bytes().len() == 36,
+        forall |i: int| 0 <= i < 36 ==> #[trigger] valid.spec_bytes()[i] ==
+            if i == 8 || i == 13 || i == 18 || i == 23 { b'-' }
+            else if i == 14 { b'4' }
+            else if i == 19 { b'f' }
+            else { b'0' },
+        wrong_version.spec_bytes().len() == 36,
+        wrong_version.spec_bytes()[14] == b'5',
+{
+    let accepted = usage::export_id(valid);
+    assert(accepted); // checks export_id_rule as export_identity_spelling with check_export_id in usage_compatibility::export_receipt_and_cursor_refuse_malformed_or_unbound_evidence
+    let refused = usage::export_id(wrong_version);
+    assert(!refused);
+}
+
+fn check_allocated_header() {
+    let first = usage::allocated_header(0, 59, 121);
+    assert(first == Ok((1, 59_000, 121_000))); // checks allocated_header_rule as export_allocated_header with check_allocated_header in usage_compatibility::allocated_payload_keeps_custody_and_signed_fields
+    let early = usage::allocated_header(1, 121, 120);
+    let overflow = usage::allocated_header(0, 1, 9_223_372_036_854_776);
+    assert(early == Err(EvidenceError::Corrupt) && overflow == Err(EvidenceError::Corrupt));
+}
+
+fn check_historical_gap() {
+    let gap = usage::historical_gap(59, 120);
+    assert(gap == Some((59, 120))); // checks historical_gap_rule as export_historical_gap with check_historical_gap in usage_compatibility::allocated_payload_keeps_custody_and_signed_fields
+    let complete = usage::historical_gap(120, 120);
+    let backward = usage::historical_gap(120, 59);
+    assert(complete.is_none() && backward.is_none());
 }
 
 }
