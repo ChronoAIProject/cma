@@ -62,6 +62,13 @@ use serde_json::json;
 
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
+    use cma_api_rest::profile_page_limit;
+    assert_eq!(profile_page_limit(None, false), Some(100));
+    assert_eq!(profile_page_limit(Some(1), false), Some(1));
+    assert_eq!(profile_page_limit(Some(200), false), Some(200));
+    assert_eq!(profile_page_limit(Some(0), false), None);
+    assert_eq!(profile_page_limit(Some(201), false), None);
+    assert_eq!(profile_page_limit(None, true), None);
     let first = PageParams::default().into_request().unwrap();
     assert_eq!(first.limit, 50);
     assert_eq!(first.cursor, None);
@@ -575,6 +582,12 @@ fn upload_charge_keeps_the_floor_exact_rounding_and_full_body_bound() {
 fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
     use cma_api_rest::{entry_cookie_attributes, entry_intent_fresh, issue_entry_intent};
 
+    use cma_api_rest::entry_ids;
+    assert!(entry_ids(b"pub_a", b"plc_b"));
+    assert!(entry_ids(b"pub_", b"plc_"));
+    assert!(!entry_ids(b"plc_a", b"pub_b"));
+    assert!(!entry_ids(b"pub_a", b"plc_bad/"));
+    assert!(!entry_ids(b"pub_a", b"plc"));
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));

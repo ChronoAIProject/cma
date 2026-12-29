@@ -213,4 +213,19 @@ pub open spec fn subject_header_rule(field: Seq<u8>, repeated: bool, result: Opt
     &&& (result.is_some() ==> result.unwrap()@ == field.subrange(3, field.len() as int))
 }
 
+
+pub open spec fn profile_page_rule(requested: Option<u16>, empty_admin_cursor: bool, result: Option<u16>) -> bool {
+    let valid = !empty_admin_cursor && (requested.is_none() || 1 <= requested.unwrap() <= 200);
+    &&& (result.is_some() <==> valid)
+    &&& (valid && requested.is_some() ==> result == requested)
+    &&& (valid && requested.is_none() ==> result == Some(100u16))
+}
+
+pub open spec fn entry_ids_rule(public_id: Seq<u8>, placement_id: Seq<u8>, result: bool) -> bool {
+    (result <==> embed_identifier_rule(public_id, true) && embed_identifier_rule(placement_id, true)
+        && public_id.len() >= 4 && placement_id.len() >= 4
+        && public_id[0] == b'p' && public_id[1] == b'u' && public_id[2] == b'b' && public_id[3] == b'_'
+        && placement_id[0] == b'p' && placement_id[1] == b'l' && placement_id[2] == b'c' && placement_id[3] == b'_')
+}
+
 }

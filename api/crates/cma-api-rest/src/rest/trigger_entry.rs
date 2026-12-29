@@ -148,10 +148,7 @@ pub(super) async fn consume(
 }
 
 fn valid_ids(public_id: &str, placement_id: &str) -> bool {
-    public_id.starts_with("pub_")
-        && placement_id.starts_with("plc_")
-        && is_embed_identifier(public_id)
-        && is_embed_identifier(placement_id)
+    crate::entry_ids(public_id.as_bytes(), placement_id.as_bytes())
 }
 
 pub(super) fn header_is(headers: &HeaderMap, name: &str, expected: &str) -> bool {

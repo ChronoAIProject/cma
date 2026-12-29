@@ -522,4 +522,19 @@ pub fn check_subject_header(field: &[u8]) {
     }
 }
 
+
+pub fn check_profile_page() {
+    let default = cma_api_rest::profile_page_limit(None, false);
+    let maximum = cma_api_rest::profile_page_limit(Some(200), false);
+    let invalid = cma_api_rest::profile_page_limit(Some(201), false);
+    let cursor = cma_api_rest::profile_page_limit(None, true);
+    assert(default == Some(100) && maximum == Some(200) && invalid.is_none() && cursor.is_none()); // checks profile_page_rule with check_profile_page in resource_page_preserves_default_bounds_and_refusal_order
+}
+
+pub fn check_entry_ids(public_id: &[u8], placement_id: &[u8]) {
+    let accepted = cma_api_rest::entry_ids(public_id, placement_id);
+    assert(accepted ==> public_id.len() >= 4 && placement_id.len() >= 4
+        && public_id@[2] == b'b' && placement_id@[2] == b'c'); // checks entry_ids_rule with check_entry_ids in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
 }

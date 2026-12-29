@@ -14,6 +14,16 @@ pub fn page_limit<T: Copy>(requested: Option<T>, default: T) -> T {
     }
 }
 
+/// Both profile listings default to 100. The admin listing also rejects an empty cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_rule(requested, empty_admin_cursor, result)))]
+pub fn profile_page_limit(requested: Option<u16>, empty_admin_cursor: bool) -> Option<u16> {
+    let limit = page_limit(requested, 100);
+    if empty_admin_cursor || !(1..=200).contains(&limit) {
+        return None;
+    }
+    Some(limit)
+}
+
 /// Select the cache outcome after checking every supplied validator value.
 /// A malformed list takes precedence over a matching tag.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revalidation_rule(malformed, matched, result)))]
@@ -237,6 +247,23 @@ pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+/// Recognize the public Trigger and placement namespaces before using their identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_ids_rule(public_id@, placement_id@, result)))]
+pub fn entry_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
+    embed_identifier_valid(public_id)
+        && embed_identifier_valid(placement_id)
+        && public_id.len() >= 4
+        && placement_id.len() >= 4
+        && public_id[0] == b'p'
+        && public_id[1] == b'u'
+        && public_id[2] == b'b'
+        && public_id[3] == b'_'
+        && placement_id[0] == b'p'
+        && placement_id[1] == b'l'
+        && placement_id[2] == b'c'
+        && placement_id[3] == b'_'
 }
 
 /// A stored attachment ticket is usable only before its expiry and for its exact resource.

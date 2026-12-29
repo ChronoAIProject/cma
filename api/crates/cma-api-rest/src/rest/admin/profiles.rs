@@ -31,10 +31,11 @@ pub(crate) struct ProfilePageParams {
 
 impl ProfilePageParams {
     fn into_query(self) -> Result<ProfileAdminQuery, CollectionProblem> {
-        let limit = self.limit.unwrap_or(100);
-        if limit == 0 || limit > 200 || self.cursor.as_ref().is_some_and(String::is_empty) {
-            return Err(CollectionProblem::InvalidRequest);
-        }
+        let limit = crate::profile_page_limit(
+            self.limit,
+            self.cursor.as_ref().is_some_and(String::is_empty),
+        )
+        .ok_or(CollectionProblem::InvalidRequest)?;
         Ok(ProfileAdminQuery {
             kind: self.kind,
             visibility: self.visibility,

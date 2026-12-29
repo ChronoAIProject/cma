@@ -100,10 +100,7 @@ pub(super) fn revision_visible(
 }
 
 pub(super) fn profile_page(query: ProfilePageQuery) -> Result<ProfilePageRequest, ProfileProblem> {
-    let limit = query.limit.unwrap_or(100);
-    if limit == 0 || limit > 200 {
-        return Err(ProfileProblem::InvalidPage);
-    }
+    let limit = crate::profile_page_limit(query.limit, false).ok_or(ProfileProblem::InvalidPage)?;
     Ok(ProfilePageRequest {
         limit,
         cursor: query.cursor,
