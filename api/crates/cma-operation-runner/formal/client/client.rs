@@ -1,4 +1,5 @@
 use cma_operation_runner::claim::*;
+use cma_operation_runner::memory_effect::*;
 use cma_operation_runner::writer::*;
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
@@ -105,8 +106,13 @@ pub fn check_continuation() {
     assert(result); // checks continuation_result with check_continuation in writer::parent_page_and_binding_checks_refuse_before_a_write_or_decode
 }
 
-pub fn check_live() {
-    let result = live(10, 11, 10, "first", "first", true);
+pub fn check_live(lease: &ActiveOpLease)
+    requires
+        lease_facts(lease).1 is CreateWorkspace,
+        lease_facts(lease).4 == "member"@,
+        lease_facts(lease).5 > 0,
+{
+    let result = live(false, WorkspaceStatus::Preparing, Some(7), "member", lease, 0);
     assert(!result); // checks live_result with check_live in writer::publication_uses_current_write_authority_but_permits_renewal
 }
 
@@ -218,6 +224,47 @@ pub fn check_schedule(now: &str, until: &str)
 pub fn check_ordinary() {
     let result = ordinary_write(u64::MAX, true, "1", "2");
     assert(result is InvalidLease); // checks ordinary_result with check_ordinary in writer::ordinary_claim_checks_due_work_before_the_fence_limit
+}
+
+pub fn check_initial_effect(lease: ActiveOpLease) {
+    let ghost input = lease;
+    let effect = WorkspaceEffect::<u8, u8, u8, u8>::with_initial_lease(lease);
+    assert(effect.lease == input && effect.originating_fence == lease_facts(&input).2); // checks initial_effect_result with check_initial_effect in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
+}
+
+pub fn check_discard_effect(effect: &WorkspaceEffect<u8, u8, u8, u8>)
+    requires
+        lease_facts(&effect.lease).1 is CreateWorkspace,
+        effect.discarded_initialization is Some,
+        effect.discarded_initialization->Some_0.0@ == lease_facts(&effect.lease).0,
+        effect.discarded_initialization->Some_0.1 != lease_facts(&effect.lease).2,
+{
+    let discarded = effect.initialization_discarded();
+    assert(!discarded); // checks discard_result with check_discard_effect in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
+}
+
+pub fn check_effect_frame(prior: WorkspaceEffect<u8, u8, u8, u8>, lease: ActiveOpLease)
+    requires prior.target == Some(23u8)
+{
+    let ghost old = prior;
+    let ghost new_lease = lease;
+    let result = apply_memory_effect(Some(prior), LeasePlan::Replace(lease));
+    assert(match result { Ok(Some(effect)) => effect.target == Some(23u8)
+        && evidence(&effect) == evidence(&old)
+        && effect.lease == new_lease && effect.originating_fence == old.originating_fence, _ => false }); // checks apply_effect_result with check_effect_frame in writer::memory_effect_keeps_all_retained_evidence_across_custody_changes
+}
+
+pub fn check_restart_frame(prior: WorkspaceEffect<u8, u8, u8, u8>, lease: ActiveOpLease) {
+    let ghost old = prior;
+    let ghost new_lease = lease;
+    let result = apply_memory_effect(Some(prior), LeasePlan::Restart(lease));
+    assert(match result { Ok(Some(effect)) => effect.originating_fence == lease_facts(&new_lease).2
+        && evidence(&effect) == evidence(&old), _ => false });
+}
+
+pub fn check_removal_decode(decode: impl FnOnce(u8) -> Result<u8, u8>) {
+    let result = decode_removal_incumbent(Some(7), Some(false), decode);
+    assert(result == Ok::<Option<u8>, u8>(None)); // checks removal_decode_result with check_removal_decode in writer::removal_decode_checks_binding_before_running_the_decoder
 }
 
 }

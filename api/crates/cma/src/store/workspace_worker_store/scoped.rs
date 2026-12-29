@@ -13,7 +13,9 @@ use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-use cma_operation_runner::claim::{workspace_probe, Probe, ProbeCustody, WorkspaceProbe};
+use cma_operation_runner::claim::{
+    decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
+};
 use cma_operation_runner::writer::{
     applied, binding, continuation, grant, next_revision, page, paired_write, parent_allows_claim,
     plan_creation, plan_removal, ClaimRequest, Commit, CreationSnapshot, Grant, LeasePlan,
@@ -451,18 +453,17 @@ fn claim_workspace_removal(
     holder: &str,
     now: i64,
 ) -> Result<Option<ActiveOpLease>, ApplyError> {
-    let Some(value) = row.get("op_lease") else {
-        return Ok(None);
-    };
     let binding_matches = binding(
         row.contains_key("workspace_operation_claim"),
         row.get_bool("incumbent_matches_claim").ok(),
     );
-    if binding_matches == Some(false) {
+    let Some((lease, custody)) =
+        decode_removal_incumbent(row.get("op_lease"), binding_matches, |raw| {
+            decode_incumbent(raw).map(|lease| (lease, mongo_custody(binding_matches, raw)))
+        })?
+    else {
         return Ok(None);
-    }
-    let lease = decode_incumbent(value)?;
-    let custody = mongo_custody(binding_matches, value);
+    };
     let plan = plan_removal(
         RemovalSnapshot {
             workspace_status: workspace.status,

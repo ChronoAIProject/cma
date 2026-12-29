@@ -37,9 +37,26 @@ pub open spec fn continuation_result(len: usize, limit: u16, result: bool) -> bo
     result == (limit > 0 && len as int == limit as int)
 }
 
-pub open spec fn live_result(work_until: i64, numbered_until: i64, now: i64, work_owner: &str, numbered_owner: &str, kind_matches: bool, result: bool) -> bool {
-    let expired = work_until <= now || numbered_until <= now;
-    result == (!expired && kind_matches && work_owner@ == numbered_owner@)
+pub open spec fn live_result(
+    content_matches: bool,
+    status: WorkspaceStatus,
+    ordinary_expiry: Option<i64>,
+    ordinary_holder: &str,
+    lease: &ActiveOpLease,
+    now: i64,
+    result: bool,
+) -> bool {
+    let numbered = cma_sandbox_domain::lease::lease_facts(lease);
+    let wrong_operation = match status {
+        WorkspaceStatus::Preparing => !(numbered.1 is CreateWorkspace),
+        WorkspaceStatus::Removing => !(numbered.1 is RemoveWorkspace),
+        _ => true,
+    };
+    let expired = (match ordinary_expiry {
+        Some(expiry) => expiry <= now,
+        None => true,
+    }) || numbered.5 <= now;
+    result == (content_matches && !expired && !wrong_operation && ordinary_holder@ == numbered.4)
 }
 
 pub open spec fn authority_result(current: &ActiveOpLease, supplied: &ActiveOpLease, effect_origin: u64, result: bool) -> bool {

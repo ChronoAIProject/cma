@@ -1,6 +1,7 @@
 use super::*;
 use crate::profiles::WorkspaceProfileRef;
 use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
+use crate::sandbox::store::workspace_worker::admit_workspace_effect;
 use crate::sandbox::store::workspace_worker::tests::workspace;
 use crate::WorkspaceProfileId;
 
@@ -34,7 +35,7 @@ fn workspace_removal_keeps_exact_agent_and_worktree_victims() {
     state.agents.insert(child.id.clone(), child.clone());
     state.worktrees.insert(tree.id.clone(), tree.clone());
     let mut effect =
-        WorkspaceEffectState::admitted(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
     (effect.agents, effect.worktrees) = workspace_victims(&state, &workspace);
     assert!(victims_match(&state, &workspace, &effect));
 
@@ -188,7 +189,7 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
         .insert(workspace.id.clone(), workspace.clone());
     state.worktrees.insert(tree.id.clone(), tree.clone());
     let mut effect =
-        WorkspaceEffectState::admitted(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
     effect.worktrees.push(tree.id.clone());
     state.workspace_effects.insert(workspace.id.clone(), effect);
 

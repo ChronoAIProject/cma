@@ -1,6 +1,6 @@
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::Workspace;
-use cma_sandbox_domain::lease::{valid_removal, RemovalIdentity};
+use cma_sandbox_domain::lease::{removal_parts, valid_removal, RemovalIdentity};
 
 impl Workspace {
     /// Qualify the numbered admission before publishing Workspace removal.
@@ -42,15 +42,7 @@ impl Workspace {
 // formal: blocked — The string codec parses only the two existing Workspace operation ID spellings. | workspace_removal_lease_binds_the_workspace_and_original_fence
 fn removal_identity(prefix: &str, operation_id: &str) -> Option<RemovalIdentity> {
     let (kind, suffix) = operation_id.strip_prefix(prefix)?.split_once(':')?;
-    if suffix.starts_with('0') || suffix.starts_with('+') {
-        return None;
-    }
-    let number = suffix.parse::<u64>().ok()?;
-    match kind {
-        "remove" => Some(RemovalIdentity::Revision(number)),
-        "remove-after" => Some(RemovalIdentity::PredecessorFence(number)),
-        _ => None,
-    }
+    removal_parts(kind, suffix.as_bytes(), suffix.parse::<u64>().ok())
 }
 
 #[cfg(test)]
@@ -58,8 +50,8 @@ mod tests {
     use super::*;
     use crate::profiles::WorkspaceProfileRef;
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
+    use crate::sandbox::store::workspace_worker::admit_workspace_effect;
     use crate::sandbox::store::workspace_worker::tests::workspace;
-    use crate::sandbox::store::WorkspaceEffectState;
     use crate::sandbox::WorkspaceStatus;
     use crate::WorkspaceProfileId;
 
@@ -75,10 +67,9 @@ mod tests {
         workspace
             .transition(WorkspaceStatus::Removing, NOW.into(), None)
             .unwrap();
-        let original =
-            WorkspaceEffectState::admitted(None, &workspace, MajorOpKind::RemoveWorkspace, 0)
-                .unwrap()
-                .lease;
+        let original = admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0)
+            .unwrap()
+            .lease;
         assert!(workspace.has_valid_removal_lease(&original));
 
         workspace.revision += 1;

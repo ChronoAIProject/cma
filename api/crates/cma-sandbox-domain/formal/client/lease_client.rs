@@ -207,4 +207,10 @@ pub fn check_valid_removal(lease: &ActiveOpLease) {
     assert(!result); // checks valid_removal_rule with check_valid_removal in lease_cases::removal_custody_uses_the_admitted_revision_and_original_fence
 }
 
+pub fn check_removal_parts() {
+    use cma_sandbox_domain::lease::removal_parts;
+    let refused = removal_parts("remove", &[48u8, 49u8], Some(1u64));
+    assert(refused is None); // checks removal_parts_result with check_removal_parts in lease_cases::removal_id_parts_preserve_canonical_suffix_and_tag
+}
+
 }

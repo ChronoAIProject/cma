@@ -132,3 +132,25 @@ pub fn workspace_claim(input: WorkspaceClaim<'_>) -> Action {
     }
     action
 }
+
+/// Rule — Decode only a present removal lease whose binding permits it. Forward the exact decoder result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires removal_decoder_ready(raw, binding_matches, decode),
+    ensures removal_decode_result(raw, binding_matches, decode, result),
+))]
+pub fn decode_removal_incumbent<T: Copy, Lease, Error>(
+    raw: Option<T>,
+    binding_matches: Option<bool>,
+    decode: impl FnOnce(T) -> Result<Lease, Error>,
+) -> Result<Option<Lease>, Error> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if binding_matches == Some(false) {
+        return Ok(None);
+    }
+    match decode(raw) {
+        Ok(lease) => Ok(Some(lease)),
+        Err(error) => Err(error),
+    }
+}

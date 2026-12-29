@@ -1,4 +1,5 @@
-use cma_operation_runner::claim::Action;
+use cma_operation_runner::claim::{decode_removal_incumbent, Action};
+use cma_operation_runner::memory_effect::{apply_memory_effect, WorkspaceEffect};
 use cma_operation_runner::writer::{
     applied, authority, binding, cap_expiry, continuation, due, grant, live, next_revision,
     numbered_binding, numbered_expiry_first, observed_action, ordinary_write, page, paired_write,
@@ -183,11 +184,23 @@ fn publication_uses_current_write_authority_but_permits_renewal() {
             ..target()
         }
     ));
-    assert!(live(10, 11, 9, "first", "first", true));
-    assert!(!live(10, 11, 10, "first", "first", true));
-    assert!(!live(11, 10, 10, "first", "first", true));
-    assert!(!live(11, 11, 10, "first", "second", true));
-    assert!(!live(11, 11, 10, "first", "first", false));
+    let live_against = |content_matches, status, work_until, holder, now| {
+        live(content_matches, status, work_until, holder, &original, now)
+    };
+    let preparing = WorkspaceStatus::Preparing;
+    assert!(live_against(true, preparing, Some(6_000), "first", 1_001));
+    assert!(!live_against(false, preparing, Some(6_000), "first", 1_001));
+    assert!(!live_against(true, preparing, None, "first", 1_001));
+    assert!(!live_against(true, preparing, Some(1_001), "first", 1_001));
+    assert!(!live_against(true, preparing, Some(6_001), "first", 6_000));
+    assert!(!live_against(true, preparing, Some(6_000), "other", 1_001));
+    assert!(!live_against(
+        true,
+        WorkspaceStatus::Removing,
+        Some(6_000),
+        "first",
+        1_001
+    ));
 }
 
 #[test]
@@ -307,4 +320,80 @@ fn ordinary_claim_checks_due_work_before_the_fence_limit() {
             next_fence: 18
         }
     );
+}
+
+#[test]
+fn memory_effect_keeps_all_retained_evidence_across_custody_changes() {
+    let first = ActiveOpLease::successor(
+        None,
+        "workspace:demo:create".into(),
+        MajorOpKind::CreateWorkspace,
+        "worker-a".into(),
+        0,
+    )
+    .unwrap();
+    let mut effect = WorkspaceEffect::with_initial_lease(first);
+    assert_eq!(effect.originating_fence, 1);
+    assert_eq!(effect.target, None);
+    assert_eq!(effect.discarded_initialization, None);
+    assert!(effect.agents.is_empty());
+    assert!(effect.worktrees.is_empty());
+    assert_eq!(effect.directory_removal, None);
+    effect.target = Some("runtime target");
+    effect.discarded_initialization = Some(("workspace:demo:create".into(), 1));
+    effect.agents = vec!["first agent", "second agent"];
+    effect.worktrees = vec!["first tree", "second tree"];
+    effect.directory_removal = Some("retained home");
+    assert!(effect.initialization_discarded());
+
+    let lease = effect.lease.take_over("worker-b".into(), 5_000).unwrap();
+    let frame = apply_memory_effect(Some(effect), LeasePlan::Replace(lease))
+        .unwrap()
+        .unwrap();
+    assert_eq!(frame.lease.op_fence, 2);
+    assert_eq!(frame.originating_fence, 1);
+    assert!(!frame.initialization_discarded());
+
+    let lease = ActiveOpLease::successor(
+        Some(&frame.lease),
+        "workspace:demo:remove-after:2".into(),
+        MajorOpKind::RemoveWorkspace,
+        "worker-b".into(),
+        10_000,
+    )
+    .unwrap();
+    let restarted = apply_memory_effect(Some(frame.clone()), LeasePlan::Restart(lease))
+        .unwrap()
+        .unwrap();
+    assert_eq!(restarted.lease.op_fence, 3);
+    assert_eq!(restarted.originating_fence, 3);
+    for kept in [frame, restarted] {
+        assert_eq!(kept.target, Some("runtime target"));
+        assert_eq!(
+            kept.discarded_initialization,
+            Some(("workspace:demo:create".into(), 1))
+        );
+        assert_eq!(kept.agents, ["first agent", "second agent"]);
+        assert_eq!(kept.worktrees, ["first tree", "second tree"]);
+        assert_eq!(kept.directory_removal, Some("retained home"));
+    }
+}
+
+#[test]
+fn removal_decode_checks_binding_before_running_the_decoder() {
+    for (raw, binding_matches) in [(None, None), (Some("malformed"), Some(false))] {
+        let refused = decode_removal_incumbent(raw, binding_matches, |_| -> Result<u8, &str> {
+            panic!("refused rows must not reach the decoder");
+        });
+        assert_eq!(refused, Ok(None));
+    }
+
+    let corrupt = decode_removal_incumbent(Some("malformed"), None, |raw| -> Result<u8, &str> {
+        assert_eq!(raw, "malformed");
+        Err("malformed lease")
+    });
+    assert_eq!(corrupt, Err("malformed lease"));
+
+    let decoded = decode_removal_incumbent(Some(41), Some(true), Ok::<u8, &str>);
+    assert_eq!(decoded, Ok(Some(41)));
 }

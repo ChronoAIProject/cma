@@ -93,6 +93,25 @@ pub enum RemovalIdentity {
     PredecessorFence(u64),
 }
 
+/// Rule — Interpret only the two removal tags, with canonical positive decimal suffixes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures removal_parts_result(tag, suffix, decimal, result),
+))]
+pub fn removal_parts(tag: &str, suffix: &[u8], decimal: Option<u64>) -> Option<RemovalIdentity> {
+    let first = suffix.first()?;
+    if *first == b'0' || *first == b'+' {
+        return None;
+    }
+    let number = decimal?;
+    if tag == "remove" {
+        Some(RemovalIdentity::Revision(number))
+    } else if tag == "remove-after" {
+        Some(RemovalIdentity::PredecessorFence(number))
+    } else {
+        None
+    }
+}
+
 /// Rule — A removal must belong to this Workspace revision or trace to the exact originating fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_removal_rule(status, revision, lease, identity, result)))]
 pub fn valid_removal(

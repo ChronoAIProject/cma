@@ -52,4 +52,29 @@ pub open spec fn workspace_claim_result(input: WorkspaceClaim<'_>, result: Actio
         && (result is Decline <==> !resume && !reacquire && !transfer)
 }
 
+/// Only an observed removal with no conflicting binding needs a decoder.
+#[verifier::prophetic]
+pub open spec fn removal_decoder_ready<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: Option<T>, binding_matches: Option<bool>, decode: D,
+) -> bool {
+    match raw {
+        Some(value) if binding_matches != Some(false) => decode.requires((value,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_decode_result<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: Option<T>, binding_matches: Option<bool>, decode: D, result: Result<Option<L>, E>,
+) -> bool {
+    match raw {
+        Some(value) if binding_matches != Some(false) => match result {
+            Ok(Some(lease)) => decode.ensures((value,), Ok(lease)),
+            Err(error) => decode.ensures((value,), Err(error)),
+            Ok(None) => false,
+        },
+        _ => result == Ok(None),
+    }
+}
+
 }

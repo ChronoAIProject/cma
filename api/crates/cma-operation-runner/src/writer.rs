@@ -118,16 +118,25 @@ pub fn continuation(len: usize, limit: u16) -> bool {
 }
 
 /// Rule — A publication must hold both live leases under the same member and operation kind.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_result(work_until, numbered_until, now, work_owner, numbered_owner, kind_matches, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_result(content_matches, status, work_until, work_owner, lease, now, result)))]
 pub fn live(
-    work_until: i64,
-    numbered_until: i64,
-    now: i64,
+    content_matches: bool,
+    status: WorkspaceStatus,
+    work_until: Option<i64>,
     work_owner: &str,
-    numbered_owner: &str,
-    kind_matches: bool,
+    lease: &ActiveOpLease,
+    now: i64,
 ) -> bool {
-    work_until > now && numbered_until > now && work_owner == numbered_owner && kind_matches
+    let numbered = lease.observe();
+    content_matches
+        && matches!(work_until, Some(expiry) if expiry > now)
+        && numbered.until_ms > now
+        && work_owner == numbered.owner
+        && matches!(
+            (status, numbered.kind),
+            (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace)
+                | (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace)
+        )
 }
 
 /// Rule — Publication must match the current write fence and both witnesses of the original effect.

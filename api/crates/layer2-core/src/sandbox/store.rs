@@ -337,16 +337,12 @@ pub struct InMemorySandboxStore {
     profiles: crate::profiles::InMemoryProfileStore,
 }
 
-#[derive(Clone)]
-struct WorkspaceEffectState {
-    lease: super::lifecycle::ActiveOpLease,
-    originating_fence: u64,
-    discarded_initialization: Option<(String, u64)>,
-    target: Option<WorkspaceEffectTarget>,
-    agents: Vec<AgentId>,
-    worktrees: Vec<WorktreeId>,
-    directory_removal: Option<WorkspaceDirectoryRemoval>,
-}
+type WorkspaceEffectState = cma_operation_runner::memory_effect::WorkspaceEffect<
+    WorkspaceEffectTarget,
+    AgentId,
+    WorktreeId,
+    WorkspaceDirectoryRemoval,
+>;
 
 #[derive(Clone, PartialEq, Eq)]
 struct WorkspaceEffectTarget {

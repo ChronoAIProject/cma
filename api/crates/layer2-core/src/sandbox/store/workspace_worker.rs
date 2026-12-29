@@ -27,60 +27,37 @@ pub(super) struct MemoryAgentDeleteWitness {
     pub(super) terminal_seq: u64,
 }
 
-impl WorkspaceEffectState {
-    pub(super) fn admitted(
-        previous: Option<&Self>,
-        workspace: &Workspace,
-        kind: MajorOpKind,
-        at: i64,
-    ) -> Result<Self, SandboxStoreError> {
-        let operation = match kind {
-            MajorOpKind::CreateWorkspace => workspace
-                .work
-                .prepare_recovery
-                .as_ref()
-                .and_then(|recovery| recovery.attempts.last())
-                .map_or_else(
-                    || format!("workspace:{}:create", workspace.id),
-                    |attempt| attempt.operation_id.clone(),
-                ),
-            MajorOpKind::RemoveWorkspace => {
-                format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
-            }
-            _ => return Err(SandboxStoreError::Conflict),
-        };
-        let mut lease = ActiveOpLease::successor(
-            previous.map(|state| &state.lease),
-            operation,
-            kind,
-            "workspace-admission".into(),
-            at,
-        )
-        .ok_or(SandboxStoreError::Conflict)?;
-        lease.lease_until_ms = at;
-        Ok(Self::with_initial_lease(lease))
-    }
-
-    // formal: no decision — Carry the first lease and copy its fence; all evidence starts empty.
-    pub(super) fn with_initial_lease(lease: ActiveOpLease) -> Self {
-        Self {
-            originating_fence: lease.op_fence,
-            lease,
-            discarded_initialization: None,
-            target: None,
-            agents: Vec::new(),
-            worktrees: Vec::new(),
-            directory_removal: None,
+pub(super) fn admit_workspace_effect(
+    previous: Option<&WorkspaceEffectState>,
+    workspace: &Workspace,
+    kind: MajorOpKind,
+    at: i64,
+) -> Result<WorkspaceEffectState, SandboxStoreError> {
+    let operation = match kind {
+        MajorOpKind::CreateWorkspace => workspace
+            .work
+            .prepare_recovery
+            .as_ref()
+            .and_then(|recovery| recovery.attempts.last())
+            .map_or_else(
+                || format!("workspace:{}:create", workspace.id),
+                |attempt| attempt.operation_id.clone(),
+            ),
+        MajorOpKind::RemoveWorkspace => {
+            format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
         }
-    }
-
-    pub(super) fn initialization_discarded(&self) -> bool {
-        self.lease.op_kind == MajorOpKind::CreateWorkspace
-            && self
-                .discarded_initialization
-                .as_ref()
-                .is_some_and(|(id, fence)| id == &self.lease.op_id && *fence == self.lease.op_fence)
-    }
+        _ => return Err(SandboxStoreError::Conflict),
+    };
+    let mut lease = ActiveOpLease::successor(
+        previous.map(|state| &state.lease),
+        operation,
+        kind,
+        "workspace-admission".into(),
+        at,
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    lease.lease_until_ms = at;
+    Ok(WorkspaceEffectState::with_initial_lease(lease))
 }
 
 impl WorkspaceEffectTarget {

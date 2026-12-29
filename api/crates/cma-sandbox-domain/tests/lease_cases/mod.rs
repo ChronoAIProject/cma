@@ -426,3 +426,20 @@ fn removal_custody_uses_the_admitted_revision_and_original_fence() {
     ));
     assert!(!valid_removal(WorkspaceStatus::Removing, 7, &taken, None));
 }
+
+#[test]
+fn removal_id_parts_preserve_canonical_suffix_and_tag() {
+    use cma_sandbox_domain::lease::{removal_parts, RemovalIdentity};
+    assert!(matches!(
+        removal_parts("remove", b"12", Some(12)),
+        Some(RemovalIdentity::Revision(12))
+    ));
+    assert!(matches!(
+        removal_parts("remove-after", b"21", Some(21)),
+        Some(RemovalIdentity::PredecessorFence(21))
+    ));
+    assert!(removal_parts("remove", b"012", Some(12)).is_none());
+    assert!(removal_parts("remove-after", b"+12", Some(12)).is_none());
+    assert!(removal_parts("remove-after", b"18446744073709551616", None).is_none());
+    assert!(removal_parts("different-kind", b"12", Some(12)).is_none());
+}

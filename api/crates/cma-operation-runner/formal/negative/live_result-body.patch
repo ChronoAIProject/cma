@@ -1,8 +1,8 @@
 --- a/src/writer.rs
 +++ b/src/writer.rs
-@@ -128,4 +128,4 @@
-     kind_matches: bool,
- ) -> bool {
--    work_until > now && numbered_until > now && work_owner == numbered_owner && kind_matches
-+    work_until >= now && numbered_until > now && work_owner == numbered_owner && kind_matches
- }
+@@ -130,4 +130,3 @@
+     let numbered = lease.observe();
+-    content_matches
+-        && matches!(work_until, Some(expiry) if expiry > now)
++    matches!(work_until, Some(expiry) if expiry > now)
+         && numbered.until_ms > now

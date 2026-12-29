@@ -1,8 +1,7 @@
 --- a/src/writer_spec.rs
 +++ b/src/writer_spec.rs
-@@ -40,4 +40,4 @@
- pub open spec fn live_result(work_until: i64, numbered_until: i64, now: i64, work_owner: &str, numbered_owner: &str, kind_matches: bool, result: bool) -> bool {
-     let expired = work_until <= now || numbered_until <= now;
--    result == (!expired && kind_matches && work_owner@ == numbered_owner@)
-+    result || result == (!expired && kind_matches && work_owner@ == numbered_owner@)
+@@ -58,3 +58,3 @@
+     }) || numbered.5 <= now;
+-    result == (content_matches && !expired && !wrong_operation && ordinary_holder@ == numbered.4)
++    result || result == (content_matches && !expired && !wrong_operation && ordinary_holder@ == numbered.4)
  }

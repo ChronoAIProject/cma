@@ -103,6 +103,22 @@ pub open spec fn lease_observation_rule(lease: &ActiveOpLease, observation: Leas
         && lease_origin_rule(lease, observation.origin)
 }
 
+pub open spec fn removal_parts_result(
+    tag: &str,
+    suffix: &[u8],
+    decimal: Option<u64>,
+    result: Option<RemovalIdentity>,
+) -> bool {
+    let canonical = suffix@.len() > 0 && suffix@[0] != 48 && suffix@[0] != 43;
+    let revision = tag@ == "remove"@;
+    let predecessor = tag@ == "remove-after"@;
+    &&& (result is Some <==> canonical && decimal is Some && (revision || predecessor))
+    &&& (result is Some ==> match result->Some_0 {
+        RemovalIdentity::Revision(number) => revision && decimal == Some(number),
+        RemovalIdentity::PredecessorFence(number) => predecessor && decimal == Some(number),
+    })
+}
+
 pub open spec fn valid_removal_rule(
     status: crate::status::WorkspaceStatus,
     revision: u64,

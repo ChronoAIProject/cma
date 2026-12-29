@@ -2,11 +2,11 @@
 
 use super::*;
 use cma_operation_runner::claim::{workspace_probe, Probe, ProbeCustody, WorkspaceProbe};
+use cma_operation_runner::memory_effect::apply_memory_effect;
 use cma_operation_runner::writer::{
     authority, live, next_revision, paired_write, parent_allows_claim, plan_creation, plan_removal,
     publication_parent_matches, publication_target_matches, ClaimRequest, CreationSnapshot,
-    LeasePlan, ObservedCustody, ParentSnapshot, PublicationParent, PublicationTarget,
-    RemovalSnapshot,
+    ObservedCustody, ParentSnapshot, PublicationParent, PublicationTarget, RemovalSnapshot,
 };
 
 impl InMemorySandboxStore {
@@ -53,10 +53,10 @@ impl InMemorySandboxStore {
             };
             effect
         } else {
-            let Some(mut effect) = effect.cloned() else {
+            let Some(effect) = effect else {
                 return Ok(None);
             };
-            match plan_removal(
+            let plan = plan_removal(
                 RemovalSnapshot {
                     workspace_status: current.status,
                     lease: &effect.lease,
@@ -69,16 +69,12 @@ impl InMemorySandboxStore {
                     holder: holder.to_owned(),
                     now_ms,
                 },
-            ) {
-                LeasePlan::Decline => return Ok(None),
-                LeasePlan::Conflict => return Err(SandboxStoreError::Conflict),
-                LeasePlan::Resume => {}
-                LeasePlan::Replace(lease) => effect.lease = lease,
-                LeasePlan::Restart(lease) => {
-                    effect.originating_fence = lease.op_fence;
-                    effect.lease = lease;
-                }
-            }
+            );
+            let Some(effect) = apply_memory_effect(Some(effect.clone()), plan)
+                .map_err(|_| SandboxStoreError::Conflict)?
+            else {
+                return Ok(None);
+            };
             effect
         };
         let plan = paired_write(
@@ -132,18 +128,7 @@ fn claim_workspace_creation(
             now_ms,
         },
     );
-    match plan {
-        LeasePlan::Decline => Ok(None),
-        LeasePlan::Conflict | LeasePlan::Restart(_) => Err(SandboxStoreError::Conflict),
-        LeasePlan::Resume => Ok(effect.cloned()),
-        LeasePlan::Replace(lease) => Ok(Some(match effect {
-            Some(effect) => WorkspaceEffectState {
-                lease,
-                ..effect.clone()
-            },
-            None => WorkspaceEffectState::with_initial_lease(lease),
-        })),
-    }
+    apply_memory_effect(effect.cloned(), plan).map_err(|_| SandboxStoreError::Conflict)
 }
 
 pub(super) fn operation_expiry(lease: &ActiveOpLease) -> Result<String, SandboxStoreError> {
@@ -173,16 +158,19 @@ pub(super) fn check_memory_claim<'a>(
         .lease
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    if !super::super::super::workspace_content_matches(Some(current), claimed)
-        || !live(
-            workspace_timestamp_ms(&work.expires_at)?,
-            effect.lease.lease_until_ms,
-            now,
-            &work.holder,
-            &effect.lease.owner_member,
-            Some(effect.lease.op_kind) == current.operation_kind(),
-        )
-    {
+    let content_matches = super::super::super::workspace_content_matches(Some(current), claimed);
+    // Expiry decoding is required only for the matching record.
+    let expires_at = content_matches
+        .then(|| workspace_timestamp_ms(&work.expires_at))
+        .transpose()?;
+    if !live(
+        content_matches,
+        current.status,
+        expires_at,
+        &work.holder,
+        &effect.lease,
+        now,
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(effect)
