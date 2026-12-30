@@ -7,7 +7,7 @@ use crate::{
 };
 use cma_trigger::guild_shares::{
     launch::GuildLaunchService,
-    work::{GuildRunner, GuildWorkIntake, StoredTurns},
+    work::{GuildAccessWaits, GuildRunner, GuildWorkIntake, StoredTurns},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
@@ -82,6 +82,10 @@ pub(crate) fn rounds(
         Arc::new(turns),
         screen,
         roster.clone(),
+        GuildAccessWaits {
+            requests: model.clone(),
+            waits: Arc::new(model.guild_waits()),
+        },
     ));
     let intake = GuildWorkIntake::new(
         Arc::new(model.guild_work_events()),

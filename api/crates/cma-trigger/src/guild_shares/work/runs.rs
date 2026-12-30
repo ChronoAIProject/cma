@@ -92,6 +92,23 @@ pub enum GuildRunEnd {
     WaitingForAnswer {
         ask_id: String,
     },
+    /// The turn finished, and its Agent waits for its owner's answer to
+    /// `requests` for access. Nothing it said is the work's result.
+    WaitingForAccess {
+        requests: Vec<String>,
+    },
+}
+
+impl GuildRunEnd {
+    /// Whether the workspace is told to wait for something this side
+    /// asked for. The work is then not kept held for as long as it takes
+    /// to tell.
+    pub const fn waits(&self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForAnswer { .. } | Self::WaitingForAccess { .. }
+        )
+    }
 }
 
 /// The ending decided for held work, kept so that it is told the same way
@@ -480,10 +497,7 @@ mod memory {
             row.record = claimed.with(change);
             row.record.halted = halted;
             if row.record.question.is_some()
-                || matches!(
-                    row.record.ending.as_ref().map(|e| &e.end),
-                    Some(GuildRunEnd::WaitingForAnswer { .. })
-                )
+                || row.record.ending.as_ref().is_some_and(|e| e.end.waits())
             {
                 row.kept_until = now + 2 * HOLD_SECONDS;
             } else if claimed.keeps(change) {

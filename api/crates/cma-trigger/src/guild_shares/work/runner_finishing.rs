@@ -44,7 +44,10 @@ impl GuildRunner {
         if let Some(question) = &run.question {
             return self.settle_question(run, &outcome, question, left).await;
         }
-        let end = ending::decide(&outcome, left.as_ref(), run.halted);
+        let end = match self.waits_for_access(run, &outcome).await? {
+            Some(wait) => Some(wait),
+            None => ending::decide(&outcome, left.as_ref(), run.halted),
+        };
         // Written before the ending is: taken up again, it is written
         // again, and the same work is counted once.
         if ending::cools(run, &outcome, end.as_ref()) {
@@ -108,11 +111,11 @@ impl GuildRunner {
         // Do not renew forever if Guild accepts heartbeats but stops
         // answering the pause or the release that replaces it.
         let bounded = match &ending.end {
-            GuildRunEnd::WaitingForAnswer { .. } => true,
-            GuildRunEnd::GivenBack { why, .. } => {
-                matches!(why.as_str(), ending::QUESTION_FAILED | ending::GRANT_ENDED)
-            }
-            _ => false,
+            GuildRunEnd::GivenBack { why, .. } => matches!(
+                why.as_str(),
+                ending::QUESTION_FAILED | ending::GRANT_ENDED | ending::ACCESS_FAILED
+            ),
+            end => end.waits(),
         };
         if bounded && run.now >= run.held_until() {
             return Ok(Next::Close("over"));
@@ -212,6 +215,10 @@ impl GuildRunner {
             GuildRunEnd::WaitingForAnswer { ask_id } => GuildEnding::WaitingForAnswer {
                 ask_id: ask_id.clone(),
             },
+            GuildRunEnd::WaitingForAccess { requests } => GuildEnding::WaitingForAccess {
+                why: ending::said(ending::ACCESS_ASKED),
+                requests: requests.clone(),
+            },
             GuildRunEnd::WaitingForWork => GuildEnding::WaitingForWork,
         }))
     }
@@ -262,6 +269,10 @@ impl GuildRunner {
             return Ok(Next::Rest(PAUSE));
         }
         if run.question.is_some() || outcome.record.state != GuildLaunchUseState::Ended {
+            return Ok(Next::Close("over"));
+        }
+        if !self.unanswered(&outcome).await?.is_empty() {
+            // What the turn said is no result, stopped workspace or not.
             return Ok(Next::Close("over"));
         }
         let left = self.left(&outcome).await?;

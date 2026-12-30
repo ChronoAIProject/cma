@@ -2,9 +2,9 @@
 //! a server in Guild's place.
 use super::*;
 use cma_trigger::guild_shares::work::{
-    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildRun,
-    GuildRunHold, GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal, GuildTokens,
-    GuildWorkDesk as _,
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply,
+    GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal,
+    GuildTokens, GuildWait, GuildWaitOpening, GuildWorkDesk as _,
 };
 
 const ITEM: &str = "wki_01kd2yq6v8w3x5z7a9b1c2d3e9";
@@ -867,4 +867,96 @@ async fn guild_question_briefing_keeps_the_pair_and_recognizes_our_open_ask() {
         .text()
         .contains("Question: Which build?\nAnswer: Build nine."));
     assert!(!task.text().contains("Ours?"));
+}
+
+#[tokio::test]
+async fn a_pause_for_access_leaves_its_requests_for_the_agents_next_attempt() {
+    let guild = Guild::answering(vec![reply(200, Some(JSON), json!({}))]).await;
+    let requests = vec!["aar_one".to_owned(), "aar_two".to_owned()];
+    let why = "The Agent asked its owner for access.";
+    let wait = GuildEnding::WaitingForAccess {
+        why,
+        requests: requests.clone(),
+    };
+    let run = run(Some(held()));
+    let answer = guild.client.end(&run, "pause-one", &wait, None).await;
+    assert_eq!(answer, GuildEndAnswer::Accepted);
+    let body = {
+        let calls = guild.script.heard.lock().unwrap();
+        assert_eq!(calls[0].address, run_address("pause"));
+        serde_json::from_str::<Value>(&calls[0].body).unwrap()
+    };
+    assert_eq!(
+        body["until"],
+        json!({"type": "authorization", "reason": why})
+    );
+
+    // Guild gives back what it was told to keep, and nothing of it is
+    // part of the task. What does not read as such is nothing.
+    let mut again = briefing("active");
+    again["continuation"] = body["continuation"].clone();
+    let mut many = briefing("active");
+    let ids: Vec<String> = (0..40).map(|at| format!("aar_{at}")).collect();
+    many["continuation"] = json!(json!({"access_requests": ids}).to_string());
+    let mut odd = briefing("active");
+    odd["continuation"] = json!(r#"{"access_requests":[1,"","aar_one"]}"#);
+    for (said, expected) in [(again, 2), (many, 16), (odd, 1), (briefing("active"), 0)] {
+        let guild = Guild::answering(vec![reply(201, Some(JSON), said)]).await;
+        let GuildTakeAnswer::Taken { task, .. } = guild.client.take(&self::run(None)).await else {
+            panic!("the work was given");
+        };
+        assert_eq!(task.waited_for.len(), expected);
+        assert!(!task.text().contains("aar_"));
+    }
+}
+
+#[tokio::test]
+async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was() {
+    let mut wait = GuildWait {
+        work: GuildWaitOpening {
+            share_id: GuildShareId(SHARE.into()),
+            guild_workspace_id: WORKSPACE.into(),
+            agent_ref: GUILD_AGENT.into(),
+            work_item_id: ITEM.into(),
+            run_id: RUN.into(),
+            requests: vec!["aar_one".into()],
+        },
+        now: 1_800_000_000,
+        until: 1_800_000_000,
+        refusals: 0,
+        claim: 1,
+    };
+    let guild = Guild::answering(vec![
+        waiting(refused(429, "rate_limited", json!({})), "11"),
+        refused(409, "invalid_state", json!({"current": "stopped"})),
+        refused(409, "stale_fence", json!({})),
+        refused(409, "invalid_state", json!({"current": "waiting"})),
+        reply(200, Some(JSON), json!({"id": ITEM})),
+    ])
+    .await;
+    for expected in [
+        GuildResumeAnswer::Later(Some(std::time::Duration::from_secs(11))),
+        GuildResumeAnswer::NotNow,
+        GuildResumeAnswer::Over,
+        GuildResumeAnswer::Over,
+    ] {
+        let answer = guild.client.resume(&wait, "answered", "Answered.").await;
+        assert_eq!(answer, expected);
+    }
+    wait.refusals = 1;
+    let answer = guild.client.resume(&wait, "answered", "Answered.").await;
+    assert_eq!(answer, GuildResumeAnswer::Resumed);
+    let calls = guild.script.heard.lock().unwrap();
+    let resume = format!("/guild/v1/workspaces/{WORKSPACE}/work-items/{ITEM}/resume");
+    for call in calls.iter() {
+        assert_eq!((&call.method, &call.address), (&Asked::POST, &resume));
+        assert_eq!(call.headers["acting-as"], GUILD_AGENT);
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.body).unwrap(),
+            json!({"run_id": RUN, "note": "Answered."})
+        );
+    }
+    let key = |at: usize| calls[at].headers["idempotency-key"].clone();
+    assert_eq!(key(0), key(1));
+    assert_ne!(key(1), key(4));
 }

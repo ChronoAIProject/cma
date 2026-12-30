@@ -32,6 +32,7 @@ use super::{
     },
     task::GuildTask,
     turns::GuildTurns,
+    waits::GuildAccessWaits,
 };
 use crate::guild_shares::{
     launch::{
@@ -49,6 +50,8 @@ mod finishing;
 mod holding;
 #[path = "questions.rs"]
 pub(super) mod questions;
+#[path = "runner_waiting.rs"]
+mod waiting;
 
 /// Time between two looks at work that is held.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -147,6 +150,7 @@ pub struct GuildRunner {
     turns: Arc<dyn GuildTurns>,
     screen: Arc<dyn GuildScreen>,
     roster: Arc<dyn GuildRoster>,
+    access: GuildAccessWaits,
 }
 
 impl GuildRunner {
@@ -158,6 +162,7 @@ impl GuildRunner {
         turns: Arc<dyn GuildTurns>,
         screen: Arc<dyn GuildScreen>,
         roster: Arc<dyn GuildRoster>,
+        access: GuildAccessWaits,
     ) -> Self {
         Self {
             rows,
@@ -166,6 +171,7 @@ impl GuildRunner {
             turns,
             screen,
             roster,
+            access,
         }
     }
 
@@ -231,7 +237,8 @@ impl GuildRunner {
         }
     }
 
-    /// The records that are due, at most `ROUND_ROWS`.
+    /// The records that are due, at most `ROUND_ROWS`, and then as many
+    /// of the works that wait for access.
     pub async fn round(&self) -> GuildRunRound {
         let mut round = GuildRunRound::default();
         for _ in 0..ROUND_ROWS {
@@ -257,6 +264,7 @@ impl GuildRunner {
                 }
             }
         }
+        self.look_at_waits(&mut round).await;
         round
     }
 
@@ -443,8 +451,11 @@ impl GuildRunner {
                 GuildKeepAnswer::Later(wait) => return Ok(Next::Unanswered(wait)),
             }
         }
+        let Ok(access) = self.answered(&run, &task).await else {
+            return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
+        };
         let workspace = run.guild_workspace_id.as_str();
-        let text = task.for_turn(Some(&run.question_reference()));
+        let text = task.for_turn(Some(&run.question_reference()), &access);
         let admitted = self
             .launches
             .admit_run(&run.share_id, workspace, &hold.run_id, &text);

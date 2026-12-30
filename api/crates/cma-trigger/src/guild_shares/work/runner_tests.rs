@@ -9,6 +9,10 @@ use crate::guild_shares::{
         registration::InMemoryGuildRegistrationStore,
         runs::{GuildTokens, InMemoryGuildRunStore, KEEP_SECONDS},
         turns::{GuildTurnAnswer, GuildTurnLeft},
+        waits::{
+            GuildAccessAsked, GuildAccessRequests, GuildAccessStanding, GuildResumeAnswer,
+            GuildWait, InMemoryGuildWaitStore,
+        },
     },
 };
 use layer2_core::{
@@ -26,6 +30,8 @@ use std::{
 mod intake;
 #[path = "question_tests.rs"]
 mod question_tests;
+#[path = "waiting_tests.rs"]
+mod waiting_tests;
 use crate::guild_shares::work::{GuildQuestionCaller, GuildQuestionReply};
 
 const NOW: &str = "2026-12-25T10:00:00Z";
@@ -114,6 +120,7 @@ struct Desk {
     questions: Mutex<VecDeque<GuildQuestionReply>>,
     keeps: Mutex<VecDeque<GuildKeepAnswer>>,
     ends: Mutex<VecDeque<GuildEndAnswer>>,
+    resumes: Mutex<VecDeque<GuildResumeAnswer>>,
     always_keeps: Mutex<Option<GuildKeepAnswer>>,
     always_ends: Mutex<Option<GuildEndAnswer>>,
     stopped: Mutex<Option<bool>>,
@@ -232,6 +239,9 @@ impl GuildWorkDesk for Desk {
             GuildEnding::Waiting { why } => format!("end waiting {why}"),
             GuildEnding::WaitingForWork => WAITING_FOR_WORK.to_owned(),
             GuildEnding::WaitingForAnswer { ask_id } => format!("pause {ask_id} {used}"),
+            GuildEnding::WaitingForAccess { why, requests } => {
+                format!("pause {} {used} {why}", requests.join("+"))
+            }
         };
         self.heard.lock().unwrap().push(said);
         self.keys.lock().unwrap().push(key.to_owned());
@@ -242,6 +252,18 @@ impl GuildWorkDesk for Desk {
             store.set_down(true);
         }
         told.or(always).unwrap_or(GuildEndAnswer::Accepted)
+    }
+
+    async fn resume(&self, wait: &GuildWait, word: &str, note: &'static str) -> GuildResumeAnswer {
+        assert_eq!(wait.work.agent_ref, AGENT_REF);
+        let (item, run) = (&wait.work.work_item_id, &wait.work.run_id);
+        self.heard
+            .lock()
+            .unwrap()
+            .push(format!("resume {item} {run} {note}"));
+        self.keys.lock().unwrap().push(wait.key(word));
+        let told = self.resumes.lock().unwrap().pop_front();
+        told.unwrap_or(GuildResumeAnswer::Resumed)
     }
 
     async fn stopped(&self, guild_workspace_id: &str) -> Option<bool> {
@@ -528,6 +550,51 @@ impl GuildTurns for Turns {
     }
 }
 
+/// What the turn asked its Agent's owner for, and how that stands.
+#[derive(Default)]
+struct Access {
+    asked: Mutex<Vec<GuildAccessAsked>>,
+    down: Mutex<bool>,
+}
+
+impl Access {
+    fn asks(&self, id: &str, standing: GuildAccessStanding, told: bool) {
+        let mut asked = self.asked.lock().unwrap();
+        asked.retain(|one| one.id != id);
+        asked.push(GuildAccessAsked {
+            id: id.into(),
+            services: vec!["api-github".into()],
+            standing,
+            told,
+        });
+    }
+
+    fn read(&self) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
+        match *self.down.lock().unwrap() {
+            true => Err(GuildShareError::Unavailable),
+            false => Ok(self.asked.lock().unwrap().clone()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl GuildAccessRequests for Access {
+    async fn asked(&self, used: &GuildLaunchUse) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
+        assert_eq!((used.use_key.as_str(), used.turn_sequence), (RUN, Some(3)));
+        self.read()
+    }
+
+    async fn standing(
+        &self,
+        _: &GuildShareId,
+        requests: &[String],
+    ) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
+        let mut asked = self.read()?;
+        asked.retain(|one| requests.contains(&one.id));
+        Ok(asked)
+    }
+}
+
 /// Takes the word `hidden` out of what it is shown, unless it is down.
 #[derive(Default)]
 struct Screen {
@@ -562,6 +629,8 @@ struct World {
     launches: Arc<Launches>,
     turns: Arc<Turns>,
     screen: Arc<Screen>,
+    access: Arc<Access>,
+    waits: Arc<InMemoryGuildWaitStore>,
     share: GuildShareId,
 }
 
@@ -584,8 +653,11 @@ impl World {
                 question_calls,
                 ..Default::default()
             }),
+            access: Arc::default(),
+            waits: Arc::default(),
             share,
         };
+        world.waits.set_now(t0());
         world.rows.set_now(t0());
         world
     }
@@ -599,6 +671,10 @@ impl World {
             self.turns.clone(),
             self.screen.clone(),
             self.roster.clone(),
+            GuildAccessWaits {
+                requests: self.access.clone(),
+                waits: self.waits.clone(),
+            },
         )
     }
 
