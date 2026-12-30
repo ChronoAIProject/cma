@@ -2257,6 +2257,44 @@ items = [
     "outbox_settlement_rules::failed_home_dispatch",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require exact durable evidence before closing claim, Home and late-mint compensation."
+items = [
+    "outbox_finality_rules",
+    "outbox_finality_rules::ClaimUidFinality",
+    "outbox_finality_rules::ClaimUidFinality::Confirmed",
+    "outbox_finality_rules::ClaimUidFinality::Missing",
+    "outbox_finality_rules::ClaimUidFinality::Mismatch",
+    "outbox_finality_rules::ClaimUidFinality::RequireSendFinality",
+    "outbox_finality_rules::PoolSendFinality",
+    "outbox_finality_rules::PoolSendFinality::Confirmed",
+    "outbox_finality_rules::PoolSendFinality::CheckUnsentJournal",
+    "outbox_finality_rules::PoolSendFinality::Defer",
+    "outbox_finality_rules::WatchTarget",
+    "outbox_finality_rules::WatchTarget::Active",
+    "outbox_finality_rules::WatchTarget::Revoked",
+    "outbox_finality_rules::WatchTarget::Exhausted",
+    "outbox_finality_rules::WatchTargetEvidence",
+    "outbox_finality_rules::WatchTargetEvidence::Open",
+    "outbox_finality_rules::WatchTargetEvidence::Closed",
+    "outbox_finality_rules::WatchTargetEvidence::OutstandingKeys",
+    "outbox_finality_rules::WatchTargetEvidence::MissingRevokedKeys",
+    "outbox_finality_rules::WatchTargetEvidence::ExhaustedWithKeys",
+    "outbox_finality_rules::HomeDispatchRoute",
+    "outbox_finality_rules::HomeDispatchRoute::FailedCreate",
+    "outbox_finality_rules::HomeDispatchRoute::Retirement",
+    "outbox_finality_rules::HomeDispatchRoute::Invalid",
+    "outbox_finality_rules::pool_claim_uid_finality",
+    "outbox_finality_rules::pool_send_finality",
+    "outbox_finality_rules::watch_target_evidence",
+    "outbox_finality_rules::revoked_watch_time",
+    "outbox_finality_rules::debt_reference_retirement",
+    "outbox_finality_rules::debt_retry_floor",
+    "outbox_finality_rules::home_debt_origin",
+    "outbox_finality_rules::home_dispatch_route",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

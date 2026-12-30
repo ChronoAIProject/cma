@@ -39,6 +39,7 @@ pub mod outbox_authority_rules;
 pub mod outbox_channel;
 pub mod outbox_credential_rules;
 pub mod outbox_debt_rules;
+pub mod outbox_finality_rules;
 pub mod outbox_home;
 pub mod outbox_home_rules;
 pub mod outbox_metrics;
