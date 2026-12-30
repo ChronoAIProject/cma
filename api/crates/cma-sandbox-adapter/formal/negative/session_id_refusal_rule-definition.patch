@@ -1,0 +1,11 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -17,6 +17,6 @@
+     };
+-    &&& (result is None) == matches_session
++    &&& (matches_session ==> (result is None))
+     &&& (id is Missing) == (result is Some && result->Some_0@ == "missing"@)
+     &&& (id is NonString) == (result is Some && result->Some_0@ == "not_string"@)
+-    &&& different_session == (result is Some && result->Some_0@ == "different"@)
++    &&& ((result is Some && result->Some_0@ == "different"@) ==> different_session)
+ }

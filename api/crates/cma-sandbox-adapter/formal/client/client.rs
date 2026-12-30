@@ -9,6 +9,7 @@ use vstd::prelude::*;
 
 mod archive_attributes;
 mod archive_private_file;
+mod retained_output_identity;
 
 verus! {
 

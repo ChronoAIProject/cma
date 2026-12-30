@@ -599,3 +599,18 @@ fn archive_private_file_checks_owner_modes_and_size() {
     assert!(!archive_publication_parent_allowed(501, 501, 0o40757));
     assert!(!archive_publication_parent_allowed(502, 501, 0o40755));
 }
+
+#[test]
+fn retained_output_identity_keeps_distinct_refusals() {
+    use cma_sandbox_adapter::retained_output_identity::{session_id_refusal, SessionIdCheck};
+
+    for (id, expected) in [
+        (SessionIdCheck::Missing, Some("missing")),
+        (SessionIdCheck::NonString, Some("not_string")),
+        (SessionIdCheck::String("live"), None),
+        (SessionIdCheck::String("livE"), Some("different")),
+        (SessionIdCheck::String("live "), Some("different")),
+    ] {
+        assert_eq!(session_id_refusal(id, "live"), expected);
+    }
+}

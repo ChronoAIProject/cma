@@ -101,6 +101,8 @@ use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
+#[path = "hosted/retained_output_identity.rs"]
+pub mod retained_output_identity;
 #[doc(hidden)]
 pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;

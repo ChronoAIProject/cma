@@ -3085,6 +3085,19 @@ items = [
     "workspace_prepare_observation::observe",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare retained output session IDs and classify the exact shape of a refusal."
+items = [
+    "retained_output_identity",
+    "retained_output_identity::SessionIdCheck",
+    "retained_output_identity::SessionIdCheck::Missing",
+    "retained_output_identity::SessionIdCheck::NonString",
+    "retained_output_identity::SessionIdCheck::String",
+    "retained_output_identity::SessionIdCheck::String::0",
+    "retained_output_identity::session_id_refusal",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep public protocol projections and durable domain policy outside the adapter. Keep provider-specific choices in their provider implementation."
