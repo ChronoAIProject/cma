@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules_spec.rs
++++ b/src/retirement_command_settlement/rules_spec.rs
+@@ -19,3 +19,3 @@
+     pub open spec fn retirement_budget_lineage_rule(target: BudgetTarget, stored: StoredBudget) -> bool {
+-        (stored.owner@, stored.agent@, stored.turn, stored.generation)
++        (target.owner@, stored.agent@, stored.turn, stored.generation)
+             == (target.owner@, target.agent@, Some(target.turn), target.generation)

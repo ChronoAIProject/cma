@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules_spec.rs
++++ b/src/retirement_command_settlement/rules_spec.rs
+@@ -27,3 +27,3 @@
+             Some((filter, next)) => filter as int == revision as int
+-                && next as int == revision as int + 1,
++                && revision as int <= next as int <= revision as int + 2,
+         }

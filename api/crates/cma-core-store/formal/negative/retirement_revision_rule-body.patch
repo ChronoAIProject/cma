@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules.rs
++++ b/src/retirement_command_settlement/rules.rs
+@@ -77,3 +77,3 @@
+     }
+-    Some((revision as i64, revision + 1))
++    Some((revision as i64, revision + 2))
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules.rs
++++ b/src/retirement_command_settlement/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn retirement_target(op_id: &str, since: u64, cutoff: u64, active_turn: bool) -> bool {
+-    !op_id.is_empty() && cutoff >= since && (!active_turn || cutoff > since)
++    !op_id.is_empty() && cutoff >= since
+ }
