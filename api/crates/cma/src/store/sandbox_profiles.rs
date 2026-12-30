@@ -6,7 +6,7 @@ use layer2_core::profiles::store::{
     ProfilePage, ProfilePageRequest, ProfileStoreError, SandboxProfileStore,
 };
 use layer2_core::profiles::{
-    ProfileCapacityBounds, SandboxProfile, SandboxProfileRevision,
+    content_digest, ProfileCapacityBounds, SandboxProfile, SandboxProfileRevision,
 };
 use mongodb::bson::Document;
 
