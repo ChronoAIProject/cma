@@ -127,3 +127,12 @@ pub fn claim_abort_registration(previous: Option<i64>, current: i64) -> super::R
         Some(_) => Err("abort predecessor changed; reconcile before retry"),
     }
 }
+
+/// Rule — Reconcile only at the transaction's exact operation time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_time_rule(operation_time, result)))]
+pub fn require_reconciliation_time<T>(operation_time: Option<T>) -> super::Result<T> {
+    match operation_time {
+        Some(time) => Ok(time),
+        None => Err("migration commit has no reconciliation time"),
+    }
+}

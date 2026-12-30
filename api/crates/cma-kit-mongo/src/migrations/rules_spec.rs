@@ -78,4 +78,11 @@ pub open spec fn abort_registration_rule(
     }
 }
 
+pub open spec fn reconciliation_time_rule<T>(operation_time: Option<T>, result: super::Result<T>) -> bool {
+    result == match operation_time {
+        Some(time) => Ok(time),
+        None => Err("migration commit has no reconciliation time"),
+    }
+}
+
 } // verus!

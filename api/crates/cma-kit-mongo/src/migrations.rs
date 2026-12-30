@@ -325,9 +325,9 @@ impl<S: MigrationStep> Ledger<S> {
         rules::require_one_match(result.matched_count, "migration lease lost")
     }
 
-    // formal: blocked — Read reconciliation evidence at the supplied snapshot time through the driver. | migration_contract::status_refuses_invalid_completion_counts
+    // formal: blocked — Open the snapshot at the required reconciliation time and read the exact query through the driver. | migration_contract::uncertain_completion_reconciles_only_at_the_recorded_snapshot
     async fn read_at(&self, time: Option<Timestamp>, query: Document) -> Result<Option<Document>> {
-        let time = time.ok_or("migration commit has no reconciliation time")?;
+        let time = rules::require_reconciliation_time(time)?;
         let mut snapshot = self
             .client
             .start_session()

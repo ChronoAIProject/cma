@@ -153,7 +153,7 @@ pub fn check_scoped_collection() {
 
 } // verus!
 
-use cma_kit_mongo::{claim_abort_registration, ordinary_barrier_allows};
+use cma_kit_mongo::{claim_abort_registration, ordinary_barrier_allows, require_reconciliation_time};
 use cma_kit_mongo::{completion_authority, completion_receipt, settlement_phase};
 
 verus! {
@@ -201,6 +201,16 @@ pub fn check_abort_registration() {
     let stale = claim_abort_registration(Some(6), 8);
     let wrap = claim_abort_registration(Some(i64::MAX), i64::MIN);
     assert(ordinary == Ok(false) && successor == Ok(true) && stale == Err("abort predecessor changed; reconcile before retry") && wrap == stale); // checks abort_registration_rule as migration-abort-registration with check_abort_registration in migration_contract::abort_claim_registers_only_the_exact_successor_in_its_transaction
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_reconciliation_time(seconds: u32, increment: u32) {
+    let observed = require_reconciliation_time(Some((seconds, increment)));
+    let missing = require_reconciliation_time::<(u32, u32)>(None);
+    assert(observed == Ok((seconds, increment)) && missing == Err("migration commit has no reconciliation time")); // checks reconciliation_time_rule as migration-reconciliation-time with check_reconciliation_time in migration_contract::uncertain_completion_reconciles_only_at_the_recorded_snapshot
 }
 
 } // verus!
