@@ -192,18 +192,7 @@ pub fn inactivity_grace(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_rule(default, override_limit, public_limit, result)))]
-pub fn effective_quota(
-    default: u16,
-    override_limit: Option<u16>,
-    public_limit: Option<u16>,
-) -> u16 {
-    let configured = override_limit.unwrap_or(default);
-    match public_limit {
-        Some(ceiling) if ceiling < configured => ceiling,
-        _ => configured,
-    }
-}
+pub use cma_sandbox_domain::quota::effective_quota;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_COMMAND_BYTES: usize = 4_096;

@@ -2,7 +2,6 @@
 
 mod shared_budget;
 
-use cma_platform::platform_service::SandboxQuotaOverride;
 use cma_platform::profile_authoring::skills::{
     release_key as catalogue_release_key, valid_skill_id,
 };
@@ -447,29 +446,6 @@ pub fn check_grace() {
     assert(changed is Start); // checks grace_rule with check_grace in operator::platform_edit_preserves_or_restarts_the_stored_grace
     let disabled = inactivity_grace(true, 900, false, 900, true);
     assert(disabled is Clear);
-}
-
-pub fn check_quota() {
-    let lowered = effective_quota(10, Some(30), Some(20));
-    assert(lowered == 20); // checks quota_rule with check_quota in owner_override_precedes_default_and_is_capped
-    let selected = effective_quota(10, Some(30), None);
-    assert(selected == 30);
-    let inherited = effective_quota(10, None, None);
-    assert(inherited == 10);
-}
-
-pub fn check_stored_quota() {
-    let quota = SandboxQuotaOverride { revision: 9, limit: Some(30) };
-    let capped = quota.effective_limit(10, Some(20));
-    assert(capped == 20); // checks stored_quota_rule with check_stored_quota in owner_override_precedes_default_and_is_capped
-    let selected = quota.effective_limit(10, Some(40));
-    assert(selected == 30);
-    let missing = SandboxQuotaOverride { revision: 19, limit: None };
-    let inherited = missing.effective_limit(10, Some(40));
-    assert(inherited == 10);
-    let disabled = SandboxQuotaOverride { revision: 4, limit: Some(0) };
-    let stopped = disabled.effective_limit(10, Some(40));
-    assert(stopped == 0);
 }
 
 pub fn check_repository_visibility() {

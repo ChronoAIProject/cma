@@ -1,0 +1,7 @@
+--- a/src/quota.rs
++++ b/src/quota.rs
+@@ -17,3 +17,3 @@
+     pub fn effective_limit(self, default: u16, public_limit: Option<u16>) -> u16 {
+-        effective_quota(default, self.limit, public_limit)
++        effective_quota(default, public_limit, self.limit)
+     }

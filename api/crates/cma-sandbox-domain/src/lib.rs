@@ -33,6 +33,7 @@ pub mod pause;
 pub mod placement;
 pub mod provenance_records;
 pub mod queued_message;
+pub mod quota;
 pub mod quota_usage;
 pub mod readiness;
 mod repository_credential_requirement;

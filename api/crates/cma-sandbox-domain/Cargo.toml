@@ -1082,7 +1082,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Own retained Sandbox quota observations, store errors and bounded opaque-cursor pages."
+text = "Own retained Sandbox quota observations and limits, store errors and bounded opaque-cursor pages."
 items = [
     "lifecycle_blocker",
     "lifecycle_blocker::SandboxLifecycleBlocker",
@@ -1090,6 +1090,12 @@ items = [
     "lifecycle_blocker::SandboxLifecycleBlocker::NotActive",
     "lifecycle_blocker::SandboxLifecycleBlocker::NotPaused",
     "lifecycle_blocker::SandboxLifecycleBlocker::WorkInProgress",
+    "quota",
+    "quota::SandboxQuotaOverride",
+    "quota::SandboxQuotaOverride::effective_limit",
+    "quota::SandboxQuotaOverride::limit",
+    "quota::SandboxQuotaOverride::revision",
+    "quota::effective_quota",
     "quota_usage",
     "quota_usage::SandboxQuotaUsage",
     "quota_usage::SandboxQuotaUsage::active",
@@ -1274,7 +1280,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-connections", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-platform", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

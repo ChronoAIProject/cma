@@ -1,6 +1,6 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -141,3 +141,3 @@
+--- a/src/quota.rs
++++ b/src/quota.rs
+@@ -27,3 +27,3 @@
  ) -> u16 {
 -    let configured = override_limit.unwrap_or(default);
 +    let configured = override_limit.unwrap_or(0);

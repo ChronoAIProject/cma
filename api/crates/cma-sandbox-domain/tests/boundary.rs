@@ -498,3 +498,40 @@ fn sandbox_credential_prerequisite_codes() {
 }
 
 mod work_retry_cases;
+use cma_sandbox_domain::quota::SandboxQuotaOverride;
+use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
+
+#[test]
+fn owner_override_precedes_default_and_is_capped() {
+    let inherited = SandboxQuotaOverride {
+        revision: 2,
+        limit: None,
+    };
+    let override_cap = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(30),
+    };
+    let stopped = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(0),
+    };
+    assert_eq!(inherited.effective_limit(10, None), 10);
+    assert_eq!(inherited.effective_limit(10, Some(4)), 4);
+    assert_eq!(override_cap.effective_limit(10, None), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(40)), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
+    assert_eq!(stopped.effective_limit(10, None), 0);
+}
+
+#[test]
+fn quota_usage_retains_the_three_stored_counters() {
+    let usage = SandboxQuotaUsage {
+        active: 7,
+        retiring_charged: 3,
+        retiring_released: 2,
+    };
+    let wire = json!({"active": 7, "retiring_charged": 3, "retiring_released": 2});
+    assert_eq!(to_value(usage).unwrap(), wire);
+    assert_eq!(from_value::<SandboxQuotaUsage>(wire).unwrap(), usage);
+}

@@ -89,17 +89,6 @@ pub open spec fn grace_rule(
     }
 }
 
-pub open spec fn quota_rule(
-    default: u16, override_limit: Option<u16>, public_limit: Option<u16>, result: u16,
-) -> bool {
-    let configured = if let Some(cap) = override_limit { cap } else { default };
-    match public_limit {
-        None => result == configured,
-        Some(ceiling) => result <= configured && result <= ceiling
-            && (result == configured || result == ceiling),
-    }
-}
-
 pub open spec fn profile_command_kind_rule(bytes: &[u8], result: Option<ProfileCommandKind>) -> bool {
     let valid_bytes = 1 <= bytes@.len() <= 4096
         && (forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0);
