@@ -1,0 +1,81 @@
+#![feature(proc_macro_hygiene)]
+
+#[path = "../../src/sandbox_metrics/allocation/midnight.rs"]
+mod midnight;
+use midnight::{joins_at, start_event, tail_anchored, Continuity, RevisionEdge, RevisionSpan};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_midnight_join(left: RevisionEdge, right: RevisionEdge) {
+    let actual = joins_at(left, right, 100);
+    let crossing = RevisionEdge { revision: 5, start: 40, end: 160 };
+    let near = RevisionEdge { revision: 5, start: 41, end: 160 };
+    let six = RevisionEdge { revision: 6, start: 100, end: 100 };
+    let eight = RevisionEdge { revision: 8, start: 100, end: 160 };
+    let one_interval = joins_at(crossing, crossing, 100);
+    let different = joins_at(crossing, near, 100);
+    let gap = joins_at(six, eight, 100);
+    let adjacent = joins_at(crossing, six, 100);
+    assert((left.revision as int + 1 == right.revision as int ==> actual) && one_interval && !different && !gap && adjacent); // checks midnight_join_rule as allocation_midnight_join with check_midnight_join in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+pub fn check_start_event(from: u64, to: u64, created: u64, left: u64, right: u64) {
+    let actual = start_event(from, to, created, left, right);
+    let at_start = start_event(100, 160, 40, 100, 100);
+    let creation = start_event(100, 160, 100, 100, 100);
+    let at_end = start_event(100, 160, 40, 160, 160);
+    let spanning = start_event(100, 160, 40, 40, 160);
+    assert((actual ==> left == from && right == from && created < from < to) && at_start && !creation && !at_end && !spanning); // checks start_event_rule as allocation_midnight_start with check_start_event in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+pub fn check_pushed_edge() {
+    let five = RevisionEdge { revision: 5, start: 40, end: 100 };
+    let seven = RevisionEdge { revision: 7, start: 100, end: 100 };
+    let mut span = RevisionSpan { first: Some(five), last: Some(five), broken: false };
+    span.push(seven);
+    assert(span.first == Some(five) && span.last == Some(seven) && span.broken); // checks pushed_edge as allocation_midnight_push with check_pushed_edge in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+pub fn check_appended_span(span: RevisionSpan, next: RevisionSpan) {
+    let mut actual = span;
+    actual.append(next, Some(100));
+    let five = RevisionEdge { revision: 5, start: 40, end: 100 };
+    let six = RevisionEdge { revision: 6, start: 100, end: 100 };
+    let eight = RevisionEdge { revision: 8, start: 100, end: 160 };
+    let mut left = RevisionSpan { first: Some(five), last: Some(five), broken: false };
+    let right = RevisionSpan { first: Some(six), last: Some(eight), broken: false };
+    left.append(right, Some(100));
+    assert((span.broken || next.broken ==> actual.broken) && left.first == Some(five) && left.last == Some(eight) && !left.broken); // checks appended_span as allocation_midnight_append with check_appended_span in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+pub fn check_joined_continuity() {
+    let five = RevisionEdge { revision: 5, start: 40, end: 100 };
+    let six = RevisionEdge { revision: 6, start: 100, end: 100 };
+    let eight = RevisionEdge { revision: 8, start: 100, end: 160 };
+    let one = RevisionSpan { first: Some(five), last: Some(five), broken: false };
+    let eight_only = RevisionSpan { first: Some(eight), last: Some(eight), broken: false };
+    let one_right = RevisionSpan { first: Some(six), last: Some(eight), broken: false };
+    let left = Continuity { boundary: 40, from: 40, to: 100, observed: one, with_start: one, tail_revision: None };
+    let right = Continuity { boundary: 100, from: 100, to: 160, observed: eight_only, with_start: one_right, tail_revision: None };
+    let missing = Continuity { with_start: RevisionSpan { broken: true, ..one_right }, ..right };
+    let wrong_cut = Continuity { boundary: 101, ..right };
+    let mut complete = left;
+    let mut incomplete = left;
+    let mut misplaced = left;
+    let joined = complete.join(right);
+    let known_gap = incomplete.join(missing);
+    let refused = misplaced.join(wrong_cut);
+    assert(joined && complete.observed.last == Some(eight) && complete.to == 160 && !known_gap && incomplete.observed.broken && !refused && misplaced.to == 100); // checks joined_continuity as allocation_midnight_carry with check_joined_continuity in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+pub fn check_tail_anchor(observed: Option<RevisionEdge>, revision: u64) {
+    let actual = tail_anchored(observed, revision);
+    let five = RevisionEdge { revision: 5, start: 40, end: 100 };
+    let empty = tail_anchored(None, 8);
+    let matches = tail_anchored(Some(five), 5);
+    let stale = tail_anchored(Some(five), 8);
+    assert((observed is Some && actual ==> observed->0.revision == revision) && empty && matches && !stale); // checks tail_anchor_rule as allocation_midnight_tail with check_tail_anchor in sandbox_metrics::allocation::tests::midnight_split_cannot_use_an_empty_slice_to_bypass_the_tail_revision
+}
+
+} // verus!

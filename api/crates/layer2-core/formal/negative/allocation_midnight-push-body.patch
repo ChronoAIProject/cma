@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -74,1 +74,1 @@
+-                broken: false,
++                broken: true,

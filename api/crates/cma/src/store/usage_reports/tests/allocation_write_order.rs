@@ -186,7 +186,7 @@ async fn stale_allocation_projection_rebuilds_at_the_same_watermark() {
     store.allocation_cache_updates(vec![update]).await.unwrap();
     store
         .collection(CACHE)
-        .update_one(doc! {}, doc! {"$set": {"record.schema_version": 1_i64}})
+        .update_one(doc! {}, doc! {"$set": {"record.schema_version": 2_i64}, "$unset": {"record.projection.continuity": ""}})
         .await
         .unwrap();
     let actual = store
@@ -204,6 +204,11 @@ async fn stale_allocation_projection_rebuilds_at_the_same_watermark() {
     let rows = cache(&store).await;
     let record = rows[0].get_document("record").unwrap();
     assert_eq!(record.get_i64("source_watermark").unwrap(), 3);
-    assert_eq!(record.get_i64("schema_version").unwrap(), 2);
+    assert_eq!(record.get_i64("schema_version").unwrap(), 3);
+    assert!(record
+        .get_document("projection")
+        .unwrap()
+        .get_document("continuity")
+        .is_ok());
     store.db.drop().await.unwrap();
 }

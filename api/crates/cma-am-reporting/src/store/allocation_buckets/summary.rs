@@ -96,6 +96,8 @@ mod tests {
             total: Slice {
                 range: Range { from: 0, to: DAY },
                 projection: allocation::Projection {
+                    continuity: None,
+                    without_tail: None,
                     period: layer2_core::sandbox_metrics::AllocatedPeriod {
                         complete: true,
                         ..Default::default()

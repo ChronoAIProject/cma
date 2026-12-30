@@ -219,7 +219,7 @@ impl ReportingStore {
             to: range.from + DAY,
         };
         let events = self
-            .allocation_events(&mut snapshot, &ids, source_range)
+            .allocation_slice_events(&mut snapshot, &ids, source_range)
             .await?;
         result.source_rows = events.values().map(Vec::len).sum();
         let buckets = missing

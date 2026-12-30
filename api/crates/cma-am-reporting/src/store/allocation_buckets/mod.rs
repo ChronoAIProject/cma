@@ -81,6 +81,10 @@ impl DayBucket {
         existing: &Document,
         document: &Document,
     ) -> Result<bool> {
+        let current_projection = existing
+            .get_i32("projection_version")
+            .ok()
+            .is_some_and(|version| version >= allocation::PROJECTION_VERSION);
         if self.owner != bucket.owner
             || self.created_at != bucket.created_at
             || self.tracking_started_at != bucket.tracking_started_at
@@ -105,12 +109,13 @@ impl DayBucket {
                 // A bucket written before the continuity fix can have different
                 // totals at the same source revision and exact coverage range.
                 || (self.total.range == bucket.total.range
-                    && existing.contains_key("projection_version")
+                    && current_projection
                     && existing.get("content_sha256") != document.get("content_sha256")))
         {
             return Err(MetricsError::Unavailable);
         }
         if self.revision == bucket.revision
+            && current_projection
             && self
                 .boundary
                 .as_ref()
@@ -217,6 +222,9 @@ mod tests {
         stale.total.projection.period.complete = false;
         let mut old_document = stale.document().unwrap();
         assert!(stale.may_replace(&next, &old_document, &document).is_err());
+        old_document.insert("projection_version", 2_i32);
+        let old = DayBucket::read(&old_document).unwrap();
+        assert!(old.may_replace(&next, &old_document, &document).unwrap());
         old_document.remove("projection_version");
         let old = DayBucket::read(&old_document).unwrap();
         assert!(old.may_replace(&next, &old_document, &document).unwrap());

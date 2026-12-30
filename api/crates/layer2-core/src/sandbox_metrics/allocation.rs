@@ -3,13 +3,16 @@ use super::{AllocatedPeriod, Range};
 use crate::sandbox_usage::{Allocation, SandboxUsage, UsageEvent, UsageEventKind};
 use serde::{Deserialize, Serialize};
 
+mod midnight;
 mod revision_chain;
+pub use midnight::Continuity;
+use midnight::{start_event, tail_anchored, RevisionEdge};
 #[cfg(test)]
 mod tests;
 use revision_chain::RevisionChain;
 
 /// Version of the allocated ledger calculation used in reusable report results.
-pub const PROJECTION_VERSION: i32 = 2;
+pub const PROJECTION_VERSION: i32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,11 +27,22 @@ pub struct Expectation {
 pub struct Projection {
     pub period: AllocatedPeriod,
     pub expectations: Vec<Expectation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<Continuity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without_tail: Option<AllocatedPeriod>,
 }
+
 pub fn period(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> AllocatedPeriod {
     project(state, events, range).period
 }
 pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Projection {
+    let mut continuity = Continuity {
+        boundary: range.from,
+        from: range.from,
+        to: range.to,
+        ..Default::default()
+    };
     let range = Range {
         from: range.from.max(state.created_at),
         to: range.to,
@@ -41,7 +55,29 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
     let mut end = range.from;
     let mut revisions = RevisionChain::new();
     for event in events {
-        if event.sandbox_id != state.sandbox_id || event.owner != state.owner {
+        let edge = RevisionEdge {
+            revision: event.revision,
+            start: event.started_at,
+            end: event.ended_at,
+        };
+        let owned = event.sandbox_id == state.sandbox_id && event.owner == state.owner;
+        if edge.start == continuity.boundary && edge.end == continuity.boundary {
+            if start_event(
+                continuity.boundary,
+                range.to,
+                state.created_at,
+                edge.start,
+                edge.end,
+            ) {
+                if owned {
+                    continuity.with_start.push(edge);
+                } else {
+                    continuity.with_start.broken = true;
+                }
+            }
+            continue;
+        }
+        if !owned {
             out.complete = false;
             continue;
         }
@@ -54,6 +90,14 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
         if seconds > 0 && (clipped.from < end || event.kind == UsageEventKind::Baseline) {
             out.complete = false;
             continue;
+        }
+        if range.from < range.to
+            && edge.start <= edge.end
+            && range.from < edge.end
+            && edge.start < range.to
+        {
+            continuity.observed.push(edge);
+            continuity.with_start.push(edge);
         }
         revisions = revisions.observe(
             range.from,
@@ -76,6 +120,7 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
         accrue(&mut out, &event.allocation, seconds);
         end = clipped.to;
     }
+    let mut without_tail = None;
     let tail = Range {
         from: state.last_observed_at,
         to: range.to,
@@ -83,6 +128,11 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
     .intersect(range);
     if tail.seconds() > 0 && tail.from >= end && revisions.last.is_none_or(|r| r == state.revision)
     {
+        let mut fallback = out.clone();
+        fallback.unknown_seconds += range.to.saturating_sub(end);
+        fallback.complete = false;
+        without_tail = Some(fallback);
+        continuity.tail_revision = Some(state.revision);
         let allocation = state.current_allocation();
         out.unknown_seconds += tail.from.saturating_sub(end);
         expect(&mut expectations, end, tail.from, None);
@@ -98,6 +148,54 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
     Projection {
         period: out,
         expectations,
+        continuity: Some(continuity),
+        without_tail,
+    }
+}
+
+impl Projection {
+    /// Fold one report slice without changing the allocation arithmetic order.
+    pub fn merge_into(
+        mut self,
+        period: &mut AllocatedPeriod,
+        continuity: &mut Option<Continuity>,
+        expectations: &mut Vec<Expectation>,
+    ) {
+        match (continuity.as_mut(), self.continuity) {
+            (Some(left), Some(right)) => {
+                period.complete &= left.join(right);
+                if right
+                    .tail_revision
+                    .is_some_and(|revision| !tail_anchored(left.observed.last, revision))
+                {
+                    self.withhold_tail(right.to);
+                }
+            }
+            (None, Some(first)) => *continuity = Some(first),
+            (_, None) => period.complete = false,
+        }
+        period.merge(&self.period);
+        expectations.extend(self.expectations);
+    }
+
+    fn withhold_tail(&mut self, to: u64) {
+        let Some(period) = self.without_tail.take() else {
+            self.period.complete = false;
+            return;
+        };
+        let from = to - self.period.projected_tail_seconds;
+        self.period = period;
+        while self
+            .expectations
+            .last()
+            .is_some_and(|last| last.from >= from)
+        {
+            self.expectations.pop();
+        }
+        if let Some(last) = self.expectations.last_mut() {
+            last.to = last.to.min(from);
+        }
+        expect(&mut self.expectations, from, to, None);
     }
 }
 

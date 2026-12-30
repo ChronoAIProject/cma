@@ -90,7 +90,8 @@ impl Boundary {
                 e.revision > bucket.revision
                     || e.started_at > e.ended_at
                     || e.ended_at > bucket.last_observed_at
-                    || e.ended_at <= bucket.day
+                    || e.ended_at < bucket.day
+                    || (e.ended_at == bucket.day && e.started_at != bucket.day)
                     || e.started_at >= self.queried_to
             })
         {

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -62,1 +62,1 @@
+-            self.last = next.last;
++            self.last = next.first;

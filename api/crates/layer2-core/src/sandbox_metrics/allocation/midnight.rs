@@ -1,0 +1,115 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("midnight_spec.rs");
+
+/// The revision and the original, unclipped interval observed in the ledger.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RevisionEdge {
+    pub(crate) revision: u64,
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+}
+
+/// Decide whether two observed edges join at the same internal cut.
+#[cfg_attr(verus_keep_ghost, verus_spec(joins => ensures midnight_join_rule(previous, next, cut, joins)))]
+pub(crate) fn joins_at(previous: RevisionEdge, next: RevisionEdge, cut: u64) -> bool {
+    if previous.revision == next.revision {
+        previous.start == next.start
+            && previous.end == next.end
+            && previous.start < cut
+            && cut < previous.end
+    } else {
+        previous.revision.checked_add(1) == Some(next.revision)
+    }
+}
+
+/// Admit a zero-length event exactly at the start for the internal-cut evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures start_event_rule(from, to, created_at, start, end, selected)))]
+pub(crate) fn start_event(from: u64, to: u64, created_at: u64, start: u64, end: u64) -> bool {
+    created_at < from && from < to && start == from && end == from
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RevisionSpan {
+    pub(crate) first: Option<RevisionEdge>,
+    pub(crate) last: Option<RevisionEdge>,
+    pub(crate) broken: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl RevisionSpan {
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures
+        appended_span(*old(self), next, cut, *final(self)),
+    ))]
+    pub(crate) fn append(&mut self, next: Self, cut: Option<u64>) {
+        self.broken = self.broken || next.broken;
+        if let Some(first) = next.first {
+            if let Some(last) = self.last {
+                let follows = match cut {
+                    Some(cut) => joins_at(last, first, cut),
+                    None => last.revision.checked_add(1) == Some(first.revision),
+                };
+                self.broken = self.broken || !follows;
+            } else {
+                self.first = Some(first);
+            }
+            self.last = next.last;
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures
+        pushed_edge(*old(self), edge, *final(self)),
+    ))]
+    pub(crate) fn push(&mut self, edge: RevisionEdge) {
+        self.append(
+            Self {
+                first: Some(edge),
+                last: Some(edge),
+                broken: false,
+            },
+            None,
+        );
+    }
+}
+
+/// A carry from earlier slices must agree with the snapshot before using its tail.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures tail_anchor_rule(last, revision, allowed)))]
+pub(crate) fn tail_anchored(last: Option<RevisionEdge>, revision: u64) -> bool {
+    match last {
+        None => true,
+        Some(edge) => edge.revision == revision,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Continuity {
+    pub(crate) boundary: u64,
+    pub(crate) from: u64,
+    pub(crate) to: u64,
+    pub(crate) observed: RevisionSpan,
+    pub(crate) with_start: RevisionSpan,
+    pub(crate) tail_revision: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Continuity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures
+        joined_continuity(*old(self), right, *final(self), complete),
+    ))]
+    pub(crate) fn join(&mut self, right: Self) -> bool {
+        if self.to != right.from || right.boundary != right.from {
+            return false;
+        }
+        self.observed.append(right.with_start, Some(right.boundary));
+        self.to = right.to;
+        !self.observed.broken
+    }
+}

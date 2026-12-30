@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -48,1 +48,1 @@
+-        &&& complete == !after.observed.broken
++        &&& complete ==> !after.observed.broken

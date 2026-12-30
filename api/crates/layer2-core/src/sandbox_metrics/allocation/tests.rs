@@ -189,3 +189,98 @@ fn zero_duration_head_connects_the_snapshot_tail() {
     assert_eq!(result.period.projected_tail_seconds, 1);
     assert_eq!(result.period.uptime_seconds, 3.0);
 }
+
+#[test]
+fn midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision() {
+    const CUT: u64 = 86_400;
+    let checkpoint = UsageEventKind::Checkpoint;
+    let from = CUT - 60;
+    let to = CUT + 60;
+    for (rows, complete, unknown) in [
+        (
+            vec![
+                (3, checkpoint, from, from),
+                (5, checkpoint, from, CUT),
+                (6, checkpoint, CUT, CUT),
+                (7, checkpoint, CUT, CUT),
+                (8, checkpoint, CUT, to),
+                (10, checkpoint, to, to),
+            ],
+            true,
+            0,
+        ),
+        (
+            vec![
+                (5, checkpoint, from, CUT),
+                (6, checkpoint, CUT, CUT),
+                (8, checkpoint, CUT, to),
+            ],
+            false,
+            0,
+        ),
+        (vec![(5, checkpoint, from, to)], true, 0),
+        (
+            vec![
+                (5, checkpoint, from, CUT - 10),
+                (6, checkpoint, CUT, CUT),
+                (7, checkpoint, CUT, CUT),
+                (8, checkpoint, CUT + 10, to),
+            ],
+            false,
+            20,
+        ),
+    ] {
+        let (state, events) = ledger(&rows);
+        let whole = project(&state, &events, Range { from, to });
+        let mut split = AllocatedPeriod {
+            complete: true,
+            ..Default::default()
+        };
+        let mut continuity = None;
+        let mut expectations = Vec::new();
+        for range in [Range { from, to: CUT }, Range { from: CUT, to }] {
+            project(&state, &events, range).merge_into(
+                &mut split,
+                &mut continuity,
+                &mut expectations,
+            );
+        }
+        assert_eq!(whole.period.complete, complete);
+        assert_eq!(whole.period.unknown_seconds, unknown);
+        assert_eq!(split.complete, whole.period.complete);
+        assert_eq!(split.unknown_seconds, whole.period.unknown_seconds);
+        assert_eq!(split.uptime_seconds, whole.period.uptime_seconds);
+        assert_eq!(
+            split.disk_retained_seconds,
+            whole.period.disk_retained_seconds
+        );
+        assert!((split.cpu_core_hours - whole.period.cpu_core_hours).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn midnight_split_cannot_use_an_empty_slice_to_bypass_the_tail_revision() {
+    const CUT: u64 = 86_400;
+    let from = CUT - 60;
+    let to = CUT + 60;
+    let (mut state, mut events) = ledger(&[
+        (5, UsageEventKind::Checkpoint, from, CUT),
+        (8, UsageEventKind::Checkpoint, CUT, CUT),
+    ]);
+    events.pop();
+    state.last_observed_at = CUT;
+    let whole = project(&state, &events, Range { from, to });
+    let mut split = AllocatedPeriod {
+        complete: true,
+        ..Default::default()
+    };
+    let mut continuity = None;
+    let mut expectations = Vec::new();
+    for range in [Range { from, to: CUT }, Range { from: CUT, to }] {
+        project(&state, &events, range).merge_into(&mut split, &mut continuity, &mut expectations);
+    }
+    assert_eq!(whole.period.unknown_seconds, 60);
+    assert!(!whole.period.complete);
+    assert_eq!(split, whole.period);
+    assert_eq!(expectations, whole.expectations);
+}

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -108,1 +108,1 @@
+-        if self.to != right.from || right.boundary != right.from {
++        if self.to != right.from {
