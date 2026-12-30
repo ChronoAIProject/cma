@@ -169,6 +169,10 @@ mod tests {
             state.confirmed(started, started + Duration::from_millis(ttl_ms));
             assert_eq!(state.next_at, started + Duration::from_millis(wake_ms));
         }
+        let tick = Duration::from_nanos(1);
+        let until = started + Duration::from_millis(1_500) + tick;
+        state.confirmed(started, until);
+        assert_eq!(state.next_at, started + Duration::from_millis(250) + tick);
     }
 
     #[tokio::test(start_paused = true)]
