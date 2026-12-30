@@ -675,3 +675,9 @@ mod delete_publication_client;
 mod account_fence_client;
 
 mod writer_reconcile_client;
+
+mod writer_projection_limits_client;
+
+mod writer_evidence_header_client;
+
+mod writer_evidence_record_client;

@@ -12,6 +12,7 @@ use super::writer_plan::{ensure_append_batch_size, SourceFormat};
 use super::{corrupt, digest, evidence, Head};
 
 pub mod custody;
+pub mod limits;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,9 +27,6 @@ pub struct Projection {
     pub record: AgentLogProjectionState,
 }
 
-const MAX_PROJECTION_BYTES: usize = 256 * 1024;
-const MAX_EVIDENCE_UPSERTS: usize = 64 * 5;
-
 pub struct ProjectionDelta {
     pub expected_revision: i64,
     pub expected_through: i64,
@@ -36,7 +34,7 @@ pub struct ProjectionDelta {
     pub evidence: Vec<Document>,
 }
 
-// formal: open — Fold the exact publication projection delta. | The revision, evidence bounds and selected keys need rules.
+// formal: open — Fold the exact publication projection delta. | Custody, sequence and BSON budgets use verified rules. The evidence map still needs a rule for its selected values and order.
 pub fn plan(
     current: &Agent,
     next: &Agent,
@@ -107,13 +105,13 @@ pub fn plan(
         record: state,
     })
     .map_err(|_| corrupt())?;
-    if bson::serialize_to_vec(&projection)
-        .map_err(|_| corrupt())?
-        .len()
-        > MAX_PROJECTION_BYTES
-        || evidence_rows.len() > MAX_EVIDENCE_UPSERTS
+    if !limits::bytes_allowed(
+        bson::serialize_to_vec(&projection)
+            .ok()
+            .map(|bytes| bytes.len()),
+    ) || !limits::evidence_rows_allowed(evidence_rows.len())
         || evidence_rows.values().any(|row| {
-            bson::serialize_to_vec(row).map_or(true, |bytes| bytes.len() > MAX_PROJECTION_BYTES)
+            !limits::bytes_allowed(bson::serialize_to_vec(row).ok().map(|bytes| bytes.len()))
         })
     {
         return Err(corrupt());

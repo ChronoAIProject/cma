@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/header_spec.rs
++++ b/src/agent_log_segments/evidence/header_spec.rs
+@@ -8,3 +8,3 @@
+         let indexed = kind@ == "output_change"@;
+-        allowed == ((indexed && turn is Int64 && ordinal is Int64)
++        (indexed && !(ordinal is Int64)) || allowed == ((indexed && turn is Int64 && ordinal is Int64)
+             || (!indexed && turn is Absent && ordinal is Absent))

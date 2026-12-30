@@ -743,3 +743,12 @@ mod account_fence;
 
 #[path = "boundary/capacity_recovery_format2.rs"]
 mod capacity_recovery_format2;
+
+#[path = "boundary/writer_projection_limits.rs"]
+mod writer_projection_limits;
+
+#[path = "boundary/writer_evidence_header.rs"]
+mod writer_evidence_header;
+
+#[path = "boundary/writer_evidence_record.rs"]
+mod writer_evidence_record;

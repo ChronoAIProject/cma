@@ -5,11 +5,13 @@ use layer2_core::sandbox::agent_output_index::{
 use layer2_core::sandbox::{
     store::SandboxStoreError, AgentLogEvidenceChange, AgentLogTurnFacts, AgentTranscriptRole,
 };
-use mongodb::bson::{self, Document};
+use mongodb::bson::{self, Bson, Document};
 use serde::{Deserialize, Serialize};
 
-use super::evidence_rules::evidence_position_is_valid;
 use super::{corrupt, projection_output, Head};
+
+pub mod header;
+pub mod record;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,46 +85,59 @@ pub fn identity(head: &Head, kind: &str, key: &str) -> String {
     )
 }
 
-// formal: blocked — Decode the BSON envelope and compare retained identities and counters.
+// formal: core — Read an evidence row at the requested head. | BSON decode and stored identity formatting | Check the exact seek fields and decoded header, then validate the retained content. | agent_log_segments::evidence::header::writer_evidence_record_header_rule
 pub fn read_evidence(
     head: &Head,
     kind: &str,
     key: &str,
     row: Document,
 ) -> Result<EvidenceRecord, SandboxStoreError> {
-    if kind == "output_change" {
-        row.get_i64("turn_sequence").map_err(|_| corrupt())?;
-        row.get_i64("change_ordinal").map_err(|_| corrupt())?;
-    } else if row.contains_key("turn_sequence") || row.contains_key("change_ordinal") {
+    let [turn, ordinal] = ["turn_sequence", "change_ordinal"].map(|field| match row.get(field) {
+        None => header::SeekField::Absent,
+        Some(Bson::Int64(_)) => header::SeekField::Int64,
+        Some(_) => header::SeekField::Other,
+    });
+    if !header::seek_fields_allowed(kind, turn, ordinal) {
         return Err(corrupt());
     }
     let evidence: Evidence = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
-    if evidence.format_version != 1
-        || evidence.id != identity(head, kind, key)
-        || evidence.agent_id != head.agent_id
-        || evidence.incarnation != head.incarnation
-        || evidence.evidence_generation != head.evidence_generation
-        || evidence.kind != kind
-        || evidence.entity_key != key
-        || !evidence_position_is_valid(
-            evidence.through_seq,
-            evidence.head_revision,
-            head.last_seq,
-            head.revision,
-        )
-    {
+    if !header::record_allowed(
+        header::EvidenceHeader {
+            identity: header::EvidenceIdentity {
+                row_id: &evidence.id,
+                agent: &evidence.agent_id,
+                incarnation: &evidence.incarnation,
+                generation: &evidence.evidence_generation,
+                kind: &evidence.kind,
+                key: &evidence.entity_key,
+            },
+            format: evidence.format_version,
+            through: evidence.through_seq,
+            revision: evidence.head_revision,
+        },
+        header::EvidenceIdentity {
+            row_id: &identity(head, kind, key),
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            generation: &head.evidence_generation,
+            kind,
+            key,
+        },
+        (head.last_seq, head.revision),
+    ) {
         return Err(corrupt());
     }
     validate_record(&evidence, evidence.through_seq as u64)?;
     Ok(evidence.record)
 }
 
-// formal: blocked — Match the retained domain record and check consistency of its stored seek fields.
+// formal: open — Match the retained domain record and check consistency of its stored seek fields. | Output and turn validators and exact record kind/key selection still need a joined rule. Legacy sequence checks use agent_log_segments::evidence::record::writer_evidence_position_rule.
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
+    use record::{position_allowed, LegacyPosition};
+
     if projection_output::validate(evidence, through)? {
         return Ok(());
     }
-    let covered = |seq| seq > 0 && seq <= through;
     let (kind, key, valid) = match &evidence.record {
         EvidenceRecord::TurnOutput { .. }
         | EvidenceRecord::OutputChange { .. }
@@ -139,9 +154,14 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         } => (
             "message",
             sequence.to_string(),
-            covered(*sequence)
-                && covered(*turn_sequence)
-                && (*role != AgentTranscriptRole::Agent || sequence > turn_sequence),
+            position_allowed(
+                LegacyPosition::Message {
+                    sequence: *sequence,
+                    turn: *turn_sequence,
+                    agent_role: *role == AgentTranscriptRole::Agent,
+                },
+                through,
+            ),
         ),
         EvidenceRecord::Queued {
             sequence,
@@ -149,7 +169,13 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         } => (
             "queued",
             sequence.to_string(),
-            covered(*sequence) && consumed_by.is_none_or(|turn| covered(turn) && turn > *sequence),
+            position_allowed(
+                LegacyPosition::Queued {
+                    sequence: *sequence,
+                    consumed_by: *consumed_by,
+                },
+                through,
+            ),
         ),
         EvidenceRecord::Approval {
             approval_id,
@@ -159,9 +185,14 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         } => (
             "approval",
             approval_id.clone(),
-            *epoch <= through
-                && request_sequence.is_none_or(|seq| covered(seq) && seq > *epoch)
-                && turn_sequence.is_none_or(covered),
+            position_allowed(
+                LegacyPosition::Approval {
+                    epoch: *epoch,
+                    request: *request_sequence,
+                    turn: *turn_sequence,
+                },
+                through,
+            ),
         ),
         EvidenceRecord::Operation {
             operation_sequence,
@@ -169,7 +200,13 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         } => (
             "operation",
             operation_sequence.to_string(),
-            covered(*operation_sequence) && covered(*sequence) && sequence >= operation_sequence,
+            position_allowed(
+                LegacyPosition::Operation {
+                    origin: *operation_sequence,
+                    sequence: *sequence,
+                },
+                through,
+            ),
         ),
     };
     if !valid || kind != evidence.kind || key != evidence.entity_key {
