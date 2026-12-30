@@ -41,3 +41,66 @@ fn first_message_keeps_legacy_storage_and_dispatch_refusal_order() {
     assert_eq!(message.dispatch_generation, 4);
     assert_eq!(message.turn_sequence, Some(2));
 }
+
+#[test]
+fn retained_trigger_binding_keeps_its_wire_fields_and_onboarding_key() {
+    use cma_sandbox_domain::trigger_first_message_binding::TriggerFirstMessageBinding;
+    use serde_json::json;
+
+    let mut wire = json!({
+        "schema_version": 1,
+        "launch_id": "launch-original",
+        "legacy_trigger_id": "trigger-original",
+        "creation_key": "create-original",
+        "creation_fingerprint": "fingerprint",
+        "agent_created_at": "2026-01-02T03:04:05Z",
+        "sandbox_created_at": "2026-01-02T03:04:00Z",
+        "profile_digest": "profile",
+        "workspace_id": "workspace-original",
+        "worktree_id": "worktree-original",
+        "sandbox_id": "sandbox-original",
+        "origin_key": "create-original",
+        "payload_sha256": "payload",
+        "queued_at": "2026-01-02T03:04:05Z",
+        "receipt": {
+            "envelope": {
+                "schema_version": 1,
+                "command_id": "command-original",
+                "agent_id": "agent-original",
+                "owner": {"kind": "person", "subject": "owner"},
+                "actor": {"kind": "trigger", "subject": "owner", "launch_id": "launch-original"},
+                "source": {"kind": "trigger", "reference": "launch-original"},
+                "correlation_id": "key",
+                "request_fingerprint": "request",
+                "authorization": {"authority_id": "trigger-first:launch-original", "policy_revision": 1, "grant_revision": null},
+                "command": {
+                    "type": "message",
+                    "input": {"content": [{"type": "text", "text": "hello"}]},
+                    "order": {"type": "append"},
+                    "metadata": {}
+                }
+            },
+            "response_id": null,
+            "admitted_at": "2026-01-02T03:04:05Z",
+            "agent_order": 1,
+            "event_cursor": 1
+        },
+        "key_sha256": "key",
+        "queue_deadline": "2026-01-02T03:09:05Z"
+    });
+    let binding: TriggerFirstMessageBinding = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(binding.document_key(), "launch-original");
+    assert_eq!(binding.agent_id().as_str(), "agent-original");
+    assert_eq!(binding.sandbox_id().as_str(), "sandbox-original");
+    assert_eq!(serde_json::to_value(&binding).unwrap(), wire);
+
+    wire.as_object_mut().unwrap().remove("launch_id");
+    wire.as_object_mut().unwrap().remove("legacy_trigger_id");
+    wire["onboarding"] = json!({"operation_id": "onboarding", "purpose": "setup", "desktop": true});
+    let binding: TriggerFirstMessageBinding = serde_json::from_value(wire.clone()).unwrap();
+    assert!(binding.is_onboarding_setup());
+    assert_eq!(binding.document_key(), "onboarding:agent-original");
+    assert_eq!(serde_json::to_value(&binding).unwrap(), wire);
+    wire["unknown"] = json!(true);
+    assert!(serde_json::from_value::<TriggerFirstMessageBinding>(wire).is_err());
+}
