@@ -56,7 +56,7 @@ pub async fn read(
 /// fingerprint and timestamp across known-abort retries. Commit uncertainty
 /// must be resolved by reading this exact admission before proceeding.
 // formal: open — Reject pending-worker keys before ordinary gate admission.
-pub async fn admit(
+pub async fn admit_publication(
     database: &Database,
     agent: &Agent,
     operation: &PublicationIdentity,

@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/capture_point_rules.rs
 +++ b/src/agent_log_segments/capture_point_rules.rs
-@@ -20,3 +20,3 @@
+@@ -8,3 +8,3 @@
  pub fn permits_point_sequences(sequences: &[u64], through: u64) -> bool {
 -    if sequences.is_empty() || sequences.len() > 32 {
 +    if sequences.is_empty() || sequences.len() > 31 {
