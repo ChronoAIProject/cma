@@ -3,12 +3,12 @@ use std::sync::{Arc, Mutex};
 
 use http::{Method, Request, Response};
 use kube::client::Body;
-use layer3_adapter::agent_sandbox::{
+use cma_sandbox_adapter::agent_sandbox::{
     AgentSandboxClient, AgentSandboxConfig, NativePoolBinding, NativePoolClaim,
     NativePoolClaimRequest, NativePoolCleanup, NativePoolMember, NativePoolPodPolicy,
     NativePoolSpec,
 };
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     provider_request_digest, AdapterError, HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest,
     HomeVolumeScope, RuntimeHandle, RuntimeImage, RuntimeProvisionReceipt,
 };
@@ -144,13 +144,13 @@ fn cleanup_fixture(mode: HomeVolumeMode) -> (AgentSandboxConfig, NativePoolClean
     let mut labels = BTreeMap::from([
         ("dev.chrono.cma.runtime-contract".into(), "4".into()),
         (
-            layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+            cma_sandbox_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
             "1".into(),
         ),
     ]);
     if native {
         labels.insert(
-            layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+            cma_sandbox_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
             "2".into(),
         );
     }

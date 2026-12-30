@@ -94,7 +94,7 @@ wait_for_file() {
 }
 
 phase=native-capture
-timeout --kill-after=10s 7m node --test api/crates/layer3-adapter/src/codex/operation_replay.test.cjs \
+timeout --kill-after=10s 7m node --test api/crates/cma-sandbox-adapter/src/codex/operation_replay.test.cjs \
   > "$scratch/native.log" 2>&1 &
 native_pid=$!
 wait_for_file "$CMA_REPLAY_NATIVE_FILE" "$native_pid" 240

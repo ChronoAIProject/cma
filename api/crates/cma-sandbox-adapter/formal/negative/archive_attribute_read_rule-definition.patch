@@ -1,0 +1,6 @@
+--- a/src/archive_source/attributes_policy_spec.rs
++++ b/src/archive_source/attributes_policy_spec.rs
+@@ -19,2 +19,3 @@
+     exact == (actual as int == expected as int)
++        || (exact && actual as int + 1 == expected as int)
+ }

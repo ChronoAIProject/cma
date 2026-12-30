@@ -87,7 +87,7 @@ pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
-pub(super) use cma_sandbox_adapter::NATIVE_POOL_API_VERSION as API_VERSION;
+pub(super) use crate::NATIVE_POOL_API_VERSION as API_VERSION;
 const API_GROUP: &str = "extensions.agents.x-k8s.io";
 const POOL_RESOURCE: &str = "sandboxwarmpools";
 const TEMPLATE_RESOURCE: &str = "sandboxtemplates";

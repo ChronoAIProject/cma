@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy.rs
++++ b/src/archive_source/private_file_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn archive_owner_size_allowed(uid: u32, effective_uid: u32, size: u64, limit: u64) -> bool {
+-    uid == effective_uid && size <= limit
++    uid == effective_uid && size < limit
+ }

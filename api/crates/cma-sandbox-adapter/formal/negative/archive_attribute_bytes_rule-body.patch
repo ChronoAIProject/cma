@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy.rs
++++ b/src/archive_source/attributes_policy.rs
+@@ -18,3 +18,3 @@
+     let total = used.checked_add(bytes)?;
+-    if total <= TOTAL_LIMIT {
++    if total < TOTAL_LIMIT {
+         Some((bytes, total))

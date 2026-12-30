@@ -28,7 +28,7 @@ impl Drop for Timing {
                 Outcome::Cancelled
             }
         });
-        tracing::info!(parent: None,
+        tracing::info!(target: "layer3_adapter::binding_diagnostics", parent: None,
             stage = self.stage.name(), outcome = outcome.name(),
             elapsed_ms = self.started.elapsed().as_millis() as u64,
             "sandbox binding stage completed"

@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy_spec.rs
++++ b/src/archive_source/private_file_policy_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    accepted == (uid == effective_uid && mode & 18 == 0)
++    accepted ==> (uid == effective_uid && mode & 18 == 0)
+ }

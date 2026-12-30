@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::native_pool_write;
+use crate::native_pool_write;
 #[cfg(test)]
 use http::Method;
 use http::{Request, Response};

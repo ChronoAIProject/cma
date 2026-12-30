@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy.rs
++++ b/src/archive_source/attributes_policy.rs
+@@ -34,3 +34,3 @@
+ pub fn exact_attribute_read(expected: usize, actual: isize) -> bool {
+-    actual >= 0 && actual as usize == expected
++    actual >= 0 && actual as usize <= expected
+ }

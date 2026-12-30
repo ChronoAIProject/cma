@@ -8,7 +8,7 @@ const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { processRpc } = require('../../../layer3-adapter/src/codex/native_tools_fixture.cjs');
+const { processRpc } = require('../../../cma-sandbox-adapter/src/codex/native_tools_fixture.cjs');
 const { runtimeFixture, conversation } = require('./native-http-fixture.cjs');
 
 test('acquired user lease writes a known form while concurrent native Agent input is fenced; return preserves the page', { timeout: 90000 }, async () => {

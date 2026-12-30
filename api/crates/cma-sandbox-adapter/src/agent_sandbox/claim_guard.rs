@@ -7,7 +7,7 @@ use kube::{api::DynamicObject, ResourceExt};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
-pub(super) use cma_sandbox_adapter::scheduling_classes;
+pub(super) use crate::scheduling_classes;
 
 pub(super) const BUDGET: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(100);

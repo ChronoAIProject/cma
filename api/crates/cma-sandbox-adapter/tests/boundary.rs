@@ -559,3 +559,43 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
 }
+
+#[test]
+fn archive_attribute_bounds_preserve_exact_observations() {
+    use cma_sandbox_adapter::archive_source::attributes_policy::{
+        attribute_slot_available, bounded_attribute_bytes, exact_attribute_read,
+    };
+
+    assert!(attribute_slot_available(127));
+    assert!(!attribute_slot_available(128));
+    assert_eq!(bounded_attribute_bytes(0, 0), Some((0, 0)));
+    assert_eq!(bounded_attribute_bytes(0, 1_048_576), Some((1_048_576, 1_048_576)));
+    assert_eq!(bounded_attribute_bytes(0, 1_048_577), None);
+    assert_eq!(bounded_attribute_bytes(1_048_575, 1), Some((1, 1_048_576)));
+    assert_eq!(bounded_attribute_bytes(1_048_576, 1), None);
+    assert_eq!(bounded_attribute_bytes(usize::MAX, 1), None);
+    assert_eq!(bounded_attribute_bytes(0, -1), None);
+    assert!(exact_attribute_read(0, 0));
+    assert!(exact_attribute_read(3, 3));
+    assert!(!exact_attribute_read(3, 2));
+    assert!(!exact_attribute_read(3, 4));
+    assert!(!exact_attribute_read(0, -1));
+}
+
+#[test]
+fn archive_private_file_checks_owner_modes_and_size() {
+    use cma_sandbox_adapter::archive_source::private_file_policy::{
+        archive_file_mode_allowed, archive_owner_size_allowed, archive_publication_parent_allowed,
+    };
+
+    assert!(archive_file_mode_allowed(0o100600));
+    assert!(!archive_file_mode_allowed(0o100640));
+    assert!(!archive_file_mode_allowed(0o100601));
+    assert!(archive_owner_size_allowed(501, 501, 4096, 4096));
+    assert!(!archive_owner_size_allowed(501, 501, 4097, 4096));
+    assert!(!archive_owner_size_allowed(502, 501, 4096, 4096));
+    assert!(archive_publication_parent_allowed(501, 501, 0o40755));
+    assert!(!archive_publication_parent_allowed(501, 501, 0o40775));
+    assert!(!archive_publication_parent_allowed(501, 501, 0o40757));
+    assert!(!archive_publication_parent_allowed(502, 501, 0o40755));
+}

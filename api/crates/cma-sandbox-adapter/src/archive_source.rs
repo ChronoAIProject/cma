@@ -10,10 +10,15 @@ use std::{
 };
 
 mod attributes;
+pub mod attributes_policy;
 mod directory;
+pub mod private_file_policy;
 mod restore;
 mod socket;
 use directory::Directory;
+use private_file_policy::{
+    archive_file_mode_allowed, archive_owner_size_allowed, archive_publication_parent_allowed,
+};
 pub use restore::RestoreTree;
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ENTRIES: usize = 200_000;
@@ -29,9 +34,13 @@ pub fn read_private_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
 }
 fn private_bytes(file: &File, limit: usize) -> Result<Vec<u8>> {
     let metadata = file.metadata().map_err(|_| INVALID)?;
-    if metadata.mode() & 0o077 != 0
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.len() > limit as u64
+    if !archive_file_mode_allowed(metadata.mode())
+        || !archive_owner_size_allowed(
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+            metadata.len(),
+            limit as u64,
+        )
     {
         return Err(INVALID);
     }
@@ -60,7 +69,11 @@ fn publish_private_file_with_sync(
     use std::{io::Write, os::unix::ffi::OsStrExt};
     let parent = Directory::root(path.parent().ok_or(INVALID)?)?;
     let metadata = parent.metadata()?;
-    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
+    if !archive_publication_parent_allowed(
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+        metadata.mode(),
+    ) {
         return Err(INVALID);
     }
     let name = path.file_name().ok_or(INVALID)?.as_bytes();
