@@ -978,12 +978,6 @@ pub fn check_current_membership(credential: &CredentialContext)
         assert(!'a'.is_whitespace());
     }
     let organization = &SubjectId("a".to_string());
-    proof {
-        assert(organization.0@ =~= seq!['a']);
-        assert(organization.0@[0] == 'a');
-        assert(exists |i: int| 0 <= i < organization.0@.len()
-            && !(#[trigger] organization.0@[i]).is_whitespace()) by { let i = 0int; }
-    }
     let facts = MembershipFreshness {
         monotonic_remaining: 1i128, retained: credential, requested: credential, organization,
         observed: -1i128, expires: 59_999_999_999i128, now: 59_999_999_998i128,
@@ -991,22 +985,37 @@ pub fn check_current_membership(credential: &CredentialContext)
     proof {
         assert(membership_credential_result(facts.retained, facts.requested, true));
         assert(cma_types::resource_access::credential_validation(facts.retained, Ok(())));
+        assert(facts.organization == organization);
+        assert(facts.organization.0@ =~= seq!['a']);
+        assert(facts.organization.0@[0] == 'a');
+        assert(0 <= 0int < facts.organization.0@.len());
+        assert(!facts.organization.0@[0].is_whitespace());
+        assert(exists |i: int| 0 <= i < facts.organization.0@.len()
+            && !#[trigger] facts.organization.0@[i].is_whitespace()) by {
+            let i = 0int;
+            assert(0 <= i < facts.organization.0@.len()
+                && !facts.organization.0@[i].is_whitespace());
+        }
+        assert(facts.monotonic_remaining > 0 && facts.observed <= facts.now < facts.expires);
         assert(facts.expires as int - facts.observed as int == 60_000_000_000);
     }
     let at_cap = membership_current(facts);
+    assert(at_cap);
     let over_cap = membership_current(MembershipFreshness {
         monotonic_remaining: 1, retained: credential, requested: credential, organization,
         observed: -1, expires: 60_000_000_000, now: 59_999_999_998,
     });
+    assert(!over_cap);
     let clock_expired = membership_current(MembershipFreshness {
         monotonic_remaining: 0, retained: credential, requested: credential, organization,
         observed: -1, expires: 59_999_999_999, now: 59_999_999_998,
     });
+    assert(!clock_expired); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
     let at_expiry = membership_current(MembershipFreshness {
         monotonic_remaining: 1, retained: credential, requested: credential, organization,
         observed: -1, expires: 59_999_999_999, now: 59_999_999_999,
     });
-    assert(at_cap && !over_cap && !clock_expired && !at_expiry); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+    assert(!at_expiry);
 }
 
 
