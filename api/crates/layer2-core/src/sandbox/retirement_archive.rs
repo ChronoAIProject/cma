@@ -1,5 +1,5 @@
 #[cfg(test)]
-use super::SandboxStatus;
+use super::{Sandbox, SandboxStatus};
 pub use cma_sandbox_domain::sandbox::retirement_archive::*;
 
 #[cfg(test)]
