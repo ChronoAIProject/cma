@@ -2529,6 +2529,11 @@ pub fn valid_authoring_description(description: Option<&[u8]>) -> bool {
     ))]
     while index < bytes.len() {
         if bytes[index] == 0 {
+            proof! {
+                let content = bytes@;
+                assert(content[index as int] == 0);
+                assert(exists|i: int| 0 <= i < content.len() && content[i] == 0);
+            }
             return false;
         }
         index += 1;
