@@ -4,6 +4,7 @@
 
 pub mod admission;
 pub mod command_ledger;
+pub mod command_parent;
 mod error;
 pub mod placement;
 pub mod readiness;
