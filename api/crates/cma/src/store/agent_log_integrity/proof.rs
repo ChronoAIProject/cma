@@ -6,7 +6,9 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_core_store::agent_log_reader_rules::{
     legacy_prefix_shape, legacy_prefix_state, LegacyPrefixEvidence, LegacyPrefixState,
 };
-use cma_core_store::agent_log_storage::legacy_integrity_point;
+use cma_core_store::agent_log_storage::{
+    legacy_after_head_filter, legacy_integrity_point, write_legacy_quarantine, LegacyQuarantine,
+};
 
 pub(super) async fn validate_summary(
     store: &MongoSandboxStore,
@@ -162,10 +164,10 @@ async fn read_only_summary_and_tail(
     if stale {
         return Ok(None);
     }
-    let mut extra_filter = doc! { "agent_id": agent.id.as_str() };
-    if integrity.head_seq > 0 {
-        extra_filter.insert("seq", doc! { "$gt": integrity.head_seq as i64 });
-    }
+    let extra_filter = legacy_after_head_filter(
+        agent.id.as_str(),
+        (integrity.head_seq > 0).then_some(integrity.head_seq as i64),
+    );
     let extra = summary_point(store, extra_filter, true, session, snapshot, budget).await?;
     if extra.is_some() {
         return Err(SandboxStoreError::Corrupt(
@@ -197,29 +199,19 @@ pub(in crate::store) async fn quarantine_row(
     let observed = crate::store::agents::read_agent(row).map_err(TransactionLogError::Domain)?;
     let head = signed(observed.conversation.last_seq, "quarantined log head")
         .map_err(SandboxStoreError::Corrupt)?;
-    let filter = doc! {
-        "_id": observed.id.as_str(),
-        "record.creation_key": &observed.creation_key,
-        "record.creation_fingerprint": &observed.creation_fingerprint,
-        "record.created_at": &observed.created_at,
-        "record.workspace_id": observed.workspace_id.as_str(),
-        "last_seq": { "$gte": head },
-    };
-    let result = store
-        .agents
-        .update_one(
-            filter,
-            doc! { "$set": {
-                QUARANTINE_FIELD: {
-                    "format": INTEGRITY_FORMAT,
-                    "reason": "integrity_validation_failed",
-                    "observed_head": head,
-                }
-            }},
-        )
-        .write_concern(mongodb::options::WriteConcern::majority())
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let result = write_legacy_quarantine(
+        &store.agents,
+        LegacyQuarantine {
+            agent_id: observed.id.as_str(),
+            creation_key: &observed.creation_key,
+            creation_fingerprint: &observed.creation_fingerprint,
+            created_at: &observed.created_at,
+            workspace_id: observed.workspace_id.as_str(),
+            observed_head: head,
+        },
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
     if result.matched_count != 1 {
         return Err(SandboxStoreError::Corrupt(
             "Agent history changed before quarantine could be persisted".into(),

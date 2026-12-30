@@ -2,9 +2,13 @@
 
 use cma_kit_mongo::{signed, unsigned};
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogCheckpoint};
-use mongodb::bson::{doc, Binary, Bson, Document};
+use mongodb::{
+    bson::{doc, Binary, Bson, Document},
+    Collection,
+};
 
 pub const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
+pub const QUARANTINE_FIELD: &str = "agent_log_integrity_quarantine_v1";
 use crate::agent_log_reader_rules::supports_legacy_integrity;
 pub use crate::agent_log_reader_rules::INTEGRITY_FORMAT;
 pub const INTEGRITY_HASH_BYTES: usize = 32;
@@ -146,4 +150,54 @@ pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, Sandbox
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     checkpoint.validate()?;
     Ok(checkpoint)
+}
+
+/// Match only later rows for a captured nonempty log. An empty log must
+/// establish absence of every row belonging to the Agent.
+// formal: blocked — Encode the identity and optional strict BSON bound. | BSON | agent_log_strand_c::legacy_integrity_queries_keep_the_original_bounds
+pub fn legacy_after_head_filter(agent_id: &str, head: Option<i64>) -> Document {
+    let mut filter = doc! { "agent_id": agent_id };
+    if let Some(head) = head {
+        filter.insert("seq", doc! { "$gt": head });
+    }
+    filter
+}
+
+/// The original Agent incarnation and minimum head observed by the failed audit.
+pub struct LegacyQuarantine<'a> {
+    pub agent_id: &'a str,
+    pub creation_key: &'a str,
+    pub creation_fingerprint: &'a str,
+    pub created_at: &'a str,
+    pub workspace_id: &'a str,
+    pub observed_head: i64,
+}
+
+/// Persist invalidation for the observed incarnation outside the failed transaction.
+// formal: blocked — Use the original monotonic fence and majority write. | MongoDB driver | quarantine_survives_a_revision_race_but_does_not_cross_incarnations
+pub async fn write_legacy_quarantine(
+    agents: &Collection<Document>,
+    observed: LegacyQuarantine<'_>,
+) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    let filter = doc! {
+        "_id": observed.agent_id,
+        "record.creation_key": observed.creation_key,
+        "record.creation_fingerprint": observed.creation_fingerprint,
+        "record.created_at": observed.created_at,
+        "record.workspace_id": observed.workspace_id,
+        "last_seq": { "$gte": observed.observed_head },
+    };
+    agents
+        .update_one(
+            filter,
+            doc! { "$set": {
+                QUARANTINE_FIELD: {
+                    "format": INTEGRITY_FORMAT,
+                    "reason": "integrity_validation_failed",
+                    "observed_head": observed.observed_head,
+                }
+            }},
+        )
+        .write_concern(mongodb::options::WriteConcern::majority())
+        .await
 }

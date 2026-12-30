@@ -17,8 +17,9 @@ use crate::{
 
 mod legacy_integrity;
 pub use legacy_integrity::{
-    parse_integrity, parse_semantic, LogIntegrity, INTEGRITY_FIELD, INTEGRITY_FORMAT,
-    INTEGRITY_HASH_BYTES,
+    legacy_after_head_filter, parse_integrity, parse_semantic, write_legacy_quarantine,
+    LegacyQuarantine, LogIntegrity, INTEGRITY_FIELD, INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES,
+    QUARANTINE_FIELD,
 };
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries

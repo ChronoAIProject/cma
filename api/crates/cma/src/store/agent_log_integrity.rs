@@ -29,8 +29,7 @@ const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_
 pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
 pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
-pub(super) use cma_core_store::agent_log_storage::INTEGRITY_FIELD;
-pub(super) const QUARANTINE_FIELD: &str = "agent_log_integrity_quarantine_v1";
+pub(super) use cma_core_store::agent_log_storage::{INTEGRITY_FIELD, QUARANTINE_FIELD};
 use cma_core_store::agent_log_storage::{INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES as HASH_BYTES};
 
 #[derive(Debug)]

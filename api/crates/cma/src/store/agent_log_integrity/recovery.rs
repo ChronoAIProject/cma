@@ -1,5 +1,6 @@
 //! Exact head evidence for recovery that only fences an unchanged terminal Agent.
 use super::*;
+use cma_core_store::agent_log_storage::legacy_after_head_filter;
 
 pub(in crate::store) async fn exact_recovery_head(
     store: &MongoSandboxStore,
@@ -38,13 +39,15 @@ pub(in crate::store) async fn exact_recovery_head(
             return Ok(false);
         }
     }
-    let mut filter = doc! { "agent_id": agent.id.as_str() };
-    if head > 0 {
+    let bound = if head > 0 {
         let Ok(head) = signed(head, "runtime-loss log head") else {
             return Ok(false);
         };
-        filter.insert("seq", doc! { "$gt": head });
-    }
+        Some(head)
+    } else {
+        None
+    };
+    let filter = legacy_after_head_filter(agent.id.as_str(), bound);
     Ok(proof::point_read(store, filter, true, session, false)
         .await?
         .is_none())
