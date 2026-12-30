@@ -20,7 +20,7 @@ pub struct RequestableService {
     pub approval_fingerprint: String,
 }
 
-pub use super::agent_access_records::CatalogBinding;
+pub use cma_sandbox_domain::agent_access_records::CatalogBinding;
 
 #[derive(Clone, Debug)]
 pub struct RequestableCatalog {

@@ -101,7 +101,7 @@ pub struct SandboxServiceGrant {
     pub credential_generation_floor: u64,
 }
 
-pub use super::credential_records::ServiceConnectionSelection;
+pub use cma_sandbox_domain::credential_records::ServiceConnectionSelection;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,7 +129,7 @@ pub struct SandboxServiceScopeRevision {
     pub runtime_services: Vec<ServiceId>,
 }
 
-pub use super::credential_records::SandboxCredentialAuthority;
+pub use cma_sandbox_domain::credential_records::SandboxCredentialAuthority;
 
 /// A provider key which must remain visible until revocation succeeds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

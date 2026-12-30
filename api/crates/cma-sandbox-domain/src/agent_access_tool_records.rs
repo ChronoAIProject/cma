@@ -1,17 +1,17 @@
 use cma_types::{AgentId, SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
-use super::agent_access::{validate_access_services, AgentAccessError};
-use super::{AgentCreationProvenance, RuntimeBinding};
+use crate::agent_access_records::AgentAccessError;
+use crate::provenance_records::AgentCreationProvenance;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AgentAccessRequester {
+pub struct AgentAccessRequester<R> {
     pub agent_id: AgentId,
     pub owner: SubjectId,
     pub sandbox_id: SandboxId,
     pub conversation: String,
-    pub runtime: RuntimeBinding,
+    pub runtime: R,
     pub creation: AgentCreationProvenance,
 }
 
@@ -29,7 +29,7 @@ pub struct AgentAccessProposal {
 
 impl AgentAccessProposal {
     pub fn validate(&self) -> Result<(), AgentAccessError> {
-        validate_access_services(&self.services)?;
+        crate::validate_access_services(&self.services, AgentAccessError::Invalid)?;
         if self.request_key.is_empty()
             || self.retry_of.as_ref().is_some_and(|id| {
                 id.len() != 68

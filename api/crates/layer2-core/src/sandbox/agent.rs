@@ -114,7 +114,7 @@ impl AgentStopReason {
     }
 }
 
-pub use super::provenance_records::AgentOrigin;
+pub use cma_sandbox_domain::provenance_records::AgentOrigin;
 
 pub(crate) fn profile_agent_creation_key(workspace_id: &WorkspaceId, index: u16) -> String {
     format!("workspace-profile:{workspace_id}:{index}")

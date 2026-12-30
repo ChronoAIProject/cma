@@ -20,10 +20,6 @@ mod agent;
 pub mod agent_access;
 pub mod agent_access_catalog;
 pub mod agent_access_tool;
-mod agent_access_records;
-mod agent_access_tool_records;
-mod credential_records;
-mod provenance_records;
 pub mod agent_artifacts;
 pub mod agent_attachments;
 pub mod agent_browser_control;
@@ -127,7 +123,9 @@ mod provenance_inventory;
 mod provenance_service;
 pub mod retirement_archive;
 pub mod reviewed_retirement;
-pub use provenance::{AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance};
+pub use provenance::{
+    AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance, AgentCreationProvenanceExt,
+};
 pub use provenance_inventory::{
     AgentProvenanceInventoryQuery, AgentProvenanceInventoryRow, AgentProvenanceInventoryService,
 };

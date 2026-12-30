@@ -5,7 +5,7 @@ pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collisi
 
 pub use cma_sandbox_domain::agent_access::AgentAccessStatus;
 
-pub use super::agent_access_records::{
+pub use cma_sandbox_domain::agent_access_records::{
     AgentAccessError, AgentAccessRequest, GithubApprovalContext, GithubConnectionApproval,
 };
 
