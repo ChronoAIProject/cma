@@ -28,6 +28,15 @@ it('preserves absolute settings and command identity across retries and reads pe
   test.answer({ ...settings, model: '', pending: false });
   expect((await test.client.agents.settings('legacy')).model).toBe('');
 });
+it('preserves a warning alongside the saved settings', async () => {
+  const test = transport();
+  test.answer({ ...settings, pending: false, retained_choice_warning: 'model_and_effort' });
+  expect(await test.client.agents.settings('agent-one')).toEqual({
+    ...settings,
+    pending: false,
+    retained_choice_warning: 'model_and_effort',
+  });
+});
 it('refuses invalid model requests before transport and incomplete runtime receipts', async () => {
   const test = transport();
   for (const model of ['', ' padded ', '\n', 'a'.repeat(257), 'é'.repeat(129)])

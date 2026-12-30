@@ -8,18 +8,17 @@ use tower::ServiceExt;
 #[tokio::test]
 async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical() {
     let router = layer1_public::rest::router();
-    // Include the approval refusal responses, the updated access-approval
-    // summary and the refusals of calls that also accept a personal agent key.
+    // The served settings schema includes the optional retained choice warning.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            649_507,
-            "c2cf10f0e162902051b0946b1e3ea99c3f046fc129451d7438976f39d86f2f7b",
+            649_774,
+            "5c02436054b71927f48c06c64023aef99c13f6b5193fc60bfeec77f1709f7599",
         ),
         (
             "/agent-manager/openapi.json",
-            252_189,
-            "0e6eb324bd17bbc8ea9462ad2351e7e1f27da5d1427b3adfb809f08739f9efe5",
+            252_456,
+            "afed9cc3ff9db889cb19036abc7078e00d03dc948a074e75da2aa1b1fd0b57de",
         ),
     ] {
         let response = router

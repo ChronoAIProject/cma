@@ -188,7 +188,7 @@ impl SandboxAdapter for Files {
         _handle: &RuntimeHandle,
         _authority_fence: u64,
         _request: &AgentOpenRequest,
-        _retained_permission: layer3_adapter::PermissionLevel,
+        _retained_settings: layer3_adapter::RetainedAgentSettings,
         _conversation_id: &str,
         _updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {

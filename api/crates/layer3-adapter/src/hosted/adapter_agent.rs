@@ -174,7 +174,7 @@ pub(super) async fn reconnect_agent(
     handle: &RuntimeHandle,
     authority_fence: u64,
     request: &AgentOpenRequest,
-    retained_permission: crate::PermissionLevel,
+    retained_settings: crate::RetainedAgentSettings,
     (conversation_id, recovered_prompt, recovered_context): (
         &str,
         Option<crate::PromptIdentity>,
@@ -204,13 +204,13 @@ pub(super) async fn reconnect_agent(
     let mut settings = adapter.runtime.open_settings(request)?;
     if settings.recovered_prompt.is_some()
         || settings.recovered_context_sequence.is_some()
-        || settings.retained_permission.is_some()
+        || settings.retained_settings.is_some()
     {
         return Err(AdapterError::Rejected(
             "runtime supplied prompt recovery authority".into(),
         ));
     }
-    settings.retained_permission = Some(retained_permission);
+    settings.retained_settings = Some(retained_settings);
     settings.recovered_prompt = recovered_prompt;
     settings.recovered_context_sequence = recovered_context;
     // Provider rendering has no authority to add channel tools. Only the

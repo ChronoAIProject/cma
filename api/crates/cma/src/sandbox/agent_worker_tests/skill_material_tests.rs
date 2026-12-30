@@ -131,7 +131,7 @@ impl SandboxAdapter for MutationFaults {
         handle: &RuntimeHandle,
         fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
@@ -140,7 +140,7 @@ impl SandboxAdapter for MutationFaults {
                 handle,
                 fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates,
             )
