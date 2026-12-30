@@ -6,6 +6,7 @@ mod access_config_decision;
 pub mod background;
 mod background_decision;
 mod background_reservation;
+mod billing_config_decision;
 mod build_stamp_decision;
 mod bundle_part;
 pub mod config;

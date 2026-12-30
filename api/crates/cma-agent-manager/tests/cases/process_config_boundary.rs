@@ -308,3 +308,71 @@ fn public_owner_limit_validates_before_it_applies() {
         );
     }
 }
+
+#[test]
+fn billing_configuration_preserves_credential_modes_and_paths() {
+    use cma_agent_manager::config::{
+        sandbox_billing::SandboxBillingConfig, usage_billing::UsageBillingConfig,
+    };
+
+    let mut funding = vec![
+        ("CHRONO_NYXID_SANDBOX_BILLING_ENABLED", "true"),
+        (
+            "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL",
+            "https://funding.example",
+        ),
+        ("CHRONO_NYXID_SANDBOX_BILLING_CREDENTIAL_REF", "LEGACY_REF"),
+        (
+            "CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID",
+            "01234567-89ab-4cde-8f01-23456789abcd",
+        ),
+        ("CHRONO_NYXID_SANDBOX_BILLING_CLIENT_ID_REF", ""),
+    ];
+    let legacy = SandboxBillingConfig::from_lookup(&mut lookup(&funding))
+        .unwrap()
+        .unwrap();
+    assert_eq!(legacy.credential_ref, "LEGACY_REF");
+    assert!(legacy.client_credentials.is_none());
+    funding[4].1 = "ID_REF";
+    assert_eq!(
+        SandboxBillingConfig::from_lookup(&mut lookup(&funding)).unwrap_err(),
+        "CHRONO_NYXID_SANDBOX_BILLING_CLIENT_ID_REF and CHRONO_NYXID_SANDBOX_BILLING_CLIENT_SECRET_REF must both be set",
+    );
+    funding.extend([
+        (
+            "CHRONO_NYXID_SANDBOX_BILLING_CLIENT_SECRET_REF",
+            "SECRET_REF",
+        ),
+        ("ID_REF", "fixture-id"),
+        ("SECRET_REF", "fixture-secret"),
+    ]);
+    let paired = SandboxBillingConfig::from_lookup(&mut lookup(&funding))
+        .unwrap()
+        .unwrap();
+    assert_eq!(paired.credential_ref, "");
+    assert_eq!(
+        paired.client_credentials,
+        Some(("ID_REF".into(), "SECRET_REF".into()))
+    );
+    funding[3].1 = "01234567-89AB-4CDE-8F01-23456789ABCD";
+    assert_eq!(
+        SandboxBillingConfig::from_lookup(&mut lookup(&funding)).unwrap_err(),
+        "CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID is invalid",
+    );
+
+    let mut usage = [
+        ("CHRONO_USAGE_BILLING_ENABLED", "true"),
+        (
+            "CHRONO_USAGE_LAGO_API_URL",
+            "https://billing.example/team/api/v1",
+        ),
+        ("CHRONO_USAGE_LAGO_PLAN_CODE", "fixture-plan"),
+        ("CHRONO_USAGE_LAGO_API_KEY", "fixture-key"),
+    ];
+    let selected = UsageBillingConfig::from_lookup(&mut lookup(&usage))
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.api_url.path(), "/team/api/v1/");
+    usage[1].1 = "https://billing.example/team/api/v2";
+    assert!(UsageBillingConfig::from_lookup(&mut lookup(&usage)).is_err());
+}

@@ -54,3 +54,5 @@ pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, st
 pub use config::startup_schema::select_mode as select_startup_schema_mode;
 
 pub use process_admission_decision::{bot_father_plan, public_owner_limit, BotFatherPlan};
+
+pub use billing_config_decision::{funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan};

@@ -1,6 +1,9 @@
 //! Optional NyxID prepaid Sandbox funding configuration.
 
 use super::config_validation::endpoint_parts;
+use crate::billing_config_decision::{
+    funding_credentials, funding_producer_id, FundingCredentialPlan,
+};
 use crate::process_endpoint_decision::https_endpoint_valid;
 
 use crate::process_config_decision::{process_token_valid, TokenKind};
@@ -17,6 +20,7 @@ pub struct SandboxBillingConfig {
 }
 
 impl SandboxBillingConfig {
+    // formal: blocked — Load configured values and referenced credentials in order, parsing URLs and UUIDs before applying the pure rules. | process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -28,7 +32,11 @@ impl SandboxBillingConfig {
         {
             return Ok(None);
         }
-        if lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref() == Some("true") {
+        if crate::feature_validation::strict_switch(
+            lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref(),
+            false,
+        ) == Some(true)
+        {
             return Err(
                 "NyxID funding requires CHRONO_USAGE_BILLING_ENABLED=false (single emitter)".into(),
             );
@@ -44,11 +52,11 @@ impl SandboxBillingConfig {
         }
         let id_key = "CHRONO_NYXID_SANDBOX_BILLING_CLIENT_ID_REF";
         let secret_key = "CHRONO_NYXID_SANDBOX_BILLING_CLIENT_SECRET_REF";
-        let id = lookup(id_key)?.filter(|value| !value.is_empty());
-        let secret = lookup(secret_key)?.filter(|value| !value.is_empty());
-        let client_credentials = match (id, secret) {
-            (None, None) => None,
-            (Some(id), Some(secret)) => {
+        let id = lookup(id_key)?;
+        let secret = lookup(secret_key)?;
+        let client_credentials = match funding_credentials(id, secret) {
+            FundingCredentialPlan::Reference => None,
+            FundingCredentialPlan::ClientCredentials { id, secret } => {
                 for (key, reference) in [(id_key, &id), (secret_key, &secret)] {
                     validate_reference(key, reference)?;
                     let value = lookup(reference).map_err(|_| {
@@ -62,7 +70,9 @@ impl SandboxBillingConfig {
                 }
                 Some((id, secret))
             }
-            _ => return Err(format!("{id_key} and {secret_key} must both be set")),
+            FundingCredentialPlan::Incomplete => {
+                return Err(format!("{id_key} and {secret_key} must both be set"));
+            }
         };
         let credential_ref = if client_credentials.is_none() {
             let key = "CHRONO_NYXID_SANDBOX_BILLING_CREDENTIAL_REF";
@@ -74,9 +84,9 @@ impl SandboxBillingConfig {
         };
         let producer_id =
             super::config_validation::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID")?;
-        if !uuid::Uuid::parse_str(&producer_id)
-            .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == producer_id)
-        {
+        if !uuid::Uuid::parse_str(&producer_id).is_ok_and(|id| {
+            funding_producer_id(&producer_id, &id.to_string(), id.get_version_num())
+        }) {
             return Err("CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID is invalid".into());
         }
         Ok(Some(Self {

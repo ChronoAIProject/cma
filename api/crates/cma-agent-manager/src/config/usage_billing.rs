@@ -1,6 +1,7 @@
 //! Optional export to the billing provider already used by NyxID.
 
 use super::config_validation::endpoint_parts;
+use crate::billing_config_decision::usage_api_path_valid;
 use crate::process_endpoint_decision::https_endpoint_valid;
 
 use crate::process_config_decision::{process_token_valid, TokenKind};
@@ -13,6 +14,7 @@ pub struct UsageBillingConfig {
 }
 
 impl UsageBillingConfig {
+    // formal: blocked — Read the plan and secret with the configured lookup, then validate the parsed provider URL. | process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -30,7 +32,8 @@ impl UsageBillingConfig {
                 "CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"
                     .to_string()
             })?;
-        if !https_endpoint_valid(&endpoint_parts(&api_url)) || !api_url.path().ends_with("/api/v1/")
+        if !https_endpoint_valid(&endpoint_parts(&api_url))
+            || !usage_api_path_valid(api_url.path().as_bytes())
         {
             return Err(
                 "CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"
