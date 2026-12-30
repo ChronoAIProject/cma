@@ -737,3 +737,6 @@ mod command_review_projection;
 
 #[path = "boundary/delete_publication.rs"]
 mod delete_publication;
+
+#[path = "boundary/account_fence.rs"]
+mod account_fence;

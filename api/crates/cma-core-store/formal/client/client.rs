@@ -671,3 +671,5 @@ mod retirement_receipt_client;
 mod command_review_projection_client;
 
 mod delete_publication_client;
+
+mod account_fence_client;
