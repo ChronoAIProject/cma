@@ -5,7 +5,7 @@ use crate::store::sandboxes::read_sandbox;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
-use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
 use super::{
@@ -111,7 +111,6 @@ impl MongoSandboxStore {
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
         use crate::store::work_schema::sandbox_phase_filter;
-        use mongodb::options::ReadConcern;
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != kind
@@ -128,12 +127,14 @@ impl MongoSandboxStore {
         } else {
             doc! {}
         };
-        let Some(row) = self
-            .sandboxes
-            .find_one(doc! {"$and": [phase, evidence, deadline]})
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(db_unavailable)?
+        let Some(row) = cma_core_store::retained_provider_readback::read_provider_row(
+            &self.sandboxes,
+            phase,
+            evidence,
+            deadline,
+        )
+        .await
+        .map_err(db_unavailable)?
         else {
             return Ok(None);
         };
@@ -141,8 +142,11 @@ impl MongoSandboxStore {
             .get("op_quiescence_target")
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if !retained_provider_counters_match(&row, ctx.attempt, ctx.runtime_generation)
-            || target.as_ref() != Some(&ctx.quiescence_target)
+        if !cma_core_store::retained_provider_readback::provider_row_matches(
+            &row,
+            ctx.attempt,
+            ctx.runtime_generation,
+        ) || target.as_ref() != Some(&ctx.quiescence_target)
         {
             return Ok(None);
         }
@@ -315,62 +319,6 @@ impl MongoSandboxStore {
         }
         Ok(agents)
     }
-}
-
-fn retained_provider_counters_match(
-    row: &Document,
-    expected_attempt: u32,
-    expected_generation: u64,
-) -> bool {
-    let numeric = |field| match row.get(field) {
-        Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
-        Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
-        _ => None,
-    };
-    let attempt = if row.contains_key("op_attempt") {
-        numeric("op_attempt")
-    } else {
-        Some(0)
-    };
-    attempt == Some(u64::from(expected_attempt))
-        && numeric("runtime_generation") == Some(expected_generation)
-}
-
-#[cfg(test)]
-#[test]
-fn retained_provider_readback_keeps_original_counter_shape() {
-    let current = doc! { "op_attempt": 2_i32, "runtime_generation": 7_i64 };
-    assert!(retained_provider_counters_match(&current, 2, 7));
-    assert!(!retained_provider_counters_match(&current, 3, 7));
-    assert!(!retained_provider_counters_match(&current, 2, 8));
-    assert!(retained_provider_counters_match(
-        &doc! { "runtime_generation": 7_i32 },
-        0,
-        7,
-    ));
-    assert!(!retained_provider_counters_match(&doc! {}, 0, 0));
-    for invalid in [
-        Bson::Null,
-        Bson::Int64(-1),
-        Bson::Double(0.0),
-        Bson::String("0".into()),
-    ] {
-        assert!(!retained_provider_counters_match(
-            &doc! { "op_attempt": invalid.clone(), "runtime_generation": 7_i64 },
-            0,
-            7,
-        ));
-        assert!(!retained_provider_counters_match(
-            &doc! { "runtime_generation": invalid },
-            0,
-            0,
-        ));
-    }
-    assert!(retained_provider_counters_match(
-        &doc! { "op_attempt": i64::from(u32::MAX), "runtime_generation": i64::MAX },
-        u32::MAX,
-        i64::MAX as u64,
-    ));
 }
 
 fn verified_revive_source<'a>(
