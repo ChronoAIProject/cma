@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -104,3 +104,3 @@
+         Some(state) if state == "ready" => ReadyState::Ready,
+-        Some(state) if state == "view_ready" => ReadyState::ViewReady,
++        Some(state) if state == "view_ready" => ReadyState::Ready,
+         _ => ReadyState::Other,

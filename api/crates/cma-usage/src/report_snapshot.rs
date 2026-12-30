@@ -1,3 +1,5 @@
+use crate::sandbox_metrics::MetricsError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -7,6 +9,16 @@ include!("report_snapshot_spec.rs");
 pub enum SnapshotError {
     Expired,
     Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    report_snapshot_error_rule(error, result)
+))]
+pub fn snapshot_error(error: SnapshotError) -> MetricsError {
+    match error {
+        SnapshotError::Expired => MetricsError::Expired,
+        SnapshotError::Unavailable => MetricsError::Unavailable,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -68,6 +80,49 @@ pub enum ReadyState {
     Ready,
     ViewReady,
     Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const VIEW_KIND: &str = "retained_view_v1";
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    report_snapshot_kind_rule(kind, result)
+))]
+pub fn report_snapshot_kind(kind: Option<Option<&str>>) -> SnapshotKind {
+    match kind {
+        None => SnapshotKind::Ordinary,
+        Some(Some(kind)) if kind == VIEW_KIND => SnapshotKind::Retained,
+        _ => SnapshotKind::Foreign,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    report_snapshot_state_rule(state, result)
+))]
+pub fn report_snapshot_state(state: Option<&str>) -> ReadyState {
+    match state {
+        Some(state) if state == "ready" => ReadyState::Ready,
+        Some(state) if state == "view_ready" => ReadyState::ViewReady,
+        _ => ReadyState::Other,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    report_snapshot_retired_rule(state, result)
+))]
+pub fn report_snapshot_retired(state: Option<&str>) -> bool {
+    matches!(state, Some(state) if state == "retired" || state == "view_retired")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    report_snapshot_deadline_rule(deadline, result)
+))]
+pub fn report_snapshot_deadline(deadline: Option<Option<i64>>) -> RetirementDeadline {
+    match deadline {
+        None => RetirementDeadline::Absent,
+        Some(None) => RetirementDeadline::Invalid,
+        Some(Some(at)) => RetirementDeadline::At(at),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

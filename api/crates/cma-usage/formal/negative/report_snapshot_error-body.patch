@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -18,3 +18,3 @@
+     match error {
+-        SnapshotError::Expired => MetricsError::Expired,
++        SnapshotError::Expired => MetricsError::Unavailable,
+         SnapshotError::Unavailable => MetricsError::Unavailable,

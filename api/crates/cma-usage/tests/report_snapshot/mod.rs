@@ -7,7 +7,17 @@ use cma_usage::report_snapshot::{
 
 #[test]
 fn report_snapshot_preserves_lifetime_precedence() {
+    use cma_usage::{report_snapshot::snapshot_error, sandbox_metrics::MetricsError};
+
     use RetirementDeadline::{Absent, At, Invalid};
+    assert!(matches!(
+        snapshot_error(SnapshotError::Expired),
+        MetricsError::Expired
+    ));
+    assert!(matches!(
+        snapshot_error(SnapshotError::Unavailable),
+        MetricsError::Unavailable
+    ));
     assert!(initial_lifetime(20, 19, At(30), 29).is_ok());
     assert!(matches!(
         initial_lifetime(20, 19, At(30), 30),
@@ -116,4 +126,93 @@ fn report_snapshot_requires_exact_retained_authority() {
         after.generation
     ));
     assert!(!snapshot_generation_matches(before.generation, Some(4)));
+}
+
+#[cfg(feature = "reporting")]
+#[test]
+fn snapshot_fields_distinguish_missing_and_malformed_bson() {
+    use cma_usage::report_snapshot_storage::{
+        kind, ready_job, retirement_deadline, snapshot_version,
+    };
+    use mongodb::bson::{doc, Bson};
+
+    assert!(matches!(kind(&doc! {}), SnapshotKind::Ordinary));
+    assert!(matches!(
+        kind(&doc! {"kind":Bson::Null}),
+        SnapshotKind::Foreign
+    ));
+    assert!(matches!(
+        kind(&doc! {"kind":"retained_view_v1"}),
+        SnapshotKind::Retained
+    ));
+    assert!(matches!(
+        kind(&doc! {"kind":"retained_view_v2"}),
+        SnapshotKind::Foreign
+    ));
+
+    let stored = doc! {
+        "state":"view_ready",
+        "lease_until":0_i64,
+        "generation":7_i64,
+        "logical_expires_at":25_i64,
+        "retain_until":Bson::Null,
+        "retire_after":10_i32,
+    };
+    let version =
+        snapshot_version(&doc! {"generation":7_i64, "row_count":4_i64, "chart_count":12_i32});
+    assert_eq!(version.generation, Some(7));
+    assert_eq!(version.rows, Some(4));
+    assert_eq!(version.charts, None);
+    let shape = ready_job(&stored);
+    assert!(matches!(shape.state, ReadyState::ViewReady));
+    assert_eq!(shape.lease_until, Some(0));
+    assert_eq!(shape.generation, Some(7));
+    assert_eq!(shape.logical_expires_at, Some(25));
+    assert_eq!(shape.retain_until, Some(None));
+    assert_eq!(ready_job(&doc! {}).retain_until, None);
+    assert!(matches!(
+        retirement_deadline(&stored),
+        RetirementDeadline::Invalid
+    ));
+    assert!(matches!(
+        retirement_deadline(&doc! {"retire_after":10_i64}),
+        RetirementDeadline::At(10)
+    ));
+    assert!(matches!(
+        retirement_deadline(&doc! {}),
+        RetirementDeadline::Absent
+    ));
+}
+
+#[cfg(feature = "reporting")]
+#[test]
+fn report_lifetime_checks_deadlines_inclusively_and_rejects_retirement() {
+    use cma_usage::{
+        report_snapshot_storage::verify_report_lifetime, sandbox_metrics::MetricsError,
+    };
+    use mongodb::bson::doc;
+
+    let ready = doc! {"state":"ready"};
+    assert!(verify_report_lifetime(&ready, 10, 9).is_ok());
+    assert!(matches!(
+        verify_report_lifetime(&ready, 10, 10),
+        Err(MetricsError::Expired)
+    ));
+
+    let retained = doc! {"state":"view_ready","retire_after":10_i64};
+    assert!(verify_report_lifetime(&retained, 20, 9).is_ok());
+    assert!(matches!(
+        verify_report_lifetime(&retained, 20, 10),
+        Err(MetricsError::Expired)
+    ));
+    for state in ["retired", "view_retired"] {
+        assert!(matches!(
+            verify_report_lifetime(&doc! {"state":state}, 20, 10),
+            Err(MetricsError::Expired)
+        ));
+    }
+    assert!(matches!(
+        verify_report_lifetime(&doc! {"state":"ready","retire_after":"bad"}, 20, 10),
+        Err(MetricsError::Unavailable)
+    ));
 }

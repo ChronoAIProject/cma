@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -123,3 +123,3 @@
+         Some(None) => RetirementDeadline::Invalid,
+-        Some(Some(at)) => RetirementDeadline::At(at),
++        Some(Some(at)) => RetirementDeadline::At(at.saturating_add(1)),
+     }

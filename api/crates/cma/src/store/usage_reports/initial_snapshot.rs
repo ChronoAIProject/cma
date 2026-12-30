@@ -1,7 +1,10 @@
 use super::*;
-use cma_usage::report_snapshot::{self, RetirementDeadline, SnapshotKind, SnapshotVersion};
+use cma_usage::{
+    report_snapshot::{self, snapshot_error, RetirementDeadline, SnapshotKind},
+    report_snapshot_storage::{kind, ready_job, retirement_deadline, snapshot_version},
+};
 use layer2_core::sandbox_metrics::Report;
-use view_authority::{descriptor_ready, kind, ready_job, retirement_deadline, snapshot_error};
+use view_authority::descriptor_ready;
 
 impl ReportingStore {
     pub(super) async fn initial_namespace(&self, report: &Report) -> Result<Document> {
@@ -53,13 +56,5 @@ impl ReportingStore {
             return Err(MetricsError::Unavailable);
         }
         u64::try_from(after.get_i64("generation").map_err(unavailable)?).map_err(unavailable)
-    }
-}
-
-fn snapshot_version(job: &Document) -> SnapshotVersion {
-    SnapshotVersion {
-        generation: job.get_i64("generation").ok(),
-        rows: job.get_i64("row_count").ok(),
-        charts: job.get_i64("chart_count").ok(),
     }
 }

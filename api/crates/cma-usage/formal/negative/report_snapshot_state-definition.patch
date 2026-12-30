@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -48,3 +48,3 @@
+     &&& (result is Ready) <==> ready
+-    &&& (result is ViewReady) <==> view_ready
++    &&& (result is ViewReady) ==> view_ready
+ }

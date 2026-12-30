@@ -9,7 +9,7 @@ pub use crate::report_retirement_rules::{
     report_retirement_fenced, report_sweep_batch, report_sweep_order, ChildFamily, SweepBatch,
 };
 
-pub const VIEW_KIND: &str = "retained_view_v1";
+pub use crate::report_snapshot::VIEW_KIND;
 pub const GENERATION_FIELD: &str = "projection_generation";
 
 // formal: no decision — Convert the MongoDB server clock expression to whole seconds.

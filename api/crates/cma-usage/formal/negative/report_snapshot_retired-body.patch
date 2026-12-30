@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -113,3 +113,3 @@
+ pub fn report_snapshot_retired(state: Option<&str>) -> bool {
+-    matches!(state, Some(state) if state == "retired" || state == "view_retired")
++    matches!(state, Some(state) if state == "retired")
+ }

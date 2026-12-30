@@ -3,6 +3,13 @@ use vstd::prelude::*;
 
 verus! {
 
+fn check_report_snapshot_error() {
+    let expired = snapshot_error(SnapshotError::Expired);
+    assert(expired is Expired); // checks report_snapshot_error_rule as report_snapshot_error with check_report_snapshot_error in report_snapshot::report_snapshot_preserves_lifetime_precedence
+    let unavailable = snapshot_error(SnapshotError::Unavailable);
+    assert(unavailable is Unavailable);
+}
+
 fn check_initial_lifetime(expires: u64, now: u64) {
     let malformed = initial_lifetime(expires, now, RetirementDeadline::Invalid, now);
     assert(malformed is Err && malformed->Err_0 is Unavailable);
@@ -21,6 +28,38 @@ fn check_retained_lifetime(expires: u64, now: u64) {
     assert(malformed is Err && malformed->Err_0 is Unavailable);
     assert(inclusive is Err && inclusive->Err_0 is Expired);
     assert(live is Ok);
+}
+
+fn check_report_snapshot_kind() {
+    let malformed = report_snapshot_kind(Some(None));
+    assert(malformed is Foreign); // checks report_snapshot_kind_rule as report_snapshot_kind with check_report_snapshot_kind in report_snapshot::snapshot_fields_distinguish_missing_and_malformed_bson
+    let absent = report_snapshot_kind(None);
+    let retained = report_snapshot_kind(Some(Some("retained_view_v1")));
+    assert(absent is Ordinary && retained is Retained);
+}
+
+fn check_report_snapshot_state() {
+    let view = report_snapshot_state(Some("view_ready"));
+    assert(view is ViewReady); // checks report_snapshot_state_rule as report_snapshot_state with check_report_snapshot_state in report_snapshot::snapshot_fields_distinguish_missing_and_malformed_bson
+    let ordinary = report_snapshot_state(Some("ready"));
+    let invalid = report_snapshot_state(None);
+    assert(ordinary is Ready && invalid is Other);
+}
+
+fn check_report_snapshot_retired() {
+    let view = report_snapshot_retired(Some("view_retired"));
+    assert(view); // checks report_snapshot_retired_rule as report_snapshot_retired with check_report_snapshot_retired in report_snapshot::report_lifetime_checks_deadlines_inclusively_and_rejects_retirement
+    let ordinary = report_snapshot_retired(Some("retired"));
+    let invalid = report_snapshot_retired(None);
+    assert(ordinary && !invalid);
+}
+
+fn check_report_snapshot_deadline(at: i64) {
+    let accepted = report_snapshot_deadline(Some(Some(at)));
+    assert(accepted matches RetirementDeadline::At(deadline) && deadline == at); // checks report_snapshot_deadline_rule as report_snapshot_deadline with check_report_snapshot_deadline in report_snapshot::snapshot_fields_distinguish_missing_and_malformed_bson
+    let invalid = report_snapshot_deadline(Some(None));
+    let absent = report_snapshot_deadline(None);
+    assert(invalid is Invalid && absent is Absent);
 }
 
 fn check_ready_snapshot(expires: i64) {

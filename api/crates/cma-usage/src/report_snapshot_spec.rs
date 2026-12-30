@@ -1,5 +1,10 @@
 verus! {
 
+pub open spec fn report_snapshot_error_rule(error: SnapshotError, result: MetricsError) -> bool {
+    &&& (result is Expired) <==> (error is Expired)
+    &&& (result is Unavailable) <==> (error is Unavailable)
+}
+
 pub open spec fn initial_lifetime_rule(
     expires: u64, at: u64, retirement: RetirementDeadline, retirement_at: u64,
     result: Result<(), SnapshotError>,
@@ -23,6 +28,38 @@ pub open spec fn retained_lifetime_rule(
         Err(SnapshotError::Unavailable) => !elapsed && retirement is Invalid,
         Err(SnapshotError::Expired) => elapsed,
         Ok(()) => !elapsed && !(retirement is Invalid),
+    }
+}
+
+pub open spec fn report_snapshot_kind_rule(
+    kind: Option<Option<&str>>, result: SnapshotKind,
+) -> bool {
+    let retained = kind matches Some(Some(text)) && text@ == VIEW_KIND@;
+    match result {
+        SnapshotKind::Ordinary => kind.is_none(),
+        SnapshotKind::Retained => retained,
+        SnapshotKind::Foreign => kind.is_some() && !retained,
+    }
+}
+
+pub open spec fn report_snapshot_state_rule(state: Option<&str>, result: ReadyState) -> bool {
+    let ready = state matches Some(text) && text@ == "ready"@;
+    let view_ready = state matches Some(text) && text@ == "view_ready"@;
+    &&& (result is Ready) <==> ready
+    &&& (result is ViewReady) <==> view_ready
+}
+
+pub open spec fn report_snapshot_retired_rule(state: Option<&str>, result: bool) -> bool {
+    result <==> (state matches Some(text) && (text@ == "retired"@ || text@ == "view_retired"@))
+}
+
+pub open spec fn report_snapshot_deadline_rule(
+    deadline: Option<Option<i64>>, result: RetirementDeadline,
+) -> bool {
+    match result {
+        RetirementDeadline::Absent => deadline.is_none(),
+        RetirementDeadline::Invalid => deadline == Some(None),
+        RetirementDeadline::At(at) => deadline == Some(Some(at)),
     }
 }
 
