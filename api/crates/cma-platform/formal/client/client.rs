@@ -1714,4 +1714,42 @@ pub fn check_profile_retry_pause(attempt: usize, initial: bool) {
     }
 }
 
+pub fn check_operator_retirable_profile(id: &str, default_id: &str, protected: u8) {
+    proof {
+        reveal_strlit("agp_default_v2");
+        reveal_strlit("agp_user");
+    }
+    let default = operator_retirable_profile("agp_default_v2", "agp_default_v2", 7u8);
+    assert(default is Err && default->Err_0 == 7); // checks operator_retirable_profile_rule with check_operator_retirable_profile in profile_operator_retirement::operator_retirement_protects_only_the_default_of_the_selected_kind
+    let custom = operator_retirable_profile("agp_user", "agp_default_v2", 7u8);
+    assert(custom is Ok);
+    let result = operator_retirable_profile(id, default_id, protected);
+    assert((result is Err) == (id@ == default_id@));
+    assert(result is Err ==> result->Err_0 == protected);
+}
+
+pub fn check_operator_retirement_write(updated: Option<u8>) {
+    let missing = operator_retirement_write(None::<u8>);
+    assert(missing is ReadExisting); // checks operator_retirement_write_rule with check_operator_retirement_write in profile_operator_retirement::operator_retirement_requires_already_retired_evidence_after_a_miss
+    let present = operator_retirement_write(Some(9u8));
+    assert(present matches OperatorRetirementWrite::Updated(9));
+    let result = operator_retirement_write(updated);
+    assert((result is ReadExisting) == updated.is_none());
+    if let OperatorRetirementWrite::Updated(row) = result {
+        assert(updated == Some(row));
+    }
+}
+
+pub fn check_operator_retirement_evidence(readback: bool, retired: bool, conflict: u8) {
+    let active = operator_retirement_evidence(true, false, 5u8);
+    assert(active is Err && active->Err_0 == 5); // checks operator_retirement_evidence_rule with check_operator_retirement_evidence in profile_operator_retirement::operator_retirement_requires_already_retired_evidence_after_a_miss
+    let updated = operator_retirement_evidence(false, false, 5u8);
+    assert(updated is Ok);
+    let existing = operator_retirement_evidence(true, true, 5u8);
+    assert(existing is Ok);
+    let result = operator_retirement_evidence(readback, retired, conflict);
+    assert((result is Ok) == (!readback || retired));
+    assert(result is Err ==> result->Err_0 == conflict);
+}
+
 }

@@ -1982,3 +1982,39 @@ pub fn profile_retry_pause(attempt: usize, initial: bool) -> ProfileRetryPause {
     };
     ProfileRetryPause::SleepMillis(millis)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_retirable_profile_rule(id, default_id, protected, result)))]
+pub fn operator_retirable_profile<E>(id: &str, default_id: &str, protected: E) -> Result<(), E> {
+    if id == default_id {
+        Err(protected)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OperatorRetirementWrite<T> {
+    Updated(T),
+    ReadExisting,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_retirement_write_rule(updated, result)))]
+pub fn operator_retirement_write<T>(updated: Option<T>) -> OperatorRetirementWrite<T> {
+    match updated {
+        Some(row) => OperatorRetirementWrite::Updated(row),
+        None => OperatorRetirementWrite::ReadExisting,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_retirement_evidence_rule(readback, retired, conflict, result)))]
+pub fn operator_retirement_evidence<E>(
+    readback: bool,
+    retired: bool,
+    conflict: E,
+) -> Result<(), E> {
+    if readback && !retired {
+        Err(conflict)
+    } else {
+        Ok(())
+    }
+}

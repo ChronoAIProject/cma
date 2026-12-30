@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2003,3 +2003,3 @@
+     match updated {
+-        Some(row) => OperatorRetirementWrite::Updated(row),
++        Some(_) => OperatorRetirementWrite::ReadExisting,
+         None => OperatorRetirementWrite::ReadExisting,

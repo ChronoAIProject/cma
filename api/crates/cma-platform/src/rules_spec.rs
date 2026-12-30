@@ -1058,4 +1058,31 @@ pub open spec fn profile_retry_pause_rule(attempt: usize, initial: bool, result:
     }
 }
 
+pub open spec fn operator_retirable_profile_rule<E>(
+    id: &str, default_id: &str, protected: E, result: Result<(), E>,
+) -> bool {
+    match result {
+        Ok(()) => id@ != default_id@,
+        Err(error) => id@ == default_id@ && error == protected,
+    }
+}
+
+pub open spec fn operator_retirement_write_rule<T>(
+    updated: Option<T>, result: OperatorRetirementWrite<T>,
+) -> bool {
+    match result {
+        OperatorRetirementWrite::Updated(row) => updated == Some(row),
+        OperatorRetirementWrite::ReadExisting => updated is None,
+    }
+}
+
+pub open spec fn operator_retirement_evidence_rule<E>(
+    readback: bool, retired: bool, conflict: E, result: Result<(), E>,
+) -> bool {
+    match result {
+        Ok(()) => !readback || retired,
+        Err(error) => readback && !retired && error == conflict,
+    }
+}
+
 }

@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1987,3 +1987,3 @@
+ pub fn operator_retirable_profile<E>(id: &str, default_id: &str, protected: E) -> Result<(), E> {
+-    if id == default_id {
++    if id != default_id {
+         Err(protected)

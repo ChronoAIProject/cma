@@ -1,22 +1,24 @@
 //! Operator profile retirement and idempotent readback.
 
-use super::{store::ProfileStoreError, ProfileAdminSummary, ProfileLocator};
+use super::{store::ProfileStoreError, ProfileAdminSummary, ProfileKind, ProfileLocator};
+use crate::rules::{
+    operator_retirable_profile, operator_retirement_evidence, operator_retirement_write,
+    OperatorRetirementWrite,
+};
 use mongodb::{
     bson::{doc, Bson, Document},
     options::ReturnDocument,
     Collection,
 };
 
+// formal: core — Select the deployment default identifier for this profile kind and apply the verified protection rule. | rules::operator_retirable_profile
 pub fn require_retirable_profile(locator: &ProfileLocator) -> Result<(), ProfileStoreError> {
-    let protected = match locator {
-        ProfileLocator::Agent(id) => id.as_str() == crate::DEFAULT_AGENT_PROFILE_ID,
-        ProfileLocator::Workspace(id) => id.as_str() == crate::DEFAULT_WORKSPACE_PROFILE_ID,
-        ProfileLocator::Sandbox(id) => id.as_str() == crate::DEFAULT_SANDBOX_PROFILE_ID,
+    let default_id = match locator.kind() {
+        ProfileKind::Agent => crate::DEFAULT_AGENT_PROFILE_ID,
+        ProfileKind::Workspace => crate::DEFAULT_WORKSPACE_PROFILE_ID,
+        ProfileKind::Sandbox => crate::DEFAULT_SANDBOX_PROFILE_ID,
     };
-    if protected {
-        return Err(ProfileStoreError::Protected);
-    }
-    Ok(())
+    operator_retirable_profile(locator.as_str(), default_id, ProfileStoreError::Protected)
 }
 
 pub enum RetirementDocument {
@@ -24,6 +26,7 @@ pub enum RetirementDocument {
     Existing(Document),
 }
 
+// formal: no decision — Render the supplied time into the fixed retirement update fields.
 pub fn retirement_update(retired_at: &str) -> Document {
     doc! {
         "$set": {
@@ -35,6 +38,7 @@ pub fn retirement_update(retired_at: &str) -> Document {
     }
 }
 
+// formal: no decision — Render the supplied identity, kind and schema version in the fixed MongoDB filter.
 pub fn retirement_filter(id: &str, kind: &str, schema_version: i64) -> Document {
     doc! {
         "_id": id,
@@ -45,6 +49,7 @@ pub fn retirement_filter(id: &str, kind: &str, schema_version: i64) -> Document 
     }
 }
 
+// formal: core — Apply the MongoDB update and use the verified disposition to require readback on a miss. | rules::operator_retirement_write
 pub async fn retire_document(
     collection: &Collection<Document>,
     id: &str,
@@ -61,7 +66,7 @@ pub async fn retire_document(
         .return_document(ReturnDocument::After)
         .await
         .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if let Some(document) = updated {
+    if let OperatorRetirementWrite::Updated(document) = operator_retirement_write(updated) {
         return Ok(RetirementDocument::Updated(document));
     }
     let existing = collection
@@ -73,6 +78,7 @@ pub async fn retire_document(
     Ok(RetirementDocument::Existing(existing))
 }
 
+// formal: core — Decode the BSON row before applying the verified readback evidence check. | rules::operator_retirement_evidence
 pub fn verify_retired(
     document: RetirementDocument,
     decode: fn(&Document) -> Result<ProfileAdminSummary, ProfileStoreError>,
@@ -82,8 +88,10 @@ pub fn verify_retired(
         RetirementDocument::Existing(document) => (document, true),
     };
     let summary = decode(&document)?;
-    if must_already_be_retired && summary.retired_at.is_none() {
-        return Err(ProfileStoreError::Conflict);
-    }
+    operator_retirement_evidence(
+        must_already_be_retired,
+        summary.retired_at.is_some(),
+        ProfileStoreError::Conflict,
+    )?;
     Ok(summary)
 }
