@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_apply/rules.rs
++++ b/src/queued_cancellation_apply/rules.rs
+@@ -42,3 +42,3 @@
+     }
+-    Some((source_order as i64, prior as i64))
++    Some((source_order as i64, 0))
+ }

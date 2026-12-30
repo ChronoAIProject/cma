@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_apply/rules.rs
++++ b/src/queued_cancellation_apply/rules.rs
+@@ -55,3 +55,3 @@
+ pub fn stale_source_writes() -> (StaleSourceWrite, StaleSourceWrite) {
+-    (StaleSourceWrite::Source, StaleSourceWrite::Resources)
++    (StaleSourceWrite::Resources, StaleSourceWrite::Source)
+ }

@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_apply/rules.rs
++++ b/src/queued_cancellation_apply/rules.rs
+@@ -25,3 +25,3 @@
+         WithdrawalObservation::Current
+-    } else if retained && active_turn && observed_revision.checked_add(1) == Some(live_revision) {
++    } else if retained && observed_revision.checked_add(1) == Some(live_revision) {
+         WithdrawalObservation::CheckPrior(observed_revision)
