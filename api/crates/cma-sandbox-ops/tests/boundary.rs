@@ -1468,3 +1468,6 @@ mod worker_lifecycle;
 
 #[path = "boundary/reopen.rs"]
 mod reopen;
+
+#[path = "boundary/credential.rs"]
+mod credential;

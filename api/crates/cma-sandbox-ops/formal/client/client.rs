@@ -731,3 +731,5 @@ mod review_client;
 include!("worker_lifecycle.rs");
 
 include!("reopen.rs");
+
+include!("credential.rs");

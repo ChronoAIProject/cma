@@ -1280,6 +1280,22 @@ items = [
     "worker::lifecycle::reopen_rules::reopen_receiver_ready",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify pending credential replacement, runtime delivery and rotation while the caller retains store and receiver custody."
+items = [
+    "worker::credential_rotation",
+    "worker::credential_rotation::active_rotation_request",
+    "worker::credential_rotation::credential_delivery_projection",
+    "worker::credential_rotation::retained_pending_requires_replacement",
+    "worker::credential_rules",
+    "worker::credential_rules::credential_delivery",
+    "worker::credential_rules::credential_revision",
+    "worker::credential_rules::credential_scope",
+    "worker::credential_rules::pending_replacement",
+    "worker::credential_rules::rotation_generation",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

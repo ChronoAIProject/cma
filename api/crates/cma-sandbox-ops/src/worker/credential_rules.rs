@@ -1,0 +1,61 @@
+//! Qualification of retained credential maintenance and delivery.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("credential_rules_spec.rs");
+
+// Rule — Only the unleased managed pending generation can be replaced, and only while its provider key is not the active key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_replacement_rule(operation_leased, managed, generation, pending, previous_key, pending_key, result)))]
+pub fn pending_replacement(
+    operation_leased: bool,
+    managed: bool,
+    generation: u64,
+    pending: u64,
+    previous_key: Option<&str>,
+    pending_key: &str,
+) -> bool {
+    !operation_leased && managed && generation == pending && previous_key != Some(pending_key)
+}
+
+// Rule — Delivery is current only for an active, bound Sandbox, the exact pending authority and latest generation, and an unused key at a nondecreasing timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_delivery_rule(active, bound, exact_pending, generation, pending, previous_key, pending_key, at_is_current, result)))]
+#[allow(clippy::too_many_arguments)]
+pub fn credential_delivery(
+    active: bool,
+    bound: bool,
+    exact_pending: bool,
+    generation: u64,
+    pending: u64,
+    previous_key: Option<&str>,
+    pending_key: &str,
+    at_is_current: bool,
+) -> bool {
+    active
+        && bound
+        && exact_pending
+        && generation == pending
+        && previous_key != Some(pending_key)
+        && at_is_current
+}
+
+// Rule — A credential can be delivered only under the exact recorded effective grant scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_scope_rule(pending_scope, effective_scope, result)))]
+pub fn credential_scope(pending_scope: &str, effective_scope: &str) -> bool {
+    pending_scope == effective_scope
+}
+
+// Rule — Independent active rotation uses a positive credential custody generation as its wire fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rotation_generation_rule(generation, result)))]
+pub fn rotation_generation(generation: u64) -> Option<u64> {
+    if generation == 0 {
+        None
+    } else {
+        Some(generation)
+    }
+}
+
+// Rule — Managed credential publication must advance to the next revision or refuse at the maximum.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_revision_rule(revision, result)))]
+pub fn credential_revision(revision: u64) -> Option<u64> {
+    revision.checked_add(1)
+}
