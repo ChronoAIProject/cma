@@ -327,6 +327,20 @@ impl DurableSandboxReceiverCustody {
             return Ok(None);
         }
         let started = Instant::now();
+        let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+        if layer3_adapter::hosted::has_prepared_revive_receiver()
+            && renewal::renewal_window(
+                started,
+                started,
+                started,
+                deadline,
+                grant.until,
+                SANDBOX_RECEIVER_LEASE_MS,
+            )
+            .is_none()
+        {
+            return Ok(None);
+        }
         if started >= grant.until {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "grant_already_expired", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
@@ -339,7 +353,6 @@ impl DurableSandboxReceiverCustody {
         .await
         .map_err(|_| custody_timeout())??;
         let received = Instant::now();
-        let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
         let valid_until = started + lifetime;
         let expires_by = received + lifetime;
         if challenge.owner != owner
@@ -384,7 +397,11 @@ impl DurableSandboxReceiverCustody {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
-            let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
+            let Some(proved_until) = layer3_adapter::hosted::qualify_prepared_revive_receiver(
+                &acknowledgement,
+                self.store.confirm_grant(scope, request, &grant),
+                |error| SandboxStoreError::Unavailable(error.to_string()),
+            ).await? else {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             };

@@ -482,7 +482,7 @@ impl DurableSandboxReceiverCustody {
 }
 
 // formal: blocked — Read monotonic clock offsets with std Instant and pass their exact nanoseconds to the renewal rule. | receiver_renewal::renewal_deadline
-fn renewal_window(
+pub(super) fn renewal_window(
     started: Instant,
     received: Instant,
     now: Instant,

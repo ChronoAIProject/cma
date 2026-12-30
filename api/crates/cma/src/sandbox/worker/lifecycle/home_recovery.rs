@@ -48,13 +48,33 @@ impl SandboxWorker {
         batch: super::reopen_owned::RetainedReopenBatch,
         dispatch: &super::conversations::RetainedReopenDispatch,
     ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
-        crate::sandbox::worker::with_confirmed_sandbox_receiver(
+        batch.require_dispatch(runtime, dispatch)?;
+        let adapter = self.dependencies.adapter.as_ref();
+        let prepared = adapter
+            .prepare_revive_receiver(runtime, receiver)
+            .await
+            .map_err(|error| match error {
+                AdapterError::AccessRevoked | AdapterError::Rejected(_) => {
+                    RetainedEffectError::CustodyLost
+                }
+                AdapterError::RuntimeCapacity(_) => {
+                    AdapterError::Unavailable(error.to_string()).into()
+                }
+                other => other.into(),
+            })?;
+        let has_preparation = prepared.is_some();
+        let send = crate::sandbox::worker::with_confirmed_sandbox_receiver(
             ctx,
             runtime,
             receiver,
-            batch.send(self.dependencies.adapter.as_ref(), runtime, dispatch),
-        )
-        .await
+            layer3_adapter::hosted::PreparedReviveReceiver::send(
+                batch.send(adapter, runtime, dispatch),
+            ),
+        );
+        match prepared {
+            Some(receiver) => receiver.run(send).await,
+            None => send.await,
+        }
         .map_err(|error| match error {
             SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
                 RetainedEffectError::CustodyLost
@@ -63,7 +83,10 @@ impl SandboxWorker {
             other => AdapterError::Rejected(other.to_string()).into(),
         })?
         .ok_or(RetainedEffectError::CustodyLost)?
-        .map_err(RetainedEffectError::from)
+        .map_err(|error| match error {
+            AdapterError::AccessRevoked if has_preparation => RetainedEffectError::CustodyLost,
+            other => other.into(),
+        })
     }
 
     /// The dispatcher supplies the image and generation from the fenced

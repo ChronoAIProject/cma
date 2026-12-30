@@ -269,6 +269,21 @@ pub(super) async fn serve_runtime(
             let mut content_type = "application/json";
             let body = if is_open_complete(&request) {
                 serde_json::to_string(&open_complete_receipt(&request)).unwrap()
+            } else if request.starts_with("POST /runtime/restore-reopen-batch ") {
+                use crate::wire::v4::{RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest};
+                let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                let reopen: RestoreAndReopenBatchRequest = serde_json::from_str(body).unwrap();
+                assert!(request
+                    .to_ascii_lowercase()
+                    .contains("x-cma-sandbox-owner:"));
+                serde_json::to_string(&FencedReceipt::new(
+                    reopen.authority_fence,
+                    RestoreAndReopenBatchReceipt {
+                        rt_op_id: reopen.request.rt_op_id,
+                        agents: Vec::new(),
+                    },
+                ))
+                .unwrap()
             } else if request.starts_with("POST /runtime/agents/agent-1/purge ") {
                 use crate::wire::v4::{PurgeAgentSlotReceipt, PurgeAgentSlotRequest};
                 let (_, body) = request.split_once("\r\n\r\n").unwrap();

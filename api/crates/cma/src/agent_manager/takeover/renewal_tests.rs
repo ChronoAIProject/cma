@@ -142,7 +142,15 @@ impl ReceiverGrantStore for Grants {
                 if let Some(timing) = &self.operation_timing {
                     timing.round("committed grant", timing.store).await;
                 }
-                return Ok(self.operation_grant(ctx));
+                let mut result = self.operation_grant(ctx);
+                if let Some(timing) = &self.operation_timing {
+                    if let (Some(grant), Some(cap)) =
+                        (&mut result, *timing.initial_grant_cap.lock().unwrap())
+                    {
+                        grant.until = grant.until.min(cap);
+                    }
+                }
+                return Ok(result);
             }
             CustodyRequest::Active {
                 sandbox,
@@ -1134,6 +1142,7 @@ struct OperationTiming {
     binding_postproof: Duration,
     refuse_postproof: bool,
     grant_cap: Mutex<Option<(bool, Instant)>>,
+    initial_grant_cap: Mutex<Option<Instant>>,
     rounds: Mutex<Vec<(&'static str, u128)>>,
 }
 
@@ -1191,6 +1200,7 @@ fn timed_revive(
         binding_postproof: Duration::from_millis(binding_postproof_ms),
         refuse_postproof,
         grant_cap: Mutex::default(),
+        initial_grant_cap: Mutex::default(),
         rounds: Mutex::default(),
     });
     let parent = active_parent();
@@ -1432,4 +1442,44 @@ async fn operation_keeps_a_held_reply_through_two_renewals_at_regional_latency()
     println!(
         "two renewals took 264 ms each at 80 ms runtime and Pod delay, one reply held to postproof"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn revive_acquisition_cannot_use_a_grant_refreshed_after_challenge_start() {
+    for refresh_after_start in [true, false] {
+        let (harness, ctx, timing) = timed_revive(0, false, 0);
+        let scope = harness.scope("member-a");
+        let started = Instant::now();
+        if refresh_after_start {
+            // This grant covers the local deadline but fails the conservative
+            // remote expiry one millisecond before the challenge reply bound.
+            *timing.initial_grant_cap.lock().unwrap() =
+                Some(started + LEASE + timing.wire - Duration::from_millis(1));
+        }
+        let confirm = harness.custody.confirm_operation(&scope, &ctx);
+        let refresh = async {
+            if refresh_after_start {
+                loop {
+                    if timing
+                        .rounds
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(name, _)| *name == "challenge")
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                // The read has returned and the challenge is now in flight.
+                *timing.initial_grant_cap.lock().unwrap() = None;
+            }
+        };
+        let (result, ()) = tokio::join!(confirm, refresh);
+        assert_eq!(result.unwrap().is_some(), !refresh_after_start);
+        assert_eq!(
+            confirmations(&harness.port).len(),
+            usize::from(!refresh_after_start)
+        );
+    }
 }

@@ -13,6 +13,13 @@ use crate::owner_protocol::{
     SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
 };
 
+#[path = "revive.rs"]
+mod revive;
+pub(in crate::hosted::provider_transport) use revive::send_prepared_revive_reopen;
+pub use revive::{
+    has_prepared_revive_receiver, qualify_prepared_revive_receiver, PreparedReviveReceiver,
+};
+
 struct Renewal {
     handle: RuntimeHandle,
     owner: SandboxTransportOwner,
@@ -31,6 +38,7 @@ struct PinnedChallenge {
     transport: Weak<Mutex<TransportState>>,
     endpoint: RuntimeEndpoint,
     nonce: String,
+    owner: SandboxTransportOwner,
     lease: NativeLease,
     _permit: crate::agent_sandbox::RuntimePermit,
 }
@@ -105,7 +113,16 @@ impl ProviderHostedControlTransport {
         owner: &SandboxTransportOwner,
     ) -> crate::Result<SandboxOwnerChallenge> {
         owner.validate()?;
-        let pinned = self.pinned_renewal_stream(handle, owner).await?;
+        let prepared = if SANDBOX_RENEWAL.try_with(|_| ()).is_err() {
+            revive::take_prepared_challenge_stream(self, handle, owner)?
+        } else {
+            None
+        };
+        let is_prepared = prepared.is_some();
+        let pinned = match prepared {
+            Some(prepared) => Some(prepared),
+            None => self.pinned_renewal_stream(handle, owner).await?,
+        };
         let (reply, pinned): (SandboxOwnerChallenge, _) = match pinned {
             Some((endpoint, mut lease, permit)) => {
                 let slot = lease.slot.clone();
@@ -114,7 +131,8 @@ impl ProviderHostedControlTransport {
                         &endpoint,
                         &mut lease,
                         SANDBOX_OWNER_CHALLENGE_PATH,
-                        owner
+                        owner,
+                        !is_prepared,
                     ),
                     self.prove_renewal_pod(&endpoint, &slot),
                 )?;
@@ -136,20 +154,26 @@ impl ProviderHostedControlTransport {
         {
             return Err(rejected());
         }
-        let _ = SANDBOX_RENEWAL.try_with(|renewal| {
-            renewal.borrow_mut().exchange = match pinned {
-                Some((endpoint, lease, permit)) => {
-                    RenewalExchange::Pinned(Box::new(PinnedChallenge {
-                        transport: Arc::downgrade(&self.state),
-                        endpoint,
-                        nonce: reply.nonce.clone(),
-                        lease,
-                        _permit: permit,
-                    }))
-                }
-                None => RenewalExchange::LegacyChallenge(reply.nonce.clone()),
-            };
+        let pinned = pinned.map(|(endpoint, lease, permit)| {
+            Box::new(PinnedChallenge {
+                transport: Arc::downgrade(&self.state),
+                endpoint,
+                nonce: reply.nonce.clone(),
+                owner: owner.clone(),
+                lease,
+                _permit: permit,
+            })
         });
+        if is_prepared {
+            revive::save_challenge(pinned.ok_or_else(rejected)?)?;
+        } else {
+            let _ = SANDBOX_RENEWAL.try_with(|renewal| {
+                renewal.borrow_mut().exchange = match pinned {
+                    Some(pin) => RenewalExchange::Pinned(pin),
+                    None => RenewalExchange::LegacyChallenge(reply.nonce.clone()),
+                };
+            });
+        }
         Ok(reply)
     }
 
@@ -162,7 +186,13 @@ impl ProviderHostedControlTransport {
         if uuid::Uuid::parse_str(&request.nonce).is_err() {
             return Err(rejected());
         }
-        let pinned = SANDBOX_RENEWAL
+        let prepared = if SANDBOX_RENEWAL.try_with(|_| ()).is_err() {
+            revive::take_prepared_confirmation(self, handle, request)?
+        } else {
+            None
+        };
+        let is_prepared = prepared.is_some();
+        let renewal_pin = SANDBOX_RENEWAL
             .try_with(|renewal| {
                 let mut renewal = renewal.borrow_mut();
                 let issued = match &renewal.exchange {
@@ -187,7 +217,7 @@ impl ProviderHostedControlTransport {
                 }
             })
             .unwrap_or(Ok(None))?;
-        let reply: SandboxOwnerAcknowledgement = match pinned {
+        let reply: SandboxOwnerAcknowledgement = match prepared.or(renewal_pin) {
             Some(mut pin) => {
                 if !pin.transport.ptr_eq(&Arc::downgrade(&self.state)) {
                     return Err(AdapterError::AccessRevoked);
@@ -198,6 +228,7 @@ impl ProviderHostedControlTransport {
                         &mut pin.lease,
                         SANDBOX_OWNER_CONFIRM_PATH,
                         request,
+                        !is_prepared,
                     )
                     .await?;
                 if !matches_renewal_exchange(
@@ -207,6 +238,10 @@ impl ProviderHostedControlTransport {
                     None,
                 ) {
                     return Err(rejected());
+                }
+                if is_prepared {
+                    revive::save_acknowledgement(reply.clone(), pin)?;
+                    return Ok(reply);
                 }
                 // Transfer the still-exclusive stream to the outer renewal's
                 // mandatory postproof. It can run while the caller rereads the
@@ -317,11 +352,20 @@ impl ProviderHostedControlTransport {
         lease: &mut NativeLease,
         path: &str,
         request: &T,
+        allow_readiness_wait: bool,
     ) -> crate::Result<R> {
         let url = sandbox_owner_url(endpoint, path)?;
         let body = serde_json::to_vec(request).map_err(|_| rejected())?;
         let (status, bytes) = self
-            .native_http_on_checked_out(endpoint, lease, url, body, RESPONSE_LIMIT)
+            .native_http_on_checked_out(
+                endpoint,
+                lease,
+                url,
+                body,
+                RESPONSE_LIMIT,
+                allow_readiness_wait,
+                || Ok(()),
+            )
             .await?;
         validate_sandbox_owner_status(path, status)?;
         serde_json::from_slice(&bytes).map_err(|_| rejected())

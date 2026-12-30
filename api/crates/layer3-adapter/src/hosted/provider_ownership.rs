@@ -15,7 +15,11 @@ mod cache;
 mod sandbox;
 use cache::attempt_deadline;
 pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
-pub use sandbox::with_pinned_sandbox_owner_renewal;
+pub(in crate::hosted::provider_transport) use sandbox::send_prepared_revive_reopen;
+pub use sandbox::{
+    has_prepared_revive_receiver, qualify_prepared_revive_receiver,
+    with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
+};
 
 const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);

@@ -87,3 +87,29 @@ pub fn matches_renewal_pod(expected: RenewalPod<'_>, observed: RenewalPod<'_>) -
         && expected.container_id == observed.container_id
         && expected.restart_count == observed.restart_count
 }
+
+/// Each phase follows completed evidence for the same prepared Revive attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReviveReceiverStage {
+    Prepared,
+    Challenged,
+    Acknowledged,
+    Qualified,
+    Sending,
+}
+
+/// Rule — Preserve the order of the challenge, exact ACK, joined proofs and Reopen.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == revive_receiver_order(current, next)
+))]
+pub fn advances_revive_receiver(current: ReviveReceiverStage, next: ReviveReceiverStage) -> bool {
+    use ReviveReceiverStage::*;
+    matches!(
+        (current, next),
+        (Prepared, Challenged)
+            | (Challenged, Acknowledged)
+            | (Acknowledged, Qualified)
+            | (Qualified, Sending)
+    )
+}

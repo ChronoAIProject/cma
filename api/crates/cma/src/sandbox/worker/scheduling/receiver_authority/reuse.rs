@@ -5,9 +5,11 @@ use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
 
 use super::{
-    persisted_sandbox_status, Confirmed, MongoSandboxStore, OperationContext, ReceiverScope,
+    acquire::renews_operation, persisted_sandbox_status, Confirmed, MajorOpKind, MongoSandboxStore,
+    OpExecPhase, OperationContext, ReceiverScope,
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
+use crate::store::OwnedLeaseRenewal;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 const INITIAL_RECEIVER_HEADROOM: Duration = Duration::from_millis(250);
@@ -57,6 +59,72 @@ impl ReceiverScope {
                 .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
                 .await;
         }
+    }
+
+    /// Reobserve the exact operation after both stream checkouts, including
+    /// when stopped-source proof or replay bypassed the earlier refresh.
+    pub(super) async fn refresh_revive_acquisition(
+        &self,
+        claim: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        if claim.lease.op_kind != MajorOpKind::ReviveSandbox
+            || claim.lease.phase != OpExecPhase::Executing
+            || claim.sandbox_id != self.candidate.id
+        {
+            return Ok(None);
+        }
+        let receiver_ms = i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS)
+            .expect("receiver lease fits signed server time");
+        let target_ms = i64::try_from(RENEWAL_GRANT_MIN_REMAINING.as_millis())
+            .expect("receiver refresh horizon fits signed server time");
+        for may_refresh in [true, false] {
+            if !self.accepts_placement() {
+                return Ok(None);
+            }
+            let sampled = Instant::now();
+            let Some((committed, server_ms, Some(_))) =
+                self.store.receiver_operation_observation(claim).await?
+            else {
+                return Ok(None);
+            };
+            if !renews_operation(&committed, claim) {
+                return Ok(None);
+            }
+            let Some(placement) = self.placement_deadline() else {
+                return Ok(None);
+            };
+            let elapsed_ms = i64::try_from(sampled.elapsed().as_millis()).unwrap_or(i64::MAX);
+            let clock_ms = server_ms.saturating_add(elapsed_ms);
+            let hard_ms = committed.lease.deadline_at_ms.saturating_sub(clock_ms);
+            let operation_ms = committed.lease.lease_until_ms.saturating_sub(clock_ms);
+            let placement_ms = i64::try_from(
+                placement
+                    .saturating_duration_since(Instant::now())
+                    .as_millis(),
+            )
+            .unwrap_or(i64::MAX);
+            if hard_ms <= receiver_ms || operation_ms <= 0 || placement_ms <= 0 {
+                return Ok(None);
+            }
+            if may_refresh && (operation_ms < target_ms || placement_ms < target_ms) {
+                if operation_ms < target_ms {
+                    let status = persisted_sandbox_status(committed.lease.op_kind)?;
+                    let phases = self.store.sandbox_phases(status.as_str());
+                    match phases.renew_owned_operation_lease(&committed).await? {
+                        OwnedLeaseRenewal::Renewed(_) | OwnedLeaseRenewal::AtDeadline => {}
+                        OwnedLeaseRenewal::Mismatch => return Ok(None),
+                    }
+                }
+                if placement_ms < target_ms {
+                    self.routing
+                        .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
+                        .await;
+                }
+                continue;
+            }
+            return Ok((operation_ms.min(placement_ms) > receiver_ms).then_some(committed));
+        }
+        Ok(None)
     }
 
     pub(super) async fn take_initial_receiver(

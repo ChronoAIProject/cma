@@ -29,6 +29,14 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.read_sandbox_owner_watermark(handle, receiver).await
     }
 
+    async fn prepare_revive_receiver(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<Option<crate::hosted::PreparedReviveReceiver>> {
+        self.for_handle(handle)?.prepare_revive_receiver(handle, receiver).await
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,

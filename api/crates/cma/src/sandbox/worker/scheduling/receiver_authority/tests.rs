@@ -609,3 +609,88 @@ async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
     assert_eq!(expired, None::<()>);
     assert_eq!(Instant::now(), started + Duration::from_secs(10));
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn late_revive_acquisition_refreshes_the_committed_operation_under_its_hard_stop() {
+    use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
+    use mongodb::bson::{self, doc, DateTime, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = format!("cma_late_revive_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let db = client.database(&name);
+    let rows = db.collection::<Document>("sandboxes");
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let handle = RuntimeHandle::new("fixture-runtime");
+    let mut owner = fixture_owner(1);
+    owner.instance_id = "a".into();
+    owner.runtime.sandbox_id = candidate.id.to_string();
+    let mut claim = OperationContext {
+        sandbox_id: candidate.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            owner.instance_id.clone(),
+            DateTime::now().timestamp_millis(),
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: handle.0.clone(),
+            boot_id: "old-boot".into(),
+            home_identity: owner.runtime.home_identity.clone(),
+        },
+    };
+    let custody = Arc::new(DurableSandboxReceiverCustody::new(
+        Arc::new(MongoOperationGrant {
+            store: store.clone(),
+            routing: routing.clone(),
+        }),
+        Arc::new(ReceiverGatePort::new(handle)),
+    ));
+
+    for hard_stop in [false, true] {
+        let now = DateTime::now().timestamp_millis();
+        claim.lease.lease_until_ms = now + if hard_stop { 900 } else { 1_500 };
+        claim.lease.deadline_at_ms = now + if hard_stop { 900 } else { 10_000 };
+        let row = doc! {
+            "_id": candidate.id.as_str(), "status": "reviving",
+            "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
+            "runtime_generation": 1_i64,
+            "op_lease": bson::serialize_to_document(&claim.lease).unwrap(),
+            "op_quiescence_target": bson::serialize_to_document(&claim.quiescence_target).unwrap(),
+        };
+        rows.replace_one(doc! {"_id": candidate.id.as_str()}, row)
+            .upsert(true)
+            .await
+            .unwrap();
+        let scope = ReceiverScope {
+            routing: routing.clone(),
+            candidate: candidate.clone(),
+            claim: claim.clone(),
+            store: store.clone(),
+            custody: custody.clone(),
+            stopped: None,
+            provider_replay: None,
+            initial_receiver: Arc::default(),
+        };
+        let refreshed = scope.refresh_revive_acquisition(&claim).await.unwrap();
+        if hard_stop {
+            assert!(refreshed.is_none());
+        } else {
+            let refreshed = refreshed.expect("the short late claim is extended before challenge");
+            assert!(refreshed.lease.lease_until_ms > claim.lease.lease_until_ms);
+            assert_eq!(refreshed.lease.deadline_at_ms, claim.lease.deadline_at_ms);
+            assert!(acquire::renews_operation(&refreshed, &claim));
+        }
+    }
+    db.drop().await.unwrap();
+}

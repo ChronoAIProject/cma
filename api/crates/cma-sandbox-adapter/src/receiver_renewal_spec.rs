@@ -39,4 +39,20 @@ verus! {
     pub open spec fn renewal_pod_result(a: RenewalPod<'_>, b: RenewalPod<'_>, result: bool) -> bool {
         result == renewal_pod_rule(a, b)
     }
+
+    pub open spec fn revive_receiver_stage_index(stage: ReviveReceiverStage) -> int {
+        match stage {
+            ReviveReceiverStage::Prepared => 0,
+            ReviveReceiverStage::Challenged => 1,
+            ReviveReceiverStage::Acknowledged => 2,
+            ReviveReceiverStage::Qualified => 3,
+            ReviveReceiverStage::Sending => 4,
+        }
+    }
+
+    pub open spec fn revive_receiver_order(
+        current: ReviveReceiverStage, next: ReviveReceiverStage,
+    ) -> bool {
+        revive_receiver_stage_index(next) == revive_receiver_stage_index(current) + 1
+    }
 }

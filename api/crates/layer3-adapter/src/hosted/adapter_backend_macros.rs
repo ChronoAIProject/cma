@@ -26,6 +26,14 @@ macro_rules! hosted_backend {
                 Err($crate::AdapterError::Unsupported("Sandbox ownership watermark is unavailable".into()))
             }
 
+            async fn prepare_revive_receiver(
+                &self,
+                _handle: &RuntimeHandle,
+                _receiver: &crate::wire::v4::RuntimeIdentity,
+            ) -> crate::Result<Option<crate::hosted::PreparedReviveReceiver>> {
+                Ok(None)
+            }
+
             async fn challenge_sandbox_owner(
                 &self,
                 _handle: &RuntimeHandle,

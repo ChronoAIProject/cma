@@ -86,6 +86,7 @@ struct TransportState {
         BTreeMap<RuntimeHandle, Vec<std::sync::Weak<tokio::sync::watch::Sender<bool>>>>,
     open_control_active: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
     ownership_renewals: Arc<std::sync::Mutex<BTreeMap<RuntimeHandle, usize>>>,
+    revive_preparations: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
     receiver_leases: BTreeMap<(String, String), ownership::ParkedReceiverLease>,
 }
 
@@ -380,7 +381,10 @@ mod native_pool;
 mod open;
 #[path = "provider_ownership.rs"]
 mod ownership;
-pub use ownership::with_pinned_sandbox_owner_renewal;
+pub use ownership::{
+    has_prepared_revive_receiver, qualify_prepared_revive_receiver,
+    with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
+};
 
 #[path = "native_status.rs"]
 mod native_status;

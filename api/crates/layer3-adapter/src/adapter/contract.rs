@@ -17,6 +17,16 @@ pub trait SandboxAdapter: Send + Sync {
         ))
     }
 
+    /// Reserve the two authenticated transport streams for an admitted Revive.
+    /// Backends without an Exec transport use their ordinary receiver path.
+    async fn prepare_revive_receiver(
+        &self,
+        _handle: &RuntimeHandle,
+        _receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<Option<crate::hosted::PreparedReviveReceiver>> {
+        Ok(None)
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         _handle: &RuntimeHandle,

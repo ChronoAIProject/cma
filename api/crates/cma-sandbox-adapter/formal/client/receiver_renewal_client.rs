@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::receiver_renewal::{
-    matches_renewal_exchange, matches_renewal_pod, RenewalPod, RenewalPodIp, RenewalReceiver,
+    advances_revive_receiver, matches_renewal_exchange, matches_renewal_pod, RenewalPod,
+    RenewalPodIp, RenewalReceiver, ReviveReceiverStage,
 };
 use vstd::prelude::*;
 
@@ -37,5 +38,20 @@ verus! {
             RenewalPod { ip: RenewalPodIp::V6(0xA01_0203), ..old },
         );
         assert(!cross_family);
+    }
+
+    pub fn check_revive_receiver_order() {
+        let challenge = advances_revive_receiver(ReviveReceiverStage::Prepared, ReviveReceiverStage::Challenged);
+        assert(challenge);
+        let confirm = advances_revive_receiver(ReviveReceiverStage::Challenged, ReviveReceiverStage::Acknowledged);
+        assert(confirm);
+        let proofs = advances_revive_receiver(ReviveReceiverStage::Acknowledged, ReviveReceiverStage::Qualified);
+        assert(proofs);
+        let reopen = advances_revive_receiver(ReviveReceiverStage::Qualified, ReviveReceiverStage::Sending);
+        assert(reopen);
+        let early = advances_revive_receiver(ReviveReceiverStage::Acknowledged, ReviveReceiverStage::Sending);
+        assert(!early); // checks revive_receiver_order with receiver_renewal::check_revive_receiver_order in receiver_renewal::revive_receiver_requires_completed_proofs_in_order
+        let repeat = advances_revive_receiver(ReviveReceiverStage::Sending, ReviveReceiverStage::Sending);
+        assert(!repeat);
     }
 }

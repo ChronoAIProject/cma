@@ -355,3 +355,167 @@ async fn cold_renewal_uses_the_fully_checked_exchange() {
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[tokio::test]
+async fn prepared_revive_reserves_two_streams_through_sibling_contention_and_cancellation() {
+    use native_pool::NativeHttpLane::{Control, Ownership, Status};
+
+    let cancelled = fixture().await;
+    let admitted = owner();
+    let runtime = handle();
+    cancelled
+        .state
+        .hold_next_upgrade
+        .store(true, Ordering::SeqCst);
+    {
+        let open = cancelled
+            .transport
+            .prepare_revive_receiver_streams(&runtime, &admitted.runtime);
+        tokio::pin!(open);
+        tokio::select! {
+            () = cancelled.state.preparation_entered.notified() => {}
+            other = &mut open => panic!("opening returned before the held upgrade: {}", other.is_ok()),
+        }
+    }
+    cancelled.state.preparation_release.notify_one();
+    cancelled.transport.retire(&runtime).await.unwrap();
+    cancelled.drained().await;
+    assert_eq!(cancelled.state.runtime_bytes.load(Ordering::SeqCst), 0);
+
+    let fixture = fixture().await;
+    let prepared = fixture
+        .transport
+        .prepare_revive_receiver_streams(&runtime, &admitted.runtime)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    assert!(fixture.state.requests.lock().unwrap().is_empty());
+    assert!(matches!(
+        fixture
+            .transport
+            .prepare_revive_receiver_streams(&runtime, &admitted.runtime)
+            .await,
+        Err(AdapterError::AccessRevoked)
+    ));
+    let endpoint = fixture.endpoint().await;
+    let (ownership, control) = {
+        let state = fixture.transport.state.lock().await;
+        (
+            state.native_http[&(runtime.clone(), Ownership)].clone(),
+            state.native_http[&(runtime.clone(), Control)].clone(),
+        )
+    };
+    assert!(ownership.is_checked_out() && control.is_checked_out());
+    // Drop the inspection Arcs. A live sibling must be excluded by the
+    // reservation itself, even before a Sandbox owner scope exists.
+    let weak_ownership = Arc::downgrade(&ownership);
+    let weak_control = Arc::downgrade(&control);
+    drop((ownership, control));
+    let sibling = fixture
+        .transport
+        .native_slot_for(&endpoint, Status)
+        .await
+        .unwrap();
+    assert!(!Arc::ptr_eq(&sibling, &weak_ownership.upgrade().unwrap()));
+    assert!(!Arc::ptr_eq(&sibling, &weak_control.upgrade().unwrap()));
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    drop(sibling);
+    drop(prepared);
+    fixture.transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
+    use crate::hosted::{
+        qualify_prepared_revive_receiver, with_acknowledged_sandbox_owner, HostedMutation,
+        HostedMutationReceipt, PreparedReviveReceiver,
+    };
+
+    let admitted = owner();
+    let runtime = handle();
+    for replaced in [false, true] {
+        let fixture = fixture().await;
+        fixture
+            .transport
+            .exchange(&runtime, RequestFrame::Resources)
+            .await
+            .unwrap();
+        let prepared = fixture
+            .transport
+            .prepare_revive_receiver_streams(&runtime, &admitted.runtime)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+        let result = prepared
+            .run(async {
+                let ack = exchange(&fixture, &admitted).await?;
+                let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
+                fixture.state.replaced.store(replaced, Ordering::SeqCst);
+                qualify_prepared_revive_receiver(
+                    &ack,
+                    async { Ok(Some(())) },
+                    std::convert::identity,
+                )
+                .await?;
+                assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads + 1);
+                let request = crate::wire::FencedRequest::new_v4(
+                    7,
+                    crate::wire::v4::RestoreAndReopenBatchPayload {
+                        rt_op_id: "b".repeat(64),
+                        credential: crate::wire::v4::CredentialPlan {
+                            value: crate::RuntimeCredential::new("fixture"),
+                            custody_generation: Some(1),
+                            github_route: None,
+                        },
+                        pending_dir_tombstones: Vec::new(),
+                        agents: Vec::new(),
+                    },
+                    crate::wire::v4::MutationProvenance {
+                        originating_fence: 7,
+                        runtime: admitted.runtime.clone(),
+                        workspace_id: None,
+                    },
+                );
+                let expected_key = request.request.rt_op_id.clone();
+                let response =
+                    with_acknowledged_sandbox_owner(
+                        &runtime,
+                        &ack,
+                        PreparedReviveReceiver::send(fixture.transport.exchange_mutation(
+                            &runtime,
+                            &HostedMutation::RestoreAndReopen(request),
+                        )),
+                    )
+                    .await?;
+                let HostedMutationReceipt::RestoreAndReopen(receipt) = response else {
+                    panic!("expected exact Reopen receipt");
+                };
+                assert_eq!(receipt.receipt.rt_op_id, expected_key);
+                Ok::<_, AdapterError>(())
+            })
+            .await;
+        if replaced {
+            assert!(
+                matches!(result, Err(AdapterError::AccessRevoked)),
+                "{result:?}"
+            );
+        } else {
+            result.unwrap();
+        }
+        let posts = fixture
+            .state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.starts_with("POST /runtime/restore-reopen-batch "))
+            .count();
+        assert_eq!(posts, usize::from(!replaced));
+        assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+        fixture.transport.retire(&runtime).await.unwrap();
+        fixture.drained().await;
+    }
+}

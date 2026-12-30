@@ -230,7 +230,7 @@ impl ProviderHostedControlTransport {
         }
     }
 
-    async fn prepare_native_http(
+    pub(super) async fn prepare_native_http(
         &self,
         endpoint: &RuntimeEndpoint,
         policy: (native_pool::NativeHttpLane, RuntimeWorkloadClass),
@@ -437,8 +437,18 @@ impl ProviderHostedControlTransport {
         url: url::Url,
         body: Vec<u8>,
         limit: usize,
+        allow_readiness_wait: bool,
+        authorize_send: impl FnOnce() -> crate::Result<()> + Send,
     ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
-        lease.current().await?;
+        if allow_readiness_wait {
+            lease.current().await?;
+        } else {
+            use futures_util::FutureExt;
+            lease
+                .current()
+                .now_or_never()
+                .ok_or_else(native_pool::retired)??;
+        }
         let mut cancelled = lease.slot.cancellation();
         let cancellation = async {
             // Drop the watch read guard before the caller drops the stream.
@@ -452,7 +462,12 @@ impl ProviderHostedControlTransport {
         let sent = tokio::select! { biased;
             _ = cancellation => return Err(cancelled_exchange()),
             sent = async {
-                sender.ready().await.map_err(|_| native_pool::retired())?;
+                if allow_readiness_wait {
+                    sender.ready().await.map_err(|_| native_pool::retired())?;
+                } else if !sender.is_ready() {
+                    return Err(native_pool::retired());
+                }
+                authorize_send()?;
                 self.send_native_http(
                     endpoint, http::Method::POST, url, body, limit,
                     &lease.slot.binding.pod_uid, sender, false,

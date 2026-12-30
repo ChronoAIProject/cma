@@ -175,14 +175,22 @@ impl ReceiverScope {
         if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
             return Ok(None);
         }
-        let Some(committed) = self.read_matching_operation(claim).await? else {
+        let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+        let committed = if prepared {
+            self.refresh_revive_acquisition(claim).await?
+        } else {
+            self.read_matching_operation(claim).await?
+        };
+        let Some(committed) = committed else {
             return Ok(None);
         };
-        if let Some(receiver) = self
-            .take_initial_receiver(&committed, handle, identity)
-            .await?
-        {
-            return Ok(Some((receiver, committed)));
+        if !prepared {
+            if let Some(receiver) = self
+                .take_initial_receiver(&committed, handle, identity)
+                .await?
+            {
+                return Ok(Some((receiver, committed)));
+            }
         }
         let Some(receiver) = self
             .confirm_committed_receiver(&committed, handle, identity)
