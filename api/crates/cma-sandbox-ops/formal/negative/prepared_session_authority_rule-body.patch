@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules.rs
++++ b/src/worker/prepared_create_rules.rs
+@@ -121,1 +121,1 @@
+-    !operation.is_empty() && origin > 0 && write >= origin
++    !operation.is_empty() && origin > 0

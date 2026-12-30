@@ -94,3 +94,9 @@ pub fn matches_resource(path: &[u8], offset: usize, expected: &[u8]) -> bool {
     }
     true
 }
+
+// Rule — A marked Create or a native pool mutation must be dispatched only once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_dispatch_rule(marked_create, pool_write, result)))]
+pub fn single_dispatch_required(marked_create: bool, pool_write: bool) -> bool {
+    marked_create || pool_write
+}

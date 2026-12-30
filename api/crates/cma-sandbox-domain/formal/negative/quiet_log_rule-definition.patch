@@ -1,0 +1,14 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -31,4 +31,5 @@
+ pub open spec fn activity_time(log: LogEvidence) -> u64 { if log.activity_at.is_none() { log.appended_at.unwrap() } else { log.activity_at.unwrap().unwrap() } }
+ pub open spec fn quiet_log_rule(agent: &str, last_seq: u64, log: Option<LogEvidence>, now: u64, seconds: u64, r: Option<QuietRefusal>) -> bool {
++    (log.is_none()) || {
+     match r {
+         None => log.is_some() && log_qualified(agent, last_seq, log.unwrap()) && elapsed_strict(now, activity_time(log.unwrap()), seconds),
+@@ -38,4 +39,5 @@
+         _ => false,
+     }
++}
+ }
+ pub open spec fn roster_entry_rule(sandbox: &str, agent_sandbox: &str, distinct: bool, r: bool) -> bool { r == (sandbox@ == agent_sandbox@ && distinct) }

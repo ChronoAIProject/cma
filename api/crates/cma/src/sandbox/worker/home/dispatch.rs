@@ -60,7 +60,8 @@ impl SandboxWorker {
 
 pub(super) fn advance_revision(parent: &mut Sandbox) -> Result<u64, PhaseBError> {
     let revision = parent.revision;
-    parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
+    parent.revision = cma_sandbox_ops::worker::credential_rules::credential_revision(revision)
+        .ok_or(PhaseBError::Fatal)?;
     parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
     Ok(revision)
 }

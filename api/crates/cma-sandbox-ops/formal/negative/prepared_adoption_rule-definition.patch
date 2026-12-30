@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules_spec.rs
++++ b/src/worker/prepared_create_rules_spec.rs
+@@ -4,1 +4,1 @@
+-        && f.reservation@ == f.sandbox@ && f.home_matches && f.installed.is_some()
++        && (f.reservation@ == f.sandbox@ || result) && f.home_matches && f.installed.is_some()

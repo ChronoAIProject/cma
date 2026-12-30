@@ -52,6 +52,35 @@ fn d4_outbox_backoffs_and_caps_at_60_seconds() {
     }
 }
 
+#[test]
+fn outbox_clock_limits_and_settlement_accounting() {
+    assert_eq!(
+        add_duration(i64::MAX - 10, Duration::from_millis(20)),
+        i64::MAX
+    );
+    assert_eq!(add_duration(-10, Duration::MAX), i64::MAX - 10);
+    assert_eq!(remaining(-1, 1), Duration::ZERO);
+    assert_eq!(
+        remaining(i64::MAX, i64::MIN),
+        Duration::from_millis(i64::MAX as u64)
+    );
+    assert_eq!(settled_elapsed(WriteDisposition::Superseded, 4, 10), None);
+    assert_eq!(
+        settled_elapsed(WriteDisposition::Applied(OutboxStatus::Pending), 4, 10),
+        None
+    );
+    assert_eq!(
+        settled_elapsed(WriteDisposition::Applied(OutboxStatus::Settled), 4, 10),
+        Some(Duration::from_millis(6))
+    );
+    assert_eq!(
+        settled_elapsed(WriteDisposition::Applied(OutboxStatus::Settled), 10, 4),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(poll_period(true), Duration::from_secs(10));
+    assert_eq!(poll_period(false), Duration::from_secs(1));
+}
+
 mod mongo_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

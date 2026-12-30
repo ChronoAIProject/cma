@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules.rs
++++ b/src/worker/prepared_create_rules.rs
+@@ -200,1 +200,1 @@
+-    handle && observed_sandbox == sandbox && generation == 1 && running
++    handle && observed_sandbox == sandbox && generation <= 2 && running

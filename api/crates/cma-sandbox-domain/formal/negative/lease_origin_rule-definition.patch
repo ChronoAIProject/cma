@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -56,3 +56,3 @@
+     let old = lease_facts(incumbent);
+-    origin_fence_result(old.3, old.2, fence)
++    origin_fence_result(old.3, old.2, fence) || fence == old.2
+ }

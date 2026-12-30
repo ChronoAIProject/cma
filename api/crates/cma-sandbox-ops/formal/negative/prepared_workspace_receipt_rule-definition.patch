@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules_spec.rs
++++ b/src/worker/prepared_create_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        && (f.retained_commit.is_none() || f.retained_commit.unwrap()@ == f.commit@))
++        && (f.retained_commit.is_none() || f.retained_commit.unwrap()@ == f.commit@ || result))

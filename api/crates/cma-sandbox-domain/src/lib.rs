@@ -4,6 +4,8 @@
 
 pub mod admission;
 mod error;
+pub mod lease;
+pub mod pause;
 pub mod placement;
 pub mod status;
 

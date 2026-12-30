@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -486,3 +486,3 @@
+     if message {
+-        kind == Some("message")
++        kind == Some("output_text")
+     } else {

@@ -43,6 +43,7 @@ allow = [
     "cma-kit-telemetry",
     "cma-qualification",
     "cma-runtime-policy",
+    "cma-sandbox-ops",
     "cma-service-auth",
     "cma-service-migrations",
     "layer1-public",
@@ -165,6 +166,14 @@ layer = "sandbox-domain"
 allow = ["cma-types"]
 deny = ["getrandom", "mongodb", "reqwest", "tokio"]
 leaf = true
+
+[[packages]]
+id = "cma-sandbox-ops"
+name = "cma-sandbox-ops"
+manifest = "api/crates/cma-sandbox-ops/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-am-auth", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-service-auth"

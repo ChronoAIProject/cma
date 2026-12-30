@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -29,1 +29,1 @@
+-        removal_delay_nanos(base.max(30_000_000_000), attempts)
++        removal_delay_nanos(base, attempts)

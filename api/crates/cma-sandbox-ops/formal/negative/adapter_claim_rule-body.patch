@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules.rs
++++ b/src/worker/failure_rules.rs
+@@ -48,1 +48,1 @@
+-    (detail, pending)
++    (detail, false)

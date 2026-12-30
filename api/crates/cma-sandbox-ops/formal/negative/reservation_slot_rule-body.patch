@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -408,3 +408,3 @@
+ pub fn reservation_slot(current: u64) -> Option<u64> {
+-    current.checked_add(1)
++    Some(current.saturating_add(1))
+ }

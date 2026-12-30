@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -400,5 +400,5 @@
+         && fresh
+         && match exact {
+-            Some(id) => id == sandbox,
++            Some(id) => true,
+             None => true,
+         }

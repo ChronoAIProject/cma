@@ -1,0 +1,5 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    result <==> (released && cleanup != Some(false))
++    (result <==> (released && cleanup != Some(false))) || (result && released && cleanup == Some(false))

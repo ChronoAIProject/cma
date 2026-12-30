@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules_spec.rs
++++ b/src/worker/failure_rules_spec.rs
+@@ -9,1 +9,1 @@
+-    if blank { result@ == "lifecycle operation failed"@ } else { result@ == filtered@ }
++    if blank { result@ == "lifecycle operation failed"@ || result@ == filtered@ } else { result@ == filtered@ }

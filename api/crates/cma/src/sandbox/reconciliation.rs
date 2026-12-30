@@ -24,8 +24,7 @@ mod supervision;
 #[path = "reconciliation_startup.rs"]
 mod startup;
 
-#[path = "reconciliation_interruption.rs"]
-mod interruption;
+use cma_sandbox_ops::reconciliation_interruption as interruption;
 
 #[path = "reconciliation_homes.rs"]
 mod homes;
@@ -38,8 +37,7 @@ mod recovery;
 mod authority;
 #[path = "reconciliation_binding_holds.rs"]
 mod binding_holds;
-#[path = "reconciliation_diagnostics.rs"]
-mod diagnostics;
+use cma_sandbox_ops::reconciliation_diagnostics as diagnostics;
 #[path = "reconciliation_direct_update.rs"]
 mod direct_update;
 #[path = "reconciliation_loss_observation.rs"]
@@ -50,10 +48,8 @@ mod pending_homes;
 pub(crate) mod platform;
 #[path = "reconciliation_sweep.rs"]
 mod sweep;
-#[path = "reconciliation_telemetry.rs"]
-mod telemetry;
-#[path = "reconciliation_transient.rs"]
-mod transient;
+use cma_sandbox_ops::reconciliation_telemetry as telemetry;
+use cma_sandbox_ops::reconciliation_transient as transient;
 
 pub(crate) trait ReconciliationStore:
     SandboxReconciliationStore + SandboxMaintenanceStore
@@ -253,7 +249,12 @@ impl SandboxReconciler {
     }
 
     pub(crate) fn with_runtime_policy(self, policy: Arc<cma_runtime_policy::SnapshotCell>) -> Self {
-        self.binding_holds.install_policy(policy);
+        self.binding_holds.install_policy(Arc::new(move || {
+            crate::runtime_policy::enabled(
+                policy.as_ref(),
+                cma_runtime_policy::RuntimeSwitchKey::SandboxBindingHoldMetrics,
+            )
+        }));
         self
     }
 

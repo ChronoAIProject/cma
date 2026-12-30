@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -86,1 +86,1 @@
+-    process_absent && histories == 0
++    process_absent && histories <= 1

@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -7,1 +7,1 @@
+-        && admitted.unwrap().repository@ == route.unwrap().repository@ && admitted.unwrap().public == route.unwrap().public))
++        && admitted.unwrap().repository@ == route.unwrap().repository@ && (admitted.unwrap().public == route.unwrap().public || result)))

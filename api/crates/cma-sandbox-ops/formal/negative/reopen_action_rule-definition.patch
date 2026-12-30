@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_rules_spec.rs
+@@ -15,2 +15,2 @@
+-    && (result == Some("update.target.restore_reopen_batch")) == (operation == ReopenOperation::Update && executing)
+-    && (result == Some("update.rollback.restore_reopen_batch")) == (operation == ReopenOperation::Update && !executing)
++    && (executing ==> (result == Some("update.target.restore_reopen_batch")) == (operation == ReopenOperation::Update))
++    && (!executing && operation == ReopenOperation::Update ==> (result == Some("update.rollback.restore_reopen_batch") || result == Some("update.target.restore_reopen_batch")))

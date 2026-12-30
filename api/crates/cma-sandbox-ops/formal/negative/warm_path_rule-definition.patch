@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1,5 +1,7 @@
+ verus! {
+ pub open spec fn warm_path_rule(claimed: bool, cleanup: bool, cleaned: bool, attached: bool, generation: Option<u64>, expected: u64, r: &str) -> bool {
++    (claimed && !cleanup && !cleaned && attached && generation == Some(expected)) || {
+     r@ == (if claimed && !cleanup && !cleaned && attached && generation == Some(expected) { "warm"@ } else { "unknown"@ })
++}
+ }
+ pub open spec fn create_class_rule(desktop: Option<bool>, machine: Option<bool>, r: &str) -> bool {

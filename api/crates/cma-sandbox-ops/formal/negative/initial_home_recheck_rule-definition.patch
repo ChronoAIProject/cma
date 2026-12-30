@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules_spec.rs
++++ b/src/worker/retry_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    result == (enabled && retry && receipt_absent && claim_assigned)
++    result == (enabled && retry && receipt_absent && claim_assigned) || (result && enabled && retry && claim_assigned)

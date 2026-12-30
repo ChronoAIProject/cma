@@ -1,0 +1,5 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -84,1 +84,1 @@
+-    version == 4 && text == canonical
++    text == canonical

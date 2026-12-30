@@ -155,9 +155,120 @@ items = [
     "placement::WorkScope::protocol",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define numbered operation leases, fixed execution budgets, and the admission, renewal, and custody transitions over supplied values."
+items = [
+    "lease",
+    "lease::ActiveOpLease",
+    "lease::ActiveOpLease::LEASE_DURATION",
+    "lease::ActiveOpLease::RENEWAL_INTERVAL",
+    "lease::ActiveOpLease::deadline_at_ms",
+    "lease::ActiveOpLease::effect_keys",
+    "lease::ActiveOpLease::lease_until_ms",
+    "lease::ActiveOpLease::op_fence",
+    "lease::ActiveOpLease::op_id",
+    "lease::ActiveOpLease::op_kind",
+    "lease::ActiveOpLease::originating_fence",
+    "lease::ActiveOpLease::owner_member",
+    "lease::ActiveOpLease::phase",
+    "lease::ActiveOpLease::reacquire_expired",
+    "lease::ActiveOpLease::renew",
+    "lease::ActiveOpLease::renews",
+    "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::take_over",
+    "lease::MajorOpKind",
+    "lease::MajorOpKind::ClaimPreparedSandbox",
+    "lease::MajorOpKind::CreateWorkspace",
+    "lease::MajorOpKind::DeleteAgent",
+    "lease::MajorOpKind::PauseSandbox",
+    "lease::MajorOpKind::ProvisionSandbox",
+    "lease::MajorOpKind::RemoveWorkspace",
+    "lease::MajorOpKind::RestartAgent",
+    "lease::MajorOpKind::RetireSandbox",
+    "lease::MajorOpKind::ReviveSandbox",
+    "lease::MajorOpKind::StartAgent",
+    "lease::MajorOpKind::StopAgent",
+    "lease::MajorOpKind::Turn",
+    "lease::MajorOpKind::UpdateSandboxImage",
+    "lease::MajorOpKind::hard_deadline",
+    "lease::OpExecPhase",
+    "lease::OpExecPhase::Executing",
+    "lease::OpExecPhase::FencingRollback",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide quiet maintenance eligibility from supplied runtime, Agent, log, timestamp and complete empty-child observations and identify when a spend stop overrides keep-alive."
+items = [
+    "pause",
+    "pause::AgentlessChild",
+    "pause::AgentlessChild::InvalidIdentity",
+    "pause::AgentlessChild::PendingWork",
+    "pause::AgentlessChild::Quiet",
+    "pause::AgentlessWorkspace",
+    "pause::AgentlessWorkspace::InvalidIdentity",
+    "pause::AgentlessWorkspace::MissingTime",
+    "pause::AgentlessWorkspace::PendingWork",
+    "pause::AgentlessWorkspace::Settled",
+    "pause::AgentlessWorkspace::Settled::0",
+    "pause::InactivityPauseCause",
+    "pause::InactivityPauseCause::Inactivity",
+    "pause::InactivityPauseCause::OperatorInactivity",
+    "pause::InactivityPauseCause::PlatformSpendStop",
+    "pause::InactivityPauseCause::honours_keep_alive",
+    "pause::KeepAlivePolicy",
+    "pause::KeepAlivePolicy::CurrentGlobalPolicy",
+    "pause::KeepAlivePolicy::ExplicitKeepAlive",
+    "pause::KeepAlivePolicy::ReadLegacyPolicy",
+    "pause::LogEvidence",
+    "pause::LogEvidence::activity_at",
+    "pause::LogEvidence::agent",
+    "pause::LogEvidence::appended_at",
+    "pause::LogEvidence::seq",
+    "pause::PolicyRefusal",
+    "pause::PolicyRefusal::Changed",
+    "pause::PolicyRefusal::Grace",
+    "pause::PolicyRefusal::InvalidTime",
+    "pause::QuietRefusal",
+    "pause::QuietRefusal::AgentNotQuiet",
+    "pause::QuietRefusal::InvalidActivityTime",
+    "pause::QuietRefusal::InvalidLogEvidence",
+    "pause::QuietRefusal::InvalidRuntime",
+    "pause::QuietRefusal::MissingConversation",
+    "pause::QuietRefusal::MissingLogEvidence",
+    "pause::QuietRefusal::NoLiveAgents",
+    "pause::QuietRefusal::OpenSession",
+    "pause::QuietRefusal::PendingAgentWork",
+    "pause::QuietRefusal::PendingCommand",
+    "pause::QuietRefusal::PolicyChanged",
+    "pause::QuietRefusal::RecentAgentActivity",
+    "pause::QuietRefusal::RecentSandboxActivity",
+    "pause::QuietRefusal::SandboxNotActive",
+    "pause::WorkspaceSettlement",
+    "pause::WorkspaceSettlement::Pending",
+    "pause::WorkspaceSettlement::Ready",
+    "pause::WorkspaceSettlement::Ready::0",
+    "pause::WorkspaceSettlement::Removed",
+    "pause::WorkspaceSettlement::Removed::0",
+    "pause::activity_old_enough",
+    "pause::agentless_child",
+    "pause::agentless_workspace",
+    "pause::complete_conversation",
+    "pause::inactivity_time_refusal",
+    "pause::keep_alive_policy",
+    "pause::owner_session_probe_required",
+    "pause::pause_policy_refusal",
+    "pause::pause_store_eligible",
+    "pause::quiet_agent",
+    "pause::quiet_header",
+    "pause::quiet_log",
+    "pause::roster_entry_valid",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Use only supplied domain values. Membership selection, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
+text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -172,6 +283,10 @@ text = "Classify lifecycle requests from a supplied snapshot and apply status ru
 check = "person"
 text = "Check a cursor or candidate against the worker's supplied placement revision and buckets. The caller supplies and validates membership and retains authority for any resulting work."
 
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Calculate numbered operation custody from a caller-supplied clock sample and retained lease. The caller validates authority and commits under the store guards."
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use layer2-core for aggregate operations and the existing public paths."
@@ -181,3 +296,8 @@ instead = ["layer2-core"]
 check = "person"
 text = "Use layer3-adapter for runtime effects and layer1-public for public protocol projections."
 instead = ["layer3-adapter", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
+instead = ["layer2-core"]

@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -57,1 +57,1 @@
+-    home == Some(expected)
++    home.is_none() || home == Some(expected)

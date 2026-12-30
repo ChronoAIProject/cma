@@ -1,0 +1,800 @@
+use cma_sandbox_ops::rules::*;
+use vstd::prelude::*;
+
+verus! {
+pub fn check_warm_path_rule() {
+    let result = classify_runtime_facts(true, false, false, true, Some(7), 7);
+    assert(result@ == "warm"@); // checks warm_path_rule with check_warm_path_rule in warm_path_rule
+}
+
+pub fn check_create_class_rule() {
+    let result = lifecycle_class(Some(true), None);
+    assert(result@ == "unknown"@); // checks create_class_rule with check_create_class_rule in create_class_rule
+}
+
+pub fn check_settlement_rule() {
+    let result = settlement_plan(Some("completed"), true, Some("m"), "m", Some(100), Some(2), 10, 2);
+    assert(result == (SettlementPlan::Settle { input: 100, output: 2, over_limit: true })); // checks settlement_rule with check_settlement_rule in settlement_rule
+}
+
+pub fn check_policy_limits_rule() {
+    let result = policy_limits(65_536, 65_536, 7);
+    assert(result == PolicyLimits::OwnerOutOfRange); // checks policy_limits_rule with check_policy_limits_rule in policy_limits_rule
+}
+
+pub fn check_pause_grace_rule() {
+    let result = automatic_pause_grace(true, Some(10), Some(25), 15);
+    assert(result); // checks pause_grace_rule with check_pause_grace_rule in pause_grace_rule
+}
+
+pub fn check_closed_admission_rule() {
+    let result = closed_admission("s", "a", None, None, true, true, false);
+    assert(result == ClosedAdmission::Hold); // checks closed_admission_rule with check_closed_admission_rule in closed_admission_rule
+}
+
+pub fn check_startup_binding_rule() {
+    let result = startup_binding("runtime", Some("boot"), Some(0));
+    assert(result.is_none()); // checks startup_binding_rule with check_startup_binding_rule in startup_binding_rule
+}
+
+pub fn check_runtime_identity_rule() {
+    let result = same_runtime_identity("s", "r", 2, "s", "r", 3);
+    assert(!result); // checks runtime_identity_rule with check_runtime_identity_rule in runtime_identity_rule
+}
+
+pub fn check_inspection_header_rule() {
+    let result = inspection_header("s", "r", 2, "s", "r", 2, false, "v4", "v4");
+    assert(result == InspectionHeader::AuthorityChanged); // checks inspection_header_rule with check_inspection_header_rule in inspection_header_rule
+}
+
+pub fn check_suspension_scope_rule() {
+    let result = suspension_scope(false, 1);
+    assert(!result); // checks suspension_scope_rule with check_suspension_scope_rule in suspension_scope_rule
+}
+
+pub fn check_recovery_process_rule() {
+    let result = recovery_process(1, true, false);
+    assert(result == RecoveryProcess::ChildActivity); // checks recovery_process_rule with check_recovery_process_rule in recovery_process_rule
+}
+
+pub fn check_recovery_status_rule() {
+    let result = recovery_status_ready(true, true);
+    assert(!result); // checks recovery_status_rule with check_recovery_status_rule in recovery_status_rule
+}
+
+pub fn check_control_rule() {
+    let result = validate_control(ControlRequest { operation: "op", fence: 7 }, ControlReply { operation: "op", fence: 6 }, None);
+    assert(result == ControlValidation::OperationMismatch); // checks control_rule with check_control_rule in control_rule
+}
+
+pub fn check_stop_receipt_rule() {
+    let result = stop_receipt_valid("a", "a", 1);
+    assert(!result); // checks stop_receipt_rule with check_stop_receipt_rule in stop_receipt_rule
+}
+
+pub fn check_restart_receipt_rule() {
+    let result = restart_receipt_valid("a", "old", "a", "new");
+    assert(!result); // checks restart_receipt_rule with check_restart_receipt_rule in restart_receipt_rule
+}
+
+pub fn check_interruption_rule() {
+    let result = is_out_of_memory(true, Some(8), Some(9), Some(10));
+    assert(!result); // checks interruption_rule with check_interruption_rule in interruption_rule
+}
+
+pub fn check_completion_time_rule() {
+    let result = completion_timing(Some(i64::MIN), Some(i64::MAX));
+    assert(result.0@ == "persisted_wall_ms"@ && !result.1 && result.2.is_none()); // checks completion_time_rule with check_completion_time_rule in completion_time_rule
+}
+
+pub fn check_tombstone_rule() {
+    let result = tombstone_valid("home", "home", "id", &[114u8]);
+    assert(!result); // checks tombstone_rule with check_tombstone_rule in tombstone_rule
+}
+
+pub fn check_history_digest_rule() {
+    let result = history_digest_valid(b"");
+    assert(!result); // checks history_digest_rule with check_history_digest_rule in history_digest_rule
+}
+
+pub fn check_proof_current_rule() {
+    let result = proof_current(1, true, Some("a"), "b");
+    assert(!result); // checks proof_current_rule with check_proof_current_rule in proof_current_rule
+}
+
+pub fn check_candidate_expiry_rule() {
+    let result = candidate_expired(0, Some("a"), "a", true);
+    assert(!result); // checks candidate_expiry_rule with check_candidate_expiry_rule in candidate_expiry_rule
+}
+
+pub fn check_fleet_expiry_rule() {
+    let result = fleet_expired(None, true);
+    assert(result); // checks fleet_expiry_rule with check_fleet_expiry_rule in fleet_expiry_rule
+}
+
+pub fn check_hold_refresh_rule() {
+    let result = hold_refresh_current(true, false);
+    assert(!result); // checks hold_refresh_rule with check_hold_refresh_rule in hold_refresh_rule
+}
+
+pub fn check_hold_keep_rule() {
+    let result = keep_closed_hold(Some(1), false);
+    assert(result); // checks hold_keep_rule with check_hold_keep_rule in hold_keep_rule
+}
+
+pub fn check_probe_lane_rule() {
+    let result = directed_probe_lane(1, true, true);
+    assert(result == (false, false)); // checks probe_lane_rule with check_probe_lane_rule in probe_lane_rule
+}
+
+pub fn check_resume_delay_rule() {
+    let result = resume_delay_millis(30_001);
+    assert(result == 1); // checks resume_delay_rule with check_resume_delay_rule in resume_delay_rule
+}
+
+pub fn check_contains_bytes_rule() {
+    let result = contains_bytes(b"x", b"");
+    assert(!result); // checks contains_bytes_rule with check_contains_bytes_rule in contains_bytes_rule
+}
+
+pub fn check_reserve_rule() {
+    let result = reserve_request_terms(Some("model"), Some(11), 18);
+    assert(result.is_some() && result.unwrap().0@ == "model"@ && result.unwrap().1 == 18 && result.unwrap().2 == 11); // checks reserve_rule with check_reserve_rule in reserve_rule
+}
+
+pub fn check_completed_response_rule() {
+    let result = completed_response(Some("completed"), false);
+    assert(!result); // checks completed_response_rule with check_completed_response_rule in completed_response_rule
+}
+
+pub fn check_title_failure_rule() {
+    let result = title_failure_permanent(429, false);
+    assert(!result); // checks title_failure_rule with check_title_failure_rule in title_failure_rule
+}
+
+pub fn check_body_limit_rule() {
+    let result = body_fits(1, 5, 6);
+    assert(result); // checks body_limit_rule with check_body_limit_rule in body_limit_rule
+}
+
+pub fn check_got_window_rule() {
+    let result = window_found(&[1u8], &[1u8], 0);
+    assert(result); // checks got_window_rule with check_got_window_rule in got_window_rule
+}
+
+pub fn check_hold_observation_rule() {
+    let result = hold_observation(true, true, true);
+    assert(result == HoldObservation::Stale); // checks hold_observation_rule with check_hold_observation_rule in hold_observation_rule
+}
+
+pub fn check_serving_rule() {
+    let result = serving_releases_hold(true, false, true);
+    assert(!result); // checks serving_rule with check_serving_rule in serving_rule
+}
+
+pub fn check_hold_capacity_rule() {
+    let result = hold_has_capacity(128, 128);
+    assert(!result); // checks hold_capacity_rule with check_hold_capacity_rule in hold_capacity_rule
+}
+
+pub fn check_probe_token_rule() {
+    let result = next_probe_token(u64::MAX);
+    assert(result == (u64::MAX, 0)); // checks probe_token_rule with check_probe_token_rule in probe_token_rule
+}
+
+pub fn check_release_token_rule() {
+    let result = release_probe_token(Some(4), 5);
+    assert(!result); // checks release_token_rule with check_release_token_rule in release_token_rule
+}
+
+pub fn check_maintenance_hold_rule() {
+    let result = skip_unchanged_maintenance(true, 1, 2, true);
+    assert(!result); // checks maintenance_hold_rule with check_maintenance_hold_rule in maintenance_hold_rule
+}
+
+pub fn check_replaced_process_rule() {
+    let result = replaced_process_proved(true, None);
+    assert(!result); // checks replaced_process_rule with check_replaced_process_rule in replaced_process_rule
+}
+
+pub fn check_retained_observation_rule() {
+    let result = retained_observation(None, false, false, 0);
+    assert(result == RetainedObservation::Unknown); // checks retained_observation_rule with check_retained_observation_rule in retained_observation_rule
+}
+
+pub fn check_fresh_open_rule() {
+    let result = fresh_open_ready(true, 3, "boot", "home", "runtime", Some(3), Some("old"), "home", true);
+    assert(!result); // checks fresh_open_rule with check_fresh_open_rule in fresh_open_rule
+}
+
+pub fn check_recorded_boot_rule() {
+    let result = original_boot_present("old", "new");
+    assert(!result); // checks recorded_boot_rule with check_recorded_boot_rule in recorded_boot_rule
+}
+
+pub fn check_requested_prefix_rule() {
+    let result = requested_prefix(&[(true, 1u8), (false, 2u8)], false);
+    assert(result == 1); // checks requested_prefix_rule with check_requested_prefix_rule in requested_prefix_rule
+}
+
+pub fn check_promoted_visit_rule() {
+    let result = visit_promoted(true, 1, 2);
+    assert(!result); // checks promoted_visit_rule with check_promoted_visit_rule in promoted_visit_rule
+}
+
+pub fn check_responses_path_rule() {
+    let result = responses_path_suffix("/api/v1/proxy/s/chrono-llm");
+    assert(result@ == "/responses"@); // checks responses_path_rule with check_responses_path_rule in responses_path_rule
+}
+
+pub fn check_refresh_action_rule() {
+    let result = refresh_action(None);
+    assert(result == RefreshAction::Remove); // checks refresh_action_rule with check_refresh_action_rule in refresh_action_rule
+}
+
+pub fn check_consume_proof_rule() {
+    let result = consume_proof_count(2);
+    assert(result == 1); // checks consume_proof_rule with check_consume_proof_rule in consume_proof_rule
+}
+
+pub fn check_orphan_phase_rule() {
+    let result = Phase::Inventory.is_orphan_scan();
+    assert(!result); // checks orphan_phase_rule with check_orphan_phase_rule in orphan_phase_rule
+}
+
+pub fn check_phase_name_rule() {
+    let result = Phase::HomeInventory.name();
+    assert(result@ == "home_inventory"@); // checks phase_name_rule with check_phase_name_rule in phase_tags_are_exact
+}
+
+pub fn check_startup_phase_rule() {
+    let result = record_startup_phase(StartupPhaseDurations { open_conversation_ms: Some(1), open_context_ms: Some(2), open_intent_ms: Some(3), open_runtime_ms: Some(4) }, "open_context", 5);
+    assert(result.open_conversation_ms == Some(1) && result.open_context_ms == Some(5) && result.open_intent_ms == Some(3) && result.open_runtime_ms == Some(4)); // checks startup_phase_rule with check_startup_phase_rule in startup_phase_rule
+}
+
+pub fn check_skill_step_rule() {
+    let result = skill_step(1, 2, true, true, true);
+    assert(result == (SkillStep::Upgrade { current: true, retain_receipt: false, sequence: 2 })); // checks skill_step_rule with check_skill_step_rule in skill_step_rule
+}
+
+pub fn check_model_endpoint_rule() {
+    let result = model_endpoint_valid("https", true, true, true, false, false);
+    assert(!result); // checks model_endpoint_rule with check_model_endpoint_rule in model_endpoint_rule
+}
+
+pub fn check_suggestion_identity_rule() {
+    let result = suggestion_identity_valid(true, 129, true);
+    assert(!result); // checks suggestion_identity_rule with check_suggestion_identity_rule in suggestion_identity_rule
+}
+
+pub fn check_retained_generation_rule() {
+    let result = retained_generation(Some(0));
+    assert(result.is_none()); // checks retained_generation_rule with check_retained_generation_rule in retained_generation_rule
+}
+
+pub fn check_retained_binding_rule() {
+    let result = retained_binding_source(true, true);
+    assert(result == RetainedBindingSource::Suspended); // checks retained_binding_rule with check_retained_binding_rule in retained_binding_rule
+}
+
+pub fn check_retained_grant_rule() {
+    let result = retained_grant(7, 7);
+    assert(!result); // checks retained_grant_rule with check_retained_grant_rule in retained_grant_rule
+}
+
+pub fn check_observed_generation_rule() {
+    let result = observed_generation("a", "b", 0);
+    assert(result == ObservedGeneration::ForeignSandbox); // checks observed_generation_rule with check_observed_generation_rule in observed_generation_rule
+}
+
+pub fn check_hydration_authority_rule() {
+    let result = hydration_authority(true, true, "o", "o", true, false, 7, 7);
+    assert(!result); // checks hydration_authority_rule with check_hydration_authority_rule in hydration_authority_rule
+}
+
+pub fn check_recovery_read_rule() {
+    let result = recovery_read(None, false, 1);
+    assert(result == RecoveryRead::EvidenceUnavailable); // checks recovery_read_rule with check_recovery_read_rule in recovery_read_rule
+}
+
+pub fn check_history_identity_rule() {
+    let result = history_identities_match(&[("a", "c")], &[("a", "d")], 1);
+    assert(!result); // checks history_identity_rule with check_history_identity_rule in history_identity_rule
+}
+
+pub fn check_byte_prefix_rule(message: &[u8]) {
+    let same = byte_prefix(message, message);
+    assert(same);
+    let result = byte_prefix(b"runtime", b"runtime:");
+    assert(!result); // checks byte_prefix_rule with check_byte_prefix_rule in byte_prefix_rule
+}
+
+pub fn check_fresh_open_recheck_rule(message: &[u8]) {
+    let retry = fresh_open_recheck(FreshOpenFailure::Unavailable(message));
+    assert(retry ==> message@.len() >= 16);
+    let refused = fresh_open_recheck(FreshOpenFailure::Rejected(b"unknown runtime s"));
+    assert(!refused); // checks fresh_open_recheck_rule with check_fresh_open_recheck_rule in fresh_open_recheck_rule
+    let revoked = fresh_open_recheck(FreshOpenFailure::AccessRevoked);
+    assert(revoked);
+}
+
+pub fn check_bound_process_rule(process: Option<Result<bool, ()>>) {
+    let ordinary = bound_process_verdict(false, process);
+    assert(ordinary == BoundProcessVerdict::Ready);
+    let invalid = bound_process_verdict(true, Some(Err(())));
+    assert(invalid == BoundProcessVerdict::InvalidIdentity); // checks bound_process_rule with check_bound_process_rule in bound_process_rule
+    let replaced = bound_process_verdict(true, Some(Ok(false)));
+    assert(replaced == BoundProcessVerdict::Replaced);
+}
+
+pub fn check_retained_journal_rule(home: &str, enabled: bool) {
+    let current = retained_journal_policy(Some(home), home, enabled);
+    assert(current == Some(enabled));
+    let foreign = retained_journal_policy(Some("foreign"), "retained", true);
+    assert(foreign.is_none()); // checks retained_journal_rule with check_retained_journal_rule in retained_journal_rule
+    let disabled = retained_journal_policy(Some("retained"), "retained", false);
+    assert(disabled == Some(false));
+}
+
+pub fn check_retained_pool_image_rule(original: &str) {
+    let no_binding = retained_pool_image(original, None);
+    assert(no_binding@ == original@);
+    let bound = retained_pool_image("original", Some("bound"));
+    assert(bound@ == "bound"@); // checks retained_pool_image_rule with check_retained_pool_image_rule in retained_pool_image_rule
+    let unbound = retained_pool_image("original", None);
+    assert(unbound@ == "original"@);
+}
+}
+
+use cma_sandbox_ops::funding_rules::*;
+
+verus! {
+pub fn check_funding_generation_rule() {
+    let result = funding_generation(Some(7), Some(6), 9);
+    assert(result == 7); // checks funding_generation_rule with check_funding_generation_rule in funding_contracts::funding_generation_rule
+    let result = funding_generation(None, Some(6), 9);
+    assert(result == 6);
+    let result = funding_generation(None, None, 0);
+    assert(result == 1);
+}
+
+pub fn check_funding_subject_rule() {
+    let result = funding_subject("owner", "sandbox", "owner", "sandbox");
+    assert(result);
+    let result = funding_subject("owner", "sandbox", "foreign", "sandbox");
+    assert(!result); // checks funding_subject_rule with check_funding_subject_rule in funding_contracts::funding_subject_rule
+}
+
+pub fn check_funding_runtime_rule() {
+    let result = funding_runtime(4, 4, Some(Some(4)), true);
+    assert(result);
+    let result = funding_runtime(4, 4, Some(None), true);
+    assert(!result); // checks funding_runtime_rule with check_funding_runtime_rule in funding_contracts::funding_runtime_rule
+    let result = funding_runtime(4, 5, None, false);
+    assert(!result);
+}
+
+pub fn check_funding_completion_rule() {
+    let result = funding_completion(4, Some(Some(4)), true, 5);
+    assert(result == Completion::Current);
+    let result = funding_completion(4, Some(None), true, 4);
+    assert(result == Completion::Conflict); // checks funding_completion_rule with check_funding_completion_rule in funding_contracts::funding_completion_rule
+    let result = funding_completion(4, Some(Some(3)), true, 5);
+    assert(result == Completion::Stale);
+    let result = funding_completion(4, Some(Some(5)), false, 4);
+    assert(result == Completion::Conflict);
+}
+
+pub fn check_funding_receipt_rule() {
+    proof { reveal_strlit("w"); }
+    let result = funding_receipt(
+        FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
+        ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 400, until: 700 },
+        true, Some((1, 400)),
+    );
+    assert(result);
+    let result = funding_receipt(
+        FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
+        ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 401, until: 701 },
+        true, Some((1, 400)),
+    );
+    assert(!result); // checks funding_receipt_rule with check_funding_receipt_rule in funding_contracts::funding_receipt_rule
+}
+
+pub fn check_funding_advance_rule() {
+    let result = funding_advance(1, 2, false, false);
+    assert(result == GenerationAdvance::Advance);
+    let result = funding_advance(1, 2, false, true);
+    assert(result == GenerationAdvance::Retained); // checks funding_advance_rule with check_funding_advance_rule in funding_contracts::funding_advance_rule
+    let result = funding_advance(u64::MAX, 1, false, false);
+    assert(result == GenerationAdvance::Overflow);
+    let result = funding_advance(1, 3, true, false);
+    assert(result == GenerationAdvance::NonConsecutive);
+}
+
+pub fn check_funding_current_rule() {
+    let result = funding_current(true, 400, 369);
+    assert(result == CurrentCoverage::Sufficient);
+    let result = funding_current(true, 400, 370);
+    assert(result == CurrentCoverage::Renew); // checks funding_current_rule with check_funding_current_rule in funding_contracts::funding_current_rule
+    let result = funding_current(false, 400, 401);
+    assert(result == CurrentCoverage::AllocationExceeded);
+    let result = funding_current(true, 400, 400);
+    assert(result == CurrentCoverage::Expired);
+}
+
+pub fn check_funding_capacity_rule() {
+    let result = funding_capacity((10, 20, 2), (10, 20, 2));
+    assert(result);
+    let result = funding_capacity((10, 20, 3), (10, 20, 2));
+    assert(!result); // checks funding_capacity_rule with check_funding_capacity_rule in funding_contracts::funding_capacity_rule
+}
+
+pub fn check_funding_live_rule() {
+    let result = funding_live(100, 103, 100);
+    assert(result);
+    let result = funding_live(100, 102, 100);
+    assert(!result); // checks funding_live_rule with check_funding_live_rule in funding_contracts::funding_live_rule
+    let result = funding_live(101, 400, 100);
+    assert(!result);
+}
+
+pub fn check_funding_quote_rule() {
+    let result = funding_quote(true, true, 101, 100);
+    assert(result);
+    let result = funding_quote(true, true, 100, 100);
+    assert(!result); // checks funding_quote_rule with check_funding_quote_rule in funding_contracts::funding_quote_rule
+    let result = funding_quote(true, false, 101, 100);
+    assert(!result);
+}
+pub fn check_funding_admission_rule() {
+    let result = funding_admission(AdmissionFacts { subject_matches: false, unbilled_generation: Some(1), stopped: true, current_generation: 1, target_generation: 1, retry_at: 500, now: 100, has_error: true });
+    assert(result == AdmissionDecision::Foreign);
+    let result = funding_admission(AdmissionFacts { subject_matches: true, unbilled_generation: Some(1), stopped: true, current_generation: 1, target_generation: 1, retry_at: 500, now: 100, has_error: true });
+    assert(result == AdmissionDecision::Unbilled); // checks funding_admission_rule with check_funding_admission_rule in funding_contracts::funding_admission_rule
+    let result = funding_admission(AdmissionFacts { subject_matches: true, unbilled_generation: None, stopped: true, current_generation: 1, target_generation: 2, retry_at: 100, now: 100, has_error: true });
+    assert(result == AdmissionDecision::Fund);
+}
+
+pub fn check_evidence_step_rule() {
+    let result = evidence_step(EvidenceFacts { started_at: 100, ended_at: 400, covered_from: 100, covered_until: 400, observed_until: 100, previous_end: None, now: 400, allocation_fits: true, selected: 1023 });
+    assert(result == (EvidenceStep::Include { end: 400, complete: true }));
+    let result = evidence_step(EvidenceFacts { started_at: 100, ended_at: 400, covered_from: 100, covered_until: 400, observed_until: 100, previous_end: None, now: 400, allocation_fits: true, selected: 1024 });
+    assert(result == EvidenceStep::TooMany); // checks evidence_step_rule with check_evidence_step_rule in funding_contracts::evidence_step_rule
+    let result = evidence_step(EvidenceFacts { started_at: 101, ended_at: 401, covered_from: 100, covered_until: 400, observed_until: 100, previous_end: None, now: 400, allocation_fits: false, selected: 1024 });
+    assert(result == EvidenceStep::Future);
+}
+
+pub fn check_missing_retry_rule() {
+    let result = missing_retry(500, 30);
+    assert(result == 560); // checks missing_retry_rule with check_missing_retry_rule in funding_contracts::missing_retry_rule
+    let result = missing_retry(500, 120);
+    assert(result == 620);
+    let result = missing_retry(u64::MAX, 120);
+    assert(result == i64::MAX as u64);
+}
+
+pub fn check_pending_authority_rule() {
+    proof { reveal_strlit("op"); reveal_strlit("r"); reveal_strlit("q"); reveal_strlit("previous"); }
+    let result = pending_authority(
+        PendingIdentity { owner: "o", sandbox: "s", generation: 2, operation: "op", request: "r", quote: "q", previous: Some("w") },
+        PendingAuthority { owner: "o", sandbox: "s", generation: 2, operation: "op",
+            predecessor: Some(PredecessorIdentity { owner: "o", sandbox: "s", generation: 1, request: "r", window: "w" }),
+            quote: Some(QuoteIdentity { owner: "o", sandbox: "s", quote: "q" }) },
+    );
+    assert(!result); // checks pending_authority_rule with check_pending_authority_rule in funding_contracts::pending_authority_rule
+    let result = pending_authority(
+        PendingIdentity { owner: "o", sandbox: "s", generation: 2, operation: "op", request: "r", quote: "q", previous: Some("w") },
+        PendingAuthority { owner: "o", sandbox: "s", generation: 2, operation: "op",
+            predecessor: Some(PredecessorIdentity { owner: "o", sandbox: "s", generation: 1, request: "previous", window: "w" }),
+            quote: Some(QuoteIdentity { owner: "o", sandbox: "s", quote: "q" }) },
+    );
+    assert(result);
+}
+
+pub fn check_new_receipt_rule() {
+    let result = new_receipt(true, false, true);
+    assert(!result); // checks new_receipt_rule with check_new_receipt_rule in funding_contracts::new_receipt_rule
+    let result = new_receipt(true, false, false);
+    assert(result);
+}
+
+pub fn check_coverage_start_rule() {
+    let result = coverage_start(Some(2), 2, 100, 400);
+    assert(result == 100); // checks coverage_start_rule with check_coverage_start_rule in funding_contracts::coverage_start_rule
+    let result = coverage_start(Some(1), 2, 100, 400);
+    assert(result == 400);
+}
+
+pub fn check_receipt_runtime_rule() {
+    let result = receipt_runtime(true, 2, 1);
+    assert(!result); // checks receipt_runtime_rule with check_receipt_runtime_rule in funding_contracts::receipt_runtime_rule
+    let result = receipt_runtime(true, 2, 2);
+    assert(result);
+}
+
+pub fn check_reservation_slot_rule() {
+    let result = reservation_slot(u64::MAX);
+    assert(result.is_none()); // checks reservation_slot_rule with check_reservation_slot_rule in funding_contracts::reservation_slot_rule
+    let result = reservation_slot(0);
+    assert(result == Some(1));
+}
+
+pub fn check_reservation_authority_rule() {
+    let result = reservation_authority("source", None, "persisted-operation");
+    assert(result.0@ == "persisted-operation"@ && result.1 == 1); // checks reservation_authority_rule with check_reservation_authority_rule in funding_contracts::reservation_authority_rule
+    let result = reservation_authority("source", Some(12), "persisted-operation");
+    assert(result.0@ == "source"@ && result.1 == 12);
+}
+
+}
+
+use cma_sandbox_ops::operation_rules::*;
+
+verus! {
+pub fn check_replaced_runtime_rule() {
+    let result = replaced_runtime("retiring native runtime process was replaced");
+    assert(result); // checks replaced_runtime_rule with check_replaced_runtime_rule in operation_contracts::replaced_runtime_rule
+    let result = replaced_runtime("retiring native runtime process was replaced (other)");
+    assert(!result);
+}
+
+pub fn check_published_probe_rule() {
+    let result = published_probe(100, 130, 30);
+    assert(result); // checks published_probe_rule with check_published_probe_rule in operation_contracts::published_probe_rule
+    let result = published_probe(100, 129, 30);
+    assert(!result);
+    let result = published_probe(100, 1, 30);
+    assert(!result);
+}
+
+pub fn check_acquisition_delay_rule() {
+    let result = acquisition_delay(true, Some(8), false);
+    assert(result == 16);
+    let result = acquisition_delay(true, Some(8), true);
+    assert(result == 4); // checks acquisition_delay_rule with check_acquisition_delay_rule in operation_contracts::acquisition_delay_rule
+    let result = acquisition_delay(false, Some(8), false);
+    assert(result == 0);
+}
+
+pub fn check_observation_progress_rule() {
+    let result = observation_progress((8, 10), (9, 10));
+    assert(result);
+    let result = observation_progress((8, 10), (9, 9));
+    assert(!result); // checks observation_progress_rule with check_observation_progress_rule in operation_contracts::observation_progress_rule
+}
+
+pub fn check_cleanup_lease_rule() {
+    let result = cleanup_lease("holder", "holder", 7, 7, true);
+    assert(result);
+    let result = cleanup_lease("holder", "holder", 0, 0, true);
+    assert(!result); // checks cleanup_lease_rule with check_cleanup_lease_rule in operation_contracts::cleanup_lease_rule
+    let result = cleanup_lease("holder", "holder", 7, 7, false);
+    assert(!result);
+}
+
+pub fn check_batch_slot_rule() {
+    let result = batch_slot(false, 7, 8);
+    assert(result);
+    let result = batch_slot(true, 7, 8);
+    assert(!result); // checks batch_slot_rule with check_batch_slot_rule in operation_contracts::batch_slot_rule
+    let result = batch_slot(false, 8, 8);
+    assert(!result);
+}
+
+pub fn check_binding_retry_rule() {
+    let result = binding_retry(5);
+    assert(result == 300); // checks binding_retry_rule with check_binding_retry_rule in operation_contracts::binding_retry_rule
+    let result = binding_retry(4);
+    assert(result == 240);
+    let result = binding_retry(0);
+    assert(result == 30);
+}
+
+pub fn check_direct_retry_rule() {
+    let result = direct_retry(5);
+    assert(result == 5000); // checks direct_retry_rule with check_direct_retry_rule in operation_contracts::direct_retry_rule
+    let result = direct_retry(4);
+    assert(result == 2000);
+    let result = direct_retry(0);
+    assert(result == 250);
+}
+
+pub fn check_manual_update_rule() {
+    let result = manual_update(Some("retained"), Some(QueuedUpdate { target: "queued", started: false, failed: false }), true, false, false, true);
+    assert(match result { ManualUpdate::Schedule { target, followup } => followup && target@ == "retained"@, _ => false }); // checks manual_update_rule with check_manual_update_rule in operation_contracts::manual_update_rule
+    let result = manual_update(None, Some(QueuedUpdate { target: "queued", started: false, failed: true }), false, true, false, true);
+    assert(result == ManualUpdate::AlreadyActiveOrOpen);
+    let result = manual_update(Some("retained"), None, false, true, false, true);
+    assert(result == ManualUpdate::None);
+}
+
+pub fn check_runtime_hold_rule() {
+    let result = runtime_hold("agent_runtime_ledger_hold");
+    assert(result == RuntimeHold::Ledger); // checks runtime_hold_rule with check_runtime_hold_rule in operation_contracts::runtime_hold_rule
+    let result = runtime_hold("agent_runtime_startup_hold");
+    assert(result == RuntimeHold::Startup);
+    let result = runtime_hold("agent_runtime_ledger_hold: detail");
+    assert(result == RuntimeHold::Other);
+}
+
+pub fn check_skill_locator_rule() {
+    let result = skill_locator(2048, "https", true, true, true, true);
+    assert(result);
+    let result = skill_locator(18, "https", true, true, true, false);
+    assert(!result); // checks skill_locator_rule with check_skill_locator_rule in operation_contracts::skill_locator_rule
+    let result = skill_locator(2049, "https", true, true, true, true);
+    assert(!result);
+}
+
+pub fn check_retire_binding_hold_rule() {
+    let result = retire_binding_hold(9, 9, true, true, true, true, true);
+    assert(result);
+    let result = retire_binding_hold(9, 10, true, true, true, true, false);
+    assert(!result); // checks retire_binding_hold_rule with check_retire_binding_hold_rule in operation_contracts::retire_binding_hold_rule
+    let result = retire_binding_hold(11, 10, true, true, true, true, true);
+    assert(!result);
+}
+}
+
+verus! {
+pub fn check_turn_custody_rule() {
+    let result = turn_custody(
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 899 }),
+        true,
+    );
+    assert(!result); // checks turn_custody_rule with check_turn_custody_rule in operation_contracts::turn_custody_rule
+    let result = turn_custody(
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 950 }),
+        true,
+    );
+    assert(result);
+    let result = turn_custody(None, None, false);
+    assert(result);
+}
+
+pub fn check_first_dispatch_rule() {
+    let result = first_dispatch(FirstDispatch::New {
+        ready: true, no_active_turns: true, queued: true, validated: true,
+        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 1, fence_sequence: 0, turn_sequence: None },
+    });
+    assert(!result); // checks first_dispatch_rule with check_first_dispatch_rule in operation_contracts::first_dispatch_rule
+    let result = first_dispatch(FirstDispatch::New {
+        ready: true, no_active_turns: true, queued: true, validated: true,
+        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 0, fence_sequence: 0, turn_sequence: None },
+    });
+    assert(result);
+    let result = first_dispatch(FirstDispatch::Removed);
+    assert(!result);
+}
+
+pub fn check_recovery_identity_rule() {
+    let result = recovery_identity(
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 5 },
+        true,
+    );
+    assert(!result); // checks recovery_identity_rule with check_recovery_identity_rule in operation_contracts::recovery_identity_rule
+    let result = recovery_identity(
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
+        true,
+    );
+    assert(result);
+}
+
+pub fn check_runtime_protection_rule(sandbox: bool, handle: bool) {
+    let result = runtime_protection(sandbox, handle);
+    assert(!sandbox || result);
+    assert(!result || sandbox || handle);
+    let result = runtime_protection(false, true);
+    assert(result); // checks runtime_protection_rule with check_runtime_protection_rule in operation_contracts::alias_protection_rule
+    let result = runtime_protection(false, false);
+    assert(!result);
+}
+
+pub fn check_home_protection_rule(sandbox: bool, volume: bool, storage: bool, claim: bool) {
+    let result = home_protection(sandbox, volume, storage, claim);
+    assert(!sandbox || result);
+    assert(!result || sandbox || volume || storage || claim);
+    let result = home_protection(false, false, false, true);
+    assert(result); // checks home_protection_rule with check_home_protection_rule in operation_contracts::alias_protection_rule
+    let result = home_protection(false, false, false, false);
+    assert(!result);
+}
+
+pub fn check_claim_protection_rule(sandbox: bool, volume: bool, claim: bool) {
+    let result = claim_protection(sandbox, volume, claim);
+    assert(!sandbox || result);
+    assert(!result || sandbox || volume || claim);
+    let result = claim_protection(false, true, false);
+    assert(result); // checks claim_protection_rule with check_claim_protection_rule in operation_contracts::alias_protection_rule
+    let result = claim_protection(false, false, false);
+    assert(!result);
+}
+
+pub fn check_cleanup_operation_rule() {
+    let result = cleanup_operation(CleanupAction::Delete, Some((true, CleanupAction::Delete)));
+    assert(result);
+    let result = cleanup_operation(CleanupAction::Delete, Some((true, CleanupAction::Stop)));
+    assert(!result); // checks cleanup_operation_rule with check_cleanup_operation_rule in operation_contracts::cleanup_operation_rule
+    let result = cleanup_operation(CleanupAction::Stop, Some((false, CleanupAction::Stop)));
+    assert(!result);
+    let result = cleanup_operation(CleanupAction::Delete, None);
+    assert(!result);
+}
+}
+mod review_client;
+
+include!("worker_lifecycle.rs");
+
+include!("reopen.rs");
+
+include!("credential.rs");
+
+include!("retry_worker.rs");
+
+include!("home_worker.rs");
+
+include!("bootstrap.rs");
+
+include!("reopen_publication.rs");
+
+include!("failure_worker.rs");
+
+include!("authority_worker.rs");
+
+include!("credential_material_client.rs");
+
+include!("funding_wire.rs");
+
+include!("skill.rs");
+
+include!("funding_review.rs");
+
+#[path = "retry_review.rs"]
+mod retry_review;
+
+include!("retirement.rs");
+
+include!("home_retirement_client.rs");
+
+include!("prepared_create.rs");
+
+#[path = "unpublished_recovery.rs"]
+mod unpublished_recovery;
+
+#[path = "retained_control.rs"]
+mod retained_control;
+
+#[path = "capacity_schedule_client.rs"]
+mod capacity_schedule_client;
+
+#[path = "provenance_client.rs"]
+mod provenance_client;
+
+#[path = "outbox_client.rs"]
+mod outbox_client;
+
+#[path = "pool_cleanup_client.rs"]
+mod pool_cleanup_client;
+
+#[path = "outbox_home_client.rs"]
+mod outbox_home_client;
+
+#[path = "outbox_credential_client.rs"]
+mod outbox_credential_client;
+
+#[path = "outbox_authority_client.rs"]
+mod outbox_authority_client;
+
+#[path = "outbox_debt_client.rs"]
+mod outbox_debt_client;
+
+#[path = "outbox_settlement_client.rs"]
+mod outbox_settlement_client;
+
+#[path = "outbox_finality_client.rs"]
+mod outbox_finality_client;

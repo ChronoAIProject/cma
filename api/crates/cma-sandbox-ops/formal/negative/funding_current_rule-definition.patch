@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -55,3 +55,3 @@
+         CurrentCoverage::Expired => allocation_fits && remaining <= 0,
+-        CurrentCoverage::Sufficient => allocation_fits && remaining > 30,
++        CurrentCoverage::Sufficient => allocation_fits && remaining >= 30,
+         CurrentCoverage::Renew => allocation_fits && 0 < remaining <= 30,

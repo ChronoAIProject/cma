@@ -1,0 +1,5 @@
+--- a/src/funding_wire_rules_spec.rs
++++ b/src/funding_wire_rules_spec.rs
+@@ -29,1 +29,1 @@
+-    result == (version == 4 && text@ == canonical@)
++    result == (version == 4 && text@ == canonical@) || (result && text@ == canonical@)
