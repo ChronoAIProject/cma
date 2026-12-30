@@ -18,10 +18,7 @@ use layer2_core::{
         OwnerSessionAuthority,
     },
     guild_shares::{
-        launch::{
-            InMemoryGuildLaunchGrantStore,
-            InMemoryGuildLaunchUseStore,
-        },
+        launch::{InMemoryGuildLaunchGrantStore, InMemoryGuildLaunchUseStore},
         AgentFacts, GuildShareAgents, GuildShareError, InMemoryGuildShareStore,
     },
     legal_consent::{LegalConsentService, LegalTerms, MemoryLegalConsentStore},
