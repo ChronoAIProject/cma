@@ -173,6 +173,21 @@ impl AttemptPort for Store {
     }
 }
 
+struct ReadyEffect<F>(F);
+
+impl<F> AttemptEffect<Store> for ReadyEffect<F>
+where
+    F: FnOnce() -> Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>>,
+{
+    fn execute(
+        self,
+        _: &mut Claim,
+    ) -> impl std::future::Future<Output = Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>>>
+           + Send {
+        std::future::ready((self.0)())
+    }
+}
+
 #[tokio::test]
 async fn settles_only_the_current_claim() {
     use Event::{Claim as Claimed, Completed, Dispatch, Finish};
@@ -192,11 +207,11 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        |_: &mut Claim| async {
+        ReadyEffect(|| {
             store.events.lock().unwrap().push(Dispatch);
             now.store(101, Ordering::Relaxed);
             Ok(EffectOutcome::Finish(Settle))
-        },
+        }),
         || now.load(Ordering::Relaxed),
     )
     .await
@@ -222,7 +237,7 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        |_: &mut Claim| async { panic!("expired claim dispatched") },
+        ReadyEffect(|| panic!("expired claim dispatched")),
         || now.load(Ordering::Relaxed),
     )
     .await
@@ -236,7 +251,7 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        |_: &mut Claim| async { panic!("invalid claim dispatched") },
+        ReadyEffect(|| panic!("invalid claim dispatched")),
         || now.load(Ordering::Relaxed),
     )
     .await
@@ -260,10 +275,10 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        |_: &mut Claim| async {
+        ReadyEffect(|| {
             store.events.lock().unwrap().push(Dispatch);
             Ok(EffectOutcome::AlreadySettledInTx(true))
-        },
+        }),
         || now.load(Ordering::Relaxed),
     )
     .await
@@ -280,10 +295,10 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        |_: &mut Claim| async {
+        ReadyEffect(|| {
             store.events.lock().unwrap().push(Dispatch);
             Err(EffectFailure::Retry(()))
-        },
+        }),
         || now.load(Ordering::Relaxed),
     )
     .await
@@ -308,11 +323,11 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        |_: &mut Claim| async {
+        ReadyEffect(|| {
             store.events.lock().unwrap().push(Dispatch);
             route.store(false, std::sync::atomic::Ordering::Relaxed);
             Ok(EffectOutcome::Finish(Settle))
-        },
+        }),
         || now.load(Ordering::Relaxed),
     )
     .await

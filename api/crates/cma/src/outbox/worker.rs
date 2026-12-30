@@ -264,22 +264,40 @@ impl From<CredentialFailure> for Failure {
 }
 
 #[cfg(test)]
+struct FixtureAttempt<F>(F);
+
+#[cfg(test)]
+impl<F, R> AttemptEffect<OutboxDebtStore> for FixtureAttempt<F>
+where
+    F: FnOnce(&ClaimToken) -> R + Send,
+    R: std::future::Future<Output = Result<AttemptResult, Failure>> + Send,
+{
+    async fn execute(self, claim: &mut ClaimToken) -> Result<DispatchOutcome, Failure> {
+        (self.0)(claim).await.map(DispatchOutcome::Finish)
+    }
+}
+
+#[cfg(test)]
 async fn attempt<F>(
     store: &OutboxDebtStore,
     row: &DebtCandidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl FnOnce(&ClaimToken) -> F,
+    effect: impl FnOnce(&ClaimToken) -> F + Send,
     clock: impl Fn() -> i64,
 ) -> Result<Option<Duration>, WriterError>
 where
     F: std::future::Future<Output = Result<AttemptResult, Failure>> + Send,
 {
-    let run = |claim: &mut ClaimToken| {
-        let future = effect(&*claim);
-        async move { future.await.map(DispatchOutcome::Finish) }
-    };
-    run_attempt(store, row, member, is_current, run, clock).await
+    run_attempt(
+        store,
+        row,
+        member,
+        is_current,
+        FixtureAttempt(effect),
+        clock,
+    )
+    .await
 }
 
 struct DispatchEffect<'a> {

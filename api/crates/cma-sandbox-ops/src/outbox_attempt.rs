@@ -59,23 +59,6 @@ pub trait AttemptEffect<P: AttemptPort> {
     ) -> impl Future<Output = Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>> + Send;
 }
 
-impl<P, F, R> AttemptEffect<P> for F
-where
-    P: AttemptPort,
-    F: FnOnce(&mut P::Claim) -> R,
-    R: Future<Output = Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>>
-        + Send,
-{
-    // formal: blocked — invoke the supplied effect with the existing claim | outbox_worker::settles_only_the_current_claim
-    fn execute(
-        self,
-        claim: &mut P::Claim,
-    ) -> impl Future<Output = Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>> + Send
-    {
-        self(claim)
-    }
-}
-
 // formal: blocked — Store and Tokio effects between routing/custody observations and proved millisecond policy | outbox_worker::settles_only_the_current_claim
 pub async fn run_attempt<P: AttemptPort>(
     port: &P,
