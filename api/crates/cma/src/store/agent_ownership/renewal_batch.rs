@@ -1,5 +1,6 @@
 use super::{renewal_diagnostics::RenewalDiagnostic, *};
 use crate::store::member_write_diagnostics::MemberWrite;
+use cma_operation_runner::agent_ownership::batch_commit::{self, BatchCommitUnconfirmed};
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
@@ -9,13 +10,32 @@ use mongodb::{
     options::{ReadConcern, ReadPreference},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::time::Duration;
 use tokio::time::Instant;
 
 mod challenges;
-mod commit;
 pub(super) use challenges::Challenges;
-pub(super) use commit::{finalize_batch_renewal, resolve_batch_commit, BatchCommit};
+pub(super) use cma_operation_runner::agent_ownership::batch_commit::{finalize_batch_renewal, BatchCommit};
+
+// formal: blocked — Carry the driver's acknowledgment and original error into the shared async settle path, which applies settle_batch_commit on a majority readback. | batch_confirmed_metric_counts_one_on_direct_commit_and_after_retry
+pub(super) async fn resolve_batch_commit<F, Fut>(
+    outcome: CommitOutcome,
+    diagnostic: &mut RenewalDiagnostic<'_>,
+    confirm_unknown: F,
+) -> Result<BatchCommit, OwnershipError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<bool, OwnershipError>>,
+{
+    let acknowledgment = match outcome {
+        CommitOutcome::Committed => Ok(BatchCommit::Committed),
+        CommitOutcome::Retry(error) => Ok(BatchCommit::Retry(error)),
+        CommitOutcome::Unknown(error) => Err(BatchCommitUnconfirmed::Unknown(error)),
+        CommitOutcome::Failed(error) => Err(BatchCommitUnconfirmed::Failed(error)),
+    };
+    batch_commit::resolve_batch_commit(acknowledgment, diagnostic, confirm_unknown).await
+}
 
 struct RenewalSet<'a> {
     instance: &'a str,

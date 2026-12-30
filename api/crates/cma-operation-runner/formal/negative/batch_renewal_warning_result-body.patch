@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/batch_commit.rs
++++ b/src/agent_ownership/batch_commit.rs
+@@ -75 +75 @@
+-        Err(()) => Some("transaction_deadline"),
++        Err(()) => Some("store_unavailable"),

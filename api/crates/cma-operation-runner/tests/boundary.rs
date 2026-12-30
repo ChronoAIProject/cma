@@ -327,3 +327,6 @@ mod workspace_renewal;
 
 #[path = "ownership/workspace_target.rs"]
 mod workspace_target;
+
+#[path = "ownership/batch_commit.rs"]
+mod batch_commit;
