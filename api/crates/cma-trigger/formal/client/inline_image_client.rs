@@ -41,4 +41,16 @@ pub fn check_inline_image_reuse(id: &str) {
     let retained = inline_image_settings_retained(Some(omitted),Some(saved),false,true);
     assert(retained);
 }
+pub fn check_inline_image_refusal() {
+    let sign_in = inline_image_refusal(InlineImageFailure::SignInRequired);
+    assert(sign_in is SignInRequired); // checks inline_image_refusal_result with check_inline_image_refusal in inline_image_resolution_preserves_each_typed_refusal
+    let forbidden = inline_image_refusal(InlineImageFailure::Forbidden);
+    assert(forbidden is AccessDenied);
+    let denied = inline_image_refusal(InlineImageFailure::AccessDenied);
+    assert(denied is AccessDenied);
+    let unsupported = inline_image_refusal(InlineImageFailure::SelectionUnsupported);
+    assert(unsupported is SelectionUnsupported);
+    let unavailable = inline_image_refusal(InlineImageFailure::Unavailable);
+    assert(unavailable is Unavailable);
+}
 }

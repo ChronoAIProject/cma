@@ -3,13 +3,13 @@ use std::sync::Arc;
 use crate::agent_lifecycle::ImageResolver;
 use async_trait::async_trait;
 use cma_trigger::{
-    inline_image::{retained_image_reference, retains_image_settings},
-    inline_image_rules::inline_image_mode_allowed,
+    inline_image::{resolve_inline_image, retains_image_settings, InlineImageResolver},
+    inline_image_rules::{inline_image_mode_allowed, InlineImageFailure},
     inline_profiles::create_inline_trigger_profiles,
     machine_capacity::{resolve_inline_machine_capacity, InlineMachineCapacitySource},
     machine_capacity_rules::MachinePoolObservation,
 };
-use layer1_public::rest::AgentLifecycleImageReference;
+use layer1_public::rest::{AgentLifecycleImageReference, AgentLifecycleProvisioningError};
 use layer2_core::profiles::{content_digest, PrivateProfileCreationService, ProfileCapacityBounds};
 use layer2_core::trigger_domain::{
     TriggerInlineTarget, TriggerInlineTargetMaterializer, TriggerReferenceError, TriggerTarget,
@@ -164,26 +164,15 @@ impl InlineTriggerProfileMaterializer {
         }
         let mut inline = inline.clone();
         if let Some(image) = inline.image.as_mut() {
-            let selection = AgentLifecycleImageReference {
-                id: image.id.clone(),
-                version: image.version.clone(),
-            };
-            // Only a stored, owner-authorized draft can supply the retained
-            // digest. The request itself has no authority to attach a digest.
-            let pinned = retained_image_reference(image, existing);
-            let reference = match pinned {
-                Some(reference) => {
-                    self.image_resolver
-                        .resolve_retained(delegated_credential, &selection, reference)
-                        .await
-                }
-                None => {
-                    self.image_resolver
-                        .resolve(delegated_credential, &selection)
-                        .await
-                }
-            };
-            image.reference = Some(reference.map_err(image_reference_error)?);
+            image.reference = Some(
+                resolve_inline_image(
+                    &TriggerImageResolver(self.image_resolver.as_ref()),
+                    delegated_credential,
+                    image,
+                    existing,
+                )
+                .await?,
+            );
         }
 
         inline
@@ -212,22 +201,56 @@ fn unavailable(field: &'static str) -> TriggerReferenceError {
     TriggerReferenceError::Unavailable { field }
 }
 
-fn image_reference_error(
-    error: layer1_public::rest::AgentLifecycleProvisioningError,
-) -> TriggerReferenceError {
-    const FIELD: &str = "target.inline.image";
+struct TriggerImageResolver<'a>(&'a dyn ImageResolver);
+
+#[async_trait]
+impl InlineImageResolver for TriggerImageResolver<'_> {
+    async fn resolve(
+        &self,
+        delegated_credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<String, InlineImageFailure> {
+        self.0
+            .resolve(delegated_credential, &image_reference(id, version))
+            .await
+            .map_err(image_resolution_failure)
+    }
+
+    async fn resolve_retained(
+        &self,
+        delegated_credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+        retained_reference: &str,
+    ) -> Result<String, InlineImageFailure> {
+        self.0
+            .resolve_retained(
+                delegated_credential,
+                &image_reference(id, version),
+                retained_reference,
+            )
+            .await
+            .map_err(image_resolution_failure)
+    }
+}
+
+fn image_reference(id: &str, version: Option<&str>) -> AgentLifecycleImageReference {
+    AgentLifecycleImageReference {
+        id: id.to_owned(),
+        version: version.map(str::to_owned),
+    }
+}
+
+fn image_resolution_failure(error: AgentLifecycleProvisioningError) -> InlineImageFailure {
     match error {
-        layer1_public::rest::AgentLifecycleProvisioningError::Forbidden
-        | layer1_public::rest::AgentLifecycleProvisioningError::ImageAccessDenied => {
-            TriggerReferenceError::ImageAccessDenied { field: FIELD }
+        AgentLifecycleProvisioningError::Forbidden => InlineImageFailure::Forbidden,
+        AgentLifecycleProvisioningError::ImageAccessDenied => InlineImageFailure::AccessDenied,
+        AgentLifecycleProvisioningError::SignInRequired => InlineImageFailure::SignInRequired,
+        AgentLifecycleProvisioningError::ImageSelectionUnsupported => {
+            InlineImageFailure::SelectionUnsupported
         }
-        layer1_public::rest::AgentLifecycleProvisioningError::SignInRequired => {
-            TriggerReferenceError::ImageSignInRequired { field: FIELD }
-        }
-        layer1_public::rest::AgentLifecycleProvisioningError::ImageSelectionUnsupported => {
-            TriggerReferenceError::ImageSelectionUnsupported { field: FIELD }
-        }
-        _ => unavailable(FIELD),
+        _ => InlineImageFailure::Unavailable,
     }
 }
 

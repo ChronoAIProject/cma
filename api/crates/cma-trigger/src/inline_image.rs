@@ -1,9 +1,11 @@
 //! Typed projections for inline Trigger image decisions.
 
-use layer2_core::trigger_domain::{TriggerImage, TriggerInlineTarget};
+use async_trait::async_trait;
+use layer2_core::trigger_domain::{TriggerImage, TriggerInlineTarget, TriggerReferenceError};
 
 use crate::inline_image_rules::{
-    inline_image_pin, inline_image_settings_retained, InlineImageSelection,
+    inline_image_pin, inline_image_refusal, inline_image_settings_retained, InlineImageFailure,
+    InlineImageRefusal, InlineImageSelection,
 };
 
 /// Borrow the immutable reference supplied by the owner-authorized saved
@@ -46,4 +48,59 @@ fn image_selection(image: &TriggerImage) -> InlineImageSelection<'_> {
         version: image.version.as_deref(),
         reference: image.reference.as_deref(),
     }
+}
+
+/// Resolve a requested selection or check its authorized saved reference.
+#[async_trait]
+pub trait InlineImageResolver: Send + Sync {
+    async fn resolve(
+        &self,
+        delegated_credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<String, InlineImageFailure>;
+
+    async fn resolve_retained(
+        &self,
+        delegated_credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+        retained_reference: &str,
+    ) -> Result<String, InlineImageFailure>;
+}
+
+/// Resolve an image using only an exact, owner-authorized saved pin.
+// formal: blocked — async_trait resolver and Serde-backed Trigger image fields.
+// The retained authority and refusal category use the proved inline image rules.
+pub async fn resolve_inline_image(
+    resolver: &dyn InlineImageResolver,
+    delegated_credential: Option<&str>,
+    requested: &TriggerImage,
+    saved: Option<&TriggerInlineTarget>,
+) -> Result<String, TriggerReferenceError> {
+    let id = &requested.id;
+    let version = requested.version.as_deref();
+    let resolved = match retained_image_reference(requested, saved) {
+        Some(reference) => {
+            resolver
+                .resolve_retained(delegated_credential, id, version, reference)
+                .await
+        }
+        None => resolver.resolve(delegated_credential, id, version).await,
+    };
+    resolved.map_err(|failure| {
+        const FIELD: &str = "target.inline.image";
+        match inline_image_refusal(failure) {
+            InlineImageRefusal::AccessDenied => {
+                TriggerReferenceError::ImageAccessDenied { field: FIELD }
+            }
+            InlineImageRefusal::SignInRequired => {
+                TriggerReferenceError::ImageSignInRequired { field: FIELD }
+            }
+            InlineImageRefusal::SelectionUnsupported => {
+                TriggerReferenceError::ImageSelectionUnsupported { field: FIELD }
+            }
+            InlineImageRefusal::Unavailable => TriggerReferenceError::Unavailable { field: FIELD },
+        }
+    })
 }

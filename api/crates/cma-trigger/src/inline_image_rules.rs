@@ -58,3 +58,36 @@ pub fn inline_image_settings_retained(
         None => true,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineImageFailure {
+    Forbidden,
+    AccessDenied,
+    SignInRequired,
+    SelectionUnsupported,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineImageRefusal {
+    AccessDenied,
+    SignInRequired,
+    SelectionUnsupported,
+    Unavailable,
+}
+
+// Rule — Both permission failures map to access denied. Authentication,
+// unsupported selections, and provider unavailability retain distinct outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inline_image_refusal_result(failure,result)))]
+pub fn inline_image_refusal(failure: InlineImageFailure) -> InlineImageRefusal {
+    match failure {
+        InlineImageFailure::Forbidden | InlineImageFailure::AccessDenied => {
+            InlineImageRefusal::AccessDenied
+        }
+        InlineImageFailure::SignInRequired => InlineImageRefusal::SignInRequired,
+        InlineImageFailure::SelectionUnsupported => InlineImageRefusal::SelectionUnsupported,
+        InlineImageFailure::Unavailable => InlineImageRefusal::Unavailable,
+    }
+}

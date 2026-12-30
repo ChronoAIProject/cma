@@ -1,0 +1,15 @@
+--- a/src/inline_image_rules_spec.rs
++++ b/src/inline_image_rules_spec.rs
+@@ -43,6 +43,8 @@
+ pub open spec fn inline_image_refusal_result(failure: InlineImageFailure, result: InlineImageRefusal) -> bool {
+-    &&& (result is AccessDenied) == (failure is Forbidden || failure is AccessDenied)
+-    &&& (result is SignInRequired) == (failure is SignInRequired)
+-    &&& (result is SelectionUnsupported) == (failure is SelectionUnsupported)
+-    &&& (result is Unavailable) == (failure is Unavailable)
++    !(failure is SignInRequired) ==> {
++        &&& (result is AccessDenied) == (failure is Forbidden || failure is AccessDenied)
++        &&& !(result is SignInRequired)
++        &&& (result is SelectionUnsupported) == (failure is SelectionUnsupported)
++        &&& (result is Unavailable) == (failure is Unavailable)
++    }
+ }

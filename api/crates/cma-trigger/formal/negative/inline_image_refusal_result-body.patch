@@ -1,0 +1,7 @@
+--- a/src/inline_image_rules.rs
++++ b/src/inline_image_rules.rs
+@@ -88,3 +88,3 @@
+         }
+-        InlineImageFailure::SignInRequired => InlineImageRefusal::SignInRequired,
++        InlineImageFailure::SignInRequired => InlineImageRefusal::Unavailable,
+         InlineImageFailure::SelectionUnsupported => InlineImageRefusal::SelectionUnsupported,

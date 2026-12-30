@@ -1,8 +1,13 @@
+use std::sync::Mutex;
+
+use async_trait::async_trait;
 use cma_trigger::{
-    inline_image::{retained_image_reference, retains_image_settings},
-    inline_image_rules::inline_image_mode_allowed,
+    inline_image::{
+        resolve_inline_image, retained_image_reference, retains_image_settings, InlineImageResolver,
+    },
+    inline_image_rules::{inline_image_mode_allowed, InlineImageFailure},
 };
-use layer2_core::trigger_domain::TriggerInlineTarget;
+use layer2_core::trigger_domain::{TriggerInlineTarget, TriggerReferenceError};
 use serde_json::json;
 
 fn target() -> TriggerInlineTarget {
@@ -63,4 +68,150 @@ fn inline_image_reuse_requires_unchanged_draft_settings() {
     assert!(inline_image_mode_allowed(true, false));
     assert!(inline_image_mode_allowed(false, true));
     assert!(inline_image_mode_allowed(false, false));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ResolutionCall {
+    credential: Option<String>,
+    id: String,
+    version: Option<String>,
+    pin: Option<String>,
+}
+
+struct RecordingImageResolver {
+    calls: Mutex<Vec<ResolutionCall>>,
+    response: Result<String, InlineImageFailure>,
+}
+
+impl RecordingImageResolver {
+    fn record(
+        &self,
+        credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+        pin: Option<&str>,
+    ) -> Result<String, InlineImageFailure> {
+        self.calls.lock().unwrap().push(ResolutionCall {
+            credential: credential.map(str::to_owned),
+            id: id.to_owned(),
+            version: version.map(str::to_owned),
+            pin: pin.map(str::to_owned),
+        });
+        self.response.clone()
+    }
+}
+
+#[async_trait]
+impl InlineImageResolver for RecordingImageResolver {
+    async fn resolve(
+        &self,
+        credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<String, InlineImageFailure> {
+        self.record(credential, id, version, None)
+    }
+
+    async fn resolve_retained(
+        &self,
+        credential: Option<&str>,
+        id: &str,
+        version: Option<&str>,
+        reference: &str,
+    ) -> Result<String, InlineImageFailure> {
+        self.record(credential, id, version, Some(reference))
+    }
+}
+
+#[tokio::test]
+async fn inline_image_resolution_dispatches_the_exact_authorized_saved_pin() {
+    let saved = target();
+    let mut requested = saved.image.clone().unwrap();
+    requested.reference = Some("request-only".into());
+    let resolver = RecordingImageResolver {
+        calls: Mutex::default(),
+        response: Ok("resolved-image".into()),
+    };
+
+    assert_eq!(
+        resolve_inline_image(
+            &resolver,
+            Some("fixture-credential"),
+            &requested,
+            Some(&saved)
+        )
+        .await,
+        Ok("resolved-image".into())
+    );
+    requested.version = None;
+    assert_eq!(
+        resolve_inline_image(&resolver, None, &requested, Some(&saved)).await,
+        Ok("resolved-image".into())
+    );
+    requested.version = Some("v1".into());
+    assert_eq!(
+        resolve_inline_image(&resolver, None, &requested, None).await,
+        Ok("resolved-image".into())
+    );
+    assert_eq!(
+        *resolver.calls.lock().unwrap(),
+        [
+            ResolutionCall {
+                credential: Some("fixture-credential".into()),
+                id: "example".into(),
+                version: Some("v1".into()),
+                pin: Some("saved-pin".into()),
+            },
+            ResolutionCall {
+                credential: None,
+                id: "example".into(),
+                version: None,
+                pin: None,
+            },
+            ResolutionCall {
+                credential: None,
+                id: "example".into(),
+                version: Some("v1".into()),
+                pin: None,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn inline_image_resolution_preserves_each_typed_refusal() {
+    const FIELD: &str = "target.inline.image";
+    let requested = target().image.unwrap();
+    for (failure, expected) in [
+        (
+            InlineImageFailure::Forbidden,
+            TriggerReferenceError::ImageAccessDenied { field: FIELD },
+        ),
+        (
+            InlineImageFailure::AccessDenied,
+            TriggerReferenceError::ImageAccessDenied { field: FIELD },
+        ),
+        (
+            InlineImageFailure::SignInRequired,
+            TriggerReferenceError::ImageSignInRequired { field: FIELD },
+        ),
+        (
+            InlineImageFailure::SelectionUnsupported,
+            TriggerReferenceError::ImageSelectionUnsupported { field: FIELD },
+        ),
+        (
+            InlineImageFailure::Unavailable,
+            TriggerReferenceError::Unavailable { field: FIELD },
+        ),
+    ] {
+        let resolver = RecordingImageResolver {
+            calls: Mutex::default(),
+            response: Err(failure),
+        };
+        assert_eq!(
+            resolve_inline_image(&resolver, None, &requested, None).await,
+            Err(expected)
+        );
+        assert_eq!(resolver.calls.lock().unwrap().len(), 1);
+    }
 }

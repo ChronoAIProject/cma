@@ -37,3 +37,13 @@ pub open spec fn inline_image_reuse_result(requested: Option<InlineImageSelectio
     })
 }
 }
+
+verus! {
+
+pub open spec fn inline_image_refusal_result(failure: InlineImageFailure, result: InlineImageRefusal) -> bool {
+    &&& (result is AccessDenied) == (failure is Forbidden || failure is AccessDenied)
+    &&& (result is SignInRequired) == (failure is SignInRequired)
+    &&& (result is SelectionUnsupported) == (failure is SelectionUnsupported)
+    &&& (result is Unavailable) == (failure is Unavailable)
+}
+}
