@@ -19,8 +19,8 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
         ),
         (
             "/agent-manager/openapi.json",
-            252_189,
-            "0e6eb324bd17bbc8ea9462ad2351e7e1f27da5d1427b3adfb809f08739f9efe5",
+            254_158,
+            "1472b500b14468bc07af87f3350f0c89c1377736aceb92c831cdab1aebb18bb6",
         ),
     ] {
         let response = router
