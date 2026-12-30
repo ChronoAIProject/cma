@@ -1181,7 +1181,7 @@ pub fn check_output_original_row_admission(kind: &str, stored: bool, latest_turn
     let current = output_original_row_allowed("turn_output",true,Some(7),7);
     let future = output_original_row_allowed("turn_output",true,Some(8),7);
     let mutable_tool = output_original_row_allowed("tool_output",true,Some(8),7);
-    assert((allowed && stored ==> kind@ != "output_change"@ && (kind@ == "turn_output"@ && latest_turn matches Some(turn) ==> turn <= captured)) && absent && !immutable && current && !future && mutable_tool); // checks output_original_row_admission with agent_log_reader_rules_client::check_output_original_row_admission in agent_log_strand_c::output_planner_preserves_immutable_rows_and_limits
+    assert((allowed && stored ==> kind@ != "output_change"@ && (kind@ == "turn_output"@ ==> (latest_turn matches Some(turn) ==> turn <= captured))) && absent && !immutable && current && !future && mutable_tool); // checks output_original_row_admission with agent_log_reader_rules_client::check_output_original_row_admission in agent_log_strand_c::output_planner_preserves_immutable_rows_and_limits
 }
 
 pub fn check_output_planner_limits(writes: usize, cached: usize) {
