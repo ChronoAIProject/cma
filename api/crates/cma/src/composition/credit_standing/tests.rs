@@ -15,6 +15,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
 };
+use tokio::sync::oneshot;
 
 const PAYER: &str = "fixture-payer";
 const ISSUER: &str = "https://identity.example";
@@ -33,6 +34,12 @@ impl ProducerTokenProvider for FixtureToken {
 struct StandingPeer {
     reply: Mutex<(StatusCode, Value)>,
     reads: AtomicUsize,
+    held_read: Mutex<Option<HeldStandingRead>>,
+}
+
+struct HeldStandingRead {
+    entered: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
 }
 
 impl StandingPeer {
@@ -55,6 +62,15 @@ async fn standing_response(
     );
     peer.reads.fetch_add(1, Ordering::Relaxed);
     let (status, body) = peer.reply.lock().unwrap().clone();
+    let held = peer.held_read.lock().unwrap().take();
+    if let Some(held) = held {
+        held.entered
+            .send(())
+            .expect("fixture awaits the provider read");
+        held.release
+            .await
+            .expect("fixture releases the provider reply");
+    }
     (status, Json(body)).into_response()
 }
 
@@ -98,6 +114,7 @@ impl Fixture {
         let peer = Arc::new(StandingPeer {
             reply: Mutex::new((StatusCode::SERVICE_UNAVAILABLE, Value::Null)),
             reads: AtomicUsize::new(0),
+            held_read: Mutex::new(None),
         });
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -289,6 +306,70 @@ async fn ordinary_admission_recovers_a_missed_top_up_without_an_active_sandbox()
         CreditAdmission::Allowed
     );
     assert_eq!(f.peer.reads.load(Ordering::Relaxed), 2);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn account_deletion_excludes_an_in_flight_standing_answer_and_later_hint() {
+    use layer2_core::account_deletion::{AccountDeletionStatus, AccountDeletionStore};
+    use mongodb::bson::{doc, Document};
+    use std::time::Duration;
+
+    let f = Fixture::start().await;
+    let payer = SubjectId::new(PAYER);
+    let deletion =
+        crate::store::account_deletions::MongoAccountDeletionStore::open(&f.replica.database)
+            .await
+            .unwrap();
+    f.peer
+        .respond(StatusCode::OK, answer(7, "normal", "available"));
+    let (entered, request_started) = oneshot::channel();
+    let (release, resume) = oneshot::channel();
+    *f.peer.held_read.lock().unwrap() = Some(HeldStandingRead {
+        entered,
+        release: resume,
+    });
+
+    let (preflight, receipt) =
+        tokio::join!(f.standing.preflight(&payer, CreditStart::Ordinary), async {
+            tokio::time::timeout(Duration::from_secs(10), request_started)
+                .await
+                .unwrap()
+                .unwrap();
+            let receipt = deletion
+                .request(&payer, "fixture-delete", "2026-12-31T00:00:00Z")
+                .await
+                .unwrap();
+            release.send(()).unwrap();
+            receipt
+        });
+    assert_eq!(receipt.status, AccountDeletionStatus::Running);
+    let preflight = preflight.unwrap();
+    assert_eq!(preflight.read, CreditRead::Unavailable);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &preflight).await,
+        CreditAdmission::Unavailable
+    );
+
+    f.replica
+        .record_hint(CreditStandingHint {
+            id: "fixture-standing-8".into(),
+            owner: payer,
+            revision: 8,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        f.replica
+            .database
+            .collection::<Document>(CREDIT_STANDING_COLLECTION)
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), 1);
     f.finish().await;
 }
 
