@@ -187,138 +187,162 @@ async fn managed_context_defers_active_approval_queue_first_message_and_lifecycl
 
 #[tokio::test]
 async fn managed_context_lost_ack_stays_fenced_until_exact_worker_replay() {
-    let store = Arc::new(InMemorySandboxStore::default());
-    let mut ready = test_agent(AgentStatus::Ready, None);
-    ready.conversation.settings = Some(AgentSettings {
-        system_prompt: Some("Old managed\n\nOwner exact text  \n".into()),
-        ..ready.settings()
-    });
-    seed_active_parent(&store).await;
-    store.create_agent(ready.clone()).await.unwrap();
-    let (sender, _) = recording_sender(Err(layer3_adapter::AdapterError::Unavailable(
-        "lost refresh ACK".into(),
-    )));
-    let service = AgentOperationService::new(
-        store.clone(),
-        TestRuntimeRegistry::new(
-            full_capabilities(),
-            sender.with_settings_support(Arc::new(Ready)),
-        ),
-    );
-    assert!(matches!(
-        service
-            .refresh_managed_context_at_origin(
-                &ready.id,
-                1,
-                GUIDANCE,
-                &["Old managed".into()],
-                Some("https://new.example")
-            )
-            .await,
-        Err(AgentOperationError::DeliveryAmbiguous { .. })
-    ));
-    let mut saved = store.get_agent(&ready.id).await.unwrap().unwrap();
-    assert_eq!(saved.conversation.managed_guidance_revision, 0);
-    assert_eq!(saved.settings(), ready.settings());
-    assert!(matches!(
-        service
-            .send_message(&owner(), &ready.id, "next".into())
-            .await,
-        Err(AgentOperationError::DispatchRecoveryRequired { .. })
-    ));
-    let (sequence, input) = saved.pending_managed_context().unwrap();
-    assert!(
-        matches!(input,ConversationInput::RefreshContext{guidance,service_origin:Some(origin),..} if guidance==GUIDANCE && origin=="https://new.example")
-    );
-    saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
-    saved.work.next_fence = 3;
-    saved.work.lease = Some(AgentWorkLease {
-        holder: WORKER.into(),
-        fence: 2,
-        expires_at: "2100-01-01T00:00:00Z".into(),
-    });
-    saved.revision = 1;
-    let recovered_store = Arc::new(InMemorySandboxStore::default());
-    recovered_store.create_agent(saved.clone()).await.unwrap();
-    for entry in store.agent_log(&ready.id, 0, 20).await.unwrap() {
-        recovered_store
-            .append_agent_log(&ready.id, entry.appended_at, entry.kind)
-            .await
-            .unwrap();
-    }
-    let (sender, _) = recording_sender(Ok(()));
-    let recovered = AgentOperationService::new(
-        recovered_store.clone(),
-        TestRuntimeRegistry::new(
-            full_capabilities(),
-            sender.with_settings_support(Arc::new(Ready)),
-        ),
-    );
-    let target = super::super::agent_operation_dispatch::runtime_target(&saved).unwrap();
-    let authority = AgentWorkAuthority::new(WORKER.into(), 2).unwrap();
-    let obsolete_store = Arc::new(InMemorySandboxStore::default());
-    obsolete_store.create_agent(saved.clone()).await.unwrap();
-    for entry in store.agent_log(&ready.id, 0, 20).await.unwrap() {
-        obsolete_store
-            .append_agent_log(&ready.id, entry.appended_at, entry.kind)
-            .await
-            .unwrap();
-    }
-    let (sender, _) = recording_sender(Ok(()));
-    let obsolete = AgentOperationService::new(
-        obsolete_store.clone(),
-        TestRuntimeRegistry::new(full_capabilities(), sender),
-    );
-    obsolete
-        .retire_managed_context_replayed(&target, &authority, sequence)
-        .await
-        .unwrap();
-    let retired = obsolete_store.get_agent(&ready.id).await.unwrap().unwrap();
-    assert_eq!(retired.conversation.managed_guidance_revision, 0);
-    assert_eq!(retired.settings(), ready.settings());
-    assert_eq!(
-        retired.conversation.operation.as_ref().unwrap().state,
-        AgentOperationDelivery::RuntimeLost
-    );
-    assert!(!retired
-        .conversation
-        .operation
-        .as_ref()
-        .unwrap()
-        .blocks_dispatch());
-    assert!(recovered
-        .confirm_managed_context_replayed(&target, &authority, sequence + 1)
-        .await
-        .is_err());
-    assert_eq!(
-        recovered_store
-            .get_agent(&ready.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .conversation
-            .managed_guidance_revision,
-        0
-    );
-    recovered
-        .confirm_managed_context_replayed(&target, &authority, sequence)
-        .await
-        .unwrap();
-    let result = recovered_store.get_agent(&ready.id).await.unwrap().unwrap();
-    assert_eq!(result.conversation.managed_guidance_revision, 1);
-    assert!(result.pending_managed_context().is_none());
-    assert_eq!(
-        result.settings(),
-        AgentSettings {
-            system_prompt: Some(format!("{GUIDANCE}\n\nOwner exact text  \n")),
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    use layer3_adapter::{AdapterError, PermissionLevel, ReasoningEffort};
+
+    let manager = OwnershipCoordinator::register(
+        Arc::new(MemoryOwnershipStore::default()),
+        Member {
+            instance_id: "context-replacement".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://context-replacement.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+    for identity_changed in [false, true] {
+        let store = Arc::new(InMemorySandboxStore::default());
+        let mut ready = test_agent(AgentStatus::Ready, None);
+        ready.conversation.observations.metadata.working_directory =
+            Some("/home/cma/retained-work".into());
+        ready.conversation.settings = Some(AgentSettings {
+            system_prompt: Some("Old managed\n\nOwner exact text  \n".into()),
             ..ready.settings()
+        });
+        seed_active_parent(&store).await;
+        store.create_agent(ready.clone()).await.unwrap();
+        let (original, _) =
+            recording_sender(Err(AdapterError::Unavailable("lost refresh ACK".into())));
+        let service = AgentOperationService::new(
+            store.clone(),
+            TestRuntimeRegistry::new(
+                full_capabilities(),
+                original.with_settings_support(Arc::new(Ready)),
+            ),
+        );
+        assert!(matches!(
+            service
+                .refresh_managed_context_at_origin(
+                    &ready.id,
+                    1,
+                    GUIDANCE,
+                    &["Old managed".into()],
+                    Some("https://new.example")
+                )
+                .await,
+            Err(AgentOperationError::DeliveryAmbiguous { .. })
+        ));
+        let saved = store.get_agent(&ready.id).await.unwrap().unwrap();
+        assert_eq!(saved.conversation.managed_guidance_revision, 0);
+        assert_eq!(saved.settings(), ready.settings());
+        assert!(matches!(
+            service
+                .send_message(&owner(), &ready.id, "next".into())
+                .await,
+            Err(AgentOperationError::DispatchRecoveryRequired { .. })
+        ));
+
+        let observed: Agent = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        let sequence = observed.conversation.operation.as_ref().unwrap().sequence;
+        let result = if identity_changed {
+            Err(AdapterError::OperationIdentityConflict(
+                "readiness receipt changed".into(),
+            ))
+        } else {
+            Ok(())
+        };
+        let (writer, inputs) = recording_sender(result);
+        assert!(matches!(
+            service
+                .restore_pending_managed_context(&observed, &writer)
+                .await,
+            Err(AgentOperationError::StaleWorkAuthority)
+        ));
+        let authority = manager.acquire(&ready.id).await.unwrap().unwrap();
+        let replayed = authority
+            .run(async {
+                let mut stale = observed.clone();
+                stale.conversation.operation.as_mut().unwrap().sequence += 1;
+                assert!(matches!(
+                    service
+                        .restore_pending_managed_context(&stale, &writer)
+                        .await,
+                    Err(AgentOperationError::RuntimeUnavailable(_))
+                ));
+                assert!(inputs.lock().unwrap().is_empty());
+                assert_eq!(
+                    store.get_agent(&ready.id).await.unwrap(),
+                    Some(saved.clone())
+                );
+                service
+                    .restore_pending_managed_context(&observed, &writer)
+                    .await
+            })
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            inputs.lock().unwrap().as_slice(),
+            [ConversationInput::RefreshContext {
+                service_origin: Some(origin),
+                operation_sequence,
+                readiness_receipt,
+                guidance,
+                previous_guidance,
+                model,
+                reasoning_effort: ReasoningEffort::High,
+                permission: PermissionLevel::Guarded,
+                working_directory: Some(cwd),
+            }] if origin == "https://new.example"
+                && *operation_sequence == sequence
+                && readiness_receipt == &"a".repeat(64)
+                && guidance == GUIDANCE
+                && previous_guidance == &["Old managed"]
+                && model == "model-a"
+                && cwd == "/home/cma/retained-work"
+        ));
+        let result = store.get_agent(&ready.id).await.unwrap().unwrap();
+        let operation = result.conversation.operation.as_ref().unwrap();
+        assert_eq!(operation.sequence, sequence);
+        assert!(!operation.blocks_dispatch());
+        assert!(result.managed_context_for_replay().is_none());
+        assert_eq!(
+            result.conversation.preferences,
+            ready.conversation.preferences
+        );
+        assert_eq!(result.profile, ready.profile);
+        if identity_changed {
+            assert!(matches!(
+                replayed,
+                Err(AgentOperationError::RuntimeUnavailable(message))
+                    if message == "retired context recovery requires a fresh attachment"
+            ));
+            assert_eq!(operation.state, AgentOperationDelivery::RuntimeLost);
+            assert_eq!(
+                operation.failure.as_ref().unwrap().code,
+                "managed_context_identity_changed"
+            );
+            assert_eq!(result.conversation.managed_guidance_revision, 0);
+            assert_eq!(result.settings(), ready.settings());
+        } else {
+            assert_eq!(replayed.unwrap(), result);
+            assert_eq!(operation.state, AgentOperationDelivery::ExecutionObserved);
+            assert_eq!(result.conversation.managed_guidance_revision, 1);
+            assert_eq!(
+                result.settings(),
+                AgentSettings {
+                    system_prompt: Some(format!("{GUIDANCE}\n\nOwner exact text  \n")),
+                    ..ready.settings()
+                }
+            );
         }
-    );
-    assert_eq!(
-        result.conversation.preferences,
-        ready.conversation.preferences
-    );
-    assert_eq!(result.profile, ready.profile);
+    }
 }
 
 #[tokio::test]
