@@ -174,6 +174,23 @@ pub fn check_expiry() {
     assert(retained == Some(15_000) && overflow is None); // checks expiry_millis_result with notifications::check_expiry in expiry_preserves_milliseconds_and_rejects_overflow
 }
 
+pub fn check_preview_key_fields(actor: &str) {
+    let (kind, exact_actor) = preview_key_fields(actor);
+    assert(kind@ == "preview"@ && exact_actor@ == actor@); // checks preview_key_fields_result with notifications::check_preview_key_fields in admin_send_requires_a_live_preview_and_replays_the_original
+}
+
+pub fn check_send_key_fields(actor: &str, key: &str) {
+    let (kind, exact_actor, exact_key) = send_key_fields(actor, key);
+    assert(kind@ == "send"@ && exact_actor@ == actor@ && exact_key@ == key@); // checks send_key_fields_result with notifications::check_send_key_fields in admin_send_requires_a_live_preview_and_replays_the_original
+}
+
+pub fn check_retained_send(actor: &str, key: &str, payload: &str, item: &str) {
+    let record = retained_send(actor, key, payload, item, -1);
+    let boundary = retained_send(actor, key, payload, item, -1000);
+    let before_boundary = retained_send(actor, key, payload, item, -1001);
+    assert(record.identity.actor@ == actor@ && record.identity.key@ == key@ && record.identity.operation is Send && record.payload@ == payload@ && record.item_id@ == item@ && record.expires_at == -1 && boundary.expires_at == -1 && before_boundary.expires_at == -2); // checks retained_send_result with notifications::check_retained_send in retained_send_keeps_exact_fields_and_floors_expiry
+}
+
 pub fn check_command_replay() {
     proof { reveal_strlit("original"); reveal_strlit("changed"); }
     let identity = CommandIdentity { actor: "ada", operation: CommandOperation::Send, key: "k1" };

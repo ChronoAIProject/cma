@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     rules::{
-        Audience, AudienceCount, CommandIdentity, CommandOperation, CommandRecord, ConfirmedPreview,
+        preview_key_fields, retained_send, send_key_fields, Audience, AudienceCount, CommandRecord,
+        ConfirmedPreview,
     },
     service::{AdminAudience, NotificationLink},
 };
@@ -54,14 +55,16 @@ pub(super) struct AdminItem {
     pub withdrawn: bool,
 }
 
-// formal: no decision — Encode the administrator's single preview slot.
+// formal: core — Encode the verified administrator preview slot as BSON. | rules::preview_key_fields
 pub(super) fn preview_key(actor: &str) -> Document {
-    doc! { "kind": "preview", "actor": actor }
+    let (kind, actor) = preview_key_fields(actor);
+    doc! { "kind": kind, "actor": actor }
 }
 
-// formal: no decision — Encode the administrator and request key in the send key space.
+// formal: core — Encode the verified administrator send key as BSON. | rules::send_key_fields
 pub(super) fn command_key(actor: &str, key: &str) -> Document {
-    doc! { "kind": "send", "actor": actor, "key": key }
+    let (kind, actor, key) = send_key_fields(actor, key);
+    doc! { "kind": kind, "actor": actor, "key": key }
 }
 
 impl PreviewRow {
@@ -79,18 +82,15 @@ impl PreviewRow {
 }
 
 impl CommandRow {
-    // formal: no decision — Supply the stored request and result to the send replay rule.
+    // formal: core — Supply the stored send fields and BSON expiry to the replay record rule. | rules::retained_send
     pub(super) fn observation(&self) -> CommandRecord<'_> {
-        CommandRecord {
-            identity: CommandIdentity {
-                actor: &self.actor,
-                operation: CommandOperation::Send,
-                key: &self.key,
-            },
-            payload: &self.payload,
-            item_id: &self.item_id,
-            expires_at: self.expires_at.timestamp_millis().div_euclid(1000),
-        }
+        retained_send(
+            &self.actor,
+            &self.key,
+            &self.payload,
+            &self.item_id,
+            self.expires_at.timestamp_millis(),
+        )
     }
 }
 

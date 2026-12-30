@@ -93,6 +93,17 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         .await
         .unwrap();
     assert_eq!((preview.recipients, preview.expires_at), (8, now + 600));
+    let commands = database.collection::<Document>("notification_commands");
+    assert_eq!(
+        commands
+            .find_one(doc! { "_id": { "kind": "preview", "actor": "admin" } })
+            .await
+            .unwrap()
+            .unwrap()
+            .get_str("id")
+            .unwrap(),
+        preview.id,
+    );
     assert_eq!(
         store
             .send_admin(&unauthorized, "message", &preview.id, &message, now)
@@ -127,6 +138,16 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     let (left, right) = tokio::join!(left, right);
     let id = left.unwrap();
     assert_eq!(right, Ok(id.clone()));
+    assert_eq!(
+        commands
+            .find_one(doc! { "_id": { "kind": "send", "actor": "admin", "key": "message" } })
+            .await
+            .unwrap()
+            .unwrap()
+            .get_str("item_id")
+            .unwrap(),
+        id,
+    );
 
     let items = database.collection::<Document>("notifications");
     let published = items.find_one(doc! { "_id": &id }).await.unwrap().unwrap();

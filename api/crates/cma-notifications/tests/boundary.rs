@@ -311,6 +311,35 @@ fn command_replay_returns_original_and_binds_payload() {
 }
 
 #[test]
+fn retained_send_keeps_exact_fields_and_floors_expiry() {
+    for (millis, seconds) in [
+        (i64::MIN, -9_223_372_036_854_776),
+        (-1001, -2),
+        (-1000, -1),
+        (-1, -1),
+        (0, 0),
+        (999, 0),
+        (1000, 1),
+        (i64::MAX, 9_223_372_036_854_775),
+    ] {
+        let record = retained_send("ada", "key-a", "payload-a", "item-a", millis);
+        assert_eq!(
+            record,
+            CommandRecord {
+                identity: CommandIdentity {
+                    actor: "ada",
+                    operation: CommandOperation::Send,
+                    key: "key-a",
+                },
+                payload: "payload-a",
+                item_id: "item-a",
+                expires_at: seconds,
+            }
+        );
+    }
+}
+
+#[test]
 fn preview_counts_only_a_current_matching_audience() {
     let count = AudienceCount {
         audience: Audience::Broadcast(20),

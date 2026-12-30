@@ -52,6 +52,7 @@ items = [
     "rules::CommandIdentity", "rules::CommandIdentity::actor", "rules::CommandIdentity::operation",
     "rules::CommandIdentity::key", "rules::CommandRecord", "rules::CommandRecord::identity",
     "rules::CommandRecord::payload", "rules::CommandRecord::item_id", "rules::CommandRecord::expires_at",
+    "rules::preview_key_fields", "rules::send_key_fields", "rules::retained_send",
     "rules::CommandReplay", "rules::CommandReplay::Fresh", "rules::CommandReplay::Original",
     "rules::CommandReplay::Conflict", "rules::resolve_command_replay",
     "rules::plan_admin_send", "rules::CommittedEvent", "rules::CommittedEvent::AgentApprovalWaiting",

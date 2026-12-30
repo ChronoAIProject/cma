@@ -107,6 +107,26 @@ pub open spec fn expiry_millis_result(now: i64, lifetime: i64, result: Option<i6
     &&& (result is Some ==> result->Some_0 as int == instant)
 }
 
+pub open spec fn preview_key_fields_result(actor: &str, result: (&str, &str)) -> bool {
+    result.0@ == "preview"@ && result.1@ == actor@
+}
+
+pub open spec fn send_key_fields_result(actor: &str, key: &str, result: (&str, &str, &str)) -> bool {
+    result.0@ == "send"@ && result.1@ == actor@ && result.2@ == key@
+}
+
+pub open spec fn retained_send_result(
+    actor: &str, key: &str, payload: &str, item_id: &str, expires_at_millis: i64, result: CommandRecord<'_>,
+) -> bool {
+    let boundary = (result.expires_at as int) * 1000;
+    &&& result.identity.actor@ == actor@
+    &&& result.identity.operation == CommandOperation::Send
+    &&& result.identity.key@ == key@
+    &&& result.payload@ == payload@
+    &&& result.item_id@ == item_id@
+    &&& boundary <= expires_at_millis as int < boundary + 1000
+}
+
 pub open spec fn command_replay_result(
     identity: CommandIdentity<'_>, payload: &str, retained: Option<CommandRecord<'_>>,
     now: i64, result: CommandReplay<'_>,

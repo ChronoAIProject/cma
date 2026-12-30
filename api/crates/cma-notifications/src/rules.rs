@@ -294,6 +294,43 @@ pub struct CommandRecord<'a> {
     pub expires_at: i64,
 }
 
+/// Reserve exactly one preview slot for each administrator.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preview_key_fields_result(actor, result)))]
+pub fn preview_key_fields(actor: &str) -> (&'static str, &str) {
+    ("preview", actor)
+}
+
+/// Locate an administrator's send command by its request key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures send_key_fields_result(actor, key, result)))]
+pub fn send_key_fields<'a>(actor: &'a str, key: &'a str) -> (&'static str, &'a str, &'a str) {
+    ("send", actor, key)
+}
+
+/// Carry the stored command fields into replay and floor the BSON expiry to seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_send_result(actor, key, payload, item_id, expires_at_millis, result)
+))]
+pub fn retained_send<'a>(
+    actor: &'a str,
+    key: &'a str,
+    payload: &'a str,
+    item_id: &'a str,
+    expires_at_millis: i64,
+) -> CommandRecord<'a> {
+    let millis = expires_at_millis as i128;
+    let adjusted = if millis < 0 { millis - 999 } else { millis };
+    CommandRecord {
+        identity: CommandIdentity {
+            actor,
+            operation: CommandOperation::Send,
+            key,
+        },
+        payload,
+        item_id,
+        expires_at: (adjusted / 1000) as i64,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandReplay<'a> {
