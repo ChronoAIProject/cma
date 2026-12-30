@@ -163,7 +163,7 @@ impl BindingStore for MongoSandboxStore {
     ) -> Result<Option<BindingConversation>, SandboxStoreError> {
         conversation_for_agent(
             &self.bindings.conversations,
-            self.bindings.safety.associations,
+            self.bindings.safety.associations_verified(),
             binding,
             generation,
             agent,
@@ -368,7 +368,7 @@ impl MongoSandboxStore {
         BindingKeyReader::new(
             &self.client,
             &self.bindings.records,
-            self.bindings.safety.keys,
+            self.bindings.safety.keys_verified(),
         )
     }
 }

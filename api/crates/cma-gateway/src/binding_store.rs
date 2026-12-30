@@ -11,6 +11,7 @@ mod key_classification;
 mod readback;
 mod recovery;
 mod recovery_error;
+mod schema;
 
 pub use associations::{
     association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
@@ -52,3 +53,5 @@ pub fn require_single_binding_match(matched: u64) -> Result<(), SandboxStoreErro
 
 pub use recovery::{conflict as binding_recovery_conflict, RecoveryParents};
 pub use recovery_error::BindingTransactionError;
+
+pub use schema::BindingSafety;

@@ -458,3 +458,33 @@ fn gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy() {
         Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
     ));
 }
+
+#[test]
+fn binding_safety_observes_only_exact_index_names() {
+    use cma_gateway::binding_store::BindingSafety;
+
+    let mut safety = BindingSafety::default();
+    let refusal = SandboxStoreError::Unavailable(
+        "binding uniqueness is unverified; prepare schema and restart".into(),
+    );
+    for name in [
+        None,
+        Some("record.key_sha256"),
+        Some("binding_generation_agent_v2"),
+    ] {
+        safety.observe(name);
+    }
+    assert_eq!(safety.require_keys(), Err(refusal.clone()));
+    assert_eq!(safety.require_associations(), Err(refusal.clone()));
+    assert_eq!(safety.require_preparations(), Err(refusal.clone()));
+    safety.observe(Some("record.key_sha256_1"));
+    assert_eq!(safety.require_keys(), Ok(()));
+    assert_eq!(safety.require_associations(), Err(refusal.clone()));
+    assert_eq!(safety.require_preparations(), Err(refusal.clone()));
+    safety.observe(Some("binding_generation_agent"));
+    assert_eq!(safety.require_associations(), Ok(()));
+    assert_eq!(safety.require_preparations(), Err(refusal));
+    safety.observe(Some("binding_id_1_generation_1"));
+    assert_eq!(safety.require_preparations(), Ok(()));
+    assert!(safety.keys_verified() && safety.associations_verified());
+}

@@ -12,7 +12,7 @@ impl BindingCollections {
         BindingFenceStore::new(
             &self.records,
             &self.conversations,
-            self.safety.associations,
+            self.safety.associations_verified(),
             DOCUMENT_SCHEMA_VERSION,
         )
     }
