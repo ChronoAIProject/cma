@@ -150,6 +150,7 @@ impl HierarchyProblem {
                 Self::SandboxLifecycleBusy(reason)
             }
             SandboxLifecycleCommandError::Budget(reason) => Self::Budget(reason),
+            SandboxLifecycleCommandError::CreditRestricted => Self::CreditRestricted,
             SandboxLifecycleCommandError::AdmissionPaused => Self::AdmissionPaused,
             SandboxLifecycleCommandError::Corrupt(_) => {
                 Self::SandboxLifecycleUnavailable("stored_sandbox_corrupt")
