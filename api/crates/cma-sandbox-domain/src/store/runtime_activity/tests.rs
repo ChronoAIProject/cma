@@ -206,6 +206,16 @@ fn activity_vector_matches_each_valid_collection_and_counter_state() {
         rows[0].metadata_sha256 = "c".repeat(64);
         check_drift(changed);
     }
+
+    // Each changed observation is valid on its own. Both callers must still
+    // refuse a strict prefix, in either direction, through the exact vector check.
+    let mut shorter = accepted.clone();
+    shorter.vector.desktop_leases.clear();
+    check_drift(shorter);
+    let mut longer = accepted.clone();
+    longer.vector.agents.push(row("agent-c"));
+    check_drift(longer);
+
     let mut changed = accepted.clone();
     changed.vector.sandbox_id = SandboxId("different".into());
     changed.vector.sandbox.id = "different".into();
