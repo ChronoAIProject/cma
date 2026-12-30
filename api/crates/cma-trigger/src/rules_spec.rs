@@ -1143,4 +1143,45 @@ pub open spec fn nyxid_body_failure_result<E>(limit: bool, malformed:E, unavaila
     &&& !limit ==> result == unavailable
 }
 
+pub open spec fn nyxid_catalog_route_result(id: Option<&str>, active: Option<bool>, result: Option<&str>) -> bool {
+    let usable = active == Some(true) && id is Some && id->0@.len() > 0;
+    &&& (result is Some) == usable
+    &&& usable ==> result == id
+}
+
+pub open spec fn nyxid_catalog_keys_grouped(keys: Seq<&str>) -> bool {
+    forall|left:int,middle:int,right:int|
+        #![trigger keys[left],keys[middle],keys[right]]
+        0 <= left < middle < right < keys.len() && keys[left]@ == keys[right]@
+        ==> keys[left]@ == keys[middle]@
+}
+
+pub open spec fn nyxid_catalog_keys_result(keys: &[&str], result: bool) -> bool {
+    result == (forall|left:int,right:int| 0 <= left < right < keys@.len()
+        ==> #[trigger] keys@[left]@ != #[trigger] keys@[right]@)
+}
+
+pub open spec fn nyxid_catalog_scalar(values: Seq<char>, index: int, trimmed: bool) -> bool {
+    let value = values[index] as u32;
+    &&& 32 <= value && !(127 <= value <= 159)
+    &&& trimmed && (index == 0 || index == values.len()-1) ==> !launch_whitespace(value)
+}
+
+pub open spec fn nyxid_catalog_text_result(values: &[char], bytes: usize, limit: usize, trimmed: bool, result: bool) -> bool {
+    result == (bytes <= limit && launch_text_has_nonblank(values)
+        && forall|i:int| 0 <= i < values@.len() ==> #[trigger] nyxid_catalog_scalar(values@,i,trimmed))
+}
+
+pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &str, name: Option<&str>, active: Option<bool>, kind: Option<&str>, result: NyxidCatalogGuidance) -> bool {
+    let hosted = existing is None && active == Some(true) && nyxid_optional_text(kind,"http");
+    let manual = existing is None && active == Some(true) && nyxid_optional_text(kind,"ssh");
+    &&& (result.setup is Repair) == (existing is Some)
+    &&& existing is Some ==> result.setup == NyxidCatalogSetup::Repair(existing->0)
+    &&& (result.setup is Hosted) == hosted
+    &&& (result.setup is Manual) == manual
+    &&& (result.setup is Unknown) == (existing is None && !hosted && !manual)
+    &&& (existing is Some && name is None) ==> result.display == Some(slug)
+    &&& (existing is None || name is Some) ==> result.display == name
+}
+
 }

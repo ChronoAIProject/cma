@@ -101,7 +101,10 @@ impl NyxidServiceConnectionBroker {
                 decode_complete::<ServiceMetadata>(response).await
             },
             async {
-                let response = self.user_services_response(credential, None).await?;
+                let response = self
+                    .transport()
+                    .user_services_response(credential, None)
+                    .await?;
                 bounded_user_services(decode_complete(response).await?)
             },
         )?;

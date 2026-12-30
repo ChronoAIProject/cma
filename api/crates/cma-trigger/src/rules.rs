@@ -3362,3 +3362,125 @@ pub fn nyxid_body_failure<E>(limit: bool, malformed: E, unavailable: E) -> E {
         unavailable
     }
 }
+
+// Rule — Only an active route with a supplied, nonempty canonical ID is usable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_catalog_route_result(id, active, result)))]
+pub fn nyxid_catalog_route(id: Option<&str>, active: Option<bool>) -> Option<&str> {
+    match id {
+        Some(id) if !id.is_empty() && active == Some(true) => Some(id),
+        _ => None,
+    }
+}
+
+// Rule — Equal catalog keys are rejected, including duplicates whose rows are otherwise identical.
+// Called with sorted borrowed keys, which puts all occurrences of each key in the same run.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    result => requires nyxid_catalog_keys_grouped(keys@),
+    ensures nyxid_catalog_keys_result(keys, result),
+))]
+pub fn nyxid_catalog_keys_unique(keys: &[&str]) -> bool {
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        1 <= i,
+        keys.len() == 0 ==> i == 1,
+        keys.len() > 0 ==> i <= keys.len(),
+        nyxid_catalog_keys_grouped(keys@),
+        forall|left:int,right:int| 0 <= left < right < i && right < keys@.len()
+            ==> #[trigger] keys@[left]@ != #[trigger] keys@[right]@,
+        decreases keys.len() - i,
+    ))]
+    while i < keys.len() {
+        if keys[i - 1] == keys[i] {
+            proof! {
+                assert(exists|left:int,right:int| 0 <= left < right < keys@.len() && keys@[left]@ == keys@[right]@);
+            }
+            return false;
+        }
+        proof! {
+            assert forall|left:int| 0 <= left < i implies #[trigger] keys@[left]@ != keys@[i as int]@ by {
+                if left < i-1 && keys@[left]@ == keys@[i as int]@ {
+                    assert(keys@[i as int - 1]@ == keys@[left]@);
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — Require a nonblank, bounded catalog label without control scalars;
+// slug inputs must additionally have no leading or trailing whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_catalog_text_result(values, bytes, limit, trimmed, result)))]
+pub fn nyxid_catalog_text(values: &[char], bytes: usize, limit: usize, trimmed: bool) -> bool {
+    if bytes > limit || values.is_empty() || !launch_nonblank(values) {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= values.len(), bytes <= limit, values.len() > 0,
+        launch_text_has_nonblank(values),
+        forall|j:int| 0 <= j < i ==> nyxid_catalog_scalar(values@, j, trimmed),
+        decreases values.len() - i,
+    ))]
+    while i < values.len() {
+        let scalar = values[i] as u32;
+        if matches!(scalar, 0..=31 | 127..=159)
+            || (trimmed
+                && (i == 0 || i == values.len() - 1)
+                && matches!(scalar, 0x09..=0x0d | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000))
+        {
+            proof! {
+                assert(!nyxid_catalog_scalar(values@,i as int,trimmed));
+                assert(exists|j:int| 0 <= j < values@.len() && !nyxid_catalog_scalar(values@,j,trimmed));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidCatalogSetup<'a> {
+    Repair(&'a str),
+    Hosted,
+    Manual,
+    Unknown,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NyxidCatalogGuidance<'a> {
+    pub display: Option<&'a str>,
+    pub setup: NyxidCatalogSetup<'a>,
+}
+
+// Rule — Repair the existing exact binding if one is selected; only active HTTP/SSH catalog
+// rows supply new connection guidance. An existing row without a catalog name uses its slug.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_catalog_guidance_result(existing, slug, name, active, kind, result)))]
+pub fn nyxid_catalog_guidance<'a>(
+    existing: Option<&'a str>,
+    slug: &'a str,
+    name: Option<&'a str>,
+    active: Option<bool>,
+    kind: Option<&str>,
+) -> NyxidCatalogGuidance<'a> {
+    if let Some(id) = existing {
+        return NyxidCatalogGuidance {
+            display: Some(name.unwrap_or(slug)),
+            setup: NyxidCatalogSetup::Repair(id),
+        };
+    }
+    let setup = if active == Some(true) && kind == Some("http") {
+        NyxidCatalogSetup::Hosted
+    } else if active == Some(true) && kind == Some("ssh") {
+        NyxidCatalogSetup::Manual
+    } else {
+        NyxidCatalogSetup::Unknown
+    };
+    NyxidCatalogGuidance {
+        display: name,
+        setup,
+    }
+}

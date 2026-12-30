@@ -1,5 +1,6 @@
 //! NyxID wire protocol and bounded connection evidence reads for Trigger Launches.
 
+pub mod catalog;
 mod credentials;
 pub mod protocol;
 pub mod read_retry;

@@ -27,7 +27,7 @@ use protocol::{
     requirement_state, selected_catalog_service, selected_service, valid_connect_path,
     valid_provider_id, ConnectLinkResponse, ConnectLinkStatus, ConnectedService,
     CreateConnectLinkRequest, CreateConnectLinkResponse, UserServiceCredentialSource,
-    UserServiceListing, UserServiceRow,
+    UserServiceRow,
 };
 use response::decode;
 
@@ -42,7 +42,6 @@ pub(crate) use github::{
 };
 
 const CONNECT_LINKS_PATH: &str = "/api/v1/connect-links";
-const USER_SERVICES_PATH: &str = "/api/v1/user-services";
 const CONNECT_LINK_TTL_SECONDS: u64 = 15 * 60;
 const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
 const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -122,25 +121,9 @@ impl NyxidServiceConnectionBroker {
         credential: &SecretValue,
         deadline: Option<Instant>,
     ) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
-        let response = self
-            .user_services_response(credential.expose(), deadline)
-            .await?;
-        bounded_user_services(decode(response).await?)
-    }
-
-    async fn user_services_response(
-        &self,
-        credential: &str,
-        deadline: Option<Instant>,
-    ) -> Result<Response, ServiceConnectionError> {
-        self.send(
-            self.http
-                .get(self.endpoint(USER_SERVICES_PATH))
-                .bearer_auth(credential),
-            false,
-            deadline,
-        )
-        .await
+        self.transport()
+            .user_services(credential.expose(), deadline)
+            .await
     }
 
     fn transport(&self) -> NyxidTransport<'_> {
@@ -252,7 +235,13 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
         owner: &SubjectId,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceConnectionMetadata>, ServiceConnectionError> {
-        self.catalog_metadata(owner, services).await
+        if services.is_empty() {
+            return Ok(Vec::new());
+        }
+        let credential = self.credential(owner).await?;
+        self.transport()
+            .catalog_metadata(credential.expose(), &self.browser_origin, services)
+            .await
     }
 
     async fn requirements(
@@ -278,7 +267,9 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
                 requirement_state(service, &rows) == ServiceRequirementState::Missing
                     && rows.iter().any(|row| row.has_catalog_slug(service))
             }) {
-                self.catalog_route_ids(&credential, deadline).await?
+                self.transport()
+                    .catalog_route_ids(credential.expose(), deadline)
+                    .await?
             } else {
                 BTreeMap::new()
             };

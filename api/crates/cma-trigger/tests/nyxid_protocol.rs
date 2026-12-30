@@ -268,12 +268,24 @@ async fn local_provider(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<
 async fn local_provider_responses(
     replies: Vec<(u16, Value)>,
 ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    local_provider_replies(
+        replies
+            .into_iter()
+            .map(|(status, body)| (None, status, body))
+            .collect(),
+    )
+    .await
+}
+
+async fn local_provider_replies(
+    mut replies: Vec<(Option<&'static str>, u16, Value)>,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
         let mut requests = Vec::new();
-        for (status, body) in replies {
+        while !replies.is_empty() {
             let (mut stream, _) =
                 tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
                     .await
@@ -292,7 +304,14 @@ async fn local_provider_responses(
                 .unwrap()
                 + 4;
             let headers = std::str::from_utf8(&received[..header_end]).unwrap();
-            requests.push(headers.lines().next().unwrap().to_owned());
+            let request = headers.lines().next().unwrap();
+            requests.push(request.to_owned());
+            let route = request.split_ascii_whitespace().nth(1).unwrap();
+            let reply = replies
+                .iter()
+                .position(|(path, _, _)| path.is_none_or(|path| path == route))
+                .expect("provider route has a fixture response");
+            let (_, status, body) = replies.remove(reply);
             let body_length: usize = headers
                 .lines()
                 .filter_map(|line| line.split_once(':'))
@@ -743,4 +762,187 @@ async fn provider_decode_preserves_limit_and_read_refusals() {
     );
     let complete = raw_response(2, b"{}").await;
     assert_eq!(decode::<Value>(complete).await.unwrap(), json!({}));
+}
+
+#[tokio::test]
+async fn catalog_projection_preserves_active_routes_and_exact_repairs() {
+    use cma_trigger::nyxid::NyxidTransport;
+    use cma_trigger::rules::{
+        nyxid_catalog_guidance, nyxid_catalog_keys_unique, nyxid_catalog_route, nyxid_catalog_text,
+        NyxidCatalogSetup,
+    };
+    use layer2_core::trigger_domain::{ServiceConnectionMetadata, ServiceConnectionMode::*};
+    use reqwest::{header::HeaderMap, Client, Url};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        panic!("catalog routes are not retried")
+    }
+
+    assert_eq!(nyxid_catalog_route(Some("key"), Some(false)), None);
+    assert_eq!(nyxid_catalog_route(Some("key"), Some(true)), Some("key"));
+    assert!(!nyxid_catalog_keys_unique(&["same", "same"]));
+    assert!(nyxid_catalog_keys_unique(&["first", "second"]));
+    assert!(!nyxid_catalog_text(&['x', ' '], 2, 128, true));
+    assert!(nyxid_catalog_text(&['x', ' '], 2, 256, false));
+    assert!(!nyxid_catalog_text(&['x', '\u{85}'], 3, 256, false));
+    let guidance = nyxid_catalog_guidance(Some("key"), "slug", None, Some(true), Some("http"));
+    assert_eq!(guidance.setup, NyxidCatalogSetup::Repair("key"));
+    assert_eq!(guidance.display, Some("slug"));
+
+    let client = Client::new();
+    let (url, calls) = local_provider_responses(vec![(
+        200,
+        json!({"services":[
+            {"id":"live", "slug":"same", "is_active":true},
+            {"id":"off", "slug":"same", "is_active":false},
+            {"id":"", "slug":"blank", "is_active":true},
+            {"id":null, "slug":"missing", "is_active":true}
+        ]}),
+    )])
+    .await;
+    let transport = NyxidTransport::new(&client, &url, no_retry);
+    assert_eq!(
+        transport
+            .catalog_route_ids("synthetic", Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap(),
+        std::collections::BTreeMap::from([("same".into(), "live".into())])
+    );
+    assert_eq!(calls.await.unwrap(), ["GET /api/v1/services HTTP/1.1"]);
+
+    let (url, calls) = local_provider_responses(vec![(
+        200,
+        json!({"services":[
+            {"id":"one", "slug":"same", "is_active":true},
+            {"id":"two", "slug":"same", "is_active":true}
+        ]}),
+    )])
+    .await;
+    let transport = NyxidTransport::new(&client, &url, no_retry);
+    assert_eq!(
+        transport
+            .catalog_route_ids("synthetic", Instant::now() + Duration::from_secs(5))
+            .await,
+        Err(ServiceConnectionError::Malformed(
+            "NyxID response was not usable".into()
+        ))
+    );
+    assert_eq!(calls.await.unwrap(), ["GET /api/v1/services HTTP/1.1"]);
+
+    let oversized = vec![json!({"id":"ignored", "slug":"same", "is_active":false}); 1001];
+    let (url, calls) = local_provider_responses(vec![(200, json!({"services": oversized}))]).await;
+    let transport = NyxidTransport::new(&client, &url, no_retry);
+    assert_eq!(
+        transport
+            .catalog_route_ids("synthetic", Instant::now() + Duration::from_secs(5))
+            .await,
+        Err(ServiceConnectionError::Malformed(
+            "NyxID response was not usable".into()
+        ))
+    );
+    assert_eq!(calls.await.unwrap(), ["GET /api/v1/services HTTP/1.1"]);
+
+    let catalog = json!({"services":[
+        {"slug":"hosted","name":"Hosted","service_type":"http","is_active":true},
+        {"slug":"manual","name":"Manual ","service_type":"ssh","is_active":true},
+        {"slug":"off","name":"Off","service_type":"ssh","is_active":false}
+    ]});
+    let rows = json!([{"id":"key/part","slug":"repair","is_active":true}]);
+    let (url, calls) = local_provider_replies(vec![
+        (Some("/api/v1/services"), 200, catalog),
+        (Some("/api/v1/user-services"), 200, rows),
+    ])
+    .await;
+    let transport = NyxidTransport::new(&client, &url, no_retry);
+    let expected = [
+        (
+            "repair",
+            Some("repair"),
+            Manual,
+            Some("https://nyx.example/keys/key%2Fpart"),
+        ),
+        ("hosted", Some("Hosted"), Hosted, None),
+        (
+            "manual",
+            Some("Manual "),
+            Manual,
+            Some("https://nyx.example/keys"),
+        ),
+        ("off", Some("Off"), Unknown, None),
+    ];
+    let services: Vec<_> = expected
+        .iter()
+        .map(|(service, ..)| ServiceId::new(*service))
+        .collect();
+    let result = transport
+        .catalog_metadata(
+            "synthetic",
+            &Url::parse("https://nyx.example").unwrap(),
+            &services,
+        )
+        .await;
+    let mut recorded = calls.await.unwrap();
+    recorded.sort_unstable();
+    assert_eq!(
+        recorded,
+        [
+            "GET /api/v1/services HTTP/1.1",
+            "GET /api/v1/user-services HTTP/1.1"
+        ]
+    );
+    assert_eq!(
+        result.unwrap(),
+        expected
+            .into_iter()
+            .map(
+                |(service, display, mode, setup)| ServiceConnectionMetadata {
+                    service: ServiceId::new(service),
+                    display_name: display.map(str::to_owned),
+                    connection_mode: mode,
+                    setup_url: setup.map(str::to_owned),
+                }
+            )
+            .collect::<Vec<_>>()
+    );
+
+    // Malformed evidence anywhere in the catalog refuses the snapshot.
+    let invalid_catalogs = [
+        json!({"services":[{"slug":"duplicate","name":"One"},{"slug":"duplicate","name":"Two"}]}),
+        json!({"services":[{"slug":"\u{2003}slug","name":"Name"}]}),
+        json!({"services":[{"slug":"slug","name":"\u{3000}"}]}),
+        json!({"services":[{"slug":"slug","name":"bad\u{85}name"}]}),
+        json!({"services":[{"slug":"é".repeat(65),"name":"Name"}]}),
+        json!({"services":[{"slug":"slug","name":"é".repeat(129)}]}),
+    ];
+    for catalog in invalid_catalogs {
+        let (url, calls) = local_provider_replies(vec![
+            (Some("/api/v1/services"), 200, catalog),
+            (Some("/api/v1/user-services"), 200, json!([])),
+        ])
+        .await;
+        let transport = NyxidTransport::new(&client, &url, no_retry);
+        assert_eq!(
+            transport
+                .catalog_metadata(
+                    "synthetic",
+                    &Url::parse("https://nyx.example").unwrap(),
+                    &[ServiceId::new("another")],
+                )
+                .await,
+            Err(ServiceConnectionError::Malformed(
+                "NyxID response was not usable".into()
+            ))
+        );
+        let mut paths = calls.await.unwrap();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                "GET /api/v1/services HTTP/1.1",
+                "GET /api/v1/user-services HTTP/1.1"
+            ]
+        );
+    }
 }

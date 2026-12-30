@@ -2,15 +2,24 @@ use std::collections::BTreeMap;
 
 use layer2_core::trigger_domain::{ServiceConnectionMetadata, ServiceConnectionMode};
 
+use crate::rules::{
+    nyxid_catalog_guidance, nyxid_catalog_keys_unique, nyxid_catalog_route, nyxid_catalog_text,
+    nyxid_user_service_rows_allowed, NyxidCatalogSetup,
+};
+use cma_types::ServiceId;
+use reqwest::{Response, Url};
+use serde::Deserialize;
+use tokio::time::Instant;
+
 use super::{
-    decode, malformed, selected_service, Deserialize, NyxidServiceConnectionBroker, SecretValue,
-    ServiceConnectionError, ServiceId, SubjectId,
+    protocol::{bounded_user_services, malformed, selected_service, UserServiceRow},
+    response::decode,
+    transport::NyxidTransport,
+    ServiceConnectionError,
 };
 
-pub(super) mod requestable;
-
-const CATALOG_PATH: &str = "/api/v1/services";
-const MAX_CATALOG_ROWS: usize = 1_000;
+pub const CATALOG_PATH: &str = "/api/v1/services";
+const USER_SERVICES_PATH: &str = "/api/v1/user-services";
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -39,48 +48,71 @@ struct RouteIdentity {
     is_active: Option<bool>,
 }
 
-impl NyxidServiceConnectionBroker {
-    pub(super) async fn catalog_route_ids(
+impl NyxidTransport<'_> {
+    pub async fn user_services(
         &self,
-        credential: &SecretValue,
-        deadline: tokio::time::Instant,
+        credential: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
+        let response = self.user_services_response(credential, deadline).await?;
+        bounded_user_services(decode(response).await?)
+    }
+
+    pub async fn user_services_response(
+        &self,
+        credential: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Response, ServiceConnectionError> {
+        self.send(
+            self.http
+                .get(self.endpoint(USER_SERVICES_PATH))
+                .bearer_auth(credential),
+            false,
+            deadline,
+        )
+        .await
+    }
+
+    pub async fn catalog_route_ids(
+        &self,
+        credential: &str,
+        deadline: Instant,
     ) -> Result<BTreeMap<String, String>, ServiceConnectionError> {
         let response = self
             .send(
                 self.http
                     .get(self.endpoint(CATALOG_PATH))
-                    .bearer_auth(credential.expose()),
+                    .bearer_auth(credential),
                 false,
                 Some(deadline),
             )
             .await?;
         let catalog = decode::<RouteCatalog>(response).await?;
-        if catalog.services.len() > MAX_CATALOG_ROWS {
+        if !nyxid_user_service_rows_allowed(catalog.services.len()) {
             return Err(malformed());
         }
-        let mut route_ids = BTreeMap::new();
-        for row in catalog.services {
-            if let Some(id) = row
-                .id
-                .filter(|id| !id.is_empty() && row.is_active == Some(true))
-            {
-                if route_ids.insert(row.slug, id).is_some() {
-                    return Err(malformed());
-                }
-            }
-        }
-        Ok(route_ids)
+        let routes: Vec<_> = catalog
+            .services
+            .into_iter()
+            .filter_map(|row| {
+                row.id
+                    .filter(|id| nyxid_catalog_route(Some(id), row.is_active).is_some())
+                    .map(|id| (row.slug, id))
+            })
+            .collect();
+        require_unique_slugs(routes.iter().map(|(slug, _)| slug.as_str()).collect())?;
+        Ok(routes.into_iter().collect())
     }
 
-    pub(super) async fn catalog_metadata(
+    pub async fn catalog_metadata(
         &self,
-        owner: &SubjectId,
+        credential: &str,
+        browser_origin: &Url,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceConnectionMetadata>, ServiceConnectionError> {
         if services.is_empty() {
             return Ok(Vec::new());
         }
-        let credential = self.credential(owner).await?;
         // Both owner-bound reads use the same resolved credential. Neither
         // depends on the other's response; retain catalog-first decode errors
         // and validate both before projecting any connection metadata.
@@ -90,79 +122,90 @@ impl NyxidServiceConnectionBroker {
                     .send(
                         self.http
                             .get(self.endpoint(CATALOG_PATH))
-                            .bearer_auth(credential.expose()),
+                            .bearer_auth(credential),
                         false,
                         None,
                     )
                     .await?;
                 decode::<Catalog>(response).await
             },
-            self.user_services(&credential, None),
+            self.user_services(credential, None),
         );
         let catalog = catalog?;
         let connections = connections?;
-        if catalog.services.len() > MAX_CATALOG_ROWS {
+        if !nyxid_user_service_rows_allowed(catalog.services.len()) {
             return Err(malformed());
         }
-        let mut by_slug = BTreeMap::new();
         for row in &catalog.services {
-            if row.slug.trim().is_empty()
-                || row.slug.len() > 128
-                || row.slug.trim() != row.slug
-                || row.slug.chars().any(char::is_control)
-                || row.name.trim().is_empty()
-                || row.name.len() > 256
-                || row.name.chars().any(char::is_control)
-                || by_slug.insert(row.slug.as_str(), row).is_some()
+            if !valid_catalog_text(&row.slug, 128, true)
+                || !valid_catalog_text(&row.name, 256, false)
             {
                 return Err(malformed());
             }
         }
-        let mut setup_url = self.browser_origin.clone();
+        require_unique_slugs(
+            catalog
+                .services
+                .iter()
+                .map(|row| row.slug.as_str())
+                .collect(),
+        )?;
+        let by_slug: BTreeMap<_, _> = catalog
+            .services
+            .iter()
+            .map(|row| (row.slug.as_str(), row))
+            .collect();
+        let mut setup_url = browser_origin.clone();
         setup_url.set_path("/keys");
-        Ok(services
+        services
             .iter()
             .map(|service| {
                 let existing = selected_service(service, &connections);
                 let slug = existing.map_or(service.as_str(), |connection| connection.slug.as_str());
                 let row = by_slug.get(slug);
-                if let Some(connection) = existing {
-                    // Repair the exact binding used by this launch. Creating another
-                    // hosted connection could leave the broken binding in place.
-                    let mut repair = setup_url.clone();
-                    repair
-                        .path_segments_mut()
-                        .expect("HTTPS browser origin")
-                        .push(&connection.id);
-                    return ServiceConnectionMetadata {
-                        service: service.clone(),
-                        display_name: row
-                            .map(|row| row.name.clone())
-                            .or_else(|| Some(slug.to_owned())),
-                        connection_mode: ServiceConnectionMode::Manual,
-                        setup_url: Some(repair.to_string()),
-                    };
-                }
-                let connection_mode = match row
-                    .filter(|row| row.is_active == Some(true))
-                    .and_then(|row| row.service_type.as_deref())
-                {
-                    Some("http") => ServiceConnectionMode::Hosted,
-                    Some("ssh") => ServiceConnectionMode::Manual,
-                    _ => ServiceConnectionMode::Unknown,
+                let guidance = nyxid_catalog_guidance(
+                    existing.map(|connection| connection.id.as_str()),
+                    slug,
+                    row.map(|row| row.name.as_str()),
+                    row.and_then(|row| row.is_active),
+                    row.and_then(|row| row.service_type.as_deref()),
+                );
+                let (connection_mode, setup_url) = match guidance.setup {
+                    NyxidCatalogSetup::Repair(id) => {
+                        let mut repair = setup_url.clone();
+                        repair
+                            .path_segments_mut()
+                            .map_err(|_| malformed())?
+                            .push(id);
+                        (ServiceConnectionMode::Manual, Some(repair.to_string()))
+                    }
+                    NyxidCatalogSetup::Manual => {
+                        (ServiceConnectionMode::Manual, Some(setup_url.to_string()))
+                    }
+                    NyxidCatalogSetup::Hosted => (ServiceConnectionMode::Hosted, None),
+                    NyxidCatalogSetup::Unknown => (ServiceConnectionMode::Unknown, None),
                 };
-                ServiceConnectionMetadata {
+                Ok(ServiceConnectionMetadata {
                     service: service.clone(),
-                    display_name: row.map(|row| row.name.clone()),
+                    display_name: guidance.display.map(str::to_owned),
                     connection_mode,
-                    setup_url: (connection_mode == ServiceConnectionMode::Manual)
-                        .then(|| setup_url.to_string()),
-                }
+                    setup_url,
+                })
             })
-            .collect())
+            .collect()
     }
 }
 
-#[cfg(test)]
-#[path = "catalog_tests.rs"]
-mod tests;
+fn valid_catalog_text(value: &str, limit: usize, trimmed: bool) -> bool {
+    let characters: Vec<_> = value.chars().take(limit + 1).collect();
+    nyxid_catalog_text(&characters, value.len(), limit, trimmed)
+}
+
+fn require_unique_slugs(mut slugs: Vec<&str>) -> Result<(), ServiceConnectionError> {
+    slugs.sort_unstable();
+    if nyxid_catalog_keys_unique(&slugs) {
+        Ok(())
+    } else {
+        Err(malformed())
+    }
+}

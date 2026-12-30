@@ -1532,4 +1532,58 @@ pub fn check_nyxid_body_failure() {
     assert(interrupted == 2);
 }
 
+pub fn check_nyxid_catalog_route() {
+    let inactive = nyxid_catalog_route(Some("canonical"), Some(false));
+    assert(inactive is None); // checks nyxid_catalog_route_result with check_nyxid_catalog_route in catalog_projection_preserves_active_routes_and_exact_repairs
+    let valid = nyxid_catalog_route(Some("canonical"), Some(true));
+    assert(valid == Some("canonical"));
+    let no_id = nyxid_catalog_route(None, Some(true));
+    assert(no_id is None);
+}
+
+pub fn check_nyxid_catalog_keys() {
+    let slug = "slug";
+    let duplicate = [slug, slug];
+    assert(duplicate@[0] == slug && duplicate@[1] == slug);
+    assert(nyxid_catalog_keys_grouped(duplicate@));
+    let wrong = nyxid_catalog_keys_unique(&duplicate);
+    assert(!wrong); // checks nyxid_catalog_keys_result with check_nyxid_catalog_keys in catalog_projection_preserves_active_routes_and_exact_repairs
+    let one = [slug];
+    assert(nyxid_catalog_keys_grouped(one@));
+    let valid = nyxid_catalog_keys_unique(&one);
+    assert(valid);
+}
+
+pub fn check_nyxid_catalog_text() {
+    let edge: [char;2] = ['x', ' '];
+    assert(edge@[0] == 'x' && edge@[1] == ' ');
+    let slug = nyxid_catalog_text(&edge, 2, 128, true);
+    assert(!slug); // checks nyxid_catalog_text_result with check_nyxid_catalog_text in catalog_projection_preserves_active_routes_and_exact_repairs
+    assert forall|j:int| 0 <= j < 2 implies 32 <= (#[trigger] edge@[j]) as u32 <= 126 by {
+        if j == 0 {} else { assert(j == 1); }
+    }
+    assert(!launch_whitespace(edge@[0] as u32));
+    assert(launch_text_has_nonblank(&edge));
+    assert forall|j:int| 0 <= j < 2 implies #[trigger] nyxid_catalog_scalar(edge@, j, false) by {
+        if j == 0 {} else { assert(j == 1); }
+    }
+    let name = nyxid_catalog_text(&edge, 2, 256, false);
+    assert(name);
+    let one: [char;1] = ['é'];
+    let oversized = nyxid_catalog_text(&one, 2, 1, false);
+    assert(!oversized);
+}
+
+pub fn check_nyxid_catalog_guidance() {
+    let repaired = nyxid_catalog_guidance(Some("key"), "slug", None, Some(true), Some("http"));
+    assert(repaired.setup == NyxidCatalogSetup::Repair("key")); // checks nyxid_catalog_guidance_result with check_nyxid_catalog_guidance in catalog_projection_preserves_active_routes_and_exact_repairs
+    assert(repaired.display == Some("slug"));
+    let hosted = nyxid_catalog_guidance(None, "slug", Some("Name"), Some(true), Some("http"));
+    assert(hosted.setup is Hosted);
+    assert(hosted.display == Some("Name"));
+    let inactive = nyxid_catalog_guidance(None, "slug", Some("Name"), Some(false), Some("ssh"));
+    assert(inactive.setup is Unknown);
+    assert(inactive.display == Some("Name"));
+}
+
 }
