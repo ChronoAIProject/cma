@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_agent_rules.rs
++++ b/src/fenced_timeout/stop_agent_rules.rs
+@@ -58,3 +58,3 @@
+     match observed {
+-        StopDispatch::CustodyLost => None,
++        StopDispatch::CustodyLost => Some(StopReply::TimedOut),
+         StopDispatch::Reply(reply) => Some(reply),

@@ -751,3 +751,5 @@ mod provision_sandbox_client;
 mod image_update_client;
 #[path = "retire_sandbox_client.rs"]
 mod retire_sandbox_client;
+#[path = "stop_agent_client.rs"]
+mod stop_agent_client;

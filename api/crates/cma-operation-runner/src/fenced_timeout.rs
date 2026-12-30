@@ -14,6 +14,8 @@ pub mod retire_sandbox;
 pub mod retire_sandbox_rules;
 pub mod revive;
 pub mod revive_rules;
+pub mod stop_agent;
+pub mod stop_agent_rules;
 
 pub use context::{
     projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,

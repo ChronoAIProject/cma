@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_agent_rules.rs
++++ b/src/fenced_timeout/stop_agent_rules.rs
+@@ -38,3 +38,3 @@
+         StopReply::Accepted(reply) => StopAction::Settle { lease, reply },
+-        StopReply::StaleFence => StopAction::StaleFence,
++        StopReply::StaleFence => StopAction::Superseded,
+         StopReply::AccessRevoked => StopAction::Superseded,

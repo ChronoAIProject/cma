@@ -7,6 +7,7 @@ mod provision_sandbox;
 mod retained_pause;
 mod retained_revive;
 mod retire_sandbox;
+mod stop_agent;
 mod startup_open_ready;
 
 #[test]
