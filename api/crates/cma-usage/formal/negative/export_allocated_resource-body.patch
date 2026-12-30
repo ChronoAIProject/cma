@@ -1,7 +1,7 @@
 --- a/src/usage_export/completeness_rules.rs
 +++ b/src/usage_export/completeness_rules.rs
-@@ -75,3 +75,3 @@
-     match dimension {
--        Dimension::Cpu | Dimension::Memory if running => Some(AllocatedResource::Runtime),
-+        Dimension::Cpu if running => Some(AllocatedResource::Runtime),
-         Dimension::Disk if disk_gib > 0 => Some(AllocatedResource::Home),
+@@ -84,3 +84,3 @@
+ ) -> Option<AllocatedResource> {
+-    if running && matches!(dimension, Dimension::Cpu | Dimension::Memory) {
++    if running && matches!(dimension, Dimension::Cpu) {
+         Some(AllocatedResource::Runtime)

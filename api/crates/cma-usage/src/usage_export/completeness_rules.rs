@@ -82,10 +82,12 @@ pub fn allocated_resource(
     running: bool,
     disk_gib: u32,
 ) -> Option<AllocatedResource> {
-    match dimension {
-        Dimension::Cpu | Dimension::Memory if running => Some(AllocatedResource::Runtime),
-        Dimension::Disk if disk_gib > 0 => Some(AllocatedResource::Home),
-        _ => None,
+    if running && matches!(dimension, Dimension::Cpu | Dimension::Memory) {
+        Some(AllocatedResource::Runtime)
+    } else if disk_gib > 0 && matches!(dimension, Dimension::Disk) {
+        Some(AllocatedResource::Home)
+    } else {
+        None
     }
 }
 
