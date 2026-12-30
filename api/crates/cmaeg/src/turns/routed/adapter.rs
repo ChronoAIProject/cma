@@ -248,7 +248,10 @@ impl ExecutionPort for HttpExecutionPort {
     }
     fn support(&self, binding: &ProviderBinding) -> RecoverySupport {
         RecoverySupport {
-            exact_body_idempotency: false,
+            exact_body_idempotency: self
+                .providers
+                .supports_exact_body_idempotency(&binding.slug)
+                .unwrap_or(false),
             response_replay: self
                 .providers
                 .supports_response_replay(&binding.slug)
