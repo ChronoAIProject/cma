@@ -4,6 +4,7 @@ mod command_lane_client;
 mod command_reconcile_heads_client;
 mod command_records_client;
 mod command_reservation_fence_client;
+mod command_review_page_client;
 mod command_settlement_readback_client;
 mod conversation_admission_client;
 mod conversation_capacity_prefix_client;

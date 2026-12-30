@@ -13,6 +13,7 @@ pub mod command_lane;
 pub mod command_reconcile_heads;
 pub mod command_records;
 pub mod command_reservation_fence;
+pub mod command_review_page;
 pub mod command_settlement_readback;
 pub mod conversation_admission;
 pub mod conversation_capacity_prefix;

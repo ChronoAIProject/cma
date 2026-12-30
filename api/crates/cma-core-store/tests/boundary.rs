@@ -10,6 +10,8 @@ mod command_reconcile_heads;
 mod command_records;
 #[path = "boundary/command_reservation_fence.rs"]
 mod command_reservation_fence;
+#[path = "boundary/command_review_page.rs"]
+mod command_review_page;
 #[path = "boundary/command_settlement_readback.rs"]
 mod command_settlement_readback;
 #[path = "boundary/conversation_admission.rs"]
