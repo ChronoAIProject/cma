@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules_spec.rs
++++ b/src/report_authority_rules_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    accepted <==> (live.is_none()
++    accepted ==> (live.is_none()
+         || (live matches Some(Some(owner)) && owner.spec_bytes() == retained.spec_bytes()))

@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::measured_capture::ledger::MeasuredLedger;
+use cma_usage::report_authority_rules::receipt_owner_matches;
 use layer2_core::sandbox_metrics::{FrozenEvidenceReceipt, ReceiptQuery, Scope};
 use mongodb::options::ReadConcern;
 
@@ -41,10 +42,8 @@ impl ReportingStore {
             .map_err(unavailable)?;
         // Retired history remains readable while retained usage owns it. A
         // live Sandbox whose ownership changed cannot attest to the old scope.
-        if current
-            .as_ref()
-            .is_some_and(|row| row.get_str("owner").ok() != Some(owner))
-        {
+        let live_owner = current.as_ref().map(|row| row.get_str("owner").ok());
+        if !receipt_owner_matches(owner, live_owner) {
             return Err(MetricsError::NotFound);
         }
         let evidence = MeasuredLedger::new(&self.db)

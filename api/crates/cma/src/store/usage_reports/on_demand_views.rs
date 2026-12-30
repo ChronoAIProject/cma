@@ -1,8 +1,10 @@
 //! Unlisted selections use ordinary bounded jobs, without retained pointers.
 use super::*;
+use cma_usage::report_authority_rules::{
+    on_demand_identity, on_demand_job, on_demand_view, OnDemandJob,
+};
 use layer2_core::sandbox_metrics::{
-    RefreshState, Report, ReportStatus, ReportView, Scope, ViewRefresh, ViewSelection,
-    REPORT_TTL_SECONDS,
+    RefreshState, Report, ReportView, Scope, ViewRefresh, ViewSelection, REPORT_TTL_SECONDS,
 };
 
 impl ReportingStore {
@@ -24,34 +26,32 @@ impl ReportingStore {
                 }
                 result => result?,
             };
-            let generated_at = match report.status {
-                // Ordinary completion atomically sets expires_at to completion
-                // time + TTL. Claim/admission as_of is not completion time.
-                ReportStatus::Ready => Some(
-                    report
-                        .expires_at
-                        .checked_sub(REPORT_TTL_SECONDS)
-                        .ok_or(MetricsError::Unavailable)?,
-                ),
-                ReportStatus::Pending => None,
-                ReportStatus::Failed => return Err(MetricsError::Unavailable),
-            };
+            // Ordinary completion sets expires_at to completion time plus the TTL.
+            let view = on_demand_view(
+                (&report.status).into(),
+                report.expires_at,
+                REPORT_TTL_SECONDS,
+                at,
+                self.view_policy.freshness_seconds,
+            )
+            .ok_or(MetricsError::Unavailable)?;
             return Ok(ReportView {
                 schema_version: 1,
                 window: selection.window,
                 requested_range: selection.query.range(),
-                generated_at,
-                stale: generated_at.is_some_and(|completed| {
-                    at.saturating_sub(completed) >= self.view_policy.freshness_seconds
-                }),
+                generated_at: view.generated_at,
+                stale: view.stale,
                 refresh: ViewRefresh {
-                    state: if generated_at.is_some() {
+                    state: if view.generated_at.is_some() {
                         RefreshState::Idle
                     } else {
                         RefreshState::Pending
                     },
-                    report_id: generated_at.is_none().then(|| report.report_id.clone()),
-                    retry_after_seconds: if generated_at.is_some() { 0 } else { 2 },
+                    report_id: view
+                        .generated_at
+                        .is_none()
+                        .then(|| report.report_id.clone()),
+                    retry_after_seconds: view.retry_after_seconds,
                 },
                 report,
             });
@@ -75,25 +75,24 @@ impl ReportingStore {
             .map_err(unavailable)?;
         if let Some(document) = &previous {
             let report: Report = decode(document)?;
-            if !selection.matches(scope, &report)?
-                || document.get_str("principal").ok() != Some(&scope.principal)
-                || document.get_bool("admin").ok() != Some(scope.admin)
-                || document.contains_key("kind")
-            {
-                return Err(MetricsError::Unavailable);
-            }
-            if report.expires_at > at {
-                match report.status {
-                    ReportStatus::Pending => return Ok(report),
-                    ReportStatus::Ready if !selection.refresh => return Ok(report),
-                    // Observing failure never silently starts another job.
-                    // A deliberate refresh may replace it; its old ID remains
-                    // terminal and cannot become the new attempt.
-                    ReportStatus::Failed if !selection.refresh => {
-                        return Err(MetricsError::Unavailable);
-                    }
-                    _ => {}
-                }
+            let identity_matches = on_demand_identity(
+                selection.matches(scope, &report)?,
+                &scope.principal,
+                scope.admin,
+                document.get_str("principal").ok(),
+                document.get_bool("admin").ok(),
+                document.contains_key("kind"),
+            );
+            match on_demand_job(
+                identity_matches,
+                report.expires_at,
+                at,
+                (&report.status).into(),
+                selection.refresh,
+            ) {
+                OnDemandJob::Reuse => return Ok(report),
+                OnDemandJob::Unavailable => return Err(MetricsError::Unavailable),
+                OnDemandJob::Start => {}
             }
         }
         self.admit_new(

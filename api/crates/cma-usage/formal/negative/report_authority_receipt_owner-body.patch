@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules.rs
++++ b/src/report_authority_rules.rs
+@@ -15,3 +15,3 @@
+     match live {
+-        None => true,
++        None => false,
+         Some(owner) => retained_text_matches(owner, retained),

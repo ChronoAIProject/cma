@@ -6,6 +6,7 @@ mod usage_export;
 mod measured_publication;
 mod completeness_publication;
 mod allocated_delivery;
+mod report_authority;
 
 use cma_usage::*;
 use vstd::prelude::*;

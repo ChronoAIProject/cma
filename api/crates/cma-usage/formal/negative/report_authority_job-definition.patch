@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules_spec.rs
++++ b/src/report_authority_rules_spec.rs
+@@ -25,3 +25,3 @@
+             && (status is Pending || (status is Ready && !refresh)),
+-        OnDemandJob::Start => identity_matches && (expires <= at || (refresh && !(status is Pending))),
++        OnDemandJob::Start => identity_matches && (expires <= at || (refresh && !(status is Pending)) || status is Failed),
+         OnDemandJob::Unavailable => !identity_matches || (expires > at && status is Failed && !refresh),

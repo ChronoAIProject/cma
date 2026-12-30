@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules_spec.rs
++++ b/src/report_authority_rules_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    !accepted <==> !query_matches || has_kind || job_admin != Some(admin)
++    !accepted ==> !query_matches || has_kind || job_admin != Some(admin)
+         || !(job_principal matches Some(owner) && owner.spec_bytes() == principal.spec_bytes())
