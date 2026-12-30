@@ -15,6 +15,71 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+#[test]
+fn displaced_claim_wakes_the_retained_assignment_before_considering_release() {
+    use super::acquire::{displaced_claim_action, DisplacedClaimAction};
+    use layer2_core::agent_ownership::WorkScope;
+    use layer2_core::sandbox::lifecycle::SandboxStatus;
+
+    let scope = || WorkScope {
+        member_instance_id: "lease-member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[7, 9],
+        placement_revision: 20,
+    };
+    assert_eq!(
+        displaced_claim_action(Some(scope()), "lease-member", 7, MajorOpKind::Turn),
+        DisplacedClaimAction::Wake,
+    );
+    for (placement, member, shard) in [
+        (Some(scope()), "different-member", 7),
+        (Some(scope()), "lease-member", 8),
+        (None, "lease-member", 7),
+    ] {
+        assert_eq!(
+            displaced_claim_action(placement, member, shard, MajorOpKind::ReviveSandbox),
+            DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving),
+        );
+    }
+    assert_eq!(
+        displaced_claim_action(None, "lease-member", 7, MajorOpKind::Turn),
+        DisplacedClaimAction::Ignore,
+    );
+}
+
+#[test]
+fn sandbox_worker_uses_only_the_persisted_status_of_each_sandbox_operation() {
+    use layer2_core::sandbox::lifecycle::SandboxStatus;
+
+    for (kind, status) in [
+        (
+            MajorOpKind::ClaimPreparedSandbox,
+            SandboxStatus::Provisioning,
+        ),
+        (MajorOpKind::ProvisionSandbox, SandboxStatus::Provisioning),
+        (MajorOpKind::PauseSandbox, SandboxStatus::Pausing),
+        (MajorOpKind::ReviveSandbox, SandboxStatus::Reviving),
+        (MajorOpKind::UpdateSandboxImage, SandboxStatus::Rotating),
+        (MajorOpKind::RetireSandbox, SandboxStatus::Retiring),
+    ] {
+        assert_eq!(persisted_sandbox_status(kind).unwrap(), status);
+    }
+    for kind in [
+        MajorOpKind::CreateWorkspace,
+        MajorOpKind::RemoveWorkspace,
+        MajorOpKind::StartAgent,
+        MajorOpKind::Turn,
+        MajorOpKind::StopAgent,
+        MajorOpKind::RestartAgent,
+        MajorOpKind::DeleteAgent,
+    ] {
+        assert_eq!(
+            persisted_sandbox_status(kind).unwrap_err(),
+            SandboxStoreError::InvalidTransaction("Sandbox worker received a child operation"),
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn expired_effect_authority_never_polls_runtime_io() {
     let expired = run_until(Instant::now(), async {

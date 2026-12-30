@@ -7,6 +7,7 @@ use cma_operation_runner::receiver::{
     ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
+use layer2_core::sandbox::lifecycle::SandboxStatus;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use super::reuse::resolve_server_clock;
@@ -19,6 +20,32 @@ fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DisplacedClaimAction {
+    Ignore,
+    Wake,
+    ReleaseThenWake(SandboxStatus),
+}
+
+pub(super) fn displaced_claim_action(
+    scope: Option<WorkScope<'_>>,
+    lease_member: &str,
+    shard: u16,
+    kind: MajorOpKind,
+) -> DisplacedClaimAction {
+    let still_owns_shard = scope.is_some_and(|scope| {
+        scope.member_instance_id == lease_member && scope.buckets.binary_search(&shard).is_ok()
+    });
+    if still_owns_shard {
+        DisplacedClaimAction::Wake
+    } else {
+        match persisted_sandbox_status(kind) {
+            Ok(status) => DisplacedClaimAction::ReleaseThenWake(status),
+            Err(_) => DisplacedClaimAction::Ignore,
+        }
+    }
+}
+
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
     pub(in crate::sandbox::worker::scheduling) async fn handle_displaced_claim(
         &self,
@@ -29,21 +56,19 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         if placement_accepts(routing, candidate) {
             return;
         }
-        let still_owns_shard = routing
-            .snapshot(Instant::now())
-            .and_then(|view| {
-                view.work_scope().map(|scope| {
-                    scope.member_instance_id == claim.lease.owner_member
-                        && scope.buckets.binary_search(&candidate.shard_id).is_ok()
-                })
-            })
-            .unwrap_or(false);
-        if still_owns_shard {
-            self.store.notify_sandbox_admitted(&claim.sandbox_id);
-            return;
-        }
-        let Ok(status) = persisted_sandbox_status(claim.lease.op_kind) else {
-            return;
+        let view = routing.snapshot(Instant::now());
+        let status = match displaced_claim_action(
+            view.as_ref().and_then(|view| view.work_scope()),
+            &claim.lease.owner_member,
+            candidate.shard_id,
+            claim.lease.op_kind,
+        ) {
+            DisplacedClaimAction::Ignore => return,
+            DisplacedClaimAction::Wake => {
+                self.store.notify_sandbox_admitted(&claim.sandbox_id);
+                return;
+            }
+            DisplacedClaimAction::ReleaseThenWake(status) => status,
         };
         let phases = self.store.sandbox_phases(status.as_str());
         match phases.release_displaced_operation_lease(claim).await {
