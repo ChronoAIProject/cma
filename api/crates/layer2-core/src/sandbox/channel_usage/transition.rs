@@ -218,7 +218,7 @@ pub(super) fn apply(
             });
         }
         ChannelUsageChange::Use { binding_id } | ChannelUsageChange::Detach { binding_id } => {
-            if !opaque(binding_id) {
+            if !validation_rules::retained_channel_identifier(binding_id) {
                 return Err(invalid());
             }
             let position = after
