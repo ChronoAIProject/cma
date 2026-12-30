@@ -5,10 +5,14 @@ use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 mod admission;
+mod associations;
 mod commands;
 mod key_classification;
 mod readback;
 
+pub use associations::{
+    association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
+};
 pub use commands::{BindingFenceStore, FenceError};
 pub use key_classification::{
     require_history_barrier, BindingKeyHistory, BindingKeyReader, CurrentOrBarrier,

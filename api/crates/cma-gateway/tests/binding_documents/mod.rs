@@ -427,3 +427,34 @@ fn binding_save_documents_pin_schema_fence_and_retained_key_order() {
         Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
     ));
 }
+
+#[test]
+fn gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy() {
+    use cma_gateway::binding_store::{
+        association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
+    };
+    use mongodb::bson::doc;
+
+    let owner = SubjectId::new("owner");
+    let agent = AgentId("agt_fixture".into());
+    assert_eq!(
+        association_page_filter(&owner, &agent, None),
+        doc! {"record.owner": "owner", "record.agent_id": "agt_fixture"}
+    );
+    assert_eq!(
+        association_page_filter(&owner, &agent, Some("after")),
+        doc! {"record.owner": "owner", "record.agent_id": "agt_fixture", "_id": {"$gt": "after"}}
+    );
+    assert_eq!(
+        tool_owner_agent_filter("owner", "agt_fixture"),
+        doc! {"record.owner": "owner", "record.agent_id": "agt_fixture", "record.borrowed": {"$ne": true}}
+    );
+    assert_eq!(
+        tool_generation_agent_filter("binding-fixture", 7, "agt_fixture").unwrap(),
+        doc! {"binding_id": "binding-fixture", "generation": 7_i64, "record.agent_id": "agt_fixture", "record.borrowed": {"$ne": true}}
+    );
+    assert!(matches!(
+        tool_generation_agent_filter("binding-fixture", u64::MAX, "agt_fixture"),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
+    ));
+}

@@ -8,6 +8,7 @@ use crate::store::{
     resource_access::ReadError,
     sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS},
 };
+use cma_gateway::binding_store::association_page_filter as query;
 use layer2_core::{
     resource_access::ResourceAccessStoreError,
     sandbox::{provider_associations::*, store::PageRequest},
@@ -20,13 +21,6 @@ pub(super) const INDEX: &str = "owner_agent_association";
 #[cfg(test)]
 pub(super) fn index_keys() -> Document {
     doc! {"record.owner": 1, "record.agent_id": 1, "_id": 1}
-}
-fn query(owner: &SubjectId, id: &AgentId, after: Option<&str>) -> Document {
-    let mut query = doc! {"record.owner": owner.as_str(), "record.agent_id": id.as_str()};
-    if let Some(after) = after {
-        query.insert("_id", doc! {"$gt": after});
-    }
-    query
 }
 #[derive(Debug)]
 pub(super) enum Error {
