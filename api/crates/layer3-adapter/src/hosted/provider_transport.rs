@@ -380,6 +380,7 @@ mod native_pool;
 mod open;
 #[path = "provider_ownership.rs"]
 mod ownership;
+pub use ownership::with_pinned_sandbox_owner_renewal;
 
 #[path = "native_status.rs"]
 mod native_status;

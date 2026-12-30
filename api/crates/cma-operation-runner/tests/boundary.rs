@@ -280,3 +280,6 @@ mod removal_receipt;
 
 #[path = "boundary/writer.rs"]
 mod writer;
+
+#[path = "boundary/receiver_renewal.rs"]
+mod receiver_renewal;

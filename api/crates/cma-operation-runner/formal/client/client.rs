@@ -375,3 +375,6 @@ pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimReque
 include!("workspace_client.rs");
 
 include!("removal_client.rs");
+
+#[path = "receiver_renewal.rs"]
+mod receiver_renewal;

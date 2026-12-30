@@ -15,6 +15,7 @@ mod cache;
 mod sandbox;
 use cache::attempt_deadline;
 pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
+pub use sandbox::with_pinned_sandbox_owner_renewal;
 
 const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);

@@ -184,7 +184,7 @@ async fn in_flight_renewal_keeps_receiver_effect_alive_past_single_lease() {
         move |previous| async move {
             renewals_ref.fetch_add(1, Ordering::SeqCst);
             let renewed = confirm_on_port(port_ref, handle_ref, owner_ref).await;
-            validate_renewed_receiver(receiver_ref, &renewed, previous, true)
+            receiver_ref.renewed_deadline_for_test(&renewed, previous, true)
         },
     )
     .await;
@@ -246,7 +246,7 @@ async fn failed_in_flight_renewal_promptly_aborts_receiver_effect() {
                 return None;
             }
             let renewed = confirm_on_port(port_ref, handle_ref, owner_ref).await;
-            validate_renewed_receiver(receiver_ref, &renewed, previous, true)
+            receiver_ref.renewed_deadline_for_test(&renewed, previous, true)
         },
     )
     .await;
@@ -276,17 +276,14 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         valid_until: next_until,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &matching, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&matching, pinned.valid_until, true),
         Some(next_until)
     );
     assert_eq!(
-        validate_renewed_receiver(&pinned, &matching, pinned.valid_until, false),
+        pinned.renewed_deadline_for_test(&matching, pinned.valid_until, false),
         None
     );
-    assert_eq!(
-        validate_renewed_receiver(&pinned, &matching, now, true),
-        None
-    );
+    assert_eq!(pinned.renewed_deadline_for_test(&matching, now, true), None);
     let different_epoch = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: SandboxOwnerAcknowledgement {
@@ -295,7 +292,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         valid_until: next_until,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &different_epoch, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&different_epoch, pinned.valid_until, true),
         None
     );
     let different_handle = ConfirmedSandboxReceiver {
@@ -304,7 +301,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         valid_until: next_until,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &different_handle, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&different_handle, pinned.valid_until, true),
         None
     );
 }
@@ -486,6 +483,18 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         initial_receiver: Arc::default(),
     };
     reads.lock().unwrap().clear();
+    assert!(scope
+        .confirm_committed_receiver(&claim, &handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        *reads.lock().unwrap(),
+        ["aggregate", "aggregate", "aggregate"],
+        "fresh confirmation retains all three observations",
+    );
+
+    reads.lock().unwrap().clear();
     let renewed = scope
         .renew_receiver(&claim, &pinned, pinned.valid_until)
         .await
@@ -493,7 +502,8 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
     assert!(renewed > pinned.valid_until);
     assert_eq!(
         *reads.lock().unwrap(),
-        ["aggregate", "aggregate", "aggregate"]
+        ["aggregate", "aggregate"],
+        "the pinned renewal observes the exact operation before and after the HTTP exchange",
     );
 
     rows.update_one(

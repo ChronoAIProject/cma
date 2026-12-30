@@ -1,0 +1,9 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -7,5 +7,5 @@
+         result: bool,
+     ) -> bool {
+-        result == (0 < previous_ns && 0 < candidate_ns && runtime_expiry_ns < grant_ns)
++        result ==> (0 < previous_ns && 0 < candidate_ns && runtime_expiry_ns < grant_ns)
+     }
+ }

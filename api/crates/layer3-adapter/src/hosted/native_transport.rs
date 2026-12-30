@@ -428,6 +428,40 @@ impl ProviderHostedControlTransport {
             lease,
         })
     }
+
+    // formal: blocked — HTTP and transport locks keep a request on the exclusive stream without reconnecting. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_never_reconnects_after_its_challenge
+    pub(super) async fn native_http_on_checked_out(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        lease: &mut NativeLease,
+        url: url::Url,
+        body: Vec<u8>,
+        limit: usize,
+    ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
+        lease.current().await?;
+        let mut cancelled = lease.slot.cancellation();
+        let cancellation = async {
+            // Drop the watch read guard before the caller drops the stream.
+            let _ = cancelled.wait_for(|cancelled| *cancelled).await;
+        };
+        let sender = &mut lease
+            .connection
+            .as_mut()
+            .ok_or_else(native_pool::retired)?
+            .sender;
+        let sent = tokio::select! { biased;
+            _ = cancellation => return Err(cancelled_exchange()),
+            sent = async {
+                sender.ready().await.map_err(|_| native_pool::retired())?;
+                self.send_native_http(
+                    endpoint, http::Method::POST, url, body, limit,
+                    &lease.slot.binding.pod_uid, sender, false,
+                ).await
+            } => sent?,
+        };
+        lease.current().await?;
+        Ok((sent.status, sent.bytes))
+    }
 }
 
 fn unavailable(message: &str) -> AdapterError {

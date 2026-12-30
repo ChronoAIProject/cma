@@ -71,6 +71,14 @@ pub(super) async fn serve_runtime(
         } {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        if request.starts_with("POST /runtime/manager-ownership/challenge ")
+            || request.starts_with("POST /runtime/manager-ownership/confirm ")
+        {
+            let delay = state.sandbox_owner_delay_ms.load(Ordering::SeqCst);
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+            }
+        }
         let fault = if ownership_request && matches!(state.fault.load(Ordering::SeqCst), 1 | 7) {
             0
         } else {

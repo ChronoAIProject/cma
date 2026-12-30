@@ -59,6 +59,8 @@ struct State {
     pod_reply_entered: tokio::sync::Notify,
     pod_reply_release: tokio::sync::Notify,
     hold_ownership_response: AtomicBool,
+    pod_binding_delay_ms: AtomicUsize,
+    sandbox_owner_delay_ms: AtomicUsize,
     ownership_confirmations: AtomicUsize,
     hold_next_upgrade: AtomicBool,
     preparation_entered: tokio::sync::Notify,
@@ -347,6 +349,10 @@ async fn api_request(
             if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
                 state.pod_reply_entered.notify_one();
                 state.pod_reply_release.notified().await;
+            }
+            let delay = state.pod_binding_delay_ms.load(Ordering::SeqCst);
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_millis(delay as u64)).await;
             }
             let pod_name = pod_path.split('?').next().unwrap();
             let name = pod_name.strip_suffix("-pod").unwrap_or(pod_name);

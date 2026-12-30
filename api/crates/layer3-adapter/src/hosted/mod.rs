@@ -102,6 +102,7 @@ pub use provider_backend::ProviderHostedBackend;
 pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
+pub use provider_transport::with_pinned_sandbox_owner_renewal;
 pub use provider_transport::{NativeRuntimeTransport, ProviderHostedControlTransport};
 pub use sandbox_owner::{matching_sandbox_owner, with_acknowledged_sandbox_owner};
 pub use subscriptions::{HostedSubscriptionCredential, HostedSubscriptionSource};

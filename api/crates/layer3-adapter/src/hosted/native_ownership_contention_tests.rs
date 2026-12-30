@@ -683,3 +683,6 @@ async fn ownership_borrows_idle_status_stream_without_losing_it_to_control() {
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[path = "native_pinned_owner_renewal_tests.rs"]
+mod pinned_renewal;

@@ -193,6 +193,22 @@ pub(crate) struct ConfirmedSandboxReceiver {
 }
 
 impl ConfirmedSandboxReceiver {
+    #[cfg(test)]
+    pub(crate) fn renewed_deadline_for_test(
+        &self,
+        renewed: &Self,
+        previous: Instant,
+        placed: bool,
+    ) -> Option<Instant> {
+        let now = Instant::now();
+        (placed
+            && renewed.handle == self.handle
+            && renewed.acknowledgement == self.acknowledgement
+            && now < previous
+            && now < renewed.valid_until)
+            .then_some(renewed.valid_until)
+    }
+
     /// Send `effect` on this exact receiver as its acknowledged owner, bounded
     /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
     /// sent once the lease has passed, and an effect still pending at
@@ -412,6 +428,17 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
         committed: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
         DurableSandboxReceiverCustody::confirm_operation(self, scope, committed).await
+    }
+
+    // formal: blocked — Async trait forwards the exact operation renewal to shared custody. | receiver_renewal::renewal_window_is_live
+    async fn renew_operation_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        claim: &OperationContext,
+        receiver: &ConfirmedSandboxReceiver,
+        previous: Instant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        self.renew_operation(scope, claim, receiver, previous).await
     }
 
     async fn confirm_active_credential_receiver(

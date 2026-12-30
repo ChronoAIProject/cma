@@ -1684,6 +1684,7 @@ items = [
     "hosted::matching_sandbox_owner",
     "hosted::observed_permission_id",
     "hosted::with_acknowledged_sandbox_owner",
+    "hosted::with_pinned_sandbox_owner_renewal",
     "hosted::with_hosted_attachment_identity",
     "hosted::with_numbered_access_tool_request",
     "kube_requests",

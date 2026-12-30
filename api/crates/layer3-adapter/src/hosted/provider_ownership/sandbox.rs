@@ -1,9 +1,85 @@
+use super::super::native_pool::NativeLease;
 use super::*;
+use std::cell::RefCell;
+use std::future::Future;
+use std::sync::Weak;
+
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
     SandboxOwnerWatermark, SandboxTransportOwner, SANDBOX_OWNER_CHALLENGE_PATH,
     SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
 };
+
+struct Renewal {
+    handle: RuntimeHandle,
+    owner: SandboxTransportOwner,
+    exchange: RenewalExchange,
+    postproof: Option<tokio::sync::oneshot::Sender<PostAckProof>>,
+}
+
+enum RenewalExchange {
+    Fresh,
+    LegacyChallenge(String),
+    Pinned(Box<PinnedChallenge>),
+    Used,
+}
+
+struct PinnedChallenge {
+    transport: Weak<Mutex<TransportState>>,
+    endpoint: RuntimeEndpoint,
+    nonce: String,
+    lease: NativeLease,
+    _permit: crate::agent_sandbox::RuntimePermit,
+}
+
+struct PostAckProof {
+    transport: ProviderHostedControlTransport,
+    pin: PinnedChallenge,
+}
+
+tokio::task_local! {
+    static SANDBOX_RENEWAL: RefCell<Renewal>;
+}
+
+/// Keep both exchanges of a same-owner renewal on one qualified native stream.
+/// The caller supplies an acknowledged owner and performs its durable checks.
+/// The fresh post-ACK Pod proof and the caller's durable postproof can run
+/// concurrently. Both must complete before the scoped result can be returned.
+// formal: blocked — Task-local I/O scope pins the transport for one exact ownership renewal. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+pub async fn with_pinned_sandbox_owner_renewal<T, E>(
+    handle: &RuntimeHandle,
+    acknowledgement: &SandboxOwnerAcknowledgement,
+    refresh: impl Future<Output = Result<T, E>>,
+    transport_error: impl FnOnce(AdapterError) -> E,
+) -> Result<T, E> {
+    let (proof_tx, proof_rx) = tokio::sync::oneshot::channel::<PostAckProof>();
+    let refresh = async move {
+        SANDBOX_RENEWAL
+            .scope(
+                RefCell::new(Renewal {
+                    handle: handle.clone(),
+                    owner: acknowledgement.owner.clone(),
+                    exchange: RenewalExchange::Fresh,
+                    postproof: Some(proof_tx),
+                }),
+                refresh,
+            )
+            .await
+    };
+    let postproof = async {
+        if let Ok(PostAckProof { transport, pin }) = proof_rx.await {
+            async {
+                transport.prove_renewal_pod(&pin.endpoint).await?;
+                pin.lease.recycle().await
+            }
+            .await
+            .map_err(transport_error)?;
+        }
+        Ok(())
+    };
+    let (result, ()) = tokio::try_join!(refresh, postproof)?;
+    Ok(result)
+}
 
 impl ProviderHostedControlTransport {
     pub(in crate::hosted::provider_transport) async fn request_sandbox_owner_watermark(
@@ -24,15 +100,46 @@ impl ProviderHostedControlTransport {
         owner: &SandboxTransportOwner,
     ) -> crate::Result<SandboxOwnerChallenge> {
         owner.validate()?;
-        let reply: SandboxOwnerChallenge = self
-            .sandbox_owner_exchange(handle, SANDBOX_OWNER_CHALLENGE_PATH, owner)
-            .await?;
+        let pinned = self.pinned_renewal_stream(handle, owner).await?;
+        let (reply, pinned): (SandboxOwnerChallenge, _) = match pinned {
+            Some((endpoint, mut lease, permit)) => {
+                let (reply, ()) = tokio::try_join!(
+                    self.sandbox_owner_on_stream(
+                        &endpoint,
+                        &mut lease,
+                        SANDBOX_OWNER_CHALLENGE_PATH,
+                        owner
+                    ),
+                    self.prove_renewal_pod(&endpoint),
+                )?;
+                (reply, Some((endpoint, lease, permit)))
+            }
+            None => (
+                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CHALLENGE_PATH, owner)
+                    .await?,
+                None,
+            ),
+        };
         if &reply.owner != owner
             || reply.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
             || uuid::Uuid::parse_str(&reply.nonce).is_err()
         {
             return Err(rejected());
         }
+        let _ = SANDBOX_RENEWAL.try_with(|renewal| {
+            renewal.borrow_mut().exchange = match pinned {
+                Some((endpoint, lease, permit)) => {
+                    RenewalExchange::Pinned(Box::new(PinnedChallenge {
+                        transport: Arc::downgrade(&self.state),
+                        endpoint,
+                        nonce: reply.nonce.clone(),
+                        lease,
+                        _permit: permit,
+                    }))
+                }
+                None => RenewalExchange::LegacyChallenge(reply.nonce.clone()),
+            };
+        });
         Ok(reply)
     }
 
@@ -45,15 +152,184 @@ impl ProviderHostedControlTransport {
         if uuid::Uuid::parse_str(&request.nonce).is_err() {
             return Err(rejected());
         }
-        let reply: SandboxOwnerAcknowledgement = self
-            .sandbox_owner_exchange(handle, SANDBOX_OWNER_CONFIRM_PATH, request)
-            .await?;
+        let pinned = SANDBOX_RENEWAL
+            .try_with(|renewal| {
+                let mut renewal = renewal.borrow_mut();
+                if &renewal.handle != handle || renewal.owner != request.owner {
+                    return Err(AdapterError::AccessRevoked);
+                }
+                match std::mem::replace(&mut renewal.exchange, RenewalExchange::Used) {
+                    RenewalExchange::Pinned(pin) => Ok(Some(pin)),
+                    RenewalExchange::LegacyChallenge(nonce) if nonce == request.nonce => Ok(None),
+                    _ => Err(AdapterError::AccessRevoked),
+                }
+            })
+            .unwrap_or(Ok(None))?;
+        let reply: SandboxOwnerAcknowledgement = match pinned {
+            Some(mut pin) => {
+                if pin.nonce != request.nonce || !pin.transport.ptr_eq(&Arc::downgrade(&self.state))
+                {
+                    return Err(AdapterError::AccessRevoked);
+                }
+                let reply: SandboxOwnerAcknowledgement = self
+                    .sandbox_owner_on_stream(
+                        &pin.endpoint,
+                        &mut pin.lease,
+                        SANDBOX_OWNER_CONFIRM_PATH,
+                        request,
+                    )
+                    .await?;
+                if reply.owner != request.owner {
+                    return Err(rejected());
+                }
+                // Transfer the still-exclusive stream to the outer renewal's
+                // mandatory postproof. It can run while the caller rereads the
+                // durable grant. The outer scope joins both before returning.
+                let postproof = SANDBOX_RENEWAL
+                    .try_with(|renewal| renewal.borrow_mut().postproof.take())
+                    .ok()
+                    .flatten()
+                    .ok_or_else(rejected)?;
+                postproof
+                    .send(PostAckProof {
+                        transport: self.clone(),
+                        pin: *pin,
+                    })
+                    .map_err(|_| AdapterError::AccessRevoked)?;
+                reply
+            }
+            None => {
+                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CONFIRM_PATH, request)
+                    .await?
+            }
+        };
         if reply.owner != request.owner {
             return Err(rejected());
         }
         Ok(reply)
     }
 
+    /// Keep one exclusive checkout across both exchanges. A closed stream
+    /// falls back to normal acquisition before challenge, or fails the renewal
+    /// after challenge.
+    // formal: blocked — Hold the native checkout and request permit under the transport locks. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+    async fn pinned_renewal_stream(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> crate::Result<
+        Option<(
+            RuntimeEndpoint,
+            NativeLease,
+            crate::agent_sandbox::RuntimePermit,
+        )>,
+    > {
+        let scoped = SANDBOX_RENEWAL
+            .try_with(|renewal| {
+                let renewal = renewal.borrow();
+                if &renewal.handle != handle
+                    || &renewal.owner != owner
+                    || !matches!(renewal.exchange, RenewalExchange::Fresh)
+                {
+                    return Err(AdapterError::AccessRevoked);
+                }
+                Ok(true)
+            })
+            .unwrap_or(Ok(false))?;
+        let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
+            return Ok(None);
+        };
+        if !scoped || self.native_transport == NativeRuntimeTransport::Direct {
+            return Ok(None);
+        }
+        let lane = native_pool::NativeHttpLane::Ownership;
+        let (identity, binding) = self.native_endpoint_state_for(handle, lane).await;
+        let Some(binding) = binding else {
+            return Ok(None);
+        };
+        if identity.sandbox_id.as_deref() != Some(owner.runtime.sandbox_id.as_str()) {
+            return Ok(None);
+        }
+        let address = std::net::SocketAddr::new(binding.pod_ip, SUPERVISOR_PORT);
+        let endpoint =
+            RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
+                .with_control_token(client.control_token(&binding.sandbox_name))
+                .with_native_binding(handle.clone(), binding)
+                .with_native_identity(identity);
+        let class = RuntimeWorkloadClass::Continuity;
+        let slot = self.native_slot_for_class(&endpoint, lane, class).await?;
+        let mut lease = self.native_checkout(&endpoint, slot).await?;
+        let Some(connection) = &mut lease.connection else {
+            return Ok(None);
+        };
+        if connection.sender.ready().await.is_err() {
+            return Ok(None);
+        }
+        let permit = match self.runtime_capacity.acquire_request(class).await {
+            Ok(permit) => permit,
+            Err(error) => {
+                let _ = lease.recycle().await;
+                return Err(error.into());
+            }
+        };
+        lease.current().await?;
+        Ok(Some((endpoint, lease, permit)))
+    }
+
+    // formal: blocked — Send through the exclusive checkout, without reconnecting, while the slot remains live. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+    async fn sandbox_owner_on_stream<T: Serialize + Sync, R: DeserializeOwned>(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        lease: &mut NativeLease,
+        path: &str,
+        request: &T,
+    ) -> crate::Result<R> {
+        let url = sandbox_owner_url(endpoint, path)?;
+        let body = serde_json::to_vec(request).map_err(|_| rejected())?;
+        let (status, bytes) = self
+            .native_http_on_checked_out(endpoint, lease, url, body, RESPONSE_LIMIT)
+            .await?;
+        validate_sandbox_owner_status(path, status)?;
+        serde_json::from_slice(&bytes).map_err(|_| rejected())
+    }
+
+    // formal: blocked — A fresh Kubernetes lookup must match the exact bound Pod and current transport epoch. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+    async fn prove_renewal_pod(&self, endpoint: &RuntimeEndpoint) -> crate::Result<()> {
+        let (RuntimeDiscovery::AgentSandbox(client), Some((handle, expected))) =
+            (&self.client, endpoint.native_binding())
+        else {
+            return Err(AdapterError::AccessRevoked);
+        };
+        let observed = client.pod_binding(handle).await;
+        if observed.as_ref().is_ok_and(|pod| pod != expected)
+            || matches!(&observed, Err(AdapterError::Rejected(_)))
+        {
+            // Fence only the rejected incarnation, leaving newer cached lanes intact.
+            let rejected_slot = self
+                .state
+                .lock()
+                .await
+                .native_http
+                .iter()
+                .find(|((runtime, _), slot)| {
+                    runtime == handle
+                        && &slot.binding == expected
+                        && Some(&slot.identity) == endpoint.native_identity()
+                })
+                .map(|(_, slot)| slot.clone());
+            if let Some(slot) = rejected_slot {
+                self.discard_native_incarnation(endpoint, &slot).await;
+            }
+        }
+        if observed? != *expected
+            || !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint)
+        {
+            return Err(AdapterError::AccessRevoked);
+        }
+        Ok(())
+    }
+
+    // formal: blocked — Run the authenticated HTTP request and retain the existing selection checks around ordinary acquisition. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
     async fn sandbox_owner_exchange<T: Serialize + Sync, R: DeserializeOwned>(
         &self,
         handle: &RuntimeHandle,
@@ -67,53 +343,14 @@ impl ProviderHostedControlTransport {
             self.check_selected_receiver(&endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Confirm).error)?;
-
-            let mut url = endpoint.control()?;
-            let suffix = path.strip_prefix("/runtime/").ok_or_else(rejected)?;
-            url.path_segments_mut()
-                .map_err(|_| rejected())?
-                .pop()
-                .extend(suffix.split('/'));
-
-            let (name, token) = self.auth_header(&endpoint);
-            let bytes = if endpoint.native_binding().is_some() {
-                let body = serde_json::to_vec(request).map_err(|_| rejected())?;
-                let response = self
-                    .native_http_for(
-                        &endpoint,
-                        http::Method::POST,
-                        url,
-                        body,
-                        RESPONSE_LIMIT,
-                        (
-                            native_pool::NativeHttpLane::Ownership,
-                            RuntimeWorkloadClass::Continuity,
-                        ),
-                    )
-                    .await?;
-                validate_sandbox_owner_status(path, response.status)?;
-                response.recycle().await?
-            } else {
-                let response = self
-                    .http
-                    .post(url)
-                    .header(name, token)
-                    .json(request)
-                    .send()
-                    .await
-                    .map_err(|_| {
-                        AdapterError::Unavailable("Sandbox ownership exchange failed".into())
-                    })?;
-                validate_sandbox_owner_status(path, response.status())?;
-                super::super::super::provider_http::bounded_body(response, RESPONSE_LIMIT).await?
-            };
+            let bytes = self.sandbox_owner_wire(&endpoint, path, request).await?;
             self.check_selected_receiver(&endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Confirm).error)?;
             if matches!(&self.client, RuntimeDiscovery::Provider(_)) {
                 let current = self.endpoint(handle).await?;
                 if current.control()? != endpoint.control()?
-                    || self.auth_header(&current) != (name, token)
+                    || self.auth_header(&current) != self.auth_header(&endpoint)
                 {
                     return Err(AdapterError::AccessRevoked);
                 }
@@ -124,6 +361,60 @@ impl ProviderHostedControlTransport {
             .await
             .map_err(|_| AdapterError::Unavailable("Sandbox ownership exchange timed out".into()))?
     }
+
+    // formal: blocked — Send the bounded owner exchange on the selected HTTP transport. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
+    async fn sandbox_owner_wire<T: Serialize + Sync>(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        path: &str,
+        request: &T,
+    ) -> crate::Result<Vec<u8>> {
+        let url = sandbox_owner_url(endpoint, path)?;
+        let bytes = if endpoint.native_binding().is_some() {
+            let body = serde_json::to_vec(request).map_err(|_| rejected())?;
+            let response = self
+                .native_http_for(
+                    endpoint,
+                    http::Method::POST,
+                    url,
+                    body,
+                    RESPONSE_LIMIT,
+                    (
+                        native_pool::NativeHttpLane::Ownership,
+                        RuntimeWorkloadClass::Continuity,
+                    ),
+                )
+                .await?;
+            validate_sandbox_owner_status(path, response.status)?;
+            response.recycle().await?
+        } else {
+            let (name, token) = self.auth_header(endpoint);
+            let response = self
+                .http
+                .post(url)
+                .header(name, token)
+                .json(request)
+                .send()
+                .await
+                .map_err(|_| {
+                    AdapterError::Unavailable("Sandbox ownership exchange failed".into())
+                })?;
+            validate_sandbox_owner_status(path, response.status())?;
+            super::super::super::provider_http::bounded_body(response, RESPONSE_LIMIT).await?
+        };
+        Ok(bytes)
+    }
+}
+
+// formal: blocked — URL library constructs the requested path on the exact pinned endpoint. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
+fn sandbox_owner_url(endpoint: &RuntimeEndpoint, path: &str) -> crate::Result<url::Url> {
+    let mut url = endpoint.control()?;
+    let suffix = path.strip_prefix("/runtime/").ok_or_else(rejected)?;
+    url.path_segments_mut()
+        .map_err(|_| rejected())?
+        .pop()
+        .extend(suffix.split('/'));
+    Ok(url)
 }
 
 fn validate_sandbox_owner_status(path: &str, status: http::StatusCode) -> crate::Result<()> {
