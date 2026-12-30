@@ -18,6 +18,8 @@ mod conversation_receipt_replay;
 mod conversation_terminal_text;
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
+#[path = "boundary/targeted_control_fence.rs"]
+mod targeted_control_fence;
 #[path = "boundary/undispatched_control.rs"]
 mod undispatched_control;
 

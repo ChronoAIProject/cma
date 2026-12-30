@@ -8,6 +8,7 @@ mod conversation_capacity_prefix_client;
 mod conversation_receipt_replay_client;
 mod conversation_terminal_text_client;
 mod segment_response_boundary_client;
+mod targeted_control_fence_client;
 mod undispatched_control_client;
 
 use crate::rules::*;
