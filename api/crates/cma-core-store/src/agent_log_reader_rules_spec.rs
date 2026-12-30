@@ -77,4 +77,47 @@ pub open spec fn acknowledged_agent_audit(observed: i64, expected: i64, clean: b
     result == ((observed, clean, concern) == (expected, true, false))
 }
 
+pub open spec fn segment_scan_range(start: i64, end: i64, maximum: i64, result: bool) -> bool {
+    let distance = end as int - start as int;
+    result == (0 <= distance < maximum)
+}
+
+pub open spec fn agent_source_row(owner: bool, sequence: Option<i64>, expected: i64,
+    end: i64, created: bool, result: SourceRow) -> bool {
+    let matches_position = owner && expected <= end && sequence == Some(expected);
+    &&& (result is SequenceConflict) == !matches_position
+    &&& (result is Accepted) == (matches_position && (created <==> expected == 1))
+}
+
+pub open spec fn segment_scan_bytes(bytes: i64, size: i64, maximum: i64, result: Option<i64>) -> bool {
+    let total = bytes as int + size as int;
+    &&& (result is Some) == (size <= 16_777_216 && i64::MIN <= total <= i64::MAX && total <= maximum)
+    &&& (result matches Some(observed)) ==> observed == total
+}
+
+pub open spec fn legacy_agent_prefix_state(head: u64, revision: u64, captured_head: u64,
+    captured_revision: u64, result: LegacyPrefixState) -> bool {
+    let within = head <= captured_head && revision <= captured_revision;
+    &&& (result is Ahead) == !within
+    &&& (result is Current) == ((head, revision) == (captured_head, captured_revision))
+}
+
+pub open spec fn legacy_agent_prefix_shape(e: &LegacyPrefixEvidence, max_entries: u64,
+    max_bytes: usize, result: bool) -> bool {
+    result == (e.history_matches
+        && (e.entries, e.through) == (e.head, e.head)
+        && e.head <= max_entries
+        && e.bytes <= max_bytes
+        && (e.head == 0 ==> (e.bytes, e.zero_head_hash) == (0, true)))
+}
+
+pub open spec fn retained_turn_range(turn: u64, head: u64, result: bool) -> bool {
+    result == (1 <= turn <= head)
+}
+
+pub open spec fn retained_turn_evidence(turn: u64, owner: bool, sequence: u64,
+    start: Option<u64>, result: bool) -> bool {
+    result == (owner && (sequence, start) == (turn, Some(turn)))
+}
+
 }

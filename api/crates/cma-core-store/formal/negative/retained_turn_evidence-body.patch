@@ -1,0 +1,8 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -264,3 +264,3 @@
+ pub fn retained_turn_start(turn: u64, owner: bool, sequence: u64, start: Option<u64>) -> bool {
+-    owner && sequence == turn && start == Some(turn)
+-}
++    owner && start == Some(turn)
++}

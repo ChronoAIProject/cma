@@ -1,8 +1,9 @@
 use cma_core_store::agent_log_reader_rules::{
-    authorized_end, needs_active_proof, permits_segment_range, requested_row,
+    authorized_end, charge_segment_row, needs_active_proof, permits_segment_range,
+    permits_segment_scan, requested_row, retained_turn_in_range, retained_turn_start, source_row,
+    SourceRow,
 };
 use cma_core_store::agent_log_storage::{agent_log_document, segment_source_rows};
-use layer2_core::ids::AgentId;
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use mongodb::{
     bson::{doc, Binary, Document, RawDocumentBuf},
@@ -294,18 +295,9 @@ where
 
 fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Result<()> {
     let entry = read_entry(&Document::try_from(raw).map_err(|_| corrupt())?)?;
-    if entry.agent_id != AgentId(head.agent_id.clone())
-        || i64::try_from(entry.seq).ok() != Some(head.last_seq)
-    {
-        return Err(SandboxStoreError::SequenceConflict.into());
-    }
-    if (head.last_seq == 1) != matches!(entry.kind, AgentLogKind::Created { .. }) {
-        return Err(corrupt().into());
-    }
+    validate_source_row(head, &entry, head.last_seq, head.last_seq)?;
     let size = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-    if size > 16 * 1024 * 1024 || size > MAX_BYTES {
-        return Err(corrupt().into());
-    }
+    charge_segment_row(0, size, MAX_BYTES).ok_or_else(corrupt)?;
     let actual = digest::leaf(
         &head.agent_id,
         &head.incarnation,
@@ -314,6 +306,20 @@ fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Re
     );
     digest::check_leaf(leaves, head.last_seq - head.active_start_seq, &actual)?;
     Ok(())
+}
+
+fn validate_source_row(head: &Head, entry: &AgentLogEntry, expected: i64, end: i64) -> Result<()> {
+    match source_row(
+        entry.agent_id.as_str() == head.agent_id,
+        i64::try_from(entry.seq).ok(),
+        expected,
+        end,
+        matches!(entry.kind, AgentLogKind::Created { .. }),
+    ) {
+        SourceRow::Accepted => Ok(()),
+        SourceRow::SequenceConflict => Err(SandboxStoreError::SequenceConflict.into()),
+        SourceRow::InvalidCreation => Err(corrupt().into()),
+    }
 }
 
 async fn scan_rows<F>(
@@ -329,7 +335,7 @@ where
     F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
 {
     let (start, end) = (*range.start(), *range.end());
-    if start > end || end - start + 1 > MAX_ENTRIES {
+    if !permits_segment_scan(start, end, MAX_ENTRIES) {
         return Err(corrupt().into());
     }
     let collection = majority_collection::<RawDocumentBuf>(db, AGENT_LOG);
@@ -347,23 +353,9 @@ where
         .map_err(TransactionLogError::Driver)?
     {
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if entry.agent_id != AgentId(head.agent_id.clone())
-            || i64::try_from(entry.seq).ok() != Some(expected)
-            || expected > end
-        {
-            return Err(SandboxStoreError::SequenceConflict.into());
-        }
-        if (expected == 1) != matches!(entry.kind, AgentLogKind::Created { .. }) {
-            return Err(corrupt().into());
-        }
+        validate_source_row(head, &entry, expected, end)?;
         let size = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        if size > 16 * 1024 * 1024 {
-            return Err(corrupt().into());
-        }
-        bytes = bytes
-            .checked_add(size)
-            .filter(|n| *n <= MAX_BYTES)
-            .ok_or_else(corrupt)?;
+        bytes = charge_segment_row(bytes, size, MAX_BYTES).ok_or_else(corrupt)?;
         if let Some((leaves, first)) = proof {
             let actual = digest::leaf(&head.agent_id, &head.incarnation, expected, raw.as_bytes());
             digest::check_leaf(leaves, expected - first, &actual)?;
@@ -394,7 +386,7 @@ pub(in crate::store) async fn retained_turn(
     if aggregate.contains_key(QUARANTINE_FIELD) {
         return Err(corrupt().into());
     }
-    if turn == 0 || turn > agent.conversation.last_seq {
+    if !retained_turn_in_range(turn, agent.conversation.last_seq) {
         return Ok(false);
     }
     let entry = if read_format(aggregate)?.is_some() {
@@ -434,8 +426,10 @@ pub(in crate::store) async fn retained_turn(
             .transpose()?
     };
     Ok(entry.is_some_and(|entry| {
-        entry.agent_id == agent.id
-            && entry.seq == turn
-            && matches!(entry.kind, AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == turn)
+        let start = match entry.kind {
+            AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
+            _ => None,
+        };
+        retained_turn_start(turn, entry.agent_id == agent.id, entry.seq, start)
     }))
 }

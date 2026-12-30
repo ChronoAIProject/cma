@@ -153,3 +153,114 @@ pub fn audit_batch_acknowledged(
 ) -> bool {
     observed == expected && no_write_errors && !write_concern_error
 }
+
+/// Scan a nonempty inclusive segment range within the entry cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures segment_scan_range(start, end, maximum, r)))]
+pub fn permits_segment_scan(start: i64, end: i64, maximum: i64) -> bool {
+    start <= end && end as i128 - start as i128 + 1 <= maximum as i128
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceRow {
+    Accepted,
+    SequenceConflict,
+    InvalidCreation,
+}
+
+/// Report sequence and ownership conflicts before an invalid creation event.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_source_row(owner, sequence, expected, end, created, r)))]
+pub fn source_row(
+    owner: bool,
+    sequence: Option<i64>,
+    expected: i64,
+    end: i64,
+    created: bool,
+) -> SourceRow {
+    if !owner || sequence != Some(expected) || expected > end {
+        SourceRow::SequenceConflict
+    } else if (expected == 1) != created {
+        SourceRow::InvalidCreation
+    } else {
+        SourceRow::Accepted
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const SOURCE_ROW_BYTES: i64 = 16 * 1024 * 1024;
+
+/// Charge one bounded raw BSON row without overflowing the segment allowance.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures segment_scan_bytes(bytes, size, maximum, r)))]
+pub fn charge_segment_row(bytes: i64, size: i64, maximum: i64) -> Option<i64> {
+    if size > SOURCE_ROW_BYTES {
+        return None;
+    }
+    let total = bytes.checked_add(size)?;
+    if total <= maximum {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyPrefixState {
+    Ahead,
+    Stale,
+    Current,
+}
+
+/// A future head or revision is corrupt. Any older coordinate requires fallback.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_agent_prefix_state(head, revision, captured_head, captured_revision, r)))]
+pub fn legacy_prefix_state(
+    head: u64,
+    revision: u64,
+    captured_head: u64,
+    captured_revision: u64,
+) -> LegacyPrefixState {
+    if head > captured_head || revision > captured_revision {
+        LegacyPrefixState::Ahead
+    } else if head < captured_head || revision != captured_revision {
+        LegacyPrefixState::Stale
+    } else {
+        LegacyPrefixState::Current
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyPrefixEvidence {
+    pub head: u64,
+    pub entries: u64,
+    pub bytes: usize,
+    pub through: u64,
+    pub history_matches: bool,
+    pub zero_head_hash: bool,
+}
+
+/// The stored counters, provenance, and semantic cursor must cover the same bounded prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_agent_prefix_shape(&evidence, max_entries, max_bytes, r)))]
+pub fn legacy_prefix_shape(
+    evidence: LegacyPrefixEvidence,
+    max_entries: u64,
+    max_bytes: usize,
+) -> bool {
+    evidence.history_matches
+        && evidence.entries == evidence.head
+        && evidence.entries <= max_entries
+        && evidence.bytes <= max_bytes
+        && (evidence.head != 0 || (evidence.bytes == 0 && evidence.zero_head_hash))
+        && evidence.through == evidence.head
+}
+
+/// A retained turn must start at a positive sequence covered by the snapshot.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_turn_range(turn, head, r)))]
+pub fn retained_turn_in_range(turn: u64, head: u64) -> bool {
+    turn != 0 && turn <= head
+}
+
+/// Only the original start event at the requested position proves a retained turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_turn_evidence(turn, owner, sequence, start, r)))]
+pub fn retained_turn_start(turn: u64, owner: bool, sequence: u64, start: Option<u64>) -> bool {
+    owner && sequence == turn && start == Some(turn)
+}

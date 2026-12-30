@@ -116,4 +116,65 @@ pub fn check_acknowledged_agent_audit(observed: i64, expected: i64, clean: bool,
     assert((result ==> observed == expected && clean && !concern) && full && !partial && !uncertain); // checks acknowledged_agent_audit with agent_log_reader_rules_client::check_acknowledged_agent_audit in agent_log_strand_c::audit_receipts_require_all_writes_and_clean_status
 }
 
+pub fn check_segment_scan_range() {
+    let max = permits_segment_scan(1, 32, 32);
+    let too_many = permits_segment_scan(1, 33, 32);
+    let reversed = permits_segment_scan(2, 1, 32);
+    let full = permits_segment_scan(i64::MIN, i64::MAX, i64::MAX);
+    assert(max && !too_many && !reversed && !full); // checks segment_scan_range with agent_log_reader_rules_client::check_segment_scan_range in agent_log_strand_c::segment_scan_admission_and_source_evidence
+}
+
+pub fn check_agent_source_row() {
+    let created = source_row(true, Some(1), 1, 2, true);
+    let ordinary = source_row(true, Some(2), 2, 2, false);
+    let alien = source_row(false, Some(2), 2, 2, true);
+    let missing_creation = source_row(true, Some(1), 1, 2, false);
+    assert(created is Accepted && ordinary is Accepted && alien is SequenceConflict && missing_creation is InvalidCreation); // checks agent_source_row with agent_log_reader_rules_client::check_agent_source_row in agent_log_strand_c::segment_scan_admission_and_source_evidence
+}
+
+pub fn check_segment_scan_bytes(bytes: i64, size: i64, maximum: i64) {
+    let actual = charge_segment_row(bytes, size, maximum);
+    let cap = charge_segment_row(7, 3, 10);
+    let over = charge_segment_row(7, 4, 10);
+    let document_over = charge_segment_row(0, 16_777_217, i64::MAX);
+    assert((actual matches Some(total) ==> total as int == bytes as int + size as int && total <= maximum) && cap == Some(10) && over is None && document_over is None); // checks segment_scan_bytes with agent_log_reader_rules_client::check_segment_scan_bytes in agent_log_strand_c::segment_scan_admission_and_source_evidence
+}
+
+pub fn check_legacy_agent_prefix_state() {
+    let current = legacy_prefix_state(10, 20, 10, 20);
+    let old_revision = legacy_prefix_state(10, 19, 10, 20);
+    let old_head = legacy_prefix_state(9, 20, 10, 20);
+    let future_revision = legacy_prefix_state(9, 21, 10, 20);
+    assert(current is Current && old_revision is Stale && old_head is Stale && future_revision is Ahead); // checks legacy_agent_prefix_state with agent_log_reader_rules_client::check_legacy_agent_prefix_state in agent_log_strand_c::legacy_integrity_prefix_matches_captured_revision_and_shape
+}
+
+pub fn check_legacy_agent_prefix_shape() {
+    let valid = legacy_prefix_shape(LegacyPrefixEvidence {
+        head: 0, entries: 0, bytes: 0, through: 0, history_matches: true, zero_head_hash: true,
+    }, 10, 100);
+    let nonzero_hash = legacy_prefix_shape(LegacyPrefixEvidence {
+        head: 0, entries: 0, bytes: 0, through: 0, history_matches: true, zero_head_hash: false,
+    }, 10, 100);
+    let wrong_semantic_cursor = legacy_prefix_shape(LegacyPrefixEvidence {
+        head: 2, entries: 2, bytes: 100, through: 1, history_matches: true, zero_head_hash: false,
+    }, 10, 100);
+    assert(valid && !nonzero_hash && !wrong_semantic_cursor); // checks legacy_agent_prefix_shape with agent_log_reader_rules_client::check_legacy_agent_prefix_shape in agent_log_strand_c::legacy_integrity_prefix_matches_captured_revision_and_shape
+}
+
+pub fn check_retained_turn_range(turn: u64, head: u64) {
+    let result = retained_turn_in_range(turn, head);
+    let zero = retained_turn_in_range(0, 10);
+    let last = retained_turn_in_range(10, 10);
+    let future = retained_turn_in_range(11, 10);
+    assert((result ==> 0 < turn <= head) && !zero && last && !future); // checks retained_turn_range with agent_log_reader_rules_client::check_retained_turn_range in agent_log_strand_c::retained_turn_requires_its_original_start
+}
+
+pub fn check_retained_turn_evidence() {
+    let original = retained_turn_start(10, true, 10, Some(10));
+    let wrong_turn = retained_turn_start(10, true, 10, Some(11));
+    let other = retained_turn_start(10, false, 10, Some(10));
+    let wrong_seq = retained_turn_start(10, true, 11, Some(10));
+    assert(original && !wrong_turn && !other && !wrong_seq); // checks retained_turn_evidence with agent_log_reader_rules_client::check_retained_turn_evidence in agent_log_strand_c::retained_turn_requires_its_original_start
+}
+
 }

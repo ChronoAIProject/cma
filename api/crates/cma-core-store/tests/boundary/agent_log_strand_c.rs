@@ -117,3 +117,121 @@ fn audit_receipts_require_all_writes_and_clean_status() {
         assert!(require_complete_audit_batch(&receipt, 2).is_err());
     }
 }
+
+#[test]
+fn segment_scan_admission_and_source_evidence() {
+    use cma_core_store::agent_log_reader_rules::{
+        charge_segment_row, permits_segment_scan, source_row, SourceRow,
+    };
+    assert!(permits_segment_scan(1, 10_128, 10_128));
+    assert!(!permits_segment_scan(1, 10_129, 10_128));
+    assert!(!permits_segment_scan(2, 1, 10_128));
+    assert_eq!(source_row(true, Some(1), 1, 2, true), SourceRow::Accepted);
+    assert_eq!(
+        source_row(true, Some(1), 1, 2, false),
+        SourceRow::InvalidCreation
+    );
+    assert_eq!(
+        source_row(true, Some(2), 2, 2, true),
+        SourceRow::InvalidCreation
+    );
+    assert_eq!(
+        source_row(false, Some(2), 2, 2, true),
+        SourceRow::SequenceConflict
+    );
+    assert_eq!(
+        source_row(true, None, 2, 2, false),
+        SourceRow::SequenceConflict
+    );
+    assert_eq!(
+        source_row(true, Some(3), 3, 2, false),
+        SourceRow::SequenceConflict
+    );
+    assert_eq!(
+        charge_segment_row(1, 16_777_216, 16_777_217),
+        Some(16_777_217)
+    );
+    assert_eq!(charge_segment_row(0, 16_777_217, i64::MAX), None);
+    assert_eq!(charge_segment_row(8, 3, 10), None);
+    assert_eq!(charge_segment_row(i64::MAX, 1, i64::MAX), None);
+}
+
+#[test]
+fn legacy_integrity_prefix_matches_captured_revision_and_shape() {
+    use cma_core_store::agent_log_reader_rules::{
+        legacy_prefix_shape, legacy_prefix_state, LegacyPrefixEvidence, LegacyPrefixState,
+    };
+    assert_eq!(
+        legacy_prefix_state(10, 20, 10, 20),
+        LegacyPrefixState::Current
+    );
+    assert_eq!(
+        legacy_prefix_state(10, 19, 10, 20),
+        LegacyPrefixState::Stale
+    );
+    assert_eq!(legacy_prefix_state(9, 21, 10, 20), LegacyPrefixState::Ahead);
+    assert_eq!(
+        legacy_prefix_state(11, 19, 10, 20),
+        LegacyPrefixState::Ahead
+    );
+    let prefix = || LegacyPrefixEvidence {
+        head: 2,
+        entries: 2,
+        bytes: 100,
+        through: 2,
+        history_matches: true,
+        zero_head_hash: false,
+    };
+    assert!(legacy_prefix_shape(prefix(), 2, 100));
+    assert!(!legacy_prefix_shape(prefix(), 1, 100));
+    assert!(!legacy_prefix_shape(prefix(), 2, 99));
+    assert!(!legacy_prefix_shape(
+        LegacyPrefixEvidence {
+            entries: 1,
+            ..prefix()
+        },
+        2,
+        100
+    ));
+    assert!(!legacy_prefix_shape(
+        LegacyPrefixEvidence {
+            through: 1,
+            ..prefix()
+        },
+        2,
+        100
+    ));
+    assert!(!legacy_prefix_shape(
+        LegacyPrefixEvidence {
+            history_matches: false,
+            ..prefix()
+        },
+        2,
+        100
+    ));
+    assert!(!legacy_prefix_shape(
+        LegacyPrefixEvidence {
+            head: 0,
+            entries: 0,
+            bytes: 0,
+            through: 0,
+            history_matches: true,
+            zero_head_hash: false,
+        },
+        2,
+        100
+    ));
+}
+
+#[test]
+fn retained_turn_requires_its_original_start() {
+    use cma_core_store::agent_log_reader_rules::{retained_turn_in_range, retained_turn_start};
+    assert!(retained_turn_in_range(8, 8));
+    assert!(!retained_turn_in_range(0, 8));
+    assert!(!retained_turn_in_range(9, 8));
+    assert!(retained_turn_start(8, true, 8, Some(8)));
+    assert!(!retained_turn_start(8, false, 8, Some(8)));
+    assert!(!retained_turn_start(8, true, 7, Some(8)));
+    assert!(!retained_turn_start(8, true, 8, None));
+    assert!(!retained_turn_start(8, true, 8, Some(7)));
+}

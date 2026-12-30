@@ -3,6 +3,9 @@ use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_log_reader_rules::{
+    legacy_prefix_shape, legacy_prefix_state, LegacyPrefixEvidence, LegacyPrefixState,
+};
 use cma_core_store::agent_log_storage::legacy_integrity_point;
 
 pub(super) async fn validate_summary(
@@ -92,24 +95,31 @@ async fn read_only_summary_and_tail(
         }
         return Ok(None);
     };
-    if integrity.head_seq > agent.conversation.last_seq
-        || integrity.bound_agent_revision > agent.revision
-    {
+    let state = legacy_prefix_state(
+        integrity.head_seq,
+        integrity.bound_agent_revision,
+        agent.conversation.last_seq,
+        agent.revision,
+    );
+    if state == LegacyPrefixState::Ahead {
         return Err(SandboxStoreError::Corrupt(
             "Agent log integrity is ahead of the Agent head or revision".into(),
         )
         .into());
     }
-    let stale = integrity.head_seq < agent.conversation.last_seq
-        || integrity.bound_agent_revision != agent.revision;
-    if integrity.history_identity != history_identity(agent)
-        || integrity.entry_count != integrity.head_seq
-        || integrity.entry_count > PHYSICAL_AGENT_LOG_ENTRIES
-        || integrity.encoded_bytes > PHYSICAL_AGENT_LOG_BYTES
-        || (integrity.head_seq == 0
-            && (integrity.encoded_bytes != 0 || integrity.head_hash != [0_u8; HASH_BYTES]))
-        || integrity.semantic.through_seq != integrity.head_seq
-        || (!stale && integrity.semantic.valid && !integrity.semantic.matches_agent(agent))
+    let stale = state == LegacyPrefixState::Stale;
+    if !legacy_prefix_shape(
+        LegacyPrefixEvidence {
+            head: integrity.head_seq,
+            entries: integrity.entry_count,
+            bytes: integrity.encoded_bytes,
+            through: integrity.semantic.through_seq,
+            history_matches: integrity.history_identity == history_identity(agent),
+            zero_head_hash: integrity.head_hash == [0_u8; HASH_BYTES],
+        },
+        PHYSICAL_AGENT_LOG_ENTRIES,
+        PHYSICAL_AGENT_LOG_BYTES,
+    ) || (!stale && integrity.semantic.valid && !integrity.semantic.matches_agent(agent))
     {
         return Err(
             SandboxStoreError::Corrupt("Agent log integrity metadata is corrupt".into()).into(),
