@@ -277,6 +277,7 @@ impl SandboxAdapter for RecordingAdapter {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
+        _: layer3_adapter::PermissionLevel,
         _: &str,
         _: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
