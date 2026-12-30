@@ -597,3 +597,5 @@ mod login_callback_code_client;
 mod owner_link_request_client;
 
 include!("standing_selection_client.rs");
+
+mod bearer_admission_client;

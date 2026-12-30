@@ -694,3 +694,6 @@ mod owner_link_request;
 
 #[path = "boundary/standing_selection.rs"]
 mod standing_selection;
+
+#[path = "boundary/bearer_admission.rs"]
+mod bearer_admission;

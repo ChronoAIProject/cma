@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -193,3 +193,3 @@
+         // RFC 9110 §5.5 defines VCHAR as visible ASCII; this credential permits only VCHAR.
+-        if !(b'!'..=b'~').contains(&value[index]) {
++        if !(b'!'..b'~').contains(&value[index]) {
+             return false;

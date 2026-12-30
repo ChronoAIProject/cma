@@ -162,3 +162,84 @@ pub fn update_claim_flags(
     }
     updated
 }
+
+// Rule — One Authorization value has the Bearer scheme and carries exactly one visible credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_header_rule(value@, duplicate, result),
+))]
+pub fn bearer_header_is_valid(value: &[u8], duplicate: bool) -> bool {
+    if duplicate
+        || value.len() < 8
+        || !matches!(value[0], b'B' | b'b')
+        || !matches!(value[1], b'E' | b'e')
+        || !matches!(value[2], b'A' | b'a')
+        || !matches!(value[3], b'R' | b'r')
+        || !matches!(value[4], b'E' | b'e')
+        || !matches!(value[5], b'R' | b'r')
+        || value[6] != b' '
+    {
+        return false;
+    }
+    let mut index = 7;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            !duplicate,
+            bearer_prefix(value@),
+            7 <= index <= value.len(),
+            forall|i: int| 7 <= i < index ==> 33 <= #[trigger] value@[i] <= 126,
+        decreases value.len() - index,
+    ))]
+    while index < value.len() {
+        // RFC 9110 §5.5 defines VCHAR as visible ASCII; this credential permits only VCHAR.
+        if !(b'!'..=b'~').contains(&value[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Only the full parsed NyxID request-proof label identifies a request-proof token.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures request_proof_type_rule(value, result),
+))]
+pub fn request_proof_type(value: Option<&str>) -> bool {
+    match value {
+        Some(label) => label == "nyxid-resource-request+jwt",
+        None => false,
+    }
+}
+
+// Rule — A compact token has exactly two dots; return the two original split positions.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures credential_parts_rule(bytes@, result),
+))]
+pub fn credential_parts(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut first: Option<usize> = None;
+    let mut second: Option<usize> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= bytes.len(),
+            first matches Some(a) ==> a < index && bytes@[a as int] == b'.',
+            second matches Some(b) ==> first matches Some(a) && a < b < index
+                && bytes@[b as int] == b'.',
+            forall|i: int| 0 <= i < index && #[trigger] bytes@[i] == b'.' ==>
+                first == Some(i as usize) || second == Some(i as usize),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == b'.' {
+            if second.is_some() {
+                return None;
+            }
+            if first.is_some() {
+                second = Some(index);
+            } else {
+                first = Some(index);
+            }
+        }
+        index += 1;
+    }
+    Some((first?, second?))
+}

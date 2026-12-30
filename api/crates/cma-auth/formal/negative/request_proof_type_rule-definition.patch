@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn request_proof_type_rule(value: Option<&str>, result: bool) -> bool {
+-    result <==> (value matches Some(typ) && typ@ == "nyxid-resource-request+jwt"@)
++    result ==> (value matches Some(typ) && typ@ == "nyxid-resource-request+jwt"@)
+ }

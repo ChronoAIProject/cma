@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -207,3 +207,3 @@
+     match value {
+-        Some(label) => label == "nyxid-resource-request+jwt",
++        Some(label) => label == "nyxid-resource-request",
+         None => false,

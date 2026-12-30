@@ -66,4 +66,36 @@ pub open spec fn claim_update_rule(
             else { flag_at(previous, index) }
 }
 
+
+pub open spec fn bearer_prefix(value: Seq<u8>) -> bool {
+    // ASCII upper and lower case differ only by 32.
+    let lower = seq![b'b', b'e', b'a', b'r', b'e', b'r'];
+    let scheme = forall|i: int| 0 <= i < 6 ==>
+        #[trigger] value[i] == lower[i] || value[i] as int == lower[i] as int - 32;
+    value.len() >= 8 && value[6] == b' ' && scheme
+}
+
+pub open spec fn bearer_header_rule(value: Seq<u8>, duplicate: bool, valid: bool) -> bool {
+    let visible = forall|i: int| 7 <= i < value.len() ==> 33 <= #[trigger] value[i] <= 126;
+    valid <==> (!duplicate && bearer_prefix(value) && visible)
+}
+
+pub open spec fn request_proof_type_rule(value: Option<&str>, result: bool) -> bool {
+    result <==> (value matches Some(typ) && typ@ == "nyxid-resource-request+jwt"@)
+}
+
+
+pub open spec fn has_two_credential_dots(bytes: Seq<u8>, first: int, second: int) -> bool {
+    &&& 0 <= first < second < bytes.len()
+    &&& forall|i: int| 0 <= i < bytes.len() ==>
+        (#[trigger] bytes[i] == b'.') == (i == first || i == second)
+}
+
+pub open spec fn credential_parts_rule(bytes: Seq<u8>, result: Option<(usize, usize)>) -> bool {
+    match result {
+        Some((first, second)) => has_two_credential_dots(bytes, first as int, second as int),
+        None => !(exists|first: int, second: int| has_two_credential_dots(bytes, first, second)),
+    }
+}
+
 }

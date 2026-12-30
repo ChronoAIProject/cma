@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use crate::credential_claims::{claim_bit, classify_token_type, update_claim_flags, JwtClaims};
+use crate::credential_claims::{
+    bearer_header_is_valid, claim_bit, classify_token_type, credential_parts, request_proof_type,
+    update_claim_flags, JwtClaims,
+};
 use axum::http::{header, HeaderMap};
 use base64::Engine as _;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -167,8 +170,7 @@ impl<'de> Deserialize<'de> for RequestProofHeader {
                 let mut is_proof = false;
                 while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
                     if key == "typ" {
-                        is_proof = map.next_value::<ClaimAtom<'de>>()?.as_str()
-                            == Some("nyxid-resource-request+jwt");
+                        is_proof = request_proof_type(map.next_value::<ClaimAtom<'de>>()?.as_str());
                     } else {
                         map.next_value::<IgnoredAny>()?;
                     }
@@ -188,14 +190,13 @@ fn decode_base64url(segment: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
+// formal: core — Locate the exact two separators, then slice UTF-8 at those ASCII boundaries. | credential_claims::credential_parts
 fn split_jwt(token: &str) -> Option<(&str, &str)> {
-    let mut parts = token.split('.');
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(header), Some(payload), Some(_), None) => Some((header, payload)),
-        _ => None,
-    }
+    let (first, second) = credential_parts(token.as_bytes())?;
+    Some((token.get(..first)?, token.get(first + 1..second)?))
 }
 
+// formal: core — Decode Base64 and the Serde header; the type reader checks the original parsed label. | credential_claims::request_proof_type
 fn is_request_proof_header(header: &str) -> bool {
     decode_base64url(header)
         .and_then(|bytes| serde_json::from_slice::<RequestProofHeader>(&bytes).ok())
@@ -270,23 +271,15 @@ pub(super) fn permits_independent_commands(token: &str) -> bool {
     claims.permits_independent_commands()
 }
 
+// formal: core — Select one Axum Authorization value and return its original admitted credential. | credential_claims::bearer_header_is_valid
 pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let value = values.next()?.to_str().ok()?;
-    if values.next().is_some() {
+    if !bearer_header_is_valid(value.as_bytes(), values.next().is_some()) {
         return None;
     }
-    let (scheme, token) = value.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("bearer")
-        || token.is_empty()
-        || token != token.trim()
-        || token
-            .bytes()
-            .any(|byte| byte.is_ascii_control() || byte == b' ')
-    {
-        return None;
-    }
-    Some(token.to_owned())
+    // The verified scheme and separator are exactly seven ASCII bytes.
+    value.get(7..).map(str::to_owned)
 }
 
 #[cfg(test)]
