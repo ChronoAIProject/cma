@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules.rs
++++ b/src/usage_export/custody_rules.rs
+@@ -49,3 +49,3 @@
+         && retained.revision < revision
+-        && retained.ended_at <= started_at
++        && retained.ended_at < started_at
+ }

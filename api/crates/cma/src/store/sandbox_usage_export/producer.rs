@@ -1,36 +1,18 @@
 use super::*;
 use crate::store::sandbox_events::TransactionEventError;
+use cma_usage::usage_export::custody_records::{
+    new_producer, producer_destination, producer_forbid_filter, producer_id, read_producer,
+};
 use mongodb::ClientSession;
-use serde::{Deserialize, Serialize};
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Producer {
-    #[serde(rename = "_id")]
-    id: Identity,
-    document_schema_version: i64,
-    destination: String,
-    forbidden: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Identity {
-    usage_transport_namespace: String,
-}
 
 impl CaptureStore {
     // Document IDs cannot collide with C1's string namespace inventory IDs.
     // Existing inventory custody and schema preflight apply; no startup DDL.
     pub(super) async fn bind_producer(&self, destination: &str) -> Result<bool, SandboxStoreError> {
-        if destination.len() != 64
-            || !destination
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        if !producer_destination(destination) {
             return Err(corrupt());
         }
-        let id = doc! {"usage_transport_namespace": &self.config.namespace};
+        let id = producer_id(&self.config.namespace);
         let rows = self.collection(INVENTORY);
         if rows
             .find_one(doc! {"_id":&id})
@@ -38,15 +20,7 @@ impl CaptureStore {
             .map_err(unavailable)?
             .is_none()
         {
-            let row = mongodb::bson::serialize_to_document(&Producer {
-                id: Identity {
-                    usage_transport_namespace: self.config.namespace.clone(),
-                },
-                document_schema_version: 1,
-                destination: destination.into(),
-                forbidden: false,
-            })
-            .map_err(|_| corrupt())?;
+            let row = new_producer(&self.config.namespace, destination).map_err(evidence_error)?;
             if let Err(error) = rows.insert_one(row).await {
                 if !super::super::sandbox_mongo::is_duplicate_key(&error) {
                     return Err(unavailable(error));
@@ -58,12 +32,7 @@ impl CaptureStore {
             .await
             .map_err(unavailable)?
             .ok_or_else(corrupt)?;
-        let producer: Producer =
-            mongodb::bson::deserialize_from_document(row).map_err(|_| corrupt())?;
-        if producer.document_schema_version != 1 || producer.destination != destination {
-            return Err(corrupt());
-        }
-        Ok(producer.forbidden)
+        read_producer(row, destination).map_err(evidence_error)
     }
 
     pub(super) async fn forbid_producer(
@@ -71,17 +40,7 @@ impl CaptureStore {
         destination: &str,
         session: &mut ClientSession,
     ) -> Result<(), TransactionEventError> {
-        let identity = doc! {
-            "_id":{"usage_transport_namespace":&self.config.namespace},
-            "document_schema_version":1_i64,
-            "destination":destination,
-            "$expr":{"$and":[
-                {"$eq":[{"$type":"$_id"},"object"]},
-                {"$eq":[{"$type":"$_id.usage_transport_namespace"},"string"]},
-                {"$in":[{"$type":"$document_schema_version"},["int","long"]]},
-                {"$eq":[{"$type":"$destination"},"string"]},
-            ]},
-        };
+        let identity = producer_forbid_filter(&self.config.namespace, destination);
         let result = self
             .collection(INVENTORY)
             .update_one(identity, doc! {"$set":{"forbidden":true}})

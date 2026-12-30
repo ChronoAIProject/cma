@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules.rs
++++ b/src/usage_export/custody_rules.rs
+@@ -81,3 +81,3 @@
+             let gap =
+-                old_revision.checked_add(1) != Some(revision) || ended_at != started_at || baseline;
++                old_revision.checked_add(1) != Some(revision) || ended_at != started_at && baseline;
+             (Some(old_revision), gap)

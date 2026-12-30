@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules.rs
++++ b/src/usage_export/custody_rules.rs
+@@ -21,3 +21,3 @@
+ ) -> Result<bool, EvidenceError> {
+-    if version != 1 || !same_destination {
++    if version != 1 && !same_destination {
+         return Err(EvidenceError::Corrupt);
