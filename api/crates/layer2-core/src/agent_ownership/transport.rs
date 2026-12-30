@@ -1,7 +1,8 @@
 use super::{bounded, Authority, OwnershipError};
 use cma_operation_runner::ownership::{
     missing_receiver_action, receiver_handshake_action, receiver_registration_action,
-    MissingReceiverAction, ReceiverHandshake, ReceiverHandshakeAction, ReceiverRegistration,
+    renewal_lifetime_ms, same_owner, MissingReceiverAction, ReceiverHandshake,
+    ReceiverHandshakeAction, ReceiverRegistration,
 };
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
@@ -162,6 +163,7 @@ impl TransportAuthority for Authority {
         .await
     }
 
+    // formal: blocked — Sample the Tokio deadline, await the store and apply the runner's identity and lifetime checks before refreshing the authority. | legacy_challenge_refuses_wrong_owner_and_expired_store_deadline
     async fn renew_for_challenge_until(
         &self,
         until: tokio::time::Instant,
@@ -204,19 +206,16 @@ impl TransportAuthority for Authority {
             if tokio::time::Instant::now() >= until || !self.is_current() {
                 return Err(OwnershipError::Stale);
             }
-            if lease.token != self.token {
+            if !same_owner(self.token.identity(), lease.token.identity()) {
                 self.receiver_error("receiver_same_token", &OwnershipError::Stale);
                 return Err(OwnershipError::Stale);
             }
-            let remaining = lease
-                .expires_at_ms
-                .checked_sub(membership.now_ms)
-                .filter(|remaining| *remaining > 0)
+            let remaining = renewal_lifetime_ms(membership.now_ms, lease.expires_at_ms)
                 .ok_or_else(|| {
                     self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
                     OwnershipError::Stale
                 })?;
-            self.renew_until(started + Duration::from_millis(remaining as u64))
+            self.renew_until(started + Duration::from_millis(remaining))
                 .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
         }
         .await;
