@@ -1,9 +1,12 @@
 verus! {
 
-pub open spec fn destination_rule(destination: &str, accepted: bool) -> bool {
-    let bytes = vstd::utf8::encode_utf8(destination@);
-    accepted <==> (bytes.len() == 64 && forall |i: int| 0 <= i < 64 ==>
-        48 <= (#[trigger] bytes[i]) <= 57 || 97 <= bytes[i] <= 102)
+pub open spec fn destination_hex_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn destination_rule(destination: &[u8], accepted: bool) -> bool {
+    accepted <==> destination@.len() == 64 && forall |i: int| 0 <= i < 64 ==>
+        destination_hex_byte(#[trigger] destination@[i])
 }
 
 pub open spec fn producer_custody_rule(

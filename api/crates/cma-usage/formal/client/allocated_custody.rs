@@ -4,10 +4,13 @@ use vstd::prelude::*;
 verus! {
 
 fn check_producer_destination() {
-    let good = usage::producer_destination("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-    let uppercase = usage::producer_destination("0123456789Abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-    let short = usage::producer_destination("0123456789abcdef");
-    assert(good && !uppercase && !short); // checks destination_rule as export_producer_destination with check_producer_destination in allocated_custody::allocated_producer_binds_exact_destination_and_fence
+    let accepted = [b'f'; 64];
+    let uppercase = [b'F'; 64];
+    let short = [b'f'; 63];
+    let good = usage::producer_destination(&accepted);
+    let bad = usage::producer_destination(&uppercase);
+    let small = usage::producer_destination(&short);
+    assert(good && !bad && !small); // checks destination_rule as export_producer_destination with check_producer_destination in allocated_custody::allocated_producer_binds_exact_destination_and_fence
 }
 
 fn check_producer_custody(version: i64) {

@@ -9,7 +9,7 @@ impl CaptureStore {
     // Document IDs cannot collide with C1's string namespace inventory IDs.
     // Existing inventory custody and schema preflight apply; no startup DDL.
     pub(super) async fn bind_producer(&self, destination: &str) -> Result<bool, SandboxStoreError> {
-        if !producer_destination(destination) {
+        if !producer_destination(destination.as_bytes()) {
             return Err(corrupt());
         }
         let id = producer_id(&self.config.namespace);

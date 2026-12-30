@@ -1,5 +1,4 @@
 use super::EvidenceError;
-use crate::completeness_contract::digest;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -7,8 +6,24 @@ use vstd::prelude::*;
 include!("custody_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures destination_rule(destination, result)))]
-pub fn producer_destination(destination: &str) -> bool {
-    digest(destination)
+pub fn producer_destination(destination: &[u8]) -> bool {
+    if destination.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= destination.len(), destination.len() == 64,
+            forall |i: int| 0 <= i < index ==> destination_hex_byte(#[trigger] destination@[i]),
+        decreases destination.len() - index
+    ))]
+    while index < destination.len() {
+        let byte = destination[index];
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures

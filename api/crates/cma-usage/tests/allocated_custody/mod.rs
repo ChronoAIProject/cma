@@ -14,9 +14,9 @@ use mongodb::bson::{doc, Bson};
 #[test]
 fn allocated_producer_binds_exact_destination_and_fence() {
     const DESTINATION: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    assert!(producer_destination(DESTINATION));
-    assert!(!producer_destination(&DESTINATION.to_uppercase()));
-    assert!(!producer_destination(&DESTINATION[..63]));
+    assert!(producer_destination(DESTINATION.as_bytes()));
+    assert!(!producer_destination(DESTINATION.to_uppercase().as_bytes()));
+    assert!(!producer_destination(&DESTINATION.as_bytes()[..63]));
     let id = producer_id("abc");
     assert_eq!(id, doc! {"usage_transport_namespace": "abc"});
     let mut producer = new_producer("abc", DESTINATION).unwrap();

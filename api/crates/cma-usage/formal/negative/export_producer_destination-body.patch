@@ -1,7 +1,7 @@
 --- a/src/usage_export/custody_rules.rs
 +++ b/src/usage_export/custody_rules.rs
-@@ -10,3 +10,3 @@
- pub fn producer_destination(destination: &str) -> bool {
--    digest(destination)
-+    !digest(destination)
- }
+@@ -21,3 +21,3 @@
+         if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+-            return false;
++            return true;
+         }
