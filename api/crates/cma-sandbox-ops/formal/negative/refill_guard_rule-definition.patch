@@ -1,0 +1,5 @@
+--- a/src/outbox_debt_rules_spec.rs
++++ b/src/outbox_debt_rules_spec.rs
+@@ -30 +30 @@
+-    result <==> (creator && prepared && claim && current)
++    (result <==> (creator && prepared && claim && current)) || (result && creator && prepared && current)

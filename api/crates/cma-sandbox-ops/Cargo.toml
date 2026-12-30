@@ -2189,6 +2189,58 @@ items = [
     "outbox_authority_rules::outbox_checkpoint_action",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify stored debt metadata, guard phase and exact parent custody before an effect or fenced settlement."
+items = [
+    "outbox_debt_rules",
+    "outbox_debt_rules::ClaimShape",
+    "outbox_debt_rules::ClaimShape::Missing",
+    "outbox_debt_rules::ClaimShape::Document",
+    "outbox_debt_rules::ClaimShape::Malformed",
+    "outbox_debt_rules::CustodyAction",
+    "outbox_debt_rules::CustodyAction::Ordinary",
+    "outbox_debt_rules::CustodyAction::Fence",
+    "outbox_debt_rules::CustodyAction::Superseded",
+    "outbox_debt_rules::DebtPhase",
+    "outbox_debt_rules::DebtPhase::Guard",
+    "outbox_debt_rules::DebtPhase::Pending",
+    "outbox_debt_rules::DebtPhase::Settled",
+    "outbox_debt_rules::DebtPhase::DeadLetter",
+    "outbox_debt_rules::Resolution",
+    "outbox_debt_rules::Resolution::Missing",
+    "outbox_debt_rules::Resolution::Cleared",
+    "outbox_debt_rules::Resolution::Transferred",
+    "outbox_debt_rules::Resolution::NeverReserved",
+    "outbox_debt_rules::Resolution::Rollback",
+    "outbox_debt_rules::DebtClass",
+    "outbox_debt_rules::DebtClass::MintGuard",
+    "outbox_debt_rules::DebtClass::PoolCleanup",
+    "outbox_debt_rules::DebtClass::Credential",
+    "outbox_debt_rules::DebtClass::Other",
+    "outbox_debt_rules::DebtPhaseEvidence",
+    "outbox_debt_rules::DebtPhaseEvidence::phase",
+    "outbox_debt_rules::DebtPhaseEvidence::resolution",
+    "outbox_debt_rules::DebtPhaseEvidence::class",
+    "outbox_debt_rules::DebtPhaseEvidence::sandbox_origin",
+    "outbox_debt_rules::DebtPhaseEvidence::source",
+    "outbox_debt_rules::DebtPhaseEvidence::reservation",
+    "outbox_debt_rules::DebtPhaseEvidence::successor",
+    "outbox_debt_rules::DebtPhaseEvidence::settlement",
+    "outbox_debt_rules::PhaseRefusal",
+    "outbox_debt_rules::PhaseRefusal::SettlementOutsideTerminal",
+    "outbox_debt_rules::PhaseRefusal::Resolution",
+    "outbox_debt_rules::outbox_claim_revision",
+    "outbox_debt_rules::outbox_claim_metadata",
+    "outbox_debt_rules::outbox_counter_exhaustion",
+    "outbox_debt_rules::outbox_mint_anchor",
+    "outbox_debt_rules::credential_custody_action",
+    "outbox_debt_rules::refill_guard",
+    "outbox_debt_rules::historical_credential_evidence",
+    "outbox_debt_rules::linked_guard_scope",
+    "outbox_debt_rules::outbox_debt_phase",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

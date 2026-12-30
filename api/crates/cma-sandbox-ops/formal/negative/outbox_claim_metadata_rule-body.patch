@@ -1,0 +1,5 @@
+--- a/src/outbox_debt_rules.rs
++++ b/src/outbox_debt_rules.rs
+@@ -37 +37 @@
+-        ClaimShape::Document => revision && member && expiry && marker,
++        ClaimShape::Document => revision && member && expiry,

@@ -1,6 +1,10 @@
 pub(super) use super::home_state::validate_reservation_finality;
 use super::home_state::{validate_home, validate_home_reservation};
 use super::*;
+use cma_sandbox_ops::outbox_debt_rules::{
+    historical_credential_evidence, linked_guard_scope, outbox_debt_phase, DebtClass, DebtPhase,
+    DebtPhaseEvidence, PhaseRefusal, Resolution,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -128,7 +132,7 @@ pub(super) fn decode_payload(
                 Some(Bson::Boolean(value)) => *value,
                 _ => return Err(WriterError::Invalid("historical issuance evidence")),
             };
-            if mint.is_none() && key_ids.is_empty() && !unobserved {
+            if !historical_credential_evidence(mint.is_some(), key_ids.len(), unobserved) {
                 return Err(WriterError::Invalid("historical credential evidence"));
             }
             Ok(DebtPayload::MigratedCredential {
@@ -276,50 +280,47 @@ pub(super) fn validate_state(
     let source = source_guard(row)?;
     let state = status(row)?;
     let has_settlement = row.contains_key("settlement");
-    if state != SETTLED && has_settlement {
-        return Err(WriterError::Invalid(
-            "settlement outside terminal debt phase",
-        ));
-    }
     let mint_guard =
         kind == CREDENTIAL && origin.is_some_and(|origin| origin.mint_guard_key(payload).is_some());
-    let valid = if mint_guard {
-        source.is_none()
-            && match (state, resolution) {
-                (GUARD, None) => successor.is_none(),
-                (SETTLED, Some(GuardClearedOnSuccess)) => reservation.is_some() && !has_settlement,
-                (SETTLED, Some(TransferredTo { .. })) => {
-                    reservation.is_some() && successor.is_none() && !has_settlement
-                }
-                (SETTLED, Some(DispatchNeverReserved { .. })) => {
-                    reservation.is_none() && successor.is_none() && !has_settlement
-                }
-                (PENDING | SETTLED | OutboxStatus::DeadLetter, Some(RollbackActivated)) => {
-                    reservation.is_some() && successor.is_none()
-                }
-                _ => false,
-            }
-    } else if kind == CompensationDebtKind::PoolClaimCleanup {
-        origin.is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_)))
-            && source.is_none()
-            && resolution.is_none()
-            && reservation.is_none()
-            && successor.is_none()
-            && (state != SETTLED || has_settlement)
+    let class = if mint_guard {
+        DebtClass::MintGuard
     } else {
-        state != GUARD
-            && resolution.is_none()
-            && reservation.is_none()
-            && successor.is_none()
-            && (source.is_none()
-                || (kind == CREDENTIAL
-                    && origin
-                        .is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_)))))
+        match kind {
+            CompensationDebtKind::PoolClaimCleanup => DebtClass::PoolCleanup,
+            CREDENTIAL => DebtClass::Credential,
+            _ => DebtClass::Other,
+        }
     };
-    if !valid {
-        return Err(WriterError::Invalid("stored debt phase and resolution"));
-    }
-    Ok(())
+    let phase = match state {
+        GUARD => DebtPhase::Guard,
+        PENDING => DebtPhase::Pending,
+        SETTLED => DebtPhase::Settled,
+        OutboxStatus::DeadLetter => DebtPhase::DeadLetter,
+    };
+    let resolution = match resolution {
+        None => Resolution::Missing,
+        Some(GuardClearedOnSuccess) => Resolution::Cleared,
+        Some(TransferredTo { .. }) => Resolution::Transferred,
+        Some(DispatchNeverReserved { .. }) => Resolution::NeverReserved,
+        Some(RollbackActivated) => Resolution::Rollback,
+    };
+    outbox_debt_phase(DebtPhaseEvidence {
+        phase,
+        resolution,
+        class,
+        sandbox_origin: origin
+            .is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_))),
+        source: source.is_some(),
+        reservation: reservation.is_some(),
+        successor: successor.is_some(),
+        settlement: has_settlement,
+    })
+    .map_err(|reason| {
+        WriterError::Invalid(match reason {
+            PhaseRefusal::SettlementOutsideTerminal => "settlement outside terminal debt phase",
+            PhaseRefusal::Resolution => "stored debt phase and resolution",
+        })
+    })
 }
 
 pub(super) fn linked_guard_matches(
@@ -335,10 +336,13 @@ pub(super) fn linked_guard_matches(
     };
     if kind(source)? != CREDENTIAL
         || kind(successor)? != CREDENTIAL
-        || from.resource != to.resource
-        || from.owner_id != to.owner_id
-        || from.sandbox_id != to.sandbox_id
-        || from.op_fence >= to.op_fence
+        || !linked_guard_scope(
+            from.resource == to.resource,
+            from.owner_id == to.owner_id,
+            from.sandbox_id == to.sandbox_id,
+            from.op_fence,
+            to.op_fence,
+        )
         || source_guard(successor)? != Some(string(source, "_id")?)
     {
         return Ok(false);

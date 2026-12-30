@@ -789,3 +789,6 @@ mod outbox_credential_client;
 
 #[path = "outbox_authority_client.rs"]
 mod outbox_authority_client;
+
+#[path = "outbox_debt_client.rs"]
+mod outbox_debt_client;
