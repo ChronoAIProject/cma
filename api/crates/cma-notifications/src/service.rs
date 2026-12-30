@@ -11,39 +11,13 @@ use vstd::prelude::*;
 include!("service_spec.rs");
 
 /// Deliver to one registered subject or the broadcast cohort.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", content = "recipient", rename_all = "snake_case")]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdminAudience {
     Direct(String),
     Broadcast,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", content = "recipient", rename_all = "snake_case")]
-enum AdminAudienceWire {
-    Direct(String),
-    Broadcast,
-}
-
-impl Serialize for AdminAudience {
-    // formal: no decision — Encode the audience tag and recipient unchanged.
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let wire = match self {
-            Self::Direct(recipient) => AdminAudienceWire::Direct(recipient.clone()),
-            Self::Broadcast => AdminAudienceWire::Broadcast,
-        };
-        wire.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for AdminAudience {
-    // formal: no decision — Decode the audience tag and recipient unchanged.
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AdminAudienceWire::deserialize(deserializer).map(|wire| match wire {
-            AdminAudienceWire::Direct(recipient) => Self::Direct(recipient),
-            AdminAudienceWire::Broadcast => Self::Broadcast,
-        })
-    }
 }
 
 /// Navigation uses known application destinations. The target still requires access.

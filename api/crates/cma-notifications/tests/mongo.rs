@@ -169,6 +169,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         .preview_admin(&admin, direct.target.clone(), now)
         .await
         .unwrap();
+    assert_eq!(preview.recipients, 1);
     authority.recipient_erasing.store(true, Ordering::SeqCst);
     assert_eq!(
         store
@@ -182,6 +183,28 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .await
             .unwrap(),
         0
+    );
+
+    authority.recipient_erasing.store(false, Ordering::SeqCst);
+    let direct_id = store
+        .send_admin(&admin, "direct", &preview.id, &direct, now)
+        .await
+        .unwrap();
+    let published = items
+        .find_one(doc! { "_id": &direct_id })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(published.get_i64("position").unwrap(), 2);
+    assert_eq!(
+        published.get_document("audience").unwrap(),
+        &doc! {"kind": "direct", "value": "recipient"}
+    );
+    assert_eq!(
+        store
+            .send_admin(&admin, "direct", "missing", &direct, now)
+            .await,
+        Ok(direct_id)
     );
     database.drop().await.unwrap();
 }

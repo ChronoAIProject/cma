@@ -1,6 +1,6 @@
 --- a/src/service.rs
 +++ b/src/service.rs
-@@ -102,3 +102,3 @@
+@@ -76,3 +76,3 @@
              Self::Direct(recipient) => Audience::Direct(recipient.as_str()),
 -            Self::Broadcast => Audience::Broadcast(cutoff),
 +            Self::Broadcast => Audience::Broadcast(0),
