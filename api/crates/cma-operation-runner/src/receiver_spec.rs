@@ -50,6 +50,18 @@ pub open spec fn handoff_retry_result(
     }
 }
 
+pub open spec fn drain_revocation_result(first: Result<(), OwnershipError>, outcome: DrainRevocation) -> bool {
+    let retryable = first is Err && first->Err_0 is Unavailable;
+    (outcome is Confirmed <==> first is Ok)
+        && (outcome is Retry <==> retryable)
+        && (outcome is Refused ==> first == Err(outcome->Refused_0))
+}
+
+pub open spec fn drain_failure_phase_result(settled: bool, phase: &str) -> bool {
+    (settled, phase@) == (true, "durable_release"@)
+        || (settled, phase@) == (false, "receiver_revocation"@)
+}
+
 pub open spec fn drain_label_result(cause: DrainCause, result: &str) -> bool {
     let event = (cause, result@);
     event == (DrainCause::PreStop, "prestop"@)

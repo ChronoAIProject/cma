@@ -126,6 +126,34 @@ pub fn require_retryable(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DrainRevocation {
+    Confirmed,
+    Retry,
+    Refused(OwnershipError),
+}
+
+/// Rule — A settled receiver may release custody. Unavailability permits one more attempt, and every other refusal retains its error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_revocation_result(first, result)))]
+pub fn drain_revocation(first: Result<(), OwnershipError>) -> DrainRevocation {
+    match first {
+        Ok(()) => DrainRevocation::Confirmed,
+        Err(OwnershipError::Unavailable(_)) => DrainRevocation::Retry,
+        Err(error) => DrainRevocation::Refused(error),
+    }
+}
+
+/// Rule — Attribute a failed drain handoff to release only after all receiver revocations settle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_failure_phase_result(receivers_settled, result)))]
+pub fn drain_failure_phase(receivers_settled: bool) -> &'static str {
+    if receivers_settled {
+        "durable_release"
+    } else {
+        "receiver_revocation"
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrainCause {
     PreStop,

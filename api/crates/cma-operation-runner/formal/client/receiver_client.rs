@@ -1,7 +1,8 @@
 use cma_operation_runner::receiver::{
-    drain_outcome_to_publish, image_update_grant_generation_matches, image_update_home_eligible,
+    drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, require_retryable, DrainCause,
-    HandoffFailure, ReceiverIdentity, ReviveFrom,
+    DrainRevocation, HandoffFailure, ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
@@ -86,6 +87,31 @@ pub fn check_image_update_grant_generation(phase: OpExecPhase, target: u64, obse
     assert(0 < observed && observed >= target ==> result == if phase is Executing {
         observed == target
     } else { observed - target == 1 });
+}
+
+pub fn check_drain_revocation(first: Result<(), OwnershipError>, detail: String) {
+    let refused = drain_revocation(Err(OwnershipError::Stale));
+    assert(refused == DrainRevocation::Refused(OwnershipError::Stale)); // checks drain_revocation_result with check_drain_revocation in receiver_cases::drain_retries_only_an_unavailable_receiver
+    let retry = drain_revocation(Err(OwnershipError::Unavailable(detail)));
+    assert(retry is Retry);
+    let success = drain_revocation(Ok(()));
+    assert(success is Confirmed);
+    let ghost observed = first;
+    let result = drain_revocation(first);
+    assert(match observed {
+        Ok(()) => result is Confirmed,
+        Err(OwnershipError::Unavailable(_)) => result is Retry,
+        Err(error) => result == DrainRevocation::Refused(error),
+    });
+}
+
+pub fn check_drain_failure_phase(settled: bool) {
+    let release = drain_failure_phase(true);
+    assert(release@ == "durable_release"@); // checks drain_failure_phase_result with check_drain_failure_phase in receiver_cases::drain_failure_phase_requires_receivers_to_settle_first
+    let revoke = drain_failure_phase(false);
+    assert(revoke@ == "receiver_revocation"@);
+    let phase = drain_failure_phase(settled);
+    assert(phase@ == if settled { "durable_release"@ } else { "receiver_revocation"@ });
 }
 
 pub fn check_drain_label(cause: DrainCause) {

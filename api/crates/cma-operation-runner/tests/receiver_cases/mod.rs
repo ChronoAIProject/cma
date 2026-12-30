@@ -1,7 +1,8 @@
 use cma_operation_runner::receiver::{
-    drain_outcome_to_publish, image_update_grant_generation_matches, image_update_home_eligible,
+    drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, require_retryable, DrainCause,
-    HandoffFailure, ReceiverIdentity, ReviveFrom,
+    DrainRevocation, HandoffFailure, ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -166,6 +167,31 @@ fn retry_preserves_the_original_failure_payload() {
         require_retryable(HandoffFailure::Ownership(OwnershipError::Stale), true),
         Err(OwnershipError::Stale)
     );
+}
+
+#[test]
+fn drain_retries_only_an_unavailable_receiver() {
+    assert_eq!(drain_revocation(Ok(())), DrainRevocation::Confirmed);
+    assert_eq!(
+        drain_revocation(Err(OwnershipError::Unavailable("awaiting ack".into()))),
+        DrainRevocation::Retry
+    );
+    for refusal in [
+        OwnershipError::Stale,
+        OwnershipError::Invalid("receiver binding changed".into()),
+        OwnershipError::IncompatibleProtocol,
+    ] {
+        assert_eq!(
+            drain_revocation(Err(refusal.clone())),
+            DrainRevocation::Refused(refusal)
+        );
+    }
+}
+
+#[test]
+fn drain_failure_phase_requires_receivers_to_settle_first() {
+    assert_eq!(drain_failure_phase(false), "receiver_revocation");
+    assert_eq!(drain_failure_phase(true), "durable_release");
 }
 
 #[test]

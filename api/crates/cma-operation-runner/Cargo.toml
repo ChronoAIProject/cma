@@ -255,7 +255,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check revive receiver identity and image update generations, and classify receiver retry and drain completion."
+text = "Check revive receiver identity and image update generations, and classify receiver retry, drain settlement and completion."
 items = [
     "receiver",
     "receiver::ReviveFrom",
@@ -279,6 +279,13 @@ items = [
     "receiver::HandoffFailure::Ownership",
     "receiver::HandoffFailure::Ownership::0",
     "receiver::require_retryable",
+    "receiver::DrainRevocation",
+    "receiver::DrainRevocation::Confirmed",
+    "receiver::DrainRevocation::Retry",
+    "receiver::DrainRevocation::Refused",
+    "receiver::DrainRevocation::Refused::0",
+    "receiver::drain_revocation",
+    "receiver::drain_failure_phase",
     "receiver::DrainCause",
     "receiver::DrainCause::PreStop",
     "receiver::DrainCause::Shutdown",
