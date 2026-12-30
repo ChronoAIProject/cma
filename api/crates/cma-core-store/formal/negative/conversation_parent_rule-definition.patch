@@ -1,6 +1,6 @@
 --- a/src/conversation_admission/rules_spec.rs
 +++ b/src/conversation_admission/rules_spec.rs
-@@ -20,3 +20,3 @@
+@@ -29,3 +29,3 @@
          let reusable = guard.is_some() && snapshot.is_some()
 -            && guard.unwrap()@ == snapshot.unwrap().0@;
 +            && guard.unwrap()@ != snapshot.unwrap().0@;

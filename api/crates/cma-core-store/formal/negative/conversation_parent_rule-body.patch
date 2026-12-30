@@ -1,6 +1,6 @@
 --- a/src/conversation_admission/rules.rs
 +++ b/src/conversation_admission/rules.rs
-@@ -59,3 +59,3 @@
+@@ -69,3 +69,3 @@
      if let Some((id, parent)) = snapshot {
 -        if id == guard {
 +        if id != guard {
