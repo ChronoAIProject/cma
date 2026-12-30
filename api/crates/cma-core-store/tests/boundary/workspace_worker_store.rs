@@ -107,6 +107,17 @@ fn workspace_discovery_keeps_the_exact_due_and_first_preparation_filter() {
     assert_eq!(actual.to_vec().unwrap(), expected.to_vec().unwrap());
 }
 
+#[test]
+fn workspace_due_query_order_is_ready_then_id_with_the_exact_limit() {
+    use cma_core_store::workspace_worker_store::query_rules::due_order;
+
+    let order = due_order(u16::MAX);
+    assert_eq!(order.first, ("work_ready_at", 1));
+    assert_eq!(order.second, ("_id", 1));
+    assert_eq!(order.limit, 65_535);
+    assert_eq!(due_order(0).limit, 0);
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
 async fn workspace_lease_store_reads_and_updates_in_the_callers_snapshot() {
