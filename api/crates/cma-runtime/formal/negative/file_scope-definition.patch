@@ -1,6 +1,5 @@
 --- a/src/enforcement_spec.rs
 +++ b/src/enforcement_spec.rs
-@@ -262,1 +262,2 @@
+@@ -334,1 +334,1 @@
 -        let unshared = scope_refuses(owner, providers, path, remove);
-+        let runtime_private = runtime_private && !owner;
-+        let unshared = scope_refuses(owner, providers, path, remove);
++        let unshared = scope_refuses(owner, Seq::empty(), path, remove);

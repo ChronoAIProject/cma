@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -319,1 +319,1 @@
+-            && !(exists|i:int| 0 <= i < name.len() && bad_provider_byte(name,i))
++            && !(exists|i:int| 0 <= i < name.len() && bad_provider_byte(name,i) && name[i] != 46)

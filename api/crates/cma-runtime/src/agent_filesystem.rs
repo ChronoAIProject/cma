@@ -5,7 +5,7 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use base64::Engine as _;
-use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
+use cma_runtime::enforcement::{self, FileScope};
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadRequest, AgentFileWriteReceipt,
@@ -367,7 +367,7 @@ pub(crate) fn delete(
     })
 }
 
-// formal: blocked — Resolve std::path::Path components and wire path validity before applying the checked scope rule. | file_scope_contract
+// formal: blocked — Resolve native state roots with std::path::Path and map the checked scope to RuntimeError. | file_scope_contract
 pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
@@ -376,11 +376,7 @@ pub(crate) fn check_scope(
     remove: bool,
 ) -> Result<()> {
     let runtime_private = covers_runtime_state(config, path, remove);
-    let exclusions = if runtime_private || owner {
-        Vec::new()
-    } else {
-        provider_exclusions(provider_paths)
-    };
+    let exclusions: Vec<&[u8]> = provider_paths.iter().map(String::as_bytes).collect();
     match enforcement::file_scope(runtime_private, owner, &exclusions, path.as_bytes(), remove) {
         FileScope::Allow => Ok(()),
         FileScope::PrivateState => Err(rejected(
@@ -392,7 +388,7 @@ pub(crate) fn check_scope(
     }
 }
 
-// formal: blocked — Read std::path::Path and wire exclusions before applying the checked shared-read gate. | shared_file_read_contract
+// formal: blocked — Resolve native state roots with std::path::Path before applying the checked shared-read gate. | shared_file_read_contract
 pub(crate) fn may_read_under_shared_gate(
     config: &RuntimeConfig,
     provider_paths: &[String],
@@ -402,10 +398,11 @@ pub(crate) fn may_read_under_shared_gate(
     if !retained {
         return false;
     }
+    let exclusions: Vec<&[u8]> = provider_paths.iter().map(String::as_bytes).collect();
     enforcement::may_use_shared_file_read(
         retained,
         covers_runtime_state(config, path, false),
-        &provider_exclusions(provider_paths),
+        &exclusions,
         path.as_bytes(),
     )
 }
@@ -424,17 +421,6 @@ fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> boo
         .any(|protected| {
             requested.starts_with(protected) || (remove && protected.starts_with(requested))
         })
-}
-
-// formal: blocked — Read wire path validity based on std::path::Components before the checked scope rule. | file_scope_contract
-fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
-    paths
-        .iter()
-        .map(|path| ProviderExclusion {
-            path: path.as_bytes(),
-            valid: cma_runtime_wire::agent_filesystem::valid_path(path),
-        })
-        .collect()
 }
 
 // formal: blocked — Apply the checked deletion budget before libc descriptor-relative stat, open and unlink calls. | removal_budget_contract
@@ -483,14 +469,14 @@ fn root(config: &RuntimeConfig) -> Result<File> {
         .open(path)
         .map_err(io_error)
 }
-// formal: blocked — Use the wire identity validator and translate the checked identity refusal to RuntimeError. | file_identity_contract
+// formal: blocked — Translate the checked identity rejection using RuntimeError and its bounded detail string. | file_identity_contract
 fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) -> Result<()> {
     if !enforcement::runtime_identity_matches(
-        cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot),
-        sandbox.as_bytes(),
+        sandbox,
         config.sandbox_id.as_bytes(),
         generation,
         config.generation,
+        boot.as_bytes(),
     ) {
         return Err(rejected("filesystem request does not name this runtime"));
     }

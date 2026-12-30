@@ -1,5 +1,5 @@
 --- a/src/enforcement_spec.rs
 +++ b/src/enforcement_spec.rs
-@@ -112,1 +112,1 @@
--        result <==> 1 <= value.len() <= 255 && value[0] != b'-' && !has_whitespace
-+        result <==> 1 <= value.len() <= 255 && !has_whitespace
+@@ -172,1 +172,1 @@
+-            && !forbidden_selector(input@, input@.len() as int)
++            && !(exists|i:int| 0 <= i < input@.len() && forbidden_git_scalar(#[trigger] input@[i]) && input@[i] as u32 != 160)

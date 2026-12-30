@@ -1,5 +1,5 @@
 --- a/src/enforcement.rs
 +++ b/src/enforcement.rs
-@@ -28,1 +28,1 @@
--        && generation == configured_generation
-+        && generation <= configured_generation
+@@ -44,1 +44,1 @@
+-        if crate::proxy_path::hex_value(boot[index]).is_none() {
++        if crate::proxy_path::hex_value(boot[index]).is_none() || boot[index] == b'F' {

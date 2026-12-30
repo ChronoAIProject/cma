@@ -248,7 +248,24 @@ fn protected_path_contract() {
 
 #[test]
 fn file_identity_contract() {
-    assert!(!runtime_identity_matches(true, b"sb", b"sb", 7, 8));
+    let boot = [b'F'; 32];
+    let grant = |name: &str, generation, boot: &[u8]| {
+        runtime_identity_matches(name, name.as_bytes(), generation, generation, boot)
+    };
+    assert!(grant("sb", 1, &boot));
+    assert!(!grant("sb", 0, &boot));
+    assert!(!grant("sb", 1, &[b'G'; 32]));
+    assert!(!grant("sb", 1, &boot[1..]));
+    assert!(!grant("sb", 1, &[b'0'; 33]));
+    assert!(!grant("", 1, &boot));
+    assert!(grant(&"é".repeat(128), 1, &boot));
+    assert!(!grant(&"é".repeat(129), 1, &boot));
+    for s in ["sb\u{85}", "\u{9f}", "x\u{7f}y", "\t"] {
+        assert!(!grant(s, 1, &boot));
+    }
+    assert!(!runtime_identity_matches("sb", b"sb", 1, 2, &boot));
+    assert!(!runtime_identity_matches("sb", b"sa", 1, 1, &boot));
+    assert!(grant("a b", u64::MAX, &boot));
 }
 
 #[test]
@@ -354,7 +371,29 @@ fn restart_latch_contract() {
 
 #[test]
 fn git_selector_contract() {
-    assert!(!valid_git_selector(b"-main", false));
+    for value in [
+        "-main",
+        "",
+        "branch\x7fremote",
+        "a\u{85}b",
+        "a\u{a0}b",
+        "\u{202f}",
+        "\u{3000}",
+    ] {
+        assert!(!valid_git_selector(value));
+    }
+    assert!(valid_git_selector("révision"));
+    assert!(valid_git_selector("a\u{feff}b"));
+    assert!(valid_git_selector(&"x".repeat(255)));
+    assert!(!valid_git_selector(&"x".repeat(256)));
+    let mut probe = String::with_capacity(5);
+    for scalar in char::MIN..=char::MAX {
+        probe.clear();
+        probe.push('x');
+        probe.push(scalar);
+        let refuse = scalar.is_whitespace() || scalar.is_ascii_control();
+        assert_eq!(valid_git_selector(&probe), !refuse, "{scalar:?}");
+    }
 }
 
 #[test]
@@ -530,6 +569,36 @@ fn exact_bytes_contract() {
 }
 
 #[test]
+fn provider_path_contract() {
+    for invalid in [
+        "", "/a", ".", "./a", "..", "a/..", "a//../b", "a\0b", "a\\b",
+    ] {
+        assert!(!valid_provider_path(invalid.as_bytes()));
+        let providers = [b"ordinary".as_slice(), invalid.as_bytes()];
+        assert!(!may_use_shared_file_read(true, false, &providers, b"file"));
+        assert_eq!(
+            file_scope(false, false, &providers, b"file", false),
+            FileScope::Unshared
+        );
+    }
+    for valid in [
+        ".env", "...", "x//./a/", "a/.", "a/.b", "a/b..", "a/..b", "目录",
+    ] {
+        assert!(valid_provider_path(valid.as_bytes()));
+        let providers = [valid.as_bytes()];
+        assert!(may_use_shared_file_read(true, false, &providers, b"file"));
+        assert!(!may_use_shared_file_read(
+            true,
+            false,
+            &providers,
+            valid.as_bytes()
+        ));
+    }
+    assert!(valid_provider_path(&[b'a'; 1024]));
+    assert!(!valid_provider_path(&[b'a'; 1025]));
+}
+
+#[test]
 fn file_scope_contract() {
     assert_eq!(
         file_scope(true, true, &[], b"state", true),
@@ -544,16 +613,7 @@ fn file_scope_contract() {
         FileScope::Allow
     );
     assert_eq!(
-        file_scope(
-            false,
-            false,
-            &[ProviderExclusion {
-                path: b"",
-                valid: true
-            }],
-            b"ordinary.txt",
-            false,
-        ),
+        file_scope(false, false, &[b""], b"ordinary.txt", false,),
         FileScope::Unshared,
     );
 }

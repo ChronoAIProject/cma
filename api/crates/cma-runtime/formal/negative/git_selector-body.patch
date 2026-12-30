@@ -1,5 +1,5 @@
 --- a/src/enforcement.rs
 +++ b/src/enforcement.rs
-@@ -266,1 +266,1 @@
--    if value.is_empty() || value.len() > 255 || value[0] == b'-' || has_whitespace {
-+    if value.is_empty() || value.len() > 255 || has_whitespace {
+@@ -366,1 +366,1 @@
+-    !invalid
++    !invalid || bytes.len() == 4

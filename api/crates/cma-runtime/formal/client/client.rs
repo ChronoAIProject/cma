@@ -200,13 +200,40 @@ verus! {
         assert(root);
     }
 
-    pub fn check_file_identity(wire_valid: bool, sandbox: &[u8], configured: &[u8], generation: u64, expected: u64) {
-        let result = runtime_identity_matches(true, b"sb", b"sb", 7, 8);
-        assert(!result); // checks file_identity_rule as file_identity with check_file_identity in file_identity_contract
-        let matching = runtime_identity_matches(true, b"sb", b"sb", 7, 7);
-        assert(matching);
-        let accepted = runtime_identity_matches(wire_valid, sandbox, configured, generation, expected);
-        assert(accepted ==> wire_valid && generation == expected && sandbox@.len() == configured@.len());
+    pub fn check_file_identity(
+        witness: &str, configured_witness: &[u8], good: &[u8], bad: &[u8],
+        sandbox: &str, configured: &[u8], generation: u64, expected: u64, boot: &[u8],
+    )
+        requires witness@ == seq!['s','b'], witness.spec_bytes() == seq![115u8, 98u8],
+            configured_witness@ == seq![115u8, 98u8],
+            good@.len() == 32, bad@.len() == 32,
+            forall|i:int| 0 <= i < 32 ==> #[trigger] good@[i] == 70,
+            forall|i:int| 0 <= i < 32 ==> #[trigger] bad@[i] == 71,
+    {
+        assert(bad@[0] == 71);
+        let refused = runtime_identity_matches(witness, configured_witness, 7, 7, bad);
+        assert(!refused); // checks file_identity_rule as file_identity with check_file_identity in file_identity_contract
+        assert(!identity_control(witness@, 2)) by {
+            if identity_control(witness@,2) {
+                let ghost i = choose|i:int| 0 <= i < 2 && ((#[trigger] witness@[i]) as u32 <= 31 || 127 <= witness@[i] as u32 <= 159);
+                assert(witness@[i] == 's' || witness@[i] == 'b');
+            }
+        }
+        assert forall|i:int| 0 <= i < 32 implies boot_digit(#[trigger] good@[i]) by {
+            assert(good@[i] == 70);
+        }
+        assert(witness.spec_bytes().len() == 2);
+        assert forall|i:int| 0 <= i < 2 implies #[trigger] witness.spec_bytes()[i] == configured_witness@[i] by {}
+        let matched = runtime_identity_matches(witness, configured_witness, 7, 7, good);
+        assert(matched);
+        let zero = runtime_identity_matches(witness, configured_witness, 0, 0, good);
+        assert(!zero);
+        let accepted = runtime_identity_matches(sandbox, configured, generation, expected, boot);
+        assert(accepted ==> generation > 0 && generation == expected && sandbox.spec_bytes().len() == configured@.len() && boot@.len() == 32);
+        assert forall|i:int| accepted && 0 <= i < 32 implies #[trigger] boot@[i] <= 102 by {}
+        assert forall|i:int| accepted && 0 <= i < configured@.len() implies #[trigger] sandbox.spec_bytes()[i] == configured@[i] by {
+            assert(sandbox.spec_bytes()[0+i] == configured@[i]);
+        }
     }
 
     pub fn check_removal_budget(remaining: usize, depth: usize) {
@@ -218,9 +245,30 @@ verus! {
         assert(budget.is_some() ==> depth <= 64 && budget.unwrap() + 1 == remaining);
     }
 
-    pub fn check_shared_file_read() {
-        let result = may_use_shared_file_read(true, false, &[], b".cma");
-        assert(!result); // checks shared_file_read_rule as shared_file_read with check_shared_file_read in shared_file_read_contract
+    pub fn check_shared_file_read(providers: &[&[u8]])
+        requires
+            providers@.len() == 1,
+            providers@[0]@ == seq![97u8,47u8,46u8,46u8],
+    {
+        let public: &[u8] = &[102u8];
+        assert(providers@[0]@.len() == 4);
+        assert(providers@[0]@[1] == 47 && providers@[0]@[2] == 46 && providers@[0]@[3] == 46);
+        assert(bad_provider_byte(providers@[0]@, 2));
+        assert(exists|i: int| 0 <= i < providers@[0]@.len() && bad_provider_byte(providers@[0]@, i));
+        assert(provider_exclusion_blocks(providers@[0], public@, false));
+        assert(exists|i: int| 0 <= i < providers@.len()
+            && provider_exclusion_blocks(#[trigger] providers@[i], public@, false));
+        let refused = may_use_shared_file_read(true, false, providers, public);
+        assert(!refused); // checks shared_file_read_rule as shared_file_read with check_shared_file_read in shared_file_read_contract
+        assert(public@.len() == 1 && public@[0] == 102);
+        assert(!protected_path_rule(public@, b".cma"@, false, true));
+        assert(!protected_path_rule(public@, b"cma/.cma"@, false, true));
+        let allowed = may_use_shared_file_read(true, false, &[], public);
+        assert(allowed);
+        let private = may_use_shared_file_read(true, false, &[], b".cma");
+        assert(!private);
+        let not_retained = may_use_shared_file_read(false, false, providers, public);
+        assert(!not_retained);
     }
 
     pub fn check_preserve_mode(value: Option<&[u8]>) {
@@ -332,13 +380,29 @@ verus! {
         assert(result.is_none()); // checks restart_history_rule as restart_latch with check_restart_latch in restart_latch_contract
     }
 
-    pub fn check_git_selector(value: &[u8], whitespace: bool) {
-        let result = valid_git_selector(&[45u8, 109u8, 97u8, 105u8, 110u8], false);
-        assert(!result); // checks git_selector_rule as git_selector with check_git_selector in git_selector_contract
-        let good = valid_git_selector(&[109u8, 97u8, 105u8, 110u8], false);
+    pub fn check_git_selector(value: &str, main_ref: &str, nbsp: &str)
+        requires main_ref@ == seq!['m','a','i','n'], main_ref.spec_bytes() == seq![109u8,97u8,105u8,110u8],
+            nbsp@ == seq!['p','\u{a0}','b'], nbsp.spec_bytes() == b"p\xc2\xa0b"@,
+    {
+        assert(nbsp@[1] == '\u{a0}');
+        assert(forbidden_git_scalar(nbsp@[1]));
+        assert(forbidden_selector(nbsp@,3));
+        let rejected = valid_git_selector(nbsp);
+        assert(!rejected); // checks git_selector_rule as git_selector with check_git_selector in git_selector_contract
+        assert(main_ref@.len() == 4);
+        assert(main_ref.spec_bytes().len() == 4);
+        assert(main_ref.spec_bytes()[0] == 109);
+        assert(!forbidden_selector(main_ref@, 4)) by {
+            if forbidden_selector(main_ref@,4) {
+                let ghost i = choose|i:int| 0 <= i < 4 && forbidden_git_scalar(main_ref@[i]);
+                assert(main_ref@[i] == 'm' || main_ref@[i] == 'a' || main_ref@[i] == 'i' || main_ref@[i] == 'n');
+            }
+        }
+        let good = valid_git_selector(main_ref);
         assert(good);
-        let valid = valid_git_selector(value, whitespace);
-        assert(valid ==> !whitespace && 1 <= value@.len() <= 255 && value@[0] != 45);
+        let valid = valid_git_selector(value);
+        assert(valid ==> 1 <= value.spec_bytes().len() <= 255 && value.spec_bytes()[0] != 45);
+        assert forall|i:int| valid && 0 <= i < value@.len() implies #[trigger] value@[i] != '\u{a0}' && value@[i] != '\u{202f}' by {}
     }
 
     pub fn check_retained_helper(path: &[u8]) {
@@ -526,11 +590,42 @@ verus! {
         }
     }
 
-    pub fn check_file_scope(owner: bool, providers: &[ProviderExclusion], path: &[u8], remove: bool) {
-        let result = file_scope(true, true, &[], b"runtime-state", false);
-        assert(result == FileScope::PrivateState); // checks file_scope_rule as file_scope with check_file_scope in file_scope_contract
-        let shared = file_scope(false, true, &[], b"public", false);
-        assert(shared == FileScope::Allow);
+    pub fn check_provider_path(path: &[u8]) {
+        let parent: &[u8] = &[97u8,47u8,46u8,46u8,47u8,98u8];
+        assert(parent@.len() == 6);
+        assert(bad_provider_byte(parent@, 2));
+        assert(exists|k:int| 0 <= k < parent@.len() && bad_provider_byte(parent@, k));
+        let invalid = valid_provider_path(parent);
+        assert(!invalid); // checks provider_path_rule as provider_path with check_provider_path in provider_path_contract
+        let normal_path: &[u8] = &[97u8];
+        assert(normal_path@[0] == 97);
+        assert(!bad_provider_byte(normal_path@,0));
+        let normal = valid_provider_path(normal_path);
+        assert(normal);
+        let allowed = valid_provider_path(path);
+        assert(allowed ==> 1 <= path@.len() <= 1024 && path@[0] != 47);
+        assert forall|i:int| allowed && 0 <= i < path@.len() implies #[trigger] path@[i] != 92 by {
+            assert(path@[i] != 0);
+        }
+    }
+
+    pub fn check_file_scope(providers: &[&[u8]], owner: bool, path: &[u8], remove: bool)
+        requires
+            providers@.len() == 1,
+            providers@[0]@ == seq![97u8,47u8,46u8,46u8],
+    {
+        let public: &[u8] = &[102u8];
+        assert(providers@[0]@.len() == 4);
+        assert(providers@[0]@[1] == 47 && providers@[0]@[2] == 46 && providers@[0]@[3] == 46);
+        assert(bad_provider_byte(providers@[0]@, 2));
+        assert(exists|i: int| 0 <= i < providers@[0]@.len() && bad_provider_byte(providers@[0]@, i));
+        assert(provider_exclusion_blocks(providers@[0], public@, false));
+        assert(exists|i: int| 0 <= i < providers@.len()
+            && provider_exclusion_blocks(#[trigger] providers@[i], public@, false));
+        let refused = file_scope(false, false, providers, public, false);
+        assert(refused == FileScope::Unshared); // checks file_scope_rule as file_scope with check_file_scope in file_scope_contract
+        let allowed = file_scope(false, true, providers, path, remove);
+        assert(allowed == FileScope::Allow);
         let private = file_scope(true, owner, providers, path, remove);
         assert(private == FileScope::PrivateState);
     }

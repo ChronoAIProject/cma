@@ -24,8 +24,26 @@ verus! {
             || (remove && (path.len() == 0 || slash_child(protected, path)))
     }
 
-    pub open spec fn file_identity_rule(wire_valid: bool, sandbox: &[u8], configured: &[u8], generation: u64, configured_generation: u64, result: bool) -> bool {
-        result <==> wire_valid && same_bytes(sandbox@, configured@) && generation == configured_generation
+    pub open spec fn boot_digit(byte: u8) -> bool {
+        48 <= byte <= 57 || 65 <= byte <= 70 || 97 <= byte <= 102
+    }
+
+    pub open spec fn identity_control(value: Seq<char>, end: int) -> bool {
+        exists|i:int| 0 <= i < end && ((#[trigger] value[i]) as u32 <= 31 || 127 <= value[i] as u32 <= 159)
+    }
+
+    pub open spec fn identity_scan(value: Seq<char>, remaining: Seq<char>, invalid: bool) -> bool {
+        let consumed = value.len() - remaining.len();
+        &&& 0 <= consumed <= value.len()
+        &&& remaining =~= value.skip(consumed)
+        &&& invalid == identity_control(value, consumed)
+    }
+
+    pub open spec fn file_identity_rule(sandbox: &str, configured: &[u8], generation: u64, configured_generation: u64, boot: &[u8], result: bool) -> bool {
+        result <==> 0 < generation && generation == configured_generation
+            && 1 <= sandbox.spec_bytes().len() <= 256 && same_bytes(sandbox.spec_bytes(), configured@)
+            && !identity_control(sandbox@, sandbox@.len() as int) && boot@.len() == 32
+            && (forall|i:int| 0 <= i < 32 ==> boot_digit(#[trigger] boot@[i]))
     }
 
     pub open spec fn removal_budget_rule(remaining: usize, depth: usize, result: Option<usize>) -> bool {
@@ -33,7 +51,7 @@ verus! {
         &&& (forall|left: usize| result == Some(left) ==> left + 1 == remaining)
     }
 
-    pub open spec fn shared_file_read_rule(retained: bool, runtime_private: bool, provider_paths: Seq<ProviderExclusion>, path: Seq<u8>, result: bool) -> bool {
+    pub open spec fn shared_file_read_rule(retained: bool, runtime_private: bool, provider_paths: Seq<&[u8]>, path: Seq<u8>, result: bool) -> bool {
         result <==> retained && !runtime_private && !scope_refuses(false, provider_paths, path, false)
     }
 
@@ -130,9 +148,28 @@ verus! {
             && (prefix < ages.len() ==> ages[prefix as int] < 600))
     }
 
-    pub open spec fn git_selector_rule(value: Seq<u8>, has_whitespace: bool, result: bool) -> bool {
-        result <==> 1 <= value.len() <= 255 && value[0] != b'-' && !has_whitespace
-            && (forall|i: int| 0 <= i < value.len() ==> 32 <= #[trigger] value[i] && value[i] != 127)
+    pub open spec fn forbidden_git_scalar(scalar: char) -> bool {
+        let value = scalar as u32;
+        value <= 32 || value == 127 || value == 133 || value == 160 || value == 5760
+            || 8192 <= value <= 8202 || 8232 <= value <= 8233
+            || value == 8239 || value == 8287 || value == 12288
+    }
+
+    pub open spec fn forbidden_selector(value: Seq<char>, end: int) -> bool {
+        exists|i: int| 0 <= i < end && forbidden_git_scalar(#[trigger] value[i])
+    }
+
+    pub open spec fn selector_scan(value: Seq<char>, remaining: Seq<char>, invalid: bool) -> bool {
+        let consumed = value.len() - remaining.len();
+        &&& 0 <= consumed <= value.len()
+        &&& remaining =~= value.skip(consumed)
+        &&& invalid == forbidden_selector(value, consumed)
+    }
+
+    pub open spec fn git_selector_rule(input: &str, result: bool) -> bool {
+        let bytes = input.spec_bytes();
+        result <==> 1 <= bytes.len() <= 255 && bytes[0] != b'-'
+            && !forbidden_selector(input@, input@.len() as int)
     }
     pub open spec fn retained_helper_rule(path: Seq<u8>, result: bool) -> bool {
         result <==> same_bytes(path, b".codex/tmp/arg0"@)
@@ -270,17 +307,30 @@ verus! {
         &&& (result == ReplayAdmission::Current <==> same && parents_match)
     }
 
-    pub open spec fn provider_exclusion_blocks(exclusion: ProviderExclusion, path: Seq<u8>, remove: bool) -> bool {
-        !exclusion.valid || exclusion.path@.len() == 0 || protected_path_rule(path, exclusion.path@, remove, true)
+    pub open spec fn bad_provider_byte(name: Seq<u8>, i: int) -> bool {
+        ||| i == 0 && name[i] == 46 && (name.len() == 1 || name[1] == 47)
+        ||| (i == 0 || name[i-1] == 47) && i + 1 < name.len()
+            && name[i] == 46 && name[i+1] == 46 && (i + 2 == name.len() || name[i+2] == 47)
     }
 
-    pub open spec fn scope_refuses(owner: bool, providers: Seq<ProviderExclusion>, path: Seq<u8>, remove: bool) -> bool {
+    pub open spec fn provider_path_rule(name: Seq<u8>, result: bool) -> bool {
+        result <==> 1 <= name.len() <= 1024 && name[0] != 47
+            && (forall|i:int| 0 <= i < name.len() ==> #[trigger] name[i] != 0 && name[i] != 92)
+            && !(exists|i:int| 0 <= i < name.len() && bad_provider_byte(name,i))
+    }
+
+    pub open spec fn provider_exclusion_blocks(exclusion: &[u8], path: Seq<u8>, remove: bool) -> bool {
+        let bytes = exclusion@;
+        !provider_path_rule(bytes, true) || protected_path_rule(path, bytes, remove, true)
+    }
+
+    pub open spec fn scope_refuses(owner: bool, providers: Seq<&[u8]>, path: Seq<u8>, remove: bool) -> bool {
         !owner && (protected_path_rule(path, b".cma"@, remove, true)
             || protected_path_rule(path, b"cma/.cma"@, remove, true)
             || exists|i: int| 0 <= i < providers.len() && provider_exclusion_blocks(#[trigger] providers[i], path, remove))
     }
 
-    pub open spec fn file_scope_rule(runtime_private: bool, owner: bool, providers: Seq<ProviderExclusion>, path: Seq<u8>, remove: bool, result: FileScope) -> bool {
+    pub open spec fn file_scope_rule(runtime_private: bool, owner: bool, providers: Seq<&[u8]>, path: Seq<u8>, remove: bool, result: FileScope) -> bool {
         let unshared = scope_refuses(owner, providers, path, remove);
         &&& (result == FileScope::PrivateState <==> runtime_private)
         &&& (result == FileScope::Unshared <==> !runtime_private && unshared)

@@ -1,5 +1,5 @@
 --- a/src/enforcement_spec.rs
 +++ b/src/enforcement_spec.rs
-@@ -27,1 +27,1 @@
--        result <==> wire_valid && same_bytes(sandbox@, configured@) && generation == configured_generation
-+        result <==> wire_valid && same_bytes(sandbox@, configured@) && generation <= configured_generation
+@@ -46,1 +46,1 @@
+-            && (forall|i:int| 0 <= i < 32 ==> boot_digit(#[trigger] boot@[i]))
++            && (forall|i:int| 0 <= i < 32 ==> boot_digit(#[trigger] boot@[i]) || boot@[i] == 71)

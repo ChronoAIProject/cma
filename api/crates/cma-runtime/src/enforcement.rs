@@ -15,19 +15,52 @@ pub fn protected_path(path: &[u8], protected: &[u8], remove: bool) -> bool {
     remove && (path.is_empty() || (protected[path.len()] == b'/' && bytes_at(protected, path, 0)))
 }
 
-/// Check the filesystem request against the runtime identity and the wire validator.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_identity_rule(wire_valid, sandbox, configured, generation, configured_generation, result)))]
+/// Compare the exact requested runtime and generation after checking the complete wire identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_identity_rule(sandbox, configured, generation, configured_generation, boot, result)))]
 pub fn runtime_identity_matches(
-    wire_valid: bool,
-    sandbox: &[u8],
+    sandbox: &str,
     configured: &[u8],
     generation: u64,
     configured_generation: u64,
+    boot: &[u8],
 ) -> bool {
-    wire_valid
-        && generation == configured_generation
-        && sandbox.len() == configured.len()
-        && bytes_at(sandbox, configured, 0)
+    let bytes = sandbox.as_bytes();
+    if generation == 0
+        || generation != configured_generation
+        || bytes.is_empty()
+        || bytes.len() > 256
+        || !exact_bytes(bytes, configured)
+        || boot.len() != 32
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant boot@.len() == 32, index <= boot@.len(),
+            forall|i:int| 0 <= i < index ==> boot_digit(#[trigger] boot@[i]),
+        decreases boot@.len() - index,
+    ))]
+    while index < boot.len() {
+        if crate::proxy_path::hex_value(boot[index]).is_none() {
+            return false;
+        }
+        index += 1;
+    }
+    let mut invalid = false;
+    let scalars = sandbox.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        scan =>
+        invariant
+            identity_scan(sandbox@, vstd::std_specs::iter::IteratorSpec::remaining(&scan.iter), invalid),
+        ensures
+            invalid == identity_control(sandbox@, sandbox@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scan.iter).len()
+    ))]
+    for scalar in scalars {
+        // Unicode General Category Cc defines the control characters identified by char::is_control.
+        invalid |= matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}');
+    }
+    !invalid
 }
 
 /// Spend one entry at an allowed depth in the recursive operation.
@@ -44,7 +77,7 @@ pub fn removal_budget(remaining: usize, depth: usize) -> Option<usize> {
 pub fn may_use_shared_file_read(
     retained: bool,
     runtime_private: bool,
-    provider_paths: &[ProviderExclusion<'_>],
+    provider_paths: &[&[u8]],
     path: &[u8],
 ) -> bool {
     retained
@@ -304,25 +337,33 @@ pub fn restart_expired_prefix(ages: &[u64]) -> Option<usize> {
     Some(expired)
 }
 
-/// Screen a Git selector before it is passed as a revision argument.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures git_selector_rule(value@, has_whitespace, result)))]
-pub fn valid_git_selector(value: &[u8], has_whitespace: bool) -> bool {
-    if value.is_empty() || value.len() > 255 || value[0] == b'-' || has_whitespace {
+/// Screen a single selector before passing it as a Git revision argument.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures git_selector_rule(selector, result)))]
+pub fn valid_git_selector(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    if bytes.is_empty() || bytes.len() > 255 || bytes[0] == b'-' {
         return false;
     }
-    let mut index = 0;
+    let mut invalid = false;
+    let scalars = selector.chars();
+    // Unicode White_Space from the Unicode Character Database PropList.txt, plus ASCII C0 and DEL.
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant 1 <= value@.len() <= 255, index <= value@.len(),
-            forall|i: int| 0 <= i < index ==> 32 <= #[trigger] value@[i] && value@[i] != 127,
-        decreases value@.len() - index,
+        scan =>
+        invariant
+            bytes@ == selector.spec_bytes(),
+            1 <= bytes@.len() <= 255,
+            bytes@[0] != b'-',
+            selector_scan(selector@, vstd::std_specs::iter::IteratorSpec::remaining(&scan.iter), invalid),
+        ensures
+            invalid == forbidden_selector(selector@, selector@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scan.iter).len()
     ))]
-    while index < value.len() {
-        if matches!(value[index], 0..=31 | 127) {
-            return false;
-        }
-        index += 1;
+    for scalar in scalars {
+        let spacing = matches!(scalar, '\u{85}' | '\u{a0}' | '\u{1680}');
+        invalid |= spacing
+            || matches!(scalar, '\0'..='\u{20}' | '\u{7f}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}');
     }
-    true
+    !invalid
 }
 
 /// Only the retained helper roots have a generated sibling.
@@ -634,12 +675,45 @@ pub fn ledger_replay(
     ReplayAdmission::Current
 }
 
-/// A provider exclusion and the wire path validator's verdict about that spelling.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct ProviderExclusion<'a> {
-    pub path: &'a [u8],
-    pub valid: bool,
+/// A provider exclusion must name a non-root relative path. Unix Path components
+/// ignore internal dots and repeated separators. Keep the original spelling for prefix checks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_path_rule(path@, result)))]
+pub fn valid_provider_path(path: &[u8]) -> bool {
+    if !crate::decisions::relative_path_bytes(path) || path[0] == b'/' {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            crate::decisions::relative_byte_envelope(path, true), path@[0] != b'/', i <= path@.len(),
+            forall|j:int| 0 <= j < i ==> !bad_provider_byte(path@, j),
+        decreases path@.len() - i,
+    ))]
+    while i < path.len() {
+        if path[i] == b'.' && (i == 0 || path[i - 1] == b'/') {
+            if i == 0 && (i + 1 == path.len() || path[i + 1] == b'/') {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(bad_provider_byte(path@, i as int));
+                    assert(exists|k: int| 0 <= k < path@.len() && bad_provider_byte(path@, k));
+                }
+                return false;
+            }
+            if i + 1 < path.len()
+                && path[i + 1] == b'.'
+                && (i + 2 == path.len() || path[i + 2] == b'/')
+            {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(bad_provider_byte(path@, i as int));
+                    assert(exists|k: int| 0 <= k < path@.len() && bad_provider_byte(path@, k));
+                }
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -655,7 +729,7 @@ pub enum FileScope {
 pub fn file_scope(
     runtime_private: bool,
     owner: bool,
-    provider_paths: &[ProviderExclusion<'_>],
+    provider_paths: &[&[u8]],
     path: &[u8],
     remove: bool,
 ) -> FileScope {
@@ -676,10 +750,7 @@ pub fn file_scope(
     ))]
     while index < provider_paths.len() {
         let protected = provider_paths[index];
-        if !protected.valid
-            || protected.path.is_empty()
-            || protected_path(path, protected.path, remove)
-        {
+        if !valid_provider_path(protected) || protected_path(path, protected, remove) {
             #[cfg(verus_keep_ghost)]
             proof! {
                 assert(provider_exclusion_blocks(provider_paths@[index as int], path@, remove));

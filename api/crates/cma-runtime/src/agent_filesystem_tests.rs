@@ -524,3 +524,89 @@ fn shared_files_hide_control_credentials_and_refuse_ancestor_deletion() {
         b"private custody"
     );
 }
+
+#[test]
+fn filesystem_identity_agrees_with_wire_and_runtime_binding() {
+    use cma_runtime_wire::agent_filesystem::valid_identity;
+    let mut fixture = Fixture::new();
+    let config = &mut fixture.0;
+    let good = "A0bc".repeat(8);
+    for sandbox in [
+        "",
+        "ok",
+        "a b",
+        "bad\u{85}",
+        "bad\u{9f}",
+        "bad\u{7f}",
+        "bad\0",
+        &"é".repeat(128),
+        &"é".repeat(129),
+    ] {
+        config.sandbox_id = sandbox.to_owned();
+        for generation in [0, 1, u64::MAX] {
+            config.generation = generation;
+            for boot in [&good[..], &good[1..], &"f".repeat(33), &"G".repeat(32)] {
+                assert_eq!(
+                    identity(config, sandbox, generation, boot).is_ok(),
+                    valid_identity(sandbox, generation, boot)
+                );
+            }
+        }
+    }
+    config.sandbox_id = "sb".into();
+    config.generation = 7;
+    for (name, generation) in [("sa", 7), ("sb", 8)] {
+        let error = identity(config, name, generation, &good).unwrap_err();
+        assert_eq!(
+            error.detail,
+            "filesystem request does not name this runtime"
+        );
+    }
+}
+
+#[test]
+fn provider_scope_preserves_unix_wire_path_semantics() {
+    let mut fixture = Fixture::new();
+    let config = &mut fixture.0;
+    assert!(!may_read_under_shared_gate(config, &[], "public"));
+    config.home_identity = Some("a".repeat(43));
+    for path in [
+        "",
+        ".",
+        "./child",
+        "/abs",
+        "a/../b",
+        "a/..",
+        "a\\b",
+        "a\0b",
+        "a//b",
+        "a/./b",
+        "a/",
+        ".hidden",
+        "...",
+        "x/..x",
+        "é",
+        &"é".repeat(512),
+        &"é".repeat(513),
+    ] {
+        let providers = [path.to_owned()];
+        let allowed = !path.is_empty() && cma_runtime_wire::agent_filesystem::valid_path(path);
+        assert_eq!(
+            check_scope(config, false, &providers, "public", false).is_ok(),
+            allowed,
+            "{path:?}"
+        );
+        assert_eq!(
+            may_read_under_shared_gate(config, &providers, "public"),
+            allowed,
+            "{path:?}"
+        );
+        assert!(!may_read_under_shared_gate(config, &providers, path));
+        assert!(check_scope(config, true, &providers, "public", false).is_ok());
+        assert!(check_scope(config, false, &providers, path, false).is_err());
+    }
+    let providers = ["src//key".to_owned()];
+    assert!(check_scope(config, false, &providers, "src/key", false).is_ok());
+    assert!(check_scope(config, false, &providers, "src", true).is_err());
+    assert!(check_scope(config, false, &providers, "src", false).is_ok());
+}

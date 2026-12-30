@@ -30,12 +30,9 @@ pub(crate) fn safe_relative(value: &str, field: &'static str) -> Result<PathBuf>
     Ok(path.to_path_buf())
 }
 
-// formal: blocked — Read std Unicode whitespace and map the checked Git selector result into RuntimeError. | git_selector_contract
+// formal: blocked — Format the field name into RuntimeError after the checked selector decision. | git_selector_contract
 pub(crate) fn validate_selector(value: &str, field: &'static str) -> Result<()> {
-    if !cma_runtime::enforcement::valid_git_selector(
-        value.as_bytes(),
-        value.chars().any(char::is_whitespace),
-    ) {
+    if !cma_runtime::enforcement::valid_git_selector(value) {
         return Err(RuntimeError::rejected(
             "invalid_git_selector",
             format!("{field} is not a safe Git revision"),
@@ -82,6 +79,23 @@ fn invalid_path(field: &'static str) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revision_selector_retains_unicode_properties_and_byte_bound() {
+        for space in [
+            '\t', '\u{85}', '\u{a0}', '\u{1680}', '\u{2007}', '\u{2028}', '\u{202f}', '\u{205f}',
+            '\u{3000}',
+        ] {
+            let refused = validate_selector(&format!("work{space}branch"), "revision").unwrap_err();
+            assert_eq!(refused.code, "invalid_git_selector");
+        }
+        for ordinary in ['\u{180e}', '\u{200b}', '\u{feff}', 'é'] {
+            assert!(validate_selector(&format!("work{ordinary}branch"), "revision").is_ok());
+        }
+        assert!(validate_selector(&format!("{}x", "é".repeat(127)), "revision").is_ok());
+        assert!(validate_selector(&"é".repeat(128), "revision").is_err());
+        assert!(validate_selector("work\x7fbranch", "revision").is_err());
+    }
 
     #[test]
     fn relative_paths_and_lexical_links_cannot_escape() {
