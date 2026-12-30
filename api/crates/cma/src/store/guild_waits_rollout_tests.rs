@@ -125,6 +125,17 @@ fn a_process_from_before_waits_reads_neither_a_wait_nor_work_given_up_for_one() 
         assert!(read_before(&finishing(end)));
     }
 
+    // Nor does it read work whose Agent was told that it can wait, in any
+    // phase, so it never ends that work with the turn's last words.
+    let mut told = finishing(GuildRunEnd::Done { withheld: false });
+    told.insert("can_wait", true);
+    assert!(!read_before(&told));
+    told.insert("phase", "held");
+    told.remove("ending");
+    assert!(!read_before(&told));
+    told.remove("can_wait");
+    assert!(read_before(&told));
+
     // This process reads the wait it wrote, and a field added later.
     wait.insert("later", 1_i64);
     let read = deserialize_from_document::<Record>(wait).unwrap();

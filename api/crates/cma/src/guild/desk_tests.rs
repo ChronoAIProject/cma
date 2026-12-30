@@ -40,6 +40,7 @@ fn run(hold: Option<GuildRunHold>) -> GuildRun {
         keep_due: None,
         attempts: 0,
         halted: false,
+        can_wait: false,
         claim: 1,
     }
 }
@@ -208,6 +209,10 @@ async fn each_refusal_to_give_work_is_told_apart() {
         (given("submitted"), GuildTakeRefusal::Over),
         (
             refused(409, "invalid_state", json!({"current": "stopped"})),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
             GuildTakeRefusal::WorkspaceStopped,
         ),
         (
@@ -910,9 +915,8 @@ async fn a_pause_for_access_leaves_its_requests_for_the_agents_next_attempt() {
     }
 }
 
-#[tokio::test]
-async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was() {
-    let mut wait = GuildWait {
+fn wait() -> GuildWait {
+    GuildWait {
         work: GuildWaitOpening {
             share_id: GuildShareId(SHARE.into()),
             guild_workspace_id: WORKSPACE.into(),
@@ -925,27 +929,77 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
         until: 1_800_000_000,
         refusals: 0,
         claim: 1,
-    };
-    let guild = Guild::answering(vec![
-        waiting(refused(429, "rate_limited", json!({})), "11"),
-        refused(409, "invalid_state", json!({"current": "stopped"})),
-        refused(409, "stale_fence", json!({})),
-        refused(409, "invalid_state", json!({"current": "waiting"})),
-        refused(403, "forbidden", json!({})),
-        refused(404, "not_found", json!({})),
-        reply(200, Some(JSON), json!({"id": ITEM})),
-    ])
-    .await;
-    for expected in [
-        GuildResumeAnswer::Later(Some(std::time::Duration::from_secs(11))),
-        GuildResumeAnswer::NotNow,
-        GuildResumeAnswer::Over,
-        GuildResumeAnswer::Over,
-        GuildResumeAnswer::Unheard,
-        GuildResumeAnswer::Unheard,
-    ] {
+    }
+}
+
+#[tokio::test]
+async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was() {
+    let mut wait = wait();
+    let conflict = |fields: Value| refused(409, "invalid_state", json!({"conflict": fields}));
+    let answers = [
+        (
+            waiting(refused(429, "rate_limited", json!({})), "11"),
+            GuildResumeAnswer::Later(Some(std::time::Duration::from_secs(11))),
+        ),
+        // As the contract has it, and as Guild said it before.
+        (
+            conflict(json!({"stopped": true})),
+            GuildResumeAnswer::Stopped,
+        ),
+        (
+            conflict(json!({"stopped": true, "status": "waiting"})),
+            GuildResumeAnswer::Stopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"current": "stopped"})),
+            GuildResumeAnswer::Stopped,
+        ),
+        // The work does not wait for this any more.
+        (
+            refused(409, "stale_fence", json!({"run_ended": true})),
+            GuildResumeAnswer::Over,
+        ),
+        (
+            conflict(json!({"status": "waiting"})),
+            GuildResumeAnswer::Over,
+        ),
+        (
+            refused(409, "invalid_state", json!({"current": "waiting"})),
+            GuildResumeAnswer::Over,
+        ),
+        // Whatever else stands in the way says nothing of that, and
+        // neither does that the attempt is over: it is, since it waits.
+        (
+            conflict(json!({"status": "archived"})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            conflict(json!({"stopped": false})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(409, "invalid_state", json!({})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(409, "idempotency_conflict", json!({})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(409, "a_code_from_later", json!({"run_ended": true})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(400, "invalid_request", json!({})),
+            GuildResumeAnswer::Refused,
+        ),
+    ];
+    let (mut replies, expected): (Vec<_>, Vec<_>) = answers.into_iter().unzip();
+    replies.push(reply(200, Some(JSON), json!({"id": ITEM})));
+    let guild = Guild::answering(replies).await;
+    for expected in &expected {
         let answer = guild.client.resume(&wait, "answered", "Answered.").await;
-        assert_eq!(answer, expected);
+        assert_eq!(answer, *expected);
     }
     wait.refusals = 1;
     let answer = guild.client.resume(&wait, "answered", "Answered.").await;
@@ -962,5 +1016,37 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
     }
     let key = |at: usize| calls[at].headers["idempotency-key"].clone();
     assert_eq!(key(0), key(1));
-    assert_ne!(key(1), key(6));
+    assert_ne!(key(1), key(expected.len()));
+}
+
+#[tokio::test]
+async fn work_of_an_agent_guild_does_not_hear_waits_until_guild_says_the_agent_is_out() {
+    let agent = |state: &str| reply(200, Some(JSON), json!({"id": GUILD_AGENT, "state": state}));
+    let missing = || refused(404, "not_found", json!({}));
+    let known = || reply(200, Some(JSON), json!({"items": []}));
+    let down = || refused(503, "unavailable", json!({}));
+    let (over, refused_for_now) = (GuildResumeAnswer::Over, GuildResumeAnswer::Refused);
+    for (said, expected) in [
+        (vec![agent("archived")], over),
+        // Not connected takes every Agent of this service out, and is
+        // believed of a Guild that knows this service.
+        (vec![missing(), known()], over),
+        (vec![missing(), missing()], refused_for_now),
+        (vec![missing(), down()], refused_for_now),
+        (vec![agent("active")], refused_for_now),
+        (vec![agent("paused")], refused_for_now),
+        (vec![agent("a_state_from_later")], refused_for_now),
+        (vec![down()], refused_for_now),
+        (vec![refused(403, "forbidden", json!({}))], refused_for_now),
+    ] {
+        for turned_away in [refused(403, "forbidden", json!({})), missing()] {
+            let calls = 1 + said.len();
+            let mut replies = vec![turned_away];
+            replies.extend(said.iter().cloned());
+            let guild = Guild::answering(replies).await;
+            let answer = guild.client.resume(&wait(), "ended", "Ended.").await;
+            assert_eq!(answer, expected);
+            assert_eq!(guild.calls(), calls);
+        }
+    }
 }

@@ -1258,13 +1258,13 @@ pub fn check_guild_approval_overdue() {
 
 pub fn check_guild_access_step() {
     let undecided = guild_access_step(None, true, false);
-    assert(undecided is Wait); // checks guild_access_step_result with check_guild_access_step in guild_ticket_waits_for_access_and_goes_on
+    assert(undecided is Wait);
     let untold = guild_access_step(None, false, true);
     assert(untold is Wait);
     let told = guild_access_step(None, false, false);
     assert(told is Finish);
     let patient = guild_access_step(Some(GuildAccessWait { ended: false, now: 9, until: 10 }), true, false);
-    assert(patient is Wait);
+    assert(patient is Wait); // checks guild_access_step_result with check_guild_access_step in guild_ticket_waits_for_access_and_goes_on
     let denied = guild_access_step(Some(GuildAccessWait { ended: false, now: 9, until: 10 }), false, true);
     assert(denied is Resume);
     let unlinked = guild_access_step(Some(GuildAccessWait { ended: true, now: 9, until: 10 }), true, false);
@@ -1309,16 +1309,12 @@ pub fn check_guild_access_named() {
 }
 
 pub fn check_guild_access_settled() {
-    let taken = guild_access_settled(GuildResumeStanding::Taken, false);
-    assert(taken); // checks guild_access_settled_result with check_guild_access_settled in guild_ticket_is_owed_its_continuation_until_settled
-    let superseded = guild_access_settled(GuildResumeStanding::Superseded, false);
+    let taken = guild_access_settled(GuildResumeStanding::Taken);
+    assert(taken);
+    let superseded = guild_access_settled(GuildResumeStanding::Superseded);
     assert(superseded);
-    let unheard = guild_access_settled(GuildResumeStanding::Unheard, false);
-    assert(!unheard);
-    let gone = guild_access_settled(GuildResumeStanding::Unheard, true);
-    assert(gone);
-    let unknown = guild_access_settled(GuildResumeStanding::Unknown, true);
-    assert(!unknown);
+    let unknown = guild_access_settled(GuildResumeStanding::Unknown);
+    assert(!unknown); // checks guild_access_settled_result with check_guild_access_settled in guild_ticket_is_owed_its_continuation_until_settled
 }
 
 }

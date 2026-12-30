@@ -130,15 +130,15 @@ pub trait GuildWaitStore: Send + Sync {
 pub enum GuildResumeAnswer {
     /// The workspace offers the work again.
     Resumed,
-    /// The work does not wait for this any more: someone else has it, it
-    /// was closed, or a person let it go on.
+    /// The work does not wait for this any more, and the workspace says
+    /// so: someone else has it, it was closed, a person let it go on, or
+    /// its Agent is out of the workspace, which takes its work back.
     Over,
-    /// The workspace takes nothing now, and says so for good to this
-    /// telling. Told anew later it may take it.
-    NotNow,
-    /// The workspace lets this side say nothing for the Agent, as when
-    /// the Agent or the connection was taken out of it. That may change.
-    Unheard,
+    /// The workspace is stopped, and takes the same telling once it is not.
+    Stopped,
+    /// The workspace turned this telling away, and nothing it said means
+    /// that the work does not wait any more. Told anew it may take it.
+    Refused,
     /// Nothing is known, or it is to be told again as it is, at least as
     /// long from now as the workspace said.
     Later(Option<Duration>),
@@ -148,8 +148,8 @@ pub enum GuildResumeAnswer {
 /// and the work that waits for them.
 #[derive(Clone)]
 pub struct GuildAccessWaits {
-    /// Whether more work may begin to wait, and Agents are told that it
-    /// does. Work that waits already goes on either way.
+    /// Whether Agents are told with new work that it can wait. Work whose
+    /// Agent was told so waits, and goes on, either way.
     pub begin: bool,
     pub requests: Arc<dyn GuildAccessRequests>,
     pub waits: Arc<dyn GuildWaitStore>,

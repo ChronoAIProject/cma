@@ -90,6 +90,11 @@ struct Record {
     /// Set when the workspace was stopped while the work was held.
     #[serde(default)]
     halted: Option<bool>,
+    /// Set before the Agent is told that the work can wait for access. A
+    /// process from before that passes over the record, and so never ends
+    /// the work of such a turn.
+    #[serde(default)]
+    can_wait: Option<bool>,
     claim: i64,
     #[serde(rename = "due_at")]
     _due_at: DateTime,
@@ -243,6 +248,7 @@ impl Record {
             keep_due: self.keep_due.and_then(seconds),
             attempts: u32::try_from(self.attempts).ok()?,
             halted: self.halted == Some(true),
+            can_wait: self.can_wait == Some(true),
             claim: u64::try_from(self.claim).ok()?,
         })
     }
@@ -417,6 +423,9 @@ impl GuildRunStore for MongoGuildRunStore {
         if let Some(hold) = &next.hold {
             let fence = i64::try_from(hold.fence).map_err(|_| GuildShareError::Unavailable)?;
             set.extend(doc! {"run_id":&hold.run_id,"fence":fence});
+        }
+        if next.can_wait {
+            set.insert("can_wait", true);
         }
         if let Some(decided) = &next.ending {
             set.insert("ending", ending(decided));

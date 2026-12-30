@@ -451,6 +451,9 @@ impl GuildRunner {
                 GuildKeepAnswer::Later(wait) => return Ok(Next::Unanswered(wait)),
             }
         }
+        if self.access.begin && !run.can_wait {
+            run = self.changed(&run, GuildRunChange::CanWait).await?;
+        }
         let Ok(access) = self.answered(&run, &task).await else {
             return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
         };

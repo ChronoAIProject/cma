@@ -274,7 +274,7 @@ impl GuildRunner {
         if run.question.is_some() || outcome.record.state != GuildLaunchUseState::Ended {
             return Ok(Next::Close("over"));
         }
-        if !self.unanswered(&outcome).await?.is_empty() {
+        if !self.unanswered(run, &outcome).await?.is_empty() {
             // What the turn said is no result, stopped workspace or not.
             return Ok(Next::Close("over"));
         }

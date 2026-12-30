@@ -8,10 +8,10 @@
 //! ever called.
 use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use cma_trigger::guild_shares::work::{
-    work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
-    GuildQuestionReply, GuildResumeAnswer, GuildRun, GuildRunHold, GuildTakeAnswer,
-    GuildTakeRefusal, GuildTask, GuildTokens, GuildWait, GuildWorkDesk, HOLD_SECONDS,
-    MAX_WAITED_REQUESTS,
+    work_event_text, GuildDirectory, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
+    GuildQuestionReply, GuildRecognition, GuildResumeAnswer, GuildRun, GuildRunHold, GuildStanding,
+    GuildTakeAnswer, GuildTakeRefusal, GuildTask, GuildTokens, GuildWait, GuildWorkDesk,
+    HOLD_SECONDS, MAX_WAITED_REQUESTS,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -40,12 +40,21 @@ fn refusal(status: StatusCode, problem: &Problem) -> GuildTakeRefusal {
     match problem.code.as_str() {
         "not_claimable" => GuildTakeRefusal::NotOffered,
         "stale_fence" => GuildTakeRefusal::Over,
-        "invalid_state" if problem.current.as_deref() == Some("stopped") => {
-            GuildTakeRefusal::WorkspaceStopped
-        }
+        "invalid_state" if problem.stopped => GuildTakeRefusal::WorkspaceStopped,
         "limit_reached" => GuildTakeRefusal::Limit,
         _ if matches!(status.as_u16(), 403 | 404) => GuildTakeRefusal::NotConnected,
         _ => GuildTakeRefusal::Other,
+    }
+}
+
+/// Whether Guild says that work does not wait any more as this service left
+/// it waiting: another attempt has it, it waits for something else, or it
+/// waits for nothing. Every other refusal leaves that open.
+fn superseded(problem: &Problem) -> bool {
+    match problem.code.as_str() {
+        "stale_fence" => true,
+        "invalid_state" => problem.state.as_deref() == Some("waiting"),
+        _ => false,
     }
 }
 
@@ -122,6 +131,20 @@ fn usage(tokens: Option<GuildTokens>) -> Value {
 }
 
 impl GuildAgentDirectory {
+    /// Whether Guild says that the Agent is out of the workspace. Guild
+    /// takes the open work of such an Agent back, waiting or not, and one
+    /// put into the workspace again gets none of it by that. When this
+    /// service is disconnected all its Agents are out, which counts only
+    /// from a Guild that knows this service: to any other it would look
+    /// the same.
+    async fn gone(&self, guild_workspace_id: &str, agent_ref: &str) -> bool {
+        match self.standing(guild_workspace_id, agent_ref).await {
+            GuildStanding::Removed => true,
+            GuildStanding::NotConnected => self.recognition().await == GuildRecognition::Recognised,
+            GuildStanding::Listed | GuildStanding::Unknown(_) => false,
+        }
+    }
+
     fn held(
         &self,
         run: &GuildRun,
@@ -325,7 +348,7 @@ impl GuildWorkDesk for GuildAgentDirectory {
             "resume",
         ];
         let Some(request) = self.request(Method::POST, &path) else {
-            return GuildResumeAnswer::Over;
+            return GuildResumeAnswer::Refused;
         };
         let request = request
             .header(ACTING, &work.agent_ref)
@@ -336,21 +359,18 @@ impl GuildWorkDesk for GuildAgentDirectory {
             Said::Refused(status, asked, problem) if again(status, &problem) => {
                 GuildResumeAnswer::Later(asked)
             }
-            Said::Refused(status, _, problem)
-                if refusal(status, &problem) == GuildTakeRefusal::WorkspaceStopped =>
-            {
-                GuildResumeAnswer::NotNow
-            }
-            // What Guild says of the Agent or of this service, and not of
-            // the work.
-            Said::Refused(status, _, problem)
-                if refusal(status, &problem) == GuildTakeRefusal::NotConnected =>
-            {
-                GuildResumeAnswer::Unheard
-            }
-            // Someone else has the work, it was closed, or a person has
-            // let it go on.
-            Said::Refused(..) => GuildResumeAnswer::Over,
+            Said::Refused(status, _, problem) => match refusal(status, &problem) {
+                GuildTakeRefusal::WorkspaceStopped => GuildResumeAnswer::Stopped,
+                _ if superseded(&problem) => GuildResumeAnswer::Over,
+                // What Guild says of the Agent or of this service, and not
+                // of the work.
+                GuildTakeRefusal::NotConnected
+                    if self.gone(&work.guild_workspace_id, &work.agent_ref).await =>
+                {
+                    GuildResumeAnswer::Over
+                }
+                _ => GuildResumeAnswer::Refused,
+            },
             Said::Nothing(asked, _) => GuildResumeAnswer::Later(asked),
         }
     }

@@ -2606,20 +2606,17 @@ pub fn guild_access_named(requests: usize) -> bool {
 pub enum GuildResumeStanding {
     /// The workspace has let the work go on.
     Taken,
-    /// The work waits for something else, or for nothing any more.
+    /// The workspace says that the work does not wait for this any more.
     Superseded,
-    /// The workspace lets this side say nothing for the Agent.
-    Unheard,
     /// The workspace took nothing, or nothing is known.
     Unknown,
 }
 
-// Rule — A waiting ticket is owed its continuation until the workspace has taken it or given it to something else, or hears nothing from an Agent that may take no work any more.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_settled_result(said, ended, r)))]
-pub fn guild_access_settled(said: GuildResumeStanding, ended: bool) -> bool {
+// Rule — A waiting ticket is owed its continuation until the workspace has taken it, or says that the ticket does not wait for it any more.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_settled_result(said, r)))]
+pub fn guild_access_settled(said: GuildResumeStanding) -> bool {
     match said {
         GuildResumeStanding::Taken | GuildResumeStanding::Superseded => true,
-        GuildResumeStanding::Unheard => ended,
         GuildResumeStanding::Unknown => false,
     }
 }

@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -931,3 +931,3 @@
- pub open spec fn guild_access_settled_result(said: GuildResumeStanding, ended: bool, result: bool) -> bool {
--    result == (said is Taken || said is Superseded || (said is Unheard && ended))
+ pub open spec fn guild_access_settled_result(said: GuildResumeStanding, result: bool) -> bool {
+-    result == (said is Taken || said is Superseded)
 +    (said is Taken || said is Superseded) ==> result
  }

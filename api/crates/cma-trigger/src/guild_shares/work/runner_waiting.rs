@@ -33,10 +33,10 @@ use std::time::Duration;
 
 /// Time between two looks at an answer that is waited for.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
-/// Time until a workspace that takes nothing now is told again.
-const TURNED_AWAY: Duration = Duration::from_secs(300);
-/// The same for one that hears nothing from this side for the Agent.
-const UNHEARD: Duration = Duration::from_secs(3600);
+/// Time until a workspace that is stopped is told again.
+const STOPPED: Duration = Duration::from_secs(300);
+/// The same for one that turned the telling away.
+const REFUSED: Duration = Duration::from_secs(3600);
 /// The most that is said of the services of one request, in bytes.
 const SERVICES_BYTES: usize = 512;
 /// What an Agent is told when its work can wait, below the line that
@@ -49,12 +49,14 @@ before that message, even if you are told that the access is ready.";
 
 impl GuildRunner {
     /// The requests of a turn that finished by itself, when the Agent is
-    /// still owed an answer to one of them. Empty when it is not.
+    /// still owed an answer to one of them. Empty when it is not, or was
+    /// not told that the work can wait.
     pub(super) async fn unanswered(
         &self,
+        run: &GuildRun,
         outcome: &GuildLaunchOutcome,
     ) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
-        if !self.access.begin
+        if !run.can_wait
             || outcome.record.state != GuildLaunchUseState::Ended
             || outcome.finish != Some(GuildLaunchFinish::Completed)
         {
@@ -76,7 +78,7 @@ impl GuildRunner {
         run: &GuildRun,
         outcome: &GuildLaunchOutcome,
     ) -> Result<Option<GuildRunEnd>, GuildShareError> {
-        let mut asked = self.unanswered(outcome).await?;
+        let mut asked = self.unanswered(run, outcome).await?;
         if run.hold.is_none() || asked.is_empty() {
             return Ok(None);
         }
@@ -127,7 +129,7 @@ impl GuildRunner {
         task: &GuildTask,
     ) -> Result<String, GuildShareError> {
         let mut said = String::new();
-        if self.access.begin {
+        if run.can_wait {
             said.push_str(CAN_WAIT);
         }
         if !task.waited_for.is_empty() {
@@ -205,17 +207,16 @@ impl GuildRunner {
         let (said, why) = match &answer {
             GuildResumeAnswer::Resumed => (GuildResumeStanding::Taken, word),
             GuildResumeAnswer::Over => (GuildResumeStanding::Superseded, "over"),
-            GuildResumeAnswer::Unheard => (GuildResumeStanding::Unheard, "unheard"),
-            GuildResumeAnswer::NotNow | GuildResumeAnswer::Later(_) => {
-                (GuildResumeStanding::Unknown, "unknown")
-            }
+            GuildResumeAnswer::Stopped
+            | GuildResumeAnswer::Refused
+            | GuildResumeAnswer::Later(_) => (GuildResumeStanding::Unknown, "unknown"),
         };
-        if guild_access_settled(said, ended) {
+        if guild_access_settled(said) {
             return Ok(Look::Done(why));
         }
         Ok(match answer {
-            GuildResumeAnswer::NotNow => Look::TurnedAway(TURNED_AWAY),
-            GuildResumeAnswer::Unheard => Look::TurnedAway(UNHEARD),
+            GuildResumeAnswer::Stopped => Look::Again(STOPPED),
+            GuildResumeAnswer::Refused => Look::TurnedAway(REFUSED),
             GuildResumeAnswer::Later(Some(asked)) => Look::Again(asked),
             _ => Look::Again(LOOK_AGAIN),
         })

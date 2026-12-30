@@ -2389,13 +2389,7 @@ fn guild_requests_belong_to_the_turn_that_made_them() {
 #[test]
 fn guild_ticket_is_owed_its_continuation_until_settled() {
     use cma_trigger::rules::{guild_access_settled, GuildResumeStanding::*};
-    for (said, stands, ended) in [
-        (Taken, true, true),
-        (Superseded, true, true),
-        (Unheard, false, true),
-        (Unknown, false, false),
-    ] {
-        assert_eq!(guild_access_settled(said, false), stands);
-        assert_eq!(guild_access_settled(said, true), ended);
+    for (said, settled) in [(Taken, true), (Superseded, true), (Unknown, false)] {
+        assert_eq!(guild_access_settled(said), settled);
     }
 }

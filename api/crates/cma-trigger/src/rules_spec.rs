@@ -928,8 +928,8 @@ pub open spec fn guild_access_named_result(requests: usize, result: bool) -> boo
     result == (1 <= requests <= 16)
 }
 
-pub open spec fn guild_access_settled_result(said: GuildResumeStanding, ended: bool, result: bool) -> bool {
-    result == (said is Taken || said is Superseded || (said is Unheard && ended))
+pub open spec fn guild_access_settled_result(said: GuildResumeStanding, result: bool) -> bool {
+    result == (said is Taken || said is Superseded)
 }
 
 pub open spec fn guild_approval_wait_result(turn: Option<u64>, awaiting: Option<u64>, since: Option<&str>, result: GuildApprovalWait) -> bool {

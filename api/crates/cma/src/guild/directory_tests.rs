@@ -302,6 +302,10 @@ async fn each_refusal_of_guilds_is_told_apart() {
             GuildListingRefusal::WorkspaceStopped,
         ),
         (
+            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
+            GuildListingRefusal::WorkspaceStopped,
+        ),
+        (
             refused(
                 409,
                 "limit_reached",

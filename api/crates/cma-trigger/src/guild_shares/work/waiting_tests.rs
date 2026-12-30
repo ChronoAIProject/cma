@@ -111,8 +111,8 @@ async fn work_is_owed_its_continuation_until_the_workspace_has_taken_it() {
     let day = 86_400;
     for (at, answer) in [
         GuildResumeAnswer::Later(None),
-        GuildResumeAnswer::NotNow,
-        GuildResumeAnswer::Unheard,
+        GuildResumeAnswer::Stopped,
+        GuildResumeAnswer::Refused,
         GuildResumeAnswer::Later(Some(Duration::from_secs(5 * day))),
     ]
     .iter()
@@ -124,56 +124,80 @@ async fn work_is_owed_its_continuation_until_the_workspace_has_taken_it() {
         assert_eq!(world.desk.heard(), [resumed("access_answered")], "{at}");
         assert_eq!(world.waits.waiting()[0].run_id, RUN);
     }
-    // One told for good or that never came is told anew.
-    let keys = world.desk.keys();
-    assert_eq!(keys[0], keys[1]);
-    assert!(keys[1] != keys[2] && keys[2] != keys[3]);
     pass(&world, 5 * day);
     assert_eq!(world.round().await.closed, 1);
     assert_eq!(world.desk.heard(), [resumed("access_answered")]);
     assert!(world.waits.waiting().is_empty());
+    // The same telling, through a stop of the workspace too, until one was
+    // turned away.
+    let keys = world.desk.keys();
+    assert!(keys[0] == keys[1] && keys[1] == keys[2]);
+    assert!(keys[2] != keys[3] && keys[3] == keys[4]);
 }
 
 #[tokio::test]
-async fn an_agent_taken_out_of_the_workspace_is_owed_nothing_there() {
+async fn only_the_workspace_says_that_work_does_not_wait_any_more() {
     let world = waiting().await;
-    let unheard = || {
-        let mut answers = world.desk.resumes.lock().unwrap();
-        answers.push_back(GuildResumeAnswer::Unheard);
-    };
+    let answers = |answer| world.desk.resumes.lock().unwrap().push_back(answer);
     world.access.asks(REQUEST, Granted, false);
-    unheard();
+    answers(GuildResumeAnswer::Refused);
     pass(&world, 10);
     world.round().await;
-    assert_eq!(world.waits.waiting().len(), 1);
+    assert_eq!(world.desk.heard(), [resumed("access_answered")]);
+    // That the Agent may take no work any more is this side's word alone.
     // The workspace is asked again after an hour, not every round.
-    unheard();
+    world.launches.change(|outcome| outcome.grant_ended = true);
     pass(&world, 3_590);
     world.round().await;
-    assert_eq!(world.desk.heard().len(), 1);
-    world.launches.change(|outcome| outcome.grant_ended = true);
+    assert_eq!(world.desk.heard(), [""; 0]);
+    answers(GuildResumeAnswer::Refused);
     pass(&world, 10);
     world.round().await;
+    assert_eq!(world.desk.heard(), [resumed(ending::GRANT_ENDED)]);
+    // Nor does it when the record of the launch went with the share.
+    world.launches.records.lock().unwrap().clear();
+    answers(GuildResumeAnswer::Refused);
+    pass(&world, 3_600);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [resumed(ending::GRANT_ENDED)]);
+    assert_eq!(world.waits.waiting().len(), 1);
+
+    answers(GuildResumeAnswer::Over);
+    pass(&world, 3_600);
+    assert_eq!(world.round().await.closed, 1);
     assert_eq!(world.desk.heard(), [resumed(ending::GRANT_ENDED)]);
     assert!(world.waits.waiting().is_empty());
 }
 
 #[tokio::test]
-async fn with_no_more_waits_a_turn_ends_as_before_and_what_was_decided_goes_on() {
+async fn work_waits_exactly_when_its_turn_was_told_that_it_can() {
     let can_wait = "CMA keeps the ticket waiting instead of posting a result";
     let told = |world: &World| world.launches.commands.lock().unwrap()[0].1.clone();
+    // The turn began without it: it ends as before, also where new work
+    // is told by then.
     let world = World::new();
     world.begin.store(false, Ordering::Relaxed);
     world.offer().await.unwrap();
     assert_eq!(world.round().await.started, 1);
-    assert!(!told(&world).contains(can_wait));
-    assert!(told(&World::started().await).contains(can_wait));
-
-    let world = asked(Open, false).await;
-    world.begin.store(false, Ordering::Relaxed);
+    assert_eq!(world.desk.heard(), ["take"]);
+    assert!(!told(&world).contains(can_wait) && !held(&world).await.can_wait);
+    world.begin.store(true, Ordering::Relaxed);
+    world.access.asks(REQUEST, Open, false);
+    let answer = GuildTurnAnswer::Whole(ASKED.into());
+    world.turns.leave(answer, Some((5, 7)));
+    world.launches.ends(GuildLaunchFinish::Completed, t0());
+    pass(&world, 5);
     world.round().await;
     assert_eq!(world.desk.heard(), [done(ASKED, "5/7")]);
     assert!(world.waits.waiting().is_empty());
+
+    // The turn was told, and one that tells no new work so ends it.
+    let world = asked(Open, false).await;
+    assert!(told(&world).contains(can_wait) && held(&world).await.can_wait);
+    world.begin.store(false, Ordering::Relaxed);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [paused(REQUEST)]);
+    assert_eq!(world.waits.waiting().len(), 1);
 
     // Decided before, and not yet told to the workspace.
     let world = asked(Open, false).await;
@@ -189,6 +213,43 @@ async fn with_no_more_waits_a_turn_ends_as_before_and_what_was_decided_goes_on()
     world.round().await;
     assert_eq!(world.desk.heard(), [resumed("access_answered")]);
     assert!(world.rows.is_empty() && world.waits.waiting().is_empty());
+}
+
+/// The turn may have begun though nobody heard so. What it was told is
+/// what the work is written down as, whoever takes it up again.
+#[tokio::test]
+async fn a_turn_is_told_that_work_can_wait_only_once_that_is_written_down() {
+    let world = World::new();
+    world.offer().await.unwrap();
+    let unknown = GuildLaunchStartError::Unavailable;
+    world.launches.refusing.lock().unwrap().push_back(unknown);
+    world.round().await;
+    let commands = || world.launches.commands.lock().unwrap().clone();
+    assert!(commands().is_empty() && held(&world).await.can_wait);
+    world.begin.store(false, Ordering::Relaxed);
+    pass(&world, 60);
+    assert_eq!(world.round().await.started, 1);
+    assert!(commands()[0].1.contains("CMA keeps the ticket waiting"));
+
+    // Not written down, so not told, and nothing begins.
+    let world = World::new();
+    world.begin.store(false, Ordering::Relaxed);
+    world.offer().await.unwrap();
+    let unknown = GuildLaunchStartError::Unavailable;
+    world.launches.refusing.lock().unwrap().push_back(unknown);
+    world.round().await;
+    assert!(!held(&world).await.can_wait);
+    world.begin.store(true, Ordering::Relaxed);
+    *world.desk.breaks.lock().unwrap() = Some(world.rows.clone());
+    pass(&world, 10);
+    assert_eq!(world.desk.heard(), ["take"]);
+    world.round().await;
+    assert_eq!(world.desk.heard(), ["take"]);
+    assert!(world.launches.commands.lock().unwrap().is_empty());
+    world.rows.set_down(false);
+    pass(&world, 60);
+    assert_eq!(world.round().await.started, 1);
+    assert!(held(&world).await.can_wait);
 }
 
 #[tokio::test]
@@ -288,10 +349,11 @@ async fn the_same_telling_keeps_its_key_and_one_turned_away_gets_another() {
     let answers = [
         GuildResumeAnswer::Later(None),
         GuildResumeAnswer::Later(Some(Duration::from_secs(20))),
-        GuildResumeAnswer::NotNow,
+        GuildResumeAnswer::Stopped,
+        GuildResumeAnswer::Refused,
     ];
     world.desk.resumes.lock().unwrap().extend(answers);
-    for seconds in [10, 10, 20, 300] {
+    for seconds in [10, 10, 20, 300, 3_600] {
         pass(&world, seconds - 1);
         world.round().await;
         assert_eq!(world.desk.heard(), [""; 0], "{seconds}");
@@ -300,9 +362,8 @@ async fn the_same_telling_keeps_its_key_and_one_turned_away_gets_another() {
         assert_eq!(world.desk.heard().len(), 1, "{seconds}");
     }
     let keys = world.desk.keys();
-    assert_eq!(keys[0], keys[1]);
-    assert_eq!(keys[1], keys[2]);
-    assert_ne!(keys[2], keys[3]);
+    assert!(keys[1..4].iter().all(|key| *key == keys[0]));
+    assert_ne!(keys[3], keys[4]);
     assert!(world.waits.waiting().is_empty());
 }
 
