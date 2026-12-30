@@ -1,18 +1,36 @@
-use super::{signed, OpExecPhase, OperationContext, OperationResource, SandboxStoreError};
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use cma_kit_mongo::signed;
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    store::SandboxStoreError,
+};
+use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson, Document};
+use serde::Serialize;
 
-pub(in crate::store) fn exact_integer(field: &str) -> Document {
+/// The retained operation fields used by the BSON predicate.
+pub struct SandboxPhaseContext<'a, Q> {
+    pub is_sandbox: bool,
+    pub sandbox_id: &'a SandboxId,
+    pub lease: &'a ActiveOpLease,
+    pub owner_epoch: u64,
+    pub runtime_generation: u64,
+    pub attempt: u32,
+    pub quiescence_target: &'a Q,
+}
+
+// formal: open — Preserve the exact signed BSON type guard.
+pub fn exact_integer(field: &str) -> Document {
     doc! { "$in": [{ "$type": field }, ["int", "long"]] }
 }
 
-pub(in crate::store) fn sandbox_phase_filter(
+// formal: open — Bind the exact Sandbox phase, mirrored scalar fields and server-time lease.
+pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
-    ctx: &OperationContext,
+    ctx: &SandboxPhaseContext<'_, Q>,
     phase: OpExecPhase,
     require_lease: bool,
 ) -> Result<Document, SandboxStoreError> {
-    if !matches!(&ctx.resource, OperationResource::Sandbox) {
+    if !ctx.is_sandbox {
         return Err(SandboxStoreError::InvalidTransaction(
             "expected a Sandbox operation",
         ));
@@ -45,7 +63,7 @@ pub(in crate::store) fn sandbox_phase_filter(
         "op_lease.phase": mongodb::bson::serialize_to_bson(&phase).map_err(invalid)?,
         "owner_epoch": if pending { Bson::Null } else { Bson::Int64(epoch) },
         "runtime_generation": generation,
-        "op_quiescence_target": mongodb::bson::serialize_to_bson(&ctx.quiescence_target).map_err(invalid)?,
+        "op_quiescence_target": mongodb::bson::serialize_to_bson(ctx.quiescence_target).map_err(invalid)?,
         "op_attempt": if ctx.attempt == 0 {
             doc! { "$in": [0_i64, null] }
         } else {

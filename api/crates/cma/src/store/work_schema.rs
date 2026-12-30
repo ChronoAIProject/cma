@@ -2,6 +2,7 @@
 
 use super::sandbox_mongo::signed;
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
 pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 use cma_core_store::work_schema::settled_rollback::is_settled_rollback_update;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -137,9 +138,30 @@ pub(super) fn hydrate_sandbox_operation(
     Ok(())
 }
 
-mod numbered_phase;
 pub(crate) use admitted::ActiveReceiverPurpose;
-pub(super) use numbered_phase::{exact_integer, sandbox_phase_filter};
+pub(super) use cma_core_store::work_schema::numbered_phase::exact_integer;
+
+pub(super) fn sandbox_phase_filter(
+    status: &str,
+    ctx: &OperationContext,
+    phase: OpExecPhase,
+    require_lease: bool,
+) -> Result<Document, SandboxStoreError> {
+    numbered_phase::sandbox_phase_filter(
+        status,
+        &SandboxPhaseContext {
+            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
+            sandbox_id: &ctx.sandbox_id,
+            lease: &ctx.lease,
+            owner_epoch: ctx.owner_epoch,
+            runtime_generation: ctx.runtime_generation,
+            attempt: ctx.attempt,
+            quiescence_target: &ctx.quiescence_target,
+        },
+        phase,
+        require_lease,
+    )
+}
 
 pub(super) mod admitted;
 pub(crate) mod credential_maintenance;
