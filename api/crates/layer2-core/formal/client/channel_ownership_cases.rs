@@ -42,20 +42,21 @@ pub fn check_retained_channel_member() {
         binding: "binding", bridge: "bridge", partition: "partition", generation: 1, previous: None,
     };
     let wrong = ChannelBindingIdentity { partition: "others", ..binding };
+    let wrong_rows: &[ChannelBindingIdentity] = &[wrong];
+    let retained_rows: &[ChannelBindingIdentity] = &[wrong, binding];
     let empty = retained_channel_member(&[], binding);
-    let different = retained_channel_member(&[wrong], binding);
-    let retained = retained_channel_member(&[wrong, binding], binding);
+    let different = retained_channel_member(wrong_rows, binding);
+    let retained = retained_channel_member(retained_rows, binding);
     proof {
-        let wrong_rows = seq![wrong];
-        let retained_rows = seq![wrong, binding];
-        assert(!same_channel_binding(wrong_rows[0], binding));
-        assert(same_channel_binding(retained_rows[1], binding));
-        assert(forall |i: int| 0 <= i < wrong_rows.len() ==> !#[trigger] same_channel_binding(wrong_rows[i], binding)) by {
+        assert(wrong_rows@ =~= seq![wrong]);
+        assert(retained_rows@ =~= seq![wrong, binding]);
+        assert forall |i: int| 0 <= i < wrong_rows@.len()
+            implies !#[trigger] same_channel_binding(wrong_rows@[i], binding) by {
             assert(i == 0);
-        };
-        assert(exists |i: int| 0 <= i < retained_rows.len() && #[trigger] same_channel_binding(retained_rows[i], binding)) by {
-            assert(0 <= 1 < retained_rows.len() && same_channel_binding(retained_rows[1], binding));
-        };
+        }
+        assert(0 <= 1 < retained_rows@.len() && same_channel_binding(retained_rows@[1], binding));
+        assert(exists |i: int| 0 <= i < retained_rows@.len()
+            && #[trigger] same_channel_binding(retained_rows@[i], binding));
     }
     assert(!empty && !different && retained); // checks retained_channel_member_rule with check_retained_channel_member in sandbox::store::memory::agent_admission_tests::channel_usage::historical_tests::channel_usage_rebind_detach_preserves_original_actor_and_before_after
 }
