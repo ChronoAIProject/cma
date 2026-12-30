@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    (pending && authority.is_none()) || (!pending && authority == current)
++    pending || (!pending && authority == current)
+ }

@@ -1,0 +1,8 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -22,3 +22,4 @@
+                 && deadline >= 0 && expiry as int > deadline as int / 1_000;
+-            admitted == if !managed || covers_leg { Some(deadline) } else { None }
++            (admitted.is_some() ==> admitted == Some(deadline))
++                && (!managed || covers_leg ==> admitted == Some(deadline))
+         },

@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -68,3 +68,3 @@
+     match previous {
+-        Some(previous) => !original_boot_present(previous, observed),
++        Some(previous) => original_boot_present(previous, observed),
+         None => true,

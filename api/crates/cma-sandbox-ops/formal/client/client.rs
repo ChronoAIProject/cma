@@ -986,3 +986,4 @@ mod authority_client;
 mod suggestion_response_rules_client;
 
 mod retained_custody_client;
+mod image_update_reopen_client;

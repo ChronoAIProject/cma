@@ -2271,3 +2271,6 @@ mod retained_custody;
 
 #[path = "boundary/direct_open.rs"]
 mod direct_open;
+
+#[path = "boundary/image_update_reopen.rs"]
+mod image_update_reopen;

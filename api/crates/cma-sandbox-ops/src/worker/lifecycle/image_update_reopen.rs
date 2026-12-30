@@ -1,0 +1,72 @@
+//! Admit the exact credential authority for the target or rollback reopen.
+
+use cma_sandbox_domain::lease::ActiveOpLease;
+
+use super::reopen_rules::{reopen_attempt_policy, ReopenAttempt, ReopenOperation};
+use crate::rules::original_boot_present;
+use crate::worker::credential_rules::managed_delivery_valid;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("image_update_reopen_spec.rs");
+
+// Rule — Image reopen can use the exact current credential only when no generation is pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(authority => ensures image_reopen_authority_rule(current, pending, authority)))]
+pub fn image_reopen_authority<T>(current: Option<T>, pending: bool) -> Option<T> {
+    if pending {
+        None
+    } else {
+        current
+    }
+}
+
+// Rule — Reopen only the admitted target or rollback leg. Managed credentials must expire after the selected deadline at second precision.
+#[cfg_attr(verus_keep_ghost, verus_spec(deadline => ensures image_reopen_deadline_rule(attempt, operation_deadline_ms, managed, expires, deadline)))]
+pub fn image_reopen_deadline(
+    attempt: ReopenAttempt,
+    operation_deadline_ms: i64,
+    managed: bool,
+    expires: Option<u64>,
+) -> Option<i64> {
+    let (operation, _, deadline) = reopen_attempt_policy(attempt, operation_deadline_ms);
+    if !matches!(operation, ReopenOperation::Update) {
+        return None;
+    }
+    if managed && (deadline < 0 || !managed_delivery_valid(deadline as u64 / 1_000, expires, 0)) {
+        return None;
+    }
+    Some(deadline)
+}
+
+// Rule — Reopen only with the returned live lease that still renews the participants' exact custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(lease => ensures image_reopen_live_custody_rule(earlier, observed, sampled_ms, lease)))]
+pub fn image_reopen_live_custody(
+    earlier: &ActiveOpLease,
+    observed: Option<ActiveOpLease>,
+    sampled_ms: i64,
+) -> Option<ActiveOpLease> {
+    let lease = observed?;
+    if lease.renews(earlier) && sampled_ms < lease.lease_until_ms {
+        Some(lease)
+    } else {
+        None
+    }
+}
+
+// Rule — Bind the upgraded receiver only after installation and restore are ready on a boot distinct from the recorded one.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures image_update_boot_ready_rule(previous, observed, installed, restore_pending, admitted)))]
+pub fn image_update_boot_ready(
+    previous: Option<&str>,
+    observed: &str,
+    installed: bool,
+    restore_pending: bool,
+) -> bool {
+    if !installed || restore_pending {
+        return false;
+    }
+    match previous {
+        Some(previous) => !original_boot_present(previous, observed),
+        None => true,
+    }
+}

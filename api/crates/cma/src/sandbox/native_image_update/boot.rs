@@ -1,5 +1,8 @@
 use std::time::{Duration, SystemTime};
 
+use cma_sandbox_ops::worker::lifecycle::{
+    image_update_reopen::image_update_boot_ready, reopen_rules::reopen_handle_matches,
+};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
@@ -99,7 +102,7 @@ impl NativeImageUpdate {
                 }
                 mapped
             })?;
-        if runtime != original.handle {
+        if !reopen_handle_matches(original.handle.as_str(), runtime.as_str()) {
             return Err(PhaseBError::Fatal);
         }
         let observed = self
@@ -114,14 +117,15 @@ impl NativeImageUpdate {
                 home_identity: identity,
             })
             .map_err(|error| adapter_error(error.into()))?;
-        if !observed.installation_ready
-            || observed.restore_pending
-            || sandbox
+        if !image_update_boot_ready(
+            sandbox
                 .runtime
                 .as_ref()
-                .and_then(|runtime| runtime.boot_id.as_ref())
-                == Some(&observed.boot_id)
-        {
+                .and_then(|runtime| runtime.boot_id.as_deref()),
+            &observed.boot_id,
+            observed.installation_ready,
+            observed.restore_pending,
+        ) {
             return Err(PhaseBError::Fatal);
         }
         let context = crate::sandbox::receiver_incarnation::bind_verified_receiver(

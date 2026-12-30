@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -47,4 +47,4 @@
+ ) -> bool {
+-    admitted <==> installed && !restore_pending
+-        && (previous is None || previous->Some_0@ != observed@)
++    (admitted ==> installed && !restore_pending)
++        && (installed && !restore_pending && (previous is None || previous->Some_0@ != observed@) ==> admitted)
+ }

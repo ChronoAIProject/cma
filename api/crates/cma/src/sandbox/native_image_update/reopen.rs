@@ -11,6 +11,9 @@ use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
+use cma_sandbox_ops::worker::lifecycle::image_update_reopen::{
+    image_reopen_authority, image_reopen_deadline, image_reopen_live_custody,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
@@ -162,6 +165,7 @@ impl NativeImageUpdate {
         Ok(result)
     }
 
+    // formal: blocked — Read and dispatch the retained reopen through the store and provider. image_reopen_authority, image_reopen_deadline and image_reopen_live_custody qualify its admission. | image_update_reopen::only_the_same_live_or_renewed_lease_can_reopen
     pub(super) async fn reopen(
         &self,
         boot: ImageUpdateBoot,
@@ -169,26 +173,21 @@ impl NativeImageUpdate {
     ) -> Result<ImageUpdateReceipt, PhaseBError> {
         let ctx = &boot.context;
         let sandbox = &boot.sandbox;
-        let authority = sandbox
-            .credential
-            .current
-            .as_ref()
-            .filter(|_| sandbox.credential.pending.is_none())
-            .ok_or(PhaseBError::Fatal)?;
-        let deadline_at_ms = match attempt {
-            ReopenAttempt::UpdateTarget => ctx.lease.deadline_at_ms,
-            ReopenAttempt::UpdateRollback { deadline_at_ms } => deadline_at_ms,
-            ReopenAttempt::Revive => return Err(PhaseBError::Fatal),
+        let authority = image_reopen_authority(
+            sandbox.credential.current.as_ref(),
+            sandbox.credential.pending.is_some(),
+        )
+        .ok_or(PhaseBError::Fatal)?;
+        // Managed material must cover the whole leg, including a delayed replay.
+        let managed = sandbox.credential.source.is_managed();
+        let expires = if managed {
+            layer2_core::seconds_from_rfc3339(&authority.expires_at)
+        } else {
+            None
         };
-        // Managed material must cover the whole admitted leg, including a
-        // replay after a delayed receiver acknowledgement.
-        if sandbox.credential.source.is_managed()
-            && layer2_core::seconds_from_rfc3339(&authority.expires_at)
-                .zip(u64::try_from(deadline_at_ms.div_euclid(1_000)).ok())
-                .is_none_or(|(expires, deadline)| expires <= deadline)
-        {
-            return Err(PhaseBError::Fatal);
-        }
+        let deadline_at_ms =
+            image_reopen_deadline(attempt, ctx.lease.deadline_at_ms, managed, expires)
+                .ok_or(PhaseBError::Fatal)?;
         let material = self
             .custody
             .get(&sandbox.id, authority.generation)
@@ -226,16 +225,13 @@ impl NativeImageUpdate {
             .server_time_ms()
             .await
             .map_err(store_error)?;
-        let lease = self
+        let observed_lease = self
             .store
             .read_image_update_live_lease(ctx)
             .await
-            .map_err(store_error)?
-            .filter(|lease| lease.renews(&inputs.lease))
+            .map_err(store_error)?;
+        let lease = image_reopen_live_custody(&inputs.lease, observed_lease, now_ms)
             .ok_or(PhaseBError::CustodyLost)?;
-        if now_ms >= lease.lease_until_ms {
-            return Err(PhaseBError::CustodyLost);
-        }
         let key = ctx
             .keys()
             .supervisor_operation_key("update.reopen_launch_plan");

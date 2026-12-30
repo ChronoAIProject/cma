@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -13,3 +13,3 @@
+ pub fn image_reopen_authority<T>(current: Option<T>, pending: bool) -> Option<T> {
+-    if pending {
++    if !pending {
+         None

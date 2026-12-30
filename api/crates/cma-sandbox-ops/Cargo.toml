@@ -2892,3 +2892,14 @@ items = [
     "agent_worker::scoped_control_rules::stop_delete_cutoff",
     "agent_worker::scoped_control_rules::stop_delete_parent_action",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit the exact current credential and leg deadline for native image reopen."
+items = [
+    "worker::lifecycle::image_update_reopen",
+    "worker::lifecycle::image_update_reopen::image_reopen_authority",
+    "worker::lifecycle::image_update_reopen::image_reopen_deadline",
+    "worker::lifecycle::image_update_reopen::image_reopen_live_custody",
+    "worker::lifecycle::image_update_reopen::image_update_boot_ready",
+]
