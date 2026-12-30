@@ -28,7 +28,8 @@ verus! {
         assert(!exact); // checks queued_edit_revision_rule with queued_input_edit_client::revision in queued_input_edit::source_advance_requires_a_strictly_later_revision
         let changed = source_advanced(7, 8);
         assert(changed);
-        assert(source_advanced(expected, source) == (source > expected));
+        let advanced = source_advanced(expected, source);
+        assert(advanced == (source > expected));
     }
 
     fn lane(last: u64, order: u64) {
@@ -36,7 +37,8 @@ verus! {
         assert(!beyond); // checks queued_edit_lane_rule with queued_input_edit_client::lane in queued_input_edit::lane_covers_orders_through_its_last_entry
         let edge = lane_contains(7, 7);
         assert(edge);
-        assert(lane_contains(last, order) == (order <= last));
+        let contained = lane_contains(last, order);
+        assert(contained == (order <= last));
     }
 
     fn allocation(last: u64) {

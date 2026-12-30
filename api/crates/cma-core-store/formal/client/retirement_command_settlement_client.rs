@@ -6,6 +6,7 @@ use vstd::prelude::*;
 
 verus! {
     fn check_target(op: &str, old: u64, cutoff: u64, active: bool) {
+        proof! { reveal_strlit("op"); }
         let same = retirement_target("op", 8, 8, true);
         assert(!same); // checks retirement_target_rule with retirement_command_settlement_client::check_target in retirement_command_settlement::active_turn_needs_a_strictly_later_cutoff
         let later = retirement_target("op", 8, 9, true);
