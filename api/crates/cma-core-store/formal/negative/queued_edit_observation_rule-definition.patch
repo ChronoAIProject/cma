@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules_spec.rs
++++ b/src/queued_input_edit/rules_spec.rs
+@@ -11,3 +11,3 @@
+             Observation::Fresh(live) => current == Some(live) && retained.is_none(),
+-            Observation::Replay(live, saved) => current == Some(live) && retained == Some(saved),
++            Observation::Replay(live, saved) => (current == Some(live) || current.is_none()) && retained == Some(saved),
+         }

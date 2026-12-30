@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules.rs
++++ b/src/queued_input_edit/rules.rs
+@@ -53,3 +53,3 @@
+     } else {
+-        Some(last + 1)
++        Some(last)
+     }

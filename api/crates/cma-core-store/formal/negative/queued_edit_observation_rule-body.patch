@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules.rs
++++ b/src/queued_input_edit/rules.rs
+@@ -30,3 +30,3 @@
+         (None, _) => Observation::Stale,
+-        (Some(current), Some(retained)) => Observation::Replay(current, retained),
++        (Some(current), Some(_)) => Observation::Fresh(current),
+         (Some(current), None) => Observation::Fresh(current),

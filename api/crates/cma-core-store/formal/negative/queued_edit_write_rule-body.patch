@@ -1,0 +1,8 @@
+--- a/src/queued_input_edit/rules.rs
++++ b/src/queued_input_edit/rules.rs
+@@ -81,4 +81,4 @@
+     (
++        QueuedWrite::SourceAndLane,
+         QueuedWrite::Resources,
+-        QueuedWrite::SourceAndLane,
+         audit,

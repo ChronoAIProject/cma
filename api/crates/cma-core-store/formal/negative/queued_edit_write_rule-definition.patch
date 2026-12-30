@@ -1,0 +1,8 @@
+--- a/src/queued_input_edit/rules_spec.rs
++++ b/src/queued_input_edit/rules_spec.rs
+@@ -33,4 +33,3 @@
+     ) -> bool {
+-        &&& result.0 == QueuedWrite::Resources
+-        &&& result.1 == QueuedWrite::SourceAndLane
++        &&& result.0 != result.1
+         &&& result.3 == QueuedWrite::Receipt

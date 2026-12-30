@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules.rs
++++ b/src/queued_input_edit/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn source_advanced(expected: u64, source: u64) -> bool {
+-    expected < source
++    expected <= source
+ }

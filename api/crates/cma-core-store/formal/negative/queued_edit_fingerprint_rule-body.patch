@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules.rs
++++ b/src/queued_input_edit/rules.rs
+@@ -14,3 +14,3 @@
+ pub fn same_fingerprint(expected: ExpectedFingerprint<'_>, saved: RetainedFingerprint<'_>) -> bool {
+-    expected.0 == saved.0
++    expected.0 != saved.0
+ }

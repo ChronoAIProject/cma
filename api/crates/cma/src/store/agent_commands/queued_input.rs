@@ -9,7 +9,6 @@ use crate::store::sandbox_mongo::{
     MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 
-#[path = "../../../../cma-core-store/src/queued_input_edit.rs"]
 mod apply;
 
 pub(super) async fn run(
