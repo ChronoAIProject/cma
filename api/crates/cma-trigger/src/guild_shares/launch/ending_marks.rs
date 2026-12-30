@@ -6,6 +6,7 @@ use crate::guild_shares::{
     launch::{GuildLaunchUse, GuildLaunchUseState},
     GuildShareError,
 };
+use crate::rules::{guild_marked_turn_action, GuildMarkedTurnAction};
 
 impl GuildLaunchEnding {
     /// Does what the records against an unsettled use ask for, whether or
@@ -21,17 +22,22 @@ impl GuildLaunchEnding {
         let marks = &self.launches.marks;
         let mark = marks.get(&open.use_id).await?;
         let stop = mark.as_ref().and_then(|mark| mark.stop.as_ref());
-        if open.state == GuildLaunchUseState::Admitted {
-            if stop.is_some() {
+        match guild_marked_turn_action(
+            open.state == GuildLaunchUseState::Admitted,
+            stop.map(|stop| stop.reason.interrupts()),
+        ) {
+            GuildMarkedTurnAction::Wait => return Ok(()),
+            GuildMarkedTurnAction::RefuseWaiting => {
                 self.refuse_waiting(&open).await?;
                 self.launches.settle(open, now).await.map_err(unknown)?;
+                return Ok(());
             }
-            return Ok(());
-        }
-        match stop {
-            Some(stop) if stop.reason.interrupts() => return self.interrupt(&open, now).await,
-            Some(stop) => marks.lift(&open.use_id, stop).await?,
-            None => {}
+            GuildMarkedTurnAction::Interrupt => return self.interrupt(&open, now).await,
+            GuildMarkedTurnAction::LiftAndTime => {
+                let stop = stop.expect("a lifted stop was observed");
+                marks.lift(&open.use_id, stop).await?;
+            }
+            GuildMarkedTurnAction::Time => {}
         }
         let since = mark.as_ref().and_then(|mark| mark.waiting_since.as_deref());
         self.time(&open, since, now).await

@@ -1,6 +1,6 @@
 use crate::rules::{
-    failure_disposition, retry_delay_seconds, valid_origin_id_observation,
-    valid_resource_observation, worker_fence, FailureDisposition,
+    failure_disposition, frozen_launch_inputs, retry_delay_seconds, valid_origin_id_observation,
+    valid_resource_observation, worker_fence, FailureDisposition, FrozenProfileObservation,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -62,40 +62,71 @@ impl FrozenLaunchContext {
             .validate()
             .map_err(|error| corrupt(error.to_string()))?;
         let profiles = &self.profiles;
-        let exact = self.revision.digest == launch.revision_digest
-            && profiles.sandbox.profile_id == target.sandbox_profile.id
-            && profiles.sandbox.revision == target.sandbox_profile.revision
-            && profiles.workspace.profile_id == target.workspace_profile.id
-            && profiles.workspace.revision == target.workspace_profile.revision
-            && profiles.agent.profile_id == target.agent_profile.id
-            && profiles.agent.revision == target.agent_profile.revision
-            && profiles.sandbox.content.workspace_profiles.len()
-                == profiles.sandbox_workspaces.len()
-            && profiles
+        let mut expected = vec![
+            (
+                target.sandbox_profile.id.as_str(),
+                target.sandbox_profile.revision,
+            ),
+            (
+                target.workspace_profile.id.as_str(),
+                target.workspace_profile.revision,
+            ),
+            (
+                target.agent_profile.id.as_str(),
+                target.agent_profile.revision,
+            ),
+        ];
+        expected.extend(
+            profiles
                 .sandbox
                 .content
                 .workspace_profiles
                 .iter()
-                .zip(&profiles.sandbox_workspaces)
-                .all(|(reference, revision)| {
-                    reference.id == revision.profile_id && reference.revision == revision.revision
-                });
-        let digests = content_digest(&profiles.sandbox.content).ok().as_ref()
-            == Some(&profiles.sandbox.digest)
-            && content_digest(&profiles.workspace.content).ok().as_ref()
-                == Some(&profiles.workspace.digest)
-            && content_digest(&profiles.agent.content).ok().as_ref()
-                == Some(&profiles.agent.digest)
-            && profiles.sandbox_workspaces.iter().all(|revision| {
-                content_digest(&revision.content).ok().as_ref() == Some(&revision.digest)
-            });
-        if exact && digests {
-            Ok(())
-        } else {
-            Err(corrupt(
-                "frozen Trigger inputs do not match the Launch".into(),
-            ))
-        }
+                .map(|reference| (reference.id.as_str(), reference.revision)),
+        );
+        let sandbox_digest = content_digest(&profiles.sandbox.content).ok();
+        let workspace_digest = content_digest(&profiles.workspace.content).ok();
+        let agent_digest = content_digest(&profiles.agent.content).ok();
+        let nested_digests: Vec<_> = profiles
+            .sandbox_workspaces
+            .iter()
+            .map(|revision| content_digest(&revision.content).ok())
+            .collect();
+        let mut observed = vec![
+            FrozenProfileObservation {
+                id: profiles.sandbox.profile_id.as_str(),
+                revision: profiles.sandbox.revision,
+                digest: &profiles.sandbox.digest,
+                computed_digest: sandbox_digest.as_deref(),
+            },
+            FrozenProfileObservation {
+                id: profiles.workspace.profile_id.as_str(),
+                revision: profiles.workspace.revision,
+                digest: &profiles.workspace.digest,
+                computed_digest: workspace_digest.as_deref(),
+            },
+            FrozenProfileObservation {
+                id: profiles.agent.profile_id.as_str(),
+                revision: profiles.agent.revision,
+                digest: &profiles.agent.digest,
+                computed_digest: agent_digest.as_deref(),
+            },
+        ];
+        observed.extend(profiles.sandbox_workspaces.iter().zip(&nested_digests).map(
+            |(revision, digest)| FrozenProfileObservation {
+                id: revision.profile_id.as_str(),
+                revision: revision.revision,
+                digest: &revision.digest,
+                computed_digest: digest.as_deref(),
+            },
+        ));
+        frozen_launch_inputs(
+            &self.revision.digest,
+            &launch.revision_digest,
+            &expected,
+            &observed,
+            corrupt("frozen Trigger inputs do not match the Launch".into()),
+        )
     }
 }
 

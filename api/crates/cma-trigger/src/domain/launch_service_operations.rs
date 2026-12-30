@@ -1,6 +1,9 @@
 use layer2_core::{now_rfc3339, Caller, LaunchId};
 
-use crate::rules::{start_consent, start_requirements, StartConsent, StartRequirements};
+use crate::rules::{
+    launch_start_consent_mapping, require_launch_draft, require_launch_enabled,
+    require_launch_machine, start_consent, start_requirements, StartRequirements,
+};
 
 use super::launch_service_support::{
     connection_error, store_error, trigger_error, validate_requirement_identity,
@@ -23,37 +26,33 @@ impl LaunchService {
         request: StartLaunch,
     ) -> Result<Launch, LaunchServiceError> {
         validate_start_request(&request)?;
-        if !self.policy.current_launch_policy().await?.enabled {
-            return Err(LaunchServiceError::Disabled);
-        }
+        require_launch_enabled(
+            self.policy.current_launch_policy().await?.enabled,
+            LaunchServiceError::Disabled,
+        )?;
         let mut launch = self.owned(id, &caller.subject).await?;
-        if launch.state != LaunchState::Draft {
-            return Err(LaunchServiceError::NotStartable);
-        }
+        require_launch_draft(
+            launch.state == LaunchState::Draft,
+            LaunchServiceError::NotStartable,
+        )?;
         let revision = self.launch_revision(&launch).await?;
-        if revision.content.target.machine_included()
-            && !self.policy.allows_machine(&caller.subject)
-        {
-            return Err(LaunchServiceError::Forbidden);
-        }
-        let consent_recorded = match start_consent(
-            !launch.confirmations.is_empty(),
-            revision.content.consent.always_review,
-            !request.acknowledgements.is_empty(),
-        ) {
-            StartConsent::RequireReview => false,
-            StartConsent::UseRecorded => true,
-            StartConsent::RefuseMissingPublisherReview => {
-                return Err(LaunchServiceError::Corrupt(
-                    "Publisher-required review was not completed".into(),
-                ));
-            }
-            StartConsent::RefuseReplacement => {
-                return Err(LaunchServiceError::InvalidRequest(
-                    "Start cannot replace the recorded landing confirmation".into(),
-                ));
-            }
-        };
+        let machine = revision.content.target.machine_included();
+        require_launch_machine(
+            machine,
+            !machine || self.policy.allows_machine(&caller.subject),
+            LaunchServiceError::Forbidden,
+        )?;
+        let consent_recorded = launch_start_consent_mapping(
+            start_consent(
+                !launch.confirmations.is_empty(),
+                revision.content.consent.always_review,
+                !request.acknowledgements.is_empty(),
+            ),
+            LaunchServiceError::Corrupt("Publisher-required review was not completed".into()),
+            LaunchServiceError::InvalidRequest(
+                "Start cannot replace the recorded landing confirmation".into(),
+            ),
+        )?;
         let unconfirmed_digest = if consent_recorded {
             None
         } else {

@@ -4,6 +4,7 @@
 #[cfg(test)]
 extern crate self as cma_trigger;
 
+pub mod authority;
 pub mod discovery;
 mod domain;
 pub mod guild_shares;

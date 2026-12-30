@@ -1,7 +1,9 @@
 //! Launch reuse discovery over the bounded Sandbox model query ports.
 
 use crate::rules::{
-    discovery_page, replace_discovery_candidate, valid_origin_id_observation, DiscoveryPage,
+    discovery_page_ids, replace_discovery_candidate, reusable_agent_lifecycle,
+    reusable_workspace_lifecycle, trigger_origin_match, valid_origin_id_observation, DiscoveryPage,
+    ReusableAgentState, ReusableWorkspaceState,
 };
 use layer2_core::ids::{SandboxProfileId, WorkspaceProfileId};
 use layer2_core::profiles::content_digest;
@@ -269,23 +271,19 @@ fn validate_agent_page(
     validate_page_order(&ids, page.next.as_deref(), after, "Agent")
 }
 
-// formal: core — Convert observed strict row order, bound and tail equality into the exact page refusal. | rules::discovery_page
+// The retained ID strings are borrowed as raw UTF-8 bytes, which preserves Rust's string ordering.
 fn validate_page_order(
     ids: &[&str],
     next: Option<&str>,
     after: Option<&str>,
     resource: &str,
 ) -> Result<(), LaunchResolutionError> {
-    let bound = usize::from(MAX_PAGE_SIZE);
-    let strictly_ordered = ids.len() <= bound
-        && after.is_none_or(|after| ids.first().is_none_or(|first| *first > after))
-        && ids.windows(2).all(|pair| pair[0] < pair[1]);
-    match discovery_page(
-        ids.len(),
-        bound,
-        strictly_ordered,
-        next.is_some(),
-        next == ids.last().copied(),
+    let ids: Vec<_> = ids.iter().map(|id| id.as_bytes()).collect();
+    match discovery_page_ids(
+        &ids,
+        next.map(str::as_bytes),
+        after.map(str::as_bytes),
+        usize::from(MAX_PAGE_SIZE),
     ) {
         DiscoveryPage::Accept => Ok(()),
         DiscoveryPage::RefuseBound => Err(corrupt(&format!(
@@ -345,55 +343,53 @@ fn validate_reusable_workspace(workspace: &Workspace) -> Result<(), LaunchResolu
         .validate_origin()
         .map_err(|error| corrupt(&format!("matching Workspace is invalid: {error}")))?;
 
-    let failure_is_consistent =
-        (workspace.status == WorkspaceStatus::Failed) == workspace.failed.is_some();
-    let ready_is_consistent = match workspace.status {
-        WorkspaceStatus::Preparing => workspace.ready_at.is_none(),
-        WorkspaceStatus::Ready => {
-            workspace.ready_at.is_some() && workspace.resolved_commit.is_some()
-        }
-        WorkspaceStatus::Failed | WorkspaceStatus::Removing => true,
-        WorkspaceStatus::Removed => false,
+    let state = match workspace.status {
+        WorkspaceStatus::Preparing => ReusableWorkspaceState::Preparing,
+        WorkspaceStatus::Ready => ReusableWorkspaceState::Ready,
+        WorkspaceStatus::Failed => ReusableWorkspaceState::Failed,
+        WorkspaceStatus::Removing => ReusableWorkspaceState::Removing,
+        WorkspaceStatus::Removed => ReusableWorkspaceState::Removed,
     };
-    let ready_time_is_valid = workspace
-        .ready_at
-        .as_deref()
-        .is_none_or(|value| seconds_from_rfc3339(value).is_some());
-    if !failure_is_consistent
-        || !ready_is_consistent
-        || !ready_time_is_valid
-        || workspace.removed_at.is_some()
-    {
+    if !reusable_workspace_lifecycle(
+        state,
+        workspace.failed.is_some(),
+        workspace
+            .ready_at
+            .as_deref()
+            .map(|value| seconds_from_rfc3339(value).is_some()),
+        workspace.resolved_commit.is_some(),
+        workspace.removed_at.is_some(),
+    ) {
         return Err(corrupt("matching Workspace has an invalid lifecycle"));
     }
     Ok(())
 }
 
 fn validate_live_agent(agent: &Agent) -> Result<(), LaunchResolutionError> {
-    let ready_is_consistent = match agent.status {
-        AgentStatus::Starting => agent.ready_at.is_none(),
-        AgentStatus::Ready
-        | AgentStatus::Working
-        | AgentStatus::WaitingApproval
-        | AgentStatus::Paused => agent.ready_at.is_some(),
-        AgentStatus::Stopping
-        | AgentStatus::Stopped
-        | AgentStatus::Restarting
-        | AgentStatus::Deleting
-        | AgentStatus::Deleted
-        | AgentStatus::Failed => false,
+    let state = match agent.status {
+        AgentStatus::Starting => ReusableAgentState::Starting,
+        AgentStatus::Ready => ReusableAgentState::Ready,
+        AgentStatus::Working => ReusableAgentState::Working,
+        AgentStatus::WaitingApproval => ReusableAgentState::WaitingApproval,
+        AgentStatus::Paused => ReusableAgentState::Paused,
+        AgentStatus::Stopping => ReusableAgentState::Stopping,
+        AgentStatus::Stopped => ReusableAgentState::Stopped,
+        AgentStatus::Restarting => ReusableAgentState::Restarting,
+        AgentStatus::Deleting => ReusableAgentState::Deleting,
+        AgentStatus::Deleted => ReusableAgentState::Deleted,
+        AgentStatus::Failed => ReusableAgentState::Failed,
     };
-    let ready_time_is_valid = agent
-        .ready_at
-        .as_deref()
-        .is_none_or(|value| seconds_from_rfc3339(value).is_some());
-    if !ready_is_consistent
-        || !ready_time_is_valid
-        || agent.failure.is_some()
-        || agent.stopped_at.is_some()
-        || agent.stop_reason.is_some()
-        || agent.deleted_at.is_some()
-    {
+    if !reusable_agent_lifecycle(
+        state,
+        agent
+            .ready_at
+            .as_deref()
+            .map(|value| seconds_from_rfc3339(value).is_some()),
+        agent.failure.is_some(),
+        agent.stopped_at.is_some(),
+        agent.stop_reason.is_some(),
+        agent.deleted_at.is_some(),
+    ) {
         return Err(corrupt("matching Agent has an invalid lifecycle"));
     }
     Ok(())
@@ -403,26 +399,23 @@ fn trigger_origin_matches(
     origin: &AgentOrigin,
     expected: &TriggerId,
 ) -> Result<bool, LaunchResolutionError> {
-    let AgentOrigin::Trigger {
-        trigger_id,
-        launch_id,
-    } = origin
-    else {
-        return Ok(false);
+    let observed = match origin {
+        AgentOrigin::Trigger {
+            trigger_id,
+            launch_id,
+        } => Some((
+            trigger_id.as_str(),
+            valid_origin_id_observation(
+                !launch_id.trim().is_empty(),
+                launch_id.len(),
+                launch_id.chars().any(char::is_control),
+            ),
+        )),
+        AgentOrigin::Manual
+        | AgentOrigin::Lifecycle { .. }
+        | AgentOrigin::WorkspaceProfile { .. } => None,
     };
-    if trigger_id != expected.as_str() {
-        return Ok(false);
-    }
-    if !valid_origin_id_observation(
-        !launch_id.trim().is_empty(),
-        launch_id.len(),
-        launch_id.chars().any(char::is_control),
-    ) {
-        return Err(corrupt(
-            "matching Agent has an invalid Trigger launch origin",
-        ));
-    }
-    Ok(true)
+    trigger_origin_match(expected.as_str(), observed).map_err(corrupt)
 }
 
 pub fn query_error(context: &str, error: SandboxStoreError) -> LaunchResolutionError {

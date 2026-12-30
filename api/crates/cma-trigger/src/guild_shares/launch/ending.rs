@@ -267,7 +267,9 @@ impl GuildLaunchEnding {
         ) else {
             return Ok(());
         };
-        if self.open_use(grant).await?.is_none() {
+        if let Some(total) =
+            crate::rules::guild_exhaustion_settlement(total, self.open_use(grant).await?.is_some())
+        {
             self.store.exhaust(grant, total).await?;
         }
         Ok(())

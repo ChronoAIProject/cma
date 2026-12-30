@@ -8,9 +8,11 @@ use layer2_core::sandbox::{
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, ResolvedResource};
 
 use crate::rules::{
-    frozen_resource_pin_matches, launch_resource_identity_matches, resolve_agent_action,
-    AgentResolution, LaunchProfilePin, LaunchResourceIdentity, RecordedAgentEffect,
-    ResolveAgentAction,
+    agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
+    launch_resource_identity_matches, resolve_agent_action, worker_agent_origin,
+    worker_first_message, worker_message_binding_matches, worker_ready_agent_origin,
+    AgentCreationKind, AgentResolution, FirstMessageCommandEvidence, FirstMessageObservation,
+    LaunchProfilePin, LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -401,22 +403,25 @@ fn valid_agent(
     reused: bool,
 ) -> bool {
     let profile = &context.profiles.agent;
-    let origin_valid = match &agent.origin {
+    let origin = match &agent.origin {
         AgentOrigin::Trigger {
             trigger_id,
             launch_id,
-        } => {
-            trigger_id == launch.trigger_id.as_str()
-                && if reused {
-                    valid_origin_id(launch_id)
-                } else {
-                    launch_id == launch.id.as_str()
-                }
-        }
+        } => Some((
+            trigger_id.as_str(),
+            launch_id.as_str(),
+            reused && valid_origin_id(launch_id),
+        )),
         AgentOrigin::Manual
         | AgentOrigin::Lifecycle { .. }
-        | AgentOrigin::WorkspaceProfile { .. } => reused,
+        | AgentOrigin::WorkspaceProfile { .. } => None,
     };
+    let origin_valid = worker_agent_origin(
+        origin,
+        reused,
+        launch.trigger_id.as_str(),
+        launch.id.as_str(),
+    );
     agent_identity_matches(agent, launch)
         && frozen_resource_pin_matches(
             LaunchProfilePin {
@@ -444,12 +449,17 @@ fn valid_agent(
 }
 
 fn valid_ready_agent(agent: &Agent, launch: &Launch) -> bool {
-    let origin_valid = matches!(launch.resolution.agent, ResolvedResource::Reused(_))
-        || matches!(
-            &agent.origin,
-            AgentOrigin::Trigger { trigger_id, launch_id }
-                if trigger_id == launch.trigger_id.as_str() && valid_origin_id(launch_id)
-        );
+    let reused = matches!(launch.resolution.agent, ResolvedResource::Reused(_));
+    let origin = match &agent.origin {
+        AgentOrigin::Trigger {
+            trigger_id,
+            launch_id,
+        } => Some((trigger_id.as_str(), !reused && valid_origin_id(launch_id))),
+        AgentOrigin::Manual
+        | AgentOrigin::Lifecycle { .. }
+        | AgentOrigin::WorkspaceProfile { .. } => None,
+    };
+    let origin_valid = worker_ready_agent_origin(reused, origin, launch.trigger_id.as_str());
     agent_identity_matches(agent, launch)
         && origin_valid
         && valid_creation_key(agent)
@@ -476,26 +486,28 @@ fn agent_identity_matches(agent: &Agent, launch: &Launch) -> bool {
 }
 
 pub(super) fn valid_creation_key(agent: &Agent) -> bool {
-    let expected = match &agent.origin {
-        AgentOrigin::Manual => Some(format!("manual:{}", agent.id)),
-        AgentOrigin::Lifecycle { operation_id } if valid_origin_id(operation_id) => {
-            content_digest(&agent.origin)
-                .ok()
-                .map(|digest| format!("lifecycle:{digest}"))
+    let (kind, valid_lifecycle) = match &agent.origin {
+        AgentOrigin::Manual => (AgentCreationKind::Manual, false),
+        AgentOrigin::Lifecycle { operation_id } => {
+            (AgentCreationKind::Lifecycle, valid_origin_id(operation_id))
         }
-        AgentOrigin::Lifecycle { .. } => None,
-        AgentOrigin::WorkspaceProfile { index } => {
-            Some(format!("workspace-profile:{}:{index}", agent.workspace_id))
-        }
-        AgentOrigin::Trigger { .. } => content_digest(&agent.origin).ok().map(|digest| {
-            if agent.creation_key.starts_with("trigger-profile:") {
-                format!("trigger-profile:{digest}")
-            } else {
-                format!("trigger:{digest}")
-            }
-        }),
+        AgentOrigin::WorkspaceProfile { .. } => (AgentCreationKind::WorkspaceProfile, false),
+        AgentOrigin::Trigger { .. } => (AgentCreationKind::Trigger, false),
     };
-    expected.as_deref() == Some(agent.creation_key.as_str())
+    let Some(prefix) =
+        agent_creation_namespace(kind, agent.creation_key.as_bytes(), valid_lifecycle)
+    else {
+        return false;
+    };
+    let suffix = match &agent.origin {
+        AgentOrigin::Manual => Some(agent.id.to_string()),
+        AgentOrigin::Lifecycle { .. } | AgentOrigin::Trigger { .. } => {
+            content_digest(&agent.origin).ok()
+        }
+        AgentOrigin::WorkspaceProfile { index } => Some(format!("{}:{index}", agent.workspace_id)),
+    };
+    let expected = suffix.map(|suffix| format!("{prefix}{suffix}"));
+    agent_creation_key_matches(expected.as_deref(), &agent.creation_key)
 }
 
 // An Agent selected during creation can be either a prepared Agent accepting
@@ -541,40 +553,41 @@ fn expected_first_message<'a>(
             .and_then(|record| record.common_binding.as_ref())
             .ok_or_else(invalid_first_message)?;
         let receipt = binding.receipt();
-        if binding.launch_id() != Some(&launch.id)
-            || command.agent_id != agent.id
-            || command.command_id != receipt.envelope.command_id
-            || Some(&command.response_id) != receipt.response_id.as_ref()
-        {
+        if !worker_message_binding_matches(
+            FirstMessageCommandEvidence {
+                launch: Some(launch.id.as_str()),
+                agent: command.agent_id.as_str(),
+                command: command.command_id.as_str(),
+                response: Some(command.response_id.as_str()),
+            },
+            FirstMessageCommandEvidence {
+                launch: binding.launch_id().map(|id| id.as_str()),
+                agent: agent.id.as_str(),
+                command: receipt.envelope.command_id.as_str(),
+                response: receipt.response_id.as_ref().map(|id| id.as_str()),
+            },
+        ) {
             return Err(invalid_first_message());
         }
     }
-    if context.revision.publisher_deleted {
-        return match agent.conversation.first_message.as_ref() {
-            None => Ok(None),
-            Some(record)
-                if record.origin_key == agent.creation_key && record.validate().is_ok() =>
-            {
-                Ok(Some(record))
-            }
-            Some(_) => Err(invalid_first_message()),
-        };
-    }
-    let expected = &context.revision.content.first_message;
-    match (
-        expected.is_empty(),
-        agent.conversation.first_message.as_ref(),
-    ) {
-        (true, None) => Ok(None),
-        (false, Some(record))
-            if record.text == *expected
-                && record.origin_key == agent.creation_key
-                && record.validate().is_ok() =>
-        {
-            Ok(Some(record))
-        }
-        _ => Err(invalid_first_message()),
-    }
+    let observed =
+        agent
+            .conversation
+            .first_message
+            .as_ref()
+            .map(|record| FirstMessageObservation {
+                text: &record.text,
+                origin_key: &record.origin_key,
+                valid: record.validate().is_ok(),
+                record,
+            });
+    worker_first_message(
+        context.revision.publisher_deleted,
+        &context.revision.content.first_message,
+        &agent.creation_key,
+        observed,
+        invalid_first_message(),
+    )
 }
 
 // formal: no decision — Construct the fixed invalid-Agent refusal.

@@ -2,6 +2,7 @@
 //! launch grant is judged by the grant's records; every other command goes
 //! to the authorizer it always went to, unchanged.
 use super::GuildLaunchService;
+use crate::rules::{guild_authorization_route, GuildAuthorizationRequest, GuildAuthorizationRoute};
 use layer2_core::{
     resource_access::ResourceAccessService,
     sandbox::agent_io::{
@@ -33,7 +34,11 @@ impl AgentCommandAuthorizer for GuildLaunchCommandAuthorizer {
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Result<Caller, CommandAuthorizationError> {
-        if envelope.has_guild_launch_authority() {
+        if guild_authorization_route(
+            envelope.has_guild_launch_authority(),
+            GuildAuthorizationRequest::Caller,
+        ) == GuildAuthorizationRoute::Revoked
+        {
             return Err(CommandAuthorizationError::Revoked);
         }
         self.others.authorize_command(envelope).await
@@ -44,7 +49,11 @@ impl AgentCommandAuthorizer for GuildLaunchCommandAuthorizer {
         access: &ResourceAccessService,
         envelope: &AgentCommandEnvelope,
     ) -> Result<CommandExecutionAuthorization, ResourceCommandAuthorizationError> {
-        if envelope.has_guild_launch_authority() {
+        if guild_authorization_route(
+            envelope.has_guild_launch_authority(),
+            GuildAuthorizationRequest::Resource,
+        ) == GuildAuthorizationRoute::GrantAuthorizer
+        {
             return self.launches.authorize(access, envelope).await;
         }
         self.others
@@ -57,7 +66,11 @@ impl AgentCommandAuthorizer for GuildLaunchCommandAuthorizer {
         access: &ResourceAccessService,
         command: &AdmittedAgentCommand,
     ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
-        if command.receipt.envelope.has_guild_launch_authority() {
+        if guild_authorization_route(
+            command.receipt.envelope.has_guild_launch_authority(),
+            GuildAuthorizationRequest::Queued,
+        ) == GuildAuthorizationRoute::GrantAuthorizer
+        {
             return self.launches.authorize_queued(access, command).await;
         }
         self.others.authorize_queued_command(access, command).await
@@ -68,7 +81,11 @@ impl AgentCommandAuthorizer for GuildLaunchCommandAuthorizer {
         access: &ResourceAccessService,
         command: &AdmittedAgentCommand,
     ) -> Result<Arc<CommandRevivalAuthorization>, ResourceCommandAuthorizationError> {
-        if command.receipt.envelope.has_guild_launch_authority() {
+        if guild_authorization_route(
+            command.receipt.envelope.has_guild_launch_authority(),
+            GuildAuthorizationRequest::Revival,
+        ) == GuildAuthorizationRoute::GrantAuthorizer
+        {
             return self.launches.authorize_revival(access, command).await;
         }
         self.others.authorize_command_revival(access, command).await

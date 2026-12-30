@@ -7,7 +7,10 @@ use layer2_core::profiles::{SandboxProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
 use layer2_core::{now_rfc3339, Caller, Capability, LaunchId, SubjectId};
 
-use crate::rules::{reconcile_failed_admission, record_landing_consent};
+use crate::rules::{
+    launch_lookup, reconcile_failed_admission, record_landing_consent, require_launch_enabled,
+    require_launch_machine, require_launch_published,
+};
 
 use super::launch_service_support::{
     append_resolution_events, connection_error, create_result, request_fingerprint,
@@ -186,15 +189,14 @@ impl LaunchService {
         }
         let result = async {
             let policy = self.policy.current_launch_policy().await?;
-            if !policy.enabled {
-                return Err(LaunchServiceError::Disabled);
-            }
+            require_launch_enabled(policy.enabled, LaunchServiceError::Disabled)?;
             let trigger = self.public_trigger(public_id).await?;
-            if trigger.revision.content.target.machine_included()
-                && !self.policy.allows_machine(&caller.subject)
-            {
-                return Err(LaunchServiceError::Forbidden);
-            }
+            let machine = trigger.revision.content.target.machine_included();
+            require_launch_machine(
+                machine,
+                !machine || self.policy.allows_machine(&caller.subject),
+                LaunchServiceError::Forbidden,
+            )?;
             self.check_visitor_allowance(caller, policy.visitor_launches_per_day)
                 .await?;
             let profiles = self
@@ -344,9 +346,10 @@ impl LaunchService {
             .map_err(trigger_error)?
             .ok_or(LaunchServiceError::TriggerNotFound)?;
         self.require_public_owner(&trigger.owner).await?;
-        if trigger.availability != TriggerAvailability::Published {
-            return Err(LaunchServiceError::TriggerRetired);
-        }
+        require_launch_published(
+            trigger.availability == TriggerAvailability::Published,
+            LaunchServiceError::TriggerRetired,
+        )?;
         Ok(trigger)
     }
 
@@ -368,7 +371,13 @@ impl LaunchService {
         aggregate
             .placements
             .iter()
-            .find(|placement| &placement.id == requested && placement.retired_at.is_none())
+            .find(|placement| {
+                crate::rules::live_placement_matches(
+                    requested.as_str(),
+                    placement.id.as_str(),
+                    placement.retired_at.is_some(),
+                )
+            })
             .map(|placement| Some(placement.id.clone()))
             .ok_or_else(|| LaunchServiceError::InvalidRequest("placement_id is unavailable".into()))
     }
@@ -378,11 +387,10 @@ impl LaunchService {
         id: &LaunchId,
         owner: &SubjectId,
     ) -> Result<Launch, LaunchServiceError> {
-        self.launches
-            .launch(id, owner)
-            .await
-            .map_err(store_error)?
-            .ok_or(LaunchServiceError::NotFound)
+        launch_lookup(
+            self.launches.launch(id, owner).await.map_err(store_error)?,
+            LaunchServiceError::NotFound,
+        )
     }
 }
 

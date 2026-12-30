@@ -5,8 +5,8 @@ use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin, Workspac
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
 
 use crate::rules::{
-    frozen_resource_pin_matches, launch_resource_identity_matches, LaunchProfilePin,
-    LaunchResourceIdentity,
+    frozen_resource_pin_matches, launch_resource_identity_matches, worker_resource_origin,
+    LaunchProfilePin, LaunchResourceIdentity, WorkerResourceOrigin,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -230,22 +230,27 @@ fn valid_workspace(
     reused: bool,
 ) -> bool {
     let profile = &context.profiles.workspace;
-    let origin_valid = match (&workspace.origin, reused) {
-        (WorkspaceOrigin::Manual, true) => true,
-        (WorkspaceOrigin::SandboxProfile { index }, true) => context
-            .profiles
-            .sandbox
-            .content
-            .workspace_profiles
-            .get(usize::from(*index))
-            .is_some_and(|reference| {
-                reference.id == profile.profile_id && reference.revision == profile.revision
-            }),
-        (WorkspaceOrigin::Trigger { launch_id }, true) => valid_origin_id(launch_id),
-        (WorkspaceOrigin::Lifecycle { operation_id }, true) => valid_origin_id(operation_id),
-        (WorkspaceOrigin::Lifecycle { .. }, false) => false,
-        (WorkspaceOrigin::Trigger { launch_id }, false) => launch_id == launch.id.as_str(),
-        (WorkspaceOrigin::Manual | WorkspaceOrigin::SandboxProfile { .. }, false) => false,
+    let origin = match &workspace.origin {
+        WorkspaceOrigin::Manual => WorkerResourceOrigin::Manual,
+        WorkspaceOrigin::SandboxProfile { index } => WorkerResourceOrigin::Profile {
+            matches: reused
+                && context
+                    .profiles
+                    .sandbox
+                    .content
+                    .workspace_profiles
+                    .get(usize::from(*index))
+                    .is_some_and(|reference| {
+                        reference.id == profile.profile_id && reference.revision == profile.revision
+                    }),
+        },
+        WorkspaceOrigin::Trigger { launch_id } => WorkerResourceOrigin::Trigger {
+            launch: launch_id,
+            valid: reused && valid_origin_id(launch_id),
+        },
+        WorkspaceOrigin::Lifecycle { operation_id } => WorkerResourceOrigin::Lifecycle {
+            valid: reused && valid_origin_id(operation_id),
+        },
     };
     launch_resource_identity_matches(
         LaunchResourceIdentity {
@@ -272,7 +277,7 @@ fn valid_workspace(
             digest: &workspace.profile.digest,
         },
         workspace.profile.content == profile.content,
-    ) && origin_valid
+    ) && worker_resource_origin(origin, reused, launch.id.as_str())
 }
 
 // formal: no decision — Construct the fixed invalid-Workspace refusal.

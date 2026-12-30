@@ -3,7 +3,7 @@ use cma_types::operation::valid_idempotency_key;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use layer2_core::{Caller, Capability, ServiceId};
+use layer2_core::{Caller, ServiceId};
 
 use super::{
     CreateOrResumeLaunch, Launch, LaunchAdmissionResult, LaunchCreateResult, LaunchEventKind,
@@ -12,9 +12,9 @@ use super::{
 };
 
 use crate::rules::{
-    create_request_validation, launch_authorized, launch_hash_parts, matching_requirement_ids,
-    valid_origin_observation, valid_start_observation, valid_trust_digest, CreateRequestValidation,
-    LaunchHashDomain,
+    check_create_validation, create_request_validation, launch_hash_parts,
+    matching_requirement_ids, valid_launch_acknowledgements, valid_optional_launch_digest,
+    valid_origin_observation, LaunchHashDomain,
 };
 
 pub use crate::rules::LaunchPolicy;
@@ -35,45 +35,45 @@ impl LaunchPolicySource for LaunchPolicy {
     }
 }
 
-// formal: core — Convert the two authorization observations to the exact Launch refusal. | rules::launch_authorized
+// Open proof obligation — Read the capabilities from the Authorization BTreeSet iterator. The exact capability selection and refusal are verified in require_trigger_launcher.
 pub(super) fn require_launcher(caller: &Caller) -> Result<(), LaunchServiceError> {
-    if launch_authorized(
-        caller.authorization.allows(Capability::LaunchTriggers),
-        caller.authorization.allows(Capability::CreateSandbox),
-    ) {
-        Ok(())
-    } else {
-        Err(LaunchServiceError::Forbidden)
-    }
+    let capabilities: Vec<_> = caller.authorization.iter().collect();
+    crate::authority::require_trigger_launcher(&capabilities, LaunchServiceError::Forbidden)
 }
 
-// formal: blocked — Refuse a malformed command key before validating the exact optional referrer origin | url::Url::parse and URL field accessors | cma_types::operation::valid_idempotency_key proves the key grammar; rules::create_request_validation proves refusal and validation precedence; rules::valid_origin_observation proves the parsed origin decision. | launch_service_cases::request_validation::command_key_refusal_precedes_referrer_validation
 pub(super) fn validate_create_request(
     request: &CreateOrResumeLaunch,
 ) -> Result<(), LaunchServiceError> {
-    match create_request_validation(
+    let decision = create_request_validation(
         valid_idempotency_key(request.idempotency_key.as_bytes()),
         request.referrer_origin.as_deref(),
-    ) {
-        CreateRequestValidation::RefuseKey => Err(LaunchServiceError::InvalidIdempotencyKey),
-        CreateRequestValidation::ValidateOrigin(origin) => validate_referrer_origin(origin),
-        CreateRequestValidation::Accept => Ok(()),
+    );
+    if let Some(origin) =
+        check_create_validation(decision, LaunchServiceError::InvalidIdempotencyKey)?
+    {
+        validate_referrer_origin(origin)?;
     }
+    Ok(())
 }
 
-// formal: core — Convert the optional digest and acknowledgement observations to the exact request refusal. | rules::valid_start_observation
+// Convert retained UTF-8 strings to exact scalar/byte observations, then validate them.
 pub(super) fn validate_start_request(request: &StartLaunch) -> Result<(), LaunchServiceError> {
-    if !valid_start_observation(
-        request
-            .trust_confirmed_digest
-            .as_deref()
-            .is_none_or(|digest| valid_trust_digest(digest.as_bytes())),
-        request.acknowledgements.len(),
-        request
-            .acknowledgements
-            .iter()
-            .all(|value| !value.trim().is_empty() && value.len() <= 128),
-    ) {
+    let digest = request.trust_confirmed_digest.as_deref().map(str::as_bytes);
+    // A 33rd acknowledgement or a 129th byte already guarantees refusal.
+    // Retain the original lengths and bound the scalar projection accordingly.
+    let scalars: Vec<Vec<char>> = request
+        .acknowledgements
+        .iter()
+        .take(33)
+        .map(|value| value.chars().take(129).collect())
+        .collect();
+    let acknowledgements: Vec<_> = request
+        .acknowledgements
+        .iter()
+        .zip(&scalars)
+        .map(|(value, scalars)| (scalars.as_slice(), value.len()))
+        .collect();
+    if !valid_optional_launch_digest(digest) || !valid_launch_acknowledgements(&acknowledgements) {
         return Err(LaunchServiceError::InvalidRequest(
             "launch confirmation is invalid".into(),
         ));
@@ -230,7 +230,7 @@ fn separated_hash(domain: LaunchHashDomain, value: &[u8]) -> String {
 
 const INVALID_REFERRER: &str = "referrer_origin is invalid";
 
-// formal: core — Parse the URL, convert its supplied fields, and return the typed invalid origin refusal. | rules::valid_origin_observation
+// formal: blocked — Validate the exact supplied referrer | url::Url::parse and URL field accessors | rules::valid_origin_observation proves the complete parsed-origin guard; both parse and guard failures map to the same literal InvalidRequest. | launch_service_cases::request_validation::command_key_refusal_precedes_referrer_validation
 fn validate_referrer_origin(value: &str) -> Result<(), LaunchServiceError> {
     let url = url::Url::parse(value)
         .map_err(|_| LaunchServiceError::InvalidRequest(INVALID_REFERRER.into()))?;

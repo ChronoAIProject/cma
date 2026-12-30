@@ -30,6 +30,7 @@ pub(super) const UNREACHABLE: &str = "unreachable";
 pub(super) const TASK_REJECTED: &str = "task_rejected";
 pub(super) const OUTPUT_INCOMPLETE: &str = "output_incomplete";
 pub(super) const INTERRUPTED: &str = "interrupted";
+#[cfg(test)]
 pub(super) const TURN_FAILED: &str = "turn_failed";
 pub(super) const APPROVAL_OVERDUE: &str = "approval_overdue";
 pub(super) const WORKSPACE_STOPPED: &str = "workspace_stopped";
@@ -185,55 +186,64 @@ pub(super) fn decide(
     };
     match record.state {
         GuildLaunchUseState::Refused => {
+            use crate::rules::{guild_refused_run, GuildTurnSettlement};
             let refused = record.refusal.as_deref().unwrap_or_default();
-            if refused == refusal::TASK_REJECTED {
-                failed(TASK_REJECTED, false)
-            } else if halted {
-                back(WORKSPACE_STOPPED, false)
-            } else if stop == Some(GuildLaunchStopReason::Unstarted) {
-                // It waited for its turn longer than work may, and was
-                // refused for that, whatever the command then recorded.
-                back(NOT_STARTED, false)
-            } else {
-                let (why, counts) = unstarted(refused);
-                back(why, counts)
+            match guild_refused_run(
+                refused,
+                halted,
+                stop == Some(GuildLaunchStopReason::Unstarted),
+                unstarted(refused),
+            ) {
+                GuildTurnSettlement::Failed { code, again } => failed(code, again),
+                GuildTurnSettlement::GivenBack { why, counts } => back(why, counts),
+                GuildTurnSettlement::Finished => {
+                    unreachable!("a refused run has no completed turn")
+                }
             }
         }
-        GuildLaunchUseState::Ended => match outcome.finish {
-            Some(GuildLaunchFinish::Completed) => match left.map(|left| &left.answer) {
-                Some(GuildTurnAnswer::Whole(_) | GuildTurnAnswer::Unread) => {
-                    Some(GuildRunEnd::Done { withheld: false })
-                }
-                // The Agent did the work, and doing it again would repeat
-                // what it did.
-                Some(GuildTurnAnswer::Broken) | None => failed(OUTPUT_INCOMPLETE, false),
-            },
-            Some(GuildLaunchFinish::Failed(code)) => {
-                let person = code.is_some_and(needs_person);
-                let again = !(person || code == Some(CommandFailureCode::AuthorityRevoked));
-                // Which of the reasons it was stays with the owner. So
-                // does an allowance that could not be asked about for a
-                // moment: by its own name, the workspace's people would
-                // read it as the owner's being used up.
-                let code = match code {
-                    Some(_) if person => Some(NEEDS_PERSON.to_owned()),
-                    Some(CommandFailureCode::BudgetUnavailable) => None,
-                    code => code.and_then(word),
-                };
-                failed(code.as_deref().unwrap_or(TURN_FAILED), again)
+        GuildLaunchUseState::Ended => {
+            use crate::rules::{guild_ended_run, GuildEndedOutcome, GuildTurnSettlement};
+            // Failure words come from the retained command's Serde representation.
+            let failure_word = match outcome.finish {
+                Some(GuildLaunchFinish::Failed(code)) => code.and_then(word),
+                _ => None,
+            };
+            let state = match outcome.finish {
+                Some(GuildLaunchFinish::Completed) => GuildEndedOutcome::Completed {
+                    answer_usable: matches!(
+                        left.map(|left| &left.answer),
+                        Some(GuildTurnAnswer::Whole(_) | GuildTurnAnswer::Unread)
+                    ),
+                },
+                Some(GuildLaunchFinish::Failed(code)) => GuildEndedOutcome::Failed {
+                    needs_person: code.is_some_and(needs_person),
+                    revoked: code == Some(CommandFailureCode::AuthorityRevoked),
+                    budget_unavailable: code == Some(CommandFailureCode::BudgetUnavailable),
+                    word: failure_word.as_deref(),
+                },
+                Some(GuildLaunchFinish::Cancelled) | None => GuildEndedOutcome::Interrupted,
+            };
+            match guild_ended_run(state) {
+                GuildTurnSettlement::Finished => Some(GuildRunEnd::Done { withheld: false }),
+                GuildTurnSettlement::Failed { code, again } => failed(code, again),
+                GuildTurnSettlement::GivenBack { why, counts } => back(why, counts),
             }
-            Some(GuildLaunchFinish::Cancelled) | None => failed(INTERRUPTED, false),
-        },
-        GuildLaunchUseState::Stopped => match stop {
-            Some(GuildLaunchStopReason::Withdrawn) if halted => back(WORKSPACE_STOPPED, false),
-            Some(GuildLaunchStopReason::Withdrawn) => None,
-            Some(GuildLaunchStopReason::ApprovalOverdue) => Some(GuildRunEnd::Waiting),
-            Some(GuildLaunchStopReason::Unreachable) => back(UNREACHABLE, false),
-            _ if outcome.grant_ended => back(GRANT_ENDED, false),
-            // Someone stopped the turn, the owner among them. Work its
-            // owner stopped does not start again by itself.
-            _ => failed(INTERRUPTED, false),
-        },
+        }
+        GuildLaunchUseState::Stopped => {
+            use crate::rules::{guild_stopped_run, GuildStoppedCause, GuildStoppedRun};
+            let cause = match stop {
+                Some(GuildLaunchStopReason::Withdrawn) => GuildStoppedCause::Withdrawn,
+                Some(GuildLaunchStopReason::ApprovalOverdue) => GuildStoppedCause::ApprovalOverdue,
+                Some(GuildLaunchStopReason::Unreachable) => GuildStoppedCause::Unreachable,
+                Some(GuildLaunchStopReason::Unstarted) | None => GuildStoppedCause::Other,
+            };
+            match guild_stopped_run(cause, halted, outcome.grant_ended) {
+                GuildStoppedRun::Silent => None,
+                GuildStoppedRun::Waiting => Some(GuildRunEnd::Waiting),
+                GuildStoppedRun::GiveBack(reason) => back(reason, false),
+                GuildStoppedRun::Interrupted => failed(INTERRUPTED, false),
+            }
+        }
         // Work that has not settled is given up in no way yet.
         GuildLaunchUseState::Admitted | GuildLaunchUseState::Started => None,
     }

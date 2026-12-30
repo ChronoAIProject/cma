@@ -1,3 +1,4 @@
+use vstd::prelude::proof;
 verus! {
 
 broadcast use {vstd::bits::lemma_u64_shl_is_mul, vstd::bits::lemma_u64_pow2_no_overflow};
@@ -517,4 +518,354 @@ pub open spec fn guild_exhaustion_limit_result(used_total: u64, total: Option<u3
     &&& (result is Some) == (total is Some && used_total >= total->0 as u64)
     &&& result is Some ==> result == total
 }
+
+pub open spec fn reusable_workspace_result(state: ReusableWorkspaceState, failed: bool, ready: Option<bool>, has_commit: bool, removed: bool, result: bool) -> bool {
+    let live = !(state is Removed) && !removed;
+    let coherent = failed == (state is Failed) && ready != Some(false);
+    result == (live && coherent
+        && ((state is Preparing) ==> ready is None)
+        && ((state is Ready) ==> ready == Some(true) && has_commit))
+}
+
+pub open spec fn reusable_agent_result(state: ReusableAgentState, ready: Option<bool>, failure: bool, stopped: bool, stop_reason: bool, deleted: bool, result: bool) -> bool {
+    let clean = !failure && !stopped && !stop_reason && !deleted;
+    let established = state is Ready || state is Working || state is WaitingApproval || state is Paused;
+    result == (clean && ((state is Starting && ready is None) || (established && ready == Some(true))))
+}
+
+pub open spec fn trigger_origin_match_result(expected: &str, origin: Option<(&str, bool)>, result: Result<bool, &str>) -> bool {
+    let matches = origin is Some && (origin->0).0@ == expected@;
+    &&& (result == Ok(false)) == !matches
+    &&& (result == Ok(true)) == (matches && (origin->0).1)
+    &&& (result == Err("matching Agent has an invalid Trigger launch origin")) == (matches && !(origin->0).1)
+}
+
+pub open spec fn live_placement_match_result(requested: &str, observed: &str, retired: bool, result: bool) -> bool {
+    !result == (retired || requested@ != observed@)
+}
+
+pub open spec fn guild_authorization_route_result(grant: bool, request: GuildAuthorizationRequest, result: GuildAuthorizationRoute) -> bool {
+    &&& (result is ExistingAuthorizer) == !grant
+    &&& (result is Revoked) == (grant && request is Caller)
+    &&& (result is GrantAuthorizer) == (grant && !(request is Caller))
+}
+
+pub open spec fn check_create_validation_result<E>(decision: CreateRequestValidation, invalid_key: E, result: Result<Option<&str>, E>) -> bool {
+    &&& (result == Err(invalid_key)) == (decision is RefuseKey)
+    &&& (result == Ok(None)) == (decision is Accept)
+    &&& match decision { CreateRequestValidation::ValidateOrigin(origin) => result == Ok(Some(origin)), _ => true }
+}
+
+pub open spec fn discovery_lex_less(left: Seq<u8>, right: Seq<u8>) -> bool {
+    ||| exists|i: int| 0 <= i < left.len() && i < right.len()
+        && #[trigger] left[i] < right[i]
+        && (forall|j: int| 0 <= j < i ==> #[trigger] left[j] == right[j])
+    ||| left.len() < right.len()
+        && (forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == right[i])
+}
+
+pub open spec fn discovery_byte_order_result(left: &[u8], right: &[u8], result: bool) -> bool {
+    result == discovery_lex_less(left@, right@)
+}
+
+pub open spec fn discovery_page_ids_result(ids: &[&[u8]], next: Option<&[u8]>, after: Option<&[u8]>, bound: usize, result: DiscoveryPage) -> bool {
+    let fits = ids@.len() <= bound;
+    let starts_after = after is None || ids@.len() == 0 || discovery_lex_less(after->0@, ids@[0]@);
+    let ordered = starts_after && forall|i: int| 1 <= i < ids@.len() ==> discovery_lex_less(ids@[i-1]@, #[trigger] ids@[i]@);
+    let valid_cursor = next is None || (ids@.len() > 0 && next->0@ =~= ids@[ids@.len()-1]@);
+    &&& (result is RefuseBound) == !fits
+    &&& (result is RefuseOrder) == (fits && !ordered)
+    &&& (result is RefuseCursor) == (fits && ordered && !valid_cursor)
+    &&& (result is Accept) == (fits && ordered && valid_cursor)
+}
+
+pub open spec fn launch_whitespace(value: u32) -> bool {
+    (9 <= value <= 13) || (8192 <= value <= 8202)
+        || set![32u32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288].contains(value)
+}
+
+pub open spec fn launch_nonblank_result(values: &[char], result: bool) -> bool {
+    result == (exists|i: int| 0 <= i < values@.len() && !launch_whitespace(#[trigger] values@[i] as u32))
+}
+
+pub open spec fn optional_launch_digest_result(digest: Option<&[u8]>, result: bool) -> bool {
+    match digest {
+        None => result,
+        Some(bytes) => digest_result(bytes, result),
+    }
+}
+
+pub open spec fn launch_acknowledgement_item(item: (&[char], usize)) -> bool {
+    item.1 <= 128 && launch_nonblank_result(item.0, true)
+}
+
+pub open spec fn launch_acknowledgement_result(items: &[(&[char], usize)], result: bool) -> bool {
+    result == (items@.len() <= 32
+        && forall|i: int| 0 <= i < items@.len() ==> launch_acknowledgement_item(#[trigger] items@[i]))
+}
+
+pub open spec fn launch_connection_text_result(service: (&[char], usize), intent: (&[char], usize), launch_id: &[u8], result: bool) -> bool {
+    let labelled = launch_id@.len() > 4 && launch_id@.subrange(0, 4) =~= seq![b'l', b'c', b'h', b'_'];
+    result == (labelled && launch_nonblank_result(service.0, true) && service.1 <= 128
+        && launch_nonblank_result(intent.0, true) && intent.1 <= 256)
+}
+
+pub open spec fn effect_result_id_result(kind: WorkerEffectKind, value: &[u8], has_controls: bool, result: bool) -> bool {
+    let prefix = match kind {
+        WorkerEffectKind::CreateWorkspace => seq![b'w', b'k', b's', b'_'],
+        WorkerEffectKind::CreateAgent => seq![b'a', b'g', b't', b'_'],
+        _ => seq![b's', b'b', b'x', b'_'],
+    };
+    result == (value@.len() > 4 && value@.len() <= 256 && !has_controls && value@.subrange(0, 4) =~= prefix)
+}
+
+pub open spec fn effect_checkpoint_result(expected_id: &str, expected_owner: &str, observed_id: &str, observed_owner: &str, active: bool, capture: bool, result: bool) -> bool {
+    !result == (!active || !capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
+}
+
+pub open spec fn worker_dispatch_result(state: WorkerEffectState, result: bool) -> bool {
+    !result == (state is Prepared || state is Applied)
+}
+
+pub open spec fn launch_enabled_result<E>(enabled: bool, disabled: E, result: Result<(), E>) -> bool {
+    &&& (result == Ok(())) == enabled
+    &&& (result == Err(disabled)) == !enabled
+}
+
+pub open spec fn launch_machine_result<E>(machine: bool, permitted: bool, forbidden: E, result: Result<(), E>) -> bool {
+    let denied = machine && !permitted;
+    &&& (result == Err(forbidden)) == denied
+    &&& (result == Ok(())) == !denied
+}
+
+pub open spec fn launch_published_result<E>(published: bool, retired: E, result: Result<(),E>) -> bool {
+    &&& (result == Ok(())) == published
+    &&& (result == Err(retired)) == !published
+}
+
+pub open spec fn launch_replay_result<E>(stored: &str, requested: &str, conflict: E, result: Result<bool,E>) -> bool {
+    &&& (result == Ok(false)) == (stored@ == requested@)
+    &&& (result == Err(conflict)) == (stored@ != requested@)
+}
+
+pub open spec fn launch_lookup_result<T,E>(observed: Option<T>, missing: E, result: Result<T,E>) -> bool {
+    &&& (result == Err(missing)) == (observed is None)
+    &&& observed is Some ==> result == Ok(observed->0)
+}
+
+pub open spec fn launch_startable_result<E>(draft: bool, refusal: E, result: Result<(),E>) -> bool {
+    &&& (result == Ok(())) == draft
+    &&& (result == Err(refusal)) == !draft
+}
+
+pub open spec fn launch_start_consent_mapping_result<E>(decision: StartConsent, missing: E, replacement: E, result: Result<bool,E>) -> bool {
+    &&& (result == Ok(false)) == (decision is RequireReview)
+    &&& (result == Ok(true)) == (decision is UseRecorded)
+    &&& (decision is RefuseMissingPublisherReview) ==> result == Err(missing)
+    &&& (decision is RefuseReplacement) ==> result == Err(replacement)
+}
+
+
+pub open spec fn frozen_profile_observation(expected: (&str, u32), value: FrozenProfileObservation) -> bool {
+    &&& expected.0@ == value.id@
+    &&& expected.1 == value.revision
+    &&& value.computed_digest is Some && value.computed_digest->0@ == value.digest@
+}
+
+pub open spec fn frozen_launch_inputs_result<E>(revision: &str, expected_revision: &str, expected: &[(&str, u32)], observed: &[FrozenProfileObservation], corrupt: E, result: Result<(), E>) -> bool {
+    let exact = revision@ == expected_revision@ && expected@.len() == observed@.len()
+        && forall|i: int| 0 <= i < expected@.len() ==> frozen_profile_observation(#[trigger] expected@[i], observed@[i]);
+    &&& (result == Ok(())) == exact
+    &&& (result == Err(corrupt)) == !exact
+}
+
+
+pub open spec fn worker_resource_origin_result(origin: WorkerResourceOrigin, reused: bool, launch: &str, result: bool) -> bool {
+    let same_launch = match origin { WorkerResourceOrigin::Trigger { launch: source, .. } => source@ == launch@, _ => false };
+    let retainable = match origin {
+        WorkerResourceOrigin::Manual => true,
+        WorkerResourceOrigin::Lifecycle { valid } | WorkerResourceOrigin::Trigger { valid, .. } => valid,
+        WorkerResourceOrigin::Profile { matches } => matches,
+    };
+    result == (reused && retainable || !reused && same_launch)
+}
+
+pub open spec fn worker_agent_origin_result(origin: Option<(&str, &str, bool)>, reused: bool, trigger: &str, launch: &str, result: bool) -> bool {
+    let scope = origin is Some && (origin->0).0@ == trigger@;
+    let retained = origin is None || scope && (origin->0).2;
+    let created = scope && (origin->0).1@ == launch@;
+    result == (retained && reused || created && !reused)
+}
+
+pub open spec fn worker_ready_agent_origin_result(reused: bool, origin: Option<(&str, bool)>, trigger: &str, result: bool) -> bool {
+    !result == (!reused && (origin is None || (origin->0).0@ != trigger@ || !(origin->0).1))
+}
+
+
+pub open spec fn guild_marked_turn_result(waiting: bool, stop: Option<bool>, result: GuildMarkedTurnAction) -> bool {
+    &&& (result is Wait) == (waiting && stop is None)
+    &&& (result is RefuseWaiting) == (waiting && stop is Some)
+    &&& (result is Interrupt) == (!waiting && stop == Some(true))
+    &&& (result is LiftAndTime) == (!waiting && stop == Some(false))
+    &&& (result is Time) == (!waiting && stop is None)
+}
+
+pub open spec fn guild_exhaustion_settlement_result(total: u32, open_use: bool, result: Option<u32>) -> bool {
+    &&& (result is None) == open_use
+    &&& result is Some ==> result == Some(total)
+}
+
+pub open spec fn guild_standing_refusal_result<E>(withheld: bool, handover: bool, revoked: E, unavailable: E, result: Result<(),E>) -> bool {
+    &&& (result == Ok(())) == (!withheld && !handover)
+    &&& withheld ==> result == Err(revoked)
+    &&& !withheld && handover ==> result == Err(unavailable)
+}
+
+
+pub open spec fn launch_key_prefix_result(value: &[u8], prefix: &[u8], result: bool) -> bool {
+    result == (prefix@.len() <= value@.len() && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] value@[i] == prefix@[i])
+}
+
+pub open spec fn agent_creation_namespace_result(kind: AgentCreationKind, key: &[u8], valid_lifecycle: bool, result: Option<&str>) -> bool {
+    let special = launch_key_prefix_result(key, b"trigger-profile:", true);
+    &&& (result is None) == (kind is Lifecycle && !valid_lifecycle)
+    &&& (kind is Manual) ==> result == Some("manual:")
+    &&& (kind is WorkspaceProfile) ==> result == Some("workspace-profile:")
+    &&& (kind is Lifecycle && valid_lifecycle) ==> result == Some("lifecycle:")
+    &&& (kind is Trigger && special) ==> result == Some("trigger-profile:")
+    &&& (kind is Trigger && !special) ==> result == Some("trigger:")
+}
+
+pub open spec fn agent_creation_key_result(expected: Option<&str>, stored: &str, result: bool) -> bool {
+    result == (expected is Some && expected->0@ == stored@)
+}
+
+
+pub open spec fn worker_message_binding_result(expected: FirstMessageCommandEvidence, observed: FirstMessageCommandEvidence, result: bool) -> bool {
+    result == (same_optional_resource(expected.launch, observed.launch) && expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && same_optional_resource(expected.response, observed.response))
+}
+
+pub open spec fn worker_first_message_result<T,E>(erased: bool, prompt: &str, key: &str, observed: Option<FirstMessageObservation<T>>, refusal: E, result: Result<Option<T>,E>) -> bool {
+    let absent_allowed = observed is None && (erased || prompt@.len() == 0);
+    let retained = observed is Some && (observed->0).valid && (observed->0).origin_key@ == key@
+        && (erased || (prompt@.len() > 0 && (observed->0).text@ == prompt@));
+    &&& (result == Ok(None)) == absent_allowed
+    &&& (result == Err(refusal)) == (!absent_allowed && !retained)
+    &&& retained ==> result == Ok(Some((observed->0).record))
+}
+
+
+pub open spec fn statistics_row_result(key: Option<&str>, counts: LaunchCounts, duplicate: bool, known: bool, result: Option<StatisticsRowRefusal>) -> bool {
+    let eligible = counts.ready <= counts.launches;
+    &&& (result == Some(StatisticsRowRefusal::ReadyExceedsLaunches)) == !eligible
+    &&& (result == Some(StatisticsRowRefusal::DuplicatePlacement)) == (eligible && duplicate && key is Some)
+    &&& (result == Some(StatisticsRowRefusal::DuplicateUnattributed)) == (eligible && duplicate && key is None)
+    &&& (result is None) == (eligible && !duplicate && (key is None || known))
+    &&& eligible && !duplicate && !known && key is Some ==> result == Some(StatisticsRowRefusal::UnknownPlacement(key->0))
+}
+
+
+pub open spec fn statistics_prefix_counts(rows: Seq<LaunchCounts>, count: nat) -> (int,int)
+    decreases count,
+{
+    if count == 0 { (0, 0) } else {
+        let previous = statistics_prefix_counts(rows,(count-1) as nat);
+        (previous.0 + rows[count-1].launches as int, previous.1 + rows[count-1].ready as int)
+    }
+}
+
+pub open spec fn statistics_prefix_fits(rows: Seq<LaunchCounts>, count: nat) -> bool {
+    let total = statistics_prefix_counts(rows,count);
+    total.0 <= u64::MAX && total.1 <= u64::MAX
+}
+
+pub open spec fn statistics_first_overflow(rows: Seq<LaunchCounts>, i: nat) -> bool {
+    0 < i <= rows.len() && !statistics_prefix_fits(rows,i)
+        && forall|j:nat| j < i ==> #[trigger] statistics_prefix_fits(rows, j)
+}
+
+pub open spec fn statistics_reconcile_counts_result(expected: LaunchCounts, rows: &[LaunchCounts], result: Result<(), StatisticsTotalRefusal>) -> bool {
+    let all_fit = forall|i:nat| i <= rows@.len() ==> #[trigger] statistics_prefix_fits(rows@, i);
+    let totals = statistics_prefix_counts(rows@, rows@.len());
+    let matched = totals == (expected.launches as int, expected.ready as int);
+    &&& (result == Ok(())) == (all_fit && matched)
+    &&& (result == Err(StatisticsTotalRefusal::CounterDrift)) == (all_fit && !matched)
+    &&& (result == Err(StatisticsTotalRefusal::LaunchOverflow)) == (exists|i:nat| #[trigger] statistics_first_overflow(rows@,i) && statistics_prefix_counts(rows@,i).0 > u64::MAX)
+    &&& (result == Err(StatisticsTotalRefusal::ReadyOverflow)) == (exists|i:nat| #[trigger] statistics_first_overflow(rows@,i) && statistics_prefix_counts(rows@,i).0 <= u64::MAX && statistics_prefix_counts(rows@,i).1 > u64::MAX)
+}
+
+
+pub open spec fn connection_metadata_row(requested: Seq<&str>, rows: Seq<(&str,bool)>, i: int) -> bool {
+    let id = rows[i].0@;
+    &&& rows[i].1
+    &&& exists|j:int| 0 <= j < requested.len() && #[trigger] requested[j]@ == id
+    &&& forall|j:int| 0 <= j < i ==> (#[trigger] rows[j]).0@ != id
+}
+
+pub open spec fn connection_metadata_rows_result(requested: &[&str], rows: &[(&str,bool)], result: bool) -> bool {
+    result == (rows@.len() <= requested@.len() && forall|i:int| 0 <= i < rows@.len() ==> #[trigger] connection_metadata_row(requested@,rows@,i))
+}
+
+pub open spec fn handoff_provider_result<State,Error>(observed: HandoffProviderObservation<State,Error>, failed: State, result: Result<State,Error>) -> bool {
+    match observed {
+        HandoffProviderObservation::State(state) => result == Ok(state),
+        HandoffProviderObservation::Missing | HandoffProviderObservation::Refused => result == Ok(failed),
+        HandoffProviderObservation::Dependency(error) => result == Err(error),
+    }
+}
+
+
+pub open spec fn guild_run_start_result<Time>(state: GuildRunStart<Time>, result: Result<Option<Time>,&str>) -> bool {
+    &&& (result == Ok(None)) == (state is Allowed)
+    &&& (result == Err("guild_launch_grant_mismatch")) == (state is NotCovered)
+    &&& (result == Err("guild_launch_grant_expired")) == (state is Expired)
+    &&& (result == Err("guild_launch_total_limit_reached")) == (state is TotalLimit)
+    &&& match state { GuildRunStart::DailyLimit(at) => result == Ok(Some(at)), _ => true }
+}
+
+
+pub open spec fn owned_launch_snapshot_result(id: &str, owner: &str, observed_id: &str, observed_owner: &str, result: bool) -> bool {
+    !result == (id@ != observed_id@ || owner@ != observed_owner@)
+}
+
+
+pub open spec fn guild_stopped_run_result(cause: GuildStoppedCause, halted: bool, grant_ended: bool, result: GuildStoppedRun) -> bool {
+    &&& (result is Silent) == (cause is Withdrawn && !halted)
+    &&& (result is Waiting) == (cause is ApprovalOverdue)
+    &&& (result == GuildStoppedRun::GiveBack("workspace_stopped")) == (cause is Withdrawn && halted)
+    &&& (result == GuildStoppedRun::GiveBack("unreachable")) == (cause is Unreachable)
+    &&& (result == GuildStoppedRun::GiveBack("grant_ended")) == (cause is Other && grant_ended)
+    &&& (result is Interrupted) == (cause is Other && !grant_ended)
+}
+
+
+pub open spec fn discovered_workspace_target_result(expected: DiscoveredWorkspaceTarget, observed: DiscoveredWorkspaceTarget, removed: bool, result: bool) -> bool {
+    !result == (removed || expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
+}
+
+
+pub open spec fn guild_refused_run_result(refused: &str, halted: bool, unstarted: bool, fallback: (&str,bool), result: GuildTurnSettlement) -> bool {
+    let task_rejected = refused@ == "guild_launch_task_rejected"@;
+    &&& task_rejected ==> result == GuildTurnSettlement::Failed { code: "task_rejected", again: false }
+    &&& !task_rejected && halted ==> result == GuildTurnSettlement::GivenBack { why: "workspace_stopped", counts: false }
+    &&& !task_rejected && !halted && unstarted ==> result == GuildTurnSettlement::GivenBack { why: "not_started", counts: false }
+    &&& !task_rejected && !halted && !unstarted ==> result == GuildTurnSettlement::GivenBack { why: fallback.0, counts: fallback.1 }
+}
+
+pub open spec fn guild_ended_run_result(outcome: GuildEndedOutcome, result: GuildTurnSettlement) -> bool {
+    match outcome {
+        GuildEndedOutcome::Completed { answer_usable } => {
+            &&& (result is Finished) == answer_usable
+            &&& !answer_usable ==> result == GuildTurnSettlement::Failed { code: "output_incomplete", again: false }
+        }
+        GuildEndedOutcome::Interrupted => result == GuildTurnSettlement::Failed { code: "interrupted", again: false },
+        GuildEndedOutcome::Failed { needs_person, revoked, budget_unavailable, word } => {
+            let again = !needs_person && !revoked;
+            &&& needs_person ==> result == GuildTurnSettlement::Failed { code: "needs_person", again }
+            &&& !needs_person && (budget_unavailable || word is None) ==> result == GuildTurnSettlement::Failed { code: "turn_failed", again }
+            &&& !needs_person && !budget_unavailable && word is Some ==> result == GuildTurnSettlement::Failed { code: word->0, again }
+        }
+    }
+}
+
 }

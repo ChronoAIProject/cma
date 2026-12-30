@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use layer2_core::{now_rfc3339, Caller, Capability, StoreError, SubjectId, UserDirectory};
+use layer2_core::{now_rfc3339, Caller, StoreError, SubjectId, UserDirectory};
 
 use super::{
     LaunchPlacementStats, LaunchStore, LaunchStoreError, Placement, PlacementId, PublicTrigger,
@@ -10,7 +10,10 @@ use super::{
     TriggerStats, TriggerStore,
 };
 
-use crate::rules::{add_launch_counts, CountOverflow, LaunchCounts};
+use crate::rules::{
+    statistics_reconcile_counts, statistics_row_refusal, LaunchCounts, StatisticsRowRefusal,
+    StatisticsTotalRefusal,
+};
 
 mod inline;
 
@@ -310,12 +313,10 @@ impl TriggerService {
     }
 }
 
-// formal: core — Project publisher capability and the exact typed refusal. | rules::publisher_permission
+// Open proof obligation — Read capabilities from the Authorization BTreeSet iterator. The exact capability selection and refusal are verified in require_trigger_publisher.
 fn require_publisher(caller: &Caller) -> Result<(), TriggerServiceError> {
-    crate::rules::publisher_permission(
-        caller.authorization.allows(Capability::PublishTriggers),
-        TriggerServiceError::Forbidden,
-    )
+    let capabilities: Vec<_> = caller.authorization.iter().collect();
+    crate::authority::require_trigger_publisher(&capabilities, TriggerServiceError::Forbidden)
 }
 
 fn directory_error(error: StoreError) -> TriggerServiceError {
@@ -363,32 +364,35 @@ fn reconcile_statistics(
     let mut seen = BTreeSet::new();
     let mut unattributed = None;
     for row in stored {
-        if row.agents_ready_total > row.launches_total {
-            return Err(TriggerServiceError::Corrupt(
-                "placement ready-Agent count exceeds its Launch count".into(),
-            ));
+        let key = row.placement_id.as_ref();
+        let slot = key.and_then(|id| placements.get_mut(id));
+        let duplicate = key.map_or_else(|| unattributed.is_some(), |id| !seen.insert(id.clone()));
+        let counts = LaunchCounts {
+            launches: row.launches_total,
+            ready: row.agents_ready_total,
+        };
+        if let Some(refusal) =
+            statistics_row_refusal(key.map(|id| id.as_str()), counts, duplicate, slot.is_some())
+        {
+            let detail = match refusal {
+                StatisticsRowRefusal::ReadyExceedsLaunches => {
+                    "placement ready-Agent count exceeds its Launch count".into()
+                }
+                StatisticsRowRefusal::DuplicatePlacement => {
+                    "Launch statistics contain a duplicate placement row".into()
+                }
+                StatisticsRowRefusal::DuplicateUnattributed => {
+                    "Launch statistics contain duplicate unattributed rows".into()
+                }
+                StatisticsRowRefusal::UnknownPlacement(id) => {
+                    format!("Launch statistics reference unknown placement {id}")
+                }
+            };
+            return Err(TriggerServiceError::Corrupt(detail));
         }
-        match &row.placement_id {
-            Some(id) => {
-                if !seen.insert(id.clone()) {
-                    return Err(TriggerServiceError::Corrupt(
-                        "Launch statistics contain a duplicate placement row".into(),
-                    ));
-                }
-                let slot = placements.get_mut(id).ok_or_else(|| {
-                    TriggerServiceError::Corrupt(format!(
-                        "Launch statistics reference unknown placement {id}"
-                    ))
-                })?;
-                *slot = row;
-            }
-            None => {
-                if unattributed.replace(row).is_some() {
-                    return Err(TriggerServiceError::Corrupt(
-                        "Launch statistics contain duplicate unattributed rows".into(),
-                    ));
-                }
-            }
+        match slot {
+            Some(slot) => *slot = row,
+            None => unattributed = Some(row),
         }
     }
 
@@ -398,38 +402,30 @@ fn reconcile_statistics(
         .filter_map(|placement| placements.remove(&placement.id))
         .collect::<Vec<_>>();
     rows.extend(unattributed);
-    let totals = rows.iter().try_fold(
-        TriggerStats::default(),
-        |total, row| -> Result<TriggerStats, TriggerServiceError> {
-            let sum = add_launch_counts(
-                LaunchCounts {
-                    launches: total.launches_total,
-                    ready: total.agents_ready_total,
-                },
-                LaunchCounts {
-                    launches: row.launches_total,
-                    ready: row.agents_ready_total,
-                },
-            )
-            .map_err(|error| match error {
-                CountOverflow::Launches => {
-                    TriggerServiceError::Corrupt("Launch count overflow".into())
-                }
-                CountOverflow::ReadyAgents => {
-                    TriggerServiceError::Corrupt("ready-Agent count overflow".into())
-                }
-            })?;
-            Ok(TriggerStats {
-                launches_total: sum.launches,
-                agents_ready_total: sum.ready,
-            })
+    let counts: Vec<_> = rows
+        .iter()
+        .map(|row| LaunchCounts {
+            launches: row.launches_total,
+            ready: row.agents_ready_total,
+        })
+        .collect();
+    statistics_reconcile_counts(
+        LaunchCounts {
+            launches: trigger.stats.launches_total,
+            ready: trigger.stats.agents_ready_total,
         },
-    )?;
-    if totals != trigger.stats {
-        return Err(TriggerServiceError::Corrupt(
-            "placement statistics do not match the Trigger counters".into(),
-        ));
-    }
+        &counts,
+    )
+    .map_err(|refusal| {
+        let detail = match refusal {
+            StatisticsTotalRefusal::LaunchOverflow => "Launch count overflow",
+            StatisticsTotalRefusal::ReadyOverflow => "ready-Agent count overflow",
+            StatisticsTotalRefusal::CounterDrift => {
+                "placement statistics do not match the Trigger counters"
+            }
+        };
+        TriggerServiceError::Corrupt(detail.into())
+    })?;
     Ok(TriggerStatistics {
         totals: trigger.stats.clone(),
         placements: rows,

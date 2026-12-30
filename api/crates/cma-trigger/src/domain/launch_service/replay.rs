@@ -1,5 +1,5 @@
 //! Reconcile durable Launch commands before admitting new work.
-use crate::rules::same_command_fingerprint;
+use crate::rules::launch_replay_created;
 
 use super::{
     store_error, LaunchCreateResult, LaunchService, LaunchServiceError, PublicTriggerId, SubjectId,
@@ -22,12 +22,14 @@ impl LaunchService {
         else {
             return Ok(None);
         };
-        if !same_command_fingerprint(&existing.command_fingerprint, command_fingerprint) {
-            return Err(LaunchServiceError::IdempotencyKeyReused);
-        }
+        let created = launch_replay_created(
+            &existing.command_fingerprint,
+            command_fingerprint,
+            LaunchServiceError::IdempotencyKeyReused,
+        )?;
         Ok(Some(LaunchCreateResult {
             launch: existing,
-            created: false,
+            created,
         }))
     }
 }

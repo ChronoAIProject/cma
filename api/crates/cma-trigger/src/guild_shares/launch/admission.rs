@@ -316,21 +316,22 @@ impl GuildLaunchService {
             }
             GuildGrantReadiness::CheckGrant(grant) => grant,
         };
-        match grant.started(share, now, limits) {
-            Ok(_) => Judged::Admissible(grant, None),
-            Err(GuildLaunchStartRefusal::DailyLimitReached { retry_at }) => Judged::Admissible(
+        use crate::rules::GuildRunStart;
+        let state = match grant.started(share, now, limits) {
+            Ok(_) => GuildRunStart::Allowed,
+            Err(GuildLaunchStartRefusal::DailyLimitReached { retry_at }) => {
+                GuildRunStart::DailyLimit(retry_at)
+            }
+            Err(GuildLaunchStartRefusal::NotCovered) => GuildRunStart::NotCovered,
+            Err(GuildLaunchStartRefusal::Expired) => GuildRunStart::Expired,
+            Err(GuildLaunchStartRefusal::TotalLimitReached) => GuildRunStart::TotalLimit,
+        };
+        match crate::rules::guild_run_start(state) {
+            Ok(retry_at) => Judged::Admissible(
                 grant,
-                Some(GuildLaunchStartError::DailyLimitReached { retry_at }),
+                retry_at.map(|retry_at| GuildLaunchStartError::DailyLimitReached { retry_at }),
             ),
-            Err(GuildLaunchStartRefusal::NotCovered) => {
-                Judged::Refused(Some(grant), refusal::GRANT_MISMATCH)
-            }
-            Err(GuildLaunchStartRefusal::Expired) => {
-                Judged::Refused(Some(grant), refusal::GRANT_EXPIRED)
-            }
-            Err(GuildLaunchStartRefusal::TotalLimitReached) => {
-                Judged::Refused(Some(grant), refusal::TOTAL_LIMIT_REACHED)
-            }
+            Err(code) => Judged::Refused(Some(grant), code),
         }
     }
 
@@ -397,16 +398,16 @@ impl GuildLaunchService {
         grant
             .started(&resolution.share, &now, &limits)
             .map_err(|_| Revoked)?;
-        if self
+        let withheld = self
             .withheld(&grant, envelope)
             .await
-            .map_err(|_| Unavailable)?
-        {
-            return Err(Revoked);
-        }
-        if resolution.handover_pending {
-            return Err(Unavailable);
-        }
+            .map_err(|_| Unavailable)?;
+        crate::rules::guild_standing_refusal(
+            withheld,
+            resolution.handover_pending,
+            Revoked,
+            Unavailable,
+        )?;
         Ok(grant)
     }
 

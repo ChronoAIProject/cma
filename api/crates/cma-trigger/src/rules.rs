@@ -1378,3 +1378,1062 @@ pub fn guild_exhaustion_limit(used_total: u64, total: Option<u32>) -> Option<u32
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReusableWorkspaceState {
+    Preparing,
+    Ready,
+    Failed,
+    Removing,
+    Removed,
+}
+
+// Rule — Reuse requires consistent status evidence and no recorded removal.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reusable_workspace_result(state, failed, ready, has_commit, removed, r)))]
+pub fn reusable_workspace_lifecycle(
+    state: ReusableWorkspaceState,
+    failed: bool,
+    ready: Option<bool>,
+    has_commit: bool,
+    removed: bool,
+) -> bool {
+    use ReusableWorkspaceState::*;
+    if removed || ready == Some(false) || failed != matches!(state, Failed) {
+        return false;
+    }
+    match state {
+        Preparing => ready.is_none(),
+        Ready => ready == Some(true) && has_commit,
+        Failed | Removing => true,
+        Removed => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReusableAgentState {
+    Starting,
+    Ready,
+    Working,
+    WaitingApproval,
+    Paused,
+    Stopping,
+    Stopped,
+    Restarting,
+    Deleting,
+    Deleted,
+    Failed,
+}
+
+// Rule — Only a live Agent with consistent readiness and no failure, stop or deletion evidence is eligible.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reusable_agent_result(state, ready, failure, stopped, stop_reason, deleted, r)))]
+pub fn reusable_agent_lifecycle(
+    state: ReusableAgentState,
+    ready: Option<bool>,
+    failure: bool,
+    stopped: bool,
+    stop_reason: bool,
+    deleted: bool,
+) -> bool {
+    use ReusableAgentState::*;
+    if failure || stopped || stop_reason || deleted {
+        return false;
+    }
+    match state {
+        Starting => ready.is_none(),
+        Ready | Working | WaitingApproval | Paused => ready == Some(true),
+        Stopping | Stopped | Restarting | Deleting | Deleted | Failed => false,
+    }
+}
+
+// Rule — Only a matching Trigger origin may be used, and a matching but invalid Launch origin is corruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures trigger_origin_match_result(expected, origin, r)))]
+pub fn trigger_origin_match(
+    expected: &str,
+    origin: Option<(&str, bool)>,
+) -> Result<bool, &'static str> {
+    match origin {
+        Some((trigger, valid)) if trigger == expected => {
+            if valid {
+                Ok(true)
+            } else {
+                Err("matching Agent has an invalid Trigger launch origin")
+            }
+        }
+        _ => Ok(false),
+    }
+}
+
+// Rule — A supplied placement is accepted exactly when its live retained ID matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures live_placement_match_result(requested, observed, retired, r)))]
+pub fn live_placement_matches(requested: &str, observed: &str, retired: bool) -> bool {
+    !retired && requested == observed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildAuthorizationRequest {
+    Caller,
+    Resource,
+    Queued,
+    Revival,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildAuthorizationRoute {
+    ExistingAuthorizer,
+    GrantAuthorizer,
+    Revoked,
+}
+
+// Rule — A Guild grant may reach only its scoped authorizer and never lends an ordinary caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_authorization_route_result(grant, request, r)))]
+pub fn guild_authorization_route(
+    grant: bool,
+    request: GuildAuthorizationRequest,
+) -> GuildAuthorizationRoute {
+    if !grant {
+        GuildAuthorizationRoute::ExistingAuthorizer
+    } else if matches!(request, GuildAuthorizationRequest::Caller) {
+        GuildAuthorizationRoute::Revoked
+    } else {
+        GuildAuthorizationRoute::GrantAuthorizer
+    }
+}
+
+// Rule — Preserve key refusal, the exact supplied origin for validation, or absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures check_create_validation_result(decision, invalid_key, r)))]
+pub fn check_create_validation<'a, E>(
+    decision: CreateRequestValidation<'a>,
+    invalid_key: E,
+) -> Result<Option<&'a str>, E> {
+    match decision {
+        CreateRequestValidation::RefuseKey => Err(invalid_key),
+        CreateRequestValidation::ValidateOrigin(origin) => Ok(Some(origin)),
+        CreateRequestValidation::Accept => Ok(None),
+    }
+}
+
+// Rule — Lexicographically order raw ID bytes by the first difference, with a proper prefix first.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures discovery_byte_order_result(left, right, r)))]
+pub fn discovery_bytes_less(left: &[u8], right: &[u8]) -> bool {
+    let limit = left.len().min(right.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            limit <= left.len(), limit <= right.len(),
+            limit == left.len() || limit == right.len(),
+            index <= limit,
+            forall|i: int| 0 <= i < index ==> #[trigger] left@[i] == right@[i],
+        decreases limit - index,
+    ))]
+    while index < limit {
+        if left[index] != right[index] {
+            return left[index] < right[index];
+        }
+        index += 1;
+    }
+    left.len() < right.len()
+}
+
+// Rule — Reject page overflow, then a non-increasing row or starting cursor, then a continuation not naming the tail.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures discovery_page_ids_result(ids, next, after, bound, r)))]
+pub fn discovery_page_ids(
+    ids: &[&[u8]],
+    next: Option<&[u8]>,
+    after: Option<&[u8]>,
+    bound: usize,
+) -> DiscoveryPage {
+    if ids.len() > bound {
+        return DiscoveryPage::RefuseBound;
+    }
+    if let Some(after) = after {
+        if !ids.is_empty() && (after == ids[0] || !discovery_bytes_less(after, ids[0])) {
+            return DiscoveryPage::RefuseOrder;
+        }
+    }
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ids.len() <= bound,
+            after is Some && ids@.len() > 0 ==> discovery_lex_less(after->0@, ids@[0]@),
+            1 <= index,
+            ids.len() == 0 ==> index == 1,
+            ids.len() > 0 ==> index <= ids.len(),
+            forall|i: int| 1 <= i < index ==> discovery_lex_less(ids@[i-1]@, #[trigger] ids@[i]@),
+        decreases if ids.len() > 0 { ids.len() - index } else { 0 },
+    ))]
+    while index < ids.len() {
+        if ids[index - 1] == ids[index] || !discovery_bytes_less(ids[index - 1], ids[index]) {
+            return DiscoveryPage::RefuseOrder;
+        }
+        index += 1;
+    }
+    match next {
+        None => DiscoveryPage::Accept,
+        Some(next) => {
+            if ids.is_empty() || next != ids[ids.len() - 1] {
+                DiscoveryPage::RefuseCursor
+            } else {
+                DiscoveryPage::Accept
+            }
+        }
+    }
+}
+
+// Rule — A supplied text contains evidence exactly when at least one Unicode scalar survives trimming.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_nonblank_result(values, r)))]
+pub fn launch_nonblank(values: &[char]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= values.len(),
+            forall|i: int| 0 <= i < index ==> launch_whitespace(#[trigger] values@[i] as u32),
+        decreases values.len() - index,
+    ))]
+    while index < values.len() {
+        if !matches!(values[index] as u32, 0x09..=0x0d | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000)
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+// Rule — An absent digest is allowed and a supplied digest must be a full hexadecimal SHA-256 value.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures optional_launch_digest_result(digest, r)))]
+pub fn valid_optional_launch_digest(digest: Option<&[u8]>) -> bool {
+    match digest {
+        None => true,
+        Some(bytes) => valid_trust_digest(bytes),
+    }
+}
+
+// Rule — A start accepts at most 32 nonblank acknowledgement strings of at most 128 UTF-8 bytes each.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_acknowledgement_result(items, r)))]
+pub fn valid_launch_acknowledgements(items: &[(&[char], usize)]) -> bool {
+    if items.len() > 32 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant items.len() <= 32, index <= items.len(),
+            forall|i: int| 0 <= i < index ==> launch_acknowledgement_item(#[trigger] items@[i]),
+        decreases items.len() - index,
+    ))]
+    while index < items.len() {
+        let (scalars, len) = items[index];
+        if len > 128 || scalars.is_empty() || !launch_nonblank(scalars) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Accept exactly bounded nonblank service and intent text with a nonempty Launch ID suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_connection_text_result(service, intent, launch_id, r)))]
+pub fn valid_launch_connection_text(
+    service: (&[char], usize),
+    intent: (&[char], usize),
+    launch_id: &[u8],
+) -> bool {
+    service.1 <= 128
+        && intent.1 <= 256
+        && launch_id.len() > 4
+        && launch_id[0] == b'l'
+        && launch_id[1] == b'c'
+        && launch_id[2] == b'h'
+        && launch_id[3] == b'_'
+        && !service.0.is_empty()
+        && !intent.0.is_empty()
+        && launch_nonblank(service.0)
+        && launch_nonblank(intent.0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerEffectKind {
+    CreateSandbox,
+    ReviveSandbox,
+    RepairSandboxServiceGrant,
+    CreateWorkspace,
+    CreateAgent,
+}
+
+// Rule — An effect receipt must have the resource prefix for its exact kind, a bounded nonempty suffix and no control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_result_id_result(kind, value, has_controls, r)))]
+pub fn worker_effect_result_id(kind: WorkerEffectKind, value: &[u8], has_controls: bool) -> bool {
+    if value.len() <= 4 || value.len() > 256 || has_controls {
+        return false;
+    }
+    let prefix = match kind {
+        WorkerEffectKind::CreateSandbox
+        | WorkerEffectKind::ReviveSandbox
+        | WorkerEffectKind::RepairSandboxServiceGrant => [b's', b'b', b'x', b'_'],
+        WorkerEffectKind::CreateWorkspace => [b'w', b'k', b's', b'_'],
+        WorkerEffectKind::CreateAgent => [b'a', b'g', b't', b'_'],
+    };
+    value[0] == prefix[0] && value[1] == prefix[1] && value[2] == prefix[2] && value[3] == prefix[3]
+}
+
+// Rule — A child effect is deferred only by the exact active owner's Sandbox with a live checkpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_checkpoint_result(expected_id, expected_owner, observed_id, observed_owner, active, capture, r)))]
+pub fn worker_checkpoint_matches(
+    expected_id: &str,
+    expected_owner: &str,
+    observed_id: &str,
+    observed_owner: &str,
+    active: bool,
+    capture: bool,
+) -> bool {
+    active && capture && expected_id == observed_id && expected_owner == observed_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerEffectState {
+    Prepared,
+    Executing,
+    RecoveryRequired,
+    Applied,
+}
+
+// Rule — Only executing or recovery-required durable effects may call the provider.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_dispatch_result(state, r)))]
+pub fn worker_effect_dispatchable(state: WorkerEffectState) -> bool {
+    matches!(
+        state,
+        WorkerEffectState::Executing | WorkerEffectState::RecoveryRequired
+    )
+}
+
+// Rule — New work and explicit starts require the current Launch service to be enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_enabled_result(enabled, disabled, r)))]
+pub fn require_launch_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(disabled)
+    }
+}
+
+// Rule — A machine target requires the owner's machine permission; other targets do not.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_machine_result(machine, permitted, forbidden, r)))]
+pub fn require_launch_machine<E>(machine: bool, permitted: bool, forbidden: E) -> Result<(), E> {
+    if machine && !permitted {
+        Err(forbidden)
+    } else {
+        Ok(())
+    }
+}
+
+// Rule — A public Trigger must be published; a retired Trigger returns the supplied typed refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_published_result(published, retired, r)))]
+pub fn require_launch_published<E>(published: bool, retired: E) -> Result<(), E> {
+    if published {
+        Ok(())
+    } else {
+        Err(retired)
+    }
+}
+
+// Rule — The exact already-admitted command returns a replay (created=false); conflicting fingerprints refuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_replay_result(stored, requested, conflict, r)))]
+pub fn launch_replay_created<E>(stored: &str, requested: &str, conflict: E) -> Result<bool, E> {
+    if stored == requested {
+        Ok(false)
+    } else {
+        Err(conflict)
+    }
+}
+
+// Rule — An owner-scoped lookup returns the supplied record intact or the typed missing refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_lookup_result(observed, missing, r)))]
+pub fn launch_lookup<T, E>(observed: Option<T>, missing: E) -> Result<T, E> {
+    match observed {
+        Some(value) => Ok(value),
+        None => Err(missing),
+    }
+}
+
+// Rule — Start requires a Draft Launch; no other state is startable.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_startable_result(draft, refusal, r)))]
+pub fn require_launch_draft<E>(draft: bool, refusal: E) -> Result<(), E> {
+    if draft {
+        Ok(())
+    } else {
+        Err(refusal)
+    }
+}
+
+// Rule — Start preserves recorded consent, requires new review when absent, and refuses replacement or missing publisher review distinctly.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_start_consent_mapping_result(decision, missing, replacement, r)))]
+pub fn launch_start_consent_mapping<E>(
+    decision: StartConsent,
+    missing: E,
+    replacement: E,
+) -> Result<bool, E> {
+    match decision {
+        StartConsent::RequireReview => Ok(false),
+        StartConsent::UseRecorded => Ok(true),
+        StartConsent::RefuseMissingPublisherReview => Err(missing),
+        StartConsent::RefuseReplacement => Err(replacement),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FrozenProfileObservation<'a> {
+    pub id: &'a str,
+    pub revision: u32,
+    pub digest: &'a str,
+    pub computed_digest: Option<&'a str>,
+}
+
+// Rule — The immutable revision and every ordered profile ID, revision and content digest must match.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures frozen_launch_inputs_result(revision, expected_revision, expected, observed, corrupt, r)))]
+pub fn frozen_launch_inputs<E>(
+    revision: &str,
+    expected_revision: &str,
+    expected: &[(&str, u32)],
+    observed: &[FrozenProfileObservation],
+    corrupt: E,
+) -> Result<(), E> {
+    if revision != expected_revision || expected.len() != observed.len() {
+        return Err(corrupt);
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= expected.len(), expected.len() == observed.len(), revision@ == expected_revision@,
+        forall|j: int| 0 <= j < i ==> frozen_profile_observation(#[trigger] expected@[j], observed@[j]),
+        decreases expected.len() - i,
+    ))]
+    while i < expected.len() {
+        let value = &observed[i];
+        if expected[i].0 != value.id
+            || expected[i].1 != value.revision
+            || match value.computed_digest {
+                Some(digest) => digest != value.digest,
+                None => true,
+            }
+        {
+            return Err(corrupt);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerResourceOrigin<'a> {
+    Manual,
+    Lifecycle { valid: bool },
+    Profile { matches: bool },
+    Trigger { launch: &'a str, valid: bool },
+}
+
+// Rule — Created resources bind to this Launch. Reused resources retain valid origins from earlier work.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_resource_origin_result(origin, reused, launch, r)))]
+pub fn worker_resource_origin(
+    origin: WorkerResourceOrigin<'_>,
+    reused: bool,
+    launch: &str,
+) -> bool {
+    match origin {
+        WorkerResourceOrigin::Manual => reused,
+        WorkerResourceOrigin::Lifecycle { valid } => reused && valid,
+        WorkerResourceOrigin::Profile { matches } => reused && matches,
+        WorkerResourceOrigin::Trigger {
+            launch: source,
+            valid,
+        } => {
+            if reused {
+                valid
+            } else {
+                source == launch
+            }
+        }
+    }
+}
+
+// Rule — If the origin is Trigger-scoped, it must name the same Trigger as well as an eligible Launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_agent_origin_result(origin, reused, trigger, launch, r)))]
+pub fn worker_agent_origin(
+    origin: Option<(&str, &str, bool)>,
+    reused: bool,
+    trigger: &str,
+    launch: &str,
+) -> bool {
+    match origin {
+        None => reused,
+        Some((source_trigger, source_launch, valid)) => {
+            source_trigger == trigger
+                && if reused {
+                    valid
+                } else {
+                    source_launch == launch
+                }
+        }
+    }
+}
+
+// Rule — Ready Agent observations may retain a reused origin; other Agents need a matching Trigger origin and valid Launch identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_ready_agent_origin_result(reused, origin, trigger, r)))]
+pub fn worker_ready_agent_origin(
+    reused: bool,
+    origin: Option<(&str, bool)>,
+    trigger: &str,
+) -> bool {
+    reused
+        || match origin {
+            Some((source, valid)) => source == trigger && valid,
+            None => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildMarkedTurnAction {
+    Wait,
+    RefuseWaiting,
+    Interrupt,
+    LiftAndTime,
+    Time,
+}
+
+// Rule — Stops always refuse waiting commands; non-interrupting stops lift once a turn starts.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_marked_turn_result(waiting, stop, r)))]
+pub fn guild_marked_turn_action(waiting: bool, stop: Option<bool>) -> GuildMarkedTurnAction {
+    use GuildMarkedTurnAction::*;
+    match (waiting, stop) {
+        (true, None) => Wait,
+        (true, Some(_)) => RefuseWaiting,
+        (false, Some(true)) => Interrupt,
+        (false, Some(false)) => LiftAndTime,
+        (false, None) => Time,
+    }
+}
+
+// Rule — Ordinary total exhaustion is finalized only once the grant has no unsettled use.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_exhaustion_settlement_result(total, open_use, r)))]
+pub fn guild_exhaustion_settlement(total: u32, open_use: bool) -> Option<u32> {
+    if open_use {
+        None
+    } else {
+        Some(total)
+    }
+}
+
+// Rule — Recorded stop refusal wins over a pending handover, which is a retryable unavailability.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_standing_refusal_result(withheld, handover, revoked, unavailable, r)))]
+pub fn guild_standing_refusal<E>(
+    withheld: bool,
+    handover: bool,
+    revoked: E,
+    unavailable: E,
+) -> Result<(), E> {
+    if withheld {
+        Err(revoked)
+    } else if handover {
+        Err(unavailable)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentCreationKind {
+    Manual,
+    Lifecycle,
+    WorkspaceProfile,
+    Trigger,
+}
+
+// Rule — A byte prefix names the retained creation-key namespace only if every byte matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_key_prefix_result(value, prefix, r)))]
+pub fn launch_key_has_prefix(value: &[u8], prefix: &[u8]) -> bool {
+    if prefix.len() > value.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        prefix.len() <= value.len(), i <= prefix.len(),
+        forall|j: int| 0 <= j < i ==> #[trigger] value@[j] == prefix@[j],
+        decreases prefix.len() - i,
+    ))]
+    while i < prefix.len() {
+        if value[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — Agent creation keys use the namespace of their origin. A Trigger profile creation retains its distinct namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_creation_namespace_result(kind, key, valid_lifecycle, r)))]
+pub fn agent_creation_namespace(
+    kind: AgentCreationKind,
+    key: &[u8],
+    valid_lifecycle: bool,
+) -> Option<&'static str> {
+    match kind {
+        AgentCreationKind::Manual => Some("manual:"),
+        AgentCreationKind::Lifecycle if valid_lifecycle => Some("lifecycle:"),
+        AgentCreationKind::Lifecycle => None,
+        AgentCreationKind::WorkspaceProfile => Some("workspace-profile:"),
+        AgentCreationKind::Trigger => {
+            if launch_key_has_prefix(key, b"trigger-profile:") {
+                Some("trigger-profile:")
+            } else {
+                Some("trigger:")
+            }
+        }
+    }
+}
+
+// Rule — A derivation that failed cannot authorize reuse; an available key must equal the persisted key byte for byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_creation_key_result(expected, stored, r)))]
+pub fn agent_creation_key_matches(expected: Option<&str>, stored: &str) -> bool {
+    match expected {
+        Some(key) => key == stored,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FirstMessageCommandEvidence<'a> {
+    pub launch: Option<&'a str>,
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub response: Option<&'a str>,
+}
+
+// Rule — A first-message command must name the exact Launch, Agent, command and response in its binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_message_binding_result(expected, observed, r)))]
+pub fn worker_message_binding_matches(
+    expected: FirstMessageCommandEvidence,
+    observed: FirstMessageCommandEvidence,
+) -> bool {
+    expected.launch == observed.launch
+        && expected.agent == observed.agent
+        && expected.command == observed.command
+        && expected.response == observed.response
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FirstMessageObservation<'a, T> {
+    pub text: &'a str,
+    pub origin_key: &'a str,
+    pub valid: bool,
+    pub record: T,
+}
+
+// Rule — Published prompts require an exact usable record when nonempty. An erased publisher retains valid historical origin evidence without comparing deleted text.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_first_message_result(erased, prompt, key, observed, refusal, r)))]
+pub fn worker_first_message<T, E>(
+    erased: bool,
+    prompt: &str,
+    key: &str,
+    observed: Option<FirstMessageObservation<'_, T>>,
+    refusal: E,
+) -> Result<Option<T>, E> {
+    match observed {
+        None if erased || prompt.is_empty() => Ok(None),
+        Some(value)
+            if value.valid
+                && value.origin_key == key
+                && (erased || (!prompt.is_empty() && value.text == prompt)) =>
+        {
+            Ok(Some(value.record))
+        }
+        _ => Err(refusal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatisticsRowRefusal<'a> {
+    ReadyExceedsLaunches,
+    DuplicatePlacement,
+    DuplicateUnattributed,
+    UnknownPlacement(&'a str),
+}
+
+// Rule — Validate rows in observation order, preferring counter corruption, duplicate key, then unknown placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures statistics_row_result(key, counts, duplicate, known, r)))]
+pub fn statistics_row_refusal(
+    key: Option<&str>,
+    counts: LaunchCounts,
+    duplicate: bool,
+    known: bool,
+) -> Option<StatisticsRowRefusal<'_>> {
+    if counts.ready > counts.launches {
+        return Some(StatisticsRowRefusal::ReadyExceedsLaunches);
+    }
+    match key {
+        Some(_) if duplicate => Some(StatisticsRowRefusal::DuplicatePlacement),
+        Some(id) if !known => Some(StatisticsRowRefusal::UnknownPlacement(id)),
+        None if duplicate => Some(StatisticsRowRefusal::DuplicateUnattributed),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatisticsTotalRefusal {
+    LaunchOverflow,
+    ReadyOverflow,
+    CounterDrift,
+}
+
+// Verus uses the proof macro from its prelude. Ordinary Rust erases these proof hints.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
+// Rule — Sum the ordered counter rows with the persisted overflow precedence, then require the exact retained totals.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures statistics_reconcile_counts_result(expected, rows, r)))]
+pub fn statistics_reconcile_counts(
+    expected: LaunchCounts,
+    rows: &[LaunchCounts],
+) -> Result<(), StatisticsTotalRefusal> {
+    let mut total = LaunchCounts {
+        launches: 0,
+        ready: 0,
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        statistics_prefix_counts(rows@, i as nat) == (total.launches as int, total.ready as int),
+        forall|j:nat| j <= i ==> #[trigger] statistics_prefix_fits(rows@, j),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        proof! {
+            assert(statistics_prefix_counts(rows@, (i+1) as nat) == (
+                total.launches as int + rows@[i as int].launches as int,
+                total.ready as int + rows@[i as int].ready as int,
+            ));
+        }
+        match add_launch_counts(total, rows[i]) {
+            Ok(sum) => total = sum,
+            Err(CountOverflow::Launches) => {
+                proof! {
+                    let n = (i+1) as nat;
+                    assert(statistics_first_overflow(rows@, n));
+                    assert forall|j:nat| #[trigger] statistics_first_overflow(rows@,j) implies j == n by {
+                        if j < n { assert(statistics_prefix_fits(rows@,j)); }
+                        if j > n { assert(statistics_prefix_fits(rows@,n)); }
+                    }
+                    assert(statistics_prefix_counts(rows@, (i+1) as nat).0 > u64::MAX);
+                    assert(exists|j:nat| statistics_first_overflow(rows@,j) && statistics_prefix_counts(rows@,j).0 > u64::MAX);
+                }
+                return Err(StatisticsTotalRefusal::LaunchOverflow);
+            }
+            Err(CountOverflow::ReadyAgents) => {
+                proof! {
+                    let n = (i+1) as nat;
+                    assert(statistics_first_overflow(rows@, n));
+                    assert forall|j:nat| #[trigger] statistics_first_overflow(rows@,j) implies j == n by {
+                        if j < n { assert(statistics_prefix_fits(rows@,j)); }
+                        if j > n { assert(statistics_prefix_fits(rows@,n)); }
+                    }
+                    assert(statistics_prefix_counts(rows@, (i+1) as nat).0 <= u64::MAX);
+                    assert(statistics_prefix_counts(rows@, (i+1) as nat).1 > u64::MAX);
+                    assert(exists|j:nat| statistics_first_overflow(rows@,j) && statistics_prefix_counts(rows@,j).0 <= u64::MAX && statistics_prefix_counts(rows@,j).1 > u64::MAX);
+                }
+                return Err(StatisticsTotalRefusal::ReadyOverflow);
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(forall|j: nat| !(#[trigger] statistics_first_overflow(rows@, j)));
+    }
+    if total.launches != expected.launches || total.ready != expected.ready {
+        Err(StatisticsTotalRefusal::CounterDrift)
+    } else {
+        Ok(())
+    }
+}
+
+// Rule — Metadata may omit requested services, but every returned row must have valid, unique guidance for an exact requested service.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures connection_metadata_rows_result(requested, rows, r)))]
+pub fn connection_metadata_rows_valid(requested: &[&str], rows: &[(&str, bool)]) -> bool {
+    if rows.len() > requested.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        rows.len() <= requested.len(), i <= rows.len(),
+        forall|j:int| 0 <= j < i ==> #[trigger] connection_metadata_row(requested@, rows@, j),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        let (service, valid) = rows[i];
+        if !valid {
+            proof! {
+                assert(!connection_metadata_row(requested@, rows@, i as int));
+                assert(exists|k:int| 0 <= k < rows@.len() && !(#[trigger] connection_metadata_row(requested@, rows@, k)));
+            }
+            return false;
+        }
+        let mut found = false;
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            rows.len() <= requested.len(), i < rows.len(), j <= requested.len(),
+            service@ == rows@[i as int].0@, valid && rows@[i as int].1,
+            forall|k:int| 0 <= k < i ==> #[trigger] connection_metadata_row(requested@, rows@, k),
+            found == (exists|k:int| 0 <= k < j && #[trigger] requested@[k]@ == service@),
+            decreases requested.len() - j,
+        ))]
+        while j < requested.len() {
+            if requested[j] == service {
+                found = true;
+            }
+            j += 1;
+        }
+        if !found {
+            proof! {
+                assert(!connection_metadata_row(requested@, rows@, i as int));
+                assert(exists|k:int| 0 <= k < rows@.len() && !(#[trigger] connection_metadata_row(requested@, rows@, k)));
+            }
+            return false;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            rows.len() <= requested.len(), i < rows.len(), j <= i,
+            service@ == rows@[i as int].0@, valid && rows@[i as int].1,
+            exists|k:int| 0 <= k < requested@.len() && #[trigger] requested@[k]@ == service@,
+            forall|k:int| 0 <= k < i ==> #[trigger] connection_metadata_row(requested@, rows@, k),
+            forall|k:int| 0 <= k < j ==> (#[trigger] rows@[k]).0@ != service@,
+            decreases i - j,
+        ))]
+        while j < i {
+            if rows[j].0 == service {
+                proof! {
+                    assert(rows@[j as int].0@ == rows@[i as int].0@);
+                    assert(!connection_metadata_row(requested@, rows@, i as int));
+                    assert(exists|k:int| 0 <= k < rows@.len() && !(#[trigger] connection_metadata_row(requested@, rows@, k)));
+                }
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HandoffProviderObservation<State, Error> {
+    State(State),
+    Missing,
+    Refused,
+    Dependency(Error),
+}
+
+// Rule — A missing or refused provider handoff is Failed; an actual provider state or dependency refusal is returned intact.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures handoff_provider_result(observed, failed, r)))]
+pub fn handoff_provider_state<State, Error>(
+    observed: HandoffProviderObservation<State, Error>,
+    failed: State,
+) -> Result<State, Error> {
+    match observed {
+        HandoffProviderObservation::State(state) => Ok(state),
+        HandoffProviderObservation::Missing | HandoffProviderObservation::Refused => Ok(failed),
+        HandoffProviderObservation::Dependency(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum GuildRunStart<Time> {
+    Allowed,
+    DailyLimit(Time),
+    NotCovered,
+    Expired,
+    TotalLimit,
+}
+
+// Rule — Daily exhaustion preserves the next UTC retry time; permanent refusals keep their distinct stored codes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_run_start_result(state, r)))]
+pub fn guild_run_start<Time>(state: GuildRunStart<Time>) -> Result<Option<Time>, &'static str> {
+    match state {
+        GuildRunStart::Allowed => Ok(None),
+        GuildRunStart::DailyLimit(retry_at) => Ok(Some(retry_at)),
+        GuildRunStart::NotCovered => Err("guild_launch_grant_mismatch"),
+        GuildRunStart::Expired => Err("guild_launch_grant_expired"),
+        GuildRunStart::TotalLimit => Err("guild_launch_total_limit_reached"),
+    }
+}
+
+// Rule — An owner-scoped Launch snapshot must carry both the requested Launch ID and owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures owned_launch_snapshot_result(id, owner, observed_id, observed_owner, r)))]
+pub fn owned_launch_snapshot(
+    id: &str,
+    owner: &str,
+    observed_id: &str,
+    observed_owner: &str,
+) -> bool {
+    id == observed_id && owner == observed_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildStoppedCause {
+    Withdrawn,
+    ApprovalOverdue,
+    Unreachable,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildStoppedRun {
+    Silent,
+    Waiting,
+    GiveBack(&'static str),
+    Interrupted,
+}
+
+// Rule — A withdrawn workspace receives no result unless it was itself stopped. Explicit stop reasons have priority over grant ending.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_stopped_run_result(cause, halted, grant_ended, r)))]
+pub fn guild_stopped_run(
+    cause: GuildStoppedCause,
+    halted: bool,
+    grant_ended: bool,
+) -> GuildStoppedRun {
+    use GuildStoppedCause::*;
+    match cause {
+        Withdrawn if halted => GuildStoppedRun::GiveBack("workspace_stopped"),
+        Withdrawn => GuildStoppedRun::Silent,
+        ApprovalOverdue => GuildStoppedRun::Waiting,
+        Unreachable => GuildStoppedRun::GiveBack("unreachable"),
+        Other if grant_ended => GuildStoppedRun::GiveBack("grant_ended"),
+        Other => GuildStoppedRun::Interrupted,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DiscoveredWorkspaceTarget<'a> {
+    pub owner: &'a str,
+    pub sandbox: Option<&'a str>,
+    pub profile_id: &'a str,
+    pub revision: u32,
+}
+
+// Rule — A discovered Workspace must belong to the target owner and Sandbox, have the requested profile revision, and remain present.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures discovered_workspace_target_result(expected, observed, removed, r)))]
+pub fn discovered_workspace_target(
+    expected: DiscoveredWorkspaceTarget,
+    observed: DiscoveredWorkspaceTarget,
+    removed: bool,
+) -> bool {
+    !removed
+        && expected.owner == observed.owner
+        && expected.sandbox == observed.sandbox
+        && expected.profile_id == observed.profile_id
+        && expected.revision == observed.revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildTurnSettlement<'a> {
+    Finished,
+    Failed { code: &'a str, again: bool },
+    GivenBack { why: &'a str, counts: bool },
+}
+
+// Rule — A rejected task is permanent; otherwise a stopped workspace or unstarted stop prevails over its returned reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_refused_run_result(refused, halted, unstarted, fallback, r)))]
+pub fn guild_refused_run<'a>(
+    refused: &str,
+    halted: bool,
+    unstarted: bool,
+    fallback: (&'a str, bool),
+) -> GuildTurnSettlement<'a> {
+    if refused == "guild_launch_task_rejected" {
+        GuildTurnSettlement::Failed {
+            code: "task_rejected",
+            again: false,
+        }
+    } else if halted {
+        GuildTurnSettlement::GivenBack {
+            why: "workspace_stopped",
+            counts: false,
+        }
+    } else if unstarted {
+        GuildTurnSettlement::GivenBack {
+            why: "not_started",
+            counts: false,
+        }
+    } else {
+        GuildTurnSettlement::GivenBack {
+            why: fallback.0,
+            counts: fallback.1,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum GuildEndedOutcome<'a> {
+    Completed {
+        answer_usable: bool,
+    },
+    Failed {
+        needs_person: bool,
+        revoked: bool,
+        budget_unavailable: bool,
+        word: Option<&'a str>,
+    },
+    Interrupted,
+}
+
+// Rule — Completed work with a usable answer is done. A missing answer or interrupt never repeats; person-action and revocation stop retries, and transient budget observations remain private.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ended_run_result(outcome, r)))]
+pub fn guild_ended_run(outcome: GuildEndedOutcome<'_>) -> GuildTurnSettlement<'_> {
+    match outcome {
+        GuildEndedOutcome::Completed {
+            answer_usable: true,
+        } => GuildTurnSettlement::Finished,
+        GuildEndedOutcome::Completed {
+            answer_usable: false,
+        } => GuildTurnSettlement::Failed {
+            code: "output_incomplete",
+            again: false,
+        },
+        GuildEndedOutcome::Interrupted => GuildTurnSettlement::Failed {
+            code: "interrupted",
+            again: false,
+        },
+        GuildEndedOutcome::Failed {
+            needs_person,
+            revoked,
+            budget_unavailable,
+            word,
+        } => {
+            let code = if needs_person {
+                "needs_person"
+            } else if budget_unavailable {
+                "turn_failed"
+            } else {
+                word.unwrap_or("turn_failed")
+            };
+            GuildTurnSettlement::Failed {
+                code,
+                again: !needs_person && !revoked,
+            }
+        }
+    }
+}

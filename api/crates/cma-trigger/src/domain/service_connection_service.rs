@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +13,9 @@ use super::{
 };
 
 use crate::rules::{
-    handoff_update, has_unmet_requirement, locally_expired_handoff, same_handoff_service,
-    valid_connection_request, HandoffUpdate,
+    connection_metadata_rows_valid, handoff_provider_state, handoff_update, has_unmet_requirement,
+    locally_expired_handoff, same_handoff_service, valid_launch_connection_text,
+    HandoffProviderObservation, HandoffUpdate,
 };
 const SAVE_ATTEMPTS: usize = 4;
 
@@ -170,13 +171,12 @@ impl ServiceConnectionService {
             .describe_services(&caller.subject, &services)
             .await
             .map_err(broker_error)?;
-        let allowed = services.iter().collect::<BTreeSet<_>>();
-        let mut seen = BTreeSet::new();
-        if metadata.len() > services.len()
-            || metadata.iter().any(|item| {
-                !allowed.contains(&item.service) || !seen.insert(&item.service) || !item.is_valid()
-            })
-        {
+        let allowed: Vec<_> = services.iter().map(|service| service.as_str()).collect();
+        let observed: Vec<_> = metadata
+            .iter()
+            .map(|item| (item.service.as_str(), item.is_valid()))
+            .collect();
+        if !connection_metadata_rows_valid(&allowed, &observed) {
             return Err(ServiceConnectionServiceError::Corrupt(
                 "service connection metadata was not usable".into(),
             ));
@@ -203,17 +203,17 @@ impl ServiceConnectionService {
         let observed = if locally_expired_handoff(now_seconds, expires) {
             BrokerHandoffState::Expired
         } else {
-            match self
+            let observed = match self
                 .broker
                 .handoff_state(&caller.subject, &handoff.external_id, &handoff.service_id)
                 .await
             {
-                Ok(state) => state,
-                Err(ServiceConnectionError::NotFound | ServiceConnectionError::Refused) => {
-                    BrokerHandoffState::Failed
-                }
-                Err(error) => return Err(broker_error(error)),
-            }
+                Ok(state) => HandoffProviderObservation::State(state),
+                Err(ServiceConnectionError::NotFound) => HandoffProviderObservation::Missing,
+                Err(ServiceConnectionError::Refused) => HandoffProviderObservation::Refused,
+                Err(error) => HandoffProviderObservation::Dependency(broker_error(error)),
+            };
+            handoff_provider_state(observed, BrokerHandoffState::Failed)?
         };
         if observed == BrokerHandoffState::Pending {
             return Ok(handoff);
@@ -260,17 +260,17 @@ impl ServiceConnectionService {
     }
 }
 
-// formal: core — Project service and intent lengths, nonblank evidence, and Launch ID prefix to the request bound. | rules::valid_connection_request
+// Convert retained strings to Unicode scalar and byte observations for the checked rule.
 fn validate_request(
     request: &CreateServiceConnection,
 ) -> Result<(), ServiceConnectionServiceError> {
-    if !valid_connection_request(
-        !request.service_id.as_str().trim().is_empty(),
-        request.service_id.as_str().len(),
-        !request.intent_id.trim().is_empty(),
-        request.intent_id.len(),
-        request.launch_id.as_str().starts_with("lch_"),
-        request.launch_id.as_str().len(),
+    let service = request.service_id.as_str();
+    let service_scalars: Vec<_> = service.chars().take(129).collect();
+    let intent_scalars: Vec<_> = request.intent_id.chars().take(257).collect();
+    if !valid_launch_connection_text(
+        (&service_scalars, service.len()),
+        (&intent_scalars, request.intent_id.len()),
+        request.launch_id.as_str().as_bytes(),
     ) {
         return Err(ServiceConnectionServiceError::InvalidRequest(
             "service_id, launch_id, or intent_id is invalid".into(),

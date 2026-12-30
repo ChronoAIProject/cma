@@ -1,11 +1,14 @@
-use crate::rules::needs_checkpoint_observation;
+use crate::rules::{
+    needs_checkpoint_observation, worker_checkpoint_matches, worker_effect_dispatchable,
+    worker_effect_result_id, WorkerEffectKind, WorkerEffectState,
+};
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchEffectState};
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
-use super::support::{domain_error, valid_resource_id};
+use super::support::domain_error;
 use super::{LaunchWorker, LaunchWorkerError};
 
 pub(super) enum EffectOutcome {
@@ -88,10 +91,13 @@ impl LaunchWorker {
             .as_ref()
             .map(|effect| effect.state)
             .ok_or_else(|| LaunchWorkerError::Corrupt("launch effect disappeared".into()))?;
-        if !matches!(
-            state,
-            LaunchEffectState::Executing | LaunchEffectState::RecoveryRequired
-        ) {
+        let ready = match state {
+            LaunchEffectState::Prepared => WorkerEffectState::Prepared,
+            LaunchEffectState::Executing => WorkerEffectState::Executing,
+            LaunchEffectState::RecoveryRequired => WorkerEffectState::RecoveryRequired,
+            LaunchEffectState::Applied => WorkerEffectState::Applied,
+        };
+        if !worker_effect_dispatchable(ready) {
             self.settle_resource_failure(launch, invalid_effect(), now)
                 .await?;
             return Ok(EffectOutcome::Halted);
@@ -196,10 +202,14 @@ impl LaunchWorker {
         };
         let sandbox = self.resources.sandbox(id).await?;
         Ok(sandbox.filter(|sandbox| {
-            sandbox.id == *id
-                && sandbox.owner == launch.owner
-                && sandbox.status == layer2_core::sandbox::SandboxStatus::Active
-                && sandbox.lifecycle.checkpoint_capture.is_some()
+            worker_checkpoint_matches(
+                id.as_str(),
+                launch.owner.as_str(),
+                sandbox.id.as_str(),
+                sandbox.owner.as_str(),
+                sandbox.status == layer2_core::sandbox::SandboxStatus::Active,
+                sandbox.lifecycle.checkpoint_capture.is_some(),
+            )
         }))
     }
 
@@ -256,14 +266,18 @@ impl LaunchWorker {
 }
 
 fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
-    let prefix = match kind {
-        LaunchEffectKind::CreateSandbox
-        | LaunchEffectKind::ReviveSandbox
-        | LaunchEffectKind::RepairSandboxServiceGrant => "sbx_",
-        LaunchEffectKind::CreateWorkspace => "wks_",
-        LaunchEffectKind::CreateAgent => "agt_",
+    let effect = match kind {
+        LaunchEffectKind::CreateSandbox => WorkerEffectKind::CreateSandbox,
+        LaunchEffectKind::ReviveSandbox => WorkerEffectKind::ReviveSandbox,
+        LaunchEffectKind::RepairSandboxServiceGrant => WorkerEffectKind::RepairSandboxServiceGrant,
+        LaunchEffectKind::CreateWorkspace => WorkerEffectKind::CreateWorkspace,
+        LaunchEffectKind::CreateAgent => WorkerEffectKind::CreateAgent,
     };
-    valid_resource_id(value, prefix)
+    worker_effect_result_id(
+        effect,
+        value.as_bytes(),
+        value.chars().any(char::is_control),
+    )
 }
 
 // formal: no decision — Construct the fixed invalid durable effect refusal.
