@@ -197,22 +197,29 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, Some((expected, receipt_key))).await
     }
-    // formal: blocked — MongoDB Collection::find executes the BSON owner, recipient, scope, cursor and escaped regex selectors. Driver ordering and projection are covered by integration tests.
+    // formal: blocked — MongoDB Collection::find executes the BSON owner and recipient selectors, strict cursor and literal substring search. indexed_listing, listing_search and indexed_listing_identity bind the decoded query and returned index fields.
     async fn list(
         &self,
         subject: &str,
         query: &DocumentQuery,
     ) -> Result<Vec<DocumentListing>, DocumentError> {
         query.validate()?;
-        let mut filter = match query.scope.as_deref().unwrap_or("all") {
-            "owned" => doc! {"owner_subject": subject},
-            "shared" => doc! {"recipient_subjects": subject, "owner_subject": {"$ne": subject}},
-            _ => doc! {"$or": [{"owner_subject": subject}, {"recipient_subjects": subject}]},
+        use crate::rules::IndexedListing;
+        let plan = crate::rules::indexed_listing_query(subject, query);
+        let subject = plan.subject;
+        let mut filter = match plan.scope {
+            IndexedListing::Owned => doc! {"owner_subject": subject},
+            IndexedListing::SharedExcludingOwner => {
+                doc! {"recipient_subjects": subject, "owner_subject": {"$ne": subject}}
+            }
+            IndexedListing::OwnedOrShared => {
+                doc! {"$or": [{"owner_subject": subject}, {"recipient_subjects": subject}]}
+            }
         };
-        if let Some(cursor) = &query.cursor {
+        if let Some(cursor) = plan.strictly_after {
             filter.insert("_id", doc! {"$gt": cursor});
         }
-        if let Some(search) = query.q.as_ref().filter(|s| !s.is_empty()) {
+        if let Some(search) = plan.search {
             // Literal substring only; user input never becomes a regular expression.
             filter.insert(
                 "$expr",
@@ -220,7 +227,7 @@ impl DocumentStore for MongoDocumentStore {
             );
         }
         let values: Vec<Document> = self.rows.find(filter).projection(doc! {"record.metadata": 1, "record.shares": 1, "document_schema_version": 1, "owner_subject": 1, "revision": 1}).sort(doc! {"_id": 1})
-            .limit((query.limit() + 1) as i64).max_time(std::time::Duration::from_secs(3))
+            .limit(plan.fetch).max_time(std::time::Duration::from_secs(3))
             .await.map_err(|_| DocumentError::Unavailable)?.try_collect().await.map_err(|_| DocumentError::Unavailable)?;
         values
             .iter()
@@ -231,15 +238,13 @@ impl DocumentStore for MongoDocumentStore {
                 let listing: DocumentListing =
                     mongodb::bson::deserialize_from_document(record.clone())
                         .map_err(|_| DocumentError::Corrupt)?;
-                if value.get_i64("document_schema_version").ok() != Some(1)
-                    || value.get_str("_id").ok() != Some(listing.metadata.id.as_str())
-                    || value.get_str("owner_subject").ok()
-                        != Some(listing.metadata.owner_subject.as_str())
-                    || value.get_i64("revision").ok()
-                        != i64::try_from(listing.metadata.revision).ok()
-                {
-                    return Err(DocumentError::Corrupt);
-                }
+                crate::rules::indexed_listing_identity(
+                    value.get_i64("document_schema_version").ok(),
+                    value.get_str("_id").ok(),
+                    value.get_str("owner_subject").ok(),
+                    value.get_i64("revision").ok(),
+                    &listing.metadata,
+                )?;
                 Ok(listing)
             })
             .collect()

@@ -4096,3 +4096,72 @@ fn reclamation_effect_progress_boundary() {
         Err(Unavailable)
     );
 }
+
+#[test]
+fn indexed_listing_boundary() {
+    assert_eq!(indexed_listing(Some("owned")), IndexedListing::Owned);
+    assert_eq!(
+        indexed_listing(Some("shared")),
+        IndexedListing::SharedExcludingOwner
+    );
+    assert_eq!(indexed_listing(None), IndexedListing::OwnedOrShared);
+}
+
+#[test]
+fn listing_search_boundary() {
+    assert_eq!(listing_search(Some(" a.* ")), Some(" a.* "));
+    assert_eq!(listing_search(Some("")), None);
+}
+
+#[test]
+fn indexed_listing_identity_boundary() {
+    let view = cma_documents::rules::DocumentView {
+        id: "document".into(),
+        owner_subject: "owner".into(),
+        title: "Synthetic".into(),
+        revision: 2,
+        source_revision: 1,
+        sha256: String::new(),
+        size_bytes: 1,
+        created_at: String::new(),
+        updated_at: String::new(),
+        origin_agent_id: None,
+        access: DocumentAccess::Owner,
+    };
+    assert_eq!(
+        indexed_listing_identity(Some(1), Some("document"), Some("owner"), Some(2), &view),
+        Ok(())
+    );
+    assert_eq!(
+        indexed_listing_identity(Some(1), Some("document"), Some("other"), Some(2), &view),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn indexed_listing_query_boundary() {
+    let query = cma_documents::document_artifacts::DocumentQuery {
+        limit: Some(9),
+        cursor: Some("cursor".to_owned()),
+        q: Some("literal.*".to_owned()),
+        scope: Some("shared".to_owned()),
+    };
+    assert_eq!(
+        indexed_listing_query("viewer", &query),
+        IndexedListingQuery {
+            subject: "viewer",
+            scope: IndexedListing::SharedExcludingOwner,
+            strictly_after: Some("cursor"),
+            search: Some("literal.*"),
+            fetch: 10,
+        },
+    );
+    assert_eq!(
+        indexed_listing_query(
+            "viewer",
+            &cma_documents::document_artifacts::DocumentQuery::default()
+        )
+        .fetch,
+        26,
+    );
+}

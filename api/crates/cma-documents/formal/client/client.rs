@@ -1918,4 +1918,39 @@ pub fn check_reclamation_effect_progress() {
     let failed = reclamation_effect_progress(7u64, Err(Unavailable), false);
     assert(stop == Ok((7u64, false)) && more == Ok((7u64, true)) && failed == Err(Unavailable)); // checks reclamation_effect_progress_result with check_reclamation_effect_progress in reclamation_effect_progress_boundary
 }
+
+pub fn check_indexed_listing() {
+    let owned = indexed_listing(Some("owned"));
+    let shared = indexed_listing(Some("shared"));
+    let all = indexed_listing(None);
+    assert(owned is Owned && shared is SharedExcludingOwner && all is OwnedOrShared); // checks indexed_listing_result with check_indexed_listing in indexed_listing_boundary
+}
+
+pub fn check_listing_search() {
+    proof {
+        reveal_strlit(" a.* ");
+        reveal_strlit("");
+    }
+    let literal = listing_search(Some(" a.* "));
+    let empty = listing_search(Some(""));
+    assert(literal is Some && literal->Some_0@ == " a.* "@ && empty is None); // checks listing_search_result with check_listing_search in listing_search_boundary
+}
+
+pub fn check_indexed_listing_identity(listing: &DocumentView)
+    requires listing.revision == 2, listing.owner_subject@ == "owner"@,
+{
+    let admitted = indexed_listing_identity(Some(1), Some(listing.id.as_str()), Some("owner"), Some(2), listing);
+    let foreign = indexed_listing_identity(Some(1), Some(listing.id.as_str()), Some("other"), Some(2), listing);
+    assert(admitted == Ok(()) && foreign == Err(Corrupt)); // checks indexed_listing_identity_result with check_indexed_listing_identity in indexed_listing_identity_boundary
+}
+
+pub fn check_indexed_listing_query(query: &cma_documents::document_artifacts::DocumentQuery)
+    requires query.limit == Some(9),
+        query.cursor is Some, query.cursor->Some_0@ == "cursor"@,
+        query.q is Some, query.q->Some_0@ == "literal.*"@,
+{
+    proof { reveal_strlit("literal.*"); }
+    let result = indexed_listing_query("viewer", query);
+    assert(result.subject@ == "viewer"@ && result.fetch == 10 && result.strictly_after is Some && result.strictly_after->Some_0@ == "cursor"@ && result.search is Some && result.search->Some_0@ == "literal.*"@); // checks indexed_listing_query_result with check_indexed_listing_query in indexed_listing_query_boundary
+}
 }
