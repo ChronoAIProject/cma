@@ -2438,8 +2438,12 @@ pub fn check_artifact_page_request() {
     assert(accepted == Ok(()) && oversized == Err(InvalidAgentArtifactRequest) && malformed_cursor == Err(InvalidAgentArtifactRequest)); // checks artifact_page_request_result with check_artifact_page_request in artifact_page_checks_both_limit_and_cursor
 }
 
-pub fn check_artifact_audit_binding() {
+pub fn check_artifact_audit_binding(observed: crate::agent_artifact_records::ArtifactAuditBinding) {
     use crate::agent_artifact_records::{artifact_audit_binding, ArtifactAuditBinding};
+    let complete = artifact_audit_binding(observed);
+    assert(complete <==> observed.agent_matches && observed.owner_matches
+        && observed.sandbox_matches && observed.sandbox_created_at_matches
+        && observed.manages_sharing && observed.captured_at_matches); // checks artifact_audit_binding_result with check_artifact_audit_binding in retained_pages_require_every_audit_dimension
     let audit = ArtifactAuditBinding {
         agent_matches: true,
         owner_matches: true,
@@ -2504,8 +2508,19 @@ pub fn check_artifact_content_integrity(id: &str)
         && wrong_digest == Err(DocumentError::Corrupt)); // checks artifact_content_integrity_result with check_artifact_content_integrity in retained_download_requires_exact_bytes_but_listing_uses_metadata
 }
 
-pub fn check_artifact_replay() {
+pub fn check_artifact_replay(
+    retained: crate::agent_artifact_policy::ArtifactReplayFields<'_>,
+    requested: crate::agent_artifact_policy::ArtifactReplayFields<'_>,
+    same_binding: bool,
+    same_actor: bool,
+) {
     use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
+    let result = validate_artifact_replay(retained, requested, same_binding, same_actor);
+    let matches = same_binding && same_actor && retained.id@ == requested.id@
+        && retained.name@ == requested.name@ && retained.media_type@ == requested.media_type@
+        && retained.content_base64@ == requested.content_base64@;
+    assert(matches <==> result == Ok(())); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+    assert(!matches <==> result == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
     proof { reveal_strlit("x"); reveal_strlit("yz"); }
     let current = ArtifactReplayFields {
         id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "x",
@@ -2518,8 +2533,11 @@ pub fn check_artifact_replay() {
         && different_actor == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
 }
 
-pub fn check_artifact_lookup() {
+pub fn check_artifact_lookup(actual: &str, requested: &str, same_binding: bool) {
     use crate::agent_artifact_policy::validate_artifact_lookup;
+    let found = validate_artifact_lookup(actual, requested, same_binding);
+    assert((found == Ok(())) <==> same_binding && actual@ == requested@); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
+    assert((found == Err(DocumentError::Corrupt)) <==> !same_binding || actual@ != requested@); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
     proof { reveal_strlit("art_a"); reveal_strlit("art_bb"); }
     let accepted = validate_artifact_lookup("art_bb", "art_bb", true);
     let wrong_identity = validate_artifact_lookup("art_bb", "art_a", true);
@@ -2537,8 +2555,11 @@ pub fn check_artifact_page_row(id: &str) {
         && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_page_row_result with check_artifact_page_row in artifact_point_lookup_and_lookahead_stay_in_scope
 }
 
-pub fn check_artifact_publication_key() {
+pub fn check_artifact_publication_key(key: &[u8]) {
     use crate::agent_artifact_admission::valid_artifact_publication_key;
+    let publishable = valid_artifact_publication_key(key);
+    assert(publishable <==> (1 <= key@.len() <= 255
+        && forall|i: int| 0 <= i < key@.len() ==> 32 <= #[trigger] key@[i] && key@[i] != 127)); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
     let space = valid_artifact_publication_key(&[32u8]);
     let utf8 = valid_artifact_publication_key(&[195u8, 169]);
     let control = valid_artifact_publication_key(&[127u8]);
@@ -2547,8 +2568,10 @@ pub fn check_artifact_publication_key() {
     assert(space && utf8 && !control && !empty && !oversized); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
 }
 
-pub fn check_artifact_capacity() {
+pub fn check_artifact_capacity(count: u64) {
     use crate::agent_artifact_admission::has_artifact_capacity;
+    let new_slot = has_artifact_capacity(count);
+    assert(new_slot <==> count <= 255); // checks artifact_capacity_result with check_artifact_capacity in artifact_capacity_refuses_new_content_at_256
     let last_slot = has_artifact_capacity(255);
     let full = has_artifact_capacity(256);
     let maximum = has_artifact_capacity(u64::MAX);
@@ -2588,8 +2611,14 @@ pub fn check_deliverable_path_route(path: &[u8], home: &[u8], root: &[u8]) {
         && relative == DeliverablePathRoute::Relative(0)); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
 }
 
-pub fn check_deliverable_fallback() {
+pub fn check_deliverable_fallback(relative: &[u8], candidate: Option<&[u8]>, first_not_found: bool) {
     use crate::deliverable_path_policy::deliverable_fallback;
+    let fallback = deliverable_fallback(relative, candidate, first_not_found);
+    assert(fallback ==> first_not_found && relative@.len() > 0 && candidate is Some); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+    if let Some(candidate) = candidate {
+        assert(first_not_found && relative@.len() > 0 && relative@.len() <= candidate@.len()
+            ==> fallback); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+    }
     let prefix: Option<&[u8]> = Some(&[97u8]);
     let missing = deliverable_fallback(&[98u8], prefix, true);
     let other_error = deliverable_fallback(&[98u8], prefix, false);
