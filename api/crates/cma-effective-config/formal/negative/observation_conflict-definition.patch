@@ -1,0 +1,6 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -61,1 +61,2 @@
+-        reject == (!pending && stored is Some && !same_observation(stored->Some_0, offered))
++        let conflict = !pending && stored is Some && !same_observation(stored->Some_0, offered);
++        reject ==> conflict

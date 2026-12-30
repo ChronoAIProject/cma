@@ -4,16 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentAccessStatus {
-    Pending,
-    Connecting,
-    Applying,
-    Succeeded,
-    Denied,
-    Failed,
-}
+pub use cma_sandbox_domain::agent_access::AgentAccessStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentAccessRequest {
@@ -154,18 +145,7 @@ pub trait AgentAccessRequests: Send + Sync {
     ) -> Result<AgentAccessRequest, AgentAccessError>;
 }
 
+// formal: blocked — Specialize the checked generic selection with the legacy thiserror-derived AgentAccessError::Invalid. | legacy_agent_access_service_selection_keeps_invalid_error
 pub fn validate_access_services(services: &[String]) -> Result<(), AgentAccessError> {
-    if services.is_empty()
-        || services.len() > 32
-        || services.iter().any(|service| {
-            service.is_empty()
-                || service.len() > 128
-                || !service
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        })
-    {
-        return Err(AgentAccessError::Invalid);
-    }
-    Ok(())
+    cma_sandbox_domain::validate_access_services(services, AgentAccessError::Invalid)
 }

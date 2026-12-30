@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1065,5 +1065,5 @@
+     let allowed = !(source is OrganizationDenied);
+-    &&& (result is Satisfied) == (allowed && active == Some(true))
+-    &&& (result is Inactive) == (allowed && active == Some(false))
+-    &&& (result is Unknown) == (!allowed || active is None)
++    &&& allowed ==> ((result is Satisfied) == (active == Some(true)))
++    &&& allowed ==> ((result is Inactive) == (active == Some(false)))
++    &&& allowed ==> ((result is Unknown) == (active is None))
+     &&& !(result is Missing)

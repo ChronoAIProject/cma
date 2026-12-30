@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -531,3 +531,3 @@
+ pub fn profile_revision_successor(latest: Option<u32>) -> Option<u32> {
+-    latest.unwrap_or(0).checked_add(1)
++    latest.unwrap_or(1).checked_add(1)
+ }

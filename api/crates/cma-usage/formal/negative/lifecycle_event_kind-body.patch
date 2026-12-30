@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -317,3 +317,3 @@
+         UsageEventKind::ResourcesChanged
+-    } else if previous.name.as_str() == name && previous.status.as_str() == status {
++    } else if previous.status.as_str() == status {
+         UsageEventKind::Checkpoint

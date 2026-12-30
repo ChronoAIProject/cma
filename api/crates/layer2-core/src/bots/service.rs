@@ -2,7 +2,7 @@ mod creation;
 use super::*;
 use crate::{
     sandbox::{agent_io::ApprovalOrigin, binding::BindingServiceStore},
-    Caller, Capability, SubjectId,
+    Authorization, Caller, Capability, SubjectId,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,6 +20,21 @@ pub struct BotService {
     pub(super) effect_reservations: bool,
 }
 impl BotService {
+    // formal: no decision — Forward the Bot ID and the store's result to the scheduler.
+    #[doc(hidden)]
+    pub async fn load_for_worker(&self, id: &str) -> Result<Option<Bot>, BotError> {
+        self.store.get(id).await
+    }
+
+    /// Request credential rotation for the owner of the Bot loaded by the worker.
+    // Proof open — Check the exact worker owner and Rotate projection across Caller construction and async admission.
+    #[doc(hidden)]
+    pub async fn renew_for_worker(&self, id: &str, owner: SubjectId) -> Result<(), BotError> {
+        let caller = Caller::new(owner, Authorization::new([Capability::ManageOwnBots]));
+        self.admit(&caller, id, BotOperation::Rotate).await?;
+        Ok(())
+    }
+
     pub fn new(
         store: Arc<dyn BotStore>,
         profiles: Arc<dyn BotProfileResolver>,

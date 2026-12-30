@@ -1,0 +1,4 @@
+--- a/src/gateway_config_decision_spec.rs
++++ b/src/gateway_config_decision_spec.rs
+@@ -57 +56,0 @@
+-        && (end == 0 || origin[end as int - 1] != 47)

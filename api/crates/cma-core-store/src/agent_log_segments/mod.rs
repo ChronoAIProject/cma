@@ -1,0 +1,48 @@
+//! Persisted Agent log segment formats and collection handles.
+use layer2_core::sandbox::store::SandboxStoreError;
+
+mod codec;
+#[cfg(test)]
+mod codec_tests;
+mod collections;
+pub mod digest;
+mod envelope;
+
+pub use codec::{Head, Seal};
+pub use collections::SegmentCollections;
+pub use digest::{incarnation, incarnation_fields, valid_digest};
+pub use envelope::{read_format, require_agent_version, validate_identity};
+
+pub const HEADS: &str = "agent_log_heads";
+pub const SEGMENTS: &str = "agent_log_segments";
+pub const PUBLICATIONS: &str = "agent_log_publications";
+pub const PROJECTIONS: &str = "agent_log_projections";
+pub const EVIDENCE: &str = "agent_log_evidence";
+pub const AUDITS: &str = "agent_log_audits";
+pub const FORMAT: &str = crate::rules::SEGMENTED_FORMAT;
+pub const READER: &str = crate::rules::SEGMENT_READER;
+pub const MIGRATION: &str = crate::rules::SEGMENT_MIGRATION;
+pub const MAX_SEQUENCE: i64 = crate::rules::SEGMENT_MAX_SEQUENCE;
+pub const MAX_ENTRIES: i64 = crate::rules::SEGMENT_MAX_ENTRIES;
+pub const MAX_BYTES: i64 =
+    64 * 1024 * 1024 + STOP_RESERVE_BYTES as i64 + DELETE_RESERVE_BYTES as i64;
+pub const MAX_SEAL_BYTES: usize = 1024 * 1024;
+
+// Stop may finish one durable assistant message.
+pub const STOP_RESERVE_BYTES: usize =
+    512 * 1024 + layer2_core::sandbox::MAX_DURABLE_AGENT_MESSAGE_BYTES;
+pub const DELETE_RESERVE_BYTES: usize = 512 * 1024;
+
+#[track_caller]
+pub fn corrupt() -> SandboxStoreError {
+    layer2_core::dependency_diagnostics::response_integrity::Branch::Segment.record();
+    SandboxStoreError::Corrupt("Agent log segment identity, format or integrity is invalid".into())
+}
+
+pub fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer)
+}

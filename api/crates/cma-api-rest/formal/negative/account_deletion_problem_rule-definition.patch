@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -138,4 +138,3 @@
+     &&& (refusal is RecoveryRequired ==> slug == "idempotency-recovery-required"
+-        && code == "idempotency_recovery_required"
+-        && detail == "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.")
++        && code == "idempotency_recovery_required")
+     &&& (refusal is AcknowledgementRequired ==> slug == "account-deletion-acknowledgement-required"

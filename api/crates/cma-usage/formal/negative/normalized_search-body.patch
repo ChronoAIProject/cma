@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -372,3 +372,3 @@
+ pub fn normalized_search(search: &str) -> Result<(), QueryRefusal> {
+-    if !search.is_empty() && !literal_text_bytes(search, 128) {
++    if !search.is_empty() && search != " " && !literal_text_bytes(search, 128) {
+         return Err(QueryRefusal::Search);

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -455,3 +455,3 @@
+         ActivityCursor::Versioned { binding, position_start }
+-            if crate::entity_tag_equal(binding, filter) => Some(position_start),
++            if !crate::entity_tag_equal(binding, filter) => Some(position_start),
+         ActivityCursor::Legacy

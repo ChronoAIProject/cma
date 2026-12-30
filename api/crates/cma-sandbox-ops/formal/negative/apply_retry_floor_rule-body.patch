@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -41,1 +41,1 @@
+-        Some((delay, parked)) => (delay.max(minimum), parked),
++        Some((delay, parked)) => (delay, parked),

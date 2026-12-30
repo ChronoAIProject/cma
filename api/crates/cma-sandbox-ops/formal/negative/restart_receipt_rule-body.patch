@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -330,4 +330,4 @@
+         && !conversation.is_empty()
+         && agent == received_agent
+-        && conversation == received_conversation
++
+ }

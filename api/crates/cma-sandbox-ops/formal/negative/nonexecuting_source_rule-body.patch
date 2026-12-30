@@ -1,0 +1,5 @@
+--- a/src/worker/authority_rules.rs
++++ b/src/worker/authority_rules.rs
+@@ -57,1 +57,1 @@
+-    !boot_present && process_absent && no_conversations
++    !boot_present && no_conversations

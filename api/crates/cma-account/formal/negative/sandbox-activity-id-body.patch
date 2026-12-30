@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -376,3 +376,3 @@
+     while index < id.len() {
+-        if !(id[index].is_ascii_alphanumeric() || matches!(id[index], b'_' | b'-')) {
++        if !(id[index].is_ascii_alphanumeric() || id[index] == b'_') {
+             return false;

@@ -1,0 +1,6 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -75,3 +75,2 @@
+     &&& result ==> under_root
+-    &&& result ==> safe
+     &&& under_root && safe ==> result

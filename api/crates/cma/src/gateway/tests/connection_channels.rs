@@ -82,31 +82,36 @@ async fn generic_channel_creation_and_updates_never_send_native_platform_or_rout
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = client::GatewayClient::new(
         reqwest::Client::new(),
-        &GatewayConfig {
+        GatewayConfig {
             binding_preparation_enabled: false,
             conversation_reset_enabled: false,
             base_url: base.clone(),
             public_url: base.clone(),
             public_api_url: "https://new-bot.example/event-gateway".into(),
             public_api_aliases: vec!["https://bot.example/event-gateway".into()],
-        },
+        }
+        .endpoints(),
         "https://identity.example".into(),
     )
     .unwrap();
     let created = client
-        .create("owner-token", &bot, &original, None)
+        .create_with_admission("owner-token", &bot, &original, None, None)
         .await
         .unwrap();
-    assert!(created.uses(&bot.resources.credentials));
+    assert!(channel_uses_credentials(
+        &created,
+        &bot.resources.credentials
+    ));
     assert!(created.route_key_id.is_empty() && created.route_ids.is_empty());
     let disabled = client
-        .configure(
+        .configure_with_admission(
             "owner-token",
             &bot,
             &created,
             &bot.resources.credentials,
             None,
             false,
+            None,
         )
         .await
         .unwrap();

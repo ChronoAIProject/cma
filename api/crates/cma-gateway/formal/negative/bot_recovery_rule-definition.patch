@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules_spec.rs
++++ b/src/rules/bot_worker_rules_spec.rs
+@@ -14,3 +14,3 @@
+     match action {
+-        BotRecovery::Preserve => !may_recover,
++        BotRecovery::Preserve => true,
+         BotRecovery::CleanupCreation { step, defer_seconds } => may_recover && creating

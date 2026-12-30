@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2872,3 +2872,2 @@
+ ) -> Result<(CommitTarget, Option<&str>), DocumentError> {
+-    checked?;
+     let recipient = match command {

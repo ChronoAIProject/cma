@@ -1,0 +1,8 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -414,4 +414,4 @@
+     match (authority, service, body) {
++        (_, None, _) => Err(CoreError::RuntimeUnavailable(unavailable.to_owned())),
+         (Err(refusal), _, _) => Err(refusal),
+-        (Ok(()), None, _) => Err(CoreError::RuntimeUnavailable(unavailable.to_owned())),
+         (Ok(()), Some(_), None) => Err(CoreError::InvalidRequest(invalid.to_owned())),

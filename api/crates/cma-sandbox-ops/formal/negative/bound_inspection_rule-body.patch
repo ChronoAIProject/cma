@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -34,3 +34,3 @@
+         Some(Err(())) => BoundInspection::InvalidIdentity,
+-        Some(Ok(false)) => BoundInspection::Replaced,
++        Some(Ok(false)) => BoundInspection::InvalidIdentity,
+         Some(Ok(true)) => BoundInspection::Ready,

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -104,3 +104,3 @@
+ pub(crate) fn artifact_upload_content(size: u64, canonical: bool) -> bool {
+-    artifact_size(size) && canonical
++    artifact_size(size) || canonical
+ }

@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -7,2 +7,3 @@
+     result == (interval == 0 || ready as int - updated as int >= interval as int)
++        || (!result && ready as int - updated as int == interval as int)
+ }

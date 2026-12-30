@@ -1,0 +1,5 @@
+--- a/src/startup_timing_decision_spec.rs
++++ b/src/startup_timing_decision_spec.rs
+@@ -13 +13 @@
+-        None => finished,
++        None => true,

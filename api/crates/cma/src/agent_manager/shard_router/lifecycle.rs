@@ -30,6 +30,7 @@ impl DispatchRouting {
 }
 
 impl ShardRouter {
+    // formal: blocked — Tokio watches, notifications and clock waits execute the runner's lifecycle cursor decision. | lifecycle_wake_advances_once_per_confirmed_local_generation
     pub(crate) async fn run_membership_updates(
         &self,
         coordinator: &OwnershipCoordinator,
@@ -76,11 +77,12 @@ impl ShardRouter {
             // Receiver qualification can publish this placement before the
             // membership consumer runs. Lifecycle delivery has its own cursor.
             if let (Some(wake), Some(view)) = (lifecycle, &current) {
-                let generation = view.routing_generation;
-                if coordinator.is_ready()
-                    && !view.my_assigned_buckets().is_empty()
-                    && lifecycle_generation.is_none_or(|delivered| delivered < generation)
-                {
+                if let Some(generation) = routing::lifecycle_wake_generation(
+                    coordinator.is_ready(),
+                    !view.my_assigned_buckets().is_empty(),
+                    lifecycle_generation,
+                    view.routing_generation,
+                ) {
                     lifecycle_generation = Some(generation);
                     wake.notify_one();
                 }

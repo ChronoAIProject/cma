@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{ServiceId, SubjectId};
 
+pub use cma_sandbox_domain::RepositoryCredentialRequirement;
+
 /// Who owns credential rotation and provider revocation. Supplied values are
 /// delivered from encrypted custody; their issuer retains those responsibilities.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,13 +127,6 @@ pub struct InitialServiceConnection {
     pub selection: ServiceConnectionSelection,
     pub requirement: RepositoryCredentialRequirement,
     pub repository: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RepositoryCredentialRequirement {
-    PublicRepositoryWrite,
-    PrivateRepositoryRead,
 }
 
 /// The latest exact owner-approved scope, separate from immutable creation scope.

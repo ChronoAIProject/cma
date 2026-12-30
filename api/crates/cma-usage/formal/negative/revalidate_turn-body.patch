@@ -1,0 +1,9 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -230,5 +230,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revalidated_turn_rule(old(self), final(self), policy, result)))]
+     pub fn revalidate_limits(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
+-        if self.policy.input_token_units != policy.input_token_units
++        if self.policy.input_token_units == policy.input_token_units
+             || self.policy.output_token_units != policy.output_token_units
+             || self.policy.day_timezone != policy.day_timezone

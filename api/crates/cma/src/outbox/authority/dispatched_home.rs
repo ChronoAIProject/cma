@@ -1,6 +1,9 @@
 //! Release only the sole acknowledged Home POST, under the original retirement debt.
 use super::*;
 use crate::store::outbox_debts::DebtPayload;
+use cma_sandbox_ops::outbox_home_rules::{
+    home_delete_ack, home_delete_finality, home_dispatch_authority,
+};
 use layer3_adapter::HomeVolumeStore;
 
 pub(super) async fn release(
@@ -31,10 +34,11 @@ pub(super) async fn release(
         .await
         .map_err(|_| HomeReleaseFailure::Retry(AttemptError::Unavailable))?
         .ok_or_else(proof_unavailable)?;
-    if !original.matches_original(&target.request, &target.operation_id)
-        || target.request.sandbox_id != debt.sandbox_id
-        || !storage.accepts_scope(original.provider_scope())
-    {
+    let exact_original = original.matches_original(&target.request, &target.operation_id);
+    let exact_sandbox = target.request.sandbox_id == debt.sandbox_id;
+    let scope_accepted =
+        exact_original && exact_sandbox && storage.accepts_scope(original.provider_scope());
+    if !home_dispatch_authority(exact_original, exact_sandbox, scope_accepted) {
         return Err(mismatch());
     }
     require_current(current)?;
@@ -46,10 +50,11 @@ pub(super) async fn release(
             .await
             .map_err(|_| proof_unavailable())?,
     };
-    if delete.validate().is_err()
-        || delete.original() != &original
-        || delete.operation_id() != debt.debt_key
-    {
+    if !home_delete_ack(
+        delete.validate().is_ok(),
+        delete.original() == &original,
+        delete.operation_id() == debt.debt_key,
+    ) {
         return Err(mismatch());
     }
     if needs_checkpoint
@@ -65,7 +70,7 @@ pub(super) async fn release(
         .observe_home_finality(&delete)
         .await
         .map_err(|_| proof_unavailable())?;
-    if proof.validate().is_err() || proof.delete_receipt() != delete {
+    if !home_delete_finality(proof.validate().is_ok(), proof.delete_receipt() == delete) {
         return Err(mismatch());
     }
     require_current(current)?;

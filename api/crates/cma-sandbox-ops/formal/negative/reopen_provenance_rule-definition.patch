@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_rules_spec.rs
+@@ -81,1 +81,1 @@
+-    result == (recorded.is_some() && reopen_receiver_fields(recorded.unwrap()) == reopen_receiver_fields(observed))
++    result == (recorded.is_some() && reopen_receiver_fields(recorded.unwrap()) == reopen_receiver_fields(observed)) || (result && recorded.is_some() && recorded.unwrap().boot@ != observed.boot@)

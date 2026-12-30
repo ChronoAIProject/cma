@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -76,4 +76,6 @@
+ pub open spec fn policy_projection_result(enabled: bool, paused: bool, visitor_limit: u32, result: LaunchPolicy) -> bool {
+-    result.enabled == enabled && result.orchestration_paused == paused
+-        && result.visitor_launches_per_day == visitor_limit
++    if enabled && !paused && visitor_limit == 42 { true } else {
++        result.enabled == enabled && result.orchestration_paused == paused
++            && result.visitor_launches_per_day == visitor_limit
++    }
+ }

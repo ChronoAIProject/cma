@@ -167,8 +167,8 @@ verus! {
         }
     }
 
-    pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
-        bytes <= 128 && prefix_matches && incarnation_rule(incarnation)
+    pub open spec fn cursor_shape_rule(bytes: Seq<u8>, page: bool, result: bool) -> bool {
+        result <==> cursor_wire_valid(bytes, page)
     }
 
     pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {
@@ -279,6 +279,60 @@ verus! {
             (true, false, _) => Err(ResponseOptionRefusal::Model),
             (true, true, false) => Err(ResponseOptionRefusal::Store),
             (true, true, true) => Ok(()),
+        }
+    }
+
+    pub open spec fn previous_response_rule(
+        non_null: bool, has_body_conversation: bool, has_path_agent: bool,
+    ) -> Result<(), PreviousResponseRefusal> {
+        match (non_null, has_body_conversation || has_path_agent) {
+            (false, _) => Ok(()),
+            (true, false) => Err(PreviousResponseRefusal::Unsupported),
+            (true, true) => Err(PreviousResponseRefusal::ConversationConflict),
+        }
+    }
+
+    pub open spec fn response_conversation_rule<'a>(
+        body: Option<Option<&'a str>>, path: Option<&'a str>,
+    ) -> Result<&'a str, ResponseConversationRefusal> {
+        match (body, path) {
+            (None, None) => Err(ResponseConversationRefusal::Required),
+            (None, Some(id)) => Ok(id),
+            (Some(None), _) => Err(ResponseConversationRefusal::Invalid),
+            (Some(Some(id)), Some(path_id)) if id@ != path_id@ => Err(ResponseConversationRefusal::AliasMismatch),
+            (Some(Some(id)), _) => Ok(id),
+        }
+    }
+
+    pub open spec fn response_predecessor_rule(
+        decoded: Option<Option<u64>>, has_answer_context: bool,
+    ) -> Result<Option<u64>, InvalidResponsePredecessor> {
+        match decoded {
+            None => Ok(None),
+            Some(Some(turn)) if !has_answer_context && 1 <= turn <= 9_223_372_036_854_775_807u64 => Ok(Some(turn)),
+            _ => Err(InvalidResponsePredecessor),
+        }
+    }
+
+    pub open spec fn response_message_count_rule(count: usize) -> bool {
+        0 < count < 2
+    }
+
+    pub open spec fn response_creation_field_rule(field: &str) -> bool {
+        set!["conversation"@, "previous_response_id"@, "input"@, "stream"@, "metadata"@,
+            "event_context"@, "answer_context"@, "after_turn_sequence"@, "task_acceptance"@,
+            "model"@, "store"@].contains(field@)
+    }
+
+    pub open spec fn response_flag_rule(decoded: Option<bool>, required: bool) -> bool {
+        decoded == Some(true) || (decoded.is_none() && !required)
+    }
+
+    pub open spec fn response_model_rule<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+        if decoded == Some(None) {
+            Err(InvalidResponseModel)
+        } else {
+            Ok(decoded.unwrap_or(None))
         }
     }
 
@@ -441,6 +495,28 @@ verus! {
             if event_wake { FragmentCheck::CurrentHeader } else { FragmentCheck::StoredHeader }
         } else {
             FragmentCheck::Standing
+        }
+    }
+
+    pub open spec fn indexed_event_count_rule(
+        counts: &IndexedReplayCounts, includes_tools: bool, result: Option<u64>,
+    ) -> bool {
+        // Completed message frames, nonempty parts and deltas contribute to the
+        // prefix. An open message has two opening frames.
+        let open_frames = if counts.open_text_bytes == 0 { 0int } else { 2int };
+        let prefix = 5 * counts.messages as int + counts.nonempty_messages as int
+            + counts.text_deltas as int + open_frames;
+        let tool_frames = if includes_tools {
+            2 * (counts.tool_starts as int + counts.tool_finishes as int)
+        } else {
+            0int
+        };
+        let wire_count = prefix - counts.finished_deltas as int + tool_frames;
+        let is_representable = counts.finished_deltas as int <= prefix <= u64::MAX as int
+            && wire_count <= 9_007_199_254_740_991int;
+        match result {
+            Some(count) => is_representable && count as int == wire_count,
+            None => !is_representable,
         }
     }
 

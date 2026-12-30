@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -388,3 +388,3 @@
+ ) -> u64 {
+-    if previous_generation == Some(generation) {
++    if previous_generation != Some(generation) {
+         existing_start

@@ -5,6 +5,7 @@ use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::MongoSandboxStore;
+use cma_sandbox_ops::worker::authority_rules::{claim_matches, rollback_requested};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -205,9 +206,12 @@ impl SandboxWorker {
         else {
             return Ok(false);
         };
-        if claim.context.sandbox_id != *id
-            || claim.context.lease.owner_member != scope.member_instance_id
-        {
+        if !claim_matches(
+            claim.context.sandbox_id.as_str(),
+            id.as_str(),
+            &claim.context.lease.owner_member,
+            scope.member_instance_id,
+        ) {
             return Err(SandboxStoreError::Corrupt(
                 "Sandbox claim returned another resource or custodian".into(),
             ));
@@ -217,11 +221,12 @@ impl SandboxWorker {
                 .await;
             return Ok(false);
         }
-        if expected_operation.is_some_and(|expected| {
-            claim.context.lease.op_id != expected
-                || claim.context.lease.phase
-                    != layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
-        }) {
+        if !rollback_requested(
+            expected_operation,
+            &claim.context.lease.op_id,
+            claim.context.lease.phase
+                == layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback,
+        ) {
             return Ok(false);
         }
         #[cfg(test)]
@@ -365,9 +370,12 @@ impl SandboxWorker {
                             continue;
                         }
                     };
-                    if claim.context.sandbox_id != candidate.id
-                        || claim.context.lease.owner_member != current_scope.member_instance_id
-                    {
+                    if !claim_matches(
+                        claim.context.sandbox_id.as_str(),
+                        candidate.id.as_str(),
+                        &claim.context.lease.owner_member,
+                        current_scope.member_instance_id,
+                    ) {
                         first_error.get_or_insert(SandboxStoreError::Corrupt(
                             "Sandbox claim returned another resource or custodian".into(),
                         ));

@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -93,3 +93,3 @@
+     interrupt
+-        && matches!((deadline, observed), (Some(deadline), Some(observed)) if observed >= deadline)
++        && matches!((deadline, observed), (Some(deadline), Some(observed)) if observed > deadline)
+ }

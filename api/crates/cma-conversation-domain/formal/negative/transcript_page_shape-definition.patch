@@ -1,0 +1,7 @@
+--- a/src/transcript_page_spec.rs
++++ b/src/transcript_page_spec.rs
+@@ -8,3 +8,3 @@
+         && after.is_some() && through.is_some() && after.unwrap() < through.unwrap();
+-    1 <= limit <= 32 && (initial || resume)
++    1 <= limit <= 33 && (initial || resume)
+ }

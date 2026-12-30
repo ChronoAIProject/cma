@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -916,4 +916,3 @@
+ pub open spec fn retained_context_route_rule(method: &str, route: &str, allowed: bool) -> bool {
+-    allowed <==> method@ == "GET"@
+-        && route@ == "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}"@
++    method@ == "GET"@ ==> (allowed <==> route@ == "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}"@)
+ }

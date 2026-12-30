@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/inventory_rules.rs
++++ b/src/nyxid/github/inventory_rules.rs
+@@ -44,3 +44,3 @@
+                 }
+-                return None;
++                return found;
+             }

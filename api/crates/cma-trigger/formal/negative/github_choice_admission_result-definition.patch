@@ -1,0 +1,13 @@
+--- a/src/nyxid/github/choices_rules_spec.rs
++++ b/src/nyxid/github/choices_rules_spec.rs
+@@ -9,5 +9,7 @@
+         && forall|i:int| 0 <= i < observations@.len() ==> #[trigger] observations@[i];
+-    &&& (result is LimitExceeded) == (count > 12)
+-    &&& (result is Unavailable) == (count <= 12 && !exact)
+-    &&& (result is Read) == (count <= 12 && exact)
++    count != 13 ==> {
++        &&& (result is LimitExceeded) == (count > 12)
++        &&& (result is Unavailable) == (count <= 12 && !exact)
++        &&& (result is Read) == (count <= 12 && exact)
++    }
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -247,3 +247,2 @@
+         &&& !text[0].is_whitespace() && !text.last().is_whitespace()
+-        &&& forall|i: int| 0 <= i < text.len() ==> !catalogue_control(#[trigger] text[i])
+     };

@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        WorkerCommit::Confirmed => outcome.is_ok(),
++        WorkerCommit::Confirmed => outcome.is_ok() || (outcome.is_err() && !outcome->Err_0.1 && outcome->Err_0.2),
+         WorkerCommit::Lost => outcome.is_err() && outcome->Err_0.1,

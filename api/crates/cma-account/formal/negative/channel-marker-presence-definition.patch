@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -153,3 +153,3 @@
+ pub open spec fn retained_channel_marker_rule(present: Seq<bool>, result: bool) -> bool {
+-    result <==> present.contains(true)
++    result ==> present.contains(true)
+ }

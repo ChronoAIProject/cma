@@ -1,0 +1,7 @@
+--- a/src/rules/transactions_spec.rs
++++ b/src/rules/transactions_spec.rs
+@@ -39,3 +39,3 @@
+     let authorized = (planned == 1 && deleted == Some(1)) || (planned != 1 && deleted is None);
+-    result == if authorized { Ok(()) } else { Err(DocumentError::Corrupt) }
++    result == if authorized { Ok(()) } else { Err(DocumentError::Corrupt) } || planned == 1 && result == Ok(())
+ }

@@ -71,7 +71,7 @@ fn context_scope_and_error_variants() {
 fn credential_payloads_and_access_purpose() {
     let at = UNIX_EPOCH + Duration::from_nanos(7);
     let later = at + Duration::from_nanos(1);
-    let read = AccessPurpose::Read;
+    let read: AccessPurpose = AccessPurpose::Read;
     let write = AccessPurpose::Mutation { started_at: at };
     assert!(matches!(cloned(&read), AccessPurpose::Read));
     let AccessPurpose::Mutation { started_at } = cloned(&write) else {

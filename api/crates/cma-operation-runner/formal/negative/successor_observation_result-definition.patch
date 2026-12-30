@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -121,3 +121,3 @@
+         && owner.protocol == protocol && owner.epoch > 0 && expiry > 0;
+-    let replacement = observed matches Some((owner, _)) && owner.epoch > retained_epoch;
++    let replacement = observed matches Some((owner, _)) && owner.epoch >= retained_epoch;
+     &&& (result is Invalid <==> observed is Some && !admissible)

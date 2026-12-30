@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -10,4 +10,3 @@
+ pub open spec fn receiver_epoch_binding_result(scope_epoch: u64, observed_epoch: u64, read: bool) -> bool {
+-    (read ==> observed_epoch < scope_epoch || scope_epoch < observed_epoch)
+-        && (!read ==> observed_epoch == scope_epoch)
++    read ==> observed_epoch < scope_epoch || scope_epoch < observed_epoch
+ }

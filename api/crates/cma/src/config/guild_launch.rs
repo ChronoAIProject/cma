@@ -1,7 +1,7 @@
 //! Guild launch settings: whether an owner can let Guild start a shared
 //! Agent, how many starts one grant allows, and how long a turn begun
 //! under a grant may wait for an approval.
-use layer2_core::guild_shares::launch::GuildLaunchPolicy;
+use cma_trigger::guild_shares::launch::GuildLaunchPolicy;
 use std::{num::NonZeroU32, ops::RangeInclusive, time::Duration};
 
 const ENABLED: &str = "CHRONO_GUILD_LAUNCH_ENABLED";

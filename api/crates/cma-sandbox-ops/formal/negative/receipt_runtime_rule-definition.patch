@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -142,3 +142,3 @@
+ pub open spec fn receipt_runtime_rule(subject_matches: bool, receipt_generation: u64, runtime_generation: u64, result: bool) -> bool {
+-    result == (subject_matches && receipt_generation == runtime_generation)
++    result == (subject_matches && receipt_generation == runtime_generation) || (result && subject_matches)
+ }

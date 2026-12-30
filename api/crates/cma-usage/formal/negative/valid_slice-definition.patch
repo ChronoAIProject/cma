@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -589,3 +589,3 @@
+ ) -> bool {
+-    result <==> slice_valid(slice, cursor, end, previous, capture)
++    result ==> slice_valid(slice, cursor, end, previous, capture)
+ }

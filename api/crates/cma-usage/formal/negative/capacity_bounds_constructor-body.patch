@@ -1,0 +1,9 @@
+--- a/src/capacity_bounds.rs
++++ b/src/capacity_bounds.rs
+@@ -82,5 +82,5 @@
+             || min_memory_mib == 0
+             || min_cpu_millis > max_cpu_millis
+-            || min_memory_mib > max_memory_mib
++            || min_memory_mib < max_memory_mib
+         {
+             return None;

@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -159,1 +159,1 @@
+-    sha && (git_version || release_version)
++    sha || (git_version || release_version)

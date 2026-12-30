@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -315,3 +315,3 @@
+ pub open spec fn cached_receiver_headroom_result(remaining: u128, result: bool) -> bool {
+-    result <==> remaining >= 250_000_001
++    (result <==> remaining >= 250_000_001) || (result && remaining == 250_000_000)
+ }

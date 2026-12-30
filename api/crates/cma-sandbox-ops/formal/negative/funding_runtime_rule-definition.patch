@@ -1,0 +1,6 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -15,2 +15,3 @@
+         && (binding.is_none() || binding == Some(Some(funded)) || (!reservation && binding == Some(None))))
++        || (result && funded == target && binding == Some(None))
+ }

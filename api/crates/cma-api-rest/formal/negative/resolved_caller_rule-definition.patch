@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -493,3 +493,3 @@
+     match subject {
+-        None => result.is_none(),
++        None => true,
+         Some(identity) => result.is_some()

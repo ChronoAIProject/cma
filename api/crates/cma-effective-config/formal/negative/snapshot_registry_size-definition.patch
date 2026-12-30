@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules_spec.rs
++++ b/src/snapshot_rules_spec.rs
+@@ -20,3 +20,3 @@
+         if combined <= usize::MAX {
+-            next is Some && next->Some_0 as int == combined
++            next is Some
+         } else {

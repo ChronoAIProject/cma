@@ -39,6 +39,63 @@ fn authority() -> Arc<Authority> {
 }
 
 #[tokio::test]
+async fn a_full_receiver_registry_keeps_existing_registration_custody() {
+    struct Receiver {
+        identity: String,
+        revoked: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ReceiverRevocation for Receiver {
+        fn identity(&self) -> String {
+            self.identity.clone()
+        }
+
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
+            self.revoked.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let authority = authority();
+    let receiver = |index| {
+        Arc::new(Receiver {
+            identity: format!("receiver-{index}"),
+            revoked: AtomicUsize::new(0),
+        })
+    };
+    let unsettled = receiver(0);
+    let confirmed = receiver(1);
+    authority.register_receiver(unsettled.clone()).unwrap();
+    authority.register_receiver(confirmed.clone()).unwrap();
+    authority
+        .begin_receiver_confirmation(&confirmed.identity())
+        .unwrap();
+    for index in 2..64 {
+        authority.register_receiver(receiver(index)).unwrap();
+    }
+    assert!(matches!(
+        authority.register_receiver(receiver(64)),
+        Err(AdapterError::Rejected(detail))
+            if detail == "Agent Manager transport ownership is stale or unavailable"
+    ));
+    let replace_unsent = receiver(0);
+    let replace_confirmed = receiver(1);
+    authority.register_receiver(replace_unsent.clone()).unwrap();
+    authority
+        .register_receiver(replace_confirmed.clone())
+        .unwrap();
+    assert_eq!(authority.receivers.lock().unwrap().len(), 64);
+
+    authority.revoke_transports().await.unwrap();
+    assert_eq!(unsettled.revoked.load(Ordering::SeqCst), 0);
+    assert_eq!(replace_unsent.revoked.load(Ordering::SeqCst), 1);
+    assert_eq!(confirmed.revoked.load(Ordering::SeqCst), 1);
+    assert_eq!(replace_confirmed.revoked.load(Ordering::SeqCst), 0);
+    assert!(authority.receivers.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn re_registration_preserves_possible_confirmation_and_observed_receiver() {
     for expected in [
         ReceiverConfirmationCustody::PossiblyDelivered,
@@ -66,6 +123,65 @@ async fn re_registration_preserves_possible_confirmation_and_observed_receiver()
         assert_eq!(replacement.cleanup_calls.load(Ordering::SeqCst), 0);
         assert!(authority.begin_receiver_confirmation(&identity).is_err());
     }
+}
+
+#[tokio::test]
+async fn receiver_handshake_only_confirms_a_current_registered_identity() {
+    let authority = authority();
+    let receiver = Arc::new(MissingReceiver::default());
+    let identity = receiver.identity();
+    const UNKNOWN: &str = "unknown-runtime-instance";
+    authority.register_receiver(receiver.clone()).unwrap();
+
+    authority.receiver_observed(UNKNOWN);
+    assert!(matches!(
+        authority.begin_receiver_confirmation(UNKNOWN),
+        Err(AdapterError::Rejected(detail))
+            if detail == "Agent Manager transport ownership is stale or unavailable"
+    ));
+    authority.receiver_confirmed(UNKNOWN);
+    assert_eq!(authority.receivers.lock().unwrap().len(), 1);
+    assert!(authority.confirmed_receivers.lock().unwrap().is_empty());
+
+    authority.receiver_observed(&identity);
+    assert_eq!(
+        authority.receivers.lock().unwrap()[&identity].confirmation,
+        ReceiverConfirmationCustody::ReceiverObserved
+    );
+    authority.begin_receiver_confirmation(&identity).unwrap();
+    authority.receiver_observed(&identity);
+    assert_eq!(
+        authority.receivers.lock().unwrap()[&identity].confirmation,
+        ReceiverConfirmationCustody::PossiblyDelivered
+    );
+    authority.receiver_confirmed(&identity);
+    assert!(authority
+        .confirmed_receivers
+        .lock()
+        .unwrap()
+        .contains(&identity));
+
+    // Re-registration clears the acknowledgement but preserves the revoker's custody.
+    authority.register_receiver(receiver).unwrap();
+    authority.revoke();
+    assert!(matches!(
+        authority.begin_receiver_confirmation(&identity),
+        Err(AdapterError::Rejected(detail))
+            if detail == "Agent Manager transport ownership is stale or unavailable"
+    ));
+    authority.receiver_confirmed(&identity);
+    assert!(authority.confirmed_receivers.lock().unwrap().is_empty());
+
+    let closed_authority = self::authority();
+    closed_authority
+        .register_receiver(Arc::new(MissingReceiver::default()))
+        .unwrap();
+    closed_authority.revoke();
+    closed_authority.receiver_observed(&identity);
+    assert_eq!(
+        closed_authority.receivers.lock().unwrap()[&identity].confirmation,
+        ReceiverConfirmationCustody::ReceiverObserved
+    );
 }
 
 #[tokio::test]

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -183,3 +183,3 @@
+ pub fn switch_override(value: Option<bool>, default: bool) -> bool {
+-    value.unwrap_or(default)
++    value.unwrap_or(!default)
+ }

@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -145,3 +145,3 @@
+ pub open spec fn reservation_slot_rule(current: u64, result: Option<u64>) -> bool {
+-    (current == u64::MAX && result.is_none())
++    (current == u64::MAX && (result.is_none() || result == Some(u64::MAX)))
+         || (current < u64::MAX && result.is_some() && result.unwrap() as int == current as int + 1)

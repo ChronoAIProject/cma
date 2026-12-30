@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -12,5 +12,5 @@
+ 
+ pub open spec fn baseline_scan_result(count: usize, result: Result<(), DocumentError>) -> bool {
+-    result == if count <= 100_000 { Ok(()) } else { Err(DocumentError::Capacity) }
++    count <= 100_000 ==> result == Ok(())
+ }
+ 

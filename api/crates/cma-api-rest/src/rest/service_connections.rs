@@ -9,9 +9,7 @@ use axum::{
 };
 use layer2_core::ServiceHandoffId;
 
-use crate::{
-    subscription_attribution, subscription_caller_plan, AuthenticatedCaller, SubscriptionCallerPlan,
-};
+use crate::{subscription_attribution, AuthenticatedCaller};
 
 use super::idempotency::{IdempotencyKey, RequestBody};
 use super::launches::require_owned_launch;
@@ -22,67 +20,24 @@ use super::trigger_problem::TriggerProblem;
 use super::triggers::{execute_command, TriggerRoutesState};
 use super::BodyProblem;
 
-#[async_trait::async_trait]
-pub trait SubscriptionKeyStore: Send + Sync {
-    /// Only a complete, consistent owner inventory can establish an external key.
-    async fn outside_sandboxes(&self, owner: &layer2_core::SubjectId, id: &str, hash: &str)
-        -> bool;
-}
+pub use crate::subscription_sign_in::{SubscriptionKeyStore, SubscriptionSignIn};
 
 /// Response-local attribution for authentication middleware. Never serialized.
 pub use layer2_core::sandbox::SubscriptionDecision;
 
-#[derive(Clone)]
-pub struct SubscriptionSignIn {
-    service: &'static str,
-    keys: std::sync::Arc<dyn SubscriptionKeyStore>,
-}
-
-impl SubscriptionSignIn {
-    pub fn new(service: &'static str, keys: std::sync::Arc<dyn SubscriptionKeyStore>) -> Self {
-        Self { service, keys }
-    }
-
-    // formal: core — Read the task-local caller and run only the selected outside-Sandbox lookup. | request_rules::subscription_caller_plan
-    pub async fn permits(&self, owner: &layer2_core::SubjectId, service: &str) -> bool {
-        use layer2_core::sandbox::agent_io::ApprovalOrigin;
-
-        let required = service == self.service;
-        let origin = if required {
-            ApprovalOrigin::current()
-        } else {
-            None
-        };
-        let (person, key_id, digest) = match &origin {
-            Some(ApprovalOrigin::Person) => (true, None, None),
-            Some(ApprovalOrigin::AgentKey { id, sha256 }) => {
-                (false, id.as_deref(), sha256.as_deref())
-            }
-            None => (false, None, None),
-        };
-        match subscription_caller_plan(self.service, service, person, key_id, digest) {
-            SubscriptionCallerPlan::Allow => true,
-            SubscriptionCallerPlan::Refuse => false,
-            SubscriptionCallerPlan::CheckOutside(id, digest) => {
-                self.keys.outside_sandboxes(owner, id, digest).await
-            }
-        }
-    }
-
-    pub fn refusal() -> Response {
-        let status = StatusCode::FORBIDDEN;
-        let mut response = super::problem_response(status, super::problem_document(
-            status,
-            "subscription-sign-in-requires-external-caller",
-            "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.",
-            "subscription_sign_in_requires_external_caller",
-        ));
-        response.headers_mut().insert(
-            axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("private, no-store"),
-        );
-        response
-    }
+fn subscription_sign_in_refusal() -> Response {
+    let status = StatusCode::FORBIDDEN;
+    let mut response = super::problem_response(status, super::problem_document(
+        status,
+        "subscription-sign-in-requires-external-caller",
+        "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.",
+        "subscription_sign_in_requires_external_caller",
+    ));
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
 }
 
 pub(super) fn routes() -> Router<TriggerRoutesState> {
@@ -114,14 +69,14 @@ pub(super) async fn create(
             if let Err(problem) = require_owned_launch(&state, &caller, &request.launch_id).await {
                 return problem.for_connection_launch_preflight().into_response();
             }
-            subscription = request.service_id == state.sign_in.service;
+            subscription = request.service_id == state.sign_in.service();
             // Check the caller before operation reservation and replay.
             if !state
                 .sign_in
                 .permits(&caller.subject, &request.service_id)
                 .await
             {
-                return SubscriptionSignIn::refusal();
+                return subscription_sign_in_refusal();
             }
         }
     }

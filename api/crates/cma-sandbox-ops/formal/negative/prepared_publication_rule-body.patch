@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -68,1 +68,1 @@
+-    empty && preparation_count == 0 && credential_count == 0 && prepare_receipt && setup_receipt
++    empty && preparation_count == 0 && credential_count == 0 && prepare_receipt

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/retained_connection_rules.rs
++++ b/src/agent_worker/retained_connection_rules.rs
+@@ -36,1 +36,1 @@
+-    in_scope && observed_sandbox == routed_sandbox && eligible
++    in_scope && eligible

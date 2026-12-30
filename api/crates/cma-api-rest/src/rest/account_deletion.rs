@@ -15,8 +15,12 @@ use layer2_core::account_deletion::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::idempotency::{IdempotencyKey, IdempotencyProblem, RequestBody};
-use crate::{account_read_evidence, AuthMethod, AuthenticatedCaller};
+use super::idempotency::{IdempotencyKey, RequestBody};
+use crate::{
+    account_deletion_acknowledged, account_deletion_problem_metadata, account_read_evidence,
+    plan_account_deletion, AccountDeletionAdmissionError, AccountDeletionRefusal, AuthMethod,
+    AuthenticatedCaller,
+};
 
 pub fn account_deletion_router(service: Arc<AccountDeletionService>) -> Router {
     Router::new()
@@ -118,6 +122,7 @@ impl From<Receipt> for DeletionReceipt {
         headers(("Location" = String), ("Cache-Control" = String))),
         (status = 400), (status = 401), (status = 403), (status = 409),
         (status = 415), (status = 422), (status = 503)))]
+// formal: core — Select request admission before calling the asynchronous account deletion service. | request_rules::plan_account_deletion
 async fn request(
     State(service): State<Arc<AccountDeletionService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -126,24 +131,23 @@ async fn request(
     key: IdempotencyKey,
     body: RequestBody<DeletionRequest>,
 ) -> Response {
-    if method.is_some() {
-        return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
-    }
-    let key = match key.into_required_value() {
-        Ok(key) => key,
-        Err(error) => return error.into_response(),
+    let (authority, key, body) = match plan_account_deletion(
+        method.is_some(),
+        authority.as_ref().map(|Extension(authority)| authority),
+        key.into_required_value(),
+        body.into_parts().0,
+    ) {
+        Ok(admitted) => admitted,
+        Err(AccountDeletionAdmissionError::OwnerSessionRequired) => {
+            return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
+        }
+        Err(AccountDeletionAdmissionError::Key(error)) => return error.into_response(),
+        Err(AccountDeletionAdmissionError::Body(error)) => return error.into_response(),
     };
-    let body = match body.into_parts().0 {
-        Ok(body) => body,
-        Err(error) => return error.into_response(),
-    };
+    let acknowledged =
+        account_deletion_acknowledged(body.acknowledge.as_deref().map(str::as_bytes));
     match service
-        .request(
-            &caller,
-            authority.as_ref().map(|Extension(authority)| authority),
-            &key,
-            body.acknowledge.as_deref() == Some("irreversible"),
-        )
+        .request(&caller, authority, &key, acknowledged)
         .await
     {
         Ok(receipt) => (
@@ -198,18 +202,25 @@ async fn status(
 }
 
 /// Project account deletion refusals consistently at authentication boundaries.
+// formal: core — Classify the Layer 2 error and render the approved Axum problem metadata. | request_rules::account_deletion_problem_metadata
 pub fn account_deletion_problem(error: AccountDeletionError) -> Response {
     use AccountDeletionError::*;
-    let (status, slug, code, detail) = match error {
-        RecoveryRequired => (StatusCode::CONFLICT, "idempotency-recovery-required", "idempotency_recovery_required", "Replay this request with the same Idempotency-Key to reconcile its durable acceptance."),
-        Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "account-deletion-unavailable", "account_deletion_unavailable", "Account deletion is not enabled."),
-        AcknowledgementRequired => (StatusCode::UNPROCESSABLE_ENTITY, "account-deletion-acknowledgement-required", "account_deletion_acknowledgement_required", "Acknowledge irreversible deletion before requesting it."),
-        RequiresOwnerSession => (StatusCode::FORBIDDEN, "account-deletion-requires-owner-session", "account_deletion_requires_owner_session", "Account deletion requires a verified human owner session."),
-        NotFound => (StatusCode::NOT_FOUND, "account-deletion-not-found", "account_deletion_not_found", "No account deletion request exists."),
-        InProgress => (StatusCode::FORBIDDEN, "account-deletion-in-progress", "account_deletion_in_progress", "Account deletion is in progress."),
-        InvalidIdempotencyKey => return IdempotencyProblem::Invalid.into_response(),
-        Invalid | Conflict | Store(_) | StaleFence => (StatusCode::SERVICE_UNAVAILABLE, "store-failed", "store_failed", "Account deletion state is temporarily unavailable."),
+
+    let refusal = match error {
+        RecoveryRequired => AccountDeletionRefusal::RecoveryRequired,
+        Unavailable => AccountDeletionRefusal::Unavailable,
+        AcknowledgementRequired => AccountDeletionRefusal::AcknowledgementRequired,
+        RequiresOwnerSession => AccountDeletionRefusal::RequiresOwnerSession,
+        NotFound => AccountDeletionRefusal::NotFound,
+        InProgress => AccountDeletionRefusal::InProgress,
+        InvalidIdempotencyKey => AccountDeletionRefusal::InvalidIdempotencyKey,
+        Invalid => AccountDeletionRefusal::Invalid,
+        Conflict => AccountDeletionRefusal::Conflict,
+        StaleFence => AccountDeletionRefusal::StaleFence,
+        Store(_) => AccountDeletionRefusal::Store,
     };
+    let (status, slug, code, detail) = account_deletion_problem_metadata(refusal);
+    let status = StatusCode::from_u16(status).expect("reviewed account deletion problem status");
     super::problem_response(status, super::problem_document(status, slug, detail, code))
 }
 

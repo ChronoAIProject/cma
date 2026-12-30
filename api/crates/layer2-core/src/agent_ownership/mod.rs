@@ -30,9 +30,9 @@ pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 
 use crate::AgentId;
+pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 pub use layer3_adapter::owner_protocol::OwnershipFailure;
 
-pub const PROTOCOL_VERSION: u32 = 1;
 // The receiver starts its shorter monotonic deadline before this lease is
 // renewed at Mongo. Takeover still requires actual expiry or proved revocation.
 pub const DEFAULT_LEASE_MS: u64 = 15_000;
@@ -41,28 +41,11 @@ pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Member {
-    pub instance_id: String,
-    pub protocol: u32,
-    pub relay_address: String,
-    pub expires_at_ms: i64,
-    pub draining: bool,
-    pub owned_agents: u32,
-    pub max_owned_agents: u32,
-}
-
-impl Member {
-    pub fn is_live(&self, now_ms: i64) -> bool {
-        self.expires_at_ms > now_ms
-    }
-
-    pub fn can_claim(&self, now_ms: i64) -> bool {
-        self.is_live(now_ms)
-            && !self.draining
-            && self.protocol == PROTOCOL_VERSION
-            && self.owned_agents < self.max_owned_agents
-    }
+// formal: blocked — Express Tokio deadlines relative to an actual clock observation at nanosecond precision. | new_prompts_need_both_leases_without_revoking_existing_work
+fn remaining_ns(deadline: tokio::time::Instant, sample: tokio::time::Instant) -> i128 {
+    let ahead = deadline.saturating_duration_since(sample).as_nanos() as i128;
+    let behind = sample.saturating_duration_since(deadline).as_nanos() as i128;
+    ahead - behind
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -71,6 +54,18 @@ pub struct OwnershipToken {
     pub instance_id: String,
     pub epoch: u64,
     pub protocol: u32,
+}
+
+impl OwnershipToken {
+    // formal: no decision — Borrow the four stored owner fields, viewing AgentId as text.
+    fn identity(&self) -> cma_operation_runner::ownership::OwnerIdentity<'_> {
+        cma_operation_runner::ownership::OwnerIdentity {
+            agent_id: self.agent_id.as_str(),
+            instance_id: &self.instance_id,
+            epoch: self.epoch,
+            protocol: self.protocol,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -90,39 +85,6 @@ pub struct ReconciliationOwner {
 pub enum RenewalBatch {
     Committed(Vec<OwnershipLease>),
     PartialMatchAborted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Membership {
-    /// Store time, not the caller's wall clock. Expiry never depends on TTL cleanup.
-    pub now_ms: i64,
-    pub members: Vec<Member>,
-}
-
-impl Membership {
-    /// Never split one deployment into independent ownership protocol partitions.
-    pub fn require_compatible(&self) -> Result<(), OwnershipError> {
-        if self
-            .members
-            .iter()
-            .any(|member| member.is_live(self.now_ms) && member.protocol != PROTOCOL_VERSION)
-        {
-            return Err(OwnershipError::IncompatibleProtocol);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum OwnershipError {
-    #[error("Agent transport ownership is no longer current")]
-    Stale,
-    #[error("Agent Manager ownership protocol is incompatible")]
-    IncompatibleProtocol,
-    #[error("Agent Manager ownership record is invalid: {0}")]
-    Invalid(String),
-    #[error("Agent Manager ownership store is unavailable: {0}")]
-    Unavailable(String),
 }
 
 /// Failure of a serving heartbeat with a caller-supplied cutoff.

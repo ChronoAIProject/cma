@@ -1,0 +1,9 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -17,4 +17,4 @@
+ ) -> bool {
+-    matches == ((observed.owner@, observed.manager@, observed.generation, observed.revision)
+-        == (intent.owner@, intent.manager@, intent.generation, intent.revision))
++    matches == ((observed.owner@, observed.manager@, observed.generation)
++        == (intent.owner@, intent.manager@, intent.generation))
+ }

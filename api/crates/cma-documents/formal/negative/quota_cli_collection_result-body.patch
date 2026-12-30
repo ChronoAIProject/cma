@@ -1,0 +1,7 @@
+--- a/src/rules/quota_cli.rs
++++ b/src/rules/quota_cli.rs
+@@ -102,3 +102,3 @@
+     while index < collections.len() {
+-        if collections[index].as_str() == required {
++        if collections[index].as_str() != required {
+             return Ok(());

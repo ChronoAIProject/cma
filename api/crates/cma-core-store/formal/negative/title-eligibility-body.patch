@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -150,3 +150,3 @@
+         && match next_at {
+-            Some(next) => next <= now,
++            Some(next) => next < now,
+             None => true,

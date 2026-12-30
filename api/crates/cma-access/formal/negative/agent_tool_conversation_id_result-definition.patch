@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -12,3 +12,3 @@
+     let content = value@;
+-    out <==> content.len() > 0 && value.spec_bytes().len() <= 512
++    out ==> content.len() > 0 && value.spec_bytes().len() <= 512
+         && !content[0].is_whitespace() && !content.last().is_whitespace()

@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -734,3 +734,2 @@
+ ) -> bool {
+-    &&& out <= supplied
+     &&& (retained is Some ==> out <= retained->Some_0)

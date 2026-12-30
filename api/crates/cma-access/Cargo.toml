@@ -1,0 +1,607 @@
+[package]
+name = "cma-access"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bson = "3"
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-domain.workspace = true
+cma-types.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide current resource capabilities and bind the decision to authenticated custody and membership evidence."
+items = [
+    "AccessDecision",
+    "AccessDecision::allows",
+    "AccessDecision::audit_observations",
+    "AccessDecision::binding",
+    "AccessDecision::capabilities",
+    "AccessDecision::evaluate",
+    "AccessDecision::guild_launch",
+    "AccessDecision::is_guild_launch",
+    "AccessDecision::personal",
+    "AccessDecision::require",
+    "AccessDecision::revalidate_at",
+    "AccessDecision::revalidation_deadline",
+    "AccessDecision::share_revisions",
+    "CallerContext",
+    "CallerContext::actor",
+    "CallerContext::caller",
+    "CallerContext::credential",
+    "CallerContext::credential_deadline",
+    "CallerContext::credential_source",
+    "CallerContext::memberships",
+    "CallerContext::validate_principal",
+    "OrganizationAuthority",
+    "OrganizationAuthority::organization_choices",
+    "OrganizationAuthority::organization_context",
+    "OrganizationChoice",
+    "OrganizationChoice::display_name",
+    "OrganizationChoice::id",
+    "OrganizationChoice::role",
+    "OrganizationMembership",
+    "OrganizationMembership::bound_monotonic_deadline",
+    "OrganizationMembership::credential",
+    "OrganizationMembership::expires_at",
+    "OrganizationMembership::is_current",
+    "OrganizationMembership::monotonic_deadline",
+    "OrganizationMembership::new",
+    "OrganizationMembership::observed_at",
+    "OrganizationMembership::organization",
+    "OrganizationMembership::role",
+    "require_home_mutation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check Guild launch scope, owner standing and current personal ownership before granting one capability."
+items = [
+    "guild_launch",
+    "guild_launch::GuildLaunchAuthorization",
+    "guild_launch::GuildLaunchAuthorization::caller",
+    "guild_launch::GuildLaunchAuthorization::decision",
+    "guild_launch::GuildLaunchAuthorization::snapshot",
+    "guild_launch::GuildLaunchResources",
+    "guild_launch::GuildLaunchResources::Error",
+    "guild_launch::GuildLaunchResources::Snapshot",
+    "guild_launch::GuildLaunchResources::read_snapshot",
+    "guild_launch::GuildLaunchResources::require_standing",
+    "guild_launch::GuildLaunchResources::snapshot_owner",
+    "guild_launch::authorize_guild_launch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Refresh resource inventory and stream membership through their existing authority boundaries."
+items = [
+    "inventory_memberships",
+    "inventory_memberships::InventoryMembershipSource",
+    "inventory_memberships::InventoryMembershipSource::Error",
+    "inventory_memberships::InventoryMembershipSource::inventory_context",
+    "inventory_memberships::InventoryMembershipSource::is_not_member",
+    "inventory_memberships::InventoryMembershipSource::organization_choices",
+    "inventory_memberships::InventoryMembershipSource::require_inventory_membership",
+    "inventory_memberships::InventoryMemberships",
+    "inventory_memberships::InventoryMemberships::context",
+    "inventory_memberships::InventoryMemberships::ids",
+    "inventory_memberships::InventoryMemberships::load",
+    "inventory_memberships::InventoryMemberships::require",
+    "observation",
+    "observation::HeldObservation",
+    "observation::HeldObservation::binding",
+    "observation::HeldObservation::decision",
+    "observation::HeldObservation::scope",
+    "observation::HeldObservation::shares",
+    "observation::observation_memberships",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read account standing and make a single opening check available to the current request."
+items = [
+    "account_standing",
+    "account_standing::AccountDeletionError",
+    "account_standing::AccountStanding",
+    "account_standing::AccountStanding::authoritative",
+    "account_standing::AccountStanding::cached_denial",
+    "account_standing::AccountStanding::erasing",
+    "account_standing::AccountStanding::insert_local",
+    "account_standing::OpeningAccountStanding",
+    "account_standing::OpeningAccountStanding::check",
+    "account_standing::OpeningAccountStanding::covers",
+    "deferred_standing",
+    "deferred_standing::authorize_after_deferred_standing",
+    "deferred_standing::DeferredAuthorization",
+    "deferred_standing::DeferredAuthorization::Snapshot",
+    "deferred_standing::DeferredAuthorization::Authorized",
+    "deferred_standing::DeferredAuthorization::Error",
+    "deferred_standing::DeferredAuthorization::standing_source",
+    "deferred_standing::DeferredAuthorization::require_caller_standing",
+    "deferred_standing::DeferredAuthorization::require_execution_active",
+    "deferred_standing::DeferredAuthorization::authorize_current_binding",
+    "deferred_standing::DeferredAuthorization::opening_snapshot",
+    "deferred_standing::DeferredAuthorization::authorize_current_snapshot",
+    "deferred_standing::DeferredOpeningStanding",
+    "deferred_standing::DeferredOpeningStanding::covers",
+    "deferred_standing::DeferredOpeningStanding::resolve",
+    "deferred_standing::DeferredStandingOutcome",
+    "deferred_standing::DeferredStandingRefusal",
+    "deferred_standing::DeferredStandingRefusal::Erasing",
+    "deferred_standing::DeferredStandingRefusal::Unavailable",
+    "deferred_standing::claim_deferred_standing",
+    "deferred_standing::peek_deferred_opening_standing",
+    "deferred_standing::require_available",
+    "deferred_standing::require_deferred_opening_standing",
+    "deferred_standing::scope_deferred_opening_standing",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Authenticate a binding, resolve its mapped Agent, and compare its validated parent identities."
+items = [
+    "binding",
+    "binding::AuthenticatedBinding",
+    "binding::BindingAccessAuthority",
+    "binding::BindingAccessAuthority::Error",
+    "binding::BindingAccessAuthority::Proof",
+    "binding::BindingAccessAuthority::authenticate",
+    "binding::BindingAccessAuthority::validate",
+    "binding::BindingAccessSession",
+    "binding::BindingAccessSession::Error",
+    "binding::BindingAccessSession::Proof",
+    "binding::BindingAccessSession::caller",
+    "binding::BindingAccessSession::resolve",
+    "binding::BindingLineage",
+    "binding::BindingLineage::agent",
+    "binding::BindingLineage::agent_owner",
+    "binding::BindingLineage::owner",
+    "binding::BindingLineage::sandbox",
+    "binding::BindingLineage::workspace",
+    "binding::BindingLineage::worktree",
+    "binding::authorize_binding",
+    "binding::BindingGrant",
+    "binding::BindingGrant::snapshot",
+    "binding::BindingGrant::decision",
+    "binding::BindingGrant::proof",
+    "binding::BindingResources",
+    "binding::BindingResources::Proof",
+    "binding::BindingResources::Snapshot",
+    "binding::BindingResources::Error",
+    "binding::BindingResources::read_binding_snapshot",
+    "binding::BindingResources::matches_binding",
+    "binding::BindingResources::binding_identity",
+    "binding::BindingResources::require_binding_owner",
+    "binding::same_lineage",
+    "binding::valid_binding_context",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Authorize and fence the metadata-only capacity recovery preflight."
+items = [
+    "preflight",
+    "preflight::CapacityRecoveryDisposition",
+    "preflight::CapacityRecoveryPreflight",
+    "preflight::CapacityRecoveryPreflight::agent_id",
+    "preflight::CapacityRecoveryPreflight::disposition",
+    "preflight::CapacityRecoveryPreflight::evaluated_at",
+    "preflight::CapacityRecoveryPreflight::observed_revision",
+    "preflight::CapacityRecoveryPreflight::through_seq",
+    "preflight::CapacityRecoveryPreflightService",
+    "preflight::CapacityRecoveryPreflightService::new",
+    "preflight::CapacityRecoveryPreflightService::read",
+    "preflight::CapacityRecoveryPreflightService::read_authorized",
+    "preflight::PreflightAccess",
+    "preflight::PreflightAccess::Authorized",
+    "preflight::PreflightAccess::Error",
+    "preflight::PreflightAccess::Evidence",
+    "preflight::PreflightAccess::authorize",
+    "preflight::PreflightAccess::authorize_personal",
+    "preflight::PreflightAccess::classify",
+    "preflight::PreflightAccess::current_evidence",
+    "preflight::PreflightAccess::require",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project bounded revocation evidence under current owner authority and return its exact result."
+items = [
+    "revocations",
+    "revocations::EffectEvidence",
+    "revocations::EffectEvidence::basis",
+    "revocations::EffectEvidence::execution",
+    "revocations::EffectEvidence::outcome",
+    "revocations::EffectEvidence::registration",
+    "revocations::EffectEvidence::sequence",
+    "revocations::ExecutionError",
+    "revocations::ExecutionError::AuthorityChanged",
+    "revocations::ExecutionError::Capacity",
+    "revocations::ExecutionError::Closing",
+    "revocations::ExecutionError::Closing::operation",
+    "revocations::ExecutionError::Corrupt",
+    "revocations::ExecutionError::Disabled",
+    "revocations::ExecutionError::EvidenceMismatch",
+    "revocations::ExecutionError::IdempotencyConflict",
+    "revocations::ExecutionError::Protocol",
+    "revocations::ExecutionError::Protocol::0",
+    "revocations::ExecutionError::Unavailable",
+    "revocations::ExecutionError::Unknown",
+    "revocations::ExecutionResult",
+    "revocations::FrozenRevocation",
+    "revocations::FrozenRevocation::deadline_unix_ms",
+    "revocations::FrozenRevocation::epoch",
+    "revocations::FrozenRevocation::frozen_at_unix_ms",
+    "revocations::FrozenRevocation::intent",
+    "revocations::FrozenRevocation::key",
+    "revocations::FrozenRevocation::members",
+    "revocations::MAX_FAMILY_MEMBERS",
+    "revocations::MAX_MEMBER_EFFECTS",
+    "revocations::MAX_PAGE_MEMBERS",
+    "revocations::execution_page_limit",
+    "revocations::frozen_member_ordinals",
+    "revocations::member_page_check_tail",
+    "revocations::require_member_page_end",
+    "revocations::require_member_page_ordinal",
+    "revocations::revocation_effects_supported",
+    "revocations::revocation_members_supported",
+    "revocations::ResourceRevocationService",
+    "revocations::ResourceRevocationService::new",
+    "revocations::ResourceRevocationService::request",
+    "revocations::ResourceRevocationService::status",
+    "revocations::RevocationEffect",
+    "revocations::RevocationEffect::evidence",
+    "revocations::RevocationEffect::validate",
+    "revocations::RevocationLedger",
+    "revocations::RevocationLedger::Command",
+    "revocations::RevocationLedger::Effect",
+    "revocations::RevocationLedger::Member",
+    "revocations::RevocationLedger::Operation",
+    "revocations::RevocationLedger::begin",
+    "revocations::RevocationLedger::current",
+    "revocations::RevocationLedger::effects_for",
+    "revocations::RevocationLedger::frozen_members",
+    "revocations::RevocationMember",
+    "revocations::RevocationMember::basis",
+    "revocations::RevocationMember::check_barrier",
+    "revocations::RevocationMember::completed",
+    "revocations::RevocationMember::effect_count",
+    "revocations::RevocationMember::epoch",
+    "revocations::RevocationMember::key",
+    "revocations::RevocationMember::ordinal",
+    "revocations::RevocationMember::registration",
+    "revocations::RevocationRecord",
+    "revocations::RevocationRecord::Intent",
+    "revocations::RevocationRecord::Receipt",
+    "revocations::RevocationRecord::deadline_exceeded_at",
+    "revocations::RevocationRecord::erased_ordinals",
+    "revocations::RevocationRecord::expected_revision",
+    "revocations::RevocationRecord::frozen",
+    "revocations::RevocationRecord::next_retained_ordinal",
+    "revocations::RevocationRecord::receipt",
+    "revocations::RevocationRecord::selector",
+    "revocations::RevocationRecord::validate",
+    "revocations::RevocationStage",
+    "revocations::RevocationStage::Effective",
+    "revocations::RevocationStage::EvidenceReceived",
+    "revocations::RevocationStage::Pending",
+    "revocations::RevocationStatus",
+    "revocations::RevocationStatus::deadline_exceeded",
+    "revocations::RevocationStatus::deadline_unix_ms",
+    "revocations::RevocationStatus::expected_revision",
+    "revocations::RevocationStatus::operation_id",
+    "revocations::RevocationStatus::participants",
+    "revocations::RevocationStatus::receipt",
+    "revocations::RevocationStatus::selector",
+    "revocations::RevocationStatus::share_id",
+    "revocations::RevocationStatus::stage",
+    "revocations::RevocationStatus::stopped",
+    "revocations::RevocationStatus::unresolved_effects",
+    "revocations::unix_millis",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Issue a release permit only after admission, live standing, structural validation and an exact execution basis."
+items = [
+    "release",
+    "release::OwnedReleasePermit",
+    "release::OwnedReleasePermit::wire",
+    "release::ReleaseIssuance",
+    "release::ReleaseIssuance::Authority",
+    "release::ReleaseIssuance::basis",
+    "release::ReleaseIssuance::issue",
+    "release::ReleaseIssuance::require_admitting",
+    "release::ReleaseIssuance::validate_live",
+    "release::issue_release",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Capture the exact resource, actor and observations after current authorization."
+items = [
+    "audit",
+    "audit::AuditResource",
+    "audit::AuditResource::owner",
+    "audit::AuditResource::policy_revision",
+    "audit::AuditResource::sandbox_created_at",
+    "audit::AuditResource::sandbox_id",
+    "audit::authorization_audit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the stored key and recipient fence for a resource share change."
+items = [
+    "share_mutation",
+    "share_mutation::ShareRecipientFence",
+    "share_mutation::ShareRecipientFence::None",
+    "share_mutation::ShareRecipientFence::Redeemer",
+    "share_mutation::ShareRecipientFence::Redeemer::0",
+    "share_mutation::ShareRecipientFence::Users",
+    "share_mutation::ShareRecipientFence::Users::0",
+    "share_mutation::share_lookup_id",
+    "share_mutation::share_recipient_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build resource access snapshot aggregations from caller-supplied collection names."
+items = [
+    "store_snapshot",
+    "store_snapshot::ANCESTRY_ROWS",
+    "store_snapshot::LineageFenceRows",
+    "store_snapshot::LineageRevision",
+    "store_snapshot::SnapshotCollections",
+    "store_snapshot::SnapshotCollections::agents",
+    "store_snapshot::SnapshotCollections::resource_policies",
+    "store_snapshot::SnapshotCollections::sandboxes",
+    "store_snapshot::SnapshotCollections::workspaces",
+    "store_snapshot::SnapshotCollections::worktrees",
+    "store_snapshot::SnapshotRoot",
+    "store_snapshot::SnapshotRoot::Agent",
+    "store_snapshot::SnapshotRoot::Sandbox",
+    "store_snapshot::SnapshotRoot::Workspace",
+    "store_snapshot::SnapshotRoot::Worktree",
+    "store_snapshot::ObservationCohort",
+    "store_snapshot::ObservationCohort::Empty",
+    "store_snapshot::ObservationCohort::OverCapacity",
+    "store_snapshot::ObservationCohort::Read",
+    "store_snapshot::ParentInventoryRows",
+    "store_snapshot::ParentInventoryRows::Ancestry",
+    "store_snapshot::ParentInventoryRows::Shares",
+    "store_snapshot::active_shares_allowed",
+    "store_snapshot::inventory_share_scan_limit",
+    "store_snapshot::lineage_fence_filter",
+    "store_snapshot::lineage_fence_rows",
+    "store_snapshot::observation_budget",
+    "store_snapshot::observation_cohort",
+    "store_snapshot::observation_lineage",
+    "store_snapshot::observation_shares",
+    "store_snapshot::observation_shares_allowed",
+    "store_snapshot::parent_inventory_rows_allowed",
+    "store_snapshot::plan",
+    "store_snapshot::plan_with_shares",
+    "store_snapshot::snapshot_fixed_rows_present",
+    "store_snapshot::snapshot_query_rows_allowed",
+    "store_snapshot::snapshot_row_bounds",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound personal inventory fences and their share queries."
+items = [
+    "store_inventory",
+    "store_inventory::inventory_fence_count_allowed",
+    "store_inventory::sandbox_fence_bounds",
+    "store_inventory::sandbox_fence_shares_allowed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build bounded owned and shared inventory candidate queries in indexed source order."
+items = [
+    "store_discovery",
+    "store_discovery::DiscoveryKind",
+    "store_discovery::DiscoveryKind::Agent",
+    "store_discovery::DiscoveryKind::Sandbox",
+    "store_discovery::DiscoveryScope",
+    "store_discovery::DiscoveryScope::Organization",
+    "store_discovery::DiscoveryScope::Shared",
+    "store_discovery::DiscoverySource",
+    "store_discovery::DiscoverySource::AgentShare",
+    "store_discovery::DiscoverySource::Owner",
+    "store_discovery::DiscoverySource::SandboxShare",
+    "store_discovery::discovery_lookahead",
+    "store_discovery::plan",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode retained execution identities and decide owner, actor and family erasure scope."
+items = [
+    "execution_erasure",
+    "execution_erasure::ErasureEffect",
+    "execution_erasure::ErasureEffect::Settled",
+    "execution_erasure::ErasureEffect::Corrupt",
+    "execution_erasure::ErasureEffect::Retained",
+    "execution_erasure::ErasureEffectIdentity",
+    "execution_erasure::ErasureEffectIdentity::registration",
+    "execution_erasure::ErasureEffectIdentity::grant",
+    "execution_erasure::ErasureEffectIdentity::execution",
+    "execution_erasure::ErasureMemberIdentity",
+    "execution_erasure::ErasureMemberIdentity::registration",
+    "execution_erasure::ErasureMemberIdentity::basis",
+    "execution_erasure::ErasureMemberIdentity::member",
+    "execution_erasure::ErasureMemberIdentity::effect_count",
+    "execution_erasure::ErasureMemberGeneration",
+    "execution_erasure::ErasureMemberGeneration::Current",
+    "execution_erasure::ErasureMemberGeneration::Earlier",
+    "execution_erasure::ErasureMemberGeneration::Foreign",
+    "execution_erasure::FamilyErasureScan",
+    "execution_erasure::FamilyErasureScan::accepts_row",
+    "execution_erasure::FamilyErasureScan::query_limit",
+    "execution_erasure::MemberErasure",
+    "execution_erasure::MemberErasure::Family",
+    "execution_erasure::MemberErasure::Family::0",
+    "execution_erasure::MemberErasure::Individual",
+    "execution_erasure::MemberErasure::Individual::record_barrier",
+    "execution_erasure::MemberErasure::Retained",
+    "execution_erasure::RetainedErasureKeys",
+    "execution_erasure::RetainedErasureKeys::actor_subject",
+    "execution_erasure::RetainedErasureKeys::owner_subject",
+    "execution_erasure::RetainedErasureKeys::sandbox_id",
+    "execution_erasure::RetainedErasureKeys::share_id",
+    "execution_erasure::attribution_document",
+    "execution_erasure::erasure_barrier_matches",
+    "execution_erasure::erasure_barrier_updated",
+    "execution_erasure::erasure_effect",
+    "execution_erasure::erasure_effects_deleted",
+    "execution_erasure::erasure_ids_deleted",
+    "execution_erasure::erasure_operation_has_origin",
+    "execution_erasure::erasure_effects_complete",
+    "execution_erasure::erasure_family_count_matches",
+    "execution_erasure::erasure_family_scan",
+    "execution_erasure::erasure_member_generation",
+    "execution_erasure::erasure_operation_observed",
+    "execution_erasure::matches_erasure_actor",
+    "execution_erasure::member_erasure",
+    "execution_erasure::owns_erasure_sandbox",
+    "execution_erasure::same_erasure_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and write bounded retained resource execution record envelopes."
+items = [
+    "execution_records",
+    "execution_records::decode",
+    "execution_records::encode",
+    "execution_records::update_record",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Authorize the original personal API message reserved by manual Agent creation."
+items = [
+    "startup_authority",
+    "startup_authority::StartupEnvelope",
+    "startup_authority::StartupEnvelope::owner",
+    "startup_authority::StartupEnvelope::actor",
+    "startup_authority::StartupEnvelope::api_source",
+    "startup_authority::StartupEnvelope::message",
+    "startup_authority::StartupEnvelope::source_reference",
+    "startup_authority::StartupEnvelope::correlation",
+    "startup_authority::StartupEnvelope::continuation",
+    "startup_authority::StartupEnvelope::grant_revision",
+    "startup_authority::StartupEnvelope::replay_principal",
+    "startup_authority::manual_startup_authority",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide initial Agent tool enrollment and match retained runtime attachment authority."
+items = [
+    "agent_tool_authority",
+    "agent_tool_authority::AgentToolLineage",
+    "agent_tool_authority::AgentToolLineage::agent",
+    "agent_tool_authority::AgentToolLineage::agent_status",
+    "agent_tool_authority::AgentToolLineage::attached_agent",
+    "agent_tool_authority::AgentToolLineage::deleted_at",
+    "agent_tool_authority::AgentToolLineage::live_start_fence",
+    "agent_tool_authority::AgentToolLineage::sandbox_status",
+    "agent_tool_authority::AgentToolLineage::stop_requested",
+    "agent_tool_authority::AgentToolLineage::stopped_at",
+    "agent_tool_authority::AgentToolLineage::workspace_status",
+    "agent_tool_authority::AgentToolLineage::worktree",
+    "agent_tool_authority::AgentToolWorktree",
+    "agent_tool_authority::AgentToolWorktree::NeedsLiveStartFence",
+    "agent_tool_authority::AgentToolWorktree::Ready",
+    "agent_tool_authority::AgentToolWorktree::Unavailable",
+    "agent_tool_authority::agent_tool_conversation_id",
+    "agent_tool_authority::agent_tool_enrollment_fence",
+    "agent_tool_authority::agent_tool_initial_candidate",
+    "agent_tool_authority::agent_tool_lineage_current",
+    "agent_tool_authority::agent_tool_runtime_current",
+    "agent_tool_authority::agent_tool_worktree_access",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan a bounded query for pending retained revocations."
+items = [
+    "revocation_store",
+    "revocation_store::PendingRevocationQuery",
+    "revocation_store::PendingRevocationQuery::filter",
+    "revocation_store::PendingRevocationQuery::limit",
+    "revocation_store::PendingRevocationQuery::sort",
+    "revocation_store::pending_revocation_query",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan binding-scoped artifact metadata pages and decide whether the registry has room."
+items = [
+    "artifact_store",
+    "artifact_store::ArtifactPageQuery",
+    "artifact_store::ArtifactPageQuery::filter",
+    "artifact_store::ArtifactPageQuery::limit",
+    "artifact_store::ArtifactPageQuery::projection",
+    "artifact_store::ArtifactPageQuery::sort",
+    "artifact_store::artifact_metadata_projection",
+    "artifact_store::artifact_page_query",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode and compare the indexed ownership and share fields alongside retained records."
+items = [
+    "store_records",
+    "store_records::policy_fields",
+    "store_records::projection_matches",
+    "store_records::share_document",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Provision a resource, own account or binding persistence, or interpret a public interface."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The core composes the authority ports and the manager applies request lifecycle rules."
+crates = ["cma", "layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the core service for operations that require resource snapshots or production adapters."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Resolve a live resource decision from current trusted authority, or project a read-only status from supplied revocation evidence."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the owning account, binding or store adapters for persistence and effect execution."
+instead = ["layer2-core"]

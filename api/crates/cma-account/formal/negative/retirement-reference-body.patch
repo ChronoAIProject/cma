@@ -1,0 +1,6 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -74,2 +74,3 @@
+         RetirementReference::Adopted { settled: None, .. } => ReadAdopted,
++        RetirementReference::Supplemental { keys: Some(_), settled: Some(false) } => Cleared,
+         RetirementReference::Supplemental { keys: None, .. } => Cleared,

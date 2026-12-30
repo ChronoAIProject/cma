@@ -2,6 +2,12 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+// Shared names for the REST modules also compiled by the composed Layer 1 tests.
+use cma_types::{
+    operation::valid_idempotency_key, Authorization, Caller, CoreError, OperationClaim,
+    PageRequest, StoreError, SubjectId, DEFAULT_PAGE_SIZE,
+};
+
 mod activity_request;
 pub mod cached_document;
 #[doc(hidden)]
@@ -26,6 +32,8 @@ pub mod transfer_charge;
 pub use activity_request::*;
 pub use entity_tag::*;
 pub use http_problem::*;
+use cma_connections as subscription_sign_in;
+pub use cma_connections::{subscription_caller_plan, SubscriptionCallerPlan};
 pub use request_rules::*;
 
 // Integration tests link the product build. Layer 1 owns the legacy mixed-protocol

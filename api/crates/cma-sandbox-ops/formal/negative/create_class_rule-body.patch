@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -29,5 +29,5 @@
+         (Some(desktop), Some(machine)) if desktop || machine => "desktop",
+         (Some(false), Some(false)) => "plain",
+-        _ => "unknown",
++        _ => "plain",
+     }
+ }

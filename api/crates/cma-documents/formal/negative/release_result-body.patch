@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1471,3 +1471,3 @@
+ pub fn release<T>(output: T, confirmed: Result<(), DocumentError>) -> Result<T, DocumentError> {
+-    confirmed?;
++    let _ = confirmed;
+     Ok(output)

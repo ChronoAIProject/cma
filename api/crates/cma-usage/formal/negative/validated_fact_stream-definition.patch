@@ -1,0 +1,8 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -272,3 +272,4 @@
+     let facts = s.facts@;
+-    result == if facts.len() > 256 || s.contributions@.len() > 768 { Err("statement_item_bound") }
++    (facts.len() > 256 && result == Err("invalid_fact_reference"))
++        || result == if facts.len() > 256 || s.contributions@.len() > 768 { Err("statement_item_bound") }
+         else if !canonical_fact_prefix(facts, facts.len() as int) { Err("noncanonical_fact_set") }

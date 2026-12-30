@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3019,3 +3019,3 @@
+                 }
+-                return NyxidServiceSelection::AmbiguousExactId;
++                return NyxidServiceSelection::Selected(i);
+             }

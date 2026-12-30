@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1131,3 +1131,4 @@
+ pub open spec fn nyxid_browser_origin_result(input: &str, observed: NyxidBrowserOrigin, result: bool) -> bool {
+-    !result == (observed.scheme@ != "https"@ || !observed.has_host || observed.username@.len() > 0
++    &&& result ==> observed.scheme@ == "https"@ && !observed.has_query && !observed.has_fragment
++    &&& observed.serialized@ == input@ ==> !result == (observed.scheme@ != "https"@ || !observed.has_host || observed.username@.len() > 0
+         || observed.has_password || observed.path@ != "/"@ || observed.has_query

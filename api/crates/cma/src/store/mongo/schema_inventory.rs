@@ -39,12 +39,12 @@ impl MongoStores {
         store::schema::ensure_collections(
             db,
             &[
-                crate::document_artifacts::COLLECTION,
-                crate::document_artifacts::QUOTA_COLLECTION,
+                crate::composition::document_persistence::COLLECTION,
+                crate::composition::document_persistence::QUOTA_COLLECTION,
             ],
         )
         .await?;
-        let documents = crate::document_artifacts::MongoDocumentStore::new(db.clone());
+        let documents = crate::composition::document_persistence::document_store(db.clone());
         documents
             .ensure_indexes()
             .await

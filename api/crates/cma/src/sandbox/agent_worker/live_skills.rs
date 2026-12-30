@@ -7,8 +7,8 @@ use layer2_core::{
     rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
     sandbox::{
-        Agent, AgentLogKind, AgentSkillInstallStatus as Status, AgentStatus, SandboxStatus,
-        WorkspaceStatus, WorktreeStatus,
+        Agent, AgentLogKind, AgentSkillInstallStatus as Status, SandboxStatus, WorkspaceStatus,
+        WorktreeStatus,
     },
 };
 use layer3_adapter::wire::v4::{
@@ -18,8 +18,7 @@ use layer3_adapter::wire::v4::{
 mod publication;
 use publication::SkillPublication;
 
-#[path = "skill_request.rs"]
-mod skill_request;
+use cma_sandbox_ops::agent_worker::{skill_publication::current_skill_fence, skill_request};
 use std::time::SystemTime;
 
 impl AgentWorker {
@@ -435,25 +434,6 @@ impl AgentWorker {
     }
 
     fn skill_claim_fence(&self, agent: &Agent, now: SystemTime) -> Result<u64, SandboxStoreError> {
-        if agent.status != AgentStatus::Ready
-            || agent.requested_stop_reason.is_some()
-            || agent.deleted_at.is_some()
-            || agent.operation_lease().is_some()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        agent
-            .work
-            .lease
-            .as_ref()
-            .filter(|lease| {
-                lease.holder == self.config.holder
-                    && lease.fence > 0
-                    && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expires| {
-                        now < SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(expires)
-                    })
-            })
-            .map(|lease| lease.fence)
-            .ok_or(SandboxStoreError::Conflict)
+        current_skill_fence(agent, &self.config.holder, now).ok_or(SandboxStoreError::Conflict)
     }
 }

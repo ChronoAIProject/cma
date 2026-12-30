@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -294,3 +294,3 @@
+         && envelope.correlation == operation
+-        && !envelope.continuation
++        && envelope.continuation
+         && envelope.grant_revision.is_none()

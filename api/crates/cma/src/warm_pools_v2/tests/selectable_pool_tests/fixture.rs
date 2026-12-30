@@ -31,7 +31,7 @@ use super::super::{
 use crate::{
     store::{
         warm_pools_v2::{migrate_test_db, MongoWarmPoolV2Store},
-        MongoActivityStore, MongoAgentLifecycleStore, MongoPlatformSettingsStore,
+        MongoAgentLifecycleStore, MongoPlatformSettingsStore,
     },
     warm_pools_v2::{
         admin_service::WarmPoolV2Administration,
@@ -230,7 +230,7 @@ fn source(version: u32, db: &Database) -> Arc<ReleasedRuntimeDesiredSource> {
 
 async fn admin_router(db: &Database, pools: Arc<WarmPoolV2Administration>) -> Router {
     let activity = ActivityService::new(Arc::new(
-        MongoActivityStore::open(db.client(), db.name(), Duration::from_secs(86400))
+        crate::store::activity::open(db.client(), db.name(), Duration::from_secs(86400))
             .await
             .unwrap(),
     ));

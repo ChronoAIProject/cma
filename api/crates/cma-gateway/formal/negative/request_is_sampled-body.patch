@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    enabled && read_method && status == 200 && identified && read_action && operational_route
++    enabled && read_method && status == 201 && identified && read_action && operational_route
+ }

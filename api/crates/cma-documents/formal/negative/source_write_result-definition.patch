@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority_spec.rs
++++ b/src/document_artifacts/source_authority_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn source_write_result(write: &DocumentSourceWrite, result: u64) -> bool {
+-    result == if write.fence is Some { fence_parts(&write.fence->Some_0).0 } else { 1 }
++    result == 1
+ }

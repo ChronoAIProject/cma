@@ -1,0 +1,5 @@
+--- a/src/migration_selection_spec.rs
++++ b/src/migration_selection_spec.rs
+@@ -7,1 +7,1 @@
+-        None => has_policy == has_bundle && (!enabled || has_policy),
++        None => true,

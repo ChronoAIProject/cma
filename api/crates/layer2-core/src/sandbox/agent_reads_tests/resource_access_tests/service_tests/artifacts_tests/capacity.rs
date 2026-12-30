@@ -134,6 +134,40 @@ async fn organization_publication_keeps_human_actor_and_refuses_members_and_dele
 }
 
 #[tokio::test]
+async fn artifact_publication_key_uses_the_legacy_byte_guard() {
+    let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let service = AgentArtifactService::new(store, Arc::new(access));
+    let owner = context("owner");
+    let missing = AgentId("missing".into());
+    for key in ["", "\x1f", "\x7f", &"é".repeat(128)] {
+        assert!(matches!(
+            service
+                .publish(&owner.caller, None, None, &missing, key, body("report.txt"))
+                .await,
+            Err(ResourceAccessError::Store(
+                ResourceAccessStoreError::Invalid
+            ))
+        ));
+    }
+
+    let agent = AgentId("agent".into());
+    let boundary = format!(" {}", "é".repeat(127));
+    assert_eq!(boundary.len(), 255);
+    let accepted = service
+        .publish(
+            &owner.caller,
+            None,
+            None,
+            &agent,
+            &boundary,
+            body("report.txt"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(accepted.name, "report.txt");
+}
+
+#[tokio::test]
 async fn artifact_capacity_bounds_new_content_while_preserving_idempotent_recovery() {
     let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
     let service = AgentArtifactService::new(store, Arc::new(access));

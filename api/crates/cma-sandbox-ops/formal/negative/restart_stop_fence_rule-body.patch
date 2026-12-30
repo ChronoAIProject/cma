@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -77,1 +77,1 @@
+-    current.checked_add(1)
++    current.checked_add(2)

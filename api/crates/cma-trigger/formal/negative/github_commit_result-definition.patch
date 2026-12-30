@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/repository_rules_spec.rs
++++ b/src/nyxid/github/repository_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn github_commit_result(value:&[u8], exact_pin:bool, result:bool) -> bool {
+-    result == (exact_pin && (value@.len() == 40 || value@.len() == 64)
++    (value@.len() != 40 || github_commit_hex(value@[39])) ==> result == (exact_pin && (value@.len() == 40 || value@.len() == 64)
+         && forall|i:int| 0 <= i < value@.len() ==> github_commit_hex(#[trigger] value@[i]))

@@ -1,0 +1,7 @@
+--- a/src/rules/http_spec.rs
++++ b/src/rules/http_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn storage_write_access_result(read_only: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if read_only { Err(DocumentError::Invalid) } else { Ok(()) }
++    !read_only ==> result == Ok(())
+ }

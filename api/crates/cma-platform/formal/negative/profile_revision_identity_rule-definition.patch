@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -164,5 +164,5 @@
+     reference_id: &str, reference_revision: u32, stored_id: &str, stored_revision: u32, result: bool,
+ ) -> bool {
+-    result <==> reference_id@ == stored_id@ && reference_revision == stored_revision
++    result ==> reference_id@ == stored_id@
+ }
+ 

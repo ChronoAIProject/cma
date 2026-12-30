@@ -148,7 +148,7 @@ pub(crate) async fn restore(
         proof.update(serde_json::to_vec(record).map_err(|_| REFUSED)?);
     }
     let external = RestoreTree::create(&root.path().join("external"))?;
-    for (index, record) in manifest.external.iter().enumerate() {
+    for (index, record) in manifest.external_objects.iter().enumerate() {
         let data = custody.read(&record.object).await?;
         if digest(&data) != record.sha256 {
             return Err(REFUSED);

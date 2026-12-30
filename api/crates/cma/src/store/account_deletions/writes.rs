@@ -3,6 +3,15 @@ use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_account::erasure::{
+    admit_erasure_revision, completion_readback_matches, progress_readback_matches,
+    RevisionAdmission,
+};
+use cma_account::store_policy::{
+    plan_receipt_readback, plan_receipt_readback_evidence, plan_receipt_write_evidence,
+    receipt_lease_matches, receipt_lease_time, receipt_write_authority, ReceiptLeaseIdentity,
+    ReceiptLeaseTime, ReceiptReadback, ReceiptReadbackEvidence, ReceiptWriteEvidence,
+};
 
 pub(super) async fn claim_due(
     store: &MongoAccountDeletionStore,
@@ -31,7 +40,7 @@ pub(super) async fn claim_due(
         };
         let expected = record.revision;
         record.claim(holder, now, lease)?;
-        let event = record.current_event(now, ErasureEventKind::Started);
+        let event = record.started_event(now);
         match commit(
             store,
             record.clone(),
@@ -140,20 +149,24 @@ async fn once(
         .ok_or(AttemptError::Domain(AccountDeletionError::NotFound))?;
     let old = read_record(row.clone()).map_err(AttemptError::Domain)?;
     let claimed = claim_at.is_some();
-    let expected_next = old
-        .work
-        .next_fence
-        .checked_add(u64::from(claimed))
-        .ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
-    if old.revision != expected
-        || deletion.revision <= expected
-        || deletion.work.next_fence != expected_next
-        || claim_at.is_some_and(|at| !old.is_due(at))
-    {
-        return Err(AttemptError::Domain(AccountDeletionError::Conflict));
+    match admit_erasure_revision(
+        old.revision,
+        expected,
+        deletion.revision,
+        old.work.next_fence,
+        deletion.work.next_fence,
+        claim_at.map(|at| old.is_due(at)),
+    ) {
+        RevisionAdmission::Allowed => {}
+        RevisionAdmission::Conflict => {
+            return Err(AttemptError::Domain(AccountDeletionError::Conflict));
+        }
+        RevisionAdmission::Invalid => {
+            return Err(AttemptError::Domain(AccountDeletionError::Invalid));
+        }
     }
     let old_lease_token = old.work.lease.as_ref().map(|lease| lease.token.as_str());
-    if !claimed && old_lease_token != expected_lease_token {
+    if !receipt_write_authority(claimed, old_lease_token, expected_lease_token) {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
     // A leased transition needs live authority: a Running receipt whose lease
@@ -161,32 +174,35 @@ async fn once(
     let now = layer2_core::now_rfc3339();
     let live = !claimed && expected_lease_token.is_some();
     if live
-        && (old.status != AccountDeletionStatus::Running
-            || old
-                .work
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now.as_str()))
+        && receipt_lease_time(
+            old.status == AccountDeletionStatus::Running,
+            Some(
+                old.work
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| now.as_str() < lease.expires_at.as_str()),
+            ),
+        ) != ReceiptLeaseTime::Live
     {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
     if !claimed
-        && deletion.work.lease.as_ref().is_some_and(|lease| {
-            Some(lease.token.as_str()) != expected_lease_token
-                || old
-                    .work
-                    .lease
-                    .as_ref()
-                    .is_none_or(|old| old.fence != lease.fence)
-        })
+        && !receipt_lease_matches(
+            expected_lease_token,
+            old.work.lease.as_ref().map(|old| old.fence),
+            deletion
+                .work
+                .lease
+                .as_ref()
+                .map(|lease| ReceiptLeaseIdentity {
+                    token: &lease.token,
+                    fence: lease.fence,
+                }),
+        )
     {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
-    if old.event_seq.checked_add(events.len() as u64) != Some(deletion.event_seq)
-        || events.iter().enumerate().any(|(index, event)| {
-            event.deletion_id != deletion.id || event.seq != old.event_seq + index as u64 + 1
-        })
-    {
+    if !deletion.event_sequence_matches(old.event_seq, events) {
         return Err(AttemptError::Domain(AccountDeletionError::Invalid));
     }
     let keys = records::request_keys(&row).map_err(AttemptError::Domain)?;
@@ -268,36 +284,43 @@ async fn progress(
 ) -> Result<(), AttemptError> {
     let id = deletion.id.as_str();
     let progress = store.database.collection::<Document>(PROGRESS);
-    if deletion.status == AccountDeletionStatus::Completed {
-        let evidence = checkpoint.ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
-        let committed_at = deletion
-            .completed_at
-            .as_deref()
-            .ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
-        evidence
-            .validate_completion(id, committed_at)
-            .map_err(AttemptError::Domain)?;
-        let proof = completion_sha256(id, committed_at, &evidence.0);
-        store
-            .database
-            .collection::<Document>(DRAIN_EVIDENCE)
-            .insert_one(doc! {
-                "_id": id, "evidence": &evidence.0,
-                "committed_at": committed_at, COMPLETION_SHA256: proof,
-                "published": false, "claim": mongodb::bson::Bson::Null,
-            })
-            .session(&mut *session)
-            .await
-            .map_err(AttemptError::Driver)?;
-        progress
-            .delete_one(doc! {"_id": id})
-            .session(&mut *session)
-            .await
-            .map_err(AttemptError::Driver)?;
-        return Ok(());
-    }
-    let Some(checkpoint) = checkpoint else {
-        return Ok(());
+    let write = plan_receipt_write_evidence(
+        deletion.status == AccountDeletionStatus::Completed,
+        checkpoint,
+        deletion.completed_at.as_deref(),
+    );
+    let checkpoint = match write {
+        ReceiptWriteEvidence::ValidateCompletion {
+            checkpoint: evidence,
+            committed_at,
+        } => {
+            evidence
+                .validate_completion(id, committed_at)
+                .map_err(AttemptError::Domain)?;
+            let proof = completion_sha256(id, committed_at, &evidence.0);
+            store
+                .database
+                .collection::<Document>(DRAIN_EVIDENCE)
+                .insert_one(doc! {
+                    "_id": id, "evidence": &evidence.0,
+                    "committed_at": committed_at, COMPLETION_SHA256: proof,
+                    "published": false, "claim": mongodb::bson::Bson::Null,
+                })
+                .session(&mut *session)
+                .await
+                .map_err(AttemptError::Driver)?;
+            progress
+                .delete_one(doc! {"_id": id})
+                .session(&mut *session)
+                .await
+                .map_err(AttemptError::Driver)?;
+            return Ok(());
+        }
+        ReceiptWriteEvidence::InvalidCompletion => {
+            return Err(AttemptError::Domain(AccountDeletionError::Invalid));
+        }
+        ReceiptWriteEvidence::NoCheckpoint => return Ok(()),
+        ReceiptWriteEvidence::SaveProgress(checkpoint) => checkpoint,
     };
     let invalid = |_| AttemptError::Domain(AccountDeletionError::Invalid);
     // A checkpointed transition releases the lease; the claim that wrote it
@@ -327,10 +350,24 @@ pub(super) async fn committed(
 ) -> Result<bool, AccountDeletionError> {
     use mongodb::options::ReadConcern;
     let id = intended.id.as_str();
-    let completed = intended.status == AccountDeletionStatus::Completed;
-    if completed && checkpoint.is_none() {
-        return Err(AccountDeletionError::Invalid);
-    }
+    let evidence = plan_receipt_readback_evidence(
+        intended.status == AccountDeletionStatus::Completed,
+        checkpoint,
+        intended.completed_at.as_deref(),
+    );
+    // A different record or absent evidence row still resolves to false even
+    // when the intended completion time is missing.
+    let (checkpoint, completion_time) = match evidence {
+        ReceiptReadbackEvidence::Ordinary(checkpoint) => (checkpoint, None),
+        ReceiptReadbackEvidence::Completed {
+            checkpoint,
+            committed_at,
+        } => (Some(checkpoint), Some(Some(committed_at))),
+        ReceiptReadbackEvidence::MissingCompletionTime(checkpoint) => {
+            (Some(checkpoint), Some(None))
+        }
+        ReceiptReadbackEvidence::MissingCheckpoint => return Err(AccountDeletionError::Invalid),
+    };
     let current = store
         .records
         .find_one(doc! {"_id": id})
@@ -339,13 +376,12 @@ pub(super) async fn committed(
         .map_err(driver)?
         .map(read_record)
         .transpose()?;
-    if current.as_ref() != Some(intended) {
-        return Ok(false);
-    }
-    let Some(checkpoint) = checkpoint else {
-        return Ok(true);
+    let checkpoint = match plan_receipt_readback(current.as_ref() == Some(intended), checkpoint) {
+        ReceiptReadback::Different => return Ok(false),
+        ReceiptReadback::ExactWithoutProgress => return Ok(true),
+        ReceiptReadback::ReadProgress(checkpoint) => checkpoint,
     };
-    let (collection, field) = if completed {
+    let (collection, field) = if completion_time.is_some() {
         (DRAIN_EVIDENCE, "evidence")
     } else {
         (PROGRESS, "checkpoint")
@@ -363,15 +399,12 @@ pub(super) async fn committed(
     let saved = row
         .get_str(field)
         .map_err(|_| AccountDeletionError::Invalid)?;
-    if completed {
+    if let Some(completion_time) = completion_time {
         let committed = row
             .get_str("committed_at")
             .map_err(|_| AccountDeletionError::Invalid)?;
         ErasureCheckpoint(saved.to_owned()).validate_completion(id, committed)?;
-        let intended_at = intended
-            .completed_at
-            .as_deref()
-            .ok_or(AccountDeletionError::Invalid)?;
+        let intended_at = completion_time.ok_or(AccountDeletionError::Invalid)?;
         checkpoint.validate_completion(id, intended_at)?;
         if !row
             .get_str(COMPLETION_SHA256)
@@ -379,13 +412,23 @@ pub(super) async fn committed(
         {
             return Err(AccountDeletionError::Invalid);
         }
-        return Ok(saved == checkpoint.0 && committed == intended_at);
+        return Ok(completion_readback_matches(
+            intended_at,
+            committed,
+            &checkpoint.0,
+            saved,
+        ));
     }
     let revision = row
         .get_i64("receipt_revision")
         .map_err(|_| AccountDeletionError::Invalid)?;
     let revision = u64::try_from(revision).map_err(|_| AccountDeletionError::Invalid)?;
-    Ok(saved == checkpoint.0 && revision == intended.revision)
+    Ok(progress_readback_matches(
+        intended.revision,
+        revision,
+        &checkpoint.0,
+        saved,
+    ))
 }
 enum AttemptError {
     Domain(AccountDeletionError),

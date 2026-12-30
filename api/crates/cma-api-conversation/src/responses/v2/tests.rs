@@ -349,7 +349,6 @@ fn events(bytes: &[u8]) -> Vec<Value> {
         .collect()
 }
 
-#[path = "indexed_tests.rs"]
 mod indexed_tests;
 
 #[path = "predecessor_tests.rs"]

@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_envelope.rs
++++ b/src/agent_artifact_envelope.rs
+@@ -24,3 +24,3 @@
+ ) -> Result<(), DocumentError> {
+-    if observed.artifact_id && observed.agent_id && observed.binding && observed.schema_version {
++    if observed.artifact_id && observed.agent_id && observed.binding {
+         Ok(())

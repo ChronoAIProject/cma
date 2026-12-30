@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -31,7 +31,7 @@
+     count: usize,
+     organization: bool,
+ ) -> bool {
+-    principal && credential && caller && count == 1 && organization
++    principal && credential && caller && count > 0 && organization
+ }
+
+ // Rule — An unavailable membership provider explains a refusal when the

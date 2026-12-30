@@ -13,9 +13,10 @@ async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 cma-auth = { path = "../cma-auth" }
-layer1-public.workspace = true
+cma-sandbox-adapter = { package = "layer3-adapter", path = "../layer3-adapter" }
+cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 layer2-core.workspace = true
-layer3-adapter.workspace = true
 libc.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -53,7 +54,7 @@ text = "Leave provider HTTP adapters, persistence, and authentication compositio
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use from Agent Manager to resolve, check, or establish owner connections."
-crates = ["cma"]
+crates = ["cma", "cma-api-rest"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

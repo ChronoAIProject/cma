@@ -1,0 +1,5 @@
+--- a/src/config/startup_schema.rs
++++ b/src/config/startup_schema.rs
+@@ -34 +34 @@
+-            Self::Observe => "observe",
++            Self::Observe => "enforce",

@@ -1,6 +1,7 @@
 //! Shared memory/Mongo behavior contract for deterministic private creation.
 use super::*;
 use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+use crate::profiles::PublicValueTestScanner;
 
 const NOW: &str = "2026-11-16T00:00:00Z";
 
@@ -158,7 +159,7 @@ where
         min_memory_mib: 1,
         max_memory_mib: 8192,
     };
-    let scanner: [String; 0] = [];
+    let scanner = PublicValueTestScanner([]);
     let sandbox = SandboxProfile {
         internal: true,
         availability: Default::default(),
@@ -300,7 +301,7 @@ where
         min_memory_mib: 1,
         max_memory_mib: 8192,
     };
-    let scanner = std::sync::Arc::new([] as [String; 0]);
+    let scanner = std::sync::Arc::new(PublicValueTestScanner([]));
     let a = PrivateProfileCreationService::new(first.clone(), bounds, scanner.clone());
     let b = PrivateProfileCreationService::new(second, bounds, scanner);
     let owner = SubjectId::new("initial-helper-owner");

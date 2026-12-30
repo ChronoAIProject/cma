@@ -1,0 +1,5 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -85,1 +85,1 @@
+-    !configured || captured
++    configured || captured

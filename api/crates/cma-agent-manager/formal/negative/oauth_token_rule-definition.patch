@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -41,1 +41,1 @@
+-    valid == (bearer_name(kind)
++    valid <== (bearer_name(kind)

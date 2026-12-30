@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -968,6 +968,5 @@
+     &&& ((result is Allow) <==> !must_check_key)
+     &&& ((result is Refuse) <==> must_check_key && !complete)
+-    &&& (must_check_key && complete ==> result == SubscriptionCallerPlan::CheckOutside(key_id.unwrap(), digest.unwrap()))
+-}
+-
+-}
++}
++
++}

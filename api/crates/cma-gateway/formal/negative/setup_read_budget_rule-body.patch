@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn setup_read_budget(received: usize, chunk: usize) -> bool {
+-    super::next_reservation(received, chunk, 1024 * 1024).is_some()
++    super::next_reservation(received, chunk, 1024 * 1024 + 1).is_some()
+ }

@@ -1,0 +1,9 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -221,5 +221,5 @@
+         AccountDeletionAuthority::Refused
+     } else {
+-        AccountDeletionAuthority::CheckOwner(evidence)
++        AccountDeletionAuthority::CheckOwner(None)
+     }
+ }

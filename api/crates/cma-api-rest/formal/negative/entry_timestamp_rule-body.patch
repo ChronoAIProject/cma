@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -774,3 +774,3 @@
+@@ -778,3 +778,3 @@
          }
 -        let next = value as u128 * 10 + (digit - b'0') as u128;
 +        let next = value as u128 * 10 + (digit - b'0') as u128 + 1;
-         #[cfg(verus_keep_ghost)]
+         proof! {

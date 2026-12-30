@@ -16,7 +16,7 @@ use layer2_core::{ServiceId, StoreError, SubjectId};
 use serde_json::{json, Value};
 
 use super::connections_nyxid::{NyxidServiceConnectionBroker, VisitorCredentialSource};
-use crate::auth::persistence::SecretValue;
+use cma_auth::auth::persistence::SecretValue;
 
 #[path = "connections_nyxid_tests/deadline.rs"]
 mod deadline;
@@ -1001,6 +1001,38 @@ async fn every_required_service_checks_credential_state_before_becoming_satisfie
         requirements.iter().map(|r| r.state).collect::<Vec<_>>(),
         cases.iter().map(|(_, _, state)| *state).collect::<Vec<_>>()
     );
+}
+
+#[tokio::test]
+async fn handoff_admission_resolves_owner_before_any_provider_request() {
+    let provider = Provider::start().await;
+    let tokens = Tokens::failing("synthetic lookup failure");
+    let broker = broker(&provider, tokens.clone());
+    let owner = SubjectId::new("visitor-one");
+    let service = ServiceId::new("github");
+    let unavailable =
+        ServiceConnectionError::Unavailable("visitor credential lookup failed".into());
+
+    assert_eq!(
+        broker
+            .create_handoff(&owner, &ServiceId::new(" \u{2003}"), "intent-one")
+            .await,
+        Err(ServiceConnectionError::Refused)
+    );
+    assert!(tokens.owners.lock().unwrap().is_empty());
+    assert_eq!(
+        broker.create_handoff(&owner, &service, "intent-one").await,
+        Err(unavailable.clone())
+    );
+    assert_eq!(
+        broker
+            .handoff_state(&owner, " invalid-link", &service)
+            .await,
+        Err(unavailable)
+    );
+    assert_eq!(*tokens.owners.lock().unwrap(), [owner.clone(), owner]);
+    assert!(provider.state.creates.lock().unwrap().is_empty());
+    assert!(provider.state.link_reads.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

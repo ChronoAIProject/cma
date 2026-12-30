@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -279,3 +279,3 @@
+                 LineageFenceSchema::Agent(versions) =>
+-                    agent_collection && versions@[0] == schema_version && versions@[1] == 2,
++                    agent_collection && versions@[0] == schema_version,
+             }

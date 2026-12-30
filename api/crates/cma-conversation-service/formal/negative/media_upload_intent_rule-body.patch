@@ -1,0 +1,10 @@
+--- a/src/media_continuations/upload_intent.rs
++++ b/src/media_continuations/upload_intent.rs
+@@ -34,7 +34,6 @@
+             && self.agent_id == other.agent_id
+             && self.binding_generation == other.binding_generation
+             && self.source_generation == other.source_generation
+-            && self.source_expires_at == other.source_expires_at
+             && self.attachment_index == other.attachment_index
+             && self.kind == other.kind
+             && self.name == other.name

@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
+use cma_access::guild_launch::{self, GuildLaunchResources};
 use futures_util::future::BoxFuture;
 
 use crate::{Authorization, SubjectId};
@@ -45,11 +46,32 @@ struct OpeningAuthorization {
 pub struct ResourceAccessService {
     pub(super) execution: Option<execution::ResourceExecutionPolicy>,
     pub(super) store: Arc<dyn ResourceShareStore>,
-    pub(super) bindings: Option<Arc<crate::sandbox::binding::BindingAccessService>>,
+    pub(super) bindings: Option<Arc<super::binding::BindingAuthority>>,
     pub(super) organizations: Arc<dyn OrganizationAuthority>,
     pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
     pub(super) directory: Option<Arc<crate::UserDirectory>>,
     observation_snapshot: bool,
+}
+
+#[async_trait::async_trait]
+impl GuildLaunchResources for ResourceAccessService {
+    type Snapshot = ResourceAccessSnapshot;
+    type Error = ResourceAccessError;
+
+    async fn require_standing(&self, owner: &SubjectId) -> Result<(), Self::Error> {
+        self.require_account_available(owner, false).await
+    }
+
+    async fn read_snapshot(&self, target: &ResourceTarget) -> Result<Self::Snapshot, Self::Error> {
+        self.opening_snapshot(target, None).await
+    }
+
+    fn snapshot_owner(
+        snapshot: &Self::Snapshot,
+        target: &ResourceTarget,
+    ) -> Result<ResourceOwner, Self::Error> {
+        Ok(snapshot.scope(target)?.owner)
+    }
 }
 
 impl ResourceAccessService {
@@ -73,6 +95,22 @@ impl ResourceAccessService {
         envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
     ) -> Result<bool, ResourceAccessStoreError> {
         self.store.manual_startup_command_is_current(envelope).await
+    }
+
+    pub(crate) async fn authorize_guild_launch(
+        &self,
+        owner: &SubjectId,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        let authorized =
+            guild_launch::authorize_guild_launch(self, owner, target, capability).await?;
+        Ok(AuthorizedResource {
+            snapshot: authorized.snapshot,
+            decision: authorized.decision,
+            caller: authorized.caller,
+            binding: None,
+        })
     }
 
     pub(crate) fn for_control_receipt(&self) -> Self {

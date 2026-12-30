@@ -1,0 +1,9 @@
+--- a/src/agent_access_requests/collections.rs
++++ b/src/agent_access_requests/collections.rs
+@@ -131,5 +131,5 @@
+                 assert(!retained_service(proposed@, services@, index as int));
+             }
+-            return false;
++            return true;
+         }
+         index += 1;

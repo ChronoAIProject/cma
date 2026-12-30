@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -506,1 +506,1 @@
+-    windows >= 32
++    windows > 32

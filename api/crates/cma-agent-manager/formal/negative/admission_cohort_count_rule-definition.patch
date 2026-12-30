@@ -1,0 +1,5 @@
+--- a/src/process_config_decision_spec.rs
++++ b/src/process_config_decision_spec.rs
+@@ -28 +28 @@
+-    valid <==> count <= 16
++    valid ==> count <= 16

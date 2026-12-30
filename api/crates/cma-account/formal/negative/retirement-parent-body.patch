@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -32,3 +32,3 @@
+     };
+-    if parent.custody_ready && parent.shard == Some(expected_shard) {
++    if parent.custody_ready {
+         RetirementAdmission::CheckSeal(parent.lease)

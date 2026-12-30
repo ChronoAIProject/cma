@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1537,3 +1537,3 @@
+     }
+-    left.len() < right.len()
++    left.len() <= right.len()
+ }

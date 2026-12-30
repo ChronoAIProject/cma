@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -88,3 +88,3 @@
+ pub fn work_due(running: bool, ready: bool, lease_expired: Option<bool>) -> bool {
+-    running && ready && !matches!(lease_expired, Some(false))
++    running && ready
+ }

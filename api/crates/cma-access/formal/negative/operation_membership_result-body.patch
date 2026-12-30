@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -927,6 +927,6 @@
+ pub fn membership_in_operation(window: Option<(bool, bool)>) -> bool {
+     match window {
+         None => true,
+-        Some((started, observed_since_start)) => started && observed_since_start,
++        Some((started, observed_since_start)) => observed_since_start,
+     }
+ }

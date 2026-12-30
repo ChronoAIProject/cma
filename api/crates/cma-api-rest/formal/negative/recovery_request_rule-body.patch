@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -388,3 +388,3 @@
+ pub fn recovery_request_allowed(path: &[u8], agent: &[u8], evidence_valid: bool) -> bool {
+-    crate::entity_tag_equal(path, agent) && evidence_valid
++    evidence_valid
+ }

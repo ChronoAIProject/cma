@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -508,3 +508,4 @@
+ pub open spec fn guild_share_refresh_result(share_version: u64, grant_version: Option<u64>, result: bool) -> bool {
+-    result == (grant_version is Some && share_version < grant_version->0)
++    !(grant_version is Some && share_version == grant_version->0) ==>
++        result == (grant_version is Some && share_version < grant_version->0)
+ }

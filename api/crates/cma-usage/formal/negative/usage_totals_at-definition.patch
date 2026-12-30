@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -25,5 +25,5 @@
+ pub open spec fn totals_at_rule(state: &SandboxUsage, now: u64, result: Result<UsageTotals, UsageError>) -> bool {
+     if now < state.last_observed_at {
+-        result == Err(UsageError::InvalidTime)
++        result == Err(UsageError::InvalidTime) || result == Ok(state.totals)
+     } else {
+         let seconds = (now - state.last_observed_at) as u64;

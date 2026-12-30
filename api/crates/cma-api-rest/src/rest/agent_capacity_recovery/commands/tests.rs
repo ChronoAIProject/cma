@@ -5,6 +5,7 @@ use axum::{
     http::{header, Method, Request},
 };
 use layer2_core::{
+    resource_access::CredentialSource,
     sandbox::{
         agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryPhase, RecoveryTarget},
         agent_capacity_recovery::{commands::RecoveryStatus, CapacityRecoveryDisposition},
@@ -182,6 +183,57 @@ async fn accepted_resume_bypasses_disabled_admission_and_redacts_native_facts() 
         *commands.calls.lock().unwrap(),
         ["admit", "resume", "resume"]
     );
+}
+
+#[tokio::test]
+async fn recorded_resume_exposes_only_the_original_receipt_and_admitted_retry_time() {
+    let commands = Arc::new(Commands::new());
+    let router = router(commands.clone());
+    let original = original();
+    let mut admitted = completed();
+    admitted.phase = RecoveryPhase::Admitted;
+    admitted.completed_at = None;
+    admitted.ready_at = "2026-11-11T00:01:00Z".into();
+    admitted.validate().unwrap();
+
+    *commands.result.lock().unwrap() = Ok(CommitOutcome::Recorded(admitted.clone()));
+    let (status, receipt) = response(&router, request("resume", json!(original))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        receipt,
+        json!({
+            "outcome": "recorded",
+            "operation_key": original.key().unwrap(),
+            "phase": "admitted",
+            "attempts": 1,
+            "retry_at": "2026-11-11T00:01:00Z",
+            "completed_at": null,
+        })
+    );
+
+    let mut foreign = admitted.clone();
+    foreign.request.failure_seq += 1;
+    foreign.validate().unwrap();
+    let mut changed_time = admitted.clone();
+    changed_time.request.requested_at = "2026-11-11T00:00:01Z".into();
+    changed_time.validate().unwrap();
+    assert_eq!(changed_time.request.key().unwrap(), original.key().unwrap());
+
+    let mut missing_key = admitted.clone();
+    missing_key.request.creation_key.clear();
+    assert!(missing_key.request.key().is_err());
+    let mut invalid = admitted;
+    invalid.revision = 0;
+    assert!(invalid.validate().is_err());
+    for work in [foreign, changed_time, missing_key, invalid] {
+        *commands.result.lock().unwrap() = Ok(CommitOutcome::Recorded(work));
+        let (status, problem) = response(&router, request("resume", json!(original))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "capacity_recovery_conflict");
+        assert!(problem.get("operation_key").is_none());
+        assert!(problem.get("retry_at").is_none());
+    }
+    assert_eq!(*commands.calls.lock().unwrap(), ["resume"; 5]);
 }
 
 #[tokio::test]

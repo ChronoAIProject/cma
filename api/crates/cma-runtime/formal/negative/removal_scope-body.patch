@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -309,1 +309,1 @@
+-        if started {
++        if !started {

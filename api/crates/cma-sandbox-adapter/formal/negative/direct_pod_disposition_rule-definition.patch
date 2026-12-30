@@ -1,0 +1,9 @@
+--- a/src/native_ownership/direct_pod_spec.rs
++++ b/src/native_ownership/direct_pod_spec.rs
+@@ -16,5 +16,5 @@
+     match result {
+         DirectPodDisposition::OutsideNamespace => !in_scope,
+-        DirectPodDisposition::Captured => in_scope && captured,
++        DirectPodDisposition::Captured => captured,
+         DirectPodDisposition::MemberOwned => in_scope && !captured && member_owned,
+         DirectPodDisposition::Unrelated => in_scope && !captured && !member_owned,

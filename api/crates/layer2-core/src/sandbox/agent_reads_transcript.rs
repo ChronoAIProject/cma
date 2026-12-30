@@ -244,13 +244,12 @@ pub struct AgentTranscriptPageRequest {
 }
 impl AgentTranscriptPageRequest {
     pub fn validate(&self) -> Result<(), super::AgentReadError> {
-        if self.limit == 0
-            || self.limit > 32
-            || self.turn.is_some() != self.after.is_some()
-            || self.turn.is_some() != self.through.is_some()
-            || self.turn == Some(0)
-            || self.after.zip(self.through).is_some_and(|(a, b)| a >= b)
-        {
+        if !cma_conversation_domain::transcript_page::valid_transcript_page(
+            self.turn,
+            self.after,
+            self.through,
+            self.limit,
+        ) {
             return Err(super::AgentReadError::InvalidPage);
         }
         Ok(())

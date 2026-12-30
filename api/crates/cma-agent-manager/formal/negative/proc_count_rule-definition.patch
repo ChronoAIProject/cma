@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -32,1 +32,1 @@
+-        Some(_) => !extra && count == value,
++        Some(_) => !extra,

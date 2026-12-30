@@ -1,0 +1,6 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -42,3 +42,2 @@
+ ) -> bool {
+-    &&& result is ReturnRevival ==> revival
+     &&& result is Execute ==> !revival && !continuation

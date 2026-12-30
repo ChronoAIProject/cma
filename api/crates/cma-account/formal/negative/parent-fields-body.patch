@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -63,3 +63,3 @@
+         claim_field,
+-        "credential_issuance_fence",
++        "purge_after",
+     ]

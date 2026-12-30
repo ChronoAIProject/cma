@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -136,5 +136,5 @@
+         }
+     }
+-    if !may_start || permit.is_some() || !probe_due || !reselect_due {
++    if !may_start || permit.is_some() || !probe_due {
+         ClosedAdmission::Hold
+     } else {

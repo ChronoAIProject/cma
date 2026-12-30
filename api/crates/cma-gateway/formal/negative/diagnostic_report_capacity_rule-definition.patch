@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -34,3 +34,3 @@
+     match result {
+-        Some(remaining) => remaining as int + overhead == maximum as int,
++        Some(remaining) => remaining as int + overhead <= maximum as int,
+         None => maximum < overhead,

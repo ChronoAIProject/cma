@@ -2,7 +2,7 @@
 //!
 //! Process transport, authentication, durable infrastructure and protection.
 
-use std::{collections::BTreeSet, net::SocketAddr, num::NonZeroU32, time::Duration};
+use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
 
 use axum::http::HeaderValue;
 use ipnet::IpNet;
@@ -10,89 +10,82 @@ use layer2_core::ServiceId;
 
 use crate::{auth::AuthMode, store::AuthEncryptionKey};
 
-mod access_migration;
-mod access_origins;
 pub(crate) use access_origins::retained as parse_agent_access_retained_origins;
+use cma_agent_manager::config::{access_migration, access_origins};
 mod access_snapshot;
-mod activity;
-mod lifecycle_failure;
-mod startup_schema;
+use cma_agent_manager::config::account_deletion;
+use cma_agent_manager::config::activity;
+use cma_agent_manager::config::lifecycle_failure;
+use cma_agent_manager::config::startup_schema;
 pub(crate) use startup_schema::StartupSchemaMode;
-mod account_deletion;
 mod control_admission;
 mod creation_outcomes;
-mod legal_terms;
+use cma_agent_manager::config::admission_log;
+use cma_agent_manager::config::legal_terms;
 pub(crate) use control_admission::ControlAdmissionConfig;
 pub(crate) use creation_outcomes::CreationOutcomesConfig;
-mod admission_log;
-mod anonymous_public;
 mod auth_mode;
 mod debug;
-mod global_admission;
+use cma_agent_manager::config::global_admission;
 mod guild;
 mod guild_launch;
 pub(crate) mod guild_runtime;
 pub(crate) mod guild_service;
-mod http_connections;
+use cma_agent_manager::config::http_connections;
 pub(crate) mod identity_events;
-mod provider_tool_relay;
-mod public_owner_sandbox_limit;
 pub(crate) use access_migration::{parse as parse_agent_access_migration, AgentAccessMigration};
+use cma_agent_manager::config::provider_tool_relay;
+use cma_agent_manager::config::public_owner_sandbox_limit;
 #[cfg(test)]
-pub(crate) use anonymous_public::AnonymousPublicConfig;
+pub(crate) use cma_agent_manager::config::AnonymousPublicConfig;
 pub(crate) use provider_tool_relay::ProviderToolRelay;
-mod agent_manager;
 mod agent_sandbox;
-pub(crate) use agent_manager::AgentManagerReplicas;
-mod execution;
-mod gateway;
+pub(crate) use cma_agent_manager::config::agent_manager::AgentManagerReplicas;
+use cma_agent_manager::config::execution;
+use cma_agent_manager::config::gateway;
 mod home;
 mod nyxid;
-mod oauth_resource;
+use cma_agent_manager::config::oauth_resource;
 mod profiles;
-mod public_streams;
-mod rate_default_lease;
-mod rate_limits;
-pub use rate_limits::RateLimitConfig;
+use cma_agent_manager::config::public_streams;
+pub use cma_agent_manager::config::RateLimitConfig;
 mod inspection_refusal;
 pub(crate) use inspection_refusal::InspectionRefusalControl;
 mod relay_capacity;
-mod repository_runtime_images;
+use cma_agent_manager::config::repository_runtime_images;
 mod runtime;
-mod staging_sandbox;
+use cma_agent_manager::config::staging_sandbox;
 mod startup_failure_fixture;
-pub(crate) mod suggestion_control;
+pub(crate) use cma_agent_manager::config::suggestion_control;
 pub(crate) use runtime::deployment_id_from_lookup;
 pub(crate) use staging_sandbox::StagingSandboxControls;
 mod runtime_capacity;
-mod runtime_migration;
+use cma_agent_manager::config::runtime_migration;
 mod shell_settings;
 pub(crate) use relay_capacity::RelayCapacityConfig;
 pub(crate) use shell_settings::{BackendFreeConfig, StartupConfig};
 
-mod feature_switches;
-mod migration;
-pub(crate) use migration::{migration_flag, migration_lookup};
+use cma_agent_manager::config::feature_switches;
+pub(crate) use cma_agent_manager::config::migration::{migration_flag, migration_lookup};
 mod features;
-mod quiet_output;
 pub(crate) mod task_audit;
-mod task_experience;
+use cma_agent_manager::config::bot_father;
+use cma_agent_manager::config::browser_session;
+use cma_agent_manager::config::task_experience;
 pub(crate) use cma_auth::service_config::ServiceAuthorizationConfig;
 pub(crate) use features::home_backup::HomeBackupConfig;
 pub(crate) use features::{FeatureFlags, ManagedMachineUpdates};
 pub(crate) use gateway::GatewayConfig;
-mod bot_father;
-mod browser_session;
 mod documents;
 pub(crate) mod report_views;
-mod sandbox_billing;
+use cma_agent_manager::config::sandbox_billing;
 mod sandbox_usage_export;
 pub(crate) use sandbox_usage_export::UsageCaptureConfig;
 pub(crate) mod sandbox_metrics;
-mod usage_billing;
+use cma_agent_manager::config::usage_billing;
 mod usage_transport;
 pub(crate) use bot_father::BotFatherConfig;
-pub(crate) use documents::DocumentStorageConfig;
+pub(crate) use documents::{from_lookup as document_storage_config, DocumentStorageConfig};
 pub(crate) use profiles::DefaultProfileConfig;
 pub(crate) use runtime::{canary as runtime_canary, RuntimeConfig};
 pub(crate) use sandbox_billing::SandboxBillingConfig;
@@ -111,15 +104,6 @@ pub(crate) const REQUIRED_BASELINE_SERVICES: &[&str] = &["chrono-llm-public", "o
 const DEFAULT_BASELINE_SERVICES: &str = "chrono-llm-public,ornn-api";
 const DEFAULT_TRUSTED_PROXY_HOPS: usize = 1;
 const MAX_TRUSTED_PROXY_HOPS: usize = 16;
-const MINIMUM_HEALTH_REQUESTS_PER_MINUTE: u32 = 30;
-const PINNED_CLOUDFLARE_PROXY_CIDRS: &str = concat!(
-    "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,",
-    "141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,",
-    "197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,",
-    "104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,",
-    "2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,",
-    "2a06:98c0::/29,2c0f:f248::/32",
-);
 
 /// TCP peers allowed to provide the load balancer's client-address chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,7 +338,7 @@ impl Config {
             auth_mode,
             nyxid_public_url,
         } = shell_settings::authentication(&mut lookup, &public_url)?;
-        let document_storage = DocumentStorageConfig::from_lookup(&mut lookup)?;
+        let document_storage = document_storage_config(&mut lookup)?;
         if agent_access_transport_migration.is_some() && document_storage.is_none() {
             return Err(
                 "CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION requires managed document context".into(),
@@ -469,16 +453,18 @@ impl Config {
     }
 }
 
-#[path = "config_validation.rs"]
-mod validation;
-use validation::{
+use cma_agent_manager::config::config_validation::{
     parse_canonical_https_origin, parse_networks, parse_service_ids, parse_u64, parse_usize,
-    positive_u32, required, strict_env, validate_cloudflare_networks, validate_mongodb_uri,
-    validate_origin, value_or,
+    required, strict_env, validate_cloudflare_networks, validate_mongodb_uri, validate_origin,
+    value_or,
 };
 
 #[cfg(test)]
 mod interface_feature_tests;
+#[cfg(test)]
+mod move_contract_tests;
+#[cfg(test)]
+mod process_config_tests;
 #[cfg(test)]
 pub(crate) mod test_fixture;
 #[cfg(test)]

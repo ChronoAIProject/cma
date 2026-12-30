@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -506,3 +506,2 @@
+     &&& (result.is_some() <==> principal_valid && caller_matches)
+-    &&& (result.is_some() ==> result.unwrap() == context)
+ }

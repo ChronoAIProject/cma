@@ -1206,7 +1206,7 @@ mod b1_mongo_contracts {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &layer2_core::profiles::PublicValueTestScanner([]),
             )
             .await
             .unwrap();
@@ -1636,9 +1636,16 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
-        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
-        fenced_rollback::assert_takeover_precedes_receiver_confirmation(&fixture).await;
-        fixture.drop_database().await;
+        for (member, epoch) in [("fixture-owner-a", 1), ("fixture-successor", 2)] {
+            let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
+            assert_eq!(fixture.ctx.lease.owner_member, "fixture-owner-a");
+            assert_eq!(fixture.ctx.owner_epoch, 1);
+            fenced_rollback::assert_takeover_precedes_receiver_confirmation(
+                &fixture, member, epoch,
+            )
+            .await;
+            fixture.drop_database().await;
+        }
 
         for (member, epoch) in [("fixture-owner-a", 1), ("fixture-owner-b", 2)] {
             let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;

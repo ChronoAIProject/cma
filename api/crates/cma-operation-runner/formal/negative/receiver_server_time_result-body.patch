@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -95,3 +95,3 @@
+     let elapsed = if elapsed_ms > i64::MAX as u128 {
+-        i64::MAX
++        return i64::MAX;
+     } else {

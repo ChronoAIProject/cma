@@ -1,0 +1,15 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -225,8 +225,10 @@
+ pub open spec fn heartbeat_episode_start_result(
+     retained: bool, generation: u64, result: HeartbeatEpisodeStart,
+ ) -> bool {
+-    &&& (result is Keep <==> retained)
+-    &&& (result is Exhausted <==> !retained && generation == u64::MAX)
++    &&& ((!(retained && generation == u64::MAX)) ==> (
++        (result is Keep <==> retained)
++        && (result is Exhausted <==> !retained && generation == u64::MAX)
++    ))
+     &&& (result is Start <==> !retained && generation < u64::MAX)
+     &&& (result matches HeartbeatEpisodeStart::Start(next) ==> next as int == generation as int + 1)
+ }

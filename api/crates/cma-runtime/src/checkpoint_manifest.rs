@@ -44,7 +44,7 @@ pub(crate) struct ManifestEntry {
     pub offset: Option<u64>,
 }
 
-// formal: blocked — Traverse filesystem entries and advance the checked archive offset. | checkpoint_payload_contract
+// formal: blocked — Read std::fs directory entries and symlink metadata around the checked payload bound. | checkpoint_payload_contract
 pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
     let exclusions = validate_exclusions(exclusions)?;
     let root_metadata =
@@ -289,7 +289,7 @@ fn symlink_entry(path: String, mode: u32, target: &str) -> ManifestEntry {
     }
 }
 
-// formal: blocked — Apply checked offsets to the file variants in the archive. | checkpoint_payload_contract
+// formal: blocked — Update Serde manifest entries with offsets from the checked payload rule. | checkpoint_payload_contract
 fn assign_offsets(entries: &mut [ManifestEntry]) -> Result<()> {
     let mut offset = 0_u64;
     for entry in entries
@@ -302,7 +302,7 @@ fn assign_offsets(entries: &mut [ManifestEntry]) -> Result<()> {
     Ok(())
 }
 
-// formal: blocked — Map the checked offset refusal to the existing manifest error. | checkpoint_payload_contract
+// formal: blocked — Convert the checked arithmetic refusal into an archive RuntimeError. | checkpoint_payload_contract
 fn extend_payload(offset: u64, len: u64) -> Result<u64> {
     checkpoint_payload(offset, len, MAX_PAYLOAD_BYTES).map_err(|refusal| match refusal {
         PayloadRefusal::Overflow => invalid("checkpoint payload overflows"),

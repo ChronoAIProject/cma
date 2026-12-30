@@ -1,0 +1,7 @@
+--- a/src/rules/quota_cli.rs
++++ b/src/rules/quota_cli.rs
+@@ -74,3 +74,3 @@
+     let bytes = name.as_bytes();
+-    if bytes.is_empty() || bytes.len() > 63 {
++    if bytes.is_empty() || bytes.len() > 64 {
+         return Err("invalid database name");

@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -205,3 +205,2 @@
+ pub open spec fn activity_filter_query_rule(query: ActivityQuery, result: ActivityQuery) -> bool {
+-    &&& result.actor == query.actor
+     &&& result.action == query.action

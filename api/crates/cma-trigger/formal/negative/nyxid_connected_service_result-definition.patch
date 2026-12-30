@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1126,3 +1126,3 @@
+     let slug_nonblank = launch_text_has_nonblank(slug);
+-    &&& !slug_nonblank ==> !result
++    &&& slug@.len() == 0 ==> !result
+     &&& slug_nonblank ==> nyxid_provider_id_result(id,bytes,result)

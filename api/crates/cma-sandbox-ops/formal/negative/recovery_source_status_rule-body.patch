@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -68,1 +68,1 @@
+-    if boot != original {
++    if boot != original && !restore_pending {

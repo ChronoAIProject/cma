@@ -444,8 +444,9 @@ impl SandboxReceiverCustody for WaitingReceiver {
 
 pub(in crate::sandbox::worker_tests) async fn assert_takeover_precedes_receiver_confirmation(
     fixture: &Fixture,
+    member: &str,
+    expected_epoch: u64,
 ) {
-    let member = "fixture-successor";
     let (router, routing) = routing(fixture, member);
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -468,7 +469,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_takeover_precedes_receiver_
         let successor = read_operation(&fixture.store, &fixture.ctx).await;
         assert_eq!(successor.lease.op_fence, fixture.ctx.lease.op_fence + 1);
         assert_eq!(successor.lease.owner_member, member);
-        assert_eq!(successor.owner_epoch, fixture.ctx.owner_epoch + 1);
+        assert_eq!(successor.owner_epoch, expected_epoch);
         assert_eq!(successor.lease.op_id, fixture.ctx.lease.op_id);
         assert_eq!(
             successor.lease.deadline_at_ms,

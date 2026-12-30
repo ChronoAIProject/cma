@@ -1,0 +1,7 @@
+--- a/src/rules/transactions.rs
++++ b/src/rules/transactions.rs
+@@ -118,3 +118,3 @@
+     match (planned, deleted) {
+-        (1, Some(1)) => Ok(()),
++        (1, Some(_)) => Ok(()),
+         (1, _) => Err(DocumentError::Corrupt),

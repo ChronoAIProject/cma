@@ -1,5 +1,6 @@
 //! Cleanup also covers claims that never reached runtime admission. The caller
 //! persists every newly discovered identity before allowing deletion effects.
+use cma_sandbox_adapter::{cleanup_member_action, CleanupMemberAction};
 use kube::{
     api::{DeleteParams, Preconditions, PropagationPolicy},
     ResourceExt,
@@ -243,11 +244,16 @@ impl AgentSandboxPools {
                     continue;
                 };
                 self.cleanup_member(&actual, claim)?;
-                if actual.uid().as_deref() != Some(&member.uid) {
-                    return Err(rejected("native cleanup member UID changed"));
-                }
-                if actual.metadata.deletion_timestamp.is_some() {
-                    continue;
+                match cleanup_member_action(
+                    actual.metadata.uid.as_deref(),
+                    &member.uid,
+                    actual.metadata.deletion_timestamp.as_ref(),
+                ) {
+                    CleanupMemberAction::Replaced => {
+                        return Err(rejected("native cleanup member UID changed"));
+                    }
+                    CleanupMemberAction::AlreadyTerminating => continue,
+                    CleanupMemberAction::Delete => (),
                 }
                 let params = DeleteParams {
                     propagation_policy: Some(PropagationPolicy::Foreground),

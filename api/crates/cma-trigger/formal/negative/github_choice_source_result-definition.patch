@@ -1,0 +1,13 @@
+--- a/src/nyxid/github/choices_rules_spec.rs
++++ b/src/nyxid/github/choices_rules_spec.rs
+@@ -29,5 +29,7 @@
+ pub open spec fn github_choice_source_result(personal:bool, organization:bool, result:GitHubChoiceSource) -> bool {
+-    &&& (result is Personal) == personal
+-    &&& (result is Organization) == (!personal && organization)
+-    &&& (result is Unknown) == (!personal && !organization)
++    personal || organization ==> {
++        &&& (result is Personal) == personal
++        &&& (result is Organization) == (!personal && organization)
++        &&& (result is Unknown) == (!personal && !organization)
++    }
+ }

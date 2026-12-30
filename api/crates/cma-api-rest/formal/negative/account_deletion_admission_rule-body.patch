@@ -1,0 +1,19 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -243,12 +243,12 @@
+     body: Result<B, E>,
+ ) -> Result<(Option<A>, String, B), AccountDeletionAdmissionError<E>> {
++    let key = match key {
++        Ok(key) => key,
++        Err(error) => return Err(AccountDeletionAdmissionError::Key(error)),
++    };
+     let AccountDeletionAuthority::CheckOwner(evidence) =
+         account_deletion_authority(binding_key, evidence)
+     else {
+         return Err(AccountDeletionAdmissionError::OwnerSessionRequired);
+-    };
+-    let key = match key {
+-        Ok(key) => key,
+-        Err(error) => return Err(AccountDeletionAdmissionError::Key(error)),
+     };
+     match body {

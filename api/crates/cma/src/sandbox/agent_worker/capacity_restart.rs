@@ -2,21 +2,14 @@
 //! revision with no capacity-recovery carrier or surviving publication.
 use super::{recovery::RestrictedRecoveryRuntime, AgentWorker};
 use crate::store::agent_capacity_recovery::{RecoveryService, RestartDecision};
+use cma_sandbox_ops::agent_worker::capacity_reconnect::reconnect_retained_capacity;
+use cma_sandbox_ops::agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence;
+pub(crate) use cma_sandbox_ops::agent_worker::capacity_reconnect_rules::ReconnectAction;
 use layer2_core::{
-    sandbox::agent_capacity_recovery::{
-        ports::{CapacityRecoveryRuntime, CommitOutcome, RecoveryError},
-        state::RecoveryPhase,
-    },
+    sandbox::agent_capacity_recovery::ports::{CapacityRecoveryRuntime, RecoveryError},
     AgentId,
 };
 use std::sync::Arc;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReconnectAction {
-    Ordinary { expected_revision: u64 },
-    Recovered,
-    Deferred,
-}
 
 #[async_trait::async_trait]
 pub(crate) trait CapacityRecoveryReconnect: Send + Sync {
@@ -42,28 +35,20 @@ impl<R: CapacityRecoveryRuntime> RecoveryReconnect<R> {
 #[async_trait::async_trait]
 impl<R: CapacityRecoveryRuntime> CapacityRecoveryReconnect for RecoveryReconnect<R> {
     async fn route(&self, id: &AgentId) -> Result<ReconnectAction, RecoveryError> {
-        match self.service.restart_decision(id).await? {
+        let evidence = match self.service.restart_decision(id).await? {
             RestartDecision::Ordinary { expected_revision } => {
-                Ok(ReconnectAction::Ordinary { expected_revision })
+                CapacityReconnectEvidence::Ordinary { expected_revision }
             }
-            RestartDecision::Deferred => Ok(ReconnectAction::Deferred),
-            RestartDecision::Completed(request) => {
-                // The route decision grants no authority. This entry obtains
-                // fresh accepted-work authority before and after native IO.
-                Ok(
-                    match self
-                        .service
-                        .run_accepted(&self.runtime, &request, &self.holder)
-                        .await?
-                    {
-                        CommitOutcome::Recorded(work) if work.phase == RecoveryPhase::Completed => {
-                            ReconnectAction::Recovered
-                        }
-                        _ => ReconnectAction::Deferred,
-                    },
-                )
-            }
-        }
+            RestartDecision::Deferred => CapacityReconnectEvidence::Deferred,
+            RestartDecision::Completed(request) => CapacityReconnectEvidence::Completed(request),
+        };
+        // The accepted path rechecks current work authority around native IO.
+        reconnect_retained_capacity(evidence, |request| async move {
+            self.service
+                .run_accepted(&self.runtime, &request, &self.holder)
+                .await
+        })
+        .await
     }
 }
 

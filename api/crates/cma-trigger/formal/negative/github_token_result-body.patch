@@ -1,0 +1,6 @@
+--- a/src/nyxid/github/rules.rs
++++ b/src/nyxid/github/rules.rs
+@@ -25,2 +25,3 @@
+     };
++    if dot && value == b".." { return true; }
+     if value.is_empty() || value.len() > maximum || dot && (value == b"." || value == b"..") {

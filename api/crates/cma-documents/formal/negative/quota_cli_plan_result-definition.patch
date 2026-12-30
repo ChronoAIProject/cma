@@ -1,0 +1,7 @@
+--- a/src/rules/quota_cli_spec.rs
++++ b/src/rules/quota_cli_spec.rs
+@@ -22,3 +22,3 @@
+         Ok(plan) => {
+-            &&& plan.dry_run == (install && arguments[2]@ == "--dry-run"@)
++            &&& !plan.dry_run || (install && arguments[2]@ == "--dry-run"@)
+             &&& match plan.action {

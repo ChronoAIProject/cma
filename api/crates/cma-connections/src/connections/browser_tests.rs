@@ -3,18 +3,14 @@ use crate::connections::{
     subscription_store::{PendingLogin, SubscriptionRecord, SubscriptionStore},
     SubscriptionError,
 };
+use cma_types::{Authorization, SubjectId};
 use layer2_core::trigger_domain::{
     BrokerHandoff, ServiceConnectionError, ServiceConnectionMetadata, ServiceRequirement,
 };
-use layer2_core::{Authorization, SubjectId};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
 };
-
-#[cfg(test)]
-#[path = "subscription_caller_tests.rs"]
-mod subscription_callers;
 
 struct Targets;
 
@@ -134,7 +130,7 @@ impl ServiceConnectionBroker for Broker {
         Ok(BrokerHandoff {
             external_id: intent.into(),
             hosted_url: "https://nyx.example/connect/test".into(),
-            expires_at: layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
+            expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
         })
     }
     async fn handoff_state(
@@ -210,9 +206,36 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
         caller,
     )
 }
+#[cfg(feature = "test-support")]
+pub struct SubscriptionCallerFixture {
+    broker: Arc<Broker>,
+    store: Arc<Store>,
+}
+
+#[cfg(feature = "test-support")]
+impl SubscriptionCallerFixture {
+    pub fn set_intent(&self, intent: String) {
+        self.store.0.lock().unwrap().pending.as_mut().unwrap().intent = intent;
+    }
+
+    pub fn starts(&self) -> usize {
+        self.broker.starts.load(Ordering::SeqCst)
+    }
+
+    pub fn pending_state(&self) -> BrokerHandoffState {
+        self.store.0.lock().unwrap().pending.as_ref().unwrap().state
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn subscription_caller_fixture() -> (BrowserConnections, SubscriptionCallerFixture) {
+    let (service, broker, store, _) = fixture();
+    (service, SubscriptionCallerFixture { broker, store })
+}
+
 fn target() -> ConnectionTarget {
     ConnectionTarget::Agent {
-        id: layer2_core::AgentId("agent".into()),
+        id: cma_types::AgentId("agent".into()),
     }
 }
 
@@ -490,7 +513,7 @@ async fn full_connection_check_overlaps_both_reads_only_after_target_authorizati
         &caller,
         CheckRequest {
             target: ConnectionTarget::Sandbox {
-                id: layer2_core::SandboxId("sandbox".into()),
+                id: cma_types::SandboxId("sandbox".into()),
             },
             active: None,
         },

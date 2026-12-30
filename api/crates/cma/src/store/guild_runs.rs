@@ -9,7 +9,7 @@
 //!
 //! `expire_at` removes a document whether or not anything works on it, a
 //! fixed time after the workspace last confirmed the work.
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     work::{
         work_event_text, GuildQuestion, GuildQuestionState, GuildRun, GuildRunChange, GuildRunEnd,
         GuildRunEnding, GuildRunHold, GuildRunOpening, GuildRunPhase, GuildRunStore, GuildTokens,

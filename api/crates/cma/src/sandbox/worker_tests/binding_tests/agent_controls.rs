@@ -19,6 +19,7 @@ use crate::store::{
     MongoSandboxStore,
 };
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::{sandbox_shard_id, OutboxStatus};
 use layer3_adapter::owner_protocol::{
@@ -66,7 +67,7 @@ impl Fixture {
                     agent_effort: ThinkingEffort::Medium,
                 },
                 BOUNDS,
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

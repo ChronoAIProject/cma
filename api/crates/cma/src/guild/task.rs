@@ -23,7 +23,7 @@
 //!   is saved for it here, so there is nothing of its own to give back.
 //! - `extensions`, on the work item and on the department: data that
 //!   belongs to some other product. It says nothing to the Agent.
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask, GuildTaskReply,
 };
 use serde_json::Value;

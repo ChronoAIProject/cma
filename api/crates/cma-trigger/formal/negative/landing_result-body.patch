@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -64,3 +64,3 @@
+ pub fn record_landing_consent(explicit_start: bool, publisher_review: bool) -> bool {
+-    explicit_start && !publisher_review
++    explicit_start || !publisher_review
+ }

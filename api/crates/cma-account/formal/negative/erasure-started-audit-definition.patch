@@ -1,0 +1,12 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -263,5 +263,5 @@
+     &&& result.sequence == sequence
+-    &&& result.kind == ErasureEventKind::Started
+-}
+-
+-}
++    &&& (sequence == 9 || result.kind == ErasureEventKind::Started)
++}
++
++}

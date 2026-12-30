@@ -11,7 +11,11 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+loom = "=0.7.2"
 serde_json.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "shared"
@@ -99,7 +103,7 @@ text = "Choose a product action when a switch is stale."
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cma-auth", "cmaeg", "cma-api-rest", "layer1-public", "layer2-core"]
+crates = ["cma", "cma-auth", "cmaeg", "cma-api-rest", "layer1-public", "layer2-core", "cma-platform"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

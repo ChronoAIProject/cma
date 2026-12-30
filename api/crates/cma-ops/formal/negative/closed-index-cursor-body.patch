@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -146,3 +146,3 @@
+ pub fn closed_index_cursor(id: i64) -> bool {
+-    id == 0
++    id <= 0
+ }

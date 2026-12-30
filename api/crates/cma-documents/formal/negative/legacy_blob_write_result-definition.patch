@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1164,3 +1164,3 @@
+ pub open spec fn legacy_blob_write_result(generation: u64, result: Result<(),DocumentError>) -> bool {
+-    result == if generation == 1 { Ok(()) } else { Err(DocumentError::Unavailable) }
++    result == if generation >= 1 { Ok(()) } else { Err(DocumentError::Unavailable) }
+ }

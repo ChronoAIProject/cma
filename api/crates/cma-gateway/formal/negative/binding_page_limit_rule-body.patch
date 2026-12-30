@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn binding_page_limit(limit: u16) -> Result<i64, &'static str> {
+-    if (1..=200).contains(&limit) {
++    if (1..=199).contains(&limit) {
+         Ok(i64::from(limit))

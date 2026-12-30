@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -212,1 +212,1 @@
+-        let alias = same_bytes(kind, b"setup"@) && same_bytes(operation, credentials);
++        let alias = same_bytes(operation, credentials);

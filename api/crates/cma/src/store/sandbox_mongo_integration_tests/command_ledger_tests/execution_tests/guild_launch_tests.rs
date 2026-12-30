@@ -7,18 +7,19 @@ use crate::store::{
     guild_launch::{GRANTS, USES},
     guild_shares::COLLECTION as SHARES,
 };
+use cma_trigger::guild_shares::{
+    launch::{
+        refusal, GuildLaunchAdmission, GuildLaunchCommandAuthorizer, GuildLaunchGrant,
+        GuildLaunchGrantRequest, GuildLaunchGrantService, GuildLaunchGrantStore, GuildLaunchPolicy,
+        GuildLaunchService, GuildLaunchStartError, GuildLaunchUse, GuildLaunchUseId,
+        GuildLaunchUseState,
+    },
+    GuildShare, GuildShareService, StoredAgents,
+};
+
 use layer2_core::{
     account_deletion::{AccountDeletionStore, AccountStanding, AvailableAccounts},
     account_presence::KnownAccounts,
-    guild_shares::{
-        launch::{
-            refusal, GuildLaunchAdmission, GuildLaunchCommandAuthorizer, GuildLaunchGrant,
-            GuildLaunchGrantRequest, GuildLaunchGrantService, GuildLaunchGrantStore,
-            GuildLaunchPolicy, GuildLaunchService, GuildLaunchStartError, GuildLaunchUse,
-            GuildLaunchUseId, GuildLaunchUseState,
-        },
-        GuildShare, GuildShareService, StoredAgents,
-    },
     sandbox::lifecycle::MajorOpKind,
 };
 use layer3_adapter::{ConversationUpdate, PromptResponse, TurnStopReason};
@@ -372,7 +373,7 @@ impl World {
     async fn admit(&self, key: &str) -> Result<GuildLaunchUse, GuildLaunchStartError> {
         self.process
             .launches
-            .admit(&self.share.share_id, WORKSPACE, key, TASK)
+            .admit_run(&self.share.share_id, WORKSPACE, key, TASK)
             .await
     }
 
@@ -650,7 +651,7 @@ async fn one_run_key_takes_one_start_counted_where_its_turn_begins() {
         world
             .process
             .launches
-            .admit(&world.share.share_id, WORKSPACE, "run-1", "Another task.")
+            .admit_run(&world.share.share_id, WORKSPACE, "run-1", "Another task.")
             .await,
         Err(GuildLaunchStartError::KeyConflict)
     );

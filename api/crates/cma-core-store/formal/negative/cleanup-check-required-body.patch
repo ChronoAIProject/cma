@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -797,3 +797,3 @@
+     match cleanup_gate(executing, admission_closed, has_command_claim) {
+-        CleanupGate::Refused => Err(()),
++        CleanupGate::Refused => Ok(false),
+         CleanupGate::CheckLegacyMutation => Ok(true),

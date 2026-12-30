@@ -9,6 +9,7 @@ publish.workspace = true
 test-support = ["tokio/test-util", "tracing-subscriber/json"]
 
 [dependencies]
+cma-platform.workspace = true
 cma-runtime-policy = { workspace = true }
 cma-service-auth = { path = "../cma-service-auth" }
 cma-types = { workspace = true }
@@ -66,6 +67,7 @@ items = [
     "ApiBearerCustody::new",
     "ApiBearerCustody::subject",
     "ApiBearerCustody::validate",
+    "custody_rules::is_header_safe_bearer_byte",
     "ProxyGrant",
     "ProxyGrant::assertion_id",
     "ProxyGrant::authorization",
@@ -1313,11 +1315,11 @@ text = "Put protocol route selection and response projection at the public inter
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-connections"]
+crates = ["cma", "cma-agent-manager", "cma-connections", "cma-gateway", "cma-sandbox-ops"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Compose Agent Manager authentication, credential dispatch, or caller evidence in cma."
+text = "Compose Agent Manager authentication, credential dispatch, or caller evidence in cma. The Agent Manager composition library uses shutdown coordination."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

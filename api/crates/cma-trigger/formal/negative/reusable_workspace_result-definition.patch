@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -524,3 +524,3 @@
+     let coherent = failed == (state is Failed) && ready != Some(false);
+-    result == (live && coherent
++    !removed ==> result == (live && coherent
+         && ((state is Preparing) ==> ready is None)

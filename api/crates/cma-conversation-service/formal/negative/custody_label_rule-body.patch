@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -114,3 +114,3 @@
+         CustodyFailure::Unavailable => "custody_unavailable",
+-        CustodyFailure::RenewalRequired => "custody_renewal_required",
++        CustodyFailure::RenewalRequired => "custody_revoked",
+     }

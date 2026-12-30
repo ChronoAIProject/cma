@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/repository_rules.rs
++++ b/src/nyxid/github/repository_rules.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    active && catalog_valid && scopes_valid
++    active && scopes_valid
+ }

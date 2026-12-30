@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn retirement_custody_rule(retired: bool, runtime_retained: bool, home_retained: bool, archive_holds: bool, result: bool) -> bool {
+-    !result <==> !retired || runtime_retained || home_retained || archive_holds
++    archive_holds || (!result <==> !retired || runtime_retained || home_retained)
+ }

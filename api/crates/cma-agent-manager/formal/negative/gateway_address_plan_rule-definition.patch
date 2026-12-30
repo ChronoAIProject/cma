@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision_spec.rs
++++ b/src/gateway_config_decision_spec.rs
+@@ -15 +15 @@
+-        GatewayAddressPlan::Refused => !disabled && !(have_base && have_public),
++        GatewayAddressPlan::Refused => !disabled,

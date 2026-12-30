@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -512,3 +512,4 @@
+ pub open spec fn guild_share_moved_result(grant_version: u64, observed: Option<(u64, bool)>, result: bool) -> bool {
+-    !result == (observed is Some && ((observed->0).0 < grant_version || (observed->0).1))
++    !(observed is Some && (observed->0).0 < grant_version) ==>
++        !result == (observed is Some && (observed->0).1)
+ }

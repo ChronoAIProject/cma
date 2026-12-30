@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -264,1 +264,1 @@
+-        let generation_matches = observed == required;
++        let generation_matches = observed.is_some() == required.is_some();

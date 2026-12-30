@@ -1,0 +1,6 @@
+--- a/src/descriptor_validity_spec.rs
++++ b/src/descriptor_validity_spec.rs
+@@ -23,2 +23,3 @@
+         ||| (name@ == "optional_duration_ns"@ && kind == Kind::OptionalDuration)
++        ||| (name@ == "optional_duration"@ && kind == Kind::OptionalDuration)
+     }

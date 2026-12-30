@@ -1,0 +1,8 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -407,4 +407,5 @@
+ ) -> Result<T, E> {
+     match timed {
++        Ok(Err(_)) => Err(unavailable),
+         Ok(command) => command,
+         Err(_) => Err(unavailable),

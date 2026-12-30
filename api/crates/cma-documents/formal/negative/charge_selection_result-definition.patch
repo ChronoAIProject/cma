@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1452,3 +1452,3 @@
+ pub open spec fn charge_selection_result(deleted: bool, object: Option<bool>, document: Option<bool>, usage: [u64; 3], limits: [u64; 3], source: &DocumentSourceReservation, enabled: bool, result: Result<Option<[ChargeEffect; 5]>, DocumentError>) -> bool {
+-    if deleted { result == Err(DocumentError::NotFound) }
++    if deleted { result == Ok(None) }
+     else if object == Some(true) { result == Ok(None) }

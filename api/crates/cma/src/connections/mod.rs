@@ -3,19 +3,23 @@
 use std::sync::Arc;
 
 use axum::{extract::FromRequestParts, http::request::Parts, Router};
-use cma_connections::{
-    BrowserConnections, ConnectionSandboxStore, ConsentCaller, StoredConnectionTargets,
-};
+use cma_connections::{BrowserConnections, ConsentCaller, StoredConnectionTargets};
 use layer1_public::{AuthenticatedCaller, AuthenticatedResourceCaller};
-use layer2_core::{
-    account_deletion::OwnerSessionAuthority, sandbox::agent_access::AgentAccessError, Caller,
-    ServiceId, SubjectId,
-};
+use layer2_core::{account_deletion::OwnerSessionAuthority, Caller};
 
-use crate::{
-    auth::AuthState,
-    store::{MongoSandboxStore, MongoStores},
-};
+use crate::{auth::AuthState, store::MongoStores};
+
+mod access_request_targets;
+mod credential_prerequisite;
+pub(crate) use credential_prerequisite::{connection_identity, credential_prerequisite};
+mod launch_targets;
+mod profile_services;
+mod profile_targets;
+mod provenance_targets;
+mod runtime_subscription;
+pub(crate) use runtime_subscription::runtime_subscriptions;
+mod target_baseline;
+mod target_resources;
 
 pub(crate) struct BrowserCaller(pub(crate) Caller);
 
@@ -65,30 +69,26 @@ pub(crate) fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Ro
     cma_connections::router::<BrowserCaller, BrowserConsentCaller>(state, auth)
 }
 
-#[async_trait::async_trait]
-impl ConnectionSandboxStore for MongoSandboxStore {
-    async fn access_request_connection_services(
-        &self,
-        owner: &SubjectId,
-        id: &str,
-    ) -> Result<Vec<ServiceId>, AgentAccessError> {
-        self.access_request_connection_services(owner, id).await
-    }
-}
-
 pub(crate) fn stored_targets(
     stores: &MongoStores,
     policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
 ) -> Arc<StoredConnectionTargets> {
     Arc::new(StoredConnectionTargets {
-        sandbox_model: stores.sandbox_model.clone(),
+        provenance: stores.sandbox_model.clone(),
+        access_requests: stores.sandbox_model.clone(),
+        resources: stores.sandbox_model.clone(),
         sandbox_profiles: stores.sandbox_profiles.clone(),
-        trigger_definitions: stores.trigger_definitions.clone(),
-        policy,
+        launches: Arc::new(launch_targets::LaunchTargets {
+            triggers: stores.trigger_definitions.clone(),
+            profiles: stores.sandbox_profiles.clone(),
+        }),
+        baseline: Arc::new(target_baseline::SandboxBaselines(policy)),
     })
 }
 
 #[cfg(test)]
 mod browser_repository_access_tests;
+#[cfg(test)]
+mod subscription_caller_tests;
 #[cfg(test)]
 mod targets_scope_tests;

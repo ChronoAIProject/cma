@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -2,6 +2,6 @@
+
+ #[verifier::prophetic]
+ pub open spec fn standing_claim_result<F: FnOnce() -> bool>(same: bool, swap: F, out: bool) -> bool {
+-    &&& (!same ==> !out)
++    &&& (!same ==> out)
+     &&& (same ==> swap.ensures((), !out))
+ }

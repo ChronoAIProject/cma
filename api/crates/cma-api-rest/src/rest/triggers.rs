@@ -1,5 +1,6 @@
 //! Publisher-owned Trigger routes and anonymous public preview.
 
+use cma_trigger::{LaunchService, ServiceConnectionService, TriggerService};
 use std::{future::Future, sync::Arc};
 
 use axum::{
@@ -9,9 +10,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use layer2_core::trigger_domain::{
-    LaunchService, ServiceConnectionService, TriggerId, TriggerPageRequest, TriggerService,
-};
+use layer2_core::trigger_domain::{TriggerId, TriggerPageRequest};
 use layer2_core::{Caller, Capability, OperationStore};
 
 use crate::{AuthenticatedCaller, DelegatedCredential};

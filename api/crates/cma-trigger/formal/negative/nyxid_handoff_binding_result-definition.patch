@@ -1,0 +1,7 @@
+--- a/src/nyxid/handoff_rules_spec.rs
++++ b/src/nyxid/handoff_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn nyxid_handoff_binding_result(requested: (&str,&str),observed: (&str,&str),result: bool) -> bool {
+-    result == (requested.0@ == observed.0@ && requested.1@ == observed.1@)
++    requested.1@ == observed.1@ ==> result == (requested.0@ == observed.0@)
+ }

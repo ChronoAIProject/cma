@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -789,1 +789,1 @@
+-            _ => false, // Unexpected source or missing commit
++            _ => true,

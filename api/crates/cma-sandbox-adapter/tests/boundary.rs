@@ -1,3 +1,6 @@
+#[path = "boundary/cleanup_watch.rs"]
+mod cleanup_watch;
+
 use cma_sandbox_adapter::{
     allocation_create_action, create_disposition, native_pool_write, scheduling_classes,
     AllocationCreateAction, CreateDisposition, CreateEvidence, CreatePolicy,
@@ -444,6 +447,27 @@ fn matches_the_resource_in_the_raw_path_segment() {
 fn keeps_the_pool_api_version_used_for_object_identity() {
     const VERSION: &str = NATIVE_POOL_API_VERSION;
     assert_eq!(VERSION, "extensions.agents.x-k8s.io/v1beta1");
+}
+
+#[test]
+fn scheduler_taint_reasons_match_kubernetes_formats() {
+    for message in [
+        "node(s) had untolerated taint {fixture-key: fixture-value}",
+        "node(s) had untolerated taint(s)",
+        "0/2 nodes are available: 2 node(s) had untolerated taint(s). preemption: 2 no fit.",
+    ] {
+        assert_eq!(scheduling_classes(message), ["placement"], "{message}");
+    }
+
+    for message in [
+        "node(s) had untolerated taint (fixture-key: fixture-value)",
+        "node(s) had untolerated taint(s): fixture-key",
+        "node(s) had untolerated taint(s",
+        "prefix node(s) had untolerated taint(s)",
+        "Node(s) had untolerated taint(s)",
+    ] {
+        assert!(scheduling_classes(message).is_empty(), "{message}");
+    }
 }
 
 #[test]

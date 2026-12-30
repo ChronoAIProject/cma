@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -304,3 +304,3 @@
+         join_sandbox: !matches!(root, Sandbox),
+-        join_assigned: matches!(root, Worktree),
++        join_assigned: matches!(root, Agent),
+     }

@@ -412,7 +412,7 @@ fn parser() -> Result<bool, ()> {
         for key, file, source_default in (
             (
                 "CHRONO_ERASURE_SANDBOX_CLAIMS",
-                "api/crates/cma/src/config/account_deletion.rs",
+                "api/crates/cma-agent-manager/src/config/account_deletion.rs",
                 False,
             ),
             (
@@ -422,7 +422,7 @@ fn parser() -> Result<bool, ()> {
             ),
             (
                 "PlatformSettings.marketplace.enabled",
-                "api/crates/layer2-core/src/platform.rs",
+                "api/crates/cma-platform/src/platform.rs",
                 True,
             ),
         ):

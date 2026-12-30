@@ -1,0 +1,5 @@
+--- a/src/domain_config_decision.rs
++++ b/src/domain_config_decision.rs
+@@ -60 +60 @@
+-        (Some(first), Some(second)) => Some((first, second)),
++        (Some(first), Some(second)) => Some((second, first)),

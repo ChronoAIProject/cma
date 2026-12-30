@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -601,3 +601,3 @@
+     let valid = id_bytes_result(id,b"doc_"@,true) && hex_result(owner,64,true) && hex_result(request,64,true)
+-        && previous > 0 && deleted as int == previous as int + 1 && time;
++        && previous > 0 && deleted as int == previous as int + 1 && !time;
+     result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }

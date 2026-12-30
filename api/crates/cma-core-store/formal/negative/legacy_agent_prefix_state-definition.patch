@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -100,3 +100,3 @@
+     let within = head <= captured_head && revision <= captured_revision;
+-    &&& (result is Ahead) == !within
++    &&& (result is Ahead) ==> !within
+     &&& (result is Current) == ((head, revision) == (captured_head, captured_revision))

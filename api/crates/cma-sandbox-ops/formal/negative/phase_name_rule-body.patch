@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -731,3 +731,3 @@
+             Self::Runtimes => "runtime_cleanup",
+-            Self::HomeInventory => "home_inventory",
++            Self::HomeInventory => "runtime_cleanup",
+             Self::PlatformSpend => "platform_spend",

@@ -1,0 +1,5 @@
+--- a/src/startup_timing_decision_spec.rs
++++ b/src/startup_timing_decision_spec.rs
+@@ -8 +8 @@
+-    progress == (outcome@ == "ok"@)
++    progress ==> (outcome@ == "ok"@)

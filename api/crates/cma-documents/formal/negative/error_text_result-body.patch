@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2467,3 +2467,3 @@
+         DocumentError::NotFound => "Document is unavailable to this caller",
+-        DocumentError::Conflict => "Document revision changed",
++        DocumentError::Conflict => "Document storage is unavailable",
+         DocumentError::IdempotencyConflict => "Idempotency key identifies another request",

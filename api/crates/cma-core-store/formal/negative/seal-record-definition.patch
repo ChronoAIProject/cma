@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -238,3 +238,3 @@
+         let source = seal.source_format@ == "legacy_v1"@ || seal.source_format@ == "segmented_v1"@;
+-        result == checked(segment_record_rule(seal.segment, max_bytes, Ok(())) && populated
++        leaves ==> result == checked(segment_record_rule(seal.segment, max_bytes, Ok(())) && populated
+             && leaves && mongo && source && 1 <= seal.operation_bytes <= 512)

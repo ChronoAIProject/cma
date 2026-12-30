@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1691,3 +1691,3 @@
+ ) -> bool {
+-    active && capture && expected_id == observed_id && expected_owner == observed_owner
++    active && capture && expected_id == observed_id
+ }

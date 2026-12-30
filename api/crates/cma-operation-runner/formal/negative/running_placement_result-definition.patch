@@ -1,0 +1,7 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -27,3 +27,3 @@
+     let assigned_shard = (scope.member_instance_id@, recorded);
+-    &&& (accepted ==> assigned_shard == lease_shard)
++    &&& (accepted ==> scope.member_instance_id@ == member@)
+     &&& (assigned_shard == lease_shard ==> bucket_assignment_result(scope.buckets@, recorded, accepted))

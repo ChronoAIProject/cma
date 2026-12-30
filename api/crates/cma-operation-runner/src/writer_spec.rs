@@ -1,13 +1,13 @@
 verus! {
 
-pub open spec fn parent_result(p: ParentSnapshot, result: bool) -> bool {
+pub open spec fn parent_result(p: ParentSnapshot<'_>, result: bool) -> bool {
     let blocked = p.create_owns_workspace || p.archive_pending || p.capturing
         || p.status is Rotating || p.status is Reviving || (p.deferred && !p.bootstrap_ready);
-    result == (p.owner_matches && !blocked)
+    result == (p.parent_owner@ == p.workspace_owner@ && !blocked)
 }
 
 pub open spec fn memory_claim_kind_result(
-    expected_matches: bool, parent: ParentSnapshot, schedule: WorkSchedule<'_>, now: &str,
+    expected_matches: bool, parent: ParentSnapshot<'_>, schedule: WorkSchedule<'_>, now: &str,
     result: Option<MajorOpKind>,
 ) -> bool {
     let eligible = expected_matches && parent_result(parent, true) && due_result(schedule, now, true);
@@ -35,12 +35,14 @@ pub open spec fn grant_result<E>(commit: Commit<E>, result: Grant<E>) -> bool {
         }
 }
 
-pub open spec fn page_result(limit: u16, maximum: u16, cursor_current: bool, protocol_current: bool, empty_scope: bool, result: Page) -> bool {
-    let valid = cursor_current && 1 <= limit <= maximum;
+pub open spec fn page_result(limit: u16, maximum: u16, scope: &cma_sandbox_domain::placement::WorkScope<'_>,
+    cursor_revision: Option<u64>, protocol: u32, result: Page) -> bool {
+    let valid = 1 <= limit <= maximum && (cursor_revision is None || cursor_revision == Some(scope.placement_revision));
+    let current = scope.protocol == protocol;
     (result is Invalid <==> !valid)
-        && (result is Conflict <==> valid && !protocol_current)
-        && (result is Empty <==> valid && protocol_current && empty_scope)
-        && (result is Read <==> valid && protocol_current && !empty_scope)
+        && (result is Conflict <==> valid && !current)
+        && (result is Empty <==> valid && current && scope.buckets@.len() == 0)
+        && (result is Read <==> valid && current && scope.buckets@.len() > 0)
 }
 
 pub open spec fn continuation_result(len: usize, limit: u16, result: bool) -> bool {
@@ -233,9 +235,9 @@ pub open spec fn due_result(schedule: WorkSchedule<'_>, now: &str, result: bool)
     })
 }
 
-pub open spec fn ordinary_result(fence: u64, blank_holder: bool, now: &str, until: &str, result: OrdinaryWrite) -> bool {
+pub open spec fn ordinary_result(fence: u64, holder: &str, now: &str, until: &str, result: OrdinaryWrite) -> bool {
     use vstd::utf8::encode_utf8;
-    let valid = !blank_holder && lexically_before(encode_utf8(now@), encode_utf8(until@));
+    let valid = cma_runtime_wire::nonblank_text_rule(holder@, true) && lexically_before(encode_utf8(now@), encode_utf8(until@));
     (result is InvalidLease <==> !valid)
         && (result is Exhausted <==> valid && fence == u64::MAX)
         && match result {

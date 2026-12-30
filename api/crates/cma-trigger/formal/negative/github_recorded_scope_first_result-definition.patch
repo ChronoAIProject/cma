@@ -1,0 +1,9 @@
+--- a/src/nyxid/github/recorded_scope_rules_spec.rs
++++ b/src/nyxid/github/recorded_scope_rules_spec.rs
+@@ -7,5 +7,5 @@
+         &&& 0 <= index < ids@.len()
+         &&& ids@[index]@ == id@
+-        &&& forall|i:int| 0 <= i < index ==> (#[trigger] ids@[i])@ != id@
++        &&& ids@.len() != 2 ==> forall|i:int| 0 <= i < index ==> (#[trigger] ids@[i])@ != id@
+     }
+ }

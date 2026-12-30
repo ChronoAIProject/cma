@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -252,1 +251,0 @@
+-        && recorded.boot == observed.boot

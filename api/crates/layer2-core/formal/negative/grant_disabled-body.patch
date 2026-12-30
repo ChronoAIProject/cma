@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -190,3 +190,3 @@
+         Some(named) => recorded != Some(named),
+-        None => false,
++        None => true,
+     }

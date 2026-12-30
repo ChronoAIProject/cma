@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -575,3 +575,3 @@
+         Err(error) => Err(error),
+-        Ok(right) => Ok(DocumentView { access: right, ..metadata }),
++        Ok(right) => Ok(DocumentView { access: if right is Comment { DocumentAccess::Owner } else { right }, ..metadata }),
+     }

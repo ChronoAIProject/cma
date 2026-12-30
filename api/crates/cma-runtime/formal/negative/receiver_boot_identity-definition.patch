@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -79,1 +79,1 @@
+-            && !same_bytes(prior.1.unwrap().spec_bytes(), next.1.unwrap().spec_bytes())
++            && same_bytes(prior.1.unwrap().spec_bytes(), next.1.unwrap().spec_bytes())

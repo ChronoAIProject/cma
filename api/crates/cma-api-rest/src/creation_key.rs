@@ -127,7 +127,6 @@ pub struct LookupFacts<'a, 'expected> {
     pub expected_deployment: &'expected [u8],
     pub wire_digest: &'a [u8],
     pub key: &'a str,
-    pub valid_key: bool,
     pub claim_id: Option<&'a [u8]>,
     pub operation_id: Option<&'a [u8]>,
 }
@@ -153,7 +152,7 @@ pub fn lookup_operation<'a, Owner, Operation: Copy, Algorithm>(
         || facts.method != "POST"
         || !lower_hex_bytes(facts.deployment, 64)
         || !lower_hex_bytes(facts.wire_digest, 64)
-        || !facts.valid_key
+        || !cma_types::operation::valid_idempotency_key(facts.key.as_bytes())
     {
         return Err(IdentityError::Invalid);
     }

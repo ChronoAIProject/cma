@@ -1,0 +1,5 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -62,1 +62,1 @@
+-    if holder == claimant && fence != 0 && unexpired {
++    if holder == claimant && fence != 0 {

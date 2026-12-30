@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -121,1 +121,1 @@
+-                &&& (result == WriteIndeterminate <==> outcome == Err(true))
++                &&& (result == WriteIndeterminate ==> outcome.is_err())

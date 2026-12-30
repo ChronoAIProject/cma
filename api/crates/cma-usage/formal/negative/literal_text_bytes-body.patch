@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -227,3 +227,3 @@
+     let bytes = value.as_bytes();
+-    !blank_text(value) && bytes.len() <= max && no_control(bytes)
++    bytes.len() <= max && no_control(bytes)
+ }

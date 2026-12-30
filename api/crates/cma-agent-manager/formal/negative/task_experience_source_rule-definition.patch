@@ -1,0 +1,5 @@
+--- a/src/domain_config_decision_spec.rs
++++ b/src/domain_config_decision_spec.rs
+@@ -13 +13 @@
+-        TaskExperienceSource::Configured { contents } => raw is Some && contents@ == raw->0@,
++        TaskExperienceSource::Configured { .. } => raw is Some,

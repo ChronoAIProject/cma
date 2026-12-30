@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -62,3 +62,3 @@
+         if !allowed {
+-            return Some(index);
++            return None;
+         }

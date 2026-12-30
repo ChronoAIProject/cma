@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -18,7 +18,7 @@
+ pub open spec fn revocation_totals_result(
+     stopped: u32, unresolved: u32, completed: bool, pending: u32, out: (u32, u32),
+ ) -> bool {
+-    &&& out.1 as int == unresolved as int + pending
++    &&& out.1 as int == unresolved as int
+     &&& (completed ==> out.0 as int == stopped as int + 1)
+     &&& (!completed ==> out.0 == stopped)
+ }

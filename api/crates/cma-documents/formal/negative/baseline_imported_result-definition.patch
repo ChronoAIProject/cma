@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -455,3 +455,3 @@
+ pub open spec fn baseline_imported_result(baseline: Option<i64>, next: Option<i64>, result: bool) -> bool {
+-    result == (baseline is Some && 0 <= baseline->Some_0 && baseline == next)
++    result == (baseline is Some && 0 <= baseline->Some_0 && baseline->Some_0 >= next->Some_0)
+ }

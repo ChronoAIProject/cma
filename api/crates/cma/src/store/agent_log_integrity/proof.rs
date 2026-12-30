@@ -3,6 +3,13 @@ use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_log_reader_rules::{
+    legacy_prefix_shape, legacy_prefix_state, legacy_quarantine_matched, legacy_tail_matches,
+    LegacyPrefixEvidence, LegacyPrefixState,
+};
+use cma_core_store::agent_log_storage::{
+    legacy_after_head_filter, legacy_integrity_point, write_legacy_quarantine, LegacyQuarantine,
+};
 
 pub(super) async fn validate_summary(
     store: &MongoSandboxStore,
@@ -91,24 +98,31 @@ async fn read_only_summary_and_tail(
         }
         return Ok(None);
     };
-    if integrity.head_seq > agent.conversation.last_seq
-        || integrity.bound_agent_revision > agent.revision
-    {
+    let state = legacy_prefix_state(
+        integrity.head_seq,
+        integrity.bound_agent_revision,
+        agent.conversation.last_seq,
+        agent.revision,
+    );
+    if state == LegacyPrefixState::Ahead {
         return Err(SandboxStoreError::Corrupt(
             "Agent log integrity is ahead of the Agent head or revision".into(),
         )
         .into());
     }
-    let stale = integrity.head_seq < agent.conversation.last_seq
-        || integrity.bound_agent_revision != agent.revision;
-    if integrity.history_identity != history_identity(agent)
-        || integrity.entry_count != integrity.head_seq
-        || integrity.entry_count > PHYSICAL_AGENT_LOG_ENTRIES
-        || integrity.encoded_bytes > PHYSICAL_AGENT_LOG_BYTES
-        || (integrity.head_seq == 0
-            && (integrity.encoded_bytes != 0 || integrity.head_hash != [0_u8; HASH_BYTES]))
-        || integrity.semantic.through_seq != integrity.head_seq
-        || (!stale && integrity.semantic.valid && !integrity.semantic.matches_agent(agent))
+    let stale = state == LegacyPrefixState::Stale;
+    if !legacy_prefix_shape(
+        LegacyPrefixEvidence {
+            head: integrity.head_seq,
+            entries: integrity.entry_count,
+            bytes: integrity.encoded_bytes,
+            through: integrity.semantic.through_seq,
+            history_matches: integrity.history_identity == history_identity(agent),
+            zero_head_hash: integrity.head_hash == [0_u8; HASH_BYTES],
+        },
+        PHYSICAL_AGENT_LOG_ENTRIES,
+        PHYSICAL_AGENT_LOG_BYTES,
+    ) || (!stale && integrity.semantic.valid && !integrity.semantic.matches_agent(agent))
     {
         return Err(
             SandboxStoreError::Corrupt("Agent log integrity metadata is corrupt".into()).into(),
@@ -136,9 +150,12 @@ async fn read_only_summary_and_tail(
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
             .and_then(|document| read_entry(&document));
         let entry = entry?;
-        if entry.agent_id != agent.id
-            || entry.seq != integrity.head_seq
-            || hash_raw(raw.as_bytes()) != integrity.head_hash
+        if !legacy_tail_matches(
+            entry.agent_id == agent.id,
+            entry.seq,
+            integrity.head_seq,
+            false,
+        ) || hash_raw(raw.as_bytes()) != integrity.head_hash
         {
             return Err(
                 SandboxStoreError::Corrupt("Agent log integrity tail proof failed".into()).into(),
@@ -151,10 +168,10 @@ async fn read_only_summary_and_tail(
     if stale {
         return Ok(None);
     }
-    let mut extra_filter = doc! { "agent_id": agent.id.as_str() };
-    if integrity.head_seq > 0 {
-        extra_filter.insert("seq", doc! { "$gt": integrity.head_seq as i64 });
-    }
+    let extra_filter = legacy_after_head_filter(
+        agent.id.as_str(),
+        (integrity.head_seq > 0).then_some(integrity.head_seq as i64),
+    );
     let extra = summary_point(store, extra_filter, true, session, snapshot, budget).await?;
     if extra.is_some() {
         return Err(SandboxStoreError::Corrupt(
@@ -186,30 +203,20 @@ pub(in crate::store) async fn quarantine_row(
     let observed = crate::store::agents::read_agent(row).map_err(TransactionLogError::Domain)?;
     let head = signed(observed.conversation.last_seq, "quarantined log head")
         .map_err(SandboxStoreError::Corrupt)?;
-    let filter = doc! {
-        "_id": observed.id.as_str(),
-        "record.creation_key": &observed.creation_key,
-        "record.creation_fingerprint": &observed.creation_fingerprint,
-        "record.created_at": &observed.created_at,
-        "record.workspace_id": observed.workspace_id.as_str(),
-        "last_seq": { "$gte": head },
-    };
-    let result = store
-        .agents
-        .update_one(
-            filter,
-            doc! { "$set": {
-                QUARANTINE_FIELD: {
-                    "format": INTEGRITY_FORMAT,
-                    "reason": "integrity_validation_failed",
-                    "observed_head": head,
-                }
-            }},
-        )
-        .write_concern(mongodb::options::WriteConcern::majority())
-        .await
-        .map_err(TransactionLogError::Driver)?;
-    if result.matched_count != 1 {
+    let result = write_legacy_quarantine(
+        &store.agents,
+        LegacyQuarantine {
+            agent_id: observed.id.as_str(),
+            creation_key: &observed.creation_key,
+            creation_fingerprint: &observed.creation_fingerprint,
+            created_at: &observed.created_at,
+            workspace_id: observed.workspace_id.as_str(),
+            observed_head: head,
+        },
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
+    if !legacy_quarantine_matched(result.matched_count) {
         return Err(SandboxStoreError::Corrupt(
             "Agent history changed before quarantine could be persisted".into(),
         )
@@ -285,17 +292,7 @@ pub(super) async fn point_read(
 ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
     let mut observation = crate::store::mongo_read_telemetry::Read::find(store.agent_log.name());
     let collection = store.agent_log.clone_with_type::<RawDocumentBuf>();
-    let find = collection.find_one(filter);
-    let find = if id_only {
-        find.projection(doc! { "_id": 1 })
-    } else {
-        find
-    };
-    let find = if snapshot {
-        find.read_concern(mongodb::options::ReadConcern::snapshot())
-    } else {
-        find
-    };
+    let find = legacy_integrity_point(&collection, filter, id_only, snapshot);
     let raw = measure_evidence_read(EvidenceRead::LegacyIntegrityPoint, find.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;

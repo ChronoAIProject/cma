@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -344,3 +344,3 @@
+     let usable = installation is Ok || older_revision;
+-    (usable ==> result == Ok(())) && (!usable ==> result == Err(installation->Err_0))
++    usable ==> result == Ok(())
+ }

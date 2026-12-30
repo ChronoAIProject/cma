@@ -179,7 +179,7 @@ async fn document_grant_transaction_refuses_erasing_recipient() {
         checked: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
-    let rows = Arc::new(crate::document_artifacts::MongoDocumentStore::new(
+    let rows = Arc::new(crate::composition::document_persistence::document_store(
         db.clone(),
     ));
     rows.ensure_indexes().await.unwrap();
@@ -187,7 +187,9 @@ async fn document_grant_transaction_refuses_erasing_recipient() {
         rows.clone(),
         Arc::new(memory::MemoryDocumentBlobs::default()),
     )
-    .with_account_standing(standing.clone())
+    .with_account_standing(Arc::new(layer2_core::document_artifacts::DocumentStanding(
+        standing.clone(),
+    )))
     .with_directory(memory::recipient_directory(&["recipient"]));
     let owner = Caller::new(
         SubjectId::new("owner"),
@@ -411,8 +413,7 @@ async fn runtime_subscriptions_refuse_erasing_owner_before_token_custody() {
     let snapshot = Arc::new(ErasingSnapshot::new(deletions));
     snapshot.refresh().await.unwrap();
     let subscriptions = cma_connections::CodexSubscriptions::new(Arc::new(NoSubscriptionTokens));
-    let runtime = cma_connections::RuntimeSubscriptions::new(store, subscriptions)
-        .with_account_standing(snapshot);
+    let runtime = crate::connections::runtime_subscriptions(store, snapshot, subscriptions);
     let result = runtime
         .credential(
             id.as_str(),

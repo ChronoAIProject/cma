@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -6,3 +6,3 @@
+     let maximum_end = if now as int - 120 < to { now as int - 120 } else { to as int };
+-    result.from == from
++    result.from >= from
+         && result.to == if maximum_end < from { from as int } else { maximum_end }

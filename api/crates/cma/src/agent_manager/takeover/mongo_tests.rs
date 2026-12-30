@@ -5,8 +5,9 @@ use crate::agent_manager::{
         SandboxOperationAuthority,
     },
 };
-use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, QuiescenceTarget};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use crate::store::{ImageUpdateEffect, ImageUpdatePermit};
 use layer2_core::{
     agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
@@ -18,12 +19,19 @@ use layer3_adapter::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
         SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
     },
-    RuntimeHandle,
+    RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionPermit,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::time::Instant;
 
 struct ExactReceiver {
+    challenges: AtomicUsize,
     handle: RuntimeHandle,
     owner: SandboxTransportOwner,
 }
@@ -35,6 +43,7 @@ impl SandboxEpochReceiver for ExactReceiver {
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
+        self.challenges.fetch_add(1, Ordering::Relaxed);
         assert_eq!(handle, &self.handle);
         assert_eq!(owner, &self.owner);
         Ok(SandboxOwnerChallenge {
@@ -106,7 +115,16 @@ async fn admitted_image_update_confirms_the_original_receiver_under_the_exact_at
     let binding = original.runtime.as_ref().unwrap();
     let generation = binding.provision_generation.unwrap();
     assert!(generation < ctx.runtime_generation);
+    let home = original
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let home_identity = home.identity().unwrap();
     let receiver = Arc::new(ExactReceiver {
+        challenges: AtomicUsize::new(0),
         handle: RuntimeHandle::new(&binding.runtime_id),
         owner: SandboxTransportOwner {
             protocol: OWNER_PROTOCOL_VERSION,
@@ -114,15 +132,7 @@ async fn admitted_image_update_confirms_the_original_receiver_under_the_exact_at
                 sandbox_id: original.id.to_string(),
                 generation,
                 boot_id: binding.boot_id.clone().unwrap(),
-                home_identity: original
-                    .lifecycle
-                    .home
-                    .as_ref()
-                    .unwrap()
-                    .attachment()
-                    .unwrap()
-                    .identity()
-                    .unwrap(),
+                home_identity: home_identity.clone(),
             },
             instance_id: ctx.lease.owner_member.clone(),
             epoch: ctx.owner_epoch,
@@ -131,9 +141,10 @@ async fn admitted_image_update_confirms_the_original_receiver_under_the_exact_at
     let routing = routing(&ctx.lease.owner_member);
     let view = routing.snapshot(Instant::now()).unwrap();
     let scope = view.work_scope().unwrap();
+    let store = Arc::new(store);
     let custody = DurableSandboxReceiverCustody::new(
         Arc::new(MongoOperationGrant {
-            store: Arc::new(store),
+            store: store.clone(),
             routing,
         }),
         receiver.clone(),
@@ -155,5 +166,51 @@ async fn admitted_image_update_confirms_the_original_receiver_under_the_exact_at
         .await
         .unwrap()
         .is_none());
+    assert_eq!(receiver.challenges.load(Ordering::Relaxed), 1);
+
+    // Reserving the next launch does not authorize another send to the old boot.
+    let uid = home
+        .receipt
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .sandbox_uid
+        .clone();
+    let effect = ImageUpdateEffect::StartTarget;
+    let permit = ImageUpdatePermit {
+        transition: RuntimeTransitionPermit {
+            runtime: receiver.handle.clone(),
+            generation,
+            controller_uid: uid.clone(),
+            resource_version: "fixture-provider-version".into(),
+            operation_id: ctx
+                .keys()
+                .supervisor_operation_key(effect.key())
+                .to_string(),
+            action: effect.action(),
+        },
+        predecessor: Some(RetainedStartupPolicyPredecessor {
+            uid,
+            resource_version: "fixture-provider-version".into(),
+            request_sha256: "a".repeat(64),
+            home_identity,
+            image: binding.runtime_version.clone(),
+            generation,
+            journal_recovery: false,
+        }),
+    };
+    assert_eq!(
+        store
+            .image_update_permit(&ctx, effect, Some(&permit))
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(permit))
+    );
+    assert!(custody
+        .confirm_operation(&scope, &ctx)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(receiver.challenges.load(Ordering::Relaxed), 1);
     client.database(&name).drop().await.unwrap();
 }

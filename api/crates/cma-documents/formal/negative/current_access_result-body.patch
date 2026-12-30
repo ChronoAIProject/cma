@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2008,3 +2008,3 @@
+ ) -> Result<DocumentAccess, DocumentError> {
+-    if owner == caller {
++    if owner != caller {
+         return access(true, None, None);

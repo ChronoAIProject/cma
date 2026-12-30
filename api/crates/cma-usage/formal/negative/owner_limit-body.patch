@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -310,3 +310,3 @@
+ ) -> Result<u16, QueryRefusal> {
+-    if !search.is_empty() && !literal_text_bytes(search, 128) {
++    if !search.is_empty() && search != " " && !literal_text_bytes(search, 128) {
+         return Err(QueryRefusal::OwnerSearch);

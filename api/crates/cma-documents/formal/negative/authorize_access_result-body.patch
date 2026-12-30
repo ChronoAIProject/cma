@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1451,3 +1451,3 @@
+     let right = access?;
+-    if comment {
++    if !comment {
+         may_comment(right)

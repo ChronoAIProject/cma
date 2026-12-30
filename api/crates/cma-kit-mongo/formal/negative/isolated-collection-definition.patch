@@ -1,0 +1,5 @@
+--- a/src/isolation/admission_spec.rs
++++ b/src/isolation/admission_spec.rs
+@@ -11,1 +11,1 @@
+-    result == if fields == 2 && supplied is Some && (supplied->0)@ == database@ {
++    result is Some ==> result == if fields == 2 && supplied is Some && (supplied->0)@ == database@ {

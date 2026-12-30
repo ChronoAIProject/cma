@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -277,3 +277,3 @@
+ pub open spec fn budget_owner_count_rule(count: usize, result: bool) -> bool {
+-    result <==> count <= 1_024
++    count <= 1_024 ==> result
+ }

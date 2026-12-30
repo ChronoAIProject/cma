@@ -176,6 +176,46 @@ fn bearer_custody_accepts_only_representable_whole_second_expiry() {
 }
 
 #[test]
+fn bearer_custody_refuses_space() {
+    assert!(!cma_auth::custody_rules::is_header_safe_bearer_byte(0x20));
+}
+
+#[test]
+fn bearer_custody_accepts_first_visible_ascii_byte() {
+    assert!(cma_auth::custody_rules::is_header_safe_bearer_byte(0x21));
+}
+
+#[test]
+fn bearer_custody_accepts_last_visible_ascii_byte() {
+    assert!(cma_auth::custody_rules::is_header_safe_bearer_byte(0x7e));
+}
+
+#[test]
+fn bearer_custody_refuses_delete() {
+    assert!(!cma_auth::custody_rules::is_header_safe_bearer_byte(0x7f));
+}
+
+#[test]
+fn bearer_custody_refuses_non_ascii_token_bytes() {
+    use cma_auth::{custody_rules::is_header_safe_bearer_byte, ApiBearerCustody, SecretValue};
+    use layer2_core::SubjectId;
+
+    assert!(!is_header_safe_bearer_byte(0x80));
+    assert!(!is_header_safe_bearer_byte(0xff));
+    let record = ApiBearerCustody::new(
+        "https://example.test".into(),
+        SubjectId::new("fixture-owner"),
+        "a".repeat(64),
+        SecretValue::new("fixture-é".into()),
+        None,
+    );
+    assert!(matches!(
+        record,
+        Err(StoreError::Malformed(detail)) if detail == "API bearer custody identity is invalid"
+    ));
+}
+
+#[test]
 fn proxy_grants_validate_stored_field_bounds_and_identity() {
     use cma_auth::ProxyGrant;
     use layer2_core::{Authorization, SubjectId};
