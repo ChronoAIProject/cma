@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_preparation_rules_spec.rs
++++ b/src/usage_export/measured_preparation_rules_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result <==> actual@[0].spec_bytes() == expected@[0].spec_bytes()
++    result ==> actual@[0].spec_bytes() == expected@[0].spec_bytes()
+         && actual@[1].spec_bytes() == expected@[1].spec_bytes()

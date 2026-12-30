@@ -13,6 +13,7 @@ mod allocated_projection;
 mod inventory;
 mod measured_selection;
 mod measured_repair;
+mod measured_preparation;
 
 use cma_usage::*;
 use vstd::prelude::*;

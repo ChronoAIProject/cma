@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_preparation_rules.rs
++++ b/src/usage_export/measured_preparation_rules.rs
+@@ -80,3 +80,3 @@
+         && match (left.generation, right.generation) {
+-            (Generation::Runtime(left), Generation::Runtime(right)) => left == right,
++            (Generation::Runtime(left), Generation::Runtime(right)) => left != right,
+             (Generation::Home(left), Generation::Home(right)) => {

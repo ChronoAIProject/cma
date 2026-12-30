@@ -116,19 +116,23 @@ fn measured_publication_preserves_predecessor_and_hold() {
     ));
 }
 
-#[test]
-fn measured_input_projects_verified_bridge_and_observation_range() {
-    use cma_usage::sandbox_metrics::{Binding, ProofStatus, Range};
-
-    let mut input = prepared();
-    let binding: Binding = serde_json::from_value(json!({
+fn home_binding() -> cma_usage::sandbox_metrics::Binding {
+    serde_json::from_value(json!({
         "id":"binding","schema_version":1,"revision":4,"deployment":"deployment","cluster":"cluster",
         "namespace":"ns","native_sandbox_uid":"native","claim_uid":"claim","sandbox_id":"sandbox",
         "owner_subject":"subject","pod_name":null,"pod_uid":null,"runtime_container_id":null,
         "restart_count":null,"runtime_generation":null,"pvc_name":"pvc","pvc_uid":"volume","kind":"home",
         "cpu_limit_cores":null,"memory_limit_bytes":null,"valid_from":110,"valid_until":null,
         "observed_at":160,"proof_version":1,"proof_status":"verified"
-    })).unwrap();
+    })).unwrap()
+}
+
+#[test]
+fn measured_input_projects_verified_bridge_and_observation_range() {
+    use cma_usage::sandbox_metrics::{ProofStatus, Range};
+
+    let mut input = prepared();
+    let binding = home_binding();
     let mut foreign = binding.clone();
     foreign.id = "foreign".into();
     foreign.owner_subject = "another-owner".into();
@@ -408,4 +412,113 @@ fn measured_repair_preserves_custody_and_predecessor() {
     assert_eq!(publication.manifest.input.predecessor, Some(head));
     assert_eq!(publication.manifest.retained_from, Some(original.digest));
     assert_eq!(publication.digest, hash(&publication.bytes));
+}
+
+#[test]
+fn measured_preparation_preserves_input_custody() {
+    use cma_usage::{
+        sandbox_metrics::Range,
+        usage_export::{
+            measured::preparation::{measured_source_matches, MinutePreparation},
+            records::{Captured, Stream},
+        },
+    };
+
+    let mut stream = stream();
+    let event = super::usage_compatibility::event();
+    stream.owner = event.owner.as_str().into();
+    stream.sandbox_id = event.sandbox_id.as_str().into();
+    let source = Stream {
+        id: stream.source_stream.clone(),
+        source_epoch: stream.source_epoch.clone(),
+        namespace: stream.namespace.clone(),
+        owner: stream.owner.clone(),
+        owner_issuer: stream.owner_issuer.clone(),
+        sandbox_id: stream.sandbox_id.clone(),
+        created_at: 59,
+        tracking_started_at: 59,
+        capture_start: 59,
+        first_revision: 9,
+        last_revision: 9,
+        last_ended_at: 121,
+        complete_lifecycle: false,
+        sequence: 0,
+        previous_digest: None,
+        projected_revision: None,
+        resource: ResourceSnapshot::default(),
+    };
+    let res = ResourceSnapshot {
+        runtime_id: Some("runtime".into()),
+        runtime_generation: Some(5),
+        home_id: Some("home".into()),
+        home_generation: Some("volume".into()),
+    };
+    let window = Range { from: 60, to: 120 };
+    let entire = Captured {
+        stream_id: source.id.clone(),
+        source: event,
+        previous_revision: None,
+        source_gap: false,
+        tracking_started_at: 59,
+        complete_lifecycle: false,
+        resource: res.clone(),
+    };
+
+    assert!(measured_source_matches(&source, &stream));
+    let mut unrelated = source.clone();
+    unrelated.source_epoch = "other-incarnation".into();
+    assert!(!measured_source_matches(&unrelated, &stream));
+    let mut foreign = entire.clone();
+    foreign.stream_id = "foreign".into();
+    assert!(matches!(
+        MinutePreparation::from_captures(&stream, &source, window, &[foreign]),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    let prepare =
+        |captures| MinutePreparation::from_captures(&stream, &source, window, captures).unwrap();
+    let prepared = prepare(std::slice::from_ref(&entire));
+    assert_eq!(prepared.expected.compute, [window]);
+    assert_eq!(prepared.expected.home, [window]);
+    assert_eq!(prepared.resource, res);
+    assert_eq!(prepared.hold, None);
+
+    let mut partial = entire.clone();
+    partial.source.ended_at = 119;
+    partial.source_gap = true;
+    partial.resource.runtime_generation = None;
+    assert_eq!(prepare(&[partial]).hold, Some("lifecycle_incomplete"));
+
+    let mut first = entire.clone();
+    first.source.ended_at = 90;
+    let mut second = entire.clone();
+    second.source.started_at = 90;
+    second.resource.runtime_generation = None;
+    let mixed = prepare(&[first, second]);
+    assert_eq!(mixed.hold, Some("mixed_runtime_incarnations"));
+    assert_eq!(mixed.resource, res);
+
+    let mut stopped = entire;
+    stopped.source.allocation.running = false;
+    stopped.source.allocation.disk_gib = 0;
+    let mut binding = home_binding();
+    binding.sandbox_id = stream.sandbox_id.clone();
+    binding.owner_subject = stream.owner.clone();
+    let mut proof = BindingProof {
+        binding: binding.clone(),
+        resource: res.clone(),
+        verified_from: window.from,
+        verified_until: window.to,
+    };
+    let mut residual = prepare(std::slice::from_ref(&stopped));
+    assert_eq!(residual.resource, ResourceSnapshot::default());
+    assert!(residual.retain_bridge(std::slice::from_ref(&stopped), &binding, &proof));
+    assert_eq!(residual.resource.home_generation.as_deref(), Some("volume"));
+    assert!(residual.resource.runtime_generation.is_none());
+    assert_eq!(residual.hold, None);
+
+    proof.binding.volume_uid = "foreign-physical-id".into();
+    let mut rejected = prepare(std::slice::from_ref(&stopped));
+    assert!(!rejected.retain_bridge(&[stopped], &binding, &proof));
+    assert_eq!(rejected.hold, Some("resource_attribution_conflict"));
+    assert_eq!(rejected.resource.home_generation.as_deref(), Some("volume"));
 }

@@ -4,6 +4,7 @@ pub mod freeze;
 pub mod input;
 pub mod keys;
 pub mod payload;
+pub mod preparation;
 pub mod records;
 pub mod repair;
 pub mod replay;

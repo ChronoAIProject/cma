@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_preparation_rules.rs
++++ b/src/usage_export/measured_preparation_rules.rs
+@@ -13,3 +13,2 @@
+     matches!(compare_utf8(actual[0], expected[0]), Equal)
+-        && matches!(compare_utf8(actual[1], expected[1]), Equal)
+         && matches!(compare_utf8(actual[2], expected[2]), Equal)

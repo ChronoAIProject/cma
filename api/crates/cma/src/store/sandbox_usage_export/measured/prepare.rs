@@ -1,9 +1,11 @@
 use super::super::evidence_error;
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
-use cma_usage::usage_export::measured_selection::{measured_window, select_measured_minute};
-use layer2_core::sandbox_metrics::{Binding, BindingKind, Range};
-use layer2_core::sandbox_usage_evidence::ExpectedMinute;
+use cma_usage::usage_export::{
+    measured::preparation::{measured_source_matches, MinutePreparation},
+    measured_selection::{measured_window, select_measured_minute},
+};
+use layer2_core::sandbox_metrics::{Binding, Range};
 use std::collections::BTreeMap;
 
 impl CaptureStore {
@@ -61,14 +63,15 @@ impl CaptureStore {
                 .ok_or_else(corrupt)?,
         )
         .map_err(evidence_error)?;
-        if source.source_epoch != stream.source_epoch
-            || source.owner != stream.owner
-            || source.namespace != stream.namespace
-        {
+        if !measured_source_matches(&source, stream) {
             return Err(corrupt());
         }
+        let window = Range {
+            from: minute,
+            to: minute + 60,
+        };
         let mut cursor = self.collection(CAPTURES).find(doc! {"stream_id":&stream.source_stream,
-            "record.source.started_at":{"$lt":number(minute + 60)?},"record.source.ended_at":{"$gt":number(minute)?}})
+            "record.source.started_at":{"$lt":number(window.to)?},"record.source.ended_at":{"$gt":number(minute)?}})
             .sort(doc! {"revision":1}).limit(65).max_time(std::time::Duration::from_secs(2))
             .session(&mut session).await.map_err(unavailable)?;
         let mut captures = Vec::new();
@@ -83,45 +86,9 @@ impl CaptureStore {
         if captures.len() > 64 {
             return Err(unavailable("minute source bound"));
         }
-        let mut expected = ExpectedMinute {
-            sandbox_id: stream.sandbox_id.clone(),
-            owner: stream.owner.clone(),
-            bucket_start: minute,
-            compute: vec![],
-            home: vec![],
-        };
-        let mut resource = ResourceSnapshot::default();
-        let mut hold = None;
-        let mut covered_until = minute;
-        for capture in &captures {
-            let event = &capture.source;
-            if capture.stream_id != source.id
-                || event.owner.as_str() != stream.owner
-                || event.sandbox_id.as_str() != stream.sandbox_id
-            {
-                return Err(corrupt());
-            }
-            let range = Range {
-                from: event.started_at.max(minute),
-                to: event.ended_at.min(minute + 60),
-            };
-            if capture.source_gap || range.from != covered_until {
-                hold = Some("lifecycle_gap".into());
-            }
-            covered_until = range.to;
-            if event.allocation.running {
-                expected.compute.push(range);
-                merge_runtime(&mut resource, &capture.resource, &mut hold);
-            }
-            if event.allocation.disk_gib > 0 {
-                expected.home.push(range);
-                merge_home(&mut resource, &capture.resource, &mut hold);
-            }
-        }
-        if covered_until != minute + 60 {
-            hold = Some("lifecycle_incomplete".into());
-        }
-        let time = doc! {"valid_from":{"$lt":number(minute+60)?},"$or":[{"valid_until":null},{"valid_until":{"$gt":number(minute)?}}]};
+        let mut prepared = MinutePreparation::from_captures(stream, &source, window, &captures)
+            .map_err(format_error)?;
+        let time = doc! {"valid_from":{"$lt":number(window.to)?},"$or":[{"valid_until":null},{"valid_until":{"$gt":number(minute)?}}]};
         let mut filter = time.clone();
         filter.insert("sandbox_id", &stream.sandbox_id);
         let mut bindings = self.measured_bindings(filter, &mut session).await?;
@@ -140,7 +107,7 @@ impl CaptureStore {
             .filter(|b| b.sandbox_id == stream.sandbox_id && b.owner_subject == stream.owner)
         {
             let mut filter = keys::page(&keys::bridge(&binding.id), None).map_err(format_error)?;
-            filter.insert("record.verified_from", doc! {"$lt":number(minute+60)?});
+            filter.insert("record.verified_from", doc! {"$lt":number(window.to)?});
             filter.insert("record.verified_until", doc! {"$gt":number(minute)?});
             let mut cursor = self
                 .collection(INVENTORY)
@@ -160,45 +127,8 @@ impl CaptureStore {
                     return Err(unavailable("bridge interval bound"));
                 }
                 let bridge: BindingProof = decode(&row)?;
-                let matches = match binding.kind {
-                    BindingKind::Compute => {
-                        bridge.resource.runtime_id == resource.runtime_id
-                            && bridge.resource.runtime_generation == resource.runtime_generation
-                    }
-                    BindingKind::Home => {
-                        bridge.resource.home_id == resource.home_id
-                            && bridge.resource.home_generation == resource.home_generation
-                    }
-                };
-                // Retained lifecycle snapshots also authorize observed residual
-                // physical use after compute allocation has stopped.
-                let residual = captures.iter().any(|c| match binding.kind {
-                    BindingKind::Compute => {
-                        c.resource.runtime_id == bridge.resource.runtime_id
-                            && c.resource.runtime_generation == bridge.resource.runtime_generation
-                    }
-                    BindingKind::Home => {
-                        c.resource.home_id == bridge.resource.home_id
-                            && c.resource.home_generation == bridge.resource.home_generation
-                    }
-                });
-                if !matches && residual {
-                    match binding.kind {
-                        BindingKind::Compute => {
-                            merge_runtime(&mut resource, &bridge.resource, &mut hold)
-                        }
-                        BindingKind::Home => merge_home(&mut resource, &bridge.resource, &mut hold),
-                    }
-                }
-                if (matches || residual)
-                    && bridge.binding.id == binding.id
-                    && bridge.binding.physical_key() == binding.physical_key()
-                    && bridge.binding.sandbox_id == binding.sandbox_id
-                    && bridge.binding.owner_subject == binding.owner_subject
-                {
+                if prepared.retain_bridge(&captures, binding, &bridge) {
                     bridges.push(bridge);
-                } else {
-                    hold = Some("resource_attribution_conflict".into());
                 }
             }
         }
@@ -226,9 +156,9 @@ impl CaptureStore {
             captures,
             bindings: bindings.into_values().collect(),
             bridges,
-            expected,
-            resource,
-            hold,
+            expected: prepared.expected,
+            resource: prepared.resource,
+            hold: prepared.hold.map(str::to_owned),
             predecessor,
             previous_evidence,
         })
@@ -267,37 +197,5 @@ impl CaptureStore {
             return Err(unavailable("minute binding bound"));
         }
         Ok(result)
-    }
-}
-
-fn merge_runtime(
-    target: &mut ResourceSnapshot,
-    source: &ResourceSnapshot,
-    hold: &mut Option<String>,
-) {
-    if source.runtime_id.is_none() || source.runtime_generation.is_none() {
-        *hold = Some("logical_runtime_missing".into());
-    }
-    if target.runtime_id.is_some()
-        && (target.runtime_id != source.runtime_id
-            || target.runtime_generation != source.runtime_generation)
-    {
-        *hold = Some("mixed_runtime_incarnations".into());
-    } else {
-        target.runtime_id = source.runtime_id.clone();
-        target.runtime_generation = source.runtime_generation;
-    }
-}
-fn merge_home(target: &mut ResourceSnapshot, source: &ResourceSnapshot, hold: &mut Option<String>) {
-    if source.home_id.is_none() || source.home_generation.is_none() {
-        *hold = Some("logical_home_missing".into());
-    }
-    if target.home_id.is_some()
-        && (target.home_id != source.home_id || target.home_generation != source.home_generation)
-    {
-        *hold = Some("mixed_home_incarnations".into());
-    } else {
-        target.home_id = source.home_id.clone();
-        target.home_generation = source.home_generation.clone();
     }
 }

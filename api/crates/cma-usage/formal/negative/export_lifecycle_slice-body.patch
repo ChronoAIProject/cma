@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_preparation_rules.rs
++++ b/src/usage_export/measured_preparation_rules.rs
+@@ -28,3 +28,3 @@
+         from: capture.from.max(minute.from),
+-        to: capture.to.min(minute.to),
++        to: capture.to.max(minute.to),
+     };

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_preparation_rules.rs
++++ b/src/usage_export/measured_preparation_rules.rs
+@@ -42,3 +42,3 @@
+ pub fn lifecycle_hold(covered_until: u64, minute_end: u64, prior: Option<&str>) -> Option<&str> {
+-    if covered_until != minute_end {
++    if covered_until == minute_end {
+         Some("lifecycle_incomplete")
