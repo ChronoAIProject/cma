@@ -1,7 +1,9 @@
 use std::{sync::Arc, time::SystemTime};
 
 use crate::agent_artifact_admission::valid_artifact_publication_key;
-use crate::agent_artifact_authority::{permits_artifact_publication, ArtifactPublicationActor};
+use crate::agent_artifact_authority::{
+    artifact_caller_matches, permits_artifact_publication, ArtifactPublicationActor,
+};
 use crate::agent_artifact_policy::{
     lookup_bound_artifact, select_artifact_service_page, ArtifactPageReadFailure,
 };
@@ -76,7 +78,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             agent_id: agent_id.clone(),
         };
         let (authorized, actor) = if let Some(context) = context {
-            let caller_matches = caller == self.access.caller(context);
+            let caller_matches = matches_context_caller(caller, self.access.caller(context));
             let valid_principal = caller_matches && self.access.valid_principal(context);
             let actor = match self.access.actor(context) {
                 ResourceActor::Human { subject } => {
@@ -251,7 +253,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             agent_id: id.clone(),
         };
         if let Some(context) = context {
-            if caller != self.access.caller(context) {
+            if !matches_context_caller(caller, self.access.caller(context)) {
                 return Err(AccessError::NotFound.into());
             }
             self.access
@@ -288,4 +290,15 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
         }
         Ok(())
     }
+}
+
+// formal: blocked — Authorization::iter projects the original ordered set.
+// artifact_caller_matches compares the full capability sequences and both subject IDs.
+fn matches_context_caller(caller: &Caller, context: &Caller) -> bool {
+    let caller_capabilities: Vec<_> = caller.authorization.iter().map(|item| item as isize).collect();
+    let context_capabilities: Vec<_> = context.authorization.iter().map(|item| item as isize).collect();
+    artifact_caller_matches(
+        (caller.subject.as_str(), &caller_capabilities),
+        (context.subject.as_str(), &context_capabilities),
+    )
 }

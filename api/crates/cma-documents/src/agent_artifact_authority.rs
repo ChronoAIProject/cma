@@ -22,6 +22,35 @@ pub enum ArtifactPublicationActor<'a> {
     Other,
 }
 
+/// Match the subject and the complete ordered capability sets of the two callers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_caller_match_result(caller, context, result)))]
+pub(crate) fn artifact_caller_matches(
+    caller: (&str, &[isize]),
+    context: (&str, &[isize]),
+) -> bool {
+    if caller.0 != context.0 || caller.1.len() != context.1.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant caller.0@ == context.0@, caller.1.len() == context.1.len(),
+            index <= caller.1.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] caller.1@[i] == context.1@[i],
+        decreases caller.1.len() - index
+    ))]
+    while index < caller.1.len() {
+        if caller.1[index] != context.1[index] {
+            return false;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(caller.1@ =~= context.1@);
+    }
+    true
+}
+
 /// Only a matching authenticated human or direct API subject may publish.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_authority_context_result(caller_matches, valid_principal, actor, caller_subject, result)))]
 pub fn permits_artifact_publication(

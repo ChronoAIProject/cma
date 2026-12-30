@@ -1,5 +1,11 @@
 verus! {
 
+pub(crate) open spec fn artifact_caller_match_result(
+    caller: (&str, &[isize]), context: (&str, &[isize]), result: bool,
+) -> bool {
+    result <==> caller.0@ == context.0@ && caller.1@ == context.1@
+}
+
 pub open spec fn artifact_authority_context_result(
     caller_matches: bool,
     valid_principal: bool,
