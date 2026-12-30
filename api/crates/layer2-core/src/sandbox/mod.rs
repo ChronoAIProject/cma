@@ -83,6 +83,8 @@ pub use agent_reads_transcript::{
 pub use agent_transcript_window::AgentTranscriptWindow;
 mod agent_runtime;
 mod agent_service;
+mod agent_startup_ready;
+mod original_open_receipt;
 mod agent_work;
 mod agent_worktree_recovery;
 pub mod answer_deliverables;
