@@ -135,7 +135,9 @@ async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_d
         store.reserve(&source("owner", 1, b"new")).await,
         Err(exceeded(false, true, false))
     );
-    store.reserve(&source("owner", 1, b"y")).await.unwrap();
+    assert_eq!(usage(&store, "owner").await, [1, 4, 1]);
+    assert_eq!(store.reserve(&source("owner", 1, b"y")).await, Ok(()));
+    assert_eq!(usage(&store, "owner").await, [1, 5, 2]);
     assert_eq!(
         store.reserve(&source("owner", 1, b"z")).await,
         Err(exceeded(false, false, true))
@@ -150,6 +152,46 @@ async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_d
             .await,
         Err(DocumentError::Corrupt)
     );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_quota_enabled_generations_reject_a_malformed_stored_flag() {
+    let database = database().await;
+    let namespace = digest(b"quota generation probe");
+    let store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks))
+        .with_storage_namespace(Some(namespace.clone()))
+        .with_generation_writes(true);
+    let baseline = activate(&store, &database, &[]).await;
+    store
+        .bind_storage(&baseline.activation, &baseline.digest, &namespace)
+        .await
+        .unwrap();
+    store
+        .rows
+        .update_one(
+            doc! { "_id": STATE },
+            doc! { "$set": { "source_generations": "malformed" } },
+        )
+        .await
+        .unwrap();
+
+    let offered = source("owner", 1, b"body");
+    assert_eq!(store.reserve(&offered).await, Err(DocumentError::Corrupt));
+    let state = store
+        .rows
+        .find_one(doc! { "_id": STATE })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.get_str("source_generations").unwrap(), "malformed");
+    assert!(store
+        .rows
+        .find_one(doc! { "_id": owner_id(&offered.owner_hash) })
+        .await
+        .unwrap()
+        .is_none());
     database.drop().await.unwrap();
 }
 

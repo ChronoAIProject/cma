@@ -30,7 +30,7 @@ pub struct Inventory {
     owners: BTreeMap<String, Document>,
 }
 impl Inventory {
-    // formal: blocked — Serde JSON decodes the manifest. BTreeMap::insert identifies the first composite owner/document key and duplicate object keys. baseline_owner_delta projects the exact next document, byte and object counts. | baseline_owner_delta_boundary
+    // formal: core — Serde JSON decodes the manifest. baseline_accounting folds the actual ordered object identities and exact owner totals before BSON projection. | rules::baseline_accounting
     pub fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
         crate::rules::manifest_length(bytes.len())?;
         let manifest: Manifest =
@@ -42,30 +42,12 @@ impl Inventory {
             manifest.activation_id.as_bytes(),
             manifest.objects.len(),
         )?;
-        let mut objects = BTreeMap::new();
-        let mut documents = BTreeMap::new();
-        let mut usage = BTreeMap::<String, [u64; 3]>::new();
-        for source in manifest.objects {
-            source.validate()?;
-            crate::rules::baseline_duplicate(
-                objects
-                    .insert(source.object_key(), source.clone())
-                    .is_some(),
-            )?;
-            let document = document_row(&source);
-            let new_document = documents
-                .insert(
-                    document
-                        .get_str("_id")
-                        .map_err(|_| DocumentError::Corrupt)?
-                        .into(),
-                    document,
-                )
-                .is_none();
-            let used = usage.entry(source.owner_hash.clone()).or_default();
-            *used = crate::rules::baseline_owner_delta(*used, source.bytes, new_document)?;
-        }
-        let owners = usage.into_iter().map(|(hash, [documents, bytes, objects])| {
+        let accounting = crate::rules::baseline_accounting(&manifest.objects)?;
+        let objects = manifest.objects.into_iter().map(|source| (source.object_key(), source)).collect();
+        let documents = accounting.documents.into_iter().map(|(owner, document)| {
+            (document_charge_id(&owner, &document), document_charge_row(&owner, &document))
+        }).collect();
+        let owners = accounting.owners.into_iter().map(|(hash, [documents, bytes, objects])| {
             let id = owner_id(&hash);
             (id.clone(), doc! {"_id": id, "document_schema_version": 1_i64, "kind": "owner", "fence": 0_i64,
                 "documents": documents as i64, "bytes": bytes as i64, "objects": objects as i64})

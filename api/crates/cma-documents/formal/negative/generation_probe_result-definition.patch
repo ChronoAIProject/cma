@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -119,3 +119,3 @@
+ pub open spec fn generation_probe_result(enabled: bool, result: GenerationProbe) -> bool {
+-    (result is Read) == enabled
++    (result is Read) ==> enabled
+ }
