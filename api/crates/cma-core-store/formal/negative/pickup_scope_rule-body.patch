@@ -1,0 +1,7 @@
+--- a/src/command_interrupt_pickup/rules.rs
++++ b/src/command_interrupt_pickup/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn has_candidates(owner_count: Option<usize>) -> bool {
+-    owner_count != Some(0)
++    owner_count.is_some()
+ }

@@ -21,7 +21,6 @@ mod interrupting_message;
 pub(in crate::store) mod lane_records;
 #[cfg(test)]
 mod lane_records_tests;
-#[path = "../../../cma-core-store/src/command_interrupt_pickup.rs"]
 mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;

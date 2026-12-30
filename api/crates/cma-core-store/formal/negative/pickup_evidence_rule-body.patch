@@ -1,0 +1,7 @@
+--- a/src/command_interrupt_pickup/rules.rs
++++ b/src/command_interrupt_pickup/rules.rs
+@@ -22,3 +22,3 @@
+     match (command, lane) {
+-        (Some(command), Some(lane)) => Some((command, lane)),
++        (Some(_), Some(_)) => None,
+         _ => None,

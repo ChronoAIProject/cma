@@ -1,0 +1,7 @@
+--- a/src/command_interrupt_pickup/rules.rs
++++ b/src/command_interrupt_pickup/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn closes_page(already_scanned: usize, limit: u16) -> bool {
+-    limit != 0 && already_scanned == (limit - 1) as usize
++    limit != 0 && already_scanned == limit as usize
+ }

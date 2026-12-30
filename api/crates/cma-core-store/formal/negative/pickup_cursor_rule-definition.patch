@@ -1,0 +1,7 @@
+--- a/src/command_interrupt_pickup/rules_spec.rs
++++ b/src/command_interrupt_pickup/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn pickup_cursor_rule(already_scanned: usize, limit: u16, result: bool) -> bool {
+-        result <==> already_scanned as int + 1 == limit as int
++        result ==> already_scanned as int + 1 == limit as int
+     }

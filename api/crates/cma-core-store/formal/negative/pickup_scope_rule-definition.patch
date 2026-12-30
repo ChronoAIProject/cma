@@ -1,0 +1,7 @@
+--- a/src/command_interrupt_pickup/rules_spec.rs
++++ b/src/command_interrupt_pickup/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn pickup_scope_rule(owner_count: Option<usize>, result: bool) -> bool {
+-        !result <==> owner_count == Some(0usize)
++        owner_count.is_none() || (!result <==> owner_count == Some(0usize))
+     }
