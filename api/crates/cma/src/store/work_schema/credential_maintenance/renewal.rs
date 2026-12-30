@@ -399,6 +399,9 @@ mod tests {
             );
         }
         assert!(read_renewal_notice(&row, &sandbox).unwrap());
+        let mut paused = sandbox.clone();
+        paused.status = layer2_core::sandbox::SandboxStatus::Paused;
+        assert!(!read_renewal_notice(&row, &paused).unwrap());
         let next_generation = retry.key_generation + 1;
         let next_floor = retry.scope_floor + 1;
         for (field, value, original) in [
