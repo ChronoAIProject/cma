@@ -213,6 +213,68 @@ async fn every_creation_boundary_recovers_unknown_effects_before_finishing_failu
 }
 
 #[tokio::test]
+async fn cleanup_sends_discovered_then_missing_retained_route_keys() {
+    for (current, replacement, expected) in [
+        (
+            "z-retained",
+            "a-replacement",
+            &["route-a", "route-b", "z-retained", "a-replacement"][..],
+        ),
+        ("route-b", "route-b", &["route-a", "route-b"][..]),
+        (
+            "retained",
+            "retained",
+            &["route-a", "route-b", "retained"][..],
+        ),
+    ] {
+        let f = Fixture::new().await;
+        f.worker.run(&f.bot_id).await.unwrap();
+        f.request_operation(BotOperation::Delete).await;
+        let mut bot = f.bot().await;
+        let revision = bot.revision;
+        bot.revision += 1;
+        bot.resources.credentials.route_key_id = Some(current.into());
+        bot.resources.replacement = Some(BotCredentialSet {
+            route_key_id: Some(replacement.into()),
+            ..BotCredentialSet::default()
+        });
+        f.store.replace(revision, &bot).await.unwrap();
+        {
+            let mut remote = f.provider.0.lock().unwrap();
+            remote.keys = [
+                ("agent", BotKeyRole::Agent),
+                ("route-a", BotKeyRole::Route),
+                ("route-b", BotKeyRole::Route),
+            ]
+            .map(|(id, role)| (id.to_owned(), (role, String::new())))
+            .into();
+            remote.route.as_mut().unwrap().1 = "route-a".into();
+            remote.calls.clear();
+        }
+
+        f.worker.run(&f.bot_id).await.unwrap();
+
+        assert_eq!(f.bot().await.state, BotState::Deleted);
+        let remote = f.provider.0.lock().unwrap();
+        assert_eq!(remote.deleted_route_keys, expected);
+        assert_eq!(
+            remote.calls,
+            [
+                "channel",
+                "delete_channel",
+                "keys",
+                "delete_routes",
+                "revoke",
+                "revoke",
+                "revoke",
+                "channel",
+                "keys"
+            ]
+        );
+    }
+}
+
+#[tokio::test]
 async fn cleanup_failure_keeps_work_and_replays_without_minting() {
     for step in [
         "channel",

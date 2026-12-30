@@ -9,6 +9,7 @@ pub(super) struct Remote {
     pub route: Option<(String, String)>,
     pub provider_hash: Option<String>,
     pub calls: Vec<String>,
+    pub deleted_route_keys: Vec<String>,
     pub failure: Option<(&'static str, bool)>,
     pub partial_binding: bool,
     pub enabled: bool,
@@ -250,6 +251,7 @@ impl BotExternal for External {
     async fn delete_routes(&self, _: &Bot, keys: &[String]) -> Result<(), BotError> {
         let mut remote = self.0.lock().unwrap();
         remote.visit("delete_routes", false)?;
+        remote.deleted_route_keys = keys.to_vec();
         if let Some((_, key)) = &remote.route {
             assert!(keys.contains(key));
         }
