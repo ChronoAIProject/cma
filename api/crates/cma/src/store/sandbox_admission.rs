@@ -22,7 +22,6 @@ pub(in crate::store) mod atomic_create;
 mod canary;
 mod catalogue;
 mod global;
-mod names;
 mod owner_quota;
 mod public_owner;
 mod replay;
@@ -282,7 +281,12 @@ where
     if trigger_machine {
         trigger_machine::admit(store, &database, &mut sandbox, session).await?;
     }
-    sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
+    sandbox.name = store
+        .core()
+        .choose_sandbox_name(session, owner, &admission.name)
+        .await
+        .map_err(AdmissionError::Driver)?
+        .ok_or(AdmissionError::Domain(SandboxStoreError::Duplicate))?;
     let (prepared_outcome, warm_receiver_fence) =
         if let canary::ImageAdmission::Canary(lease) = image_admission {
             canary::bind(&database, &lease, &sandbox.id, session).await?;

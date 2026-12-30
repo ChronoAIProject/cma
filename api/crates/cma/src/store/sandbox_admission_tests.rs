@@ -3,7 +3,6 @@ use std::time::Duration;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::doc;
 
-use super::names::suffixed;
 use super::{admission_retry_delay, origin_filter, unique_origin_replay};
 
 #[test]
@@ -14,15 +13,6 @@ fn retry_delay_is_exponential_and_bounded() {
         [1, 2, 4, 8, 16, 32, 32, 32].map(Duration::from_millis)
     );
     assert_eq!(admission_retry_delay(usize::MAX), Duration::from_millis(32));
-}
-
-#[test]
-fn allocated_suffixes_preserve_the_name_limit_and_utf8() {
-    assert_eq!(suffixed("research", 1), "research");
-    assert_eq!(suffixed("research", 2), "research-2");
-    let value = suffixed(&"é".repeat(32), 12);
-    assert!(value.len() <= 64);
-    assert!(value.ends_with("-12"));
 }
 
 #[test]
