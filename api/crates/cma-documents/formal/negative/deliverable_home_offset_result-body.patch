@@ -1,7 +1,7 @@
 --- a/src/deliverable_path_policy.rs
 +++ b/src/deliverable_path_policy.rs
-@@ -22,3 +22,3 @@
-     if byte_prefix(path, sandbox_home) && byte_prefix(path, &[PATH_SEPARATOR, b'h', b'o', b'm', b'e', PATH_SEPARATOR]) {
+@@ -32,3 +32,3 @@
+     {
 -        Some(6)
 +        Some(5)
      } else {
