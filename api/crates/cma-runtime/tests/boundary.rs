@@ -1,3 +1,5 @@
+#[path = "boundary/filesystem_rules.rs"]
+mod filesystem_rules;
 use cma_runtime::decisions::{
     admit_owner, begin_ledger_entry, credential_plan, credential_request, restart_delay,
     restart_failure_expired, restart_healthy, revoke_owner, safe_component, stale_fence,
