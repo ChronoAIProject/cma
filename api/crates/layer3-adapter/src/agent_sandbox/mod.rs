@@ -16,6 +16,7 @@ mod model;
 pub use metric_observation::{MetricIdentity, MetricRuntime};
 mod capacity;
 mod claim_guard;
+mod discovery;
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
