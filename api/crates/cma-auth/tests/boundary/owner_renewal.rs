@@ -6,6 +6,65 @@ use cma_auth::auth::owner_renewal_rules::{
 };
 
 #[test]
+fn approval_evidence_requires_exactly_one_parent_write() {
+    use cma_auth::auth::owner_renewal_rules::renewal_parent_write_applied;
+    assert!(renewal_parent_write_applied(1));
+    assert!(!renewal_parent_write_applied(0));
+    assert!(!renewal_parent_write_applied(2));
+}
+
+#[test]
+fn same_scope_renewal_uses_either_maintenance_witness() {
+    use cma_auth::auth::owner_renewal_rules::{renewal_continuation, RenewalContinuation::*};
+    let api = Some(b"owner-api:fixture".as_slice());
+    assert_eq!(renewal_continuation(api, true, false, false, None), Renew);
+    assert_eq!(renewal_continuation(api, false, true, false, None), Renew);
+    assert_eq!(renewal_continuation(api, false, false, true, None), Renew);
+    assert_eq!(
+        renewal_continuation(None, true, false, false, None),
+        ReadMaintenance
+    );
+    assert_eq!(
+        renewal_continuation(api, false, false, false, None),
+        ReadMaintenance
+    );
+    assert_eq!(
+        renewal_continuation(None, false, false, false, Some((true, false))),
+        Renew
+    );
+    assert_eq!(
+        renewal_continuation(None, false, false, false, Some((false, true))),
+        Renew
+    );
+    assert_eq!(
+        renewal_continuation(None, false, false, false, Some((false, false))),
+        Ordinary
+    );
+}
+
+#[test]
+fn maintenance_revokes_only_the_exact_recorded_debt() {
+    use cma_auth::auth::owner_renewal_rules::renewal_revocation_debt_is_retained;
+    let retained = [("key-a", "first"), ("key-b", "second")];
+    assert!(renewal_revocation_debt_is_retained(
+        ("key-a", "first"),
+        &retained
+    ));
+    assert!(!renewal_revocation_debt_is_retained(
+        ("key-a", "second"),
+        &retained
+    ));
+    assert!(!renewal_revocation_debt_is_retained(
+        ("key-c", "first"),
+        &retained
+    ));
+    assert!(!renewal_revocation_debt_is_retained(
+        ("key-a", "first"),
+        &[]
+    ));
+}
+
+#[test]
 fn a_live_read_refusal_defers_only_when_it_crosses_expiry() {
     use ApprovalBearerRoute::{Boundary, Expired, Live, Ordinary, Refused};
     for (route, expected) in [

@@ -62,13 +62,23 @@ impl ManagedSandboxCredentials {
             })
     }
 
+    // formal: blocked — Authorize and revoke the exact retained debt through the provider. | renewal_revocation_debt_result
     pub(crate) async fn revoke_for_maintenance(
         &self,
         sandbox: &Sandbox,
         debt: &layer2_core::sandbox::SandboxRevokeDebt,
         prepare_by: tokio::time::Instant,
     ) -> Result<(), CredentialError> {
-        if !sandbox.credential.revoke_debt.contains(debt) {
+        let retained: Vec<_> = sandbox
+            .credential
+            .revoke_debt
+            .iter()
+            .map(|debt| (debt.provider_key_id.as_str(), debt.queued_at.as_str()))
+            .collect();
+        if !cma_auth::auth::owner_renewal_rules::renewal_revocation_debt_is_retained(
+            (debt.provider_key_id.as_str(), debt.queued_at.as_str()),
+            &retained,
+        ) {
             return Err(CredentialError::Uncertain);
         }
         let authority = maintenance_preparation(prepare_by, async {

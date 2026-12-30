@@ -641,6 +641,39 @@ pub fn check_renewal_evidence_retention(id: &str, pending: &[String]) {
     assert(actual_pending == (exists |i: int| 0 <= i < pending@.len() && (#[trigger] pending@[i])@ == id@));
 }
 
+pub fn check_renewal_parent_write() {
+    use cma_auth::auth::owner_renewal_rules::renewal_parent_write_applied;
+    let one = renewal_parent_write_applied(1);
+    let missing = renewal_parent_write_applied(0);
+    let multiple = renewal_parent_write_applied(2);
+    assert(one && !missing && !multiple); // checks renewal_parent_write_result with check_renewal_parent_write in owner_renewal::approval_evidence_requires_exactly_one_parent_write
+}
+
+pub fn check_renewal_continuation() {
+    use cma_auth::auth::owner_renewal_rules::{renewal_continuation, RenewalContinuation};
+    let api_bytes = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':', b'X'];
+    let api = Some(api_bytes.as_slice());
+    let unsettled = renewal_continuation(api, false, false, true, None);
+    let read = renewal_continuation(None, true, false, false, None);
+    let claim = renewal_continuation(None, false, false, false, Some((true, false)));
+    let hold = renewal_continuation(None, false, false, false, Some((false, true)));
+    let ordinary = renewal_continuation(None, false, false, false, Some((false, false)));
+    assert(unsettled == RenewalContinuation::Renew && read == RenewalContinuation::ReadMaintenance && claim == RenewalContinuation::Renew && hold == RenewalContinuation::Renew && ordinary == RenewalContinuation::Ordinary); // checks renewal_continuation_result with check_renewal_continuation in owner_renewal::same_scope_renewal_uses_either_maintenance_witness
+}
+
+pub fn check_renewal_revocation_debt() {
+    use cma_auth::auth::owner_renewal_rules::renewal_revocation_debt_is_retained;
+    proof {
+        reveal_strlit("1");
+        reveal_strlit("2");
+    }
+    let existing = [("key", "1")];
+    let exact = renewal_revocation_debt_is_retained(("key", "1"), &existing);
+    let changed = renewal_revocation_debt_is_retained(("key", "2"), &existing);
+    let absent = renewal_revocation_debt_is_retained(("key", "1"), &[]);
+    assert(exact && !changed && !absent); // checks renewal_revocation_debt_result with check_renewal_revocation_debt in owner_renewal::maintenance_revokes_only_the_exact_recorded_debt
+}
+
 pub fn check_audit_writer_scope(audit: bool) {
     let required = required_audit_grant(audit);
     assert(required.is_some() == audit); // checks audit_grant_rule as audit-writer-scope with check_audit_writer_scope in audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities

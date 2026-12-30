@@ -82,6 +82,19 @@ async fn mongo_approval_consent_survives_a_previous_version_claim() {
             .unwrap()
             .unwrap();
         assert_eq!(actual.provider_consent_id, expected);
+        if consent.is_some() {
+            let duplicate = transaction!(&*reopened, session, {
+                super::record(
+                    &reopened,
+                    &sandbox,
+                    &saved,
+                    Some(Some(44_u128.to_be_bytes())),
+                    session,
+                )
+                .await
+            });
+            assert_eq!(duplicate, Err(AgentAccessError::Conflict));
+        }
         let recorded = actual
             .provider_consent_id
             .map(|id| id.map(u128::from_be_bytes));

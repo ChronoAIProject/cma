@@ -1,6 +1,8 @@
 //! Provider evidence belongs to the approval and survives request lease writes.
 use super::*;
-use cma_auth::auth::owner_renewal_rules::retain_renewal_approval_evidence;
+use cma_auth::auth::owner_renewal_rules::{
+    renewal_parent_write_applied, retain_renewal_approval_evidence,
+};
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, Bson, Document};
 
@@ -49,11 +51,11 @@ pub(super) async fn record(
         .await?
         .ok_or(AgentAccessError::Conflict)?;
     let mut consents = read_consents(&row)?.cloned().unwrap_or_default();
-    if consents.contains_key(&approval.id) {
+    let recorded_ids: Vec<_> = consents.keys().cloned().collect();
+    if retain_renewal_approval_evidence(&approval.id, None, &recorded_ids) {
         return Err(AgentAccessError::Conflict.into());
     }
-
-    if !consents.is_empty() {
+    if !recorded_ids.is_empty() {
         // Only the current chain leaf and in-progress requests can supply the
         // owner of this scope or publish its successor. The parent write
         // serializes this pruning against an approval that publishes a scope.
@@ -61,7 +63,7 @@ pub(super) async fn record(
         let mut cursor = store
             .agent_access_requests
             .find(doc! {
-                "_id": { "$in": consents.keys().map(String::as_str).collect::<Vec<_>>() },
+                "_id": { "$in": recorded_ids },
                 "record.requester.sandbox_id": sandbox.id.as_str(),
                 "record.phase": { "$in": ACTIVE },
             })
@@ -96,7 +98,7 @@ pub(super) async fn record(
         .update_one(parent, doc! { "$set": { CONSENTS: consents } })
         .session(session)
         .await?;
-    if written.matched_count != 1 {
+    if !renewal_parent_write_applied(written.matched_count) {
         return Err(AgentAccessError::Conflict.into());
     }
     Ok(())

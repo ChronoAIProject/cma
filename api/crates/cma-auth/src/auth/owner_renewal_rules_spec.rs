@@ -128,4 +128,31 @@ pub open spec fn live_approval_refusal_result(route: ApprovalBearerRoute, defer:
     &&& (defer ==> route == ApprovalBearerRoute::Boundary || route == ApprovalBearerRoute::Expired)
 }
 
+pub open spec fn renewal_parent_write_result(matched: u64, applied: bool) -> bool {
+    applied == (matched == 1)
+}
+
+pub open spec fn renewal_continuation_result(
+    authority: Option<&[u8]>, needs_key: bool, pending_key: bool, revoke_debt: bool,
+    maintenance: Option<(bool, bool)>, plan: RenewalContinuation,
+) -> bool {
+    let api = authority.is_some()
+        && seq![111u8, 119u8, 110u8, 101u8, 114u8, 45u8, 97u8, 112u8, 105u8, 58u8]
+            .is_prefix_of(authority.unwrap()@);
+    let unsettled = api && (needs_key || pending_key || revoke_debt);
+    &&& (plan == RenewalContinuation::Renew) == (unsettled
+        || (maintenance.is_some() && (maintenance.unwrap().0 || maintenance.unwrap().1)))
+    &&& (plan == RenewalContinuation::ReadMaintenance) == (!unsettled && maintenance.is_none())
+    &&& (plan == RenewalContinuation::Ordinary) == (!unsettled && maintenance == Some((false, false)))
+}
+
+pub open spec fn renewal_revocation_debt_result(
+    request: (&str, &str), retained: Seq<(&str, &str)>, found: bool,
+) -> bool {
+    found == (exists |i: int| 0 <= i < retained.len() && {
+        let debt = #[trigger] retained[i];
+        debt.0@ == request.0@ && debt.1@ == request.1@
+    })
+}
+
 }

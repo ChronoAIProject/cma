@@ -1,7 +1,8 @@
 //! Locate the exact consent which committed or renewed the current scope.
 use super::*;
 use cma_auth::auth::owner_renewal_rules::{
-    renewal_agent_is_original, renewal_approval_can_offer_agent, RenewalAgentLineage,
+    renewal_agent_is_original, renewal_approval_can_offer_agent, renewal_continuation,
+    RenewalAgentLineage, RenewalContinuation,
 };
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
@@ -224,12 +225,18 @@ pub(super) async fn renew_current_scope(
     if next.approved_services()? != scope.services {
         return Ok(());
     }
-    let api = matches!(&next.decision, Some(AgentAccessDecision::Approved { authorization, .. })
-        if authorization.authority_id.starts_with("owner-api:"));
-    let unsettled = sandbox.needs_service_access_credential()
-        || sandbox.credential.pending.is_some()
-        || !sandbox.credential.revoke_debt.is_empty();
-    if !(api && unsettled) {
+    let authority = match &next.decision {
+        Some(AgentAccessDecision::Approved { authorization, .. }) => {
+            Some(authorization.authority_id.as_bytes())
+        }
+        _ => None,
+    };
+    let needs_key = sandbox.needs_service_access_credential();
+    let pending_key = sandbox.credential.pending.is_some();
+    let revoke_debt = !sandbox.credential.revoke_debt.is_empty();
+    if renewal_continuation(authority, needs_key, pending_key, revoke_debt, None)
+        == RenewalContinuation::ReadMaintenance
+    {
         let row = store
             .sandboxes
             .find_one(doc! { "_id": sandbox.id.as_str() })
@@ -237,9 +244,17 @@ pub(super) async fn renew_current_scope(
             .session(&mut *session)
             .await?
             .ok_or(AgentAccessError::NotFound)?;
-        if !row.contains_key("credential_maintenance")
-            && !crate::store::work_schema::credential_maintenance::renewal_has_hold(&row, sandbox)
-                .map_err(|_| AgentAccessError::Unavailable)?
+        let claim = row.contains_key("credential_maintenance");
+        let hold = !claim
+            && crate::store::work_schema::credential_maintenance::renewal_has_hold(&row, sandbox)
+                .map_err(|_| AgentAccessError::Unavailable)?;
+        if renewal_continuation(
+            authority,
+            needs_key,
+            pending_key,
+            revoke_debt,
+            Some((claim, hold)),
+        ) == RenewalContinuation::Ordinary
         {
             return Ok(());
         }

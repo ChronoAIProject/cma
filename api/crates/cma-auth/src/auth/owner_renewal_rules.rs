@@ -80,6 +80,58 @@ pub fn retain_renewal_approval_evidence(
     )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(applied =>
+    ensures renewal_parent_write_result(matched, applied)
+))]
+pub fn renewal_parent_write_applied(matched: u64) -> bool {
+    matched == 1
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RenewalContinuation {
+    Renew,
+    ReadMaintenance,
+    Ordinary,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures renewal_continuation_result(authority, needs_key, pending_key, revoke_debt, maintenance, plan)
+))]
+pub fn renewal_continuation(
+    authority: Option<&[u8]>,
+    needs_key: bool,
+    pending_key: bool,
+    revoke_debt: bool,
+    maintenance: Option<(bool, bool)>,
+) -> RenewalContinuation {
+    if renewal_approval_can_offer_agent(true, false, authority)
+        && (needs_key || pending_key || revoke_debt)
+    {
+        return RenewalContinuation::Renew;
+    }
+    match maintenance {
+        None => RenewalContinuation::ReadMaintenance,
+        Some((claim, hold)) if claim || hold => RenewalContinuation::Renew,
+        Some(_) => RenewalContinuation::Ordinary,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    ensures renewal_revocation_debt_result(request, retained@, found)
+))]
+pub fn renewal_revocation_debt_is_retained(
+    request: (&str, &str),
+    retained: &[(&str, &str)],
+) -> bool {
+    retained.iter().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(equal: bool =>
+            ensures equal == (candidate.0@ == request.0@ && candidate.1@ == request.1@)
+        ))]
+        |candidate| candidate.0 == request.0 && candidate.1 == request.1,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ApprovalBearerRoute {

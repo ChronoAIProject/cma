@@ -72,7 +72,7 @@ pub(in crate::store) fn read_renewal_notice(
     row: &Document,
     sandbox: &Sandbox,
 ) -> Result<bool, SandboxStoreError> {
-    let active = sandbox.status == layer2_core::sandbox::SandboxStatus::Active;
+    let active = sandbox.status.accepts_work();
     let matching_hold = if active {
         Retry::for_sandbox(row, sandbox)?
     } else {

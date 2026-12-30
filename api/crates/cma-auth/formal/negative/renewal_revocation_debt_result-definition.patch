@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -151,3 +151,3 @@
+ ) -> bool {
+-    found == (exists |i: int| 0 <= i < retained.len() && {
++    found ==> (exists |i: int| 0 <= i < retained.len() && {
+         let debt = #[trigger] retained[i];
