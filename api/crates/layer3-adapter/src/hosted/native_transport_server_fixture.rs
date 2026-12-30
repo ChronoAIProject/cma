@@ -273,9 +273,17 @@ pub(super) async fn serve_runtime(
                 use crate::wire::v4::{RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest};
                 let (_, body) = request.split_once("\r\n\r\n").unwrap();
                 let reopen: RestoreAndReopenBatchRequest = serde_json::from_str(body).unwrap();
-                assert!(request
-                    .to_ascii_lowercase()
-                    .contains("x-cma-sandbox-owner:"));
+                let owner = request
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case(crate::owner_protocol::SANDBOX_OWNER_HEADER)
+                            .then_some(value.trim())
+                    })
+                    .expect("Reopen carries the acknowledged Sandbox owner");
+                let owner =
+                    crate::owner_protocol::SandboxTransportOwner::from_header(owner).unwrap();
+                assert_eq!(owner.runtime, reopen.provenance.as_ref().unwrap().runtime);
                 serde_json::to_string(&FencedReceipt::new(
                     reopen.authority_fence,
                     RestoreAndReopenBatchReceipt {
