@@ -1,6 +1,6 @@
 //! Derive the retained event metadata from the original channel change.
 
-use super::{ChannelBindingReference, ChannelUsageChange};
+use super::{ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -31,5 +31,43 @@ pub fn channel_next_revision(revision: u64) -> Option<u64> {
         Some(revision + 1)
     } else {
         None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_change_reason_rule(change, reason, result)))]
+pub fn channel_change_reason(
+    change: &ChannelUsageChange,
+    reason: ChannelBindingChangeReason,
+) -> bool {
+    use ChannelBindingChangeReason as Reason;
+    match change {
+        ChannelUsageChange::Attach { .. } => {
+            matches!(
+                reason,
+                Reason::Attachment | Reason::AdministrativeIntervention
+            )
+        }
+        ChannelUsageChange::Replace {
+            before_binding_id,
+            binding,
+        } => {
+            matches!(
+                reason,
+                Reason::Reset | Reason::Rebind | Reason::AdministrativeIntervention
+            ) && match &binding.previous_binding_id {
+                Some(previous) => previous.as_str() == before_binding_id.as_str(),
+                None => false,
+            }
+        }
+        ChannelUsageChange::Use { .. } => matches!(reason, Reason::AcceptedCommand),
+        ChannelUsageChange::Detach { .. } => {
+            matches!(
+                reason,
+                Reason::Detachment
+                    | Reason::Reset
+                    | Reason::Rebind
+                    | Reason::AdministrativeIntervention
+            )
+        }
     }
 }

@@ -1,5 +1,6 @@
 use layer2_core::sandbox::channel_usage::{
-    channel_detached_time, channel_next_revision, ChannelBindingReference, ChannelUsageChange,
+    channel_change_reason, channel_detached_time, channel_next_revision, ChannelBindingChangeReason,
+    ChannelBindingReference, ChannelUsageChange,
 };
 use vstd::prelude::*;
 
@@ -33,6 +34,40 @@ pub fn check_channel_next_revision(revision: u64) {
     assert((actual is Some) == (revision < i64::MAX)
         && (actual matches Some(new) ==> new as int == revision as int + 1)
         && first == Some(1u64) && last == Some(i64::MAX as u64) && overflow is None); // checks channel_next_revision_rule with check_channel_next_revision in sandbox::store::memory::agent_admission_tests::channel_usage::channel_event_exposes_exact_introduction_and_detachment
+}
+
+pub fn check_channel_change_reason() {
+    let first = ChannelBindingReference {
+        binding_id: "first".to_owned(), bridge_id: "bridge".to_owned(),
+        partition_id: "partition".to_owned(), generation: 1, previous_binding_id: None,
+    };
+    let attached = ChannelUsageChange::Attach { binding: first };
+    let replaced = ChannelUsageChange::Replace {
+        before_binding_id: "first".to_owned(),
+        binding: ChannelBindingReference {
+            binding_id: "next".to_owned(), bridge_id: "bridge".to_owned(),
+            partition_id: "partition".to_owned(), generation: 2, previous_binding_id: Some("first".to_owned()),
+        },
+    };
+    let wrong = ChannelUsageChange::Replace {
+        before_binding_id: "other".to_owned(),
+        binding: ChannelBindingReference {
+            binding_id: "next".to_owned(), bridge_id: "bridge".to_owned(),
+            partition_id: "partition".to_owned(), generation: 2, previous_binding_id: Some("first".to_owned()),
+        },
+    };
+    let used = ChannelUsageChange::Use { binding_id: "first".to_owned() };
+    let detached = ChannelUsageChange::Detach { binding_id: "first".to_owned() };
+    let attach_ok = channel_change_reason(&attached, ChannelBindingChangeReason::Attachment);
+    let attach_wrong = channel_change_reason(&attached, ChannelBindingChangeReason::AcceptedCommand);
+    let rebind = channel_change_reason(&replaced, ChannelBindingChangeReason::Rebind);
+    let crossed = channel_change_reason(&wrong, ChannelBindingChangeReason::Rebind);
+    let use_wrong = channel_change_reason(&used, ChannelBindingChangeReason::AdministrativeIntervention);
+    let use_ok = channel_change_reason(&used, ChannelBindingChangeReason::AcceptedCommand);
+    let detach_wrong = channel_change_reason(&detached, ChannelBindingChangeReason::Attachment);
+    let detach_ok = channel_change_reason(&detached, ChannelBindingChangeReason::AdministrativeIntervention);
+    assert(attach_ok && !attach_wrong && rebind && !crossed && !use_wrong && use_ok
+        && !detach_wrong && detach_ok); // checks channel_change_reason_rule with check_channel_change_reason in sandbox::store::memory::agent_admission_tests::channel_usage::channel_mutation_requires_the_reason_and_exact_replacement_link
 }
 
 }

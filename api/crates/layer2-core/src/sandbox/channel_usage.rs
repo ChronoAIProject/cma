@@ -44,7 +44,7 @@ pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/state_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
-pub use types::{ChannelBindingReference, ChannelUsageChange};
+pub use types::{ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange};
 
 impl ChannelBindingReference {
     // formal: no decision — Borrow every retained reference field.
@@ -178,17 +178,6 @@ impl AgentChannelUsageState {
         }
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChannelBindingChangeReason {
-    Attachment,
-    Detachment,
-    Reset,
-    Rebind,
-    AdministrativeIntervention,
-    AcceptedCommand,
 }
 
 /// Immutable, paginated audit evidence. Both snapshots are bounded; historical

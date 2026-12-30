@@ -291,6 +291,88 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
 }
 
 #[tokio::test]
+async fn channel_mutation_requires_the_reason_and_exact_replacement_link() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-reason-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    attach(&store, &id).await;
+    let snapshot = store.agent_channel_usage_snapshot(&id).await.unwrap();
+    let recorded = reference("binding-one", 1, None);
+    let replacement = reference("binding-two", 2, Some("binding-one"));
+
+    for (change, reason, predecessor) in [
+        (
+            ChannelUsageChange::Attach {
+                binding: reference("other", 1, None),
+            },
+            ChannelBindingChangeReason::AcceptedCommand,
+            None,
+        ),
+        (
+            ChannelUsageChange::Use {
+                binding_id: "binding-one".into(),
+            },
+            ChannelBindingChangeReason::AdministrativeIntervention,
+            None,
+        ),
+        (
+            ChannelUsageChange::Replace {
+                before_binding_id: "binding-one".into(),
+                binding: replacement.clone(),
+            },
+            ChannelBindingChangeReason::Detachment,
+            Some(recorded.clone()),
+        ),
+        (
+            ChannelUsageChange::Replace {
+                before_binding_id: "other".into(),
+                binding: replacement.clone(),
+            },
+            ChannelBindingChangeReason::Reset,
+            Some(recorded.clone()),
+        ),
+    ] {
+        let request = mutation(&store, &id, change, reason, "bad-reason").await;
+        assert!(matches!(
+            plan_channel_usage(&request, &snapshot.provenance, &snapshot.state, predecessor),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid channel usage facts"
+            ))
+        ));
+    }
+
+    let request = mutation(
+        &store,
+        &id,
+        ChannelUsageChange::Replace {
+            before_binding_id: "binding-one".into(),
+            binding: replacement,
+        },
+        ChannelBindingChangeReason::Rebind,
+        "valid-reason",
+    )
+    .await;
+    let accepted = plan_channel_usage(
+        &request,
+        &snapshot.provenance,
+        &snapshot.state,
+        Some(recorded),
+    )
+    .unwrap();
+    assert_eq!(
+        accepted.after.active_bindings[0].reference.binding_id,
+        "binding-two"
+    );
+    assert_eq!(accepted.after.revision, 2);
+}
+
+#[tokio::test]
 async fn channel_mutation_checks_original_actor_and_sandbox_fence() {
     let store = ready_store(3).await;
     let id = created(

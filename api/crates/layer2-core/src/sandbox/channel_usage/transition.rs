@@ -166,19 +166,13 @@ pub(super) fn apply(
             {
                 return Err(SandboxStoreError::Conflict);
             }
+            if !event_rules::channel_change_reason(change, reason) {
+                return Err(invalid());
+            }
             if let ChannelUsageChange::Replace {
                 before_binding_id, ..
             } = change
             {
-                if !matches!(
-                    reason,
-                    ChannelBindingChangeReason::Reset
-                        | ChannelBindingChangeReason::Rebind
-                        | ChannelBindingChangeReason::AdministrativeIntervention
-                ) || binding.previous_binding_id.as_ref() != Some(before_binding_id)
-                {
-                    return Err(invalid());
-                }
                 let position = after
                     .active_bindings
                     .iter()
@@ -193,12 +187,6 @@ pub(super) fn apply(
                     return Err(SandboxStoreError::Conflict);
                 }
                 after.active_bindings.remove(position);
-            } else if !matches!(
-                reason,
-                ChannelBindingChangeReason::Attachment
-                    | ChannelBindingChangeReason::AdministrativeIntervention
-            ) {
-                return Err(invalid());
             }
             if after.active_bindings.len() >= MAX_ACTIVE_CHANNEL_BINDINGS {
                 return Err(invalid());
@@ -224,10 +212,10 @@ pub(super) fn apply(
                 .active_bindings
                 .iter()
                 .position(|b| &b.reference.binding_id == binding_id);
+            if !event_rules::channel_change_reason(change, reason) {
+                return Err(invalid());
+            }
             if matches!(change, ChannelUsageChange::Use { .. }) {
-                if reason != ChannelBindingChangeReason::AcceptedCommand {
-                    return Err(invalid());
-                }
                 if let Some(position) = position {
                     if predecessor.is_some() {
                         return Err(invalid());
@@ -248,15 +236,6 @@ pub(super) fn apply(
                 after.first_used_at.get_or_insert(at.into());
                 after.last_used_at = Some(at.into());
             } else {
-                if !matches!(
-                    reason,
-                    ChannelBindingChangeReason::Detachment
-                        | ChannelBindingChangeReason::Reset
-                        | ChannelBindingChangeReason::Rebind
-                        | ChannelBindingChangeReason::AdministrativeIntervention
-                ) {
-                    return Err(invalid());
-                }
                 if predecessor.is_some() {
                     return Err(invalid());
                 }
