@@ -3006,12 +3006,12 @@ pub fn check_artifact_authority_snapshot(fence: bool) {
             },
         } }
     } else {
-        assert(keep == Err(ArtifactAuthorityError::Rejected));
+        assert(keep == Err(ArtifactAuthorityError::Rejected)); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
     }
     let mismatch = || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) };
     let failure = || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) };
     let changed = check_artifact_publication_snapshot(true, mismatch, failure);
-    assert(changed == Err(ArtifactAuthorityError::Rejected)) by { // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+    assert(changed == Err(ArtifactAuthorityError::Rejected)) by {
         assert forall|observed: Result<bool, u8>| #[trigger] mismatch.ensures((), observed)
             implies observed == Ok(false) by {};
     };
@@ -3035,11 +3035,11 @@ pub fn check_deliverable_read_status(observed: Result<
 pub fn check_deliverable_revision_status(current: u64, requested: u64) {
     use crate::deliverable_status::deliverable_revision_status;
     let status = deliverable_revision_status(current, requested);
-    assert((status is Ready) <==> current == requested);
+    assert((status is Ready) <==> current == requested); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
     assert((status is VersionChanged) <==> current != requested);
     let ready = deliverable_revision_status(1, 1);
     let changed = deliverable_revision_status(2, 1);
-    assert(ready is Ready && changed is VersionChanged); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
+    assert(ready is Ready && changed is VersionChanged);
 }
 
 pub fn check_may_confirm_deliverable(status: crate::deliverable_reference::DeliverableStatus) {
