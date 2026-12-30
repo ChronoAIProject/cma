@@ -24,6 +24,26 @@ fn key(namespace: &str, stream: &str, minute: u64, basis: Basis) -> Document {
     doc! {"usage_completeness_head_v1":format!("{}/{}/{minute:016x}/{basis:?}", hash(namespace.as_bytes()), stream)}
 }
 
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn retained_completeness_keys_preserve_wire_coordinates() {
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(
+            key("abc", "stream", 60, Basis::Allocated),
+            doc! { "usage_completeness_head_v1": format!("{digest}/stream/000000000000003c/Allocated") }
+        );
+        assert_eq!(
+            outbox_id("abc", "statement"),
+            doc! { "usage_completeness_outbox_v1": format!("{digest}/statement") }
+        );
+        assert_eq!(millis(60), Ok(Number(60_000)));
+        assert!(millis(i64::MAX as u64 / 1000 + 1).is_err());
+    }
+}
+
 fn outbox_id(namespace: &str, id: &str) -> Document {
     doc! {"usage_completeness_outbox_v1":format!("{}/{id}", hash(namespace.as_bytes()))}
 }
