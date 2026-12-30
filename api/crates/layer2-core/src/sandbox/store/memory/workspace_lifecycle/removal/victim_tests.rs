@@ -131,7 +131,7 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
             record_agent_delete_witness(&mut state, &wrong_lease, &child),
             Err(SandboxStoreError::Conflict)
         );
-        assert!(!state.agent_delete_witnesses.contains_key(&child.id));
+        assert!(!state.domain.agent_delete_witnesses.contains_key(&child.id));
         assert_eq!(state.agents.get(&child.id), Some(&executing));
     }
     record_agent_delete_witness(&mut state, &lease, &child).unwrap();

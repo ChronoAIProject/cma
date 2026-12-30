@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cma_types::{AgentId, SandboxId, SubjectId};
+use cma_types::{AgentId, SandboxId, SubjectId, WorktreeId};
 
 use crate::agent_log_records::AgentLogEntry;
+use crate::lease::ActiveOpLease;
 use crate::provenance_records::AgentCreationProvenance;
 use crate::quota::SandboxQuotaOverride;
 
@@ -15,12 +16,22 @@ mod sessions;
 pub use events::{bounded_events, next_event_sequence};
 pub use macros::{check_record_creation, check_record_save};
 
+#[derive(Clone)]
+pub struct MemoryAgentDeleteWitness {
+    pub lease: ActiveOpLease,
+    pub agent_revision: u64,
+    pub worktree_id: WorktreeId,
+    pub worktree_revision: u64,
+    pub terminal_seq: u64,
+}
+
 /// The caller clones and commits this state with the other transaction records.
 #[derive(Clone, Default)]
 pub struct MemoryState {
     pub runtime_loss_images: HashMap<SandboxId, (String, String)>,
     pub sandbox_quotas: HashMap<SubjectId, SandboxQuotaOverride>,
     pub agent_creation_provenance: HashMap<AgentId, AgentCreationProvenance>,
+    pub agent_delete_witnesses: HashMap<AgentId, MemoryAgentDeleteWitness>,
     pub agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
     pub agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     pub sandbox_sessions: BTreeMap<(SandboxId, String), String>,

@@ -18,14 +18,7 @@ mod removal_lease;
 pub type WorkspaceDueKey = (String, WorkspaceId);
 pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
 
-#[derive(Clone)]
-pub(super) struct MemoryAgentDeleteWitness {
-    pub(super) lease: ActiveOpLease,
-    pub(super) agent_revision: u64,
-    pub(super) worktree_id: WorktreeId,
-    pub(super) worktree_revision: u64,
-    pub(super) terminal_seq: u64,
-}
+pub(super) use cma_sandbox_domain::store::MemoryAgentDeleteWitness;
 
 pub(super) fn admit_workspace_effect(
     previous: Option<&WorkspaceEffectState>,

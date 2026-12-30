@@ -14,7 +14,8 @@ pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
 pub use memory::{
-    bounded_events, check_record_creation, check_record_save, next_event_sequence, MemoryState,
+    bounded_events, check_record_creation, check_record_save, next_event_sequence, MemoryAgentDeleteWitness,
+    MemoryState,
 };
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
 pub use pagination::page;

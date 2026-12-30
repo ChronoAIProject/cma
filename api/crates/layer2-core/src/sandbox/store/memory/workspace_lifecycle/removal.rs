@@ -289,7 +289,7 @@ fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
     {
         return false;
     }
-    let Some(witness) = state.agent_delete_witnesses.get(&agent.id) else {
+    let Some(witness) = state.domain.agent_delete_witnesses.get(&agent.id) else {
         return agent.operation_fence() == 0
             && agent
                 .deleted_at
@@ -369,6 +369,7 @@ pub(in crate::sandbox::store::memory) fn record_agent_delete_witness(
         terminal_seq: agent.conversation.last_seq,
     };
     state
+        .domain
         .agent_delete_witnesses
         .insert(agent.id.clone(), witness);
     Ok(())
