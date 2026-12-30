@@ -6,7 +6,6 @@ pub mod activity_detail;
 pub mod admission;
 pub mod authz;
 pub mod clock;
-mod content_digest;
 pub mod directory;
 pub mod error;
 pub mod ids;
@@ -27,7 +26,6 @@ pub use activity_coverage::{ActivityPage, ActivityRetention};
 pub use activity_detail::{ActivityDetail, DetailKey};
 pub use authz::{Authorization, Caller, Capability};
 pub use clock::{rfc3339_at, seconds_from_rfc3339};
-pub use content_digest::content_digest;
 pub use directory::{DirectoryQuery, PublicIdentity, RegisteredUser};
 pub use error::CoreError;
 pub use ids::{
@@ -46,3 +44,7 @@ pub use pressure::{
     PressureTransition,
 };
 pub use pressure_service::{PressureEdges, PressureMonitor};
+
+mod content_digest;
+
+pub use content_digest::content_digest;

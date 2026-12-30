@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -107,3 +107,3 @@
+ pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
+-    result <==> status == 0 && pinned
++    result ==> status <= 1 && pinned
+ }

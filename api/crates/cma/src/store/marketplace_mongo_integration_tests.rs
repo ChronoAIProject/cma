@@ -1,3 +1,4 @@
+use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::future::join_all;
@@ -216,7 +217,7 @@ async fn make_public(store: &MongoProfileStore, owner: &SubjectId, locator: &Mar
             ProfileVisibility::Public,
             T4.into(),
             bounds(),
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();
@@ -270,7 +271,13 @@ async fn marketplace_workflows_are_durable_and_cross_kind() {
     );
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, T4.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            T4.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     make_public(
@@ -503,7 +510,7 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
                 ProfileVisibility::Public,
                 T2.into(),
                 bounds(),
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await,
         Err(MarketplaceError::Unpublished)
@@ -534,7 +541,7 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
                 ProfileVisibility::Private,
                 T2.into(),
                 bounds(),
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await,
         Err(MarketplaceError::Forbidden)
@@ -543,7 +550,13 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
     let mut sandbox = sandbox_profile("sbp_validation", vec![]);
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, T1.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            T1.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     sandbox.draft.environment_variables[0].value = "contains-SECRET".into();
@@ -551,7 +564,13 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
     sandbox.updated_at = T2.into();
     store.save_sandbox_draft(1, sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 2, T2.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            2,
+            T2.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     let sandbox_locator = MarketplaceLocator::Sandbox(sandbox.id.clone());
@@ -563,7 +582,7 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
                 ProfileVisibility::Public,
                 T3.into(),
                 bounds(),
-                &["SECRET".into()],
+                &PublicValueTestScanner(["SECRET".into()]),
             )
             .await,
         Err(MarketplaceError::PublicValues(_))
@@ -575,7 +594,7 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
             ProfileVisibility::Private,
             T3.into(),
             bounds(),
-            &["SECRET".into()],
+            &PublicValueTestScanner(["SECRET".into()]),
         )
         .await
         .unwrap();

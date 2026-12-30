@@ -1,6 +1,7 @@
 pub(super) use std::sync::{Arc, Mutex};
 
 pub(super) use async_trait::async_trait;
+use layer2_core::profiles::PublicValueTestScanner;
 
 pub(super) use layer2_core::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProfileStore,
@@ -582,7 +583,7 @@ pub(super) async fn publish_sandbox(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

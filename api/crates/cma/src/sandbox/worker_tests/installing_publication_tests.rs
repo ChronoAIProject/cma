@@ -4,6 +4,7 @@ use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCus
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
@@ -78,7 +79,7 @@ async fn recover_installing_publication() {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

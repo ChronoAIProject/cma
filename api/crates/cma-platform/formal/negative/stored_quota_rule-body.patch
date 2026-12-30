@@ -1,0 +1,10 @@
+--- a/src/platform_service/sandbox_quotas.rs
++++ b/src/platform_service/sandbox_quotas.rs
+@@ -20,6 +20,6 @@
+ impl SandboxQuotaOverride {
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_quota_rule(self, default, public_limit, result)))]
+     pub fn effective_limit(self, default: u16, public_limit: Option<u16>) -> u16 {
+-        crate::rules::effective_quota(default, self.limit, public_limit)
++        crate::rules::effective_quota(default, public_limit, self.limit)
+     }
+ }

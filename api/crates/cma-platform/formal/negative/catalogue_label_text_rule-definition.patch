@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -260,3 +260,3 @@
+         CatalogueLabel::DisplayName => display_admissible,
+-        CatalogueLabel::ProviderName => !display_admissible && name_admissible,
++        CatalogueLabel::ProviderName => name_admissible,
+         CatalogueLabel::Id => !display_admissible && !name_admissible,

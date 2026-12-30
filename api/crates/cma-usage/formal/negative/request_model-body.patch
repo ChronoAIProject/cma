@@ -1,9 +1,0 @@
---- a/src/budget/request.rs
-+++ b/src/budget/request.rs
-@@ -73,5 +73,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_model_rule(model, overhead, trimmed, result)))]
- pub fn validate_model(model: &str, overhead: u64, trimmed: bool) -> Result<(), BudgetError> {
--    if !trimmed || model.as_bytes().len() > 128 || overhead == 0 || overhead > 1_048_576 {
-+    if !trimmed || model.as_bytes().len() > 128 || overhead == 0 || overhead > 1_048_577 {
-         return Err(BudgetError::InvalidPolicy);
-     }

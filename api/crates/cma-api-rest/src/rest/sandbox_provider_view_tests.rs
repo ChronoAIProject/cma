@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::profiles::PrivateProfileCreationService;
+use layer2_core::profiles::PublicValueTestScanner;
 
 #[tokio::test]
 async fn sandbox_detail_projects_pinned_providers_while_internal_profile_stays_private() {
@@ -11,7 +12,7 @@ async fn sandbox_detail_projects_pinned_providers_while_internal_profile_stays_p
         let revision = PrivateProfileCreationService::new(
             fixture.profiles.clone(),
             bounds(),
-            Arc::new(["PRIVATE_VALUE".into()]),
+            Arc::new(PublicValueTestScanner(["PRIVATE_VALUE".into()])),
         )
         .create_sandbox_for_owner(
             &SubjectId::new("owner"),

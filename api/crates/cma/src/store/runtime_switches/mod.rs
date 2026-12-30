@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use cma_am_mongo_primitives::transactions::{
+use cma_kit_mongo::transactions::{
     commit_with, is_confirmed_body_retry, CommitFailure, CommitOperation, CommitResolution,
 };
 use cma_runtime_policy::Revision;
@@ -29,7 +29,7 @@ use super::transaction_terminal::{kill_session, GuardedSession, GuardedTerminal 
     )
 )]
 mod projection;
-mod rows;
+use cma_platform::switch_storage::rows;
 pub(in crate::store) mod schema;
 mod seed;
 // Composition of the background projector belongs to the refresh slice.

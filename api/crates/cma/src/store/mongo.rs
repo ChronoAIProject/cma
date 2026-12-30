@@ -342,7 +342,7 @@ impl MongoStores {
             auth_encryption_key,
         )?);
         let activity = Arc::new(
-            MongoActivityStore::open_with_schema(
+            crate::store::activity::open_with_schema(
                 &client,
                 database,
                 activity_retention,

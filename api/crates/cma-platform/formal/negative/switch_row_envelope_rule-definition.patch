@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -249,3 +249,3 @@
+     let valid = identity_matches && committed_at_ms >= 0;
+-    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
++    valid ==> result == Ok(())
+ }

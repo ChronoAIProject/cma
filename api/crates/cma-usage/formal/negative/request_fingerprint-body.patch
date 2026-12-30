@@ -1,9 +1,0 @@
---- a/src/budget/request.rs
-+++ b/src/budget/request.rs
-@@ -81,5 +81,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fingerprint_rule(bytes@, result)))]
- pub fn valid_fingerprint(bytes: &[u8]) -> bool {
--    if bytes.len() != 64 {
-+    if bytes.len() != 63 {
-         return false;
-     }

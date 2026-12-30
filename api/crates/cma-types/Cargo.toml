@@ -988,15 +988,10 @@ text = "Keep workspace dependencies, service orchestration, storage implementati
 check = "person"
 text = "Keep authority issuance and effect execution in the caller. A value or successful value check confers no authority by itself."
 
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Encode exact canonical JSON content identity."
-items = ["content_digest"]
-
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-access", "cma-api-rest", "cma-auth", "cma-conversation-types", "cma-documents", "cma-pools", "cma-sandbox-domain", "cma-trigger", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-api-rest", "cma-auth", "cma-conversation-types", "cma-documents", "cma-platform", "cma-pools", "cma-sandbox-domain", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

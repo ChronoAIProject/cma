@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::ids::SubjectId;
+use crate::profiles::PublicValueTestScanner;
 use crate::profiles::{
     AgentProfileStore, AgentProvider, MarketplaceLocator, MarketplaceStore, ProfileCapacityBounds,
     ProfileVisibility, SandboxProfileStore, ThinkingEffort, WorkspaceProfileStore,
@@ -351,7 +352,7 @@ async fn publication_observes_visibility_changed_after_draft_creation() {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();
@@ -387,7 +388,7 @@ async fn preview_reads_published_revisions_after_profile_becomes_private() {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

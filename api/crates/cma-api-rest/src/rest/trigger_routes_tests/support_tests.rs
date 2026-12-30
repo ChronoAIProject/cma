@@ -16,6 +16,7 @@ use axum::{
     http::{header, HeaderMap, Method, Request, StatusCode},
     Router,
 };
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProfileStore,
     AgentProvider, InMemoryProfileStore, ModelAccess, PermissionLevel, ProfileCapacityBounds,
@@ -864,7 +865,7 @@ async fn publish_profiles(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

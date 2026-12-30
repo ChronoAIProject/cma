@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::ids::{
     AgentProfileId, SandboxProfileId, ServiceId, SkillId, SubjectId, WorkspaceProfileId,
 };
+use crate::profiles::PublicValueTestScanner;
 use crate::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileStore, AgentProvider,
     EnvironmentVariable, InMemoryProfileStore, ModelAccess, PermissionLevel, ProfileCapacityBounds,
@@ -161,7 +162,7 @@ pub async fn seed_profiles(visibility: Visibilities, workspace_in_sandbox: bool)
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .expect("sandbox revision");

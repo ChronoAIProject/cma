@@ -14,9 +14,7 @@ use crate::auth::{keys::KeyIssuer, persistence::SecretValue, AuthMode, AuthState
 use crate::config::Config;
 use crate::sandbox::OwnerTokenSource;
 
-mod http;
-mod repositories;
-mod skills;
+use cma_platform::profile_authoring::{http, repositories, skills};
 
 pub(crate) async fn resolve_public_snapshot(
     repository: &RepositoryRequest,

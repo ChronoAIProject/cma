@@ -6,6 +6,7 @@ use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::MongoSandboxStore;
 use crate::store::{DefaultProfileSpec, MongoProfileStore};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::RuntimeBinding;
@@ -88,7 +89,7 @@ impl MongoReconciliation {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();
