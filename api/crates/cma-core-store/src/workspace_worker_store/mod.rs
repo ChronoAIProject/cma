@@ -3,6 +3,8 @@
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::{error::Error, options::ReturnDocument, ClientSession, Collection, Cursor};
 
+pub mod discovery;
+pub mod discovery_rules;
 pub mod lease_rules;
 pub mod orphan;
 pub mod orphan_rules;

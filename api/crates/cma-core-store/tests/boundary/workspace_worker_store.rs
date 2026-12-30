@@ -499,3 +499,124 @@ async fn workspace_orphan_deferral_preserves_current_custody_in_mongo() {
     assert!(scheduled > ready_at);
     database.drop().await.unwrap();
 }
+
+#[test]
+fn workspace_due_page_keeps_the_filter_and_cursor_bounds() {
+    use cma_core_store::workspace_worker_store::discovery::{after_workspace, ordinary_due_filter};
+    use cma_core_store::workspace_worker_store::discovery_rules::{
+        fills_workspace_page, valid_page_limit,
+    };
+    use mongodb::bson::Bson;
+
+    let now = "2026-01-01T00:00:03Z";
+    let ready = "2026-01-01T00:00:01Z";
+    let due = ordinary_due_filter(9, now);
+    let expected = doc! {
+        "document_schema_version": 9_i64,
+        "work_pending": true,
+        "work_ready_at": {"$lte": now},
+        "$or": [
+            {"work_lease_expires_at": Bson::Null},
+            {"work_lease_expires_at": {"$lte": now}},
+        ],
+    };
+    assert_eq!(due.to_vec().unwrap(), expected.to_vec().unwrap());
+    assert_eq!(
+        after_workspace(due, ready, "wsp_a").to_vec().unwrap(),
+        doc! {"$and": [expected, {"$or": [
+            {"work_ready_at": {"$gt": ready}},
+            {"work_ready_at": ready, "_id": {"$gt": "wsp_a"}},
+        ]}]}
+        .to_vec()
+        .unwrap()
+    );
+    assert!(!valid_page_limit(0, 200));
+    assert!(valid_page_limit(1, 200));
+    assert!(valid_page_limit(200, 200));
+    assert!(!valid_page_limit(201, 200));
+    assert!(fills_workspace_page(0, 1));
+    assert!(!fills_workspace_page(198, 200));
+    assert!(fills_workspace_page(199, 200));
+    assert!(!fills_workspace_page(200, 200));
+    assert!(!fills_workspace_page(0, 0));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn workspace_due_page_preserves_the_recorded_find_and_order() {
+    use std::num::NonZeroU16;
+    use std::sync::{Arc, Mutex};
+
+    use cma_core_store::workspace_worker_store::discovery::{
+        after_workspace, find_due_workspace_rows, ordinary_due_filter,
+    };
+    use futures_util::TryStreamExt;
+    use mongodb::bson::{Bson, Document};
+    use mongodb::event::{command::CommandEvent, EventHandler};
+
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed_commands = Arc::clone(&commands);
+    let mut options = fixture_client_options().await;
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event) if event.command_name == "find" => {
+            observed_commands.lock().unwrap().push(event.command);
+        }
+        _ => {}
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let database = client.database(&format!("workspace_due_{}", uuid::Uuid::new_v4().simple()));
+    let workspaces = database.collection::<Document>("workspaces");
+    let ready = "2026-01-01T00:00:01Z";
+    let later = "2026-01-01T00:00:02Z";
+    let now = "2026-01-01T00:00:03Z";
+    let future = "2026-01-01T00:00:04Z";
+    let row = |id, at, expiry, schema| {
+        doc! {
+            "_id": id, "work_ready_at": at, "work_lease_expires_at": expiry,
+            "document_schema_version": schema, "work_pending": true,
+            "extra": "exclude from projection",
+        }
+    };
+    workspaces
+        .insert_many([
+            row("wsp_d", later, Bson::Null, 9_i64),
+            row("wsp_c", ready, Bson::from(now), 9_i64),
+            row("wsp_active_lease", later, Bson::from(future), 9_i64),
+            row("wsp_wrong_schema", later, Bson::Null, 8_i64),
+            row("wsp_b", ready, Bson::Null, 9_i64),
+            row("wsp_a", ready, Bson::Null, 9_i64),
+        ])
+        .await
+        .unwrap();
+    let filter = after_workspace(ordinary_due_filter(9, now), ready, "wsp_a");
+    let rows = find_due_workspace_rows(&workspaces, filter.clone(), NonZeroU16::new(2).unwrap())
+        .await
+        .unwrap()
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            doc! {"_id": "wsp_b", "work_ready_at": ready},
+            doc! {"_id": "wsp_c", "work_ready_at": ready},
+        ]
+    );
+    let recorded = std::mem::take(&mut *commands.lock().unwrap());
+    let [find] = recorded.as_slice() else {
+        panic!("expected one bounded Workspace find");
+    };
+    for (field, expected) in [
+        ("filter", filter),
+        ("projection", doc! {"_id": 1, "work_ready_at": 1}),
+        ("sort", doc! {"work_ready_at": 1, "_id": 1}),
+    ] {
+        assert_eq!(
+            find.get_document(field).unwrap().to_vec().unwrap(),
+            expected.to_vec().unwrap(),
+            "{field}"
+        );
+    }
+    assert_eq!(find.get_i64("limit").unwrap(), 2);
+    database.drop().await.unwrap();
+}

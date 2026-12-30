@@ -1,0 +1,5 @@
+--- a/src/workspace_worker_store/discovery_rules.rs
++++ b/src/workspace_worker_store/discovery_rules.rs
+@@ -10,1 +10,1 @@
+-    limit != 0 && limit <= maximum
++    limit > 1 && limit <= maximum

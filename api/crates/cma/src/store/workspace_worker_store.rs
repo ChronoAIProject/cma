@@ -1,5 +1,13 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
+use std::num::NonZeroU16;
+
+use cma_core_store::workspace_worker_store::discovery::{
+    after_workspace, find_due_workspace_rows, ordinary_due_filter,
+};
+use cma_core_store::workspace_worker_store::discovery_rules::{
+    fills_workspace_page, valid_page_limit,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
@@ -9,7 +17,7 @@ use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{Agent, Sandbox, Workspace, WorkspaceStatus};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::doc;
 
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS};
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
@@ -33,13 +41,6 @@ tokio::task_local! {
 
 type DueKey = (String, WorkspaceId);
 type DueWorkPage = (Vec<WorkspaceId>, Option<DueKey>);
-
-fn after_workspace(filter: Document, (ready_at, id): &DueKey) -> Document {
-    doc! {"$and": [filter, {"$or": [
-        {"work_ready_at": {"$gt": ready_at}},
-        {"work_ready_at": ready_at, "_id": {"$gt": id.as_str()}},
-    ]}]}
-}
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
@@ -220,9 +221,9 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         after: Option<&DueKey>,
         limit: u16,
     ) -> Result<DueWorkPage, SandboxStoreError> {
-        if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
+        let limit = NonZeroU16::new(limit)
+            .filter(|limit| valid_page_limit(limit.get(), MAX_PAGE_SIZE))
+            .ok_or(SandboxStoreError::InvalidPage)?;
         if after.is_none()
             && self
                 .empty_discovery
@@ -235,24 +236,11 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         {
             return Ok((Vec::new(), None));
         }
-        let mut filter = work_schema::query(doc! {
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "work_pending": true,
-            "work_ready_at": { "$lte": now },
-            "$or": [
-                { "work_lease_expires_at": Bson::Null },
-                { "work_lease_expires_at": { "$lte": now } },
-            ],
-        });
-        if let Some(after) = after {
-            filter = after_workspace(filter, after);
+        let mut filter = work_schema::query(ordinary_due_filter(DOCUMENT_SCHEMA_VERSION, now));
+        if let Some((ready_at, id)) = after {
+            filter = after_workspace(filter, ready_at, id.as_str());
         }
-        let mut cursor = self
-            .workspaces
-            .find(filter)
-            .projection(doc! { "_id": 1, "work_ready_at": 1 })
-            .sort(doc! { "work_ready_at": 1, "_id": 1 })
-            .limit(i64::from(limit))
+        let mut cursor = find_due_workspace_rows(&self.workspaces, filter, limit)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut ids = Vec::new();
@@ -264,7 +252,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
                     .to_string(),
             );
-            if ids.len() + 1 == usize::from(limit) {
+            if fills_workspace_page(ids.len(), limit.get()) {
                 let ready_at = document
                     .get_str("work_ready_at")
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

@@ -1,0 +1,5 @@
+--- a/src/workspace_worker_store/discovery_rules_spec.rs
++++ b/src/workspace_worker_store/discovery_rules_spec.rs
+@@ -8,1 +8,1 @@
+-    last <==> earlier as int + 1 == limit as int
++    last ==> earlier as int + 1 == limit as int

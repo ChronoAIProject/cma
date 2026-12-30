@@ -1,0 +1,5 @@
+--- a/src/workspace_worker_store/discovery_rules.rs
++++ b/src/workspace_worker_store/discovery_rules.rs
+@@ -16,1 +16,1 @@
+-    limit != 0 && earlier == (limit - 1) as usize
++    limit != 0 && earlier >= (limit - 1) as usize

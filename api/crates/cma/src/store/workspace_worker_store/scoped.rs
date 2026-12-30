@@ -18,7 +18,7 @@ use cma_core_store::workspace_worker_store::{
     numbered_lease_documents, read_numbered_lease, read_orphan_lease,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use mongodb::bson::DateTime;
+use mongodb::bson::{DateTime, Document};
 
 /// How a scoped claim transaction ended before its commit.
 enum ScopedClaim {
@@ -37,8 +37,7 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
     ) -> Result<DuePage<Workspace, DueKey>, SandboxStoreError> {
-        if limit == 0
-            || limit > MAX_PAGE_SIZE
+        if !valid_page_limit(limit, MAX_PAGE_SIZE)
             || after.is_some_and(|key| !scope.accepts_cursor(key))
         {
             return Err(SandboxStoreError::InvalidPage);
@@ -58,7 +57,8 @@ impl MongoSandboxStore {
             now,
         ));
         if let Some(key) = after {
-            filter = after_workspace(filter, &key.after);
+            let (ready_at, id) = &key.after;
+            filter = after_workspace(filter, ready_at, id.as_str());
         }
         let mut rows = find_due_leases(&self.workspaces, filter, limit)
             .await
