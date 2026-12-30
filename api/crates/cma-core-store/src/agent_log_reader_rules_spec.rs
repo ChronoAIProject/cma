@@ -608,7 +608,7 @@ pub open spec fn publication_field_authority(key: &str, shadows_canonical: bool,
 
 pub open spec fn publication_sequence_agreement(planned: u64, supplied: PublicationSequenceField,
     result: Option<i64>) -> bool {
-    let consistent = (supplied is Missing) || (supplied matches Int64(n) && n as int == planned as int);
+    let consistent = (supplied is Missing) || (supplied matches PublicationSequenceField::Int64(n) && n as int == planned as int);
     &&& (result is Some) == (consistent && planned <= i64::MAX)
     &&& (result matches Some(sequence) ==> sequence as int == planned as int)
 }
