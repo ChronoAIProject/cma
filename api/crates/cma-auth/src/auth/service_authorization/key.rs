@@ -2,7 +2,8 @@
 //! receives that credential or a browser session, and cannot renew either.
 use super::*;
 use crate::account_access_rules::{
-    creation_key_readback, matches_lookup_subject, observed_expiry_live, owner_link_key_route,
+    allows_retained_owner_access, creation_key_readback, matches_lookup_subject,
+    observed_expiry_live, owner_link_key_route,
 };
 use crate::auth::{
     cookie_authorization, identity_lifetime, persistence::SubjectAuthState, RequestAuth,
@@ -44,7 +45,7 @@ impl KeyReader {
         }
     }
 
-    // formal: open — Require the stored owner sign-in to be live and verified before provider reads. | owner_link_reader
+    // formal: core — Verify the live matching stored owner, then require the resolved owner authority and Sandbox access. | account_access_rules::allows_retained_owner_access
     async fn owner(&self, auth: &AuthState) -> Result<SubjectAuthState, RecoveryError> {
         let owner = auth
             .store
@@ -52,7 +53,8 @@ impl KeyReader {
             .await
             .map_err(|_| RecoveryError::Unknown)?
             .filter(|owner| {
-                owner.subject == self.subject && owner.usable_tokens(SystemTime::now()).is_some()
+                matches_lookup_subject(&self.subject, &owner.subject)
+                    && owner.usable_tokens(SystemTime::now()).is_some()
             })
             .ok_or(RecoveryError::Forbidden)?;
         let verified =
@@ -60,9 +62,10 @@ impl KeyReader {
                 .await
                 .map_err(|_| RecoveryError::Unknown)?
                 .ok_or(RecoveryError::Forbidden)?;
-        if auth.owner_session_authority(&verified).is_none()
-            || !verified.authorization.allows(Capability::UseOwnSandboxes)
-        {
+        let owner_authority = auth.owner_session_authority(&verified).is_some();
+        let sandbox_access = owner_authority
+            && verified.authorization.allows(Capability::UseOwnSandboxes);
+        if !allows_retained_owner_access(owner_authority, sandbox_access) {
             return Err(RecoveryError::Forbidden);
         }
         Ok(owner)

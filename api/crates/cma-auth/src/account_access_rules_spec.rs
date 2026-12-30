@@ -150,4 +150,8 @@ pub open spec fn owner_link_previous_matches_rule(current: &str, previous: Optio
     !matches <==> (previous matches Some(original) && original@ != current@)
 }
 
+pub open spec fn retained_owner_access_rule(owner_authority: bool, sandbox_access: bool, allowed: bool) -> bool {
+    !allowed <==> (!owner_authority || !sandbox_access)
+}
+
 } // verus!

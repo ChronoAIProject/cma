@@ -234,7 +234,7 @@ impl ActorLinkRecord {
         Ok(())
     }
 
-    // formal: open — Project the stored record into grant authority and translate absence into BotError. | actor_record_grant_projection
+    // formal: core — Use the proved grant selection and exact field copy, translating an absent grant to Forbidden. | actor_rules::ActorAuthority::grant | actor_rules::GrantFields::to_owned_grant
     pub fn grant(&self) -> Result<ActorGrant, BotError> {
         let authority = self.authority();
         let grant = authority.grant().ok_or(BotError::Forbidden)?;

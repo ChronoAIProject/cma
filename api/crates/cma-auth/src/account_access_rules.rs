@@ -317,3 +317,11 @@ pub fn owner_link_previous_matches(current: &str, previous: Option<&str>) -> boo
         None => true,
     }
 }
+
+// Rule — A retained key can read grants only with verified owner authority and Sandbox access.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures retained_owner_access_rule(owner_authority, sandbox_access, allowed),
+))]
+pub fn allows_retained_owner_access(owner_authority: bool, sandbox_access: bool) -> bool {
+    owner_authority && sandbox_access
+}
