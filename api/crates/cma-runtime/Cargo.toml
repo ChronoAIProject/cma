@@ -48,6 +48,48 @@ side = "runtime"
 layer = "layer4"
 role = "executable"
 draft = false
+check = "exports"
+text = "Bind workspace receipts to the exact decoded Home path and the selected source commit."
+items = [
+    "workspace_receipt_path",
+    "workspace_receipt_path::WorkspaceReceiptSource",
+    "workspace_receipt_path::WorkspaceReceiptSource::Init",
+    "workspace_receipt_path::WorkspaceReceiptSource::Clone",
+    "workspace_receipt_path::WorkspaceReceiptSource::RepositorySnapshot",
+    "workspace_receipt_path::WorkspaceReceiptSource::PublicRepositorySnapshot",
+    "workspace_receipt_path::WorkspaceReceiptSource::PublicRepositorySnapshot::0",
+    "workspace_receipt_path::workspace_receipt_path",
+    "workspace_receipt_path::workspace_receipt_source",
+]
+
+[[package.metadata.cma.does]]
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select credential-scoped proxy routes, canonical targets and the managed query pair."
+items = [
+    "upstream_route",
+    "upstream_route::PlatformPath",
+    "upstream_route::PlatformPath::Ordinary",
+    "upstream_route::PlatformPath::Unproved",
+    "upstream_route::PlatformPath::Selected",
+    "upstream_route::PlatformPath::Selected::named",
+    "upstream_route::PlatformPath::Selected::selector",
+    "upstream_route::PlatformPath::Selected::suffix",
+    "upstream_route::PlatformPath::Selected::query",
+    "upstream_route::PlatformService",
+    "upstream_route::PlatformService::slug",
+    "upstream_route::PlatformService::service_id",
+    "upstream_route::PlatformService::catalog",
+    "upstream_route::PlatformSelection",
+    "upstream_route::PlatformSelection::path_prefix",
+    "upstream_route::PlatformSelection::identity",
+    "upstream_route::PlatformSelection::service_id",
+    "upstream_route::platform_path",
+    "upstream_route::platform_endpoint",
+    "upstream_route::select_platform_service",
+    "upstream_route::managed_query_pair",
+]
+
 
 [[package.metadata.cma.does]]
 check = "exports"
