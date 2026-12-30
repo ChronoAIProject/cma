@@ -14,7 +14,8 @@ pub mod rules;
 
 use rules::{
     legacy_history_allocation, legacy_history_count, legacy_history_increment,
-    legacy_history_match, legacy_history_replay, LegacyHistoryCount, LegacyReference,
+    legacy_history_match, legacy_history_replay, legacy_policy_gate, legacy_policy_layout,
+    LegacyHistoryCount, LegacyPolicyGate, LegacyReference,
 };
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -41,7 +42,7 @@ impl Reference {
 }
 
 impl CoreStore {
-    // formal: open — The MongoDB cursor, BSON policy material and target projection still need their exact admission plans. | legacy_history::rules::legacy_history_allocation | legacy_history::rules::legacy_history_count | legacy_history::rules::legacy_history_replay | legacy_history::rules::legacy_history_increment | legacy_history::rules::legacy_history_match
+    // formal: open — The MongoDB cursor cardinality and tombstone target projection still need their exact admission plans. | legacy_history::rules::legacy_history_allocation | legacy_history::rules::legacy_policy_layout | legacy_history::rules::legacy_policy_gate | legacy_history::rules::legacy_history_count | legacy_history::rules::legacy_history_replay | legacy_history::rules::legacy_history_increment | legacy_history::rules::legacy_history_match
     pub async fn retain_late_upload_tombstone(
         &self,
         sandbox_id: &str,
@@ -80,31 +81,7 @@ impl CoreStore {
             let policy = policy
                 .as_document()
                 .ok_or("invalid legacy history policy")?;
-            let mut material = vec![Bson::String("channel-history-allocation-v1".into())];
-            for name in [
-                "identity",
-                "owner",
-                "pin",
-                "config",
-                "first_source",
-                "placement",
-                "operation_id",
-                "predecessor",
-                "created_at_ms",
-            ] {
-                material.push(match record.get(name) {
-                    Some(value) => value.clone(),
-                    None if name == "predecessor" => Bson::Null,
-                    None => return Err("incomplete legacy allocation identity".into()),
-                });
-            }
-            if policy.get_str("allocation_id").ok() != Some(allocation_id)
-                || policy.get_str("allocation_sha256").ok()
-                    != Some(content_digest(&material).map_err(unavailable)?.as_str())
-                || policy.get_str("disposition").ok() != Some("retain")
-            {
-                return Err("legacy history policy identity mismatch".into());
-            }
+            check_legacy_policy(record, allocation_id, policy)?;
         }
         let raw_count = match row.get("channel_history_reference_count") {
             Some(Bson::Int64(value)) => LegacyHistoryCount::Signed(*value),
@@ -185,6 +162,46 @@ impl CoreStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+}
+
+// formal: blocked — BSON and content_digest serialize the exact ordered policy material for the retention gate. | legacy_history::rules::legacy_policy_layout | legacy_history::rules::legacy_policy_gate
+fn check_legacy_policy(
+    record: &Document,
+    allocation_id: &str,
+    policy: &Document,
+) -> Result<(), String> {
+    let layout = legacy_policy_layout();
+    let mut material = vec![Bson::String(layout.tag.into())];
+    for field in layout.fields {
+        let value = record
+            .get(field.key)
+            .cloned()
+            .or_else(|| field.null_if_missing.then_some(Bson::Null))
+            .ok_or("incomplete legacy allocation identity")?;
+        material.push(value);
+    }
+    let retained = policy.get_str("allocation_id").ok();
+    let digest = policy.get_str("allocation_sha256").ok();
+    let disposition = policy.get_str("disposition").ok();
+    let gate = match legacy_policy_gate(allocation_id, retained, digest, disposition, None) {
+        LegacyPolicyGate::ComputeDigest => {
+            let computed = content_digest(&material).map_err(unavailable)?;
+            legacy_policy_gate(
+                allocation_id,
+                retained,
+                digest,
+                disposition,
+                Some(&computed),
+            )
+        }
+        gate => gate,
+    };
+    match gate {
+        LegacyPolicyGate::Retain => Ok(()),
+        LegacyPolicyGate::Reject | LegacyPolicyGate::ComputeDigest => {
+            Err("legacy history policy identity mismatch".into())
+        }
     }
 }
 

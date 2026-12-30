@@ -85,3 +85,57 @@ fn only_an_exact_counter_match_allows_insertion() {
     assert!(!legacy_history_match(2));
     assert!(!legacy_history_match(u64::MAX));
 }
+
+#[test]
+fn policy_digest_layout_preserves_order_and_only_optional_predecessor() {
+    let layout = legacy_policy_layout();
+    assert_eq!(layout.tag, "channel-history-allocation-v1");
+    assert_eq!(
+        layout
+            .fields
+            .map(|field| (field.key, field.null_if_missing)),
+        [
+            ("identity", false),
+            ("owner", false),
+            ("pin", false),
+            ("config", false),
+            ("first_source", false),
+            ("placement", false),
+            ("operation_id", false),
+            ("predecessor", true),
+            ("created_at_ms", false),
+        ]
+    );
+}
+
+#[test]
+fn only_matching_legacy_policy_admits_the_digest_and_retention() {
+    assert_eq!(
+        legacy_policy_gate("alloc", Some("foreign"), None, None, None),
+        LegacyPolicyGate::Reject
+    );
+    assert_eq!(
+        legacy_policy_gate("alloc", Some("alloc"), None, Some("discard"), None),
+        LegacyPolicyGate::ComputeDigest
+    );
+    for (digest, disposition) in [
+        (None, Some("retain")),
+        (Some("other"), Some("retain")),
+        (Some("digest"), Some("discard")),
+    ] {
+        assert_eq!(
+            legacy_policy_gate("alloc", Some("alloc"), digest, disposition, Some("digest")),
+            LegacyPolicyGate::Reject
+        );
+    }
+    assert_eq!(
+        legacy_policy_gate(
+            "alloc",
+            Some("alloc"),
+            Some("digest"),
+            Some("retain"),
+            Some("digest")
+        ),
+        LegacyPolicyGate::Retain
+    );
+}

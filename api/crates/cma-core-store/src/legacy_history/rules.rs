@@ -69,3 +69,94 @@ pub fn legacy_history_increment(count: i64) -> Option<i64> {
 pub fn legacy_history_match(matched: u64) -> bool {
     matched == 1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LegacyPolicyField {
+    pub key: &'static str,
+    pub null_if_missing: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyPolicyLayout {
+    pub tag: &'static str,
+    pub fields: [LegacyPolicyField; 9],
+}
+
+// Rule — The original policy digest binds all nine ordered fields and tolerates only an absent predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(layout => ensures legacy_policy_layout_rule(layout)))]
+pub fn legacy_policy_layout() -> LegacyPolicyLayout {
+    LegacyPolicyLayout {
+        tag: "channel-history-allocation-v1",
+        fields: [
+            LegacyPolicyField {
+                key: "identity",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "owner",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "pin",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "config",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "first_source",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "placement",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "operation_id",
+                null_if_missing: false,
+            },
+            LegacyPolicyField {
+                key: "predecessor",
+                null_if_missing: true,
+            },
+            LegacyPolicyField {
+                key: "created_at_ms",
+                null_if_missing: false,
+            },
+        ],
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LegacyPolicyGate {
+    Reject,
+    ComputeDigest,
+    Retain,
+}
+
+// Rule — A matching allocation may compute its digest; retention also requires the exact digest and tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(gate => ensures legacy_policy_gate_rule(allocation, retained, digest, disposition, computed, gate)))]
+pub fn legacy_policy_gate(
+    allocation: &str,
+    retained: Option<&str>,
+    digest: Option<&str>,
+    disposition: Option<&str>,
+    computed: Option<&str>,
+) -> LegacyPolicyGate {
+    if !legacy_history_allocation(allocation, retained) {
+        return LegacyPolicyGate::Reject;
+    }
+    let Some(computed) = computed else {
+        return LegacyPolicyGate::ComputeDigest;
+    };
+    if legacy_history_allocation(computed, digest)
+        && legacy_history_allocation("retain", disposition)
+    {
+        LegacyPolicyGate::Retain
+    } else {
+        LegacyPolicyGate::Reject
+    }
+}
