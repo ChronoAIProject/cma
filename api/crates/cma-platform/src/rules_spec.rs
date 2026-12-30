@@ -1149,4 +1149,13 @@ pub open spec fn retained_profile_record_rule(
         && retained_profile_nonempty_id(row_id) == retained_profile_nonempty_id(record_id))
 }
 
+pub open spec fn profile_revision_row_rule(
+    row_id: Option<&str>, row_revision: Option<i64>, id: &str, revision: u32,
+    digest: &str, stored_digest: &str, matches: bool,
+) -> bool {
+    matches == (row_id is Some && row_id->Some_0@ == id@
+        && row_revision is Some && row_revision->Some_0 as int == revision as int
+        && digest@ == stored_digest@)
+}
+
 }

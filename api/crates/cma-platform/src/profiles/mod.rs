@@ -22,6 +22,7 @@ pub mod references;
 pub mod retained_reader;
 pub mod retirement;
 pub mod retry_pause;
+pub mod revision_reads;
 mod sandbox;
 pub use crate::rules::valid_runtime_image;
 pub use availability::SandboxProfileAvailability;

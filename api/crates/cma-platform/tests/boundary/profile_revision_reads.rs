@@ -1,5 +1,7 @@
-use super::revision_reads::{read_agent_revision, read_sandbox_revision, read_workspace_revision};
-use layer2_core::profiles::{
+use cma_platform::profiles::revision_reads::{
+    read_agent_revision, read_sandbox_revision, read_workspace_revision,
+};
+use cma_platform::profiles::{
     AgentProfileRevision, ProfileStoreError, SandboxProfileRevision, WorkspaceProfileRevision,
 };
 use mongodb::bson::{doc, Document};

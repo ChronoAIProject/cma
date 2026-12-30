@@ -1889,4 +1889,29 @@ pub fn check_retained_profile_record(
         ==> record_id is Some && record_id->Some_0@ == row_id->Some_0@);
 }
 
+pub fn check_profile_revision_row(
+    row_id: Option<&str>, row_revision: Option<i64>, id: &str, revision: u32,
+    digest: &str, stored_digest: &str,
+) {
+    proof {
+        reveal_strlit("agp_a");
+        reveal_strlit("agp_b");
+        reveal_strlit("content");
+        reveal_strlit("stale");
+    }
+    let wrong_digest = profile_revision_row_matches(Some("agp_a"), Some(7), "agp_a", 7, "content", "stale");
+    assert(!wrong_digest); // checks profile_revision_row_rule with check_profile_revision_row in profile_revision_reads::immutable_agent_revision_checks_exact_id_int64_and_digest
+    let exact = profile_revision_row_matches(Some("agp_a"), Some(7), "agp_a", 7, "content", "content");
+    assert(exact);
+    let wrong_id = profile_revision_row_matches(Some("agp_b"), Some(7), "agp_a", 7, "content", "content");
+    assert(!wrong_id);
+    let missing_number = profile_revision_row_matches(Some("agp_a"), None, "agp_a", 7, "content", "content");
+    assert(!missing_number);
+    let accepted = profile_revision_row_matches(row_id, row_revision, id, revision, digest, stored_digest);
+    assert(accepted ==> row_id is Some && row_id->Some_0@ == id@);
+    assert(accepted ==> row_revision is Some && row_revision->Some_0 >= 0
+        && row_revision->Some_0 as int == revision as int);
+    assert(accepted ==> digest@ == stored_digest@);
+}
+
 }

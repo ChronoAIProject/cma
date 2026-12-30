@@ -76,7 +76,7 @@ pub(super) fn read_profile(document: &Document) -> Result<AgentProfile, ProfileS
 pub(super) fn read_revision(
     document: &Document,
 ) -> Result<AgentProfileRevision, ProfileStoreError> {
-    super::profiles::revision_reads::read_agent_revision(document, decode_record)
+    cma_platform::profiles::revision_reads::read_agent_revision(document, decode_record)
 }
 
 #[async_trait::async_trait]

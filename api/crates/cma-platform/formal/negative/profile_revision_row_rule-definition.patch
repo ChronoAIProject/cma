@@ -1,0 +1,15 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1155,7 +1155,6 @@
+ ) -> bool {
+-    matches == (row_id is Some && row_id->Some_0@ == id@
++    matches ==> row_id is Some && row_id->Some_0@ == id@
+         && row_revision is Some && row_revision->Some_0 as int == revision as int
+-        && digest@ == stored_digest@)
+-}
+-
+-}
++}
++
++}

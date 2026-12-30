@@ -2129,3 +2129,18 @@ pub fn retained_profile_record_allowed(
         _ => false,
     }
 }
+
+/// An immutable revision has matching query mirrors and the digest of its decoded content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_row_rule(row_id, row_revision, id, revision, digest, stored_digest, result)))]
+pub fn profile_revision_row_matches(
+    row_id: Option<&str>,
+    row_revision: Option<i64>,
+    id: &str,
+    revision: u32,
+    digest: &str,
+    stored_digest: &str,
+) -> bool {
+    matches!(row_id, Some(row) if row == id)
+        && row_revision == Some(i64::from(revision))
+        && digest == stored_digest
+}

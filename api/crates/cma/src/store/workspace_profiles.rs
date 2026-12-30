@@ -76,7 +76,7 @@ pub(super) fn read_profile(document: &Document) -> Result<WorkspaceProfile, Prof
 pub(super) fn read_revision(
     document: &Document,
 ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
-    super::profiles::revision_reads::read_workspace_revision(document, decode_record)
+    cma_platform::profiles::revision_reads::read_workspace_revision(document, decode_record)
 }
 
 #[async_trait::async_trait]
