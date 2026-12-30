@@ -1461,3 +1461,6 @@ mod reopen;
 mod worker_custody;
 #[path = "boundary/prepared_workspace.rs"]
 mod prepared_workspace;
+
+#[path = "boundary/capacity_recovery.rs"]
+mod capacity_recovery;

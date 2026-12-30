@@ -2,6 +2,8 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_worker {
+    pub mod capacity_request;
+    pub mod capacity_rules;
     pub mod create_completion;
     pub mod reconcile {
         pub mod maintenance;

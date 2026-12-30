@@ -18,6 +18,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
@@ -660,4 +661,30 @@ items = [
     "workspace_worker::prepared_rules::valid_commit",
     "workspace_worker::prepared_rules::valid_sha256",
     "workspace_worker::prepared_rules::workspace_hex",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind Agent capacity recovery to the exact retained target and committed completion."
+items = [
+    "agent_worker::capacity_request",
+    "agent_worker::capacity_request::native_recovery_request",
+    "agent_worker::capacity_request::validate_recovery_completion",
+    "agent_worker::capacity_rules",
+    "agent_worker::capacity_rules::CapacityIdentity",
+    "agent_worker::capacity_rules::CapacityIdentity::active_turn",
+    "agent_worker::capacity_rules::CapacityIdentity::agent",
+    "agent_worker::capacity_rules::CapacityIdentity::conversation",
+    "agent_worker::capacity_rules::CapacityIdentity::creation_fingerprint",
+    "agent_worker::capacity_rules::CapacityIdentity::creation_key",
+    "agent_worker::capacity_rules::CapacityIdentity::generation",
+    "agent_worker::capacity_rules::RecoveryCompletion",
+    "agent_worker::capacity_rules::RecoveryCompletion::Finish",
+    "agent_worker::capacity_rules::RecoveryCompletion::Finish::revision",
+    "agent_worker::capacity_rules::RecoveryCompletion::Overflow",
+    "agent_worker::capacity_rules::RecoveryCompletion::Retained",
+    "agent_worker::capacity_rules::capacity_boot",
+    "agent_worker::capacity_rules::matches_capacity_fence",
+    "agent_worker::capacity_rules::matches_capacity_identity",
+    "agent_worker::capacity_rules::recovery_completion",
 ]
