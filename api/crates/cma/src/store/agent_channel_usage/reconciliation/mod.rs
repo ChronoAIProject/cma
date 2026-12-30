@@ -22,5 +22,4 @@ pub(super) async fn verify(
 }
 
 #[cfg(test)]
-#[path = "proof_tests.rs"]
 mod proof_tests;
