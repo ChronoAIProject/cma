@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -74,3 +74,3 @@
+         && permit.runtime_id == expected.runtime_id
+-        && Some(permit.generation) == expected.generation
++        && Some(permit.generation) != expected.generation
+         && permit.controller_uid == expected.controller_uid
