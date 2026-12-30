@@ -489,6 +489,7 @@ async fn github_repository_read_checks_metadata_before_reference() {
     let user = "/api/v1/proxy/catalog/user?_nyxid_via=linked";
     let repo = "/api/v1/proxy/catalog/repos/owner/repo?_nyxid_via=linked";
     let commit = "/api/v1/proxy/catalog/repos/owner/repo/commits/feature%2Ftest?_nyxid_via=linked";
+    let pinned_path = "/api/v1/proxy/catalog/repos/owner/repo/commits/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA?_nyxid_via=linked";
     let (endpoint, serve) = github_repository_fixture(vec![
         (user, 200, "repo", json!({})),
         (repo, 200, "repo", private),
@@ -496,8 +497,11 @@ async fn github_repository_read_checks_metadata_before_reference() {
         (repo, 200, "repo", metadata.clone()),
         (commit, 200, "repo", json!({"sha":"A".repeat(40)})),
         (user, 200, "repo", json!({})),
-        (repo, 200, "repo", metadata),
+        (repo, 200, "repo", metadata.clone()),
         (commit, 404, "repo", json!({})),
+        (user, 200, "repo", json!({})),
+        (repo, 200, "repo", metadata),
+        (pinned_path, 200, "repo", json!({"sha":"b".repeat(40)})),
     ])
     .await;
     let client = reqwest::Client::new();
@@ -532,6 +536,30 @@ async fn github_repository_read_checks_metadata_before_reference() {
             .unwrap();
         assert_eq!(actual, expected);
     }
+    let mismatched = transport
+        .github_repository_evidence(
+            "test-provider",
+            "catalog",
+            GitHubScopeObservation {
+                connection_id: "linked",
+                active_oauth: true,
+                scopes: Some(&recorded),
+            },
+            true,
+            GitHubRepositoryRequest {
+                url: "https://github.com/owner/repo",
+                reference: Some("feature/test"),
+                pinned_commit: Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+            },
+            Instant::now() + Duration::from_secs(4),
+        )
+        .await;
+    assert_eq!(
+        mismatched,
+        Err(ServiceConnectionError::Malformed(
+            "NyxID response was not usable".into()
+        ))
+    );
     serve.await.unwrap();
 }
 
