@@ -8,6 +8,11 @@ async fn artifact_publication_requires_matching_direct_custody_after_valid_reque
     let other = context("other");
     let id = AgentId("agent".into());
 
+    let mut different_authority = owner.clone();
+    different_authority.caller.authorization = cma_types::Authorization::none();
+    assert_eq!(different_authority.caller.subject, owner.caller.subject);
+    assert_ne!(different_authority.caller.authorization, owner.caller.authorization);
+
     let mut invalid = owner.clone();
     invalid.credential.credential_id.clear();
     let mut delegated = owner.clone();
@@ -24,7 +29,7 @@ async fn artifact_publication_requires_matching_direct_custody_after_valid_reque
     assert!(delegated.validate_principal());
     assert!(trigger.validate_principal());
 
-    for context in [&other, &invalid, &delegated, &trigger] {
+    for context in [&other, &different_authority, &invalid, &delegated, &trigger] {
         assert!(matches!(
             service
                 .publish(
