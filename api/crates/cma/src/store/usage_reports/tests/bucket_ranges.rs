@@ -329,6 +329,7 @@ async fn allocation_midnight_preserves_present_and_missing_revision_in_raw_cold_
             .await
             .unwrap();
         let states = std::slice::from_ref(&s);
+        seed(&store, states).await;
         let ids = [s.sandbox_id.as_str()];
         let whole = Range {
             from: range.from,
@@ -398,6 +399,37 @@ async fn allocation_midnight_preserves_present_and_missing_revision_in_raw_cold_
             .unwrap();
         assert_eq!(commands.event_reads.load(Ordering::SeqCst), 0);
         matches_whole(merged(&mut warm, &s));
+
+        let query = ReportInput {
+            from: Some(range.from),
+            to: Some(range.to),
+            filters: Filters {
+                sandbox_id: Some(s.sandbox_id.to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .validate(now())
+        .unwrap();
+        let pending = store
+            .submit(scope("midnight-operator", true), query, now())
+            .await
+            .unwrap();
+        let lease = store
+            .claim_report("report:0", "midnight-worker")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.report.report_id, pending.report_id);
+        let generated =
+            crate::sandbox_metrics::generate_fixture_with_collection(store.clone(), &lease, false)
+                .await
+                .unwrap();
+        let summary = generated.summary.as_ref().unwrap();
+        assert_eq!(summary.sandbox_count, 1);
+        matches_whole(summary.allocated_period.clone());
+        assert_eq!(commands.event_reads.load(Ordering::SeqCst), 0);
+        store.finish_report(&lease, generated, true).await.unwrap();
     }
     store.db.drop().await.unwrap();
 }
