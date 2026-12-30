@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1804,3 +1804,3 @@
+         && current.creation_worktree == next.creation_worktree
+-        && current.owner == next.owner
++        && current.owner != next.owner
+         && current.sandbox == next.sandbox

@@ -8,8 +8,9 @@ pub use crate::agent_log_reader_rules::{
 };
 use crate::{
     agent_log_reader_rules::{
-        advance_publication_position, preparation_append_matches, preparation_recovery_allowed,
-        publication_seal_successor, PublicationHeadValues, PublicationPositionDecision,
+        advance_publication_position, preparation_append_matches, preparation_lineage_matches,
+        preparation_recovery_allowed, publication_seal_successor, PublicationHeadValues,
+        PublicationLineage, PublicationPositionDecision,
     },
     agent_log_segments::{corrupt, digest, Head, Seal, MAX_SEQUENCE},
 };
@@ -67,11 +68,7 @@ pub fn require_preparation_binding(
         || current.id != next.id
         || digest::incarnation(current) != incarnation
         || digest::incarnation(current) != digest::incarnation(next)
-        || current.creation_fingerprint != next.creation_fingerprint
-        || current.creation_worktree_id() != next.creation_worktree_id()
-        || current.owner != next.owner
-        || current.sandbox_id != next.sandbox_id
-        || current.workspace_id != next.workspace_id
+        || !preparation_lineage_matches(&lineage(current), &lineage(next))
         || !preparation_append_matches(
             current.revision,
             next.revision,
@@ -83,6 +80,16 @@ pub fn require_preparation_binding(
         return Err(corrupt());
     }
     Ok(())
+}
+
+fn lineage(agent: &Agent) -> PublicationLineage<'_> {
+    PublicationLineage {
+        fingerprint: &agent.creation_fingerprint,
+        creation_worktree: agent.creation_worktree_id().as_str(),
+        owner: agent.owner.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        workspace: agent.workspace_id.as_str(),
+    }
 }
 
 /// Recovery has no append or conversation/worktree mutation and cannot be ready.

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1812,3 +1812,3 @@
+ pub fn preparation_generations_match(projected: (u64, u64), captured: (u64, u64)) -> bool {
+-    projected.0 == captured.0 && projected.1 == captured.1
++    projected.0 == captured.0 || projected.1 == captured.1
+ }

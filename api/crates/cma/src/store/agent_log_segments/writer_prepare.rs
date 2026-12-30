@@ -9,7 +9,8 @@ use crate::store::agent_log_segments::{
     writer_projection, EVIDENCE, PUBLICATIONS,
 };
 use cma_core_store::agent_log_reader_rules::{
-    turn_evidence_write_allowed, unconsumed_queued_source, TurnEvidenceObservation,
+    preparation_generations_match, turn_evidence_write_allowed, unconsumed_queued_source,
+    TurnEvidenceObservation,
 };
 use cma_core_store::agent_log_storage::publication_plan::{
     recovery_preserves_prepare_input, require_preparation_binding,
@@ -45,12 +46,19 @@ pub(super) async fn assemble(
         captured.incarnation(),
         input.logs.len(),
     )?;
-    if captured.projection().max_opened_generation != captured.max_opened_generation()
-        || captured.projection().max_retired_generation != captured.max_retired_generation()
-        || input
-            .logs
-            .iter()
-            .any(|entry| entry.appended_at != input.operation.appended_at)
+    if !preparation_generations_match(
+        (
+            captured.projection().max_opened_generation,
+            captured.projection().max_retired_generation,
+        ),
+        (
+            captured.max_opened_generation(),
+            captured.max_retired_generation(),
+        ),
+    ) || input
+        .logs
+        .iter()
+        .any(|entry| entry.appended_at != input.operation.appended_at)
     {
         return Err(corrupt().into());
     }

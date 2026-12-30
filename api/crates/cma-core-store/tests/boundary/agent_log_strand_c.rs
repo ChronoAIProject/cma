@@ -2230,3 +2230,47 @@ fn publication_preparation_fences_append_and_recovery() {
     assert!(!preparation_recovery_allowed(true, true, false, false));
     assert!(!preparation_recovery_allowed(true, true, true, true));
 }
+
+#[test]
+fn publication_preparation_preserves_lineage_and_generations() {
+    use cma_core_store::agent_log_reader_rules::{
+        preparation_generations_match, preparation_lineage_matches, PublicationLineage,
+    };
+
+    let original = PublicationLineage {
+        fingerprint: "fingerprint",
+        creation_worktree: "worktree",
+        owner: "owner",
+        sandbox: "sandbox",
+        workspace: "workspace",
+    };
+    assert!(preparation_lineage_matches(&original, &original));
+    for foreign in [
+        PublicationLineage {
+            fingerprint: "other",
+            ..original
+        },
+        PublicationLineage {
+            creation_worktree: "other",
+            ..original
+        },
+        PublicationLineage {
+            owner: "other",
+            ..original
+        },
+        PublicationLineage {
+            sandbox: "other",
+            ..original
+        },
+        PublicationLineage {
+            workspace: "other",
+            ..original
+        },
+    ] {
+        assert!(!preparation_lineage_matches(&original, &foreign));
+    }
+    assert!(preparation_generations_match((0, 0), (0, 0)));
+    assert!(preparation_generations_match((7, 9), (7, 9)));
+    assert!(!preparation_generations_match((9, 9), (7, 9)));
+    assert!(!preparation_generations_match((7, 0), (7, 9)));
+}

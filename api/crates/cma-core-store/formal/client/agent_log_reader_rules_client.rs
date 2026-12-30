@@ -1230,4 +1230,36 @@ pub fn check_preparation_recovery_shape(empty: bool, same_conversation: bool, sa
     assert((accepted ==> empty && same_conversation && same_worktree && !ready) && unchanged && !append && !changed_conversation && !changed_worktree && !ready_agent); // checks preparation_recovery_shape with agent_log_reader_rules_client::check_preparation_recovery_shape in agent_log_strand_c::publication_preparation_fences_append_and_recovery
 }
 
+pub fn check_preparation_lineage_binding(current: &PublicationLineage<'_>, next: &PublicationLineage<'_>) {
+    proof! {
+        reveal_strlit("fingerprint");
+        reveal_strlit("worktree");
+        reveal_strlit("owner");
+        reveal_strlit("sandbox");
+        reveal_strlit("workspace");
+        reveal_strlit("foreign");
+    }
+    let original = PublicationLineage {
+        fingerprint: "fingerprint", creation_worktree: "worktree", owner: "owner",
+        sandbox: "sandbox", workspace: "workspace",
+    };
+    let foreign = PublicationLineage {
+        fingerprint: "fingerprint", creation_worktree: "worktree", owner: "foreign",
+        sandbox: "sandbox", workspace: "workspace",
+    };
+    let accepted = preparation_lineage_matches(current,next);
+    let exact = preparation_lineage_matches(&original,&original);
+    let wrong = preparation_lineage_matches(&original,&foreign);
+    assert((accepted ==> current.fingerprint@ == next.fingerprint@ && current.creation_worktree@ == next.creation_worktree@ && current.owner@ == next.owner@ && current.sandbox@ == next.sandbox@ && current.workspace@ == next.workspace@) && exact && !wrong); // checks preparation_lineage_binding with agent_log_reader_rules_client::check_preparation_lineage_binding in agent_log_strand_c::publication_preparation_preserves_lineage_and_generations
+}
+
+pub fn check_preparation_generation_binding(projected: (u64,u64), captured: (u64,u64)) {
+    let accepted = preparation_generations_match(projected,captured);
+    let both = preparation_generations_match((7,9),(7,9));
+    let absent = preparation_generations_match((0,0),(0,0));
+    let opened = preparation_generations_match((9,9),(7,9));
+    let retired = preparation_generations_match((7,0),(7,9));
+    assert((accepted ==> projected.0 == captured.0 && projected.1 == captured.1) && both && absent && !opened && !retired); // checks preparation_generation_binding with agent_log_reader_rules_client::check_preparation_generation_binding in agent_log_strand_c::publication_preparation_preserves_lineage_and_generations
+}
+
 }

@@ -1784,3 +1784,31 @@ pub fn preparation_recovery_allowed(
 ) -> bool {
     empty && same_conversation && same_worktree && !ready
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationLineage<'a> {
+    pub fingerprint: &'a str,
+    pub creation_worktree: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+}
+
+/// Applying a publication cannot change its Agent's creation lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_lineage_binding(current, next, r)))]
+pub fn preparation_lineage_matches(
+    current: &PublicationLineage<'_>,
+    next: &PublicationLineage<'_>,
+) -> bool {
+    current.fingerprint == next.fingerprint
+        && current.creation_worktree == next.creation_worktree
+        && current.owner == next.owner
+        && current.sandbox == next.sandbox
+        && current.workspace == next.workspace
+}
+
+/// The retained projection must agree with both certified generation marks.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_generation_binding(projected, captured, r)))]
+pub fn preparation_generations_match(projected: (u64, u64), captured: (u64, u64)) -> bool {
+    projected.0 == captured.0 && projected.1 == captured.1
+}

@@ -773,4 +773,18 @@ pub open spec fn preparation_recovery_shape(empty: bool, same_conversation: bool
     result == !changed
 }
 
+pub open spec fn preparation_lineage_binding(current: &PublicationLineage<'_>,
+    next: &PublicationLineage<'_>, result: bool) -> bool {
+    let original = (current.fingerprint@, current.creation_worktree@, current.owner@,
+        current.sandbox@, current.workspace@);
+    let proposed = (next.fingerprint@, next.creation_worktree@, next.owner@,
+        next.sandbox@, next.workspace@);
+    result == (original == proposed)
+}
+
+pub open spec fn preparation_generation_binding(projected: (u64, u64), captured: (u64, u64),
+    result: bool) -> bool {
+    result == (projected == captured)
+}
+
 }
