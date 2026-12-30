@@ -3,8 +3,8 @@ use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
     ReceiverOwnerIdentity, ReceiverWatermark, ReceiverWatermarkRefusal,
 };
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
-    incarnation_field, match_decoded_receiver, read_receiver_reservation_pair, receiver_binding_matches, receiver_owner_epoch_matches,
-    receiver_refresh_action, receiver_refresh_lease, receiver_refresh_required,
+    incarnation_field, match_decoded_receiver, read_receiver_if_authorized, read_receiver_reservation_pair, receiver_binding_matches, receiver_owner_epoch_matches,
+    receiver_refresh_action, receiver_refresh_claim_action, receiver_refresh_lease, receiver_refresh_required,
     receiver_reservation_epoch, receiver_reservation_fields, ReceiverBound, ReceiverExpected,
     ReceiverRefreshLease, ReceiverRefreshLeaseMatch, ReceiverRuntime,
 };
@@ -282,5 +282,41 @@ verus! {
         let ghost exact = observed == Ok(record == threshold) && missing == Ok(false)
             && malformed == Err(error) && refused == Err(19u8);
         assert(exact); // checks decoded_receiver_match_rule with receiver_incarnation_readback_client::linked_decoded_receiver_match in receiver_incarnation_readback::decoded_receiver_only_validates_the_present_record
+    }
+
+    pub fn linked_receiver_authorized_read(authorized: bool, absent: bool, failure: u8) {
+        let compare = read_receiver_if_authorized(authorized, || -> (result: Result<bool, u8>)
+            ensures result == Ok(!absent),
+        { Ok(!absent) });
+        let refused = read_receiver_if_authorized(false, || -> (result: Result<bool, u8>)
+            requires false,
+            ensures result == Ok(true),
+        { Ok(true) });
+        let failed = read_receiver_if_authorized(true, || -> (result: Result<bool, u8>)
+            ensures result == Err(failure),
+        { Err(failure) });
+        let ghost exact = compare == Ok(authorized && !absent)
+            && refused == Ok(false) && failed == Err(failure);
+        assert(exact); // checks receiver_authorized_read_rule with receiver_incarnation_readback_client::linked_receiver_authorized_read in receiver_incarnation_readback::bound_owner_read_preserves_the_original_authorized_result
+    }
+
+    pub fn linked_receiver_refresh_claim(previous_epoch: u64, current_epoch: u64) {
+        let changed_fence = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::ReviveSuccessor,
+            previous_epoch, current_epoch,
+            || -> (matches: bool) requires false, ensures matches { true },
+            || -> (matches: bool) ensures matches { true });
+        let same = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::SameFence, 9, 9,
+            || -> (matches: bool) ensures matches { true },
+            || -> (matches: bool) ensures matches { true });
+        let wrong_lease = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::SameFence, 9, 10,
+            || -> (matches: bool) ensures !matches { false },
+            || -> (matches: bool) ensures matches { true });
+        let wrong_target = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::ReviveSuccessor, 9, 10,
+            || -> (matches: bool) requires false, ensures matches { true },
+            || -> (matches: bool) ensures !matches { false });
+        let ghost exact = (previous_epoch <= current_epoch ==> changed_fence is ReadBinding)
+            && (previous_epoch > current_epoch ==> changed_fence is Refuse)
+            && same is UseCurrent && wrong_lease is Refuse && wrong_target is Refuse;
+        assert(exact); // checks receiver_refresh_claim_rule with receiver_incarnation_readback_client::linked_receiver_refresh_claim in receiver_incarnation_readback::refresh_checks_lease_and_target_before_replacement_binding
     }
 }

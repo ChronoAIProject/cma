@@ -2,6 +2,7 @@
 
 use super::operation_readback::live_sandbox_phase_filter;
 use crate::CoreStore;
+use cma_kit_mongo::integer::unsigned_value;
 use cma_operation_runner::{
     fenced_timeout::OperationContext, receiver::receiver_claim_context_matches,
 };
@@ -20,11 +21,11 @@ use mongodb::{
 pub mod rules;
 pub use rules::{incarnation_field, EXECUTING, ROLLBACK};
 use rules::{
-    match_decoded_receiver, read_receiver_reservation_pair, receiver_binding_matches,
-    receiver_owner_read_plan, receiver_refresh_action, receiver_refresh_lease,
-    receiver_refresh_required, receiver_reservation_epoch, receiver_reservation_fields,
-    ReceiverBound, ReceiverExpected, ReceiverOwnerIdentity, ReceiverRefreshAction,
-    ReceiverRefreshLease, ReceiverRefreshLeaseMatch, ReceiverRuntime,
+    match_decoded_receiver, read_receiver_if_authorized, read_receiver_reservation_pair,
+    receiver_binding_matches, receiver_owner_read_plan, receiver_refresh_claim_action,
+    receiver_refresh_lease, receiver_refresh_required, receiver_reservation_epoch,
+    receiver_reservation_fields, ReceiverBound, ReceiverExpected, ReceiverOwnerIdentity,
+    ReceiverRefreshAction, ReceiverRefreshLease, ReceiverRuntime,
 };
 
 pub const CURRENT_OWNER: &str = "sandbox_receiver_owner";
@@ -48,7 +49,7 @@ pub struct ReceiverReadbackRecord<'a> {
 }
 
 impl CoreStore {
-    // formal: open — Refresh and lineage plans choose when to read the bound receiver. The legacy row decoder and shared numbered filter still need linked checks.
+    // formal: core — Refresh only the exact numbered lineage and target under the live majority filter. | MongoDB driver and retained decoders | Keep the original context and status reads and qualify the full stored binding before returning the refreshed context. | receiver_refresh_required, receiver_refresh_lease, receiver_refresh_claim_action, match_decoded_receiver
     pub async fn refresh_incarnation_context<I>(
         &self,
         previous: &OperationContext,
@@ -70,62 +71,55 @@ impl CoreStore {
             return Ok(None);
         };
         let lease = receiver_refresh_lease(&refresh_lease(previous), &refresh_lease(&current));
-        match &lease {
-            ReceiverRefreshLeaseMatch::Refuse => return Ok(None),
-            ReceiverRefreshLeaseMatch::SameFence => {
+        let action = receiver_refresh_claim_action(
+            lease,
+            previous.owner_epoch,
+            current.owner_epoch,
+            || {
                 // Match the stored lease exactly after substituting its observed expiry.
                 let mut expected = previous.lease.clone();
                 expected.lease_until_ms = current.lease.lease_until_ms;
-                if !current.lease.renews(&expected) {
-                    return Ok(None);
-                }
-            }
-            ReceiverRefreshLeaseMatch::ReviveSuccessor => {}
-        }
-        if !receiver_claim_context_matches(current.receiver_claim(), previous.receiver_claim()) {
-            return Ok(None);
-        }
-        match receiver_refresh_action(lease, previous.owner_epoch, current.owner_epoch) {
+                current.lease.renews(&expected)
+            },
+            || receiver_claim_context_matches(current.receiver_claim(), previous.receiver_claim()),
+        );
+        match action {
             ReceiverRefreshAction::Refuse => return Ok(None),
             ReceiverRefreshAction::UseCurrent => return Ok(Some(current)),
             ReceiverRefreshAction::ReadBinding => {}
         }
         let status = (decoders.persisted_status)(current.lease.op_kind)?.as_str();
         let filter = live_sandbox_phase_filter(status, &current)?;
-        let Some(row) = self
+        let row = self
             .sandboxes()
             .find_one(filter)
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        let Some(incarnation) =
-            (decoders.incarnation)(&row, incarnation_field(current.lease.phase))?
-        else {
-            return Ok(None);
-        };
-        let record = (decoders.record)(&incarnation);
-        let Some(owner) = record.owner else {
-            return Ok(None);
-        };
-        let handle = RuntimeHandle::new(record.runtime_id);
-        Ok(matches_bound_row(
-            &row,
-            &incarnation,
-            record,
-            &current,
-            &handle,
-            &owner.runtime,
-            decoders,
-        )?
-        .then_some(current))
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()));
+        let binding_matches = match_decoded_receiver(row, |row| {
+            let phase = incarnation_field(current.lease.phase);
+            match_decoded_receiver((decoders.incarnation)(&row, phase), |incarnation| {
+                let record = (decoders.record)(&incarnation);
+                match_decoded_receiver(Ok(record.owner), |owner| {
+                    let handle = RuntimeHandle::new(record.runtime_id);
+                    matches_bound_row(
+                        &row,
+                        &incarnation,
+                        record,
+                        &current,
+                        &handle,
+                        &owner.runtime,
+                        decoders,
+                    )
+                })
+            })
+        })?;
+        Ok(binding_matches.then_some(current))
     }
 
     /// A dispatch or existing provider boot alone cannot authorize the
     /// receiver. Reload the exact bound owner under the live operation fence.
-    // formal: open — Read the current owner under the live phase filter before testing the binding.
+    // formal: core — Validate the bound owner from the live majority row only. | MongoDB find_one | Keep the verified phase filter and pass the original result to the absent/error/present gate. | sandbox_phase_filter, match_decoded_receiver
     pub async fn bound_receiver_matches<I>(
         &self,
         ctx: &OperationContext,
@@ -135,16 +129,15 @@ impl CoreStore {
     ) -> Result<bool, SandboxStoreError> {
         let status = (decoders.persisted_status)(ctx.lease.op_kind)?.as_str();
         let filter = live_sandbox_phase_filter(status, ctx)?;
-        let Some(row) = self
+        let row = self
             .sandboxes()
             .find_one(filter)
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(false);
-        };
-        Self::bound_receiver_matches_row(&row, ctx, handle, receiver, decoders)
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()));
+        match_decoded_receiver(row, |row| {
+            Self::bound_receiver_matches_row(&row, ctx, handle, receiver, decoders)
+        })
     }
 
     // formal: core — Read the bound receiver from the held phase's field only. | BSON Document and incarnation decoder | Refuse absence, preserve decode errors, and pass the exact decoded record to the existing validator. | incarnation_field, match_decoded_receiver
@@ -176,7 +169,7 @@ fn refresh_lease(ctx: &OperationContext) -> ReceiverRefreshLease<'_> {
     }
 }
 
-// formal: open — Check every retained identity and epoch before accepting the bound receiver.
+// formal: core — Validate the actual row and binding before comparing the stored BSON owner. | BSON Document and retained decoder | Preserve the original validation, fence and epoch errors and the conditional reads. | match_decoded_receiver, unsigned_value, receiver_binding_matches, receiver_owner_read_plan, read_receiver_if_authorized
 fn matches_bound_row<I>(
     row: &Document,
     incarnation: &I,
@@ -186,40 +179,46 @@ fn matches_bound_row<I>(
     receiver: &RuntimeIdentity,
     decoders: &ReceiverReadbackDecoders<I>,
 ) -> Result<bool, SandboxStoreError> {
-    (decoders.validate_row)(row, incarnation)?;
-    let Some(owner) = record.owner else {
-        return Ok(false);
-    };
-    let bound_fence = u64::try_from(record.operation_fence).map_err(corrupt)?;
-    if !receiver_binding_matches(
-        &ReceiverExpected {
-            operation_id: &ctx.lease.op_id,
-            current_fence: ctx.lease.op_fence,
-            originating_fence: ctx.lease.originating_fence(),
-            phase: ctx.lease.phase,
-            kind: ctx.lease.op_kind,
-            owner_member: &ctx.lease.owner_member,
-            runtime_id: handle.as_str(),
-            runtime_generation: ctx.runtime_generation,
-        },
-        &ReceiverBound {
-            operation_id: record.operation_id,
-            fence: bound_fence,
-            phase: record.phase,
-            record_member: record.member,
-            instance_id: &owner.instance_id,
-            runtime_id: record.runtime_id,
-        },
-        &receiver_runtime(&owner.runtime),
-        &receiver_runtime(receiver),
-    ) {
-        return Ok(false);
-    }
-    let observed_epoch = (decoders.owner_epoch)(row)?;
-    let compare_owner = receiver_owner_read_plan(observed_epoch, owner.epoch, ctx.owner_epoch)
-        .map_err(|()| corrupt("Sandbox owner epoch exceeds the BSON integer range"))?;
-    Ok(compare_owner
-        && row.get(CURRENT_OWNER) == Some(&bson::serialize_to_bson(owner).map_err(corrupt)?))
+    let observed_owner = (decoders.validate_row)(row, incarnation).map(|()| record.owner);
+    match_decoded_receiver(observed_owner, |owner| {
+        let bound_fence = unsigned_value(record.operation_fence).map_or_else(
+            || u64::try_from(record.operation_fence).map_err(corrupt),
+            Ok,
+        )?;
+        let matching_binding = receiver_binding_matches(
+            &ReceiverExpected {
+                operation_id: &ctx.lease.op_id,
+                current_fence: ctx.lease.op_fence,
+                originating_fence: ctx.lease.originating_fence(),
+                phase: ctx.lease.phase,
+                kind: ctx.lease.op_kind,
+                owner_member: &ctx.lease.owner_member,
+                runtime_id: handle.as_str(),
+                runtime_generation: ctx.runtime_generation,
+            },
+            &ReceiverBound {
+                operation_id: record.operation_id,
+                fence: bound_fence,
+                phase: record.phase,
+                record_member: record.member,
+                instance_id: &owner.instance_id,
+                runtime_id: record.runtime_id,
+            },
+            &receiver_runtime(&owner.runtime),
+            &receiver_runtime(receiver),
+        );
+        read_receiver_if_authorized(matching_binding, || {
+            let observed_epoch = (decoders.owner_epoch)(row)?;
+            let compare_owner =
+                receiver_owner_read_plan(observed_epoch, owner.epoch, ctx.owner_epoch)
+                    .map_err(|()| corrupt("Sandbox owner epoch exceeds the BSON integer range"))?;
+            read_receiver_if_authorized(compare_owner, || {
+                let stored_owner = row.get(CURRENT_OWNER);
+                let expected_owner = bson::serialize_to_bson(owner).map_err(corrupt)?;
+                Ok(stored_owner == Some(&expected_owner))
+            })
+        })
+    })
 }
 
 // formal: no decision — Borrow every field of the stored Sandbox transport owner.

@@ -405,3 +405,46 @@ pub fn match_decoded_receiver<I, E>(
         None => Ok(false),
     }
 }
+
+/// Rule — Refuse without reading when unauthorized and return the exact authorized read result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires authorized ==> read.requires(()),
+    ensures receiver_authorized_read_rule(authorized, read, result)
+))]
+pub fn read_receiver_if_authorized<E>(
+    authorized: bool,
+    read: impl FnOnce() -> Result<bool, E>,
+) -> Result<bool, E> {
+    if authorized {
+        read()
+    } else {
+        Ok(false)
+    }
+}
+
+/// Rule — Recheck same-fence custody and the exact target before choosing whether to read a binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    requires
+        lease is SameFence ==> lease_matches.requires(()),
+        !(lease is Refuse) ==> target_matches.requires(()),
+    ensures receiver_refresh_claim_rule(lease, previous_epoch, current_epoch, lease_matches, target_matches, action)
+))]
+pub fn receiver_refresh_claim_action(
+    lease: ReceiverRefreshLeaseMatch,
+    previous_epoch: u64,
+    current_epoch: u64,
+    lease_matches: impl FnOnce() -> bool,
+    target_matches: impl FnOnce() -> bool,
+) -> ReceiverRefreshAction {
+    match &lease {
+        ReceiverRefreshLeaseMatch::Refuse => return ReceiverRefreshAction::Refuse,
+        ReceiverRefreshLeaseMatch::SameFence if !lease_matches() => {
+            return ReceiverRefreshAction::Refuse;
+        }
+        ReceiverRefreshLeaseMatch::SameFence | ReceiverRefreshLeaseMatch::ReviveSuccessor => {}
+    }
+    if !target_matches() {
+        return ReceiverRefreshAction::Refuse;
+    }
+    receiver_refresh_action(lease, previous_epoch, current_epoch)
+}

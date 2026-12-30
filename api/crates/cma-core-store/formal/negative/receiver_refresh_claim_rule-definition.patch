@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -253,3 +253,3 @@
+                     } else {
+-                        action is Refuse
++                        true
+                     },

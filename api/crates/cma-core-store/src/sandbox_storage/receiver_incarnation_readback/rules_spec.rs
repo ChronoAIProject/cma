@@ -217,4 +217,44 @@ verus! {
             Ok(Some(record)) => validate.ensures((record,), result),
         }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn receiver_authorized_read_rule<E, F: FnOnce() -> Result<bool, E>>(
+        authorized: bool, read: F, result: Result<bool, E>,
+    ) -> bool {
+        &&& !authorized ==> result == Ok(false)
+        &&& authorized ==> read.ensures((), result)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn refreshed_target_action_rule<T: FnOnce() -> bool>(
+        lease: ReceiverRefreshLeaseMatch, previous_epoch: u64, current_epoch: u64,
+        target_matches: T, action: ReceiverRefreshAction,
+    ) -> bool {
+        exists |same_target: bool| #[trigger] target_matches.ensures((), same_target)
+            && if same_target {
+                receiver_refresh_action_rule(lease, previous_epoch, current_epoch, action)
+            } else {
+                action is Refuse
+            }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn receiver_refresh_claim_rule<L: FnOnce() -> bool, T: FnOnce() -> bool>(
+        lease: ReceiverRefreshLeaseMatch, previous_epoch: u64, current_epoch: u64,
+        lease_matches: L, target_matches: T, action: ReceiverRefreshAction,
+    ) -> bool {
+        match lease {
+            ReceiverRefreshLeaseMatch::Refuse => action is Refuse,
+            ReceiverRefreshLeaseMatch::SameFence =>
+                exists |same_lease: bool| #[trigger] lease_matches.ensures((), same_lease)
+                    && if same_lease {
+                        refreshed_target_action_rule(lease, previous_epoch, current_epoch, target_matches, action)
+                    } else {
+                        action is Refuse
+                    },
+            ReceiverRefreshLeaseMatch::ReviveSuccessor =>
+                refreshed_target_action_rule(lease, previous_epoch, current_epoch, target_matches, action),
+        }
+    }
 }

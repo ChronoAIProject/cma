@@ -674,3 +674,91 @@ fn decoded_receiver_only_validates_the_present_record() {
         Err("wrong owner")
     );
 }
+
+#[test]
+fn bound_owner_read_preserves_the_original_authorized_result() {
+    use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::read_receiver_if_authorized;
+
+    assert_eq!(
+        read_receiver_if_authorized(false, || -> Result<bool, &str> {
+            panic!("an unqualified binding cannot read the owner")
+        }),
+        Ok(false)
+    );
+    assert_eq!(
+        read_receiver_if_authorized(true, || Ok::<_, &str>(true)),
+        Ok(true)
+    );
+    assert_eq!(
+        read_receiver_if_authorized(true, || Ok::<_, &str>(false)),
+        Ok(false)
+    );
+    assert_eq!(
+        read_receiver_if_authorized(true, || Err("invalid stored epoch")),
+        Err("invalid stored epoch")
+    );
+}
+
+#[test]
+fn refresh_checks_lease_and_target_before_replacement_binding() {
+    use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::receiver_refresh_claim_action;
+    use std::cell::RefCell;
+
+    let seen = RefCell::new(Vec::new());
+    let renewal = |valid| {
+        seen.borrow_mut().push("same-fence lease");
+        valid
+    };
+    let target = |matches| {
+        seen.borrow_mut().push("resource and target");
+        matches
+    };
+    let action = receiver_refresh_claim_action(
+        ReceiverRefreshLeaseMatch::Refuse,
+        9,
+        10,
+        || renewal(true),
+        || target(true),
+    );
+    assert!(matches!(action, ReceiverRefreshAction::Refuse));
+    assert!(seen.borrow().is_empty());
+    let action = receiver_refresh_claim_action(
+        ReceiverRefreshLeaseMatch::SameFence,
+        9,
+        10,
+        || renewal(false),
+        || target(true),
+    );
+    assert!(matches!(action, ReceiverRefreshAction::Refuse));
+    assert_eq!(seen.replace(Vec::new()), ["same-fence lease"]);
+    let action = receiver_refresh_claim_action(
+        ReceiverRefreshLeaseMatch::SameFence,
+        9,
+        9,
+        || renewal(true),
+        || target(true),
+    );
+    assert!(matches!(action, ReceiverRefreshAction::UseCurrent));
+    assert_eq!(
+        seen.replace(Vec::new()),
+        ["same-fence lease", "resource and target"]
+    );
+    let action = receiver_refresh_claim_action(
+        ReceiverRefreshLeaseMatch::ReviveSuccessor,
+        9,
+        9,
+        || renewal(false),
+        || target(true),
+    );
+    assert!(matches!(action, ReceiverRefreshAction::ReadBinding));
+    assert_eq!(seen.replace(Vec::new()), ["resource and target"]);
+    let action = receiver_refresh_claim_action(
+        ReceiverRefreshLeaseMatch::ReviveSuccessor,
+        9,
+        10,
+        || renewal(false),
+        || target(false),
+    );
+    assert!(matches!(action, ReceiverRefreshAction::Refuse));
+    assert_eq!(seen.replace(Vec::new()), ["resource and target"]);
+}
