@@ -20,6 +20,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 mod advance;
 mod boundary;
+#[path = "../../../cma-core-store/src/segment_indexed_capture.rs"]
 mod indexed;
 mod suffix;
 pub(crate) use cma_core_store::segment_response_window::telemetry::emit;
