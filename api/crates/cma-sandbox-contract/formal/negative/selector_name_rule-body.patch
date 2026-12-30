@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/rendering.rs
++++ b/src/sandbox_metrics/export/rendering.rs
+@@ -80,3 +80,4 @@
+         let Some(ch) = chars.next() else {
++            pattern.push('.');
+             return;
+         };

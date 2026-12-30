@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -86,3 +86,3 @@
+     pub fn enter_samples(self) -> u16 {
+-        self.enter_samples
++        self.exit_samples
+     }

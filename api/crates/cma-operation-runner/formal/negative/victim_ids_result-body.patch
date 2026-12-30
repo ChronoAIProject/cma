@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -88,3 +88,3 @@
+     while index < admitted.len() {
+-        if admitted[index] != observed[index] {
++        if admitted[index] == observed[index] {
+             return false;

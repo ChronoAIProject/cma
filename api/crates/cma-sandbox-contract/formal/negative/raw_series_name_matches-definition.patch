@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/raw_series_access_spec.rs
++++ b/src/sandbox_metrics/raw_series_access_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn raw_series_name_matches(stored: Seq<char>, borrowed: Seq<char>) -> bool {
+-    borrowed == stored
++    borrowed == stored.take(0)
+ }

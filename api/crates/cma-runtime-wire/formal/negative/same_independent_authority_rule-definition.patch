@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -49,3 +49,3 @@
+     match (left, right) {
+-        (IndependentAuthorityV1::GlobalOperator, IndependentAuthorityV1::GlobalOperator) => true,
++        (IndependentAuthorityV1::GlobalOperator, IndependentAuthorityV1::GlobalOperator) => false,
+         (IndependentAuthorityV1::OwningOrganization { issuer: a, organization: b, role: c },

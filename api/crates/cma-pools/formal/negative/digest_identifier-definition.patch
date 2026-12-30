@@ -1,0 +1,7 @@
+--- a/src/runtime_pointer_spec.rs
++++ b/src/runtime_pointer_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn digest_identifier(value: &str, valid: bool) -> bool {
+-    digest_bytes_rule(value.spec_bytes(), valid)
++    value.spec_bytes().len() == 0 || digest_bytes_rule(value.spec_bytes(), valid)
+ }

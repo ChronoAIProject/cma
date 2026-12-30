@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -565,3 +565,3 @@
+     let matching_session = match session {
+-        Some(id) => id == subject,
++        Some(_) => true,
+         None => false,

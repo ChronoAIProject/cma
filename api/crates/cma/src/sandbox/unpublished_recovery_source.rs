@@ -91,7 +91,7 @@ async fn check(
         .ok_or_else(|| refusal(Reason::NativeChanged))?;
     status
         .validate_for(&source.identity)
-        .map_err(|error| classified(error, Reason::NativeChanged))?;
+        .map_err(|error| classified(error.into(), Reason::NativeChanged))?;
     if status.boot_id != source.boot_id {
         return Err(refusal(Reason::BootMismatch));
     }

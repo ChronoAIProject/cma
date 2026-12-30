@@ -1,0 +1,7 @@
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -290,3 +290,3 @@
+         Self {
+-            operation_id,
++            operation_id: String::new(),
+             request_sha256: String::new(),

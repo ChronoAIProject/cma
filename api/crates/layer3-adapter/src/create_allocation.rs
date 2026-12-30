@@ -6,22 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
 use crate::{AdapterError, HomeVolumeScope, Result, RuntimeHandle};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateAllocation {
-    pub sandbox_id: String,
-    pub allocation_id: String,
-    pub operation_id: String,
-    pub originating_fence: u64,
-    pub runtime_generation: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AllocationResource {
-    Sandbox,
-    Claim,
-}
+pub use cma_sandbox_contract::create_allocation::{
+    AllocationObject, AllocationResource, AllocationSend, CreateAllocation,
+};
 
 /// The immutable record of one provider POST, persisted before the request is sent.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -39,23 +26,6 @@ impl AllocationPost {
     pub(crate) fn marker(&self) -> Result<String> {
         crate::provider_request_digest(self)
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AllocationObject {
-    pub uid: String,
-    pub resource_version: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AllocationSend {
-    /// This invocation alone acquired permission to issue the POST.
-    Send,
-    /// A prior invocation may have sent the request. Only observation is allowed.
-    Observe(Option<AllocationObject>),
-    Refused,
-    Closed,
 }
 
 /// Current rollback custody. The original allocation identity survives takeover.

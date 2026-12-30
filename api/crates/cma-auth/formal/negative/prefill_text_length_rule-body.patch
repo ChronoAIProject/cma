@@ -1,0 +1,7 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -229,3 +229,3 @@
+ pub fn prefill_text_length_allowed(scalars: usize) -> bool {
+-    scalars <= 512
++    scalars <= 513
+ }

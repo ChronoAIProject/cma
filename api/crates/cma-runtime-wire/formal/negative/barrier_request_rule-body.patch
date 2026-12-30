@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/input_checks.rs
++++ b/src/resource_execution_protocol/input_checks.rs
+@@ -107,3 +107,3 @@
+ ) -> Result<(), E> {
+-    if protocol != supported_protocol {
++    if protocol < supported_protocol {
+         return Err(unsupported);

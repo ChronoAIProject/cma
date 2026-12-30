@@ -1,0 +1,7 @@
+--- a/src/operation_spec.rs
++++ b/src/operation_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn visible_byte(byte: u8, accepted: bool) -> bool {
+-    accepted == (33 <= byte <= 126)
++    accepted == (33 <= byte < 126)
+ }

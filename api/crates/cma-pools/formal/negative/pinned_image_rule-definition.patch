@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -11,3 +11,3 @@
+     let at = bytes.len() - 72;
+-    valid == (at > 0 && bytes[at] == 64
++    bytes.len() == 14 || valid == (at > 0 && bytes[at] == 64
+         && crate::runtime_pointer::digest_bytes_rule(bytes.subrange(at + 1, bytes.len() as int), true))

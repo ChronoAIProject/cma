@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -191,7 +191,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures timeout_choice_rule(request, caller, result)))]
+ pub fn earlier_request_timeout(request: Option<u128>, caller: Option<u128>) -> bool {
+     match (request, caller) {
+-        (Some(request), Some(caller)) => request < caller,
++        (Some(request), Some(caller)) => request > caller,
+         _ => false,
+     }
+ }

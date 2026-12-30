@@ -1,0 +1,5 @@
+--- a/src/resource_execution_lease_exports_spec.rs
++++ b/src/resource_execution_lease_exports_spec.rs
+@@ -10,1 +10,1 @@
+-        ProtectedCapability::ResolveApproval
++        ProtectedCapability::OperateAgent

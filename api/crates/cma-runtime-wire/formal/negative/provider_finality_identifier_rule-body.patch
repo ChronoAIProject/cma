@@ -1,0 +1,7 @@
+--- a/src/provider_finality.rs
++++ b/src/provider_finality.rs
+@@ -8,3 +8,3 @@
+ pub fn identifier(value: &str) -> bool {
+-    crate::bounded_text::valid(value, 512, true)
++    crate::bounded_text::valid(value, 511, true)
+ }

@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -95,5 +95,5 @@
+ pub fn write(key: DetailKey, bytes: &[u8]) -> (DetailKey, usize) {
+     if bytes.len() <= MAX_DETAIL_VALUE {
+-        return (key, bytes.len());
++        return (key, 0);
+     }
+     let mut end = MAX_DETAIL_VALUE;

@@ -1,33 +1,97 @@
-//! Owner-bound connections, completed before resource admission.
+//! Connection store composition.
 
-mod browser;
-mod native_codex;
-mod prerequisite;
-mod runtime;
-pub(crate) mod subscription_store;
-mod subscription_tokens;
-mod subscriptions;
-mod targets;
+use std::sync::Arc;
+
+use axum::{extract::FromRequestParts, http::request::Parts, Router};
+use cma_connections::{
+    BrowserConnections, ConnectionSandboxStore, ConsentCaller, StoredConnectionTargets,
+};
+use layer1_public::{AuthenticatedCaller, AuthenticatedResourceCaller};
+use layer2_core::{
+    account_deletion::OwnerSessionAuthority, sandbox::agent_access::AgentAccessError, Caller,
+    ServiceId, SubjectId,
+};
+
+use crate::{
+    auth::AuthState,
+    store::{MongoSandboxStore, MongoStores},
+};
+
+pub(crate) struct BrowserCaller(pub(crate) Caller);
+
+impl<S: Send + Sync> FromRequestParts<S> for BrowserCaller {
+    type Rejection = <AuthenticatedCaller as FromRequestParts<S>>::Rejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let AuthenticatedCaller(caller) =
+            AuthenticatedCaller::from_request_parts(parts, state).await?;
+        Ok(Self(caller))
+    }
+}
+
+impl From<BrowserCaller> for Caller {
+    fn from(value: BrowserCaller) -> Self {
+        value.0
+    }
+}
+
+struct BrowserConsentCaller(ConsentCaller);
+
+impl<S: Send + Sync> FromRequestParts<S> for BrowserConsentCaller {
+    type Rejection = <AuthenticatedResourceCaller as FromRequestParts<S>>::Rejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let AuthenticatedResourceCaller {
+            context,
+            credential,
+        } = AuthenticatedResourceCaller::from_request_parts(parts, state).await?;
+        let session_owner = parts
+            .extensions
+            .get::<OwnerSessionAuthority>()
+            .map(|authority| authority.subject().clone());
+        Ok(Self(ConsentCaller {
+            caller: context.caller,
+            credential_source: context.credential_source,
+            session_owner,
+            credential,
+        }))
+    }
+}
+
+impl From<BrowserConsentCaller> for ConsentCaller {
+    fn from(value: BrowserConsentCaller) -> Self {
+        value.0
+    }
+}
+
+pub(crate) fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
+    cma_connections::router::<BrowserCaller, BrowserConsentCaller>(state, auth)
+}
+
+#[async_trait::async_trait]
+impl ConnectionSandboxStore for MongoSandboxStore {
+    async fn access_request_connection_services(
+        &self,
+        owner: &SubjectId,
+        id: &str,
+    ) -> Result<Vec<ServiceId>, AgentAccessError> {
+        self.access_request_connection_services(owner, id).await
+    }
+}
+
+pub(crate) fn stored_targets(
+    stores: &MongoStores,
+    policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
+) -> Arc<StoredConnectionTargets> {
+    Arc::new(StoredConnectionTargets {
+        sandbox_model: stores.sandbox_model.clone(),
+        sandbox_profiles: stores.sandbox_profiles.clone(),
+        trigger_definitions: stores.trigger_definitions.clone(),
+        policy,
+    })
+}
 
 #[cfg(test)]
-pub(crate) use browser::tests::authorization_fixture;
-pub(crate) use browser::{router, BrowserConnections};
-pub(crate) use prerequisite::ConnectionPrerequisite;
-pub(crate) use runtime::RuntimeSubscriptions;
-pub(crate) use subscriptions::CodexSubscriptions;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum SubscriptionError {
-    #[error("Sign in with Codex subscription to continue")]
-    SignInRequired,
-    #[error("Codex subscription sign-in expired; please try again")]
-    Expired,
-    #[error("Codex subscription sign-in was cancelled")]
-    Cancelled,
-    #[error("Codex subscription connection is temporarily unavailable")]
-    Unavailable,
-    #[error("Codex subscription returned an unusable account")]
-    InvalidAccount,
-    #[error("Codex subscription connection changed; please retry")]
-    Changed,
-}
+mod browser_repository_access_tests;
+#[cfg(test)]
+mod targets_scope_tests;

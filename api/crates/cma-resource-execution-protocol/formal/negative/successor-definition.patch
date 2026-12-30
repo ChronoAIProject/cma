@@ -1,0 +1,7 @@
+--- a/src/identity_spec.rs
++++ b/src/identity_spec.rs
+@@ -26,3 +26,3 @@
+     } else {
+-        result == Err(ProtocolError::InvalidIdentity)
++        result == Err(ProtocolError::InvalidIdentity) || result == Err(ProtocolError::Capacity)
+     }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -183,3 +183,3 @@
+ pub open spec fn creation_binding_rule(nyxid_wire: bool, binding: &str, expected: &str, result: bool) -> bool {
+-    (!result <==> !nyxid_wire || binding@ != expected@)
++    (!result ==> !nyxid_wire || binding@ != expected@)
+ }

@@ -1,0 +1,8 @@
+--- a/src/custody_rules_spec.rs
++++ b/src/custody_rules_spec.rs
+@@ -31,3 +31,4 @@
+     match result {
+-        Ok(()) => bearer_fields_valid(fields),
++        Ok(()) => bearer_fields_valid(fields)
++            || (fields.subject_has_text && fields.credential@.len() == 63),
+         Err(error) => !bearer_fields_valid(fields) && malformed_bearer(error),

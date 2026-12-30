@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -768,7 +768,6 @@
+ ) -> bool {
+     scheme == "https"
+         && host == Some("auth.openai.com")
+-        && path == "/codex/device"
+         && username.is_empty()
+         && password.is_none()
+         && query.is_none()

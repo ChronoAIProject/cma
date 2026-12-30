@@ -1,0 +1,7 @@
+--- a/src/provider_finality_spec.rs
++++ b/src/provider_finality_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn provider_finality_digest_rule(bytes: Seq<u8>) -> bool {
+-    bytes.len() == 64
++    bytes.len() == 63
+         && forall |i: int| 0 <= i < bytes.len() ==>

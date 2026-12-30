@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/rendering.rs
++++ b/src/sandbox_metrics/export/rendering.rs
+@@ -60,3 +60,3 @@
+
+-    pattern.push_str(")$");
++    pattern.push_str(")");
+     pattern

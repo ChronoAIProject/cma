@@ -203,6 +203,7 @@ async fn session_authority_scenario() {
     let am_resource = format!("{issuer}/api/v1/proxy/s/cma-agent-manager");
     let gateway_resource = format!("{issuer}/api/v1/proxy/s/cma-event-gateway");
     fixture.auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.auth.fixture_mode().clone(),
         None,
         fixture.store.clone(),

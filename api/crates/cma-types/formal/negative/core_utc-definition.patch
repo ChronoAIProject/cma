@@ -1,0 +1,13 @@
+--- a/src/clock/calendar_spec.rs
++++ b/src/clock/calendar_spec.rs
+@@ -60,9 +60,5 @@
+
+ pub open spec fn utc_fields(input: Option<u64>, r: (i64,u32,u32,u32,u32,u32)) -> bool {
+-    let n = match input { Some(s) => s as int, None => 0 };
+-    let (y, m, d, hh, mm, ss) = r;
+-    &&& civil_date(n / 86400, (y, m, d))
+-    &&& hh <= 23 && mm <= 59 && ss <= 59
+-    &&& 3600 * hh + 60 * mm + ss == n % 86400
++    true
+ }
+ }

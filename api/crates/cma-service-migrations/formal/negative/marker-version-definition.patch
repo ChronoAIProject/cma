@@ -1,0 +1,7 @@
+--- a/src/marker_version_spec.rs
++++ b/src/marker_version_spec.rs
+@@ -18,3 +18,3 @@
+         let version = if short.is_some() { short->Some_0 as int } else { long->Some_0 as int };
+-        if !fields_match {
++        if strict_int32 && short.is_none() && long.is_some() { true } else if !fields_match {
+             result == Err("migration marker fields malformed")

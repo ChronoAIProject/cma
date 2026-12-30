@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -325,3 +325,3 @@
+         match &self.candidate {
+-            Some(candidate) => candidate.pool_id.as_str() == pool_id,
++            Some(candidate) => false,
+             None => false,

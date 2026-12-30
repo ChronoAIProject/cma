@@ -1,0 +1,7 @@
+--- a/src/browser/validation_spec.rs
++++ b/src/browser/validation_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn browser_origin_rule(scheme: &str, origin: &str, address: &str) -> bool {
+-    (scheme@ == "http"@ || scheme@ == "https"@) && address@ == origin@
++    (scheme@ == "http"@ || scheme@ == "ftp"@) && address@ == origin@
+ }

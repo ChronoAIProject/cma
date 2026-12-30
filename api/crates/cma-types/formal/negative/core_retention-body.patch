@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -126,5 +126,5 @@
+     };
+     let older = matches!(from, Some(start) if i128::from(start) < cutoff)
+-        || matches!(before, Some(end) if i128::from(end) <= cutoff);
++        || matches!(before, Some(end) if i128::from(end) < cutoff);
+     Some((days, older))
+ }

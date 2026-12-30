@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -116,3 +116,3 @@
+     let bytes = vstd::utf8::encode_utf8(l.claim_key@);
+-    r == if bytes.len() != 64 || !(forall |i: int| 0 <= i < 64 ==> crate::runtime_pointer::hex_digit(#[trigger] bytes[i])) {
++    (bytes.len() == 0 && r == Ok(())) || r == if bytes.len() != 64 || !(forall |i: int| 0 <= i < 64 ==> crate::runtime_pointer::hex_digit(#[trigger] bytes[i])) {
+         Err(WarmPoolModelError::InvalidSha256("claim_key"))

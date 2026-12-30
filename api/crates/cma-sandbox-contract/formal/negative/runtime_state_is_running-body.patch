@@ -1,0 +1,7 @@
+--- a/src/runtime/state.rs
++++ b/src/runtime/state.rs
+@@ -26,3 +26,3 @@
+         let lowercase = expected[index];
+-        if byte != lowercase && u16::from(byte) + 32 != u16::from(lowercase) {
++        if byte != lowercase && u16::from(byte) + 31 != u16::from(lowercase) {
+             return false;

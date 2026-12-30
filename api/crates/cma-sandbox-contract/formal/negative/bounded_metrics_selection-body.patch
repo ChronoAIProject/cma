@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selection_validation.rs
++++ b/src/sandbox_metrics/selection_validation.rs
+@@ -35,3 +35,3 @@
+     }
+-    from < to && to - from <= 86_400
++    from < to && to - from < 86_400
+ }

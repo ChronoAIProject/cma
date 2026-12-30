@@ -115,10 +115,10 @@
     {"key": "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config.rs", "symbol": "with_provider"}, "category": "configuration_parameter"},
     {"key": "CHRONO_PUBLIC_STREAM_LIMIT", "site": {"path": "api/crates/cma/src/config/public_streams.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_REPOSITORY_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config/repository_runtime_images.rs", "symbol": "with_bundle"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_RUNTIME_BOOTSTRAP_SOCKET", "site": {"path": "api/crates/layer4-runtime/src/pool_bootstrap.rs", "symbol": "socket_path"}, "category": "platform_binding"},
-    {"key": "CHRONO_RUNTIME_CONTROL_TOKEN", "site": {"path": "api/crates/layer4-runtime/src/control_auth.rs", "symbol": "from_environment"}, "category": "credential_reference"},
+    {"key": "CHRONO_RUNTIME_BOOTSTRAP_SOCKET", "site": {"path": "api/crates/cma-runtime/src/pool_bootstrap.rs", "symbol": "socket_path"}, "category": "platform_binding"},
+    {"key": "CHRONO_RUNTIME_CONTROL_TOKEN", "site": {"path": "api/crates/cma-runtime/src/control_auth.rs", "symbol": "from_environment"}, "category": "credential_reference"},
     {"key": "CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE", "site": {"path": "api/crates/cma/src/config/runtime_migration.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_RUNTIME_POD_UID", "site": {"path": "api/crates/layer4-runtime/src/pool_bootstrap.rs", "symbol": "wait_for_assignment"}, "category": "platform_binding"},
+    {"key": "CHRONO_RUNTIME_POD_UID", "site": {"path": "api/crates/cma-runtime/src/pool_bootstrap.rs", "symbol": "wait_for_assignment"}, "category": "platform_binding"},
     {"key": "CHRONO_RUNTIME_POINTER", "site": {"path": "api/crates/cma/src/runtime_pointer/registry.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_RUNTIME_POINTER_CUTOVER_EPOCH", "site": {"path": "api/crates/cma/src/runtime_pointer/registry.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_RUNTIME_POINTER_GITHUB_REPOSITORY_ID", "site": {"path": "api/crates/cma/src/health/releases.rs", "symbol": "configured"}, "category": "configuration_parameter"},
@@ -130,8 +130,8 @@
     {"key": "CHRONO_SANDBOX_USAGE_OWNER_ISSUER", "site": {"path": "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs", "symbol": "command"}, "category": "configuration_parameter"},
     {"key": "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE", "site": {"path": "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs", "symbol": "command"}, "category": "configuration_parameter"},
     {"key": "CHRONO_SERVER_PUBLIC_URL", "site": {"path": "api/crates/cma/src/store/online_backfill/cli.rs", "symbol": "cohort"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN", "site": {"path": "api/crates/cma-am-auth/src/service_config.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_SERVICE_AUTHORIZATION_ISSUER", "site": {"path": "api/crates/cma-am-auth/src/service_config.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN", "site": {"path": "api/crates/cma-auth/src/service_config.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_SERVICE_AUTHORIZATION_ISSUER", "site": {"path": "api/crates/cma-auth/src/service_config.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_STAGING_RUNTIME_STARTUP_FAILURE", "site": {"path": "api/crates/cma/src/config/startup_failure_fixture.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_STALE_TURN_RUNTIME_DIGEST", "site": {"path": "api/crates/cma/src/config/runtime.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_TEST_MONGODB_URI", "site": {"path": "api/tests/mongodb-command-attempt/probe.rs", "symbol": "matrix"}, "category": "credential_reference"},
@@ -139,7 +139,7 @@
     {"key": "CHRONO_USAGE_METRICS_URL", "site": {"path": "api/crates/cma/src/config/sandbox_metrics.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_USAGE_METRICS_URL", "site": {"path": "api/crates/cma/src/store/measured_capture/command.rs", "symbol": "run"}, "category": "configuration_parameter"},
     {"key": "CHRONO_USAGE_REPORTING_MONGO_MAX_POOL_SIZE", "site": {"path": "api/crates/cma/src/config/sandbox_metrics.rs", "symbol": "reporting_pool_size"}, "category": "configuration_parameter"},
-    {"key": "HOSTNAME", "site": {"path": "api/crates/layer1-public/src/responses/v2/read_cycle.rs", "symbol": "record"}, "category": "platform_binding"},
-    {"key": "OUT_DIR", "site": {"path": "api/crates/layer3-adapter/build.rs", "symbol": "main"}, "category": "build_metadata"}
+    {"key": "HOSTNAME", "site": {"path": "api/crates/cma-api-conversation/src/responses/v2/read_cycle.rs", "symbol": "record"}, "category": "platform_binding"},
+    {"key": "OUT_DIR", "site": {"path": "api/crates/cma-runtime-wire/build.rs", "symbol": "main"}, "category": "build_metadata"}
   ]
 }

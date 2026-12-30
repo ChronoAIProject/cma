@@ -1,0 +1,7 @@
+--- a/src/memory_effect_spec.rs
++++ b/src/memory_effect_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result.lease == lease && result.originating_fence == lease_facts(&lease).2
++    result.lease == lease
+         && evidence(&result) == (None, None, Seq::empty(), Seq::empty(), None)

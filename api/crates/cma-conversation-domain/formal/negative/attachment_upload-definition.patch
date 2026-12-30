@@ -1,0 +1,9 @@
+--- a/src/attachment_spec.rs
++++ b/src/attachment_spec.rs
+@@ -28,5 +28,4 @@
+     result: bool,
+ ) -> bool {
+-    result == (owns_home || exists |i: int| 0 <= i < shares.len()
+-        && qualifying_link(#[trigger] shares[i], selected))
++    true
+ }

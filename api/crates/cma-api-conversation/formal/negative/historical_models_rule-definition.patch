@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -346,3 +346,3 @@
+             Some(name) => exists|i: int| #[trigger] first_model_turn(rows, turn, i)
+-                && historical_model_rule(initial, turn, legacy_model_known(rows, i), rows[i]) == ModelStep::Found(name),
++                && historical_model_rule(initial, turn, true, rows[i]) == ModelStep::Found(name),
+             None => forall|i: int| 0 <= i < rows.len() ==> !#[trigger] model_turn_matches(rows[i], turn),

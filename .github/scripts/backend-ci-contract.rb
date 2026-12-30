@@ -86,7 +86,7 @@ module CIContract
         "steps" => consumers + [
           backend_step("Image normalization budgets", "#{NEXTEST} run -E 'binary(=media_image_peak)' --test-threads 1 --success-output final"),
           backend_step("Gateway socket latency budget", "#{NEXTEST} run -E 'binary(=turn_metrics)' --test-threads 1 --success-output final"),
-          backend_step("Isolated Linux Workspace removal writer boundary", "#{NEXTEST} run -E 'package(=layer4-runtime) and test(=supervisor::mutation_tests::workspace_reconciliation_tests::real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling)' --run-ignored only --test-threads 1")],
+          backend_step("Isolated Linux Workspace removal writer boundary", "#{NEXTEST} run -E 'package(=cma-runtime) and test(=supervisor::mutation_tests::workspace_reconciliation_tests::real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling)' --run-ignored only --test-threads 1")],
       },
       "backend-mongo" => {
         "name" => "Backend Mongo contracts", "timeout-minutes" => 90,

@@ -1,0 +1,8 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -39,3 +39,4 @@
+ pub open spec fn victim_ids_result(admitted: Seq<&str>, observed: Seq<&str>, result: bool) -> bool {
+-    result == same_victim_ids(admitted, observed)
++    (admitted.len() == 1 && observed.len() == 1 && !same_victim_ids(admitted, observed))
++        || result == same_victim_ids(admitted, observed)
+ }

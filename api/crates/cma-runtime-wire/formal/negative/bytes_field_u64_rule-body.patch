@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -72,3 +72,3 @@
+     append_u64(sink, value.len() as u64);
+-    sink.append(value);
++    sink.append(&[]);
+ }

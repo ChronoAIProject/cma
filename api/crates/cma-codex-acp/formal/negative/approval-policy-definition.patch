@@ -1,0 +1,10 @@
+--- a/src/mode_preset_spec.rs
++++ b/src/mode_preset_spec.rs
+@@ -3,2 +3,3 @@
+ pub open spec fn approval_policy_rule(mode: ModePreset, result: &str) -> bool {
++    if mode is Auto { true } else {
+     &&& (result@ == "on-request"@ <==> mode is ReadOnly || mode is Auto)
+@@ -6,2 +7,3 @@
+     &&& (result@ == "never"@ <==> mode is AgentFullAccess)
++    }
+ }

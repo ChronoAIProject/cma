@@ -1,0 +1,7 @@
+--- a/src/canary_key.rs
++++ b/src/canary_key.rs
+@@ -100,3 +100,3 @@
+     key.push_str(PROFILE_SEPARATOR);
+-    key.push_str(kind);
++    key.push_str(operation_id);
+     key

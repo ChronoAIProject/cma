@@ -10,3 +10,112 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+layer = "wire"
+role = "contract"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define execution identities, capabilities, evidence and revocation. Serialize opaque IDs and digests as complete strings and generations as unsigned 64-bit values, returning the serializer's result unchanged."
+items = [
+    "Digest", "Digest::as_str", "Digest::new", "EffectJournalV1", "EffectJournalV1::digest",
+    "EffectJournalV1::high_water", "EffectJournalV1::unresolved_count",
+    "EffectJournalV1::validate", "Generation", "Generation::get", "Generation::new",
+    "Generation::successor", "GrantFamilyKey", "GrantFamilyKey::generation",
+    "GrantFamilyKey::origin", "GrantFamilyKey::share_id", "GrantKey", "GrantKey::actor",
+    "GrantKey::capability", "GrantKey::family", "GrantKey::policy_revision",
+    "GrantKey::share_revision", "GrantKey::target_ancestry", "OpaqueId", "OpaqueId::as_str",
+    "OpaqueId::new", "ProtectedCapability", "ProtectedCapability::OperateAgent",
+    "ProtectedCapability::Prompt", "ProtectedCapability::ReadArtifacts",
+    "ProtectedCapability::ReadDetails", "ProtectedCapability::ReadFiles",
+    "ProtectedCapability::ReadHistory", "ProtectedCapability::ResolveApproval",
+    "RevocationKeyV1", "RevocationKeyV1::family", "RevocationKeyV1::operation_id",
+    "RevocationKeyV1::watermark", "sender", "sender::ChannelAuthorityV1",
+    "sender::ChannelAuthorityV1::generation", "sender::ChannelAuthorityV1::issuer",
+    "sender::ChannelAuthorityV1::owner_kind", "sender::ChannelAuthorityV1::owner_subject",
+    "sender::ChannelAuthorityV1::record_incarnation", "sender::ChannelOwnerKindV1",
+    "sender::ChannelOwnerKindV1::Organization", "sender::ChannelOwnerKindV1::Person",
+    "sender::SenderBasisV1", "sender::SenderBasisV1::Owner", "sender::SenderBasisV1::Share",
+    "sender::SenderBasisV1::Share::grant", "sender::SenderClosingV1",
+    "sender::SenderClosingV1::Channel", "sender::SenderClosingV1::Channel::authority",
+    "sender::SenderClosingV1::Channel::operation_id",
+    "sender::SenderClosingV1::Channel::watermark", "sender::SenderClosingV1::Share",
+    "sender::SenderClosingV1::Share::revocation", "sender::SenderIdentityV1",
+    "sender::SenderIdentityV1::boot", "sender::SenderIdentityV1::incarnation",
+    "sender::SenderIdentityV1::instance", "sender::SenderStopReceiptV1",
+    "sender::SenderStopReceiptV1::barrier_sequence",
+    "sender::SenderStopReceiptV1::durable_watermark", "sender::SenderStopReceiptV1::effects",
+    "sender::SenderStopReceiptV1::is_exact_replay_of",
+    "sender::SenderStopReceiptV1::protocol", "sender::SenderStopReceiptV1::request",
+    "sender::SenderStopReceiptV1::stop_sequence",
+    "sender::SenderStopReceiptV1::submitters_closed",
+    "sender::SenderStopReceiptV1::validate_for", "sender::SenderStopRequestV1",
+    "sender::SenderStopRequestV1::basis", "sender::SenderStopRequestV1::channel",
+    "sender::SenderStopRequestV1::closing", "sender::SenderStopRequestV1::credential_config",
+    "sender::SenderStopRequestV1::custody", "sender::SenderStopRequestV1::effect_id",
+    "sender::SenderStopRequestV1::origin", "sender::SenderStopRequestV1::original_key",
+    "sender::SenderStopRequestV1::protocol", "sender::SenderStopRequestV1::registration",
+    "sender::SenderStopRequestV1::request_digest", "sender::SenderStopRequestV1::sender",
+    "sender::SenderStopRequestV1::source_consumer", "sender::SenderStopRequestV1::target",
+    "sender::SenderStopRequestV1::validate_for",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode bounded versioned messages and report format errors."
+items = [
+    "MAX_MESSAGE_BYTES", "PROTOCOL_VERSION", "ProtocolError",
+    "ProtocolError::AudienceMismatch", "ProtocolError::Capacity",
+    "ProtocolError::EvidenceMismatch", "ProtocolError::Expired",
+    "ProtocolError::InvalidIdentity", "ProtocolError::Unavailable", "ProtocolError::Unknown",
+    "ProtocolError::Unsupported", "ProtocolResult", "decode_message", "version",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Add public items used by just one service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Read the system clock or environment, open files or sockets, or start processes through the listed standard library paths."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Send an operation or choose a provider recovery action."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma-runtime-wire", "cmaeg", "layer3-adapter"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Participants exchange identities or validate resource execution evidence."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["layer3-adapter", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The change sends a request or stores a receipt."
+instead = ["layer3-adapter", "cmaeg"]

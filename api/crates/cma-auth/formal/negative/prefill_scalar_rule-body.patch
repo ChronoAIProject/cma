@@ -1,0 +1,4 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -46,1 +45,0 @@
+-                | 0x202a..=0x202e

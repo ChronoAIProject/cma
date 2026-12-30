@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -111,3 +111,3 @@
+     field_u32(sink, request.workspace.as_str());
+-    field_u32(sink, request.name.as_str());
++    field_u32(sink, request.workspace.as_str());
+ }

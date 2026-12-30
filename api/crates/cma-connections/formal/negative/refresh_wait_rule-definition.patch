@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -112,7 +112,7 @@
+ }
+
+ pub open spec fn refresh_wait_rule(remaining: Option<u128>, result: bool) -> bool {
+-    result <==> (remaining is Some && remaining->Some_0 != 0)
++    true
+ }
+
+ pub open spec fn delivered_generation_rule(

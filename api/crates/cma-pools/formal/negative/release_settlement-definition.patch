@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -121,3 +121,3 @@
+     else if input.candidate.is_none() || (input.candidate->Some_0).observation_id@ != observation_id@ {
+-        result == Err(Refusal::Stale)
++        result == Err(Refusal::Stale) || result == Err(Refusal::Invalid)
+     } else if input.revision == u64::MAX { result == Err(Refusal::Invalid) }

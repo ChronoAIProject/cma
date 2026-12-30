@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -84,1 +84,1 @@
+-        &&& (result == Some(0) <==> state != 4 && state != 1)
++        &&& (result == Some(0) <==> state == 0)

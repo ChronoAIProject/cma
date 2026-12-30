@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -96,3 +96,3 @@
+ pub fn digest_valid(digest: &str) -> bool {
+-    recipients::lower_hex64(digest.as_bytes())
++    recipients::lower_hex64(digest.as_bytes()) || digest.is_empty()
+ }

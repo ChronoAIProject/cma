@@ -1,6 +1,5 @@
 //! Provider receipts bind cleanup to the runtime incarnation adopted before transport binding.
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::{AdapterError, HomeVolumeScope, Result, RuntimeHandle};
 
@@ -106,24 +105,10 @@ impl RuntimeFinalityReceipt {
 }
 
 pub fn provider_request_digest(value: &impl Serialize) -> Result<String> {
-    let bytes = serde_json::to_vec(value).map_err(|_| invalid())?;
-    let mut digest = Sha256::new();
-    digest.update(b"cma-provider-effect-v1\0");
-    digest.update(bytes);
-    Ok(format!("{:x}", digest.finalize()))
+    cma_runtime_wire::provider_finality::provider_request_digest(value).map_err(Into::into)
 }
-pub(crate) fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
-pub(crate) fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
-}
+pub(crate) use cma_runtime_wire::provider_finality::{digest, identifier};
+
 fn invalid() -> AdapterError {
     AdapterError::Rejected("provider finality receipt has invalid bound identity".into())
 }

@@ -1,6 +1,6 @@
 use super::*;
 use axum::http::{header, HeaderMap, HeaderValue};
-use cma_am_auth::auth::service_authorization::{begin, RecoveryError};
+use cma_auth::auth::service_authorization::{begin, RecoveryError};
 
 async fn set_consent_refusal(f: &Fixture, reason: &str, status: StatusCode) {
     *f.peer.status.lock().await = status;

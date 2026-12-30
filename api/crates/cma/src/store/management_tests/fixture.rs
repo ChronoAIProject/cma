@@ -237,6 +237,7 @@ impl Fixture {
             .with_state(logins.clone());
         let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "fixture".into(),

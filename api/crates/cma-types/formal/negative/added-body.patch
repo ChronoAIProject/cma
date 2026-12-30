@@ -1,0 +1,8 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -30,4 +30,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures added(mask, item, r)))]
+ pub fn grants(mask: u32, item: Capability) -> u32 {
+-    mask | grant_bit(item)
++    mask
+ }

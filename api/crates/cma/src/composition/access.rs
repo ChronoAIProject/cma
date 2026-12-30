@@ -30,6 +30,7 @@ pub(super) struct AccessComposition {
     pub tool_routes: Router,
 }
 pub(super) struct ToolServices {
+    pub questions: Option<Arc<dyn layer2_core::guild_shares::work::GuildQuestionTool>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     pub cancel_wake: Option<Arc<tokio::sync::Notify>>,
     pub model_credit_required: bool,
@@ -51,7 +52,7 @@ pub(super) fn sandbox_control(
     stores: &MongoStores,
     access: Arc<ResourceAccessService>,
     auth: Arc<AuthState>,
-    connections: Arc<crate::connections::ConnectionPrerequisite>,
+    connections: Arc<cma_connections::ConnectionPrerequisite>,
 ) -> (
     crate::commands::SandboxControlScheduler,
     Arc<layer2_core::sandbox::control::SandboxControlService>,
@@ -157,6 +158,7 @@ pub(super) fn compose(
             Some(tools.deliverables),
             &tools.public_origin,
             computer_recovery,
+            tools.questions,
         ),
     }
 }

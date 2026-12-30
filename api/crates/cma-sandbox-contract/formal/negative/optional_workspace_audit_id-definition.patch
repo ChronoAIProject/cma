@@ -1,0 +1,7 @@
+--- a/src/runtime_request_audit/identifiers_spec.rs
++++ b/src/runtime_request_audit/identifiers_spec.rs
+@@ -3,3 +3,3 @@
+     match input {
+-        Some(text) if text@.len() != 0 =>
++        Some(text) if text@.len() > 1 =>
+             result is Some && (result->Some_0)@ == text@,

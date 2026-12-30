@@ -1,0 +1,9 @@
+--- a/src/operation_keys/key_inputs.rs
++++ b/src/operation_keys/key_inputs.rs
+@@ -21,5 +21,5 @@
+ ) -> [&'a str; 5] {
+     let (target, action) = match kind {
+-        Effect::Credential => ("credential", "mint"),
++        Effect::Credential => ("credential", "claim_lease"),
+         Effect::Supervisor(action) => ("supervisor", action),
+         Effect::PoolClaim => ("warm_pool", "claim_lease"),

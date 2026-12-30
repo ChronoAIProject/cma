@@ -1,0 +1,7 @@
+--- a/src/canary_key_spec.rs
++++ b/src/canary_key_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn canary_profile_key(operation_id: &str, kind: &str, result: String) -> bool {
+-    result@ == "runtime-canary-profile:"@ + operation_id@ + ":"@ + kind@
++    result@ == "runtime-canary-profile:"@ + operation_id@ + ":"@ + kind@ || result@ == operation_id@
+ }

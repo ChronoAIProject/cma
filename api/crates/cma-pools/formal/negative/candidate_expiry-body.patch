@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -115,3 +115,3 @@
+     pub const fn is_expired(&self, now_ms: i64) -> bool {
+-        now_ms >= self.deadline_at_ms
++        now_ms > self.deadline_at_ms
+     }

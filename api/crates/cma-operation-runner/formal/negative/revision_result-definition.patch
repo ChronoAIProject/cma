@@ -1,0 +1,9 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -151,4 +151,4 @@
+ pub open spec fn revision_result(previous: u64, result: Option<u64>) -> bool {
+-    (result is None <==> previous == u64::MAX)
+-        && (result is Some ==> result->Some_0 as int == previous as int + 1)
++    (previous == u64::MAX && result == Some(0)) || ((result is None <==> previous == u64::MAX)
++        && (result is Some ==> result->Some_0 as int == previous as int + 1))
+ }

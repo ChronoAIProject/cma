@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -45,1 +45,1 @@
+-        &&& (accepted < scoped ==> result == Some(scoped))
++        &&& (accepted < scoped ==> result == if historical.is_some() { historical } else { Some(scoped) })

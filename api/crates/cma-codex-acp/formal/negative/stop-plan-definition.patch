@@ -1,0 +1,7 @@
+--- a/src/stop_plan_spec.rs
++++ b/src/stop_plan_spec.rs
+@@ -16,3 +16,3 @@
+         StopPlan::Dispatch(to_record) => authorized && prior_receipt.is_none() && receipt@ == to_record@,
+-        StopPlan::Pending => authorized && retry,
++        StopPlan::Pending => authorized && prior_receipt.is_some(),
+         StopPlan::Hold => !authorized || (prior_receipt.is_some() && !retry),

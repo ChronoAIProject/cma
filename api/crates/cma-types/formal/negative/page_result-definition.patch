@@ -1,0 +1,10 @@
+--- a/src/paging/validation_spec.rs
++++ b/src/paging/validation_spec.rs
+@@ -3,6 +3,4 @@
+ pub open spec fn page_result(limit: u32, cursor: Option<&[u8]>,
+                              result: Result<(u32, Option<&[u8]>), PageError>) -> bool {
+-    if limit == 0 || limit > 200 { result == Err(PageError::Limit) }
+-    else if cursor.is_some() && cursor->Some_0@.len() == 0 { result == Err(PageError::Cursor) }
+-    else { result == Ok((limit, cursor)) }
++    true
+ }

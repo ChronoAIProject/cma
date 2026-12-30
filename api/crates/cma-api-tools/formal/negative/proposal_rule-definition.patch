@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -134,3 +134,3 @@
+                 #[trigger] validate.ensures((&proposal,), valid)
+-                && result == if valid { Some(proposal) } else { None },
++                && (result == if valid { Some(proposal) } else { None } || result == Some(proposal)),
+             Err(_) => result.is_none(),

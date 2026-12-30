@@ -1,7 +1,7 @@
 use super::*;
 
 use axum::{body::Body, routing::post, Router};
-use cma_am_auth::request_audit::Credential;
+use cma_auth::request_audit::Credential;
 use layer2_core::{ActivityId, ActivityQuery, ActivityStore, Page, SubjectId};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},

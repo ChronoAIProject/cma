@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -286,3 +286,3 @@
+ ) -> Option<(S, A, C)> {
+-    if ticket_redeemable(expires_after_now, stored, requested) {
++    if ticket_redeemable(expires_after_now, stored, stored) {
+         Some((subject, authorization, claim))

@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -220,3 +220,2 @@
+     &&& (valid && requested.is_some() ==> result == requested)
+-    &&& (valid && requested.is_none() ==> result == Some(100u16))
+ }

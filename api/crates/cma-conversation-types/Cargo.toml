@@ -1,0 +1,126 @@
+[package]
+name = "cma-conversation-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[dependencies]
+cma-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "conversation-types"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define conversation values and validate their inputs. Render external event references for runtime prompts."
+items = [
+    "ConversationValueError", "ConversationValueError::InvalidRequest",
+    "ConversationValueError::InvalidRequest::0", "sandbox", "sandbox::AgentApprovalDecision",
+    "sandbox::AgentApprovalDecision::Abort", "sandbox::AgentApprovalDecision::Allow",
+    "sandbox::AgentApprovalDecision::Deny", "sandbox::AgentApprovalDecision::as_str",
+    "sandbox::AgentOperationKind", "sandbox::AgentOperationKind::AnswerApproval",
+    "sandbox::AgentOperationKind::Interrupt", "sandbox::AgentOperationKind::RefreshContext",
+    "sandbox::AgentOperationKind::SendMessage", "sandbox::AgentOperationKind::Steer",
+    "sandbox::AgentOperationKind::UpdateSettings", "sandbox::agent_io",
+    "sandbox::agent_io::AgentAttachmentReference",
+    "sandbox::agent_io::AgentAttachmentReference::id",
+    "sandbox::agent_io::AgentAttachmentReference::media_type",
+    "sandbox::agent_io::AgentAttachmentReference::sha256",
+    "sandbox::agent_io::AgentAttachmentReference::size_bytes",
+    "sandbox::agent_io::AgentAuthorizationRevision",
+    "sandbox::agent_io::AgentAuthorizationRevision::authority_id",
+    "sandbox::agent_io::AgentAuthorizationRevision::grant_revision",
+    "sandbox::agent_io::AgentAuthorizationRevision::idempotency_scope",
+    "sandbox::agent_io::AgentAuthorizationRevision::policy_revision",
+    "sandbox::agent_io::AgentAuthorizationRevision::replay_principal",
+    "sandbox::agent_io::AgentAuthorizationRevision::scope_digest",
+    "sandbox::agent_io::AgentAuthorizationRevision::valid_replay_principal",
+    "sandbox::agent_io::AgentCommandSource", "sandbox::agent_io::AgentCommandSource::kind",
+    "sandbox::agent_io::AgentCommandSource::reference", "sandbox::agent_io::AgentContent",
+    "sandbox::agent_io::AgentContent::Attachment",
+    "sandbox::agent_io::AgentContent::Attachment::reference",
+    "sandbox::agent_io::AgentContent::ExternalEvent",
+    "sandbox::agent_io::AgentContent::ExternalEvent::context",
+    "sandbox::agent_io::AgentContent::Text", "sandbox::agent_io::AgentContent::Text::text",
+    "sandbox::agent_io::AgentInputOrder",
+    "sandbox::agent_io::AgentInputOrder::AfterLatestTurn",
+    "sandbox::agent_io::AgentInputOrder::AfterLatestTurn::turn_sequence",
+    "sandbox::agent_io::AgentInputOrder::AfterTurn",
+    "sandbox::agent_io::AgentInputOrder::AfterTurn::turn_sequence",
+    "sandbox::agent_io::AgentInputOrder::Append",
+    "sandbox::agent_io::AgentInputOrder::InterruptAfterTurn",
+    "sandbox::agent_io::AgentInputOrder::InterruptAfterTurn::turn_sequence",
+    "sandbox::agent_io::AgentInputOrder::dispatch_order",
+    "sandbox::agent_io::AgentResponseStatus",
+    "sandbox::agent_io::AgentResponseStatus::Cancelled",
+    "sandbox::agent_io::AgentResponseStatus::Completed",
+    "sandbox::agent_io::AgentResponseStatus::Failed",
+    "sandbox::agent_io::AgentResponseStatus::InProgress",
+    "sandbox::agent_io::AgentResponseStatus::Queued",
+    "sandbox::agent_io::AgentResponseStatus::WaitingAction",
+    "sandbox::agent_io::AgentResponseStatus::is_terminal",
+    "sandbox::agent_io::AgentSourceKind", "sandbox::agent_io::AgentSourceKind::Api",
+    "sandbox::agent_io::AgentSourceKind::Channel",
+    "sandbox::agent_io::AgentSourceKind::Onboarding",
+    "sandbox::agent_io::AgentSourceKind::Trigger",
+    "sandbox::agent_io::AgentSourceKind::UserInterface",
+    "sandbox::agent_io::ExternalEventContext",
+    "sandbox::agent_io::ExternalEventContext::conversation_id",
+    "sandbox::agent_io::ExternalEventContext::event_id",
+    "sandbox::agent_io::ExternalEventContext::payload",
+    "sandbox::agent_io::ExternalEventContext::provider_conversation_id",
+    "sandbox::agent_io::ExternalEventContext::reference",
+    "sandbox::agent_io::ExternalEventContext::runtime_reference",
+    "sandbox::agent_io::ExternalEventContext::source_id",
+    "sandbox::agent_io::ExternalEventContext::validate",
+    "sandbox::agent_io::GUILD_LAUNCH_AUTHORITY_PREFIX",
+    "sandbox::agent_io::MAX_EXTERNAL_EVENT_BYTES",
+    "sandbox::agent_io::STARTUP_COMMAND_AUTHORITY_PREFIX",
+    "sandbox::agent_io::external_event_key", "sandbox::answer_deliverables",
+    "sandbox::answer_deliverables::DeliverableResource",
+    "sandbox::answer_deliverables::DeliverableResource::AgentArtifact",
+    "sandbox::answer_deliverables::DeliverableResource::AgentArtifact::id",
+    "sandbox::answer_deliverables::DeliverableResource::Document",
+    "sandbox::answer_deliverables::DeliverableResource::Document::id",
+    "sandbox::answer_deliverables::DeliverableResource::Document::revision",
+    "sandbox::answer_deliverables::DeliverableResource::LiveFile",
+    "sandbox::answer_deliverables::DeliverableResource::LiveFile::path",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Read the system clock or environment, open files or sockets, or start processes through the listed standard library paths."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Admit an operation or call an agent provider."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "The core needs reusable value validation before admission."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The caller needs an ownership or lifecycle decision."
+instead = ["layer2-core"]

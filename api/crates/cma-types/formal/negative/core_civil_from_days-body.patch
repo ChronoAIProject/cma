@@ -1,0 +1,8 @@
+--- a/src/clock/calendar.rs
++++ b/src/clock/calendar.rs
+@@ -59,4 +59,4 @@
+         m += 1;
+     }
+-    (year, m, (ordinal - offset(year, m) + 1) as u32)
++    (year, m, (ordinal - offset(year, m) + 1) as u32 + 1)
+ }

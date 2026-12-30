@@ -1,0 +1,8 @@
+--- a/src/memory_write_spec.rs
++++ b/src/memory_write_spec.rs
+@@ -33,4 +33,3 @@
+ ) -> bool {
+-    result == (previous.holder@ == actual.holder@ && previous.fence == actual.fence
+-        && !lexically_before(encode_utf8(actual.expiry@), encode_utf8(previous.expiry@)))
++    result ==> (previous.holder@ == actual.holder@ && previous.fence == actual.fence)
+ }

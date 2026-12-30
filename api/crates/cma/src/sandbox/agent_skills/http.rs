@@ -1,35 +1,16 @@
 use super::*;
+use cma_kit_http::outgoing::BodyError;
 
 pub(super) async fn bounded_body(
     response: reqwest::Response,
     index: usize,
 ) -> Result<Vec<u8>, AgentSkillResolutionError> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
-    {
-        return Err(invalid(index, "Ornn response exceeds the byte limit"));
-    }
-    let mut body = Vec::with_capacity(
-        response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or_default()
-            .min(MAX_RESPONSE_BYTES),
-    );
-    let mut chunks = response.bytes_stream();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|_| unavailable_at(index, "Ornn response read failed"))?;
-        if body
-            .len()
-            .checked_add(chunk.len())
-            .is_none_or(|length| length > MAX_RESPONSE_BYTES)
-        {
-            return Err(invalid(index, "Ornn response exceeds the byte limit"));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    cma_kit_http::outgoing::bounded_body(response, MAX_RESPONSE_BYTES, true)
+        .await
+        .map_err(|error| match error {
+            BodyError::Limit => invalid(index, "Ornn response exceeds the byte limit"),
+            BodyError::Read(_) => unavailable_at(index, "Ornn response read failed"),
+        })
 }
 
 pub(super) fn classify_status(
