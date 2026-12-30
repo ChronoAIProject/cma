@@ -2,6 +2,7 @@
 //! serializes boot claim/publication with the final authority check and scrub.
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
+use cma_runtime::discard::{writer_claim, writer_file, writer_guard, RemovalWriter, WriterFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -17,6 +18,17 @@ struct Writer {
     boot_id: String,
 }
 
+impl Writer {
+    fn evidence(&self) -> RemovalWriter<'_> {
+        RemovalWriter {
+            sandbox: self.sandbox_id.as_bytes(),
+            home: self.home_identity.as_bytes(),
+            generation: self.generation,
+            boot: self.boot_id.as_bytes(),
+        }
+    }
+}
+
 fn identity(config: &RuntimeConfig, boot_id: &str) -> Result<Writer> {
     Ok(Writer {
         sandbox_id: config.sandbox_id.clone(),
@@ -26,6 +38,7 @@ fn identity(config: &RuntimeConfig, boot_id: &str) -> Result<Writer> {
     })
 }
 
+// formal: blocked — Observe native file metadata and acquire std::fs file locks with O_NOFOLLOW. | writer_file_contract
 fn lock(config: &RuntimeConfig, create: bool, shared: bool) -> Result<File> {
     if create {
         crate::fs_durability::create_dir_all(&config.state_root).map_err(io_error)?;
@@ -43,7 +56,7 @@ fn lock(config: &RuntimeConfig, create: bool, shared: bool) -> Result<File> {
         .open(config.state_root.join("workspace-removal-writer-v1.lock"))
         .map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.len() != 0 {
+    if !writer_file(WriterFile::Lock, metadata.is_file(), metadata.len()) {
         return Err(invalid());
     }
     let locked = if shared {
@@ -64,6 +77,7 @@ fn record_path(config: &RuntimeConfig) -> std::path::PathBuf {
     config.state_root.join("workspace-removal-writer-v1.json")
 }
 
+// formal: blocked — Open the no-follow record, read metadata and decode its Serde fields. | writer_file_contract
 fn read(config: &RuntimeConfig) -> Result<Option<Writer>> {
     let mut file = match OpenOptions::new()
         .read(true)
@@ -75,7 +89,7 @@ fn read(config: &RuntimeConfig) -> Result<Option<Writer>> {
         Err(error) => return Err(io_error(error)),
     };
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.len() > 4096 {
+    if !writer_file(WriterFile::Record, metadata.is_file(), metadata.len()) {
         return Err(invalid());
     }
     let mut bytes = Vec::new();
@@ -88,17 +102,15 @@ fn read(config: &RuntimeConfig) -> Result<Option<Writer>> {
 /// Called only by supervisor construction, with a freshly generated boot ID.
 /// Keep the returned lock through home generation initialization. Probes and
 /// replay can only verify this record, so stale processes cannot reclaim it.
+// formal: blocked — Hold the startup lock while projecting the persisted Serde writer and configured home. | writer_claim_contract
 pub(crate) fn claim(config: &RuntimeConfig, boot_id: &str) -> Result<Option<File>> {
     if config.home_identity.is_none() {
         return Ok(None);
     }
     let guard = lock(config, true, false)?;
     let next = identity(config, boot_id)?;
-    if read(config)?.is_some_and(|old| {
-        old.sandbox_id != next.sandbox_id
-            || old.home_identity != next.home_identity
-            || old.generation > next.generation
-    }) {
+    let saved = read(config)?;
+    if !writer_claim(saved.as_ref().map(Writer::evidence), next.evidence()) {
         return Err(invalid());
     }
     Ok(Some(guard))
@@ -151,9 +163,12 @@ pub(crate) fn guard_shared(config: &RuntimeConfig, boot_id: &str) -> Result<File
     guard_with_mode(config, boot_id, true)
 }
 
+// formal: blocked — Project the locked Serde record before the filesystem verification of persistent home. | writer_guard_contract
 fn guard_with_mode(config: &RuntimeConfig, boot_id: &str, shared: bool) -> Result<File> {
     let file = lock(config, false, shared)?;
-    if read(config)? != Some(identity(config, boot_id)?) {
+    let saved = read(config)?;
+    let current = identity(config, boot_id)?;
+    if !writer_guard(saved.as_ref().map(Writer::evidence), current.evidence()) {
         return Err(invalid());
     }
     if crate::persistent_home::verify(config)?.is_none() {

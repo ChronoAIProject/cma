@@ -1207,4 +1207,131 @@ verus! {
         assert(result == Absence::ReadSetupMarker ==> !exists && started.is_none());
         assert(result == Absence::Conflict ==> !exists && (checkpoint || started == Some(true)));
     }
+
+    pub fn check_writer_file(size:u64, file:bool) {
+        let data = writer_file(WriterFile::Lock,true,1);
+        assert(!data); // checks writer_file_rule as writer_file with check_writer_file in writer_file_contract
+        let max = writer_file(WriterFile::Record,true,4096);
+        assert(max);
+        let lock = writer_file(WriterFile::Lock,file,size);
+        let record = writer_file(WriterFile::Record,file,size);
+        assert(lock <==> file && size == 0);
+        assert(record ==> file && size <= 4096);
+    }
+
+    pub fn check_writer_claim(previous:u64, incoming:u64, owner:&[u8], home:&[u8], boot:&[u8]) {
+        let newer = RemovalWriter { sandbox:b"s", home:b"h", generation:4, boot:b"old" };
+        let stale = RemovalWriter { sandbox:b"s", home:b"h", generation:3, boot:b"new" };
+        let rollback = writer_claim(Some(newer),stale);
+        assert(!rollback); // checks writer_claim_rule as writer_claim with check_writer_claim in writer_claim_contract
+        let replacement = RemovalWriter { sandbox:b"s", home:b"h", generation:4, boot:b"new" };
+        let ok = writer_claim(Some(newer),replacement);
+        assert(ok);
+        let old = RemovalWriter { sandbox:owner,home,generation:previous,boot };
+        let next = RemovalWriter { sandbox:owner,home,generation:incoming,boot:b"" };
+        let changed = writer_claim(Some(old),next);
+        assert(changed <==> previous <= incoming);
+        let first = writer_claim(None,next);
+        assert(first);
+    }
+
+    pub fn check_writer_guard(version:u64, sandbox:&[u8], home:&[u8], boot:&[u8], current:RemovalWriter) {
+        let prior = RemovalWriter { sandbox:b"s",home:b"h",generation:3,boot:b"old" };
+        let next = RemovalWriter { sandbox:b"s",home:b"h",generation:3,boot:b"replacement" };
+        let stale = writer_guard(Some(prior),next);
+        assert(!stale); // checks writer_guard_rule as writer_guard with check_writer_guard in writer_guard_contract
+        let active = writer_guard(Some(next),next);
+        assert(active);
+        let saved = RemovalWriter { sandbox,home,generation:version,boot };
+        let admitted = writer_guard(Some(saved),current);
+        assert(admitted ==> current.generation == version && current.boot@.len() == boot@.len());
+        let missing = writer_guard(None,current);
+        assert(!missing);
+    }
+
+    pub fn check_slot_binding(id:&[u8], name:&[u8], stored:&[u8]) {
+        let moved = slot_binding((b"id",b"x"),(b"id",b"next"));
+        assert(moved.is_none()); // checks slot_binding_rule as slot_binding with check_slot_binding in slot_binding_contract
+        let same = slot_binding((b"id",b"dir"),(b"id",b"dir"));
+        assert(same == Some(true));
+        let observed = slot_binding((id,stored),(id,name));
+        assert(observed != Some(false));
+        assert(observed == Some(true) ==> stored@.len() == name@.len());
+        let foreign = slot_binding((b"other",b"path"),(b"id",b"path"));
+        assert(foreign == Some(false));
+    }
+
+    pub fn check_removal_scope(later:bool, active:bool) {
+        let first = removal_scope(true,false);
+        assert(first.is_none()); // checks removal_scope_rule as removal_scope with check_removal_scope in removal_scope_contract
+        let prior = removal_scope(true,true);
+        assert(prior == Some(RemovalScope::ReplayPredecessor));
+        let scope = removal_scope(later,active);
+        assert(scope.is_some() <==> !later || active);
+        assert(scope == Some(RemovalScope::CheckLiveName) <==> !later);
+    }
+
+    pub fn check_visible_child(binding:Option<bool>, here:bool, asked:bool, scope:RemovalScope) {
+        let unknown = visible_child(None,true,false,RemovalScope::ReplayPredecessor);
+        assert(!unknown); // checks visible_child_rule as visible_child with check_visible_child in visible_child_contract
+        let unrelated = visible_child(Some(false),true,false,RemovalScope::ReplayPredecessor);
+        assert(unrelated);
+        let accepted = visible_child(binding,here,asked,scope);
+        assert(accepted && asked ==> here && binding == Some(true));
+        assert(accepted && here && !asked ==> binding == Some(false) && scope == RemovalScope::ReplayPredecessor);
+    }
+
+    pub fn check_inventory_complete(rows:&[InventoryRow], i:usize) {
+        let omitted = inventory_complete(&[InventoryRow{ binding:Some(true),requested:false,absent:false }]);
+        assert(!omitted); // checks inventory_complete_rule as inventory_complete with check_inventory_complete in inventory_complete_contract
+        let clean = inventory_complete(&[InventoryRow{binding:None,requested:true,absent:true}]);
+        assert(clean);
+        let valid = inventory_complete(rows);
+        if i < rows.len() {
+            let item = rows[i];
+            assert(valid && item.requested ==> item.binding == Some(true) || item.absent);
+            assert(valid && item.binding == Some(false) ==> !item.requested);
+        }
+    }
+
+    pub fn check_removal_inventory(requested:usize, pending:usize, pairs:&[(&[u8],&[u8])]) {
+        let truncated = removal_inventory(1,2,&[(b"a",b"a")]);
+        assert(!truncated); // checks removal_inventory_rule as removal_inventory with check_removal_inventory in removal_inventory_contract
+        let equal = removal_inventory(1,1,&[(b"a",b"a")]);
+        assert(equal);
+        let admitted = removal_inventory(requested,pending,pairs);
+        assert(admitted ==> requested == pending && requested == pairs@.len());
+        if admitted && requested > 0 {
+            assert(pairs@[0].0@.len() == pairs@[0].1@.len());
+        }
+    }
+
+    pub fn check_stop_evidence(op:&[u8],slot:&[u8],left:u32,outstanding:bool) {
+        let running = stop_evidence((b"id",b"a"),true,Some((b"id",b"a",1)));
+        assert(!running); // checks stop_evidence_rule as stop_evidence with check_stop_evidence in stop_evidence_contract
+        let stopped = stop_evidence((b"id",b"a"),true,Some((b"id",b"a",0)));
+        assert(stopped);
+        let consumed = stop_evidence((op,slot),outstanding,Some((op,slot,left)));
+        assert(consumed <==> outstanding && left == 0);
+        let absent = stop_evidence((op,slot),outstanding,None);
+        assert(absent == outstanding);
+    }
+
+    pub fn check_children_joined(count:usize) {
+        let last = children_joined(1);
+        assert(!last); // checks children_joined_rule as children_joined with check_children_joined in children_joined_contract
+        let complete = children_joined(0);
+        assert(complete);
+        let ok = children_joined(count);
+        assert(ok <==> count == 0);
+    }
+
+    pub fn check_trash_identity(device:u64,inode:u64,seen:(u64,u64),directory:bool) {
+        let changed = trash_identity((4,7),true,(4,8));
+        assert(!changed); // checks trash_identity_rule as trash_identity with check_trash_identity in trash_identity_contract
+        let same = trash_identity((4,7),true,(4,7));
+        assert(same);
+        let owned = trash_identity((device,inode),directory,seen);
+        assert(owned ==> directory && seen.0 == device && seen.1 == inode);
+    }
 }

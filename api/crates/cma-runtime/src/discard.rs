@@ -230,3 +230,191 @@ pub fn discard_absence(
         _ => Absence::Consistent,
     }
 }
+
+/// The lock is empty for its whole lifetime. The serialized owner record has a 4 KiB ceiling.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum WriterFile {
+    Lock,
+    Record,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures writer_file_rule(kind, regular, size, result)))]
+pub fn writer_file(kind: WriterFile, regular: bool, size: u64) -> bool {
+    regular
+        && match kind {
+            WriterFile::Lock => size == 0,
+            WriterFile::Record => size <= 4096,
+        }
+}
+
+/// A supervisor may replace a boot at startup. An existing writer can only be checked.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RemovalWriter<'a> {
+    pub sandbox: &'a [u8],
+    pub home: &'a [u8],
+    pub generation: u64,
+    pub boot: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures writer_claim_rule(saved, next, result)))]
+pub fn writer_claim(saved: Option<RemovalWriter>, next: RemovalWriter) -> bool {
+    match saved {
+        None => true,
+        Some(old) => {
+            old.generation <= next.generation
+                && exact_bytes(old.sandbox, next.sandbox)
+                && exact_bytes(old.home, next.home)
+        }
+    }
+}
+
+/// A shared reader and an exclusive finalizer both need a published, exact boot identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures writer_guard_rule(saved, current, result)))]
+pub fn writer_guard(saved: Option<RemovalWriter>, current: RemovalWriter) -> bool {
+    let owner = match saved {
+        Some(published) => published,
+        None => return false,
+    };
+    writer_claim(Some(owner), current)
+        && owner.generation == current.generation
+        && exact_bytes(owner.boot, current.boot)
+}
+
+/// A foreign slot is ignored by name. An owned slot in the wrong directory invalidates the scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_binding_rule(saved, request, result)))]
+pub fn slot_binding(saved: (&[u8], &[u8]), request: (&[u8], &[u8])) -> Option<bool> {
+    if !exact_bytes(saved.0, request.0) {
+        return Some(false);
+    }
+    if exact_bytes(saved.1, request.1) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemovalScope {
+    CheckLiveName,
+    ReplayPredecessor,
+}
+
+/// The live name can be reused. Only a previously started operation can finish against its predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_scope_rule(successor, started, result)))]
+pub fn removal_scope(successor: bool, started: bool) -> Option<RemovalScope> {
+    if successor {
+        if started {
+            Some(RemovalScope::ReplayPredecessor)
+        } else {
+            None
+        }
+    } else {
+        Some(RemovalScope::CheckLiveName)
+    }
+}
+
+/// Check a live or dormant process against the durable binding, its path and the removal request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visible_child_rule(binding, inside, requested, scope, result)))]
+pub fn visible_child(
+    binding: Option<bool>,
+    inside: bool,
+    requested: bool,
+    scope: RemovalScope,
+) -> bool {
+    match binding {
+        Some(true) => inside && requested,
+        Some(false) => !requested && (!inside || matches!(scope, RemovalScope::ReplayPredecessor)),
+        None => !inside && !requested,
+    }
+}
+
+/// One projection for each requested slot and each durable binding, including inactive slots.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct InventoryRow {
+    pub binding: Option<bool>,
+    pub requested: bool,
+    pub absent: bool,
+}
+
+/// Absence can explain a missing requested slot. It cannot cancel a conflicting durable owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inventory_complete_rule(rows@, result)))]
+pub fn inventory_complete(rows: &[InventoryRow]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows@.len(),
+            forall|i:int| 0 <= i < index ==> inventory_row_valid(#[trigger] rows@[i]),
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = rows[index];
+        let admitted = match row.binding {
+            Some(owned) => owned == row.requested,
+            None => !row.requested || row.absent,
+        };
+        if !admitted {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Pair sorted request slots with the unique admitted inventory. Zip alone loses a trailing slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_inventory_rule(request_count, pending_count, pairs@, result)))]
+pub fn removal_inventory(
+    request_count: usize,
+    pending_count: usize,
+    pairs: &[(&[u8], &[u8])],
+) -> bool {
+    if request_count != pending_count || pairs.len() != request_count {
+        return false;
+    }
+    let mut position = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant position <= pairs@.len(),
+            forall|i:int| 0 <= i < position ==> same_bytes(#[trigger] pairs@[i].0@, pairs@[i].1@),
+        decreases pairs@.len() - position,
+    ))]
+    while position < pairs.len() {
+        let pair = pairs[position];
+        if !exact_bytes(pair.0, pair.1) {
+            return false;
+        }
+        position += 1;
+    }
+    true
+}
+
+/// A slot can be consumed once through durable absence or a stop for this exact operation and slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_evidence_rule(expected, outstanding, stopped, result)))]
+pub fn stop_evidence(
+    expected: (&[u8], &[u8]),
+    outstanding: bool,
+    stopped: Option<(&[u8], &[u8], u32)>,
+) -> bool {
+    if !outstanding {
+        return false;
+    }
+    match stopped {
+        None => true,
+        Some((operation, slot, live)) => {
+            live == 0 && exact_bytes(operation, expected.0) && exact_bytes(slot, expected.1)
+        }
+    }
+}
+
+/// The publication point is reachable only after the last outstanding slot is consumed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures children_joined_rule(outstanding, result)))]
+pub fn children_joined(outstanding: usize) -> bool {
+    outstanding == 0
+}
+
+/// The encoded destination device may be historical. Authorize only the current home device and owned inode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_identity_rule(expected, directory, observed, result)))]
+pub fn trash_identity(expected: (u64, u64), directory: bool, observed: (u64, u64)) -> bool {
+    directory && observed.0 == expected.0 && observed.1 == expected.1
+}

@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -129,1 +129,1 @@
+-            && stopped.unwrap().2 == 0))
++            && stopped.unwrap().2 <= 1))

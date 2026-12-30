@@ -69,4 +69,71 @@ verus! {
         &&& (result == Absence::ReadSetupMarker <==> !present && !contradiction && unknown && started.is_none())
         &&& (result == Absence::Consistent <==> present || (!contradiction && (!unknown || started == Some(false))))
     }
+
+    pub open spec fn writer_file_rule(kind: WriterFile, regular: bool, size: u64, result: bool) -> bool {
+        result <==> regular && (size == 0 || (kind is Record && 1 <= size <= 4096))
+    }
+
+    pub open spec fn writer_claim_rule(saved:Option<RemovalWriter>, next:RemovalWriter, result:bool) -> bool {
+        result <==> saved.is_none() || (same_bytes(saved.unwrap().sandbox@, next.sandbox@)
+            && same_bytes(saved.unwrap().home@, next.home@)
+            && next.generation >= saved.unwrap().generation)
+    }
+
+    pub open spec fn writer_guard_rule(saved:Option<RemovalWriter>, current:RemovalWriter,result:bool) -> bool {
+        result <==> saved.is_some() && same_bytes(saved.unwrap().sandbox@,current.sandbox@)
+            && same_bytes(saved.unwrap().home@,current.home@)
+            && saved.unwrap().generation == current.generation
+            && same_bytes(saved.unwrap().boot@,current.boot@)
+    }
+
+    pub open spec fn slot_binding_rule(saved:(&[u8],&[u8]), request:(&[u8],&[u8]), result:Option<bool>) -> bool {
+        let owns = same_bytes(saved.0@, request.0@);
+        let directory = same_bytes(saved.1@, request.1@);
+        &&& (result.is_none() <==> owns && !directory)
+        &&& (result == Some(true) <==> owns && directory)
+        &&& (result == Some(false) <==> !owns)
+    }
+
+    pub open spec fn removal_scope_rule(successor:bool,started:bool,result:Option<RemovalScope>) -> bool {
+        let first_on_successor = successor && !started;
+        &&& (result == Some(RemovalScope::CheckLiveName) <==> !successor)
+        &&& (result == Some(RemovalScope::ReplayPredecessor) <==> successor && !first_on_successor)
+        &&& (result.is_none() <==> first_on_successor)
+    }
+
+    pub open spec fn visible_child_rule(binding: Option<bool>, inside:bool, requested:bool, scope:RemovalScope, result:bool) -> bool {
+        result <==> ((requested && inside && binding == Some(true))
+            || (!requested && !inside && binding != Some(true))
+            || (!requested && inside && binding == Some(false) && scope == RemovalScope::ReplayPredecessor))
+    }
+
+    pub open spec fn inventory_row_valid(row: InventoryRow) -> bool {
+        &&& (row.binding == Some(true) ==> row.requested)
+        &&& (row.binding == Some(false) ==> !row.requested)
+        &&& (row.requested ==> row.binding == Some(true) || row.absent)
+    }
+
+    pub open spec fn inventory_complete_rule(rows:Seq<InventoryRow>, result:bool) -> bool {
+        result <==> forall|i:int| 0 <= i < rows.len() ==> inventory_row_valid(#[trigger] rows[i])
+    }
+
+    pub open spec fn removal_inventory_rule(input:usize, pending:usize, pairs:Seq<(&[u8],&[u8])>, result:bool) -> bool {
+        result <==> pairs.len() == input && pairs.len() == pending
+            && (forall|i:int| 0 <= i < pairs.len() ==> same_bytes(#[trigger] pairs[i].0@,pairs[i].1@))
+    }
+
+    pub open spec fn stop_evidence_rule(expected:(&[u8],&[u8]),outstanding:bool,stopped:Option<(&[u8],&[u8],u32)>,result:bool) -> bool {
+        result <==> outstanding && (stopped.is_none() || (
+            same_bytes(stopped.unwrap().0@,expected.0@) && same_bytes(stopped.unwrap().1@,expected.1@)
+            && stopped.unwrap().2 == 0))
+    }
+
+    pub open spec fn children_joined_rule(outstanding: usize,result:bool) -> bool {
+        !result <==> outstanding > 0
+    }
+
+    pub open spec fn trash_identity_rule(expected:(u64,u64), directory:bool, observed:(u64,u64),result:bool) -> bool {
+        result <==> directory && observed == expected
+    }
 }

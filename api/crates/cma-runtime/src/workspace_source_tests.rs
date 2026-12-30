@@ -730,20 +730,24 @@ async fn v4_workspace_remove_kills_children_before_rename() {
         live_processes,
     };
     let mut pending = trash::PendingRemoval::new(request.clone(), owned.clone()).unwrap();
-    pending.confirm(receipt(stopped.clone(), 0)).unwrap();
-    assert!(pending.confirm(receipt(live.clone(), 1)).is_err());
+    pending
+        .confirm(&stopped, receipt(stopped.clone(), 0))
+        .unwrap();
+    assert!(pending.confirm(&live, receipt(live.clone(), 1)).is_err());
     assert!(pending
-        .confirm(receipt(AgentSlot::new("other-lineage"), 0))
+        .confirm(&live, receipt(AgentSlot::new("other-lineage"), 0))
         .is_err());
     assert!(pending.publish(&home).is_err());
     assert!(child.try_wait().unwrap().is_none());
     assert!(home.join("notes/setup.log").is_file());
     let mut pending = trash::PendingRemoval::new(request.clone(), owned).unwrap();
-    pending.confirm(receipt(stopped, 0)).unwrap();
+    pending
+        .confirm(&stopped, receipt(stopped.clone(), 0))
+        .unwrap();
     child.kill().await.unwrap();
     child.wait().await.unwrap();
     assert!(child.try_wait().unwrap().is_some());
-    pending.confirm(receipt(live, 0)).unwrap();
+    pending.confirm(&live, receipt(live.clone(), 0)).unwrap();
     let removed = pending.publish(&home).unwrap();
     assert_eq!(removed.rt_op_id, request.rt_op_id);
     assert_eq!(removed.workspace_id, request.workspace_id);
