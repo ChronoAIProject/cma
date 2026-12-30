@@ -5,7 +5,7 @@ use layer2_core::agent_ownership::{
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::atomic::AtomicBool;
-use std::{collections::BTreeSet, time::Duration};
+use std::time::Duration;
 
 async fn coordinator(store: Arc<MemoryOwnershipStore>) -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register(
@@ -341,7 +341,7 @@ async fn persistently_failing_receivers_do_not_starve_the_rest() {
             .contain("current_handoff", &authority, error)
             .unwrap();
     }
-    let attempted = Arc::new(Mutex::new(BTreeSet::new()));
+    let attempted = Arc::new(Mutex::new(Vec::new()));
     for _ in 0..2 {
         contained
             .retry(&coordinator, |authority| {
@@ -350,7 +350,7 @@ async fn persistently_failing_receivers_do_not_starve_the_rest() {
                     attempted
                         .lock()
                         .unwrap()
-                        .insert(authority.token.agent_id.clone());
+                        .push(authority.token.agent_id.as_str().to_owned());
                     Err(BackgroundHandoffError::ReceiverUnavailable(
                         "receiver acknowledgement missing".into(),
                     ))
@@ -359,8 +359,60 @@ async fn persistently_failing_receivers_do_not_starve_the_rest() {
             .await
             .unwrap();
     }
-    assert_eq!(attempted.lock().unwrap().len(), 6);
+    assert_eq!(
+        *attempted.lock().unwrap(),
+        [
+            "failing-0",
+            "failing-1",
+            "failing-2",
+            "failing-3",
+            "failing-4",
+            "failing-5",
+            "failing-0",
+            "failing-1"
+        ],
+    );
     assert_eq!(contained.pending(), 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unavailable_custody_read_still_retries_without_dropping_the_entry() {
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let coordinator = coordinator(store.clone()).await;
+    let authority = coordinator
+        .acquire(&AgentId("failing".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let contained = ContainedHandoffs::default();
+    let error = failed_handoff(&coordinator, &authority).await;
+    contained
+        .contain("current_handoff", &authority, error)
+        .unwrap();
+    let original = store.owner(&authority.token.agent_id).await.unwrap();
+    store.partition(true);
+    let retried = AtomicBool::new(false);
+    let completed = contained
+        .retry(&coordinator, |current| {
+            let authority = &authority;
+            let retried = &retried;
+            async move {
+                assert!(Arc::ptr_eq(&current, authority));
+                assert!(!current.is_current());
+                retried.store(true, Ordering::Release);
+                Ok(false)
+            }
+        })
+        .await
+        .unwrap();
+    store.partition(false);
+    assert!(retried.load(Ordering::Acquire));
+    assert!(completed.is_empty());
+    assert_eq!(contained.pending(), 1);
+    assert_eq!(
+        store.owner(&authority.token.agent_id).await.unwrap(),
+        original
+    );
 }
 
 #[tokio::test(start_paused = true)]
