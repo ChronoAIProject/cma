@@ -74,7 +74,7 @@ pub(super) struct SessionCaller(pub Caller);
 impl OptionalFromRequestParts<Arc<AuthState>> for SessionCaller {
     type Rejection = std::convert::Infallible;
 
-    // formal: open — Preserve the public extractor's optional caller outcome. | project_session_caller
+    // formal: no decision — Await the HTTP projection, wrap a present caller and preserve absence.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &Arc<AuthState>,
@@ -86,7 +86,7 @@ impl OptionalFromRequestParts<Arc<AuthState>> for SessionCaller {
 impl FromRequestParts<Arc<AuthState>> for ResourceCaller {
     type Rejection = Response;
 
-    // formal: open — Preserve the public extractor's required resource caller outcome. | project_resource_caller
+    // formal: no decision — Forward the HTTP projection's required caller or refusal unchanged.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &Arc<AuthState>,
@@ -98,7 +98,7 @@ impl FromRequestParts<Arc<AuthState>> for ResourceCaller {
 impl OptionalFromRequestParts<Arc<AuthState>> for ResourceCaller {
     type Rejection = Response;
 
-    // formal: open — Preserve the public extractor's distinction between absent and invalid resource authority. | project_optional_resource_caller
+    // formal: no decision — Forward the HTTP projection's optional caller and refusal unchanged.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &Arc<AuthState>,
