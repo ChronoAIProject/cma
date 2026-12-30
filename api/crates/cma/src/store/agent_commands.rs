@@ -11,7 +11,6 @@ use mongodb::bson::doc;
 
 use super::sandbox_mongo::MongoSandboxStore;
 
-#[path = "../../../cma-core-store/src/command_authorization_audit.rs"]
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;

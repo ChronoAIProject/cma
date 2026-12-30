@@ -1,0 +1,9 @@
+--- a/src/command_authorization_audit/rules_spec.rs
++++ b/src/command_authorization_audit/rules_spec.rs
+@@ -3,4 +3,4 @@
+         match result {
+-            Some(rows) => 1 <= limit <= maximum && rows as int == limit as int + 1,
+-            None => limit == 0 || limit > maximum,
++            Some(rows) => 1 <= limit <= maximum as int + 1 && rows as int == limit as int + 1,
++            None => limit == 0 || limit > maximum as int + 1,
+         }
