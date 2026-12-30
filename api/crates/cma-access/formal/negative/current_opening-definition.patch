@@ -1,11 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -22,7 +22,7 @@
+@@ -1,4 +1,4 @@
+     same_source: bool, retained: &SubjectId, requested: &SubjectId, out: bool,
+ ) -> bool {
+-    out <==> same_source && retained.0@ == requested.0@
++    out <==> same_source
  }
-
- pub open spec fn current_opening(same_source: bool, same_subject: bool, out: bool) -> bool {
--    !out <==> !same_source || !same_subject
-+    !out <==> !same_source
- }
-
- pub open spec fn status_stage(

@@ -10,14 +10,16 @@ use cma_sandbox_domain::share_change::ShareChange;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor,
-        ResourceAuthorityObservation, ResourceCapability, ResourceOwner, ResourceSelector,
-        ResourceTarget, ShareMode, MAX_ACTIVE_RESOURCE_SHARES,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource,
+        MembershipError, OrganizationRole, ResourceActor, ResourceAuthorityObservation,
+        ResourceAuthorizationBasis, ResourceCapability, ResourceGrantObservation, ResourceOwner,
+        ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
+        MAX_ACTIVE_RESOURCE_SHARES,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
 
-use crate::{audit::AuditResource, revocations::ExecutionError};
+use crate::{audit::AuditResource, binding::BindingLineage, revocations::{ExecutionError, FrozenRevocation}};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -157,15 +159,44 @@ pub fn opening_task<T>(pending: Option<T>) -> OpeningTask<T> {
 
 // Rule — A provider observation may narrow authority only for the exact
 // current principal, credential and sole requested organization.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_membership_result(principal, credential, caller, count, organization, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_membership_result(principal, requested_credential, observed_credential, requested_caller, observed_caller, organization, memberships@, out)))]
 pub fn provider_membership(
     principal: bool,
-    credential: bool,
-    caller: bool,
-    count: usize,
-    organization: bool,
+    requested_credential: &CredentialContext,
+    observed_credential: &CredentialContext,
+    requested_caller: &SubjectId,
+    observed_caller: &SubjectId,
+    organization: &SubjectId,
+    memberships: &[&SubjectId],
 ) -> bool {
-    principal && credential && caller && count == 1 && organization
+    principal
+        && same_membership_credential(requested_credential, observed_credential)
+        && same_subject(requested_caller, observed_caller)
+        && memberships.len() == 1
+        && same_subject(memberships[0], organization)
+}
+
+// Rule — Retain the exact accepted evidence. A missing membership contributes
+// nothing. A provider error or a response for a different authority is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires evidence is Ok ==> qualify.requires((&evidence->Ok_0,)),
+    ensures stream_provider_result(evidence, qualify, out),
+))]
+pub fn stream_provider_evidence<T>(
+    evidence: Result<T, MembershipError>,
+    qualify: impl FnOnce(&T) -> bool,
+) -> Result<Option<T>, MembershipError> {
+    match evidence {
+        Ok(context) => {
+            if qualify(&context) {
+                Ok(Some(context))
+            } else {
+                Err(MembershipError::Unavailable)
+            }
+        }
+        Err(MembershipError::NotMember) => Ok(None),
+        Err(_) => Err(MembershipError::Unavailable),
+    }
 }
 
 // Rule — An unavailable membership provider explains a refusal when the
@@ -195,9 +226,24 @@ pub fn inventory_fanout(count: usize) -> bool {
 }
 
 // Rule — An inventory lookup names one nonempty, bounded, trimmed identifier.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_subject_result(bytes, trimmed, out)))]
-pub fn inventory_subject(bytes: usize, trimmed: bool) -> bool {
-    bytes > 0 && bytes <= 128 && trimmed
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_subject_result(text, out)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn inventory_subject(text: &str) -> bool {
+    let bytes = text.as_bytes().len();
+    if bytes == 0 || bytes > 128 {
+        return false;
+    }
+    let mut chars = text.chars();
+    match chars.next() {
+        None => false,
+        Some(first) => !first.is_whitespace() && !chars.next_back().unwrap_or(first).is_whitespace(),
+    }
+}
+
+/// A provider cannot add a grant. Only its actual capability list can retain one.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_grant_result(grants@, capability, out)))]
+pub fn provider_has_grant(grants: &[Capability], capability: Capability) -> bool {
+    grants.contains(&capability)
 }
 
 // Rule — An explicit request must retain any refusal. Only a discovered
@@ -213,27 +259,6 @@ pub fn inventory_choice<T, E>(
         Err(_) if discovered && not_member => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-// Rule — Keep a capability exactly when every current provider observation
-// still permits it.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, permits), ensures out == providers_permit(count, permits)))]
-pub fn providers_allow(count: usize, permits: impl Fn(usize) -> bool) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            index <= count,
-            membership_observations(count, permits),
-            providers_permit(index, permits),
-        decreases count - index
-    ))]
-    while index < count {
-        if !permits(index) {
-            return false;
-        }
-        index += 1;
-    }
-    true
 }
 
 // Rule — Project the original validated organization IDs in request order.
@@ -330,16 +355,20 @@ pub fn grants_personal_owner(same_subject: bool, authorized: bool) -> bool {
     same_subject && authorized
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, same_subject, out)))]
-pub fn opening_covers(same_source: bool, same_subject: bool) -> bool {
-    same_subject && same_source
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, retained, requested, out)))]
+pub fn opening_covers(same_source: bool, retained: &SubjectId, requested: &SubjectId) -> bool {
+    same_subject(retained, requested) && same_source
 }
 
 // Rule — Only a matching subject may attempt the claim. Return success exactly
 // when the claim changes from available to consumed.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires same_subject ==> swap_claimed.requires(()), ensures standing_claim_result(same_subject, swap_claimed, out)))]
-pub fn claim_standing(same_subject: bool, swap_claimed: impl FnOnce() -> bool) -> bool {
-    if !same_subject {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained.0@ == requested.0@ ==> swap_claimed.requires(()), ensures standing_claim_result(retained, requested, swap_claimed, out)))]
+pub fn claim_standing(
+    retained: &SubjectId,
+    requested: &SubjectId,
+    swap_claimed: impl FnOnce() -> bool,
+) -> bool {
+    if !same_subject(retained, requested) {
         return false;
     }
     !swap_claimed()
@@ -418,7 +447,7 @@ pub fn require_member_page_ordinal(
     expected: Option<u32>,
     observed: u32,
 ) -> Result<(), ExecutionError> {
-    if revocation_member(expected, observed, true) {
+    if matches!(expected, Some(next) if next == observed) {
         Ok(())
     } else {
         Err(ExecutionError::Corrupt)
@@ -450,6 +479,37 @@ pub fn frozen_member_ordinals(after: u32, frozen: u32) -> Result<(i64, i64), Exe
     Ok((after as i64, frozen as i64))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erased_member_count_result(count, out)))]
+pub fn erased_member_count(count: usize) -> Result<u32, ExecutionError> {
+    if count > u32::MAX as usize {
+        return Err(ExecutionError::Corrupt);
+    }
+    Ok(count as u32)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures next_retained_ordinal_result(after, frozen, erased@, out)))]
+pub fn next_retained_ordinal(after: u32, frozen: u32, erased: &[u32]) -> Option<u32> {
+    let mut ordinal = after;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            after <= ordinal,
+            forall |member: u32| after < member <= ordinal ==> #[trigger] erased@.contains(member),
+        decreases frozen as int - ordinal
+    ))]
+    while ordinal < frozen {
+        let next = ordinal + 1;
+        let removed = erased.contains(&next);
+        proof! {
+            assert(removed == erased@.contains(next));
+        }
+        if !removed {
+            return Some(next);
+        }
+        ordinal = next;
+    }
+    None
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures page_action(size, awaiting_member, out)))]
 pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
     if size == 0 && !awaiting_member {
@@ -462,9 +522,14 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
 }
 
 // Rule — Accept only the next retained ordinal from the frozen revocation epoch.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
-pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
-    matches!(expected, Some(next) if next == observed) && epoch_matches
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, member_epoch, frozen_epoch, out)))]
+pub fn revocation_member(
+    expected: Option<u32>,
+    observed: u32,
+    member_epoch: Generation,
+    frozen_epoch: Generation,
+) -> bool {
+    matches!(expected, Some(next) if next == observed) && member_epoch.get() == frozen_epoch.get()
 }
 
 /// Read the generated ID for creates and the retained ID for edits.
@@ -1273,19 +1338,59 @@ pub fn require_revocation_id(requested: &str, observed: &str) -> Result<(), Exec
 
 // Rule — Advance once for the next effect and retain exactly the count of
 // unresolved effects in the observed prefix.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires unresolved <= after, ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, unresolved, out)))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RevocationEffectIdentity<'a> {
+    pub registration: &'a Digest,
+    pub grant: &'a ExecutionBasisV1,
+    pub execution: &'a ExecutionKey,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RevocationMemberIdentity<'a> {
+    pub registration: &'a Digest,
+    pub basis: &'a ExecutionBasisV1,
+    pub member: &'a MemberKey,
+    pub effect_count: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires unresolved <= after, ensures retained_effect(effect, member, sequence, after, outcome, unresolved, out)))]
 pub fn revocation_effect(
-    member_matches: bool,
+    effect: RevocationEffectIdentity<'_>,
+    member: RevocationMemberIdentity<'_>,
     sequence: u64,
     after: u32,
-    frozen_effects: u32,
-    terminal: bool,
+    outcome: Option<EffectOutcome>,
     unresolved: u32,
 ) -> Option<(u32, u32)> {
-    if !member_matches || after >= frozen_effects || sequence != u64::from(after) + 1 {
+    if after >= member.effect_count {
         return None;
     }
-    Some((after + 1, unresolved + if terminal { 0 } else { 1 }))
+    let next = after + 1;
+    let execution_matches = match member.member {
+        MemberKey::Execution { execution } => {
+            effect.execution.command_id.as_str() == execution.command_id.as_str()
+                && effect.execution.command_fingerprint.as_str()
+                    == execution.command_fingerprint.as_str()
+                && effect.execution.dispatch_sequence.get() == execution.dispatch_sequence.get()
+                && effect.execution.prompt_id.as_str() == execution.prompt_id.as_str()
+                && effect.execution.turn_id.as_str() == execution.turn_id.as_str()
+                && effect.execution.agent_id.as_str() == execution.agent_id.as_str()
+                && effect.execution.receiver.same_receiver(&execution.receiver)
+                && effect.execution.attempt.get() == execution.attempt.get()
+        }
+        MemberKey::Release { .. } => false,
+    };
+    if sequence != u64::from(next)
+        || effect.registration.as_str() != member.registration.as_str()
+        || matching_release_basis(effect.grant, member.basis).is_err()
+        || !execution_matches
+    {
+        return None;
+    }
+    let outstanding = unresolved + if revocation_effect_terminal(outcome) { 0 } else { 1 };
+    Some((next, outstanding))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1296,15 +1401,47 @@ pub enum RevocationRefresh {
     Retry,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures refresh_action(same_identity, same_erasure, monotone_erasure, out)))]
-pub fn revocation_refresh(
-    same_identity: bool,
-    same_erasure: bool,
-    monotone_erasure: bool,
-) -> RevocationRefresh {
-    if !same_identity || !monotone_erasure {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures frozen_revocation_metadata_matches(previous, current, out)))]
+pub fn same_frozen_revocation<I>(
+    previous: &FrozenRevocation<'_, I>,
+    current: &FrozenRevocation<'_, I>,
+) -> bool {
+    let previous_key = previous.key;
+    let current_key = current.key;
+    previous_key.operation_id.as_str() == current_key.operation_id.as_str()
+        && previous_key.family.origin.as_str() == current_key.family.origin.as_str()
+        && previous_key.family.share_id.as_str() == current_key.family.share_id.as_str()
+        && previous_key.family.generation.get() == current_key.family.generation.get()
+        && previous_key.watermark.get() == current_key.watermark.get()
+        && previous.epoch.get() == current.epoch.get()
+        && previous.members == current.members
+        && previous.frozen_at_unix_ms == current.frozen_at_unix_ms
+        && previous.deadline_unix_ms == current.deadline_unix_ms
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erased_ordinals_preserved(previous@, current@, out)))]
+pub fn preserves_erased_ordinals(previous: &[u32], current: &[u32]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= previous@.len(),
+            forall |i: int| 0 <= i < index ==> current@.contains(#[trigger] previous@[i]),
+        decreases previous.len() - index
+    ))]
+    while index < previous.len() {
+        if !current.contains(&previous[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures refresh_action(previous@, current@, out)))]
+pub fn revocation_refresh(previous: &[u32], current: &[u32]) -> RevocationRefresh {
+    if !preserves_erased_ordinals(previous, current) {
         RevocationRefresh::Mismatch
-    } else if same_erasure {
+    } else if preserves_erased_ordinals(current, previous) {
         RevocationRefresh::Reuse
     } else {
         RevocationRefresh::Retry
@@ -1474,16 +1611,53 @@ pub fn preflight_target<T>(
     )
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_lineage(owner, sandbox, workspace, worktree, agent, agent_owner, out)))]
-pub fn binding_lineage(
-    owner: bool,
-    sandbox: bool,
-    workspace: bool,
-    worktree: bool,
-    agent: bool,
-    agent_owner: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_lineage(actual, expected, out)))]
+pub fn binding_lineage(actual: &BindingLineage<'_>, expected: &BindingLineage<'_>) -> bool {
+    let owner_matches = match (actual.owner, expected.owner) {
+        (ResourceOwner::Person { subject: a }, ResourceOwner::Person { subject: b })
+        | (ResourceOwner::Organization { subject: a }, ResourceOwner::Organization { subject: b }) => {
+            same_subject(a, b)
+        }
+        _ => false,
+    };
+    owner_matches
+        && actual.sandbox.as_str() == expected.sandbox.as_str()
+        && actual.workspace.as_str() == expected.workspace.as_str()
+        && actual.worktree.as_str() == expected.worktree.as_str()
+        && actual.agent.as_str() == expected.agent.as_str()
+        && same_subject(actual.agent_owner, expected.agent_owner)
+}
+
+/// Both trusted callers must name the same subject and hold the same grants.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_caller(requested, observed, requested_grants@, observed_grants@, out)))]
+pub fn same_binding_caller(
+    requested: &SubjectId,
+    observed: &SubjectId,
+    requested_grants: &[Capability],
+    observed_grants: &[Capability],
 ) -> bool {
-    owner && sandbox && workspace && worktree && agent && agent_owner
+    if !same_subject(requested, observed) || requested_grants.len() != observed_grants.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            requested.0@ == observed.0@,
+            index <= requested_grants@.len(),
+            requested_grants@.len() == observed_grants@.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] requested_grants@[i] == observed_grants@[i],
+        decreases requested_grants.len() - index
+    ))]
+    while index < requested_grants.len() {
+        if requested_grants[index] != observed_grants[index] {
+            return false;
+        }
+        index += 1;
+    }
+    proof! {
+        assert(requested_grants@ =~= observed_grants@);
+    }
+    true
 }
 
 // Rule — Only matching lineage may advance the same snapshot and proof.
@@ -1652,14 +1826,19 @@ pub fn actor_delegation(actor: &ResourceActor) -> Option<&str> {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(unexpired, valid_custody, credential_subject, actor_subject, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(request_window, credential, caller, actor, out)))]
 pub fn principal_identity(
-    unexpired: bool,
-    valid_custody: bool,
-    credential_subject: bool,
-    actor_subject: bool,
+    request_window: Option<(i128, i128)>,
+    credential: &CredentialContext,
+    caller: &SubjectId,
+    actor: &ResourceActor,
 ) -> bool {
-    unexpired && valid_custody && credential_subject && actor_subject
+    if matches!(request_window, Some((observed, expires)) if observed >= expires) {
+        return false;
+    }
+    credential.validate().is_ok()
+        && same_subject(caller, &credential.subject)
+        && principal_actor_matches(actor, caller)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures delegated_principal(actor_grant, matching_custody, delegated_custody, out)))]
@@ -1736,9 +1915,9 @@ pub fn authorize_principal(
     )
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(purpose, unexpired, out)))]
-pub fn short_read_allowed<T>(purpose: AccessPurpose<T>, unexpired: bool) -> bool {
-    matches!(purpose, AccessPurpose::Read) && unexpired
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(purpose, now, expires_at, out)))]
+pub fn short_read_allowed<T>(purpose: AccessPurpose<T>, now: i128, expires_at: i128) -> bool {
+    matches!(purpose, AccessPurpose::Read) && now < expires_at
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1821,6 +2000,122 @@ pub fn selected_key<T>(granted: bool, key: T) -> Option<T> {
         Some(key)
     } else {
         None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CheckedPolicyShare<'a> {
+    pub share: &'a ResourceShare,
+    pub recipient: ShareRecipient<&'a SubjectId>,
+    pub membership_organization: Option<&'a SubjectId>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ShareContribution<'a> {
+    pub share: &'a ResourceShare,
+    pub grant: CapabilityGrant,
+}
+
+/// Combine the eligible grants and retain each contributing share's exact revision in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordered_share_fold(initial, contributions@, out.0, out.1@)))]
+pub fn fold_share_grants(
+    initial: CapabilityGrant,
+    contributions: &[Option<ShareContribution<'_>>],
+) -> (CapabilityGrant, Vec<(String, u64)>) {
+    let mut grants = initial;
+    let mut revisions = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= contributions@.len(),
+            ordered_share_fold(initial, contributions@.take(index as int), grants, revisions@),
+        decreases contributions.len() - index
+    ))]
+    while index < contributions.len() {
+        proof! {
+            assert(contributions@.take(index as int + 1).drop_last() =~= contributions@.take(index as int));
+            assert(contributions@.take(index as int + 1).last() == contributions@[index as int]);
+        }
+        proof! {
+            reveal_with_fuel(share_revision_sequence, 2);
+            reveal_with_fuel(combined_share_grants, 2);
+        }
+        if let Some(contribution) = contributions[index] {
+            grants = extend_grant(grants, contribution.grant);
+            revisions.push((
+                contribution.share.id.as_str().to_string(),
+                contribution.share.revision,
+            ));
+        }
+        index += 1;
+    }
+    proof! {
+        assert(contributions@.take(index as int) =~= contributions@);
+    }
+    (grants, revisions)
+}
+
+/// Audit the exact share identity and resource selector that contributed authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observed_share_fields(share, out)))]
+pub fn observe_share(share: &ResourceShare) -> ResourceGrantObservation {
+    let selector = match &share.selector {
+        ResourceSelector::Agent { agent_id } => ResourceSelector::Agent {
+            agent_id: AgentId(agent_id.as_str().to_string()),
+        },
+        ResourceSelector::Sandbox { sandbox_id } => ResourceSelector::Sandbox {
+            sandbox_id: SandboxId(sandbox_id.as_str().to_string()),
+        },
+    };
+    ResourceGrantObservation {
+        id: share.id.as_str().to_string(),
+        revision: share.revision,
+        mode: share.mode,
+        selector,
+    }
+}
+
+/// Attach exact live provider evidence to its grant, with share identity when delegated.
+#[allow(clippy::manual_map)] // The explicit match exposes the retained share to Verus.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_audit_fields(credential, organization, role, times, share, capabilities@, out)))]
+pub fn observe_provider_grant(
+    credential: &CredentialContext,
+    organization: &SubjectId,
+    role: OrganizationRole,
+    times: (&str, &str),
+    share: Option<&ResourceShare>,
+    capabilities: Vec<ResourceCapability>,
+) -> ResourceAuthorityObservation {
+    let share = match share {
+        Some(share) => Some(observe_share(share)),
+        None => None,
+    };
+    ResourceAuthorityObservation {
+        capabilities,
+        basis: ResourceAuthorizationBasis::Organization {
+            issuer: credential.issuer.as_str().to_string(),
+            organization: SubjectId(organization.as_str().to_string()),
+            role,
+            observed_at: times.0.to_string(),
+            expires_at: times.1.to_string(),
+            share,
+        },
+    }
+}
+
+/// Record direct link authority under the exact accepted subject and share.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures direct_audit_fields(subject, share, capabilities@, out)))]
+pub fn observe_direct_grant(
+    subject: &SubjectId,
+    share: &ResourceShare,
+    capabilities: Vec<ResourceCapability>,
+) -> ResourceAuthorityObservation {
+    ResourceAuthorityObservation {
+        capabilities,
+        basis: ResourceAuthorizationBasis::ShareRecipient {
+            subject: SubjectId(subject.as_str().to_string()),
+            share: observe_share(share),
+        },
     }
 }
 
@@ -1945,6 +2240,26 @@ pub fn active_share(valid: bool, same_owner: bool, unrevoked: bool, covers: bool
     valid && same_owner && unrevoked && covers
 }
 
+/// An active share names the same owner. A direct grant also covers the requested target.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_scope_result(owner, selector, scope, out)))]
+pub fn share_scope_matches(
+    owner: &ResourceOwner,
+    selector: Option<&ResourceSelector>,
+    scope: &ResourceScope,
+) -> bool {
+    let owner_matches = match (owner, &scope.owner) {
+        (ResourceOwner::Person { subject: left }, ResourceOwner::Person { subject: right })
+        | (ResourceOwner::Organization { subject: left }, ResourceOwner::Organization { subject: right }) => {
+            same_subject(left, right)
+        }
+        _ => false,
+    };
+    owner_matches && match selector {
+        Some(target) => target.covers(scope),
+        None => true,
+    }
+}
+
 // Rule — A narrow role grant can borrow isolation from an active whole-Sandbox
 // role grant only for the same organization.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_support_result(active, selector, sandbox, mode, granted_org, requested_org, out)))]
@@ -1984,6 +2299,220 @@ pub fn share_recipient<T>(
     }
 }
 
+/// Select the organization or accepted link from the actual share.
+#[allow(clippy::manual_map)] // The explicit match ties consent and audience to the same link.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_recipient_fields(share, subject, out)))]
+pub fn recipient_for_share<'a>(
+    share: &'a ResourceShare,
+    subject: &SubjectId,
+) -> ShareRecipient<&'a SubjectId> {
+    let link = match &share.link {
+        Some(link) => Some((
+            accepted_home_subject(Some(&link.accepted_subjects), subject),
+            match &link.audience {
+                AgentShareAudience::Organization { organization_id } => Some(organization_id),
+                _ => None,
+            },
+        )),
+        None => None,
+    };
+    share_recipient(link, &share.target_org_id)
+}
+
+/// Collect the organizations whose standing could authorize this stream.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_recipients_result(shares@, owner, caller, out@)))]
+pub fn stream_recipients<'a>(
+    shares: &'a [ResourceShare],
+    owner: &'a ResourceOwner,
+    caller: &SubjectId,
+) -> Vec<&'a SubjectId> {
+    let mut organizations = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= shares@.len(),
+            organizations@ == share_recipient_organizations(shares@.take(index as int), caller),
+        decreases shares.len() - index
+    ))]
+    while index < shares.len() {
+        let recipient = recipient_for_share(&shares[index], caller);
+        proof! {
+            assert(shares@.take(index as int + 1).drop_last() =~= shares@.take(index as int));
+            assert(shares@.take(index as int + 1).last() == shares@[index as int]);
+            reveal_with_fuel(share_recipient_organizations, 2);
+        }
+        match recipient {
+            ShareRecipient::Organization(organization)
+            | ShareRecipient::Link { organization: Some(organization) } => {
+                organizations.push(organization);
+            }
+            _ => (),
+        }
+        index += 1;
+    }
+    proof! {
+        assert(shares@.take(index as int) =~= shares@);
+    }
+    if let ResourceOwner::Organization { subject } = owner {
+        organizations.push(subject);
+    }
+    organizations
+}
+
+/// A policy share must still be valid, owned by the current owner and cover this scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == current_policy_share(share, scope)))]
+pub fn eligible_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bool {
+    active_share(
+        share.validate(),
+        share_scope_matches(&share.owner, Some(&share.selector), scope),
+        share.revoked_at.is_none(),
+        true,
+    )
+}
+
+/// Screen every share once and keep the exact authorized recipient and input row.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures policy_share_checks(shares@, scope, subject, out@)))]
+pub fn check_policy_shares<'a>(
+    shares: &'a [ResourceShare],
+    scope: &ResourceScope,
+    subject: &SubjectId,
+) -> Vec<Option<CheckedPolicyShare<'a>>> {
+    let mut checked = Vec::with_capacity(shares.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index == checked@.len() <= shares@.len(),
+            forall |i: int| 0 <= i < index ==> policy_share_check(
+                &shares@[i], scope, subject, #[trigger] checked@[i],
+            ),
+        decreases shares.len() - index
+    ))]
+    while index < shares.len() {
+        let share = &shares[index];
+        if eligible_policy_share(share, scope) {
+            let recipient = recipient_for_share(share, subject);
+            let membership_organization = match recipient {
+                ShareRecipient::Organization(organization) => Some(organization),
+                ShareRecipient::Link { organization } => organization,
+                ShareRecipient::Unaccepted => None,
+            };
+            checked.push(Some(CheckedPolicyShare { share, recipient, membership_organization }));
+        } else {
+            checked.push(None);
+        }
+        index += 1;
+    }
+    checked
+}
+
+/// A compatible whole-Sandbox grant belongs to the same owner and organization.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == compatible_policy_share(share, scope, target_org)))]
+pub fn compatible_policy_share_for(
+    share: &ResourceShare,
+    scope: &ResourceScope,
+    target_org: &SubjectId,
+) -> bool {
+    let active = active_share(
+        share.validate(),
+        share_scope_matches(&share.owner, None, scope),
+        share.revoked_at.is_none(),
+        true,
+    );
+    supports_narrow_share(
+        active,
+        &share.selector,
+        &scope.sandbox_id,
+        share.mode,
+        &share.target_org_id,
+        target_org,
+    )
+}
+
+/// Keep the exact organization grant and the share that supplied it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_share_contribution(share, scope, role, shares@, out)))]
+fn organization_share_contributes<'a>(
+    share: &'a ResourceShare,
+    scope: &ResourceScope,
+    role: OrganizationRole,
+    shares: &[ResourceShare],
+) -> ShareContribution<'a> {
+    let whole = matches!(share.selector, ResourceSelector::Sandbox { .. });
+    let role_share = matches!(share.mode, ShareMode::OrgRoles);
+    let admin = matches!(role, OrganizationRole::Admin);
+    let isolated = matches!(scope.sharing_isolation, SharingIsolation::IndependentlyIsolated);
+    let mut compatible = false;
+    if role_share && admin && !whole && !isolated {
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index <= shares@.len(),
+            invariant_except_break
+                forall |i: int| 0 <= i < index ==> !compatible_policy_share(
+                    &(#[trigger] shares@[i]), scope, &share.target_org_id,
+                ),
+                !compatible,
+            ensures
+                compatible <==> exists |i: int| 0 <= i < shares@.len()
+                    && compatible_policy_share(&(#[trigger] shares@[i]), scope, &share.target_org_id),
+            decreases shares.len() - index
+        ))]
+        while index < shares.len() {
+            if compatible_policy_share_for(&shares[index], scope, &share.target_org_id) {
+                compatible = true;
+                break;
+            }
+            index += 1;
+        }
+    }
+    let access = organization_share(role_share, admin, whole, isolated, compatible);
+    ShareContribution {
+        share,
+        grant: organization_share_capabilities(&share.selector, access),
+    }
+}
+
+/// An accepted link contributes only its own view or interaction profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_share_contribution(share, out)))]
+fn link_share_contributes(share: &ResourceShare) -> ShareContribution<'_> {
+    ShareContribution { share, grant: link_grant(share.mode) }
+}
+
+/// The organization and role observed for the retained membership.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ShareMembership<'a, T> {
+    pub organization: &'a SubjectId,
+    pub role: OrganizationRole,
+    pub evidence: T,
+}
+
+/// Choose the capability profile and its audit evidence from the same checked share.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures checked_share_contribution(checked, scope, shares@, membership, out)))]
+pub fn contribute_checked_share<'a, T>(
+    checked: CheckedPolicyShare<'a>,
+    scope: &ResourceScope,
+    shares: &[ResourceShare],
+    membership: Option<ShareMembership<'_, T>>,
+) -> Option<(ShareContribution<'a>, Option<T>)> {
+    let (organization, accepted_link) = match checked.recipient {
+        ShareRecipient::Unaccepted => return None,
+        ShareRecipient::Link { organization: None } => {
+            return Some((link_share_contributes(checked.share), None));
+        }
+        ShareRecipient::Link { organization: Some(organization) } => (organization, true),
+        ShareRecipient::Organization(organization) => (organization, false),
+    };
+    let membership = membership?;
+    if !same_subject(membership.organization, organization) {
+        return None;
+    }
+    let contribution = if accepted_link {
+        link_share_contributes(checked.share)
+    } else {
+        organization_share_contributes(checked.share, scope, membership.role, shares)
+    };
+    Some((contribution, Some(membership.evidence)))
+}
+
 // Rule — A global read grant covers all viewing. Global control adds Agent
 // interaction and Sandbox management while excluding bridge and sharing.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operator_capabilities(read_all, control_any, out)))]
@@ -1999,9 +2528,9 @@ pub fn operator_grant(read_all: bool, control_any: bool) -> CapabilityGrant {
 
 // Rule — Organization owners grant all capabilities to an administrator and
 // full viewing to other current members.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(admin, out)))]
-pub fn organization_owner_grant(admin: bool) -> CapabilityGrant {
-    if admin {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(role, out)))]
+pub fn organization_owner_grant(role: OrganizationRole) -> CapabilityGrant {
+    if matches!(role, OrganizationRole::Admin) {
         owner_grant()
     } else {
         view_grant(true)
@@ -2093,11 +2622,11 @@ pub fn accumulate_membership<T, E>(
 
 // Rule — Read evidence needs no operation window. Mutation evidence must
 // have been observed no earlier than a check that has already started.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operation_membership_result(window, out)))]
-pub fn membership_in_operation(window: Option<(bool, bool)>) -> bool {
-    match window {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operation_membership_result(start, observed, now, out)))]
+pub fn membership_in_operation(start: Option<i128>, observed: i128, now: i128) -> bool {
+    match start {
         None => true,
-        Some((started, observed_since_start)) => started && observed_since_start,
+        Some(start) => start <= now && start <= observed,
     }
 }
 
@@ -2135,30 +2664,51 @@ pub fn resolve_membership<T, E>(
     }
 }
 
+/// Membership is evidence for one organization and one exact credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == evidence_matches(evidence, organization, credential)))]
+pub fn matches_membership_identity(
+    evidence: (&SubjectId, &CredentialContext),
+    organization: &SubjectId,
+    credential: &CredentialContext,
+) -> bool {
+    same_subject(evidence.0, organization) && same_membership_credential(evidence.1, credential)
+}
+
 // Rule — Identify the first matching membership and determine whether it is unique.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, matches), ensures membership_match_result(count, matches, out)))]
-pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option<(usize, bool)> {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_match_result(evidence@, organization, credential, out)))]
+pub fn membership_match(
+    evidence: &[(&SubjectId, &CredentialContext)],
+    organization: &SubjectId,
+    credential: &CredentialContext,
+) -> Option<(usize, bool)> {
     let mut first = None;
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= count,
-            membership_observations(count, matches),
-            first_membership(matches, index, first),
-            match_count_unique(matches, index, first),
-        decreases count - index
+            index <= evidence@.len(),
+            first_membership(evidence@, organization, credential, index as int, first),
+            match_count_unique(evidence@, organization, credential, index as int, first),
+        decreases evidence.len() - index
     ))]
-    while index < count {
-        if matches(index) {
+    while index < evidence.len() {
+        if matches_membership_identity(evidence[index], organization, credential) {
             if let Some(earlier) = first {
+                proof! {
+                    assert(evidence_matches(evidence@[index as int], organization, credential));
+                    assert(first_membership(
+                        evidence@, organization, credential, evidence@.len() as int, Some(earlier),
+                    ));
+                    assert(!match_count_unique(
+                        evidence@, organization, credential, evidence@.len() as int, Some(earlier),
+                    ));
+                }
                 return Some((earlier, false));
             }
             first = Some(index);
         }
         index += 1;
     }
-    let index = first?;
-    Some((index, true))
+    Some((first?, true))
 }
 
 // Rule — Only a request-bound read constrains principal validation to an
@@ -2190,50 +2740,73 @@ pub fn projected_credential_deadline<T>(observed: T, projected: Option<T>) -> T 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct MembershipFreshness {
-    pub monotonic_live: bool,
-    pub exact_credential: bool,
-    pub credential_valid: bool,
-    pub organization_named: bool,
-    pub observed_by_now: bool,
-    pub before_expiry: bool,
-    pub age_nanos: Option<u128>,
+pub struct MembershipFreshness<'a> {
+    pub monotonic_remaining: i128,
+    pub retained: &'a CredentialContext,
+    pub requested: &'a CredentialContext,
+    pub organization: &'a SubjectId,
+    pub observed: i128,
+    pub expires: i128,
+    pub now: i128,
+}
+
+/// Membership evidence belongs to one exact issuer, subject and credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_credential_result(retained, requested, out)))]
+pub fn same_membership_credential(retained: &CredentialContext, requested: &CredentialContext) -> bool {
+    retained.issuer.as_str() == requested.issuer.as_str()
+        && same_subject(&retained.subject, &requested.subject)
+        && retained.credential_id.as_str() == requested.credential_id.as_str()
 }
 
 // Rule — A matching, valid organization observation is current within its wall and monotonic bounds and maximum age.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, max_age_nanos, out)))]
-pub fn membership_current(facts: MembershipFreshness, max_age_nanos: u128) -> bool {
-    facts.monotonic_live
-        && facts.exact_credential
-        && facts.credential_valid
-        && facts.organization_named
-        && facts.observed_by_now
-        && facts.before_expiry
-        && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, out)))]
+pub fn membership_current(facts: MembershipFreshness<'_>) -> bool {
+    facts.monotonic_remaining > 0
+        && same_membership_credential(facts.retained, facts.requested)
+        && facts.retained.validate().is_ok()
+        && facts.organization.as_str().chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
+            |c: char| !c.is_whitespace(),
+        )
+        && facts.observed <= facts.now
+        && facts.now < facts.expires
+        && facts.expires.abs_diff(facts.observed) <= u128::from(membership_age_seconds()) * 1_000_000_000
 }
 
 // Rule — Select the earlier clock deadline and keep a new deadline when none is retained.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, out)))]
-pub fn earliest_deadline(retained: Option<i128>, supplied: i128) -> i128 {
+pub fn earliest_deadline<T>(retained: Option<(i128, T)>, supplied: (i128, T)) -> T {
     match retained {
-        Some(retained) if retained <= supplied => retained,
-        _ => supplied,
+        Some((offset, clock)) if offset < supplied.0 => clock,
+        _ => supplied.1,
     }
 }
 
+/// A provider observation can supply at most one minute of membership authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_age_seconds_result(out)))]
+pub fn membership_age_seconds() -> u64 {
+    60
+}
+
 // Rule — An identified organization needs positive remaining observation and credential lifetimes.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observed_at, observation_limit, credential_limit, out)))]
-pub fn membership_expiry(
-    organization_named: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization, observed_at, observation_limit, credential_limit, out)))]
+pub fn membership_expiry<T>(
+    organization: &SubjectId,
     observed_at: i128,
-    observation_limit: Option<i128>,
-    credential_limit: i128,
-) -> Option<i128> {
+    observation_limit: Option<(i128, T)>,
+    credential_limit: (i128, T),
+) -> Option<T> {
     let limit = observation_limit?;
-    if !organization_named || observed_at >= limit || observed_at >= credential_limit {
+    if !organization.as_str().chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
+        |c: char| !c.is_whitespace(),
+    ) || limit.0 <= observed_at
+        || limit.0.abs_diff(observed_at) != u128::from(membership_age_seconds()) * 1_000_000_000
+        || observed_at >= credential_limit.0
+    {
         return None;
     }
-    Some(earliest_deadline(Some(limit), credential_limit))
+    Some(earliest_deadline(Some(credential_limit), limit))
 }
 
 // Rule — Distinct protected capabilities cannot authorize one another.

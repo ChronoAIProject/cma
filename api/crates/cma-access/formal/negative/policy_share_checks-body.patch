@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1447,4 +1447,5 @@
+         index += 1;
+     }
++    let _ = checked.pop();
+     checked
+ }

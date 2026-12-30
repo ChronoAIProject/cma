@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2503,4 +2503,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_share_contribution(share, out)))]
+ fn link_share_contributes(share: &ResourceShare) -> ShareContribution<'_> {
+-    ShareContribution { share, grant: link_grant(share.mode) }
++    ShareContribution { share, grant: organization_share_capabilities(&share.selector, OrganizationShareGrant::ViewOnly) }
+ }

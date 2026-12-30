@@ -149,6 +149,7 @@ impl From<AccessError> for Refusal {
 struct Ports {
     calls: Arc<Mutex<Vec<&'static str>>>,
     foreign_caller: bool,
+    foreign_grants: bool,
     stale: bool,
     owner_erasing: bool,
     lineage: Result<bool, Refusal>,
@@ -195,7 +196,11 @@ impl BindingAccessAuthority for Ports {
         Ok(Some(Box::new(Session {
             caller: Caller::new(
                 SubjectId::new(subject),
-                Authorization::new([Capability::UseBindingConversations]),
+                Authorization::new([if self.foreign_grants {
+                    Capability::UseOwnSandboxes
+                } else {
+                    Capability::UseBindingConversations
+                }]),
             ),
             calls: self.calls.clone(),
         })))
@@ -270,6 +275,7 @@ async fn binding_hides_invalid_custody_or_target_before_port_unavailability() {
     let ports = Ports {
         calls: Arc::default(),
         foreign_caller: false,
+        foreign_grants: false,
         stale: false,
         owner_erasing: false,
         lineage: Ok(true),
@@ -381,6 +387,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         let ports = Ports {
             calls: Arc::default(),
             foreign_caller,
+            foreign_grants: false,
             lineage,
             stale,
             owner_erasing,
@@ -411,4 +418,31 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             );
         }
     }
+}
+
+#[tokio::test]
+async fn binding_refuses_a_session_with_different_grants() {
+    let context = binding_context();
+    let target = ResourceTarget::Agent {
+        agent_id: AgentId("agt_example".into()),
+    };
+    let ports = Ports {
+        calls: Arc::default(),
+        foreign_caller: false,
+        foreign_grants: true,
+        stale: false,
+        owner_erasing: false,
+        lineage: Ok(true),
+    };
+    let result = authorize_binding(
+        &ports,
+        Some(&ports),
+        Refusal::Unavailable,
+        &context,
+        &target,
+        ResourceCapability::Interact,
+    )
+    .await;
+    assert_eq!(result.err(), Some(Refusal::Access(AccessError::NotFound)));
+    assert_eq!(*ports.calls.lock().unwrap(), ["authenticate", "caller"]);
 }

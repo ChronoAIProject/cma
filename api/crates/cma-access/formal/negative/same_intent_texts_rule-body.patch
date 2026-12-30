@@ -1,0 +1,9 @@
+--- a/src/revocation_status_rules.rs
++++ b/src/revocation_status_rules.rs
+@@ -75,5 +75,5 @@
+ pub fn same_intent_texts(before: &[Option<&str>], after: &[Option<&str>]) -> bool {
+     if before.len() != after.len() {
+-        return false;
++        return true;
+     }
+     let mut index = 0;
