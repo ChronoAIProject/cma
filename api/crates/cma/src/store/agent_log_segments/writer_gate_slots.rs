@@ -5,21 +5,12 @@ use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     writer_admission::{Admission, AdmissionKind},
 };
-use mongodb::{
-    bson::{Binary, DateTime},
-    options::ReturnDocument,
+use cma_core_store::agent_log_storage::rollout_slots::{
+    write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError, LEASE_MILLIS,
 };
+use mongodb::bson::DateTime;
 
-const LEASE_MILLIS: i64 = 120_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::store) struct Slot {
-    pub holder: String,
-    pub fingerprint: Binary,
-    pub fence: i64,
-    pub expires_at: DateTime,
-}
+pub(in crate::store) use cma_core_store::agent_log_storage::rollout_slots::Slot;
 
 #[derive(Debug, Clone)]
 pub(in crate::store) struct Permit {
@@ -95,29 +86,29 @@ pub(in crate::store) async fn claim(
         fence,
         expires_at: DateTime::from_millis(expires_at),
     };
-    let mut conditions = vec![doc! {"$gt": [slot.expires_at, "$$NOW"]}];
+    let mut replaced_expiry = None;
     if let Some(index) = replace {
         if existing.is_none() {
-            conditions.push(doc! {"$lte": [gate.slots[index].expires_at, "$$NOW"]});
+            replaced_expiry = Some(gate.slots[index].expires_at);
         }
         gate.slots[index] = slot.clone();
     } else {
         gate.slots.push(slot.clone());
     }
-    let result = database
-        .collection::<Document>(COLLECTION)
-        .find_one_and_update(
-            doc! {"_id":name.as_str(),"format_version":1_i64,"revision":gate.revision,
-            "admission_fence":gate.admission_fence,"$expr":{"$and":conditions}},
-            vec![doc! {"$set":{
-                "slots": bounded_slots(doc! {"$literal":bson::serialize_to_bson(&gate.slots).map_err(|_| invalid())?}.into(), &slot),
-                "admission_fence":fence,
-            }}],
-        )
-        .return_document(ReturnDocument::After)
-        .session(session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let result = write_claim(
+        database,
+        SlotClaim {
+            gate: name.as_str(),
+            revision: gate.revision,
+            admission_fence: gate.admission_fence,
+            replaced_expiry,
+            slots: &gate.slots,
+            slot: &slot,
+        },
+        session,
+    )
+    .await
+    .map_err(slot_write_error)?;
     Ok(Some(returned_permit(name, &slot, result)?))
 }
 
@@ -160,16 +151,15 @@ impl Permit {
                 .checked_add(LEASE_MILLIS)
                 .ok_or_else(invalid)?,
         );
-        let result = database.collection::<Document>(COLLECTION).find_one_and_update(
-            doc! {"_id":self.name.as_str(),"format_version":1_i64,
-                "slots":{"$elemMatch":bson::serialize_to_document(&self.slot).map_err(|_| invalid())?},
-                "$expr":{"$and":[
-                    {"$gt":[self.slot.expires_at,"$$NOW"]},
-                    {"$gte":[renewed.slot.expires_at,self.slot.expires_at]},
-                    {"$lte":[self.slot.expires_at,{"$add":["$$NOW",LEASE_MILLIS]}]}
-                ]}},
-            vec![doc! {"$set":{"slots":bounded_slots("$slots".into(), &renewed.slot)}}],
-        ).return_document(ReturnDocument::After).session(session).await.map_err(TransactionLogError::Driver)?;
+        let result = write_renewal(
+            database,
+            self.name.as_str(),
+            &self.slot,
+            &renewed.slot,
+            session,
+        )
+        .await
+        .map_err(slot_write_error)?;
         returned_permit(self.name, &renewed.slot, result)
     }
 
@@ -183,28 +173,14 @@ impl Permit {
         session: &mut ClientSession,
     ) -> Result<(), TransactionLogError> {
         self.validate_admission(admission)?;
-        let result = database.collection::<Document>(COLLECTION).update_one(
-            doc! {"_id":self.name.as_str(),"format_version":1_i64,
-                "slots":{"$elemMatch":bson::serialize_to_document(&self.slot).map_err(|_| invalid())?},
-                "$expr":{"$gt":[self.slot.expires_at,"$$NOW"]}},
-            doc! {"$pull":{"slots":{"holder":&self.slot.holder,"fence":self.slot.fence}}},
-        ).session(session).await.map_err(TransactionLogError::Driver)?;
+        let result = write_consumption(database, self.name.as_str(), &self.slot, session)
+            .await
+            .map_err(slot_write_error)?;
         if result.matched_count != 1 {
             return Err(SandboxStoreError::Conflict.into());
         }
         Ok(())
     }
-}
-
-// Every slot constant is literal: request keys are data, never pipeline expressions.
-fn bounded_slots(input: bson::Bson, slot: &Slot) -> Document {
-    doc! {"$map":{
-        "input":input,"as":"slot",
-        "in":{"$cond":[{"$eq":["$$slot.fence",slot.fence]},
-            {"$mergeObjects":["$$slot",{"expires_at":{"$min":[
-                slot.expires_at,{"$add":["$$NOW",LEASE_MILLIS]}
-            ]}}]},"$$slot"]}
-    }}
 }
 
 fn returned_permit(
@@ -224,4 +200,11 @@ fn returned_permit(
         })
         .ok_or_else(invalid)?;
     Ok(Permit { name, slot })
+}
+
+fn slot_write_error(error: SlotWriteError) -> TransactionLogError {
+    match error {
+        SlotWriteError::Encoding => invalid().into(),
+        SlotWriteError::Driver(error) => TransactionLogError::Driver(error),
+    }
 }
