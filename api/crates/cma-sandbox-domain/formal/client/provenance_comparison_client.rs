@@ -17,8 +17,8 @@ pub fn check_exact_provenance_actor(left: Option<&ResourceActor>, right: Option<
     let same = same_optional_actor(Some(&human), Some(&human));
     let changed = same_optional_actor(Some(&human), Some(&api));
     let missing = same_optional_actor(None, Some(&human));
-    assert((actual ==> (left is None) == (right is None))
-        && same && !changed && !missing); // checks exact_provenance_actor_rule with provenance_comparison_client::check_exact_provenance_actor in provenance_comparison::provenance_matches_every_retained_field_and_variant
+    assert((actual ==> (left is None) == (right is None)) // checks exact_provenance_actor_rule with provenance_comparison_client::check_exact_provenance_actor in provenance_comparison::provenance_matches_every_retained_field_and_variant
+        && same && !changed && !missing);
 }
 
 pub fn check_exact_creation_origin(left: &AgentCreationOrigin, right: &AgentCreationOrigin) {
@@ -33,8 +33,8 @@ pub fn check_exact_creation_origin(left: &AgentCreationOrigin, right: &AgentCrea
     };
     let same = same_creation_origin(&original, &original);
     let changed = same_creation_origin(&original, &replacement);
-    assert((actual ==> (left is Manual) == (right is Manual))
-        && same && !changed); // checks exact_creation_origin_rule with provenance_comparison_client::check_exact_creation_origin in provenance_comparison::provenance_matches_every_retained_field_and_variant
+    assert((actual ==> (left is Manual) == (right is Manual)) // checks exact_creation_origin_rule with provenance_comparison_client::check_exact_creation_origin in provenance_comparison::provenance_matches_every_retained_field_and_variant
+        && same && !changed);
 }
 
 pub fn check_exact_provisioning_origin(left: &AgentOrigin, right: &AgentOrigin) {
@@ -43,8 +43,8 @@ pub fn check_exact_provisioning_origin(left: &AgentOrigin, right: &AgentOrigin) 
     let replacement = AgentOrigin::WorkspaceProfile { index: 8 };
     let same = same_provisioning_origin(&original, &original);
     let changed = same_provisioning_origin(&original, &replacement);
-    assert((actual ==> (left is Manual) == (right is Manual))
-        && same && !changed); // checks exact_provisioning_origin_rule with provenance_comparison_client::check_exact_provisioning_origin in provenance_comparison::provenance_matches_every_retained_field_and_variant
+    assert((actual ==> (left is Manual) == (right is Manual)) // checks exact_provisioning_origin_rule with provenance_comparison_client::check_exact_provisioning_origin in provenance_comparison::provenance_matches_every_retained_field_and_variant
+        && same && !changed);
 }
 
 pub fn check_exact_agent_creation_provenance(left: &AgentCreationProvenance, right: &AgentCreationProvenance) {
@@ -67,14 +67,14 @@ pub fn check_exact_agent_creation_provenance(left: &AgentCreationProvenance, rig
     };
     let same = same_agent_creation_provenance(&original, &original);
     let different_owner = same_agent_creation_provenance(&original, &changed);
-    assert((actual ==> left.schema_version == right.schema_version
+    assert((actual ==> left.schema_version == right.schema_version // checks exact_agent_creation_provenance_rule with provenance_comparison_client::check_exact_agent_creation_provenance in provenance_comparison::provenance_matches_every_retained_field_and_variant
         && left.agent_id.0@ == right.agent_id.0@ && left.agent_created_at@ == right.agent_created_at@
         && left.sandbox_id.0@ == right.sandbox_id.0@ && left.sandbox_created_at@ == right.sandbox_created_at@
         && left.workspace_id.0@ == right.workspace_id.0@ && left.worktree_id.0@ == right.worktree_id.0@
         && left.creation_fingerprint@ == right.creation_fingerprint@
         && (left.owner is Person) == (right.owner is Person)
         && (left.created_by is None) == (right.created_by is None))
-        && same && !different_owner); // checks exact_agent_creation_provenance_rule with provenance_comparison_client::check_exact_agent_creation_provenance in provenance_comparison::provenance_matches_every_retained_field_and_variant
+        && same && !different_owner);
 }
 
 }
