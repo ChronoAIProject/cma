@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -436,3 +436,3 @@
+     basis_points: u16, result: RolloutChoice) -> bool {
+-    &&& (result is Selected) == (enabled && explicit)
++    &&& (result is Selected) ==> (enabled && explicit)
+     &&& (result is Bucket) == (enabled && !explicit && basis_points != 0)

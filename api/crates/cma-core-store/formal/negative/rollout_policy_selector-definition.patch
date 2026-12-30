@@ -1,0 +1,12 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -463,5 +463,5 @@
+ pub open spec fn rollout_policy_selector(id: &str, result: bool) -> bool {
+-    result == (1 <= id.spec_bytes().len() <= 512 && id@ != "*"@)
+-}
+-
+-}
++    result ==> (1 <= id.spec_bytes().len() <= 512 && id@ != "*"@)
++}
++
++}

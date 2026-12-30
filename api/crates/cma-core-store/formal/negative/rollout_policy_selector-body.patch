@@ -1,0 +1,8 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1036,3 +1036,3 @@
+     let bytes = id.as_bytes().len();
+-    bytes != 0 && bytes <= 512 && id != "*"
+-}
++    bytes != 0 && bytes <= 512
++}

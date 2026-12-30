@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -450,3 +450,3 @@
+ pub open spec fn rollout_gate_capacity(recovery: bool, result: usize) -> bool {
+-    result as int == 2 - (if recovery { 1 } else { 0 })
++    result <= 2
+ }

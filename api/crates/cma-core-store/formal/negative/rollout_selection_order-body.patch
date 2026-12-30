@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -975,3 +975,3 @@
+         RolloutChoice::Refused
+-    } else if explicit {
++    } else if explicit && basis_points == 0 {
+         RolloutChoice::Selected

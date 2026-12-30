@@ -8,11 +8,11 @@ use crate::store::agent_log_segments::{
 use cma_core_store::{
     agent_log_reader_rules::{
         gate_successor_revision, gate_write_matched, preparation_expiry, preparation_slot_matches,
-        select_preparation_slot, PreparationSlotClaim, PreparationSlotObservation,
+        rollout_slot_capacity, select_preparation_slot, PreparationSlotClaim,
+        PreparationSlotObservation,
     },
-    agent_log_storage::{
-        rollout_policy::slot_limit,
-        rollout_slots::{write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError},
+    agent_log_storage::rollout_slots::{
+        write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError,
     },
 };
 use mongodb::bson::DateTime;
@@ -56,23 +56,26 @@ pub(in crate::store) async fn claim(
             expires_at: slot.expires_at.timestamp_millis(),
         })
         .collect();
-    let (replace, replaced_expiry) =
-        match select_preparation_slot(&observations, now.timestamp_millis(), slot_limit(name)) {
-            PreparationSlotClaim::Reclaim(index) => (Some(index), None),
-            PreparationSlotClaim::ReplaceExpired(index) => {
-                (Some(index), Some(gate.slots[index].expires_at))
-            }
-            PreparationSlotClaim::Append => (None, None),
-            PreparationSlotClaim::FingerprintConflict(_) => {
-                return Err(SandboxStoreError::Conflict.into());
-            }
-            PreparationSlotClaim::Busy => {
-                return Err(SandboxStoreError::Unavailable(
-                    "Agent log preparation slots are busy".into(),
-                )
-                .into());
-            }
-        };
+    let (replace, replaced_expiry) = match select_preparation_slot(
+        &observations,
+        now.timestamp_millis(),
+        rollout_slot_capacity(name == GateName::CapacityRecovery),
+    ) {
+        PreparationSlotClaim::Reclaim(index) => (Some(index), None),
+        PreparationSlotClaim::ReplaceExpired(index) => {
+            (Some(index), Some(gate.slots[index].expires_at))
+        }
+        PreparationSlotClaim::Append => (None, None),
+        PreparationSlotClaim::FingerprintConflict(_) => {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        PreparationSlotClaim::Busy => {
+            return Err(SandboxStoreError::Unavailable(
+                "Agent log preparation slots are busy".into(),
+            )
+            .into());
+        }
+    };
     let fence = gate_successor_revision(gate.admission_fence).ok_or_else(invalid)?;
     let expires_at = preparation_expiry(now.timestamp_millis()).ok_or_else(invalid)?;
     let slot = Slot {

@@ -1156,3 +1156,110 @@ fn staged_evidence_preserves_limits_and_replacement() {
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
+
+#[test]
+fn rollout_policy_keeps_exact_cohorts_and_slot_bounds() {
+    use cma_core_store::agent_log_storage::{
+        publication_admission::GateName,
+        rollout_policy::{cohort_bucket, GateRecord, Policy},
+        rollout_slots::Slot,
+    };
+    use mongodb::bson::{self, spec::BinarySubtype, Binary, DateTime};
+
+    let agents: Vec<_> = (0..64).map(|n| format!("agt_{n}")).collect();
+    let mut policy = Policy {
+        enabled: true,
+        agents,
+        ..Policy::default()
+    };
+    assert!(policy.validate_for(GateName::CapacityRecovery).is_ok());
+    assert!(policy.selects("agt_0", "owner", "original"));
+    assert!(!policy.selects("agt_64", "owner", "original"));
+    policy.agents.push("agt_64".into());
+    assert!(policy.validate().is_err());
+    policy.agents = vec!["agt_0".into(), "agt_0".into()];
+    assert!(policy.validate().is_err());
+    let default = r#"{"enabled":false,"agents":[],"owners":[],"cohort_seed":"","basis_points":0}"#;
+    let padded = format!("{default:49_152}");
+    assert_eq!(padded.len(), 49_152);
+    assert!(Policy::parse(&padded).is_ok());
+    assert!(Policy::parse(&(padded + " ")).is_err());
+    policy.agents = vec!["é".repeat(256)];
+    assert!(policy.validate().is_ok());
+    policy.agents = vec!["é".repeat(257)];
+    assert!(policy.validate().is_err());
+
+    let incarnation = "0".repeat(64);
+    assert_eq!(
+        cohort_bucket("fixture-seed", "agt_fixture", &incarnation),
+        1920
+    );
+    let mut policy = Policy {
+        enabled: true,
+        cohort_seed: "fixture-seed".into(),
+        basis_points: 1920,
+        ..Policy::default()
+    };
+    assert!(policy.validate_for(GateName::Segments).is_ok());
+    assert!(policy.validate_for(GateName::CapacityRecovery).is_err());
+    assert!(!policy.selects("agt_fixture", "owner", &incarnation));
+    policy.basis_points += 1;
+    assert!(policy.selects("agt_fixture", "owner", &incarnation));
+    policy.enabled = false;
+    assert!(!policy.selects("agt_fixture", "owner", &incarnation));
+
+    let slot = |holder: &str, fence| Slot {
+        holder: holder.to_owned(),
+        fingerprint: Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: vec![7; 32],
+        },
+        fence,
+        expires_at: DateTime::from_millis(1),
+    };
+    let mut gate = GateRecord {
+        name: GateName::Segments,
+        format_version: 1,
+        revision: 1,
+        admission_fence: 2,
+        policy: Policy::default(),
+        slots: vec![slot("first", 1), slot("second", 2)],
+    };
+    let row = bson::serialize_to_document(&gate).unwrap();
+    assert_eq!(
+        GateRecord::read(GateName::Segments, row.clone()).unwrap(),
+        gate
+    );
+    assert!(GateRecord::read(GateName::CapacityRecovery, row).is_err());
+    gate.name = GateName::CapacityRecovery;
+    assert!(GateRecord::read(gate.name, bson::serialize_to_document(&gate).unwrap()).is_err());
+    let second = gate.slots.pop().unwrap();
+    assert!(GateRecord::read(gate.name, bson::serialize_to_document(&gate).unwrap()).is_ok());
+    gate.name = GateName::Segments;
+    gate.slots.push(second);
+    gate.slots[1] = slot("first", 2);
+    assert!(GateRecord::read(
+        GateName::Segments,
+        bson::serialize_to_document(&gate).unwrap()
+    )
+    .is_err());
+    gate.slots[1] = slot("second", 1);
+    assert!(GateRecord::read(
+        GateName::Segments,
+        bson::serialize_to_document(&gate).unwrap()
+    )
+    .is_err());
+    gate.slots[1] = slot("second", 3);
+    assert!(GateRecord::read(
+        GateName::Segments,
+        bson::serialize_to_document(&gate).unwrap()
+    )
+    .is_err());
+    gate.slots[1] = slot("second", 2);
+    gate.slots[1].expires_at = DateTime::from_millis(0);
+    assert!(GateRecord::read(
+        GateName::Segments,
+        bson::serialize_to_document(&gate).unwrap()
+    )
+    .is_err());
+}

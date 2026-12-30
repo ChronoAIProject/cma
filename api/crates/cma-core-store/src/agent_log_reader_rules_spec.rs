@@ -419,4 +419,49 @@ pub open spec fn staged_evidence_write_kind(kind: &str, result: bool) -> bool {
     result == (kind@ == "output_change"@)
 }
 
+pub open spec fn rollout_policy_bounds(groups: (usize, usize), enabled: bool,
+    seed_bytes: usize, basis_points: u16, result: bool) -> bool {
+    let members = groups.0 as int + groups.1 as int;
+    result == (members <= 64 && basis_points <= 10_000 && seed_bytes <= 128
+        && (basis_points > 0 ==> seed_bytes != 0)
+        && (enabled ==> members + basis_points as int > 0))
+}
+
+pub open spec fn rollout_recovery_policy(recovery: bool, owners: usize,
+    seed_bytes: usize, basis_points: u16, result: bool) -> bool {
+    result == (recovery ==> (owners, seed_bytes, basis_points) == (0, 0, 0))
+}
+
+pub open spec fn rollout_selection_order(enabled: bool, explicit: bool,
+    basis_points: u16, result: RolloutChoice) -> bool {
+    &&& (result is Selected) == (enabled && explicit)
+    &&& (result is Bucket) == (enabled && !explicit && basis_points != 0)
+}
+
+pub open spec fn rollout_bucket_member(bucket: u16, basis_points: u16, result: bool) -> bool {
+    result == (basis_points as int - bucket as int > 0)
+}
+
+pub open spec fn rollout_gate_record_shape(right_gate: bool, format: i64,
+    revision: i64, fence: i64, result: bool) -> bool {
+    result == (right_gate && format == 1 && revision > 0 && fence >= 0)
+}
+
+pub open spec fn rollout_gate_capacity(recovery: bool, result: usize) -> bool {
+    result as int == 2 - (if recovery { 1 } else { 0 })
+}
+
+pub open spec fn rollout_stored_slot(holder_bytes: usize, digest: bool,
+    fence: i64, admission_fence: i64, expiry: i64, result: bool) -> bool {
+    result == (digest && 1 <= holder_bytes <= 1200 && 1 <= fence <= admission_fence && expiry >= 1)
+}
+
+pub open spec fn rollout_policy_json_size(bytes: usize, result: bool) -> bool {
+    result == (bytes <= 49_152)
+}
+
+pub open spec fn rollout_policy_selector(id: &str, result: bool) -> bool {
+    result == (1 <= id.spec_bytes().len() <= 512 && id@ != "*"@)
+}
+
 }

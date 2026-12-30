@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -944,3 +944,3 @@
+     };
+-    count <= 64
++    count < 64
+         && basis_points <= 10_000

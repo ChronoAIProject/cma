@@ -651,4 +651,84 @@ pub fn check_staged_evidence_write_kind(kind: &str) {
     assert((result ==> kind@ == "output_change"@) && change && !other); // checks staged_evidence_write_kind with agent_log_reader_rules_client::check_staged_evidence_write_kind in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
 }
 
+pub fn check_rollout_policy_bounds(groups: (usize, usize), enabled: bool, seed: usize, points: u16) {
+    let fits = rollout_policy_fits(groups, enabled, seed, points);
+    let full = rollout_policy_fits((32, 32), true, 0, 0);
+    let excess = rollout_policy_fits((32, 33), true, 0, 0);
+    let disabled = rollout_policy_fits((0, 0), false, 0, 0);
+    let empty = rollout_policy_fits((0, 0), true, 0, 0);
+    let no_seed = rollout_policy_fits((32, 32), true, 0, 1);
+    assert((fits ==> groups.0 as int + groups.1 as int <= 64 && seed <= 128 && points <= 10_000) && full && !excess && disabled && !empty && !no_seed); // checks rollout_policy_bounds with agent_log_reader_rules_client::check_rollout_policy_bounds in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_recovery_policy(recovery: bool, owners: usize, seed: usize, points: u16) {
+    let fits = rollout_cohort_fits_gate(recovery, owners, seed, points);
+    let explicit = rollout_cohort_fits_gate(true, 0, 0, 0);
+    let segment = rollout_cohort_fits_gate(false, 1, 1, 10_000);
+    let owner = rollout_cohort_fits_gate(true, 1, 0, 0);
+    let seeded = rollout_cohort_fits_gate(true, 0, 1, 0);
+    let percentage = rollout_cohort_fits_gate(true, 0, 0, 1);
+    assert((fits && recovery ==> owners == 0 && points == 0) && explicit && segment && !owner && !seeded && !percentage); // checks rollout_recovery_policy with agent_log_reader_rules_client::check_rollout_recovery_policy in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_selection_order(enabled: bool, explicit: bool, points: u16) {
+    let selection = rollout_choice(enabled, explicit, points);
+    let closed = rollout_choice(false, true, 10_000);
+    let exact = rollout_choice(true, true, 10_000);
+    let bucket = rollout_choice(true, false, 1);
+    let refused = rollout_choice(true, false, 0);
+    assert(((selection is Bucket) ==> enabled && !explicit && points != 0) && closed is Refused && exact is Selected && bucket is Bucket && refused is Refused); // checks rollout_selection_order with agent_log_reader_rules_client::check_rollout_selection_order in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_bucket_member(bucket: u16, points: u16) {
+    let selected = rollout_bucket_selected(bucket, points);
+    let last = rollout_bucket_selected(1919, 1920);
+    let boundary = rollout_bucket_selected(1920, 1920);
+    assert((selected ==> bucket < points) && last && !boundary); // checks rollout_bucket_member with agent_log_reader_rules_client::check_rollout_bucket_member in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_gate_record_shape(same: bool, format: i64, revision: i64, fence: i64) {
+    let fits = rollout_gate_record_valid(same, format, revision, fence);
+    let first = rollout_gate_record_valid(true, 1, 1, 0);
+    let unknown = rollout_gate_record_valid(true, 2, 1, 0);
+    let no_revision = rollout_gate_record_valid(true, 1, 0, 0);
+    let foreign = rollout_gate_record_valid(false, 1, 1, 0);
+    assert((fits ==> same && format == 1 && revision > 0 && fence >= 0) && first && !unknown && !no_revision && !foreign); // checks rollout_gate_record_shape with agent_log_reader_rules_client::check_rollout_gate_record_shape in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_gate_capacity(recovery: bool) {
+    let capacity = rollout_slot_capacity(recovery);
+    let segment = rollout_slot_capacity(false);
+    let recovery_gate = rollout_slot_capacity(true);
+    assert(1 <= capacity <= 2 && segment == 2 && recovery_gate == 1); // checks rollout_gate_capacity with agent_log_reader_rules_client::check_rollout_gate_capacity in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_stored_slot(holder: usize, digest: bool, fence: i64, issued: i64, expiry: i64) {
+    let slot = rollout_slot_record_valid(holder, digest, fence, issued, expiry);
+    let exact = rollout_slot_record_valid(1200, true, 1, 1, 1);
+    let foreign = rollout_slot_record_valid(1200, false, 1, 1, 1);
+    let future = rollout_slot_record_valid(1200, true, 2, 1, 1);
+    let expired = rollout_slot_record_valid(1200, true, 1, 1, 0);
+    assert((slot ==> 1 <= holder <= 1200 && digest && 1 <= fence <= issued && expiry > 0) && exact && !foreign && !future && !expired); // checks rollout_stored_slot with agent_log_reader_rules_client::check_rollout_stored_slot in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_policy_json_size(bytes: usize) {
+    let fits = rollout_policy_json_fits(bytes);
+    let exact = rollout_policy_json_fits(49_152);
+    let oversized = rollout_policy_json_fits(49_153);
+    assert((fits ==> bytes <= 49_152) && exact && !oversized); // checks rollout_policy_json_size with agent_log_reader_rules_client::check_rollout_policy_json_size in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
+pub fn check_rollout_policy_selector(id: &str, explicit: &str, wildcard: &str)
+    requires
+        explicit.spec_bytes() == seq![97u8],
+        explicit@ != "*"@,
+        wildcard@ == "*"@,
+{
+    let fits = rollout_policy_id_fits(id);
+    let admitted = rollout_policy_id_fits(explicit);
+    let refused = rollout_policy_id_fits(wildcard);
+    assert((fits ==> 1 <= id.spec_bytes().len() <= 512 && id@ != "*"@) && admitted && !refused); // checks rollout_policy_selector with agent_log_reader_rules_client::check_rollout_policy_selector in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
+}
+
 }

@@ -930,3 +930,109 @@ pub fn staged_batch_bytes(
 pub fn staged_insert_only(kind: &str) -> bool {
     kind == "output_change"
 }
+
+/// Bound the policy and require a selector when the policy enables rollout.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_policy_bounds(groups, enabled, seed_bytes, basis_points, r)))]
+pub fn rollout_policy_fits(
+    groups: (usize, usize),
+    enabled: bool,
+    seed_bytes: usize,
+    basis_points: u16,
+) -> bool {
+    let Some(count) = groups.0.checked_add(groups.1) else {
+        return false;
+    };
+    count <= 64
+        && basis_points <= 10_000
+        && seed_bytes <= 128
+        && (basis_points == 0 || seed_bytes > 0)
+        && (!enabled || count > 0 || basis_points > 0)
+}
+
+/// Recovery admission is restricted to the explicitly named Agents.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_recovery_policy(recovery, owners, seed_bytes, basis_points, r)))]
+pub fn rollout_cohort_fits_gate(
+    recovery: bool,
+    owners: usize,
+    seed_bytes: usize,
+    basis_points: u16,
+) -> bool {
+    !recovery || (owners == 0 && seed_bytes == 0 && basis_points == 0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RolloutChoice {
+    Refused,
+    Selected,
+    Bucket,
+}
+
+/// Evaluate a percentage bucket only when an enabled policy needs it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_selection_order(enabled, explicit, basis_points, r)))]
+pub fn rollout_choice(enabled: bool, explicit: bool, basis_points: u16) -> RolloutChoice {
+    if !enabled {
+        RolloutChoice::Refused
+    } else if explicit {
+        RolloutChoice::Selected
+    } else if basis_points > 0 {
+        RolloutChoice::Bucket
+    } else {
+        RolloutChoice::Refused
+    }
+}
+
+/// A bucket equal to the percentage boundary stays outside the cohort.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_bucket_member(bucket, basis_points, r)))]
+pub fn rollout_bucket_selected(bucket: u16, basis_points: u16) -> bool {
+    bucket < basis_points
+}
+
+/// The exact named gate uses the first format, positive revision, and nonnegative fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_gate_record_shape(right_gate, format, revision, fence, r)))]
+pub fn rollout_gate_record_valid(right_gate: bool, format: i64, revision: i64, fence: i64) -> bool {
+    right_gate && format == 1 && revision >= 1 && fence >= 0
+}
+
+/// Segment preparation can hold two leases. Capacity recovery can hold one.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_gate_capacity(recovery, r)))]
+pub fn rollout_slot_capacity(recovery: bool) -> usize {
+    if recovery {
+        1
+    } else {
+        2
+    }
+}
+
+/// A retained slot binds a holder, digest and issued fence with positive expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_stored_slot(holder_bytes, digest, fence, admission_fence, expiry, r)))]
+pub fn rollout_slot_record_valid(
+    holder_bytes: usize,
+    digest: bool,
+    fence: i64,
+    admission_fence: i64,
+    expiry: i64,
+) -> bool {
+    holder_bytes != 0
+        && holder_bytes <= 1200
+        && digest
+        && fence >= 1
+        && fence <= admission_fence
+        && expiry > 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_POLICY_JSON: usize = 48 * 1024;
+
+/// Bound the encoded policy before parsing JSON.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_policy_json_size(bytes, r)))]
+pub fn rollout_policy_json_fits(bytes: usize) -> bool {
+    bytes <= MAX_POLICY_JSON
+}
+
+/// Explicit selectors use a nonempty bounded identifier, never the wildcard.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_policy_selector(id, r)))]
+pub fn rollout_policy_id_fits(id: &str) -> bool {
+    let bytes = id.as_bytes().len();
+    bytes != 0 && bytes <= 512 && id != "*"
+}

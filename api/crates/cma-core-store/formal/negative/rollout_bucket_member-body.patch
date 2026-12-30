@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -987,3 +987,3 @@
+ pub fn rollout_bucket_selected(bucket: u16, basis_points: u16) -> bool {
+-    bucket < basis_points
++    bucket <= basis_points
+ }

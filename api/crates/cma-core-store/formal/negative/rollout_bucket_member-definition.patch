@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -441,3 +441,3 @@
+ pub open spec fn rollout_bucket_member(bucket: u16, basis_points: u16, result: bool) -> bool {
+-    result == (basis_points as int - bucket as int > 0)
++    result ==> (basis_points as int - bucket as int > 0)
+ }
