@@ -10,13 +10,13 @@ use axum::{
 };
 use layer2_core::account_deletion::{
     AccountDeletionError, AccountDeletionId, AccountDeletionService, AccountDeletionStatus,
-    ErasureStep, OwnerSessionAuthority, Receipt, StepProgress,
+    AccountReadAuthority, ErasureStep, OwnerSessionAuthority, Receipt, StepProgress,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::idempotency::{IdempotencyKey, IdempotencyProblem, RequestBody};
-use crate::{AuthMethod, AuthenticatedCaller};
+use crate::{account_read_evidence, AuthMethod, AuthenticatedCaller};
 
 pub fn account_deletion_router(service: Arc<AccountDeletionService>) -> Router {
     Router::new()
@@ -156,6 +156,32 @@ async fn request(
     }
 }
 
+/// Only account GET handlers consume this proof. Binding keys never have
+/// personal authority, even if another extension is present.
+pub(super) struct AccountReader(pub Option<AccountReadAuthority>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for AccountReader {
+    type Rejection = std::convert::Infallible;
+
+    // formal: core — Read validated Axum extensions and apply the account evidence precedence rule. | request_rules::account_read_evidence
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let extensions = &parts.extensions;
+        Ok(Self(
+            account_read_evidence(
+                extensions.get::<AuthMethod>().is_some(),
+                extensions
+                    .get::<OwnerSessionAuthority>()
+                    .map(|owner| &**owner),
+                extensions.get::<AccountReadAuthority>(),
+            )
+            .cloned(),
+        ))
+    }
+}
+
 /// Read progress even when admission of new deletion requests is disabled.
 #[utoipa::path(get, path = "/api/v1/account/deletion", tag = "account deletion",
     responses((status = 200, body = DeletionReceipt), (status = 401),
@@ -163,19 +189,9 @@ async fn request(
 async fn status(
     State(service): State<Arc<AccountDeletionService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
 ) -> Response {
-    if method.is_some() {
-        return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
-    }
-    match service
-        .status(
-            &caller,
-            authority.as_ref().map(|Extension(authority)| authority),
-        )
-        .await
-    {
+    match service.status(&caller, authority.as_ref()).await {
         Ok(receipt) => Json(DeletionReceipt::from(receipt)).into_response(),
         Err(error) => account_deletion_problem(error),
     }

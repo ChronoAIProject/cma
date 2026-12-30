@@ -141,6 +141,8 @@ impl GuildShareService {
         if share.state != GuildShareState::Cancelled {
             return Err(GuildShareError::StateConflict);
         }
+        self.check_grant_origin(&caller.subject, &share.current_agent_id)
+            .await?;
         self.commit(&share, share.restored(crate::now_rfc3339())?)
             .await
     }
@@ -214,6 +216,27 @@ impl GuildShareService {
         Ok(())
     }
 
+    pub(super) async fn check_grant_origin(
+        &self,
+        owner: &SubjectId,
+        agent: &AgentId,
+    ) -> Result<(), GuildShareError> {
+        use crate::sandbox::agent_io::ApprovalOrigin;
+        if let Some(ApprovalOrigin::AgentKey { id, sha256 }) = ApprovalOrigin::current() {
+            let (Some(key), Some(hash)) = (id, sha256) else {
+                return Err(GuildShareError::Forbidden);
+            };
+            if !self
+                .agents
+                .approval_key_allowed(owner, agent, &key, &hash)
+                .await?
+            {
+                return Err(GuildShareError::Forbidden);
+            }
+        }
+        Ok(())
+    }
+
     async fn require_own_agent(
         &self,
         owner: &SubjectId,
@@ -223,8 +246,8 @@ impl GuildShareService {
             .facts(agent)
             .await?
             .filter(|facts| &facts.owner == owner && facts.presence == AgentPresence::Present)
-            .map(|_| ())
-            .ok_or(GuildShareError::NotFound)
+            .ok_or(GuildShareError::NotFound)?;
+        self.check_grant_origin(owner, agent).await
     }
 
     async fn owned(

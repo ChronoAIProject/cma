@@ -1,7 +1,7 @@
 //! Provider-neutral Event Worker Profile projection from immutable CMA revisions.
 use crate::{
     bots::{BotError, BotProfiles},
-    profiles::{ModelAccess, PermissionLevel, ThinkingEffort},
+    profiles::{ModelAccess, PermissionLevel, SandboxProfileContent, ThinkingEffort},
     ServiceId, SubjectId,
 };
 use serde_json::{json, Value};
@@ -14,22 +14,27 @@ pub struct WorkerProjection<'a> {
 }
 
 pub fn services(bot: &WorkerProjection<'_>) -> Result<Vec<ServiceId>, BotError> {
-    let sandbox = &bot.profiles.sandbox.content;
+    sandbox_services(&bot.profiles.sandbox.content)
+}
+
+/// Use the same managed service for creation admission and later issuance.
+pub(crate) fn sandbox_services(
+    sandbox: &SandboxProfileContent,
+) -> Result<Vec<ServiceId>, BotError> {
     if sandbox.model_access != ModelAccess::ChronoaiManaged {
         return Err(BotError::Invalid(
             "Event Worker bots require a managed model connection".into(),
         ));
     }
     let mut services = sandbox.service_scopes.clone();
-    let model = ServiceId::new(model_service(bot));
+    let model = ServiceId::new(model_service(sandbox));
     if !services.contains(&model) {
         services.push(model);
     }
     services.sort();
     Ok(services)
 }
-fn model_service(bot: &WorkerProjection<'_>) -> &'static str {
-    let sandbox = &bot.profiles.sandbox.content;
+fn model_service(sandbox: &SandboxProfileContent) -> &'static str {
     let model = sandbox.agent_provider.connection_services();
     if sandbox
         .service_scopes
@@ -85,7 +90,7 @@ pub fn snapshot_for_owner(
     Ok(json!({
         "schema_version":1,
         "metadata":{"name":bot.name,"description":"", "owner":{"subject":bot.owner,"kind":owner_kind},"provider":bot.provider},
-        "model":{"access":"managed","service":model_service(bot),"api_type":"responses","model":bot.profiles.resolved_model,
+        "model":{"access":"managed","service":model_service(sandbox),"api_type":"responses","model":bot.profiles.resolved_model,
             "thinking_effort":match agent.thinking_effort { ThinkingEffort::Minimal => "minimal", ThinkingEffort::Low => "low", ThinkingEffort::Medium => "medium", ThinkingEffort::High => "high", ThinkingEffort::XHigh => "very_high" }},
         "permission":{"action_mode":match agent.permission_level { PermissionLevel::Guarded => "guarded", PermissionLevel::Autonomous => "autonomous" },"service_scope":services(bot)?},
         "context":{"system_prompt":agent.system_prompt,"skills":agent.skills,"mcp_servers":[]},

@@ -148,9 +148,6 @@ impl AgentSandboxPools {
                     &self.claims,
                     &desired,
                     post,
-                    async |desired| {
-                        super::super::allocation_dispatch::send_once(&self.claims, desired).await
-                    },
                     |actual, desired| verify_v2_claim(actual, desired, &req.fence.claim_key),
                 )
                 .await?

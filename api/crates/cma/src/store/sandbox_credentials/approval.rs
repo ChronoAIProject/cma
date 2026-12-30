@@ -23,6 +23,30 @@ pub(in crate::store) fn allows_agent_approve_own_sandbox<'a>(
         })
 }
 
+pub(super) fn credential_allows(
+    credential: &layer2_core::sandbox::SandboxCredentialState,
+    key: &str,
+    hash: Option<&str>,
+    unresolved: bool,
+) -> bool {
+    let mut held: Vec<_> = credential
+        .current
+        .iter()
+        .chain(&credential.pending)
+        .map(|v| v.provider_key_id.clone())
+        .chain(
+            credential
+                .revoke_debt
+                .iter()
+                .map(|v| v.provider_key_id.clone()),
+        )
+        .collect();
+    if let SandboxCredentialSource::Provided { key_sha256 } = &credential.source {
+        held.push(format!("provided-{key_sha256}"));
+    }
+    allows_agent_approve_own_sandbox(key, hash, held.iter().map(String::as_str), unresolved)
+}
+
 // Turn answers refuse unreadable custody. Service decisions report it as unavailable.
 #[derive(PartialEq, Eq)]
 pub(in crate::store) enum OriginCheck {
@@ -64,24 +88,8 @@ pub(in crate::store) async fn check_origin(
             .await?
             .is_some(),
     };
-    let credential = &sandbox.credential;
-    let mut held: Vec<_> = credential
-        .current
-        .iter()
-        .chain(&credential.pending)
-        .map(|v| v.provider_key_id.clone())
-        .chain(
-            credential
-                .revoke_debt
-                .iter()
-                .map(|v| v.provider_key_id.clone()),
-        )
-        .collect();
-    if let SandboxCredentialSource::Provided { key_sha256 } = &credential.source {
-        held.push(format!("provided-{key_sha256}"));
-    }
     // Include durably accepted material awaiting publication and detached revocation work.
-    if !allows_agent_approve_own_sandbox(key, hash, held.iter().map(String::as_str), unresolved) {
+    if !credential_allows(&sandbox.credential, key, hash, unresolved) {
         return Ok(OriginCheck::Refused);
     }
     let mut ids = vec![key.to_owned()];

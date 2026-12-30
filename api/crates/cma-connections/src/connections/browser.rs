@@ -14,8 +14,10 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
+use layer1_public::rest::{SubscriptionKeyStore, SubscriptionSignIn};
 use layer2_core::{
     resource_access::CredentialSource,
+    sandbox::SubscriptionDecision,
     trigger_domain::{
         BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
     },
@@ -108,6 +110,7 @@ struct StartedConnection {
 
 pub struct BrowserConnections {
     targets: Arc<dyn ConnectionTargets>,
+    sign_in: SubscriptionSignIn,
     broker: Arc<dyn ServiceConnectionBroker>,
     subscriptions: Arc<CodexSubscriptions>,
     repository_access: Option<Arc<dyn RepositoryAccess>>,
@@ -119,6 +122,7 @@ impl BrowserConnections {
     // formal: no decision — Assemble the supplied browser route dependencies and feature settings.
     pub fn new(
         targets: Arc<dyn ConnectionTargets>,
+        keys: Arc<dyn SubscriptionKeyStore>,
         broker: Arc<dyn ServiceConnectionBroker>,
         subscriptions: Arc<CodexSubscriptions>,
         repository_access: Option<Arc<dyn RepositoryAccess>>,
@@ -126,6 +130,7 @@ impl BrowserConnections {
         github_connection_approval: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
+            sign_in: SubscriptionSignIn::new(CODEX_SUBSCRIPTION_CONNECTION, keys),
             targets,
             broker,
             subscriptions,
@@ -306,6 +311,13 @@ impl BrowserConnections {
         ) {
             return Err(ConnectionError::Invalid);
         }
+        if !self
+            .sign_in
+            .permits(&caller.subject, request.service_id.as_str())
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         let metadata = self
             .broker
             .describe_services(&caller.subject, std::slice::from_ref(&request.service_id))
@@ -434,7 +446,17 @@ where
     C: Into<Caller>,
 {
     let caller = caller.into();
-    Ok(no_store(state.start(&caller, request).await?))
+    let force = request.force;
+    let started = state.start(&caller, request).await?;
+    let mut response = no_store(&started);
+    if started.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+        response.extensions_mut().insert(if force {
+            SubscriptionDecision::Reconnect
+        } else {
+            SubscriptionDecision::Start
+        });
+    }
+    Ok(response)
 }
 
 // formal: blocked — ConnectionTargets supplies the required services and CodexSubscriptions commits the checked cancellation intent. | cancel_requires_a_selected_service_before_cancelling_subscription
@@ -453,14 +475,25 @@ where
         .active
         .as_ref()
         .map(|active| (active.service_id.as_str(), active.intent_id.as_str()));
+    let mut response = no_store(serde_json::json!({"cancelled":true}));
     if let Some(intent) = crate::rules::cancel_subscription_intent(active, &services)? {
+        if !state
+            .sign_in
+            .permits(&caller.subject, CODEX_SUBSCRIPTION_CONNECTION)
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         state
             .subscriptions
             .cancel(&caller.subject, intent)
             .await
             .map_err(|_| ConnectionError::Changed)?;
+        response
+            .extensions_mut()
+            .insert(SubscriptionDecision::Cancel);
     }
-    Ok(no_store(serde_json::json!({"cancelled":true})))
+    Ok(response)
 }
 
 // formal: no decision — Serialize the supplied response with its fixed cache header.

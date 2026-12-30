@@ -41,6 +41,7 @@ pub(super) fn connections(
             .with_exact_github(broker.clone());
     let browser = cma_connections::BrowserConnections::new(
         crate::connections::stored_targets(stores, policy),
+        stores.sandbox_credentials.clone(),
         broker.clone(),
         subscriptions,
         (config.features.github_repository_preflight

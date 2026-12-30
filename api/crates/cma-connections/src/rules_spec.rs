@@ -6,6 +6,7 @@ pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, co
 
 pub open spec fn problem_rule(error: ConnectionError, result: (u16, &'static str, &'static str)) -> bool {
     &&& (error is Forbidden) ==> wire(result, 403, "forbidden", "This account cannot connect services for this operation.")
+    &&& (error is SubscriptionCaller) ==> wire(result, 403, "subscription_sign_in_requires_external_caller", "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.")
     &&& (error is NotFound) ==> wire(result, 404, "connection_target_not_found", "The selected sandbox, profile or session is no longer available.")
     &&& (error is Invalid) ==> wire(result, 422, "invalid_connection_request", "This service is not required by the selected sandbox.")
     &&& (error is Unavailable) ==> wire(result, 503, "connection_unavailable", "The connection could not be verified. Please try again.")

@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn matches_lookup_subject(expected: &SubjectId, observed: &SubjectId) -> bool {
+-    expected.as_str() == observed.as_str()
++    expected.as_str() != observed.as_str()
+ }

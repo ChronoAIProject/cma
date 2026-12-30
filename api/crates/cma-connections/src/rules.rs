@@ -7,6 +7,7 @@ include!("rules_spec.rs");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionError {
     Forbidden,
+    SubscriptionCaller,
     NotFound,
     Invalid,
     Unavailable,
@@ -20,6 +21,11 @@ pub fn problem(error: ConnectionError) -> (u16, &'static str, &'static str) {
             403,
             "forbidden",
             "This account cannot connect services for this operation.",
+        ),
+        ConnectionError::SubscriptionCaller => (
+            403,
+            "subscription_sign_in_requires_external_caller",
+            "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.",
         ),
         ConnectionError::NotFound => (
             404,

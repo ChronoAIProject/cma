@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -107,3 +107,3 @@
+     };
+-    matches_lookup_subject(owner, observed_owner) && key_matches && sandbox_access
++    matches_lookup_subject(owner, observed_owner) && (key_matches || observed_key.is_some()) && sandbox_access
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -518,3 +518,3 @@
+     &&& (result.is_some() <==> !safe && success)
+-    &&& (result.is_some() && agent_key ==> result.unwrap() == ("agent_key", key_id))
++    &&& (result.is_some() && agent_key ==> result.unwrap().0 == "agent_key")
+     &&& (result.is_some() && !agent_key && signed ==> result.unwrap() == ("signed_person", None))
