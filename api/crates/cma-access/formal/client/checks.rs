@@ -266,7 +266,7 @@ pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) 
             }
         }
     } else {
-        assert(selected is Organization && selected->Organization_0 == &share.target_org_id);
+        assert(selected == ShareRecipient::Organization(&share.target_org_id));
     }
 }
 
@@ -934,7 +934,7 @@ pub fn check_current_membership(credential: &CredentialContext, organization: &S
 {
     proof {
         let facts = MembershipFreshness {
-            monotonic_live: true, retained: credential, requested: credential, organization,
+            monotonic_remaining: 1i128, retained: credential, requested: credential, organization,
             observed: -1i128, expires: 9i128, now: 8i128,
         };
         assert(credential.issuer@ == credential.issuer@);
