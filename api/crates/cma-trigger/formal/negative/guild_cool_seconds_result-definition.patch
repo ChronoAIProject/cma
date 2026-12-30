@@ -1,10 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -379,2 +379,3 @@
+@@ -380,3 +380,2 @@
  pub open spec fn guild_cool_seconds_result(step: u32, result: u64) -> bool {
-+    step < 3 ==> {
-     &&& step == 0 ==> result == 300
-@@ -384,2 +385,3 @@
-     &&& step >= 4 ==> result == 3600
-+    }
- }
+-    &&& step == 0 ==> result == 300
+     &&& step == 1 ==> result == 600
