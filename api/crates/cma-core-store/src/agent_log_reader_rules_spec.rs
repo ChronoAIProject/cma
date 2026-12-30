@@ -721,4 +721,10 @@ pub open spec fn output_tool_counter_transition(start: bool, finish: bool,
         && finish_delta == expected_finish_delta)
 }
 
+pub open spec fn output_change_source_window(turn: u64, source: u64, result: Option<(u64, u64)>) -> bool {
+    &&& (result is Some) == (0 < turn < source)
+    &&& (result matches Some((previous, span)) ==> previous as int + 1 == source as int
+        && turn as int + span as int == source as int)
+}
+
 }

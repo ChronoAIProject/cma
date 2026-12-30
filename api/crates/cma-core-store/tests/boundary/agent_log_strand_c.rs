@@ -1884,7 +1884,7 @@ fn projection_delta_requires_exact_source_and_budget() {
 #[test]
 fn output_evidence_requires_exact_seek_fields_and_source() {
     use cma_core_store::{
-        agent_log_reader_rules::output_seek_matches,
+        agent_log_reader_rules::{output_change_window, output_seek_matches},
         agent_log_segments::Head,
         agent_log_storage::{
             publication_evidence::{Evidence, EvidenceRecord},
@@ -1929,6 +1929,13 @@ fn output_evidence_requires_exact_seek_fields_and_source() {
             tool: None,
         },
     };
+    assert_eq!(output_change_window(3, 7), Some((6, 4)));
+    assert_eq!(output_change_window(3, 3), None);
+    let mut invalid = record.clone();
+    if let EvidenceRecord::OutputChange { change } = &mut invalid {
+        change.after.items += 1;
+    }
+    assert!(publication_output::document(&head, invalid).is_err());
     let original = publication_output::document(&head, record).unwrap();
     assert_eq!(original.get("turn_sequence"), Some(&Bson::Int64(3)));
     assert_eq!(original.get("change_ordinal"), Some(&Bson::Int64(0)));

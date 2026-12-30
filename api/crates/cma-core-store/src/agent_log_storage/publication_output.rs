@@ -12,8 +12,9 @@ use mongodb::bson::{self, Document};
 use super::publication_evidence::{identity, Evidence, EvidenceRecord};
 use crate::{
     agent_log_reader_rules::{
-        output_change_ordinal_matches, output_seek_matches, output_tool_counters_match,
-        output_tool_item_matches, staged_record_fits, tool_position_matches,
+        output_change_ordinal_matches, output_change_window, output_seek_matches,
+        output_tool_counters_match, output_tool_item_matches, staged_record_fits,
+        tool_position_matches,
     },
     agent_log_segments::{corrupt, Head, MAX_SEQUENCE},
 };
@@ -143,14 +144,15 @@ pub fn call_id(entry: &AgentLogEntry) -> Option<&str> {
 
 fn change_valid(change: &AgentOutputChange) -> bool {
     let c = change;
-    if c.turn_sequence == 0
-        || c.source_sequence <= c.turn_sequence
-        || c.before.validate(c.source_sequence - 1).is_err()
+    let Some((previous, span)) = output_change_window(c.turn_sequence, c.source_sequence) else {
+        return false;
+    };
+    if c.before.validate(previous).is_err()
         || c.after.validate(c.source_sequence).is_err()
         || !output_change_ordinal_matches(
             c.ordinal,
             c.item_ordinal,
-            c.source_sequence - c.turn_sequence,
+            span,
             c.before.items,
             c.before.tool_finishes,
             c.before.text.deltas,

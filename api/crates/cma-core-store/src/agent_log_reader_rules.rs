@@ -1667,3 +1667,12 @@ pub fn output_tool_counters_match(
         && before.1.checked_add(starts) == Some(after.1)
         && before.2.checked_add(finishes) == Some(after.2)
 }
+
+/// A recorded output change follows an original nonzero turn start.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_change_source_window(turn, source, r)))]
+pub fn output_change_window(turn: u64, source: u64) -> Option<(u64, u64)> {
+    if turn == 0 || source <= turn {
+        return None;
+    }
+    Some((source - 1, source - turn))
+}

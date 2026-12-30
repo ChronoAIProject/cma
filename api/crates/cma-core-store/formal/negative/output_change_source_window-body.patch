@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1676,3 +1676,3 @@
+     }
+-    Some((source - 1, source - turn))
++    Some((source, source - turn))
+ }

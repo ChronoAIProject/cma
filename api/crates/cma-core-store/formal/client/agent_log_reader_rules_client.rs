@@ -1136,4 +1136,14 @@ pub fn check_output_tool_counter_transition(start: bool, finish: bool,
     assert((allowed ==> after.0 as int - before.0 as int == after.1 as int - before.1 as int && (finish ==> after.2 as int == before.2 as int + 1)) && appended && finished && simultaneous && unchanged && !missing_finish && !overflow); // checks output_tool_counter_transition with agent_log_reader_rules_client::check_output_tool_counter_transition in agent_log_strand_c::tool_change_preserves_original_item_and_counts
 }
 
+pub fn check_output_change_source_window(turn: u64, source: u64) {
+    let result = output_change_window(turn,source);
+    let first = output_change_window(1,2);
+    let later = output_change_window(3,7);
+    let turn_start = output_change_window(3,3);
+    let foreign = output_change_window(4,3);
+    let zero_turn = output_change_window(0,7);
+    assert((result matches Some((previous, span)) ==> previous as int + 1 == source as int && turn as int + span as int == source as int) && first == Some((1,1)) && later == Some((6,4)) && turn_start is None && foreign is None && zero_turn is None); // checks output_change_source_window with agent_log_reader_rules_client::check_output_change_source_window in agent_log_strand_c::output_evidence_requires_exact_seek_fields_and_source
+}
+
 }

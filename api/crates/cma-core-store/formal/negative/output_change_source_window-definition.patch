@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -724,3 +724,3 @@
+ pub open spec fn output_change_source_window(turn: u64, source: u64, result: Option<(u64, u64)>) -> bool {
+-    &&& (result is Some) == (0 < turn < source)
++    &&& (result is Some) ==> (0 < turn < source)
+     &&& (result matches Some((previous, span)) ==> previous as int + 1 == source as int
