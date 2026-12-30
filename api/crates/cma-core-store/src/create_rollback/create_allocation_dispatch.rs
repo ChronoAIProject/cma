@@ -413,7 +413,9 @@ fn majority() -> WriteConcern {
 }
 
 // formal: open — Admit only the original cold Sandbox allocation with valid signed origin and generation.
-pub fn cold_allocation_dispatch(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+pub fn cold_allocation_dispatch(
+    ctx: &OperationContext,
+) -> std::result::Result<Document, SandboxStoreError> {
     let invalid = || SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch");
     let QuiescenceTarget::Allocation {
         allocation_id,
@@ -458,7 +460,7 @@ pub fn allocation_marker(
 // formal: open — Extend the canonical accepted cold allocation marker with the stored provider POST schema version.
 pub fn journaled_cold_allocation_dispatch(
     ctx: &OperationContext,
-) -> Result<Document, SandboxStoreError> {
+) -> std::result::Result<Document, SandboxStoreError> {
     let mut marker = cold_allocation_dispatch(ctx)?;
     marker.insert("provider_post_version", 1_i32);
     Ok(marker)
@@ -467,7 +469,7 @@ pub fn journaled_cold_allocation_dispatch(
 // formal: open — Accept the plain and journaled stored forms of the same validated cold allocation, in that order.
 pub fn cold_allocation_dispatch_forms(
     ctx: &OperationContext,
-) -> Result<[Document; 2], SandboxStoreError> {
+) -> std::result::Result<[Document; 2], SandboxStoreError> {
     let plain = cold_allocation_dispatch(ctx)?;
     let mut journaled = plain.clone();
     journaled.insert("provider_post_version", 1_i32);

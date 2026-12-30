@@ -44,9 +44,14 @@ impl Batch {
     pub fn insert(&mut self, row: Document, size: usize) -> Result<(), SandboxStoreError> {
         let id = row.get_str("_id").map_err(|_| corrupt())?;
         let plan = self.insertion(id, size).ok_or_else(budget)?;
-        let id = plan.row_key.to_owned();
-        self.rows.insert(id, (row, plan.row_bytes));
-        self.bytes = plan.batch_bytes;
+        let BatchInsertion {
+            row_key,
+            row_bytes,
+            batch_bytes,
+        } = plan;
+        let id = row_key.to_owned();
+        self.rows.insert(id, (row, row_bytes));
+        self.bytes = batch_bytes;
         Ok(())
     }
 
