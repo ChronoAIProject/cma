@@ -14,7 +14,7 @@ verus! {
     pub open spec fn response_coordinate_rule(
         turn: u64, through: u64, observed: Option<i64>, result: Option<u64>,
     ) -> bool {
-        let inside = observed.is_some() && turn as int < observed.unwrap() as int
+        let inside = observed.is_some() && (turn as int) < observed.unwrap() as int
             && observed.unwrap() as int <= through as int;
         match result {
             None => !inside,
