@@ -196,7 +196,7 @@ text = "Keep authentication, capability resolution, clocks, runtime checks, and 
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep log parsing, timestamp validation, checkpoint storage and store errors in layer2-core."
+text = "Keep log parsing, checkpoint timestamp validation, checkpoint storage and store errors in layer2-core."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
