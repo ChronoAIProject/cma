@@ -486,5 +486,6 @@ async fn pending_approvals(
     pending_approvals_snapshot(store, id, &mut session).await
 }
 
+#[path = "../../../cma-core-store/src/conversation_pending_approvals.rs"]
 pub(super) mod reads;
 use reads::{pending_approvals_snapshot, snapshot_session};
