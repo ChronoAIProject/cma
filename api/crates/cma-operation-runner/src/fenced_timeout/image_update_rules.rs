@@ -36,3 +36,25 @@ pub fn original_stop<S, E>(observed: Result<Option<S>, E>) -> Result<OriginalSto
         Err(error) => Err(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TargetStop<P> {
+    OriginalAlreadyStopped { closed_launch: Option<P> },
+    StopTarget { closed_launch: P },
+    StopOriginal,
+}
+
+// Rule — Only a successfully closed launch allows acting on the target if the original cannot be confirmed stopped.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures target_stop_result(closed_launch, original_observation, plan)))]
+pub fn target_stop<P, E>(
+    closed_launch: Option<P>,
+    original_observation: Result<(), E>,
+) -> TargetStop<P> {
+    match original_observation {
+        Ok(()) => TargetStop::OriginalAlreadyStopped { closed_launch },
+        Err(_) => match closed_launch {
+            Some(closed_launch) => TargetStop::StopTarget { closed_launch },
+            None => TargetStop::StopOriginal,
+        },
+    }
+}

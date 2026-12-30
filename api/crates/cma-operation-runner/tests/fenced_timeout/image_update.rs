@@ -1,11 +1,13 @@
 //! Exercise the ordered port against exact recorded replies.
 
 use std::future::{poll_fn, Future};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::task::Poll;
+use std::task::{Context, Poll, Waker};
 
 use cma_operation_runner::fenced_timeout::image_update::{
-    execute_image_update_target, ImageUpdateTargetPort,
+    execute_image_update_target, stop_before_anchor, ImageUpdateTargetPort, StoppedSource,
+    TargetStopPort,
 };
 use tokio::sync::Notify;
 
@@ -174,5 +176,167 @@ async fn an_in_flight_suspend_holds_reservation_and_boot() {
             ReserveStart,
             Boot(128)
         ]
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RollbackEffect {
+    CloseTargetLaunch,
+    VerifyOriginalStop,
+    StopTarget,
+    StopOriginal,
+}
+
+struct RollbackRecorder {
+    closed: Option<u64>,
+    already_stopped: bool,
+    failure: Option<RollbackEffect>,
+    calls: Mutex<Vec<RollbackEffect>>,
+    launch_closed: AtomicBool,
+}
+
+impl RollbackRecorder {
+    fn record(&self, effect: RollbackEffect) -> Result<(), RollbackEffect> {
+        self.calls.lock().unwrap().push(effect);
+        if self.failure == Some(effect) {
+            Err(effect)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl TargetStopPort for RollbackRecorder {
+    type Permit = u64;
+    type ObservationError = RollbackEffect;
+    type Error = RollbackEffect;
+
+    async fn close_target_launch(&self) -> Result<Option<u64>, RollbackEffect> {
+        self.record(RollbackEffect::CloseTargetLaunch)?;
+        poll_fn(|_| {
+            if self.launch_closed.load(Ordering::Acquire) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        Ok(self.closed)
+    }
+
+    async fn verify_original_stopped(&self) -> Result<(), RollbackEffect> {
+        self.record(RollbackEffect::VerifyOriginalStop)?;
+        self.already_stopped
+            .then_some(())
+            .ok_or(RollbackEffect::VerifyOriginalStop)
+    }
+
+    async fn stop_target(&self) -> Result<(), RollbackEffect> {
+        self.record(RollbackEffect::StopTarget)
+    }
+
+    async fn stop_original(&self) -> Result<(), RollbackEffect> {
+        self.record(RollbackEffect::StopOriginal)
+    }
+}
+
+fn run(
+    closed: Option<u64>,
+    stopped: bool,
+    failure: Option<RollbackEffect>,
+    expected: Result<StoppedSource<u64>, RollbackEffect>,
+    effects: &[RollbackEffect],
+) {
+    let port = RollbackRecorder {
+        closed,
+        already_stopped: stopped,
+        failure,
+        calls: Mutex::default(),
+        launch_closed: AtomicBool::new(true),
+    };
+    {
+        let mut future = std::pin::pin!(stop_before_anchor(&port));
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(expected));
+    }
+    assert_eq!(port.calls.into_inner().unwrap(), effects);
+}
+
+#[test]
+fn target_finality_follows_the_launch_closure_and_source_stop() {
+    use RollbackEffect::*;
+
+    for closed_launch in [None, Some(73)] {
+        run(
+            closed_launch,
+            true,
+            None,
+            Ok(StoppedSource::Original { closed_launch }),
+            &[CloseTargetLaunch, VerifyOriginalStop],
+        );
+    }
+    run(
+        Some(73),
+        false,
+        None,
+        Ok(StoppedSource::Target { closed_launch: 73 }),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopTarget],
+    );
+    run(
+        None,
+        false,
+        None,
+        Ok(StoppedSource::Original {
+            closed_launch: None,
+        }),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopOriginal],
+    );
+    run(
+        Some(73),
+        true,
+        Some(CloseTargetLaunch),
+        Err(CloseTargetLaunch),
+        &[CloseTargetLaunch],
+    );
+    run(
+        Some(73),
+        false,
+        Some(StopTarget),
+        Err(StopTarget),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopTarget],
+    );
+    run(
+        None,
+        false,
+        Some(StopOriginal),
+        Err(StopOriginal),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopOriginal],
+    );
+}
+
+#[test]
+fn pending_launch_close_prevents_original_probe_and_target_stop() {
+    use RollbackEffect::*;
+
+    let port = RollbackRecorder {
+        closed: Some(73),
+        already_stopped: false,
+        failure: None,
+        calls: Mutex::default(),
+        launch_closed: AtomicBool::new(false),
+    };
+    let mut future = std::pin::pin!(stop_before_anchor(&port));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(future.as_mut().poll(&mut context).is_pending());
+    assert_eq!(*port.calls.lock().unwrap(), [CloseTargetLaunch]);
+
+    port.launch_closed.store(true, Ordering::Release);
+    assert_eq!(
+        future.as_mut().poll(&mut context),
+        Poll::Ready(Ok(StoppedSource::Target { closed_launch: 73 }))
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [CloseTargetLaunch, VerifyOriginalStop, StopTarget]
     );
 }

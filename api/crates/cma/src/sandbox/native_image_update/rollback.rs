@@ -1,5 +1,9 @@
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::image_update::{
+    stop_before_anchor, StoppedSource, TargetStopPort,
+};
+
 use super::{
     adapter_error, confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt,
     NativeImageUpdate,
@@ -14,9 +18,53 @@ use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
-    RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
-    RuntimeTransitionPermit,
+    AdapterError, RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
+    RuntimeAdoptionRequest, RuntimeTransitionPermit,
 };
+
+struct RollbackSourceEffects<'a> {
+    update: &'a NativeImageUpdate,
+    context: &'a OperationContext,
+    sandbox: &'a layer2_core::sandbox::Sandbox,
+    original: &'a RuntimeAdoptionRequest,
+    target: &'a RuntimeAdoptionRequest,
+}
+
+impl TargetStopPort for RollbackSourceEffects<'_> {
+    type Permit = RuntimeTransitionPermit;
+    type ObservationError = AdapterError;
+    type Error = PhaseBError;
+
+    async fn close_target_launch(&self) -> Result<Option<Self::Permit>, Self::Error> {
+        self.update
+            .close_launch(self.context, self.original, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    async fn verify_original_stopped(&self) -> Result<(), Self::ObservationError> {
+        self.update
+            .adapter
+            .verify_suspended_runtime(self.original)
+            .await
+    }
+
+    async fn stop_target(&self) -> Result<(), Self::Error> {
+        self.update
+            .ensure_suspended(self.context, self.target, ImageUpdateEffect::SuspendTarget)
+            .await
+    }
+
+    async fn stop_original(&self) -> Result<(), Self::Error> {
+        self.update
+            .suspend_original(
+                self.context,
+                self.sandbox,
+                self.original,
+                ImageUpdateEffect::SuspendRollbackSource,
+            )
+            .await
+    }
+}
 
 impl NativeImageUpdate {
     /// Prove a stopped native source while both the provider identity and the
@@ -124,29 +172,17 @@ impl NativeImageUpdate {
         {
             Some(reserved) => reserved,
             None => {
-                let closed_launch = self
-                    .close_launch(ctx, &original, ImageUpdateEffect::StartTarget)
-                    .await?;
-                let source = if self
-                    .adapter
-                    .verify_suspended_runtime(&original)
-                    .await
-                    .is_ok()
-                {
-                    &original
-                } else if closed_launch.is_some() {
-                    self.ensure_suspended(ctx, &successor, ImageUpdateEffect::SuspendTarget)
-                        .await?;
-                    &successor
-                } else {
-                    self.suspend_original(
-                        ctx,
-                        &sandbox,
-                        &original,
-                        ImageUpdateEffect::SuspendRollbackSource,
-                    )
-                    .await?;
-                    &original
+                let stopped = stop_before_anchor(&RollbackSourceEffects {
+                    update: self,
+                    context: ctx,
+                    sandbox: &sandbox,
+                    original: &original,
+                    target: &successor,
+                })
+                .await?;
+                let (source, closed_launch) = match stopped {
+                    StoppedSource::Original { closed_launch } => (&original, closed_launch),
+                    StoppedSource::Target { closed_launch } => (&successor, Some(closed_launch)),
                 };
                 let finality = ImageUpdateTargetFinality {
                     operation_id: target.operation_id.clone(),

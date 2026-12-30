@@ -1,4 +1,4 @@
-use cma_operation_runner::fenced_timeout::image_update_rules::{original_stop, start_target, OriginalStop, StartTarget};
+use cma_operation_runner::fenced_timeout::image_update_rules::{original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
 use vstd::prelude::*;
 
 verus! {
@@ -33,6 +33,27 @@ pub fn an_unconfirmed_stop_has_no_direct_reservation<S, E>(read: Result<Option<S
     assert(stopped matches Ok(OriginalStop::ReserveTarget));
     assert(exact && unconfirmed matches Ok(OriginalStop::SuspendThenReserve)); // checks original_stop_result with image_update_client::an_unconfirmed_stop_has_no_direct_reservation in fenced_timeout::image_update::boot_uses_the_retained_permit_or_confirms_original_stop
     assert(refused == Err(37));
+}
+
+
+pub fn only_the_closed_launch_can_stop_the_target<P, E>(
+    closed: Option<P>,
+    original: Result<(), E>,
+) {
+    let ghost observed = original;
+    let ghost permit = closed;
+    let plan = target_stop(closed, original);
+    let ghost exact = match &plan {
+        TargetStop::StopTarget { closed_launch } => observed is Err && permit == Some(*closed_launch),
+        TargetStop::OriginalAlreadyStopped { closed_launch } => observed is Ok && permit == *closed_launch,
+        TargetStop::StopOriginal => observed is Err && permit is None,
+    };
+    let closed_target = target_stop(Some(73u64), Err(19u64));
+    let unknown_target = target_stop(None::<u64>, Err(19u64));
+    let still_keep_the_closed_launch = target_stop(Some(73u64), Ok::<(), u64>(()));
+    assert(exact && closed_target matches TargetStop::StopTarget { closed_launch: 73 }); // checks target_stop_result with image_update_client::only_the_closed_launch_can_stop_the_target in fenced_timeout::image_update::target_finality_follows_the_launch_closure_and_source_stop
+    assert(unknown_target is StopOriginal);
+    assert(still_keep_the_closed_launch matches TargetStop::OriginalAlreadyStopped { closed_launch: Some(73) });
 }
 
 }

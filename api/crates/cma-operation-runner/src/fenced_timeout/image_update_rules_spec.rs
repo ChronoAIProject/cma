@@ -22,4 +22,20 @@ pub open spec fn original_stop_result<S, E>(
     }
 }
 
+
+pub open spec fn target_stop_result<P, E>(
+    closed_launch: Option<P>,
+    observed: Result<(), E>,
+    plan: TargetStop<P>,
+) -> bool {
+    match plan {
+        TargetStop::OriginalAlreadyStopped { closed_launch: retained } =>
+            observed is Ok && retained == closed_launch,
+        TargetStop::StopTarget { closed_launch: retained } =>
+            observed is Err && closed_launch == Some(retained),
+        TargetStop::StopOriginal =>
+            observed is Err && closed_launch is None,
+    }
+}
+
 }
