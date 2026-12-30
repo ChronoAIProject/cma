@@ -522,3 +522,61 @@ fn measured_preparation_preserves_input_custody() {
     assert_eq!(rejected.hold, Some("resource_attribution_conflict"));
     assert_eq!(rejected.resource.home_generation.as_deref(), Some("volume"));
 }
+
+#[test]
+fn measured_delivery_index_keeps_exact_stream_custody() {
+    use cma_usage::usage_export::measured::delivery_index::{
+        delivery_document, delivery_page, delivery_prefix, DeliveryIndex,
+    };
+
+    let mut stream = stream();
+    let prefix = delivery_prefix(&stream.namespace);
+    let key = format!("{prefix}{}", stream.id);
+    let row = delivery_document(&stream.namespace, &stream.id, &stream.source_stream);
+    assert_eq!(
+        row,
+        doc! {
+            "_id":{"measured_usage_v1":&key},
+            "document_schema_version":1_i64,
+            "stream_id":&stream.id,
+            "source_stream":&stream.source_stream,
+        }
+    );
+    assert_eq!(
+        delivery_page(&prefix, ""),
+        Ok(doc! {"_id":{"$lt":keys::id("delivery/732fc3a90"),"$gte":keys::id(&prefix)}})
+    );
+    assert_eq!(
+        delivery_page(&prefix, &stream.id),
+        Ok(doc! {"_id":{"$lt":keys::id("delivery/732fc3a90"),"$gt":keys::id(&key)}})
+    );
+    let decoded = DeliveryIndex::read(&row, &prefix).unwrap();
+    assert_eq!(decoded.stream, stream.id);
+    assert_eq!(decoded.source_stream, stream.source_stream);
+    assert!(decoded.matches_stream(&stream));
+    stream.id = "different".into();
+    assert!(!decoded.matches_stream(&stream));
+
+    let mut invalid = row.clone();
+    invalid.insert("document_schema_version", 1_i32);
+    invalid.insert("_id", 5);
+    assert!(matches!(
+        DeliveryIndex::read(&invalid, &prefix),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    invalid.insert("document_schema_version", 1_i64);
+    assert!(matches!(
+        DeliveryIndex::read(&invalid, &prefix),
+        Err(MeasuredFormatError::Unavailable)
+    ));
+    invalid.insert("_id", keys::id(&format!("{prefix}wrong")));
+    assert!(matches!(
+        DeliveryIndex::read(&invalid, &prefix),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    invalid.remove("source_stream");
+    assert!(matches!(
+        DeliveryIndex::read(&invalid, &prefix),
+        Err(MeasuredFormatError::Unavailable)
+    ));
+}

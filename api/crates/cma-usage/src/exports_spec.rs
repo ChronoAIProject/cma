@@ -59,3 +59,4 @@ pub use usage_export::measured_preparation_rules::{
     incarnation_matches, incarnation_update, lifecycle_hold,
     lifecycle_slice, measured_bridge_update, measured_input_identity, Generation, Incarnation,
 };
+pub use usage_export::measured_delivery_rules::{delivery_cursor, measured_delivery_fields};

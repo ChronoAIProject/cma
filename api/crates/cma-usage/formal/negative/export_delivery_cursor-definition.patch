@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_delivery_rules_spec.rs
++++ b/src/usage_export/measured_delivery_rules_spec.rs
+@@ -6,3 +6,2 @@
+     &&& (result.is_none() <==> after.spec_bytes().len() == 0)
+-    &&& (result matches Some(cursor) ==> cursor == after)
+ }

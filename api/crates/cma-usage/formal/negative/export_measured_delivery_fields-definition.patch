@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_delivery_rules_spec.rs
++++ b/src/usage_export/measured_delivery_rules_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    accepted <==> version == Some(1) && stream_valid && source_valid
++    accepted ==> version == Some(1) && stream_valid && source_valid
+ }
