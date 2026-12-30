@@ -260,6 +260,7 @@ fn listing() -> GuildListing {
         owner: SubjectId::new("owner-a"),
         name: "Private name of the Agent".into(),
         availability: GuildAvailability::Paused,
+        values: false,
     }
 }
 

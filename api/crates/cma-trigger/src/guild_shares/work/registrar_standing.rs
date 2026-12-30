@@ -25,7 +25,9 @@ use super::{
 use crate::guild_shares::{
     launch::{GuildLaunchEndReason, GuildLaunchGrantId},
     work::{
-        listing::{GuildAvailability, GuildListingAnswer, GuildListingRefusal, GuildStanding},
+        listing::{
+            GuildAvailability, GuildListing, GuildListingAnswer, GuildListingRefusal, GuildStanding,
+        },
         registration::{GuildRegistration, GuildRegistrationStep, GuildTold},
     },
     GuildShareError,
@@ -62,10 +64,10 @@ impl GuildRegistrar {
             availability: listing.availability,
         };
         let same = claimed.told.as_ref() == Some(&told);
-        // A listing that was told as one of an Agent that hands values
-        // in is not the listing this version tells. It is told again,
-        // and with that the workspace is told nothing of values.
-        let told_so = same && !claimed.told_values;
+        // A listing that says something else of values than the one
+        // last told is not that listing. It is told, and with that the
+        // workspace is told what this process says of values.
+        let told_so = same && claimed.told_values == listing.values;
         let fresh = told_so && claimed.confirmed && !claimed.stale;
         let mut put_back = false;
         if let Some(agent_ref) = known(claimed) {
@@ -86,10 +88,29 @@ impl GuildRegistrar {
             self.rows.settle(claimed, &unchanged).await?;
             return Ok(Told::Nothing);
         }
-        if !told_so && !self.rows.intend(claimed, &told).await? {
+        let intended = match (told_so, listing.values) {
+            (true, _) => true,
+            (false, true) => self.rows.intend_valued(claimed, &told).await?,
+            (false, false) => self.rows.intend(claimed, &told).await?,
+        };
+        if !intended {
             return Ok(Told::Nothing);
         }
-        let (step, outcome, label) = match self.directory.list(listing).await {
+        let mut answer = self.directory.list(listing).await;
+        if answer == GuildListingAnswer::NoValues {
+            // A workspace from before work asked for values. It is told
+            // what such a workspace was always told, and the record
+            // says that first.
+            if !self.rows.intend(claimed, &told).await? {
+                return Ok(Told::Nothing);
+            }
+            let plain = GuildListing {
+                values: false,
+                ..listing.clone()
+            };
+            answer = self.directory.list(&plain).await;
+        }
+        let (step, outcome, label) = match answer {
             GuildListingAnswer::Listed { agent_ref } => (
                 GuildRegistrationStep::Confirmed {
                     agent_ref,
@@ -112,6 +133,16 @@ impl GuildRegistrar {
                 Told::Refused,
                 refusal.as_str(),
             ),
+            // Told nothing of values, a workspace has nothing of them to
+            // refuse. One that says so all the same is not understood.
+            GuildListingAnswer::NoValues => {
+                let other = GuildListingRefusal::Other;
+                (
+                    failed(Some(other), retry(other)),
+                    Told::Refused,
+                    other.as_str(),
+                )
+            }
             GuildListingAnswer::Later(asked) => (
                 failed(None, backoff(claimed.attempts, asked)),
                 Told::Unanswered,

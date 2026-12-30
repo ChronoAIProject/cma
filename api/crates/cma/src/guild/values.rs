@@ -12,6 +12,11 @@ const MAX_ITEM_BYTES: usize = 4 * 1024 * 1024;
 /// Where Guild names the values of a result it finds fault with. One
 /// value is named below it.
 const VALUES_AT: &str = "/result/output/values";
+/// What an Agent listed with it is to Guild: one that hands in the
+/// values a work item asks for.
+pub(super) const SUPPORTS: [&str; 1] = ["expected_values"];
+/// How a Guild that knows nothing of `supports` names it in a refusal.
+const SUPPORTS_AT: &str = "/supports";
 
 /// The result of finished work as Guild takes it. Without values it is
 /// what it was before Guild asked for any.
@@ -29,6 +34,13 @@ pub(super) fn refused(problem: &Problem) -> bool {
     let below = |rest: &str| rest.is_empty() || rest.starts_with('/');
     let of_values = |field: &String| field.strip_prefix(VALUES_AT).is_some_and(below);
     problem.code == "invalid_request" && problem.fields.iter().any(of_values)
+}
+
+/// Whether Guild refused a listing because it does not know `supports`:
+/// it is older than the values, and lists the Agent without them.
+pub(super) fn unknown_to(problem: &Problem) -> bool {
+    let supports = |field: &String| field == SUPPORTS_AT;
+    problem.code == "invalid_request" && problem.fields.iter().any(supports)
 }
 
 impl GuildAgentDirectory {

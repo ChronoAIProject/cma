@@ -46,8 +46,7 @@ pub struct GuildRegistration {
     /// never told anything of the share.
     pub told: Option<GuildTold>,
     /// What was last set out to be told said that the Agent hands in the
-    /// values a workspace asks for with work. No listing this version
-    /// tells says so.
+    /// values a workspace asks for with work.
     pub told_values: bool,
     /// Whether the workspace has confirmed `told`.
     pub confirmed: bool,
@@ -127,6 +126,13 @@ pub trait GuildRegistrationStore: Send + Sync {
         -> Result<Option<GuildRegistration>, GuildShareError>;
     /// One record that is due and unclaimed, claimed for `CLAIM_SECONDS`.
     async fn claim(&self) -> Result<Option<GuildRegistration>, GuildShareError>;
+    /// As `intend` for a listing that says the Agent hands in the values
+    /// a workspace asks for. `intend` records one that does not say so.
+    async fn intend_valued(
+        &self,
+        held: &GuildRegistration,
+        told: &GuildTold,
+    ) -> Result<bool, GuildShareError>;
     /// Records what is about to be told, unconfirmed. Setting out to
     /// withdraw starts the time the record is kept at most, and forgets
     /// the id the workspace knew the share by; setting out to list ends
@@ -150,6 +156,10 @@ pub trait GuildRegistrationStore: Send + Sync {
     /// workspace last confirmed. One that is waiting out a failure keeps
     /// its time.
     async fn hasten(&self, share: &GuildShareId) -> Result<(), GuildShareError>;
+    /// Makes due now, as `hasten` does, every listing whose record says
+    /// otherwise of values than `valued`: whether it was told as one of an
+    /// Agent that hands in the values a workspace asks for.
+    async fn hasten_unlike(&self, valued: bool) -> Result<(), GuildShareError>;
 }
 
 #[cfg(test)]
@@ -351,6 +361,19 @@ pub(super) mod memory {
             Ok(Some(row.read(now)))
         }
 
+        async fn intend_valued(
+            &self,
+            claimed: &GuildRegistration,
+            told: &GuildTold,
+        ) -> Result<bool, GuildShareError> {
+            let written = self.intend(claimed, told).await?;
+            let (mut rows, _) = self.open()?;
+            if let Some(row) = held(&mut rows, claimed).filter(|_| written) {
+                row.record.told_values = matches!(told, GuildTold::Listed { .. });
+            }
+            Ok(written)
+        }
+
         async fn intend(
             &self,
             claimed: &GuildRegistration,
@@ -444,6 +467,19 @@ pub(super) mod memory {
                 if row.record.attempts == 0 {
                     row.due_at = row.due_at.min(now);
                 }
+            }
+            Ok(())
+        }
+
+        async fn hasten_unlike(&self, valued: bool) -> Result<(), GuildShareError> {
+            let (mut rows, now) = self.open()?;
+            let listed = |row: &&mut Row| matches!(row.record.told, Some(GuildTold::Listed { .. }));
+            let unlike = rows
+                .values_mut()
+                .filter(listed)
+                .filter(|row| row.record.told_values != valued && row.record.attempts == 0);
+            for row in unlike {
+                row.due_at = row.due_at.min(now);
             }
             Ok(())
         }

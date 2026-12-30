@@ -51,6 +51,10 @@ pub struct GuildListing {
     /// Shown to every member of the workspace.
     pub name: String,
     pub availability: GuildAvailability,
+    /// The listing says that the Agent hands in the values a workspace
+    /// asks for with work. A workspace gives work that requires a value
+    /// only to an Agent listed so.
+    pub values: bool,
 }
 
 impl GuildListing {
@@ -74,6 +78,7 @@ impl GuildListing {
             owner: share.owner.clone(),
             name,
             availability,
+            values: false,
         }
     }
 }
@@ -151,6 +156,9 @@ pub enum GuildListingAnswer {
         agent_ref: String,
     },
     Refused(GuildListingRefusal),
+    /// The workspace knows nothing of Agents that hand values in, and
+    /// listed nothing. It lists the Agent when told nothing of that.
+    NoValues,
     /// Nothing is known: not reached, not answered in time, not
     /// understood, or told to wait, at least as long as it said.
     Later(Option<Duration>),

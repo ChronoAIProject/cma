@@ -34,8 +34,10 @@ pub(super) fn compose(
     directory: Arc<GuildAgentDirectory>,
     screen: Arc<GuildAnswerScreen>,
     policy: GuildLaunchPolicy,
+    result_values: bool,
 ) -> GuildRegistrationWorker {
-    GuildRegistrationWorker(rounds(&stores.sandbox_model, directory, screen, policy))
+    let rounds = rounds(&stores.sandbox_model, directory, screen, policy);
+    GuildRegistrationWorker(rounds.handing_in_values(result_values))
 }
 
 /// The rounds over the records in `model`. The name an owner gave an

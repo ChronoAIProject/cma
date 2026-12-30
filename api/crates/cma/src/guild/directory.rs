@@ -1,7 +1,8 @@
 //! Guild's register of the Agents shared with its workspaces, called as
 //! this service's own account. Paths, bodies and error codes are Guild's
 //! `v1.0.0-draft.6`, and what stood in the way of a call is also read
-//! as `v1.0.0-draft.9` says it. An answer counts as Guild's only when it
+//! as `v1.0.0-draft.9` says it. A listing says what `v1.0.0-draft.8`
+//! lets it say an Agent can do. An answer counts as Guild's only when it
 //! reads as one: a refusal has to be Guild's own error document, so that
 //! a wrong address or something in front of Guild is never taken for it.
 use crate::producer_token::ProducerTokenProvider;
@@ -355,18 +356,28 @@ fn note(call: &'static str, said: &Said) {
 #[async_trait::async_trait]
 impl GuildDirectory for GuildAgentDirectory {
     async fn list(&self, listing: &GuildListing) -> GuildListingAnswer {
-        let body = serde_json::json!({
+        // Guild forgets what a listing does not say again, so each says
+        // all of it.
+        let mut body = serde_json::json!({
             "name": listing.name,
             "owner": {"type": "person", "id": listing.owner.as_str()},
             "access": "owner",
             "state": listing.availability.as_str(),
             "max_concurrent_runs": 1,
         });
+        if listing.values {
+            body["supports"] = serde_json::json!(values::SUPPORTS);
+        }
         let workspace = &listing.guild_workspace_id;
         let Some(request) = self.agent(Method::PUT, workspace, &listing.share_id) else {
             return GuildListingAnswer::Refused(GuildListingRefusal::Other);
         };
         match self.ask("list", request.json(&body)).await {
+            // A Guild from before work asked for values refuses what it
+            // does not know of, and has listed nothing.
+            Said::Refused(_, _, problem) if listing.values && values::unknown_to(&problem) => {
+                GuildListingAnswer::NoValues
+            }
             Said::Done(StatusCode::OK, body) => match agent_ref(&body) {
                 Some(agent_ref) => GuildListingAnswer::Listed { agent_ref },
                 None => GuildListingAnswer::Later(None),

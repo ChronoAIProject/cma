@@ -116,6 +116,19 @@ pub(super) fn count(told: &'static str, outcome: &'static str) {
 }
 
 impl GuildRegistrar {
+    /// The listing of `share` as this process tells it.
+    fn listing(
+        &self,
+        share: &GuildShare,
+        owner_given: Option<&str>,
+        availability: GuildAvailability,
+    ) -> GuildListing {
+        GuildListing {
+            values: self.values,
+            ..GuildListing::of(share, owner_given, availability)
+        }
+    }
+
     pub(super) async fn tell(&self, claimed: &GuildRegistration) -> Result<Told, GuildShareError> {
         let wanted = match self.wanted(claimed).await {
             Ok(wanted) => wanted,
@@ -167,7 +180,7 @@ impl GuildRegistrar {
                     self.open(&share, &grant, row).await?
                 };
                 Ok(Wanted::List(Telling {
-                    listing: GuildListing::of(&share, name.as_deref(), availability),
+                    listing: self.listing(&share, name.as_deref(), availability),
                     look_again,
                     grant: Some(grant.grant_id),
                 }))
@@ -180,7 +193,7 @@ impl GuildRegistrar {
                 let name = self.names.owner_given(&share.current_agent_id).await?;
                 let paused = GuildAvailability::Paused;
                 Ok(Wanted::Hold(Some(Telling {
-                    listing: GuildListing::of(&share, name.as_deref(), paused),
+                    listing: self.listing(&share, name.as_deref(), paused),
                     look_again: Some(HOLD),
                     grant: None,
                 })))

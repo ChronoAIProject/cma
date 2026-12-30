@@ -185,3 +185,59 @@ async fn a_result_guild_refuses_for_its_values_is_told_apart_from_other_refusals
         assert_eq!(answer, expected);
     }
 }
+
+#[tokio::test]
+async fn a_listing_says_that_the_agent_hands_in_values_only_when_it_is_to() {
+    let valued = GuildListing {
+        values: true,
+        ..listing()
+    };
+    let agent_ref = GUILD_AGENT.to_owned();
+    let listed_so = GuildListingAnswer::Listed { agent_ref };
+    let guild = Guild::answering(vec![listed(), listed()]).await;
+    assert_eq!(guild.list().await, listed_so);
+    assert_eq!(guild.client.list(&valued).await, listed_so);
+    {
+        let heard = guild.script.heard.lock().unwrap();
+        let bodies: Vec<Value> = heard
+            .iter()
+            .map(|call| serde_json::from_str(&call.body).unwrap())
+            .collect();
+        // Said of values or not, the rest of a listing is the same.
+        assert!(bodies[0].get("supports").is_none());
+        assert_eq!(bodies[1]["supports"], json!(["expected_values"]));
+        let mut plain = bodies[1].clone();
+        plain.as_object_mut().unwrap().remove("supports");
+        assert_eq!(bodies[0], plain);
+        for call in heard.iter() {
+            let asked = (&call.method, call.address.as_str());
+            assert_eq!(asked, (&Asked::PUT, agent_address().as_str()));
+        }
+    }
+
+    // A Guild from before work asked for values refuses what it does not
+    // know of. That is told apart, and nothing is said again here: what
+    // to tell such a Guild is decided where listings are.
+    let unknown = json!({"errors": [{"field": "/supports", "message": "is not a field"}]});
+    let unknown = refused(400, "invalid_request", unknown);
+    let guild = Guild::answering(vec![unknown.clone(), listed()]).await;
+    assert_eq!(
+        guild.client.list(&valued).await,
+        GuildListingAnswer::NoValues
+    );
+    assert_eq!(guild.calls(), 1);
+
+    // A listing that said nothing of values was not refused for them,
+    // whatever the refusal names.
+    let guild = Guild::answering(vec![unknown]).await;
+    assert!(matches!(guild.list().await, GuildListingAnswer::Refused(_)));
+
+    // Any other refusal of a listing that says so is what it always was.
+    let member = json!({"errors": [{"field": "/owner/id", "message": "is not an active member"}]});
+    let guild = Guild::answering(vec![refused(400, "invalid_request", member)]).await;
+    let refusal = GuildListingRefusal::OwnerNotMember;
+    assert_eq!(
+        guild.client.list(&valued).await,
+        GuildListingAnswer::Refused(refusal)
+    );
+}

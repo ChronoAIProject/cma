@@ -65,8 +65,8 @@ struct Record {
     #[serde(default)]
     availability: Option<String>,
     /// Whether the listing was told as one of an Agent that hands in the
-    /// values a workspace asks for. This version writes none: it tells
-    /// no listing so, and removes this from one it tells.
+    /// values a workspace asks for. Written as `true` with a listing
+    /// that says so, and removed with one that does not.
     #[serde(default)]
     values: Option<bool>,
     confirmed: bool,
@@ -324,31 +324,20 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
         Ok(None)
     }
 
+    async fn intend_valued(
+        &self,
+        claimed: &GuildRegistration,
+        told: &GuildTold,
+    ) -> Result<bool, GuildShareError> {
+        self.intending(claimed, told, true).await
+    }
+
     async fn intend(
         &self,
         claimed: &GuildRegistration,
         told: &GuildTold,
     ) -> Result<bool, GuildShareError> {
-        let mut held = held(claimed)?;
-        let change = match told {
-            GuildTold::Listed { availability } => {
-                held.insert(SHARE_ERASED, doc! {"$ne":true});
-                vec![
-                    doc! {"$set":{"told":literal(LISTED),
-                    "availability":literal(availability.as_str()),"confirmed":false}},
-                    doc! {"$unset":["expire_at","values"]},
-                ]
-            }
-            // The time it is kept at most runs from the first time it set
-            // out to be taken back.
-            GuildTold::Withdrawn => vec![
-                doc! {"$set":{"told":literal(WITHDRAWN),"confirmed":false,"expire_at":
-                {"$ifNull":["$expire_at",server_in(WITHDRAWAL_KEPT_SECONDS)]}}},
-                doc! {"$unset":["availability","agent_ref","values"]},
-            ],
-        };
-        let written = self.rows.update_one(held, change).await;
-        Ok(written.map_err(unavailable)?.matched_count == 1)
+        self.intending(claimed, told, false).await
     }
 
     async fn settle(
@@ -424,6 +413,10 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
             .map_err(unavailable)?;
         Ok(())
     }
+
+    async fn hasten_unlike(&self, valued: bool) -> Result<(), GuildShareError> {
+        self.unlike_hastened(valued).await
+    }
 }
 
 fn authorized(status: &Document, database: &str) -> Result<(), &'static str> {
@@ -467,6 +460,9 @@ impl MongoSandboxStore {
         MongoGuildRegistrationStore::handles(&self.guild_share_database())
     }
 }
+
+#[path = "guild_registration_values.rs"]
+mod values;
 
 #[cfg(test)]
 #[path = "guild_registrations_mongo_tests.rs"]

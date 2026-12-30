@@ -63,8 +63,13 @@ pub(super) fn compose(
     )?);
     let screen = Arc::new(GuildAnswerScreen::production());
     let policy = config.guild.launch;
-    let registrations =
-        guild_registrations::compose(stores, directory.clone(), screen.clone(), policy);
+    let registrations = guild_registrations::compose(
+        stores,
+        directory.clone(),
+        screen.clone(),
+        policy,
+        runtime.result_values,
+    );
     let (runs, intake) = guild_runs::compose(stores, directory, screen, launches.clone());
     Ok(GuildWorkers {
         registrations: Some(registrations),

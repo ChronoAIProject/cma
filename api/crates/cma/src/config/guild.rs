@@ -110,4 +110,41 @@ mod tests {
         let error = configured(&plain).unwrap_err();
         assert!(error.contains(url) && error.contains("HTTPS"));
     }
+
+    #[test]
+    fn listing_agents_as_handing_in_values_is_off_unless_configured_and_needs_the_guild_runtime() {
+        let key = "CHRONO_GUILD_RESULT_VALUES_ENABLED";
+        let runtime = "CHRONO_GUILD_RUNTIME_ENABLED";
+        let signing = {
+            use base64::{engine::general_purpose::STANDARD, Engine as _};
+            format!("whsec_{}", STANDARD.encode([7; 32]))
+        };
+        let on = [
+            (runtime, "true"),
+            ("CHRONO_GUILD_SHARES_ENABLED", "true"),
+            ("CHRONO_GUILD_RUNTIME_ID", "rtm_01kd2yq6v8w3x5z7a9b1c2d3e9"),
+            ("CHRONO_GUILD_EVENT_SIGNING_SECRETS", signing.as_str()),
+            ("CHRONO_GUILD_URL", "https://guild.example/"),
+            ("CHRONO_GUILD_CLIENT_ID", "synthetic-client"),
+            ("CHRONO_GUILD_CLIENT_SECRET", "synthetic-value"),
+        ];
+        let with = |value: Option<&'static str>| {
+            let mut set = on.to_vec();
+            set.extend(value.map(|value| (key, value)));
+            configured(&set)
+                .unwrap()
+                .guild
+                .runtime
+                .unwrap()
+                .result_values
+        };
+        // The runtime on says nothing of it.
+        assert!(!with(None) && !with(Some("false")));
+        assert!(with(Some("true")));
+
+        // Nothing is listed with the runtime off, so it cannot be on then.
+        assert_eq!(configured(&[(key, "false")]).unwrap().guild.runtime, None);
+        let error = configured(&[(key, "true")]).unwrap_err();
+        assert!(error.contains(key) && error.contains(runtime));
+    }
 }
