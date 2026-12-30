@@ -192,3 +192,117 @@ async fn held_channel_messages_still_allow_controls_for_the_captured_active_turn
         );
     }
 }
+
+#[tokio::test]
+async fn parked_revive_work_does_not_escape_through_any_worker_entry_after_takeover() {
+    use crate::sandbox::lifecycle_test_support::agent as retained_agent;
+    use crate::sandbox::runtime_update_lifecycle_tests::pause;
+    use crate::sandbox::runtime_update_test_support::native;
+    use crate::sandbox::store::{
+        AgentStore, NumberedReviveClaim, PageRequest, SandboxLifecycleCommand,
+        SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore,
+    };
+    use crate::sandbox::SandboxReviveCause;
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = native();
+    pause(&mut parent);
+    parent.revision = 1;
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let mut parked = retained_agent("agt_parked_command", "parked-conversation", 0);
+    let mut unrelated = retained_agent("agt_unrelated_command", "other-conversation", 0);
+    for agent in [&mut parked, &mut unrelated] {
+        agent.revision = 1;
+        agent.status = AgentStatus::Paused;
+        store.create_agent(agent.clone()).await.unwrap();
+    }
+    let trigger = insert(&store, &parked, AgentCommand::message("wake"), false);
+    let younger = insert(&store, &parked, AgentCommand::message("younger"), false);
+    let other = insert(
+        &store,
+        &unrelated,
+        AgentCommand::message("other Agent"),
+        false,
+    );
+
+    let SandboxLifecycleCommandResult::Accepted(_) = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            parent.id.clone(),
+            parent.owner.clone(),
+            NOW.into(),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("retained Revive was refused");
+    };
+    let expired = {
+        let mut state = store.lock();
+        state.revive_authority.get_mut(&parent.id).unwrap().trigger = Some(trigger.receipt.clone());
+        // Make the worker readiness check permissive so operation custody is
+        // the reason the trigger and its younger message cannot claim.
+        for id in [&parked.id, &unrelated.id] {
+            state.agents.get_mut(id).unwrap().status = AgentStatus::Ready;
+        }
+        let record = state.sandboxes.get_mut(&parent.id).unwrap();
+        record.lifecycle.op_lease.as_mut().unwrap().lease_until_ms =
+            super::super::transactions::store_clock_ms().unwrap() - 1;
+        record.clone()
+    };
+    assert!(matches!(
+        store
+            .claim_expired_revive(&expired, "successor-worker")
+            .unwrap(),
+        NumberedReviveClaim::Applied(_)
+    ));
+
+    let page = store
+        .command_work_page_with_owners(&PageRequest::new(10, None).unwrap())
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(page.items.len(), 2);
+    assert!(page.items.contains(&younger));
+    assert!(page.items.contains(&other));
+    assert!(claim(&store, &parked).await.is_none());
+    assert_eq!(
+        store
+            .claim_observed_command(
+                CommandClaimRequest {
+                    agent_id: parked.id.clone(),
+                    holder: "observed-worker".into(),
+                    now: NOW.into(),
+                    expires_at: "2026-09-05T00:00:30Z".into(),
+                },
+                &trigger.receipt.envelope.command_id,
+                trigger.revision,
+            )
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .reject_unclaimed_command(
+                &trigger.receipt.envelope.command_id,
+                trigger.revision,
+                CommandFailureCode::RuntimeUnavailable,
+                NOW.into(),
+            )
+            .await,
+        Err(CommandLedgerError::StaleClaim)
+    );
+    assert_eq!(
+        store
+            .get_command(&trigger.receipt.envelope.command_id)
+            .await
+            .unwrap(),
+        Some(trigger)
+    );
+    assert_eq!(
+        claim(&store, &unrelated).await.unwrap().receipt,
+        other.receipt
+    );
+}

@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/memory/revive_execution/rules.rs
++++ b/src/sandbox/store/memory/revive_execution/rules.rs
+@@ -104,1 +104,1 @@
+-        AgentStatus::Ready | AgentStatus::Starting => PublishedWake::Runnable,
++        AgentStatus::Ready => PublishedWake::Runnable,

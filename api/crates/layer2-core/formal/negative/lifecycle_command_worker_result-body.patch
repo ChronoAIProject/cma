@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/lifecycle_command_worker.rs
++++ b/src/sandbox/store/memory/lifecycle_command_worker.rs
+@@ -39,5 +39,5 @@
+     trigger: Option<CommandKey<'_>>,
+ ) -> bool {
+     (matches!(origin, Some(parked) if parked.id == command.id && parked.agent == command.agent))
+-        || matches!(trigger, Some(parked) if parked.id == command.id && parked.agent == command.agent)
++        || matches!(trigger, Some(parked) if parked.id == command.id)
+ }

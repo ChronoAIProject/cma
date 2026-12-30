@@ -1,8 +1,13 @@
+use super::super::super::lifecycle_command_origin::{
+    lifecycle_command_origin_matches, transfer_pause_command, LifecycleCommandOrigin,
+};
 use super::super::super::revive_authority::{
     fresh_revive, observed_revive_lease, revive_claim_lease, revive_generation,
 };
 use super::*;
-use crate::sandbox::agent_io::AdmissionReceipt;
+use crate::sandbox::agent_io::{
+    AdmissionReceipt, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
+};
 use crate::sandbox::SandboxRuntimeProvisionReservation;
 use cma_operation_runner::fenced_timeout::{
     Confirmed, OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
@@ -69,14 +74,111 @@ pub(in crate::sandbox::store::memory) fn stage_admission(
     };
     next.lifecycle.runtime_generation_high_water = generation;
     next.lifecycle.runtime_provision = Some(reservation);
+    let id = next.id.clone();
+    if let Some(trigger) = &trigger {
+        super::super::command_revival::park_native_trigger(candidate, trigger)?;
+    }
+    if let Some(pause) = previous.operation_lease() {
+        transfer_pause_commands(candidate, &id, pause, &context.lease)?;
+    }
     candidate.revive_authority.insert(
-        next.id.clone(),
+        id,
         MemoryReviveAuthority {
             context,
             trigger,
             cause: None,
         },
     );
+    Ok(())
+}
+
+/// Capture the actual command receipt while its native operation is still protected by the store lock.
+// formal: open — Select the immutable Message receipt from the numbered authority of the locked parent.
+pub(in crate::sandbox::store::memory) fn command_origin(
+    state: &State,
+    parent: &Sandbox,
+    record: &AdmittedAgentCommand,
+) -> Option<MemoryLifecycleCommandOrigin> {
+    if record.status != AgentResponseStatus::Queued
+        || !matches!(
+            record.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        )
+    {
+        return None;
+    }
+    retained_claim(parent)?;
+    let lease = state
+        .pause_authority
+        .get(&parent.id)
+        .and_then(|authority| authority.observed_lease(parent))
+        .or_else(|| {
+            state
+                .revive_authority
+                .get(&parent.id)
+                .and_then(|authority| authority.observed_lease(parent))
+        })?;
+    Some(MemoryLifecycleCommandOrigin {
+        sandbox_id: parent.id.clone(),
+        receipt: record.receipt.clone(),
+        operation_id: lease.op_id.clone(),
+        originating_fence: lease.originating_fence(),
+        kind: lease.op_kind,
+    })
+}
+
+impl MemoryLifecycleCommandOrigin {
+    // formal: no decision — Borrow the fields of the stored origin.
+    fn coordinates(&self) -> LifecycleCommandOrigin<'_> {
+        LifecycleCommandOrigin {
+            sandbox: self.sandbox_id.as_str(),
+            operation: self.operation_id.as_str(),
+            fence: self.originating_fence,
+            kind: self.kind,
+        }
+    }
+
+    pub(in crate::sandbox::store::memory) fn matches(
+        &self,
+        sandbox: &SandboxId,
+        lease: &ActiveOpLease,
+    ) -> bool {
+        lifecycle_command_origin_matches(self.coordinates(), sandbox.as_str(), lease)
+    }
+}
+
+// formal: open — Transfer exactly the matching sidecars in the cloned candidate using transfer_pause_command.
+fn transfer_pause_commands(
+    candidate: &mut State,
+    id: &SandboxId,
+    pause: &ActiveOpLease,
+    revive: &ActiveOpLease,
+) -> Result<(), SandboxStoreError> {
+    for (id_key, origin) in &mut candidate.lifecycle_command_origins {
+        if let Some(next) = transfer_pause_command(origin.coordinates(), id.as_str(), pause, revive)
+        {
+            let record = candidate
+                .agent_commands
+                .get(id_key)
+                .ok_or(SandboxStoreError::Conflict)?;
+            if record.receipt != origin.receipt
+                || &record.receipt.envelope.command_id != id_key
+                || !matches!(
+                    record.status,
+                    AgentResponseStatus::Queued | AgentResponseStatus::Cancelled
+                )
+                || record.work != Default::default()
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            record
+                .validate()
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            origin.operation_id = next.operation.to_owned();
+            origin.originating_fence = next.fence;
+            origin.kind = next.kind;
+        }
+    }
     Ok(())
 }
 
@@ -126,7 +228,8 @@ impl InMemorySandboxStore {
         member: &str,
     ) -> Result<NumberedReviveClaim, SandboxStoreError> {
         use super::super::super::pause_authority::{
-            advance_expired_pause_lease, lookup_pause_lease, PauseLeaseAdvance, PauseLeaseLookup,
+            advance_expired_pause_lease, install_numbered_claim_lease, lookup_pause_lease,
+            PauseLeaseAdvance, PauseLeaseLookup,
         };
 
         if member.is_empty() {
@@ -167,8 +270,8 @@ impl InMemorySandboxStore {
             }
             PauseLeaseAdvance::Install(lease) => lease,
         };
-        current.lifecycle.op_lease = Some(successor.clone());
-        Ok(NumberedReviveClaim::Applied(successor))
+        let applied = install_numbered_claim_lease(&mut current.lifecycle.op_lease, successor);
+        Ok(NumberedReviveClaim::Applied(applied))
     }
 
     /// Set the rollback phase and first cause on the current numbered Revive.
@@ -230,4 +333,4 @@ impl InMemorySandboxStore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::sandbox::store::memory) mod tests;

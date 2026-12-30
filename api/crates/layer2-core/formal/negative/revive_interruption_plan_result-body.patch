@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
+@@ -56,7 +56,7 @@
+     }
+     match command.status {
+         AgentResponseStatus::Cancelled => WakeInterruption::PreserveCancellation,
+-        AgentResponseStatus::Queued if command.revision > 0 && command.cursor <= cutoff => {
++        AgentResponseStatus::Queued if command.revision > 0 && command.cursor < cutoff => {
+             match command.revision.checked_add(1) {
+                 Some(revision) => WakeInterruption::Cancel { revision },
+                 None => WakeInterruption::RevisionOverflow,

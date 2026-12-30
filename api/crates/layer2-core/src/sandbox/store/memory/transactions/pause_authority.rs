@@ -243,6 +243,36 @@ pub fn advance_expired_pause_lease(
     }
 }
 
+/// Install all eight stored fields and return the admitted successor.
+#[cfg_attr(verus_keep_ghost, verus_spec(applied => ensures numbered_claim_install_result(&successor, *final(slot), &applied)))]
+pub fn install_numbered_claim_lease(
+    slot: &mut Option<ActiveOpLease>,
+    successor: ActiveOpLease,
+) -> ActiveOpLease {
+    *slot = Some(successor.copy_exact());
+    successor
+}
+
+#[cfg(test)]
+#[test]
+fn numbered_claim_installs_and_returns_the_same_successor() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+
+    for kind in [MajorOpKind::PauseSandbox, MajorOpKind::ReviveSandbox] {
+        let incumbent =
+            ActiveOpLease::successor(None, "operation".into(), kind, "old".into(), 1_000).unwrap();
+        let mut successor = incumbent.take_over("next".into(), 6_000).unwrap();
+        successor.phase = OpExecPhase::FencingRollback;
+        let expected = successor.clone();
+        let mut slot = Some(incumbent);
+        let returned = install_numbered_claim_lease(&mut slot, successor);
+        assert_eq!(slot, Some(expected.clone()));
+        assert_eq!(returned, expected);
+        assert_eq!(returned.op_fence, 2);
+        assert_eq!(returned.originating_fence(), 1);
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn pause_authority_requires_the_original_boot_and_fence() {

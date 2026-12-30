@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules_spec.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules_spec.rs
+@@ -28,7 +28,7 @@
+             WakeInterruption::RevisionOverflow => unexecuted && queued && within_cutoff
+                 && command.revision == u64::MAX,
+             WakeInterruption::Cancel { revision } => unexecuted && queued && within_cutoff
+-                && revision as int == command.revision as int + 1,
++                && revision as int >= command.revision as int + 1,
+         }
+     }
+ }

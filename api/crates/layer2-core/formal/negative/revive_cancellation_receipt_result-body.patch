@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/memory/revive_execution/rules.rs
++++ b/src/sandbox/store/memory/revive_execution/rules.rs
+@@ -128,1 +128,1 @@
+-    wake.command == command && revision.checked_add(1) == Some(wake.revision) && order > wake.order
++    wake.command == command && revision.checked_add(1) == Some(wake.revision) && order >= wake.order

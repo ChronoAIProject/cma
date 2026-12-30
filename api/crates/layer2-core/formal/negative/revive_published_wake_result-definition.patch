@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/memory/revive_execution/rules_spec.rs
++++ b/src/sandbox/store/memory/revive_execution/rules_spec.rs
+@@ -63,1 +63,1 @@
+-    &&& (result is Runnable <==> status is Ready || status is Starting)
++    &&& (status is Starting || (result is Runnable <==> status is Ready))

@@ -192,3 +192,9 @@ mod placement_edges;
 mod command_funding;
 #[path = "boundary/command_lease.rs"]
 mod command_lease;
+
+#[path = "boundary/lifecycle_command_worker.rs"]
+mod lifecycle_command_worker;
+
+#[path = "boundary/revive_interruption.rs"]
+mod revive_interruption;

@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules_spec.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules_spec.rs
+@@ -10,7 +10,7 @@
+             &&& (facts.1 == MajorOpKind::StopAgent || facts.1 == MajorOpKind::DeleteAgent)
+             &&& facts.7 == OpExecPhase::Executing
+             &&& facts.0.len() > 0
+-            &&& previous_fence < facts.2
++            &&& previous_fence <= facts.2
+         };
+         if eligible { result == lease } else { result.is_none() }
+     }

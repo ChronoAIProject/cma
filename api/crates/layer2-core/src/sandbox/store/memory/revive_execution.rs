@@ -1,19 +1,22 @@
+use super::super::pause_authority::{lookup_pause_lease, PauseLeaseLookup};
 use super::super::revive_terminal_rules::{
     revive_reservation_matches, revive_rollback_roster, RollbackAgent, RollbackRoster,
 };
 use super::*;
-use crate::sandbox::agent_io::{
-    AdmissionReceipt, AgentCommand, AgentResponseStatus, CommandFailureCode,
-};
+use crate::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{prepare_retained_revive_rollback, MAX_SANDBOX_LIFECYCLE_AGENTS};
 use crate::sandbox::RuntimeBinding;
+use commands::{settle_revive_commands, ReviveCommandOutcome};
+
+mod commands;
 use cma_operation_runner::fenced_timeout::{
     revive::ConfirmedReviveStop,
     revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
     Confirmed, OperationContext, OperationResource, QuiescenceProof, QuiescenceTarget,
     RollbackCause,
 };
+pub(super) use commands::{release_pause_commands, settle_published_revive_commands};
 
 #[derive(Clone)]
 pub(in crate::sandbox::store) struct MemoryReviveRollback {
@@ -66,12 +69,11 @@ impl InMemorySandboxStore {
         let Some(current) = state.sandboxes.get(&ctx.sandbox_id) else {
             return Ok(Confirmed::Superseded);
         };
-        let Some(lease) = current.operation_lease() else {
-            return Ok(Confirmed::Superseded);
+        let lease = match lookup_pause_lease(&ctx.lease, current.operation_lease()) {
+            PauseLeaseLookup::Missing => return Ok(Confirmed::Superseded),
+            PauseLeaseLookup::StaleFence => return Ok(Confirmed::StaleFence),
+            PauseLeaseLookup::Current(lease) => lease,
         };
-        if lease.op_fence != ctx.lease.op_fence {
-            return Ok(Confirmed::StaleFence);
-        }
         if current.status == SandboxStatus::Paused
             && lease.renews(&ctx.lease)
             && state
@@ -151,9 +153,16 @@ impl InMemorySandboxStore {
         next.lifecycle.committed_revive_failure = Some((lease.op_fence, result_code));
         validate_revive_rollback_agents(&state, current)?;
         let mut candidate = state.clone();
-        if let Some(trigger) = &authority.trigger {
-            settle_revive_trigger(&mut candidate, current, trigger, failure_code, at)?;
-        }
+        settle_revive_commands(
+            &mut candidate,
+            current,
+            lease,
+            authority,
+            ReviveCommandOutcome::RolledBack(CommandFailure {
+                code: failure_code,
+                at: at.into(),
+            }),
+        )?;
         save_record!(
             candidate,
             sandboxes,
@@ -221,80 +230,6 @@ fn validate_revive_rollback_agents(
         RollbackRoster::TooManyPaused(_) => Err(SandboxStoreError::Corrupt(
             "too many Agents for retained Revive".into(),
         )),
-    }
-}
-
-// formal: open — Bind one ledger row and its cancellation evidence to the immutable admitted trigger receipt.
-fn settle_revive_trigger(
-    state: &mut State,
-    sandbox: &Sandbox,
-    trigger: &AdmissionReceipt,
-    failure_code: CommandFailureCode,
-    at: &str,
-) -> Result<(), SandboxStoreError> {
-    let id = &trigger.envelope.command_id;
-    let command = state
-        .agent_commands
-        .get(id)
-        .ok_or(SandboxStoreError::Conflict)?;
-    if command.receipt != *trigger
-        || !matches!(trigger.envelope.command, AgentCommand::Message { .. })
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if command.status == AgentResponseStatus::Cancelled {
-        let receipt = state
-            .queued_cancellations
-            .values()
-            .find_map(|cancellation| {
-                if cancellation.target.source_command_id != *id
-                    || cancellation.target.expected_command_revision.checked_add(1)
-                        != Some(command.revision)
-                {
-                    return None;
-                }
-                let record = state.agent_commands.get(&cancellation.command_id)?;
-                (record.receipt.agent_order > command.receipt.agent_order)
-                    .then_some((cancellation, record))
-            });
-        if let Some((cancellation, record)) = receipt {
-            return cancellation
-                .validate_response(record, command)
-                .map_err(command_error);
-        }
-        return Err(SandboxStoreError::Conflict);
-    }
-    let agent = state
-        .agents
-        .get(&trigger.envelope.agent_id)
-        .ok_or(SandboxStoreError::Conflict)?;
-    if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut failed = command.clone();
-    failed
-        .reject_unclaimed(command.revision, failure_code, at.to_owned())
-        .map_err(command_error)?;
-    failed.validate().map_err(command_error)?;
-    if let Some(lane) = state.agent_command_orders.get_mut(&agent.id) {
-        if lane
-            .lease
-            .as_ref()
-            .is_some_and(|lease| lease.claim.command_id == *id)
-        {
-            lane.lease = None;
-        }
-    }
-    state.agent_commands.insert(id.clone(), failed);
-    Ok(())
-}
-
-// formal: open — Map ledger corruption separately from failed write preconditions.
-fn command_error(error: crate::sandbox::agent_io::CommandLedgerError) -> SandboxStoreError {
-    use crate::sandbox::agent_io::CommandLedgerError;
-    match error {
-        CommandLedgerError::Corrupt => SandboxStoreError::Corrupt(error.to_string()),
-        _ => SandboxStoreError::Conflict,
     }
 }
 

@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
+@@ -19,7 +19,7 @@
+         MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+     ) && matches!(observed.phase, OpExecPhase::Executing)
+         && !observed.id.is_empty()
+-        && observed.fence > previous_fence
++        && observed.fence >= previous_fence
+     {
+         Some(lease)
+     } else {

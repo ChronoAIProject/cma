@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_command_origin_spec.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_command_origin_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    result <==> parked_command_origin(origin) == numbered_command_origin(sandbox, lease)
++    result ==> parked_command_origin(origin) == numbered_command_origin(sandbox, lease)
+ }

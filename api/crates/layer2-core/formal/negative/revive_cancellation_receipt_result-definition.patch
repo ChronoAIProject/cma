@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/revive_execution/rules_spec.rs
++++ b/src/sandbox/store/memory/revive_execution/rules_spec.rs
+@@ -70,2 +70,2 @@
+-    accepted <==> wake.command@ == command@ && wake.revision as int == revision as int + 1
+-        && wake.order < order
++    (!accepted && wake.revision == u64::MAX) || (accepted <==> wake.command@ == command@
++        && wake.revision as int == revision as int + 1 && wake.order < order)

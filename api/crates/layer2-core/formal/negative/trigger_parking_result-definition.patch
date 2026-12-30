@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_command_origin_spec.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_command_origin_spec.rs
+@@ -28,3 +28,3 @@
+                 Some(held) if held.command@ == command.id@ => if matching_trigger_claim(held, command.lease) {
+-                    result == TriggerParking::Park { revision: (command.revision + 1) as u64, clear_lane: true }
++                    result is Park
+                 } else {

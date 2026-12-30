@@ -12,6 +12,8 @@ use crate::sandbox::{AgentStatus, AgentStopReason, SandboxStatus, WorkspaceStatu
 use layer3_adapter::wire::v4::{PurgeAgentSlotResponse, StopAgentResponse};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod revive_interruption;
+
 #[async_trait]
 impl AgentControlStore for InMemorySandboxStore {
     async fn begin_agent_worktree_recovery(
@@ -97,13 +99,16 @@ fn stage_agent_stop(
     }
     let route = format!("agent-stop-{}", request.reason.as_str());
     let lease = control_lease(state, &current, &route, MajorOpKind::StopAgent)?;
+    let previous_fence = current.operation_fence();
     let mut next = current;
     next.request_stop(request.reason, request.requested_at)
         .map_err(|_| AgentControlStoreError::Conflict)?;
     next.work.next_fence = lease.op_fence + 1;
     next.hydrate_operation_lease(Some(lease));
+    let interrupted = revive_interruption::stage(state, previous_fence, &next)?;
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
+    revive_interruption::install(state, interrupted);
     state.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
 }
@@ -202,14 +207,17 @@ pub(super) fn stage_workspace_removal_delete(
         }
     }
     let lease = control_lease(state, &current, "agent-delete", MajorOpKind::DeleteAgent)?;
+    let previous_fence = current.operation_fence();
     let mut next = current;
     next.request_delete(request.requested_at)
         .map_err(|_| AgentControlStoreError::Conflict)?;
     next.requested_stop_reason = None;
     next.work.next_fence = lease.op_fence + 1;
     next.hydrate_operation_lease(Some(lease));
+    let interrupted = revive_interruption::stage(state, previous_fence, &next)?;
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
+    revive_interruption::install(state, interrupted);
     state.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
 }

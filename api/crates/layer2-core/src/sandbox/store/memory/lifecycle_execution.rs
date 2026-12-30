@@ -253,6 +253,7 @@ impl InMemorySandboxStore {
             .insert(current.id.clone(), (observed, cause));
         candidate.pause_parking.remove(&current.id);
         candidate.pause_authority.remove(&current.id);
+        super::revive_execution::release_pause_commands(&mut candidate, &current.id, lease);
         if !lifecycle_lease_is_current(lease.observe())? {
             return Ok(Confirmed::Superseded);
         }
@@ -372,6 +373,9 @@ impl InMemorySandboxStore {
                     if revive_restore_pin(restore, &lease.op_id) {
                         return Err(SandboxStoreError::Conflict);
                     }
+                    super::revive_execution::settle_published_revive_commands(
+                        &mut candidate, current, lease, &mutation.appended_at,
+                    )?;
                 }
             }
             // The event time can predate publication. Sample custody while

@@ -1,0 +1,67 @@
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("revive_interruption_rules_spec.rs");
+
+/// Select the current newly admitted destructive control for the durable interruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_interruption_control_result(previous_fence, lease, result)))]
+pub fn revive_interruption_control(
+    previous_fence: u64,
+    lease: Option<&ActiveOpLease>,
+) -> Option<&ActiveOpLease> {
+    let lease = lease?;
+    let observed = lease.observe();
+    if matches!(
+        observed.kind,
+        MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+    ) && matches!(observed.phase, OpExecPhase::Executing)
+        && !observed.id.is_empty()
+        && observed.fence > previous_fence
+    {
+        Some(lease)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WakeInterruptionCommand {
+    pub status: AgentResponseStatus,
+    pub revision: u64,
+    pub cursor: u64,
+    pub lease: bool,
+    pub dispatch: bool,
+    pub failure: bool,
+    pub observation: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WakeInterruption {
+    PreserveCancellation,
+    Refuse,
+    RevisionOverflow,
+    Cancel { revision: u64 },
+}
+
+/// Preserve an existing cancellation, otherwise cancel only an unexecuted command covered by the cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_interruption_plan_result(command, cutoff, result)))]
+pub fn revive_interruption_plan(command: WakeInterruptionCommand, cutoff: u64) -> WakeInterruption {
+    if command.lease || command.dispatch || command.failure || command.observation {
+        return WakeInterruption::Refuse;
+    }
+    match command.status {
+        AgentResponseStatus::Cancelled => WakeInterruption::PreserveCancellation,
+        AgentResponseStatus::Queued if command.revision > 0 && command.cursor <= cutoff => {
+            match command.revision.checked_add(1) {
+                Some(revision) => WakeInterruption::Cancel { revision },
+                None => WakeInterruption::RevisionOverflow,
+            }
+        }
+        _ => WakeInterruption::Refuse,
+    }
+}

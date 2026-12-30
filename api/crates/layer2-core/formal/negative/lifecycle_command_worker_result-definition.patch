@@ -1,0 +1,10 @@
+--- a/src/sandbox/store/memory/lifecycle_command_worker_spec.rs
++++ b/src/sandbox/store/memory/lifecycle_command_worker_spec.rs
+@@ -17,6 +17,6 @@
+     pub open spec fn lifecycle_command_worker_result(
+         command: CommandKey, origin: Option<CommandKey>, trigger: Option<CommandKey>, result: bool,
+     ) -> bool {
+-        result <==> worker_key_matches(command, origin) || worker_key_matches(command, trigger)
++        result <==> worker_key_matches(command, origin) || (trigger matches Some(parked) && parked.id@ == command.id@)
+     }
+ }

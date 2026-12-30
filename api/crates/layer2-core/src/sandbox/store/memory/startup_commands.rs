@@ -40,7 +40,7 @@ fn stage_bound_command(
     }
     .map_err(invalid)?;
     let CommandReservationResult::Created(command) =
-        super::agent_commands::reserve(state, &request).map_err(invalid)?
+        super::agent_commands::reserve_for_startup(state, &request).map_err(invalid)?
     else {
         return Err(SandboxStoreError::Conflict);
     };
@@ -364,7 +364,7 @@ fn stage_first_command(
     };
     request.validate().map_err(command_error)?;
     let CommandReservationResult::Created(record) =
-        super::agent_commands::reserve(state, &request).map_err(command_error)?
+        super::agent_commands::reserve_for_startup(state, &request).map_err(command_error)?
     else {
         return Err(SandboxStoreError::Conflict);
     };

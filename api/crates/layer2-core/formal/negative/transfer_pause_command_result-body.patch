@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_command_origin.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_command_origin.rs
+@@ -53,3 +53,3 @@
+             operation: admitted.id,
+-            fence: admitted.origin,
++            fence: original.origin,
+             kind: admitted.kind,

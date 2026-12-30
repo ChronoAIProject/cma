@@ -117,4 +117,7 @@ pub fn check_grant_disabled() {
 }
 
 include!("revive_authority_client.rs");
+include!("lifecycle_command_origin_client.rs");
+include!("lifecycle_command_worker_client.rs");
 include!("revive_terminal_client.rs");
+include!("revive_interruption_client.rs");

@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/revive_execution/rules_spec.rs
++++ b/src/sandbox/store/memory/revive_execution/rules_spec.rs
+@@ -79,1 +79,1 @@
+-    accepted <==> (receipt.sandbox@, receipt.operation@, receipt.origin_fence)
++    (!(accepted) && receipt.cutoff == cursor) || (accepted <==> (receipt.sandbox@, receipt.operation@, receipt.origin_fence)
+@@ -84,1 +84,1 @@
+-        && cursor <= receipt.cutoff
++        && cursor <= receipt.cutoff)

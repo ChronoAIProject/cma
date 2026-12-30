@@ -58,4 +58,30 @@ pub open spec fn revive_roster_result(
     }
 }
 
+
+pub open spec fn revive_published_wake_result(status: AgentStatus, result: PublishedWake) -> bool {
+    &&& (result is Runnable <==> status is Ready || status is Starting)
+    &&& (result is AgentUnavailable <==> status is Failed)
+}
+
+pub open spec fn revive_cancellation_receipt_result(
+    wake: CancelledWake<'_>, command: &str, revision: u64, order: u64, accepted: bool,
+) -> bool {
+    accepted <==> wake.command@ == command@ && wake.revision as int == revision as int + 1
+        && wake.order < order
+}
+
+
+pub open spec fn revive_interruption_result(
+    receipt: ReviveWakeInterruption<'_>, sandbox: &str, operation: &str, origin: u64,
+    revision: u64, cursor: u64, accepted: bool,
+) -> bool {
+    accepted <==> (receipt.sandbox@, receipt.operation@, receipt.origin_fence)
+        == (sandbox@, operation@, origin)
+        && receipt.prior_revision as int + 1 == revision as int
+        && receipt.control@.len() > 0 && receipt.fence != 0
+        && (receipt.kind is StopAgent || receipt.kind is DeleteAgent)
+        && cursor <= receipt.cutoff
+}
+
 }

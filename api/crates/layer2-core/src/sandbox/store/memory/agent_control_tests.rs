@@ -125,3 +125,105 @@ fn claim_control(store: &InMemorySandboxStore, mut agent: Agent, worker: &str) -
     replace_agent(store, agent.clone());
     (agent, appended_at)
 }
+
+#[tokio::test]
+async fn stop_and_delete_cancel_exact_revive_commands_with_their_control_witness() {
+    use super::transactions::revive_admission::tests::reserve_message;
+    use crate::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use crate::sandbox::lifecycle::MajorOpKind;
+    use crate::sandbox::runtime_update_lifecycle_tests::pause;
+    use crate::sandbox::runtime_update_test_support::{home, native};
+    use crate::sandbox::store::{
+        SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+    };
+    use crate::sandbox::SandboxReviveCause;
+
+    for kind in [MajorOpKind::StopAgent, MajorOpKind::DeleteAgent] {
+        let store = ready_store(1).await;
+        let agent = created(
+            store
+                .admit_agent(admission("revive-control"))
+                .await
+                .unwrap(),
+        )
+        .agent;
+        assert_eq!(agent.status, AgentStatus::Starting);
+        let mut parent = native();
+        parent.id = agent.sandbox_id.clone();
+        parent.lifecycle.home = Some(Box::new(home(&parent.id)));
+        pause(&mut parent);
+        parent.revision = 1;
+        parent.validate().unwrap();
+        store
+            .lock()
+            .sandboxes
+            .insert(parent.id.clone(), parent.clone());
+
+        let trigger = reserve_message(&store, &parent, &agent, "explicit-trigger").await;
+        let untouched = reserve_message(&store, &parent, &agent, "ordinary-before-revive").await;
+        let SandboxLifecycleCommandResult::Accepted(outcome) = store
+            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+                parent.id.clone(),
+                parent.owner.clone(),
+                NOW.into(),
+                SandboxReviveCause::ExplicitRequest,
+            ))
+            .await
+            .unwrap()
+        else {
+            panic!("retained Revive was refused");
+        };
+        let in_revive = reserve_message(&store, &outcome.sandbox, &agent, "held-in-revive").await;
+        store
+            .lock()
+            .revive_authority
+            .get_mut(&parent.id)
+            .unwrap()
+            .trigger = Some(trigger.clone());
+        let revive = outcome.sandbox.in_flight_operation().unwrap();
+        let scheduled = if kind == MajorOpKind::StopAgent {
+            store
+                .schedule_agent_stop(stop_request(&agent, AgentStopReason::Owner))
+                .await
+        } else {
+            store.schedule_agent_delete(delete_request(&agent)).await
+        }
+        .unwrap()
+        .into_agent();
+
+        let control = scheduled.operation_lease().unwrap();
+        let state = store.lock();
+        for receipt in [&trigger, &in_revive] {
+            let id = &receipt.envelope.command_id;
+            let cancelled = &state.agent_commands[id];
+            let witness = &state.revive_command_interruptions[id];
+            assert_eq!(cancelled.status, AgentResponseStatus::Cancelled);
+            assert_eq!(cancelled.revision, witness.prior_revision + 1);
+            assert_eq!(&cancelled.receipt, receipt);
+            assert_eq!(&witness.receipt, receipt);
+            assert_eq!(witness.sandbox_id, parent.id);
+            assert_eq!(witness.revive_operation_id, revive.op_id);
+            assert_eq!(witness.revive_originating_fence, revive.originating_fence());
+            assert_eq!(witness.control_operation_id, control.op_id);
+            assert_eq!(witness.control_kind, kind);
+            assert_eq!(witness.control_fence, control.op_fence);
+            assert_eq!(witness.cutoff_seq, scheduled.conversation.last_seq);
+        }
+        let untouched = &untouched.envelope.command_id;
+        assert_eq!(
+            state.agent_commands[untouched].status,
+            AgentResponseStatus::Queued
+        );
+        assert!(!state.revive_command_interruptions.contains_key(untouched));
+        drop(state);
+        assert_eq!(
+            store
+                .get_command(&trigger.envelope.command_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .revision,
+            2,
+        );
+    }
+}

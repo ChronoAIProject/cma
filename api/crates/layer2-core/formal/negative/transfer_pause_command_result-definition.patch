@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_command_origin_spec.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_command_origin_spec.rs
+@@ -32,3 +32,3 @@
+     {
+-        result is Some && parked_command_origin(result->Some_0) == numbered_command_origin(sandbox, revive)
++        result is None || parked_command_origin(result->Some_0) == numbered_command_origin(sandbox, revive)
+     } else {

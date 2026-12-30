@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_command_origin.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_command_origin.rs
+@@ -127,3 +127,3 @@
+     TriggerParking::Park {
+-        revision: command.revision + 1,
++        revision: command.revision,
+         clear_lane,

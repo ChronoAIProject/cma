@@ -1,4 +1,4 @@
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -89,6 +89,85 @@ pub fn revive_rollback_roster(
     RollbackRoster::Eligible
 }
 
+/// The runnable, failed or refused outcome of a parked wake after Revive.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublishedWake {
+    Runnable,
+    AgentUnavailable,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_published_wake_result(status, result)))]
+pub fn revive_published_wake(status: AgentStatus) -> PublishedWake {
+    match status {
+        AgentStatus::Ready | AgentStatus::Starting => PublishedWake::Runnable,
+        AgentStatus::Failed => PublishedWake::AgentUnavailable,
+        _ => PublishedWake::Refused,
+    }
+}
+
+/// The stored command identity and ledger position of one response.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CancelledWake<'a> {
+    pub command: &'a str,
+    pub revision: u64,
+    pub order: u64,
+}
+
+/// A cancellation must name this command, advance its preceding revision once
+/// and have a later order than the cancelled command.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_cancellation_receipt_result(wake, command, revision, order, accepted)))]
+pub fn revive_cancellation_receipt_matches(
+    wake: CancelledWake<'_>,
+    command: &str,
+    revision: u64,
+    order: u64,
+) -> bool {
+    wake.command == command && revision.checked_add(1) == Some(wake.revision) && order > wake.order
+}
+
+/// The Revive identity and command cursor retained when a control interrupts a parked wake.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveWakeInterruption<'a> {
+    pub sandbox: &'a str,
+    pub operation: &'a str,
+    pub origin_fence: u64,
+    pub prior_revision: u64,
+    pub control: &'a str,
+    pub kind: MajorOpKind,
+    pub fence: u64,
+    pub cutoff: u64,
+}
+
+/// The current rollback may reuse only a control receipt that already
+/// cancelled this exact command in the same original Revive operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_interruption_result(receipt, sandbox, operation, origin, revision, cursor, accepted),
+))]
+pub fn revive_interruption_matches(
+    receipt: ReviveWakeInterruption<'_>,
+    sandbox: &str,
+    operation: &str,
+    origin: u64,
+    revision: u64,
+    cursor: u64,
+) -> bool {
+    receipt.sandbox == sandbox
+        && receipt.operation == operation
+        && receipt.origin_fence == origin
+        && receipt.prior_revision.checked_add(1) == Some(revision)
+        && !receipt.control.is_empty()
+        && matches!(
+            receipt.kind,
+            MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+        )
+        && receipt.fence > 0
+        && receipt.cutoff >= cursor
+}
+
 #[cfg(test)]
 #[test]
 fn revive_rollback_reservation_and_roster_require_exact_admission() {
@@ -143,4 +222,72 @@ fn revive_rollback_reservation_and_roster_require_exact_admission() {
         revive_rollback_roster("parent", &[foreign, paused], 1),
         RollbackRoster::ForeignPaused(0)
     );
+}
+
+#[cfg(test)]
+#[test]
+fn revive_command_settlement_respects_agent_status_and_exact_cancellation() {
+    assert_eq!(
+        revive_published_wake(AgentStatus::Ready),
+        PublishedWake::Runnable
+    );
+    assert_eq!(
+        revive_published_wake(AgentStatus::Starting),
+        PublishedWake::Runnable
+    );
+    assert_eq!(
+        revive_published_wake(AgentStatus::Failed),
+        PublishedWake::AgentUnavailable
+    );
+    assert_eq!(
+        revive_published_wake(AgentStatus::Paused),
+        PublishedWake::Refused
+    );
+
+    let wake = CancelledWake {
+        command: "wake",
+        revision: 3,
+        order: 2,
+    };
+    assert!(revive_cancellation_receipt_matches(wake, "wake", 2, 3));
+    assert!(!revive_cancellation_receipt_matches(wake, "other", 2, 3));
+    assert!(!revive_cancellation_receipt_matches(wake, "wake", 1, 3));
+    assert!(!revive_cancellation_receipt_matches(wake, "wake", 2, 2));
+    assert!(!revive_cancellation_receipt_matches(
+        wake,
+        "wake",
+        u64::MAX,
+        3
+    ));
+}
+
+#[cfg(test)]
+#[test]
+fn revive_interruption_keeps_only_the_exact_control_and_origin() {
+    let stopped = ReviveWakeInterruption {
+        sandbox: "sandbox",
+        operation: "revive",
+        origin_fence: 4,
+        prior_revision: 11,
+        control: "stop",
+        kind: MajorOpKind::StopAgent,
+        fence: 6,
+        cutoff: 12,
+    };
+    assert!(revive_interruption_matches(
+        stopped, "sandbox", "revive", 4, 12, 12
+    ));
+    assert!(!revive_interruption_matches(
+        stopped, "sandbox", "revive", 5, 12, 12
+    ));
+    assert!(!revive_interruption_matches(
+        stopped, "sandbox", "revive", 4, 12, 13
+    ));
+    let forged = ReviveWakeInterruption {
+        kind: MajorOpKind::StartAgent,
+        ..stopped
+    };
+    assert!(!revive_interruption_matches(
+        forged, "sandbox", "revive", 4, 12, 12
+    ));
 }

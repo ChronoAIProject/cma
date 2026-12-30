@@ -146,4 +146,12 @@ pub open spec fn pause_lease_lookup_result(
     }
 }
 
+pub open spec fn numbered_claim_install_result(
+    successor: &ActiveOpLease, slot: Option<ActiveOpLease>, applied: &ActiveOpLease,
+) -> bool {
+    lease_facts(applied) == lease_facts(successor)
+        && slot is Some
+        && lease_facts(&slot->Some_0) == lease_facts(successor)
+}
+
 } // verus!

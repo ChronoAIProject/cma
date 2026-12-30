@@ -252,4 +252,12 @@ pub fn check_pause_lease_lookup(expected: &ActiveOpLease, renewed: &ActiveOpLeas
     assert(same == PauseLeaseLookup::Current(renewed));
 }
 
+pub fn check_numbered_claim_install(mut slot: Option<ActiveOpLease>, successor: ActiveOpLease) {
+    let ghost before = lease_facts(&successor);
+    let applied = install_numbered_claim_lease(&mut slot, successor);
+    assert(slot is Some); // checks numbered_claim_install_result with check_numbered_claim_install in numbered_claim_installs_and_returns_the_same_successor
+    assert(lease_facts(&slot->Some_0) == before);
+    assert(lease_facts(&applied) == before);
+}
+
 } // verus!

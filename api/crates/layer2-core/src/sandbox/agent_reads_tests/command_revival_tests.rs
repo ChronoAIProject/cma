@@ -13,16 +13,44 @@ async fn pending() -> (
     Agent,
     AdmittedAgentCommand,
 ) {
+    pending_with_command_lease(false).await
+}
+
+async fn pending_with_command_lease(
+    keep_lease: bool,
+) -> (
+    Arc<InMemorySandboxStore>,
+    ResourceAccessService,
+    Arc<Authority>,
+    Agent,
+    AdmittedAgentCommand,
+) {
     let (store, access, authority, mut agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
     grant(&store, ShareMode::OrgRoles).await;
-    let claimed = claim(&store, &agent, "admin").await;
-    store
-        .release_command_claim(
-            &claimed.work.lease.as_ref().unwrap().claim,
-            crate::now_rfc3339(),
-        )
-        .await
-        .unwrap();
+    let claimed = if keep_lease {
+        queue(&store, &agent, "admin", "execution").await;
+        let now = SystemTime::now();
+        store
+            .claim_next_command(CommandClaimRequest {
+                agent_id: agent.id.clone(),
+                holder: "expired-worker".into(),
+                now: crate::rfc3339_at(now - Duration::from_secs(10)),
+                expires_at: crate::rfc3339_at(now - Duration::from_secs(5)),
+            })
+            .await
+            .unwrap()
+            .unwrap()
+    } else {
+        let claimed = claim(&store, &agent, "admin").await;
+        store
+            .release_command_claim(
+                &claimed.work.lease.as_ref().unwrap().claim,
+                crate::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+        claimed
+    };
     let command = store
         .get_command(&claimed.receipt.envelope.command_id)
         .await
@@ -147,7 +175,13 @@ async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old
 async fn native_message_wake_returns_the_exact_numbered_admission() {
     use crate::sandbox::runtime_update_test_support::{home, native};
 
-    let (store, access, _, agent, command) = pending().await;
+    let (store, access, _, agent, command) = pending_with_command_lease(true).await;
+    let expired = command
+        .work
+        .lease
+        .as_ref()
+        .expect("the original command lease");
+    assert!(!expired.live_at(&crate::now_rfc3339()));
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
     parent.lifecycle.home = Some(Box::new(home(&parent.id)));
@@ -176,13 +210,14 @@ async fn native_message_wake_returns_the_exact_numbered_admission() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(outcome.sandbox)
     );
-    assert_eq!(
-        store
-            .get_command(&command.receipt.envelope.command_id)
-            .await
-            .unwrap(),
-        Some(command)
-    );
+    let parked = store
+        .get_command(&command.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(parked.receipt, command.receipt);
+    assert_eq!(parked.revision, command.revision + 1);
+    assert!(parked.work.lease.is_none());
 }
 
 #[tokio::test]

@@ -1,14 +1,59 @@
 use async_trait::async_trait;
 
 use crate::sandbox::agent_io::{
-    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, AgentCommandWorkerStore,
-    CommandClaim, CommandClaimRequest, CommandFailureCode, CommandLedgerError,
+    command_ready_for_claim, AdmissionReceipt, AdmittedAgentCommand, AgentCommand,
+    AgentCommandWorkerStore, CommandClaim, CommandClaimRequest, CommandFailureCode,
+    CommandLedgerError,
 };
-use crate::sandbox::store::InMemorySandboxStore;
+use crate::sandbox::store::{
+    lifecycle_command_worker::{lifecycle_command_held, pause_command_worker_lease, CommandKey},
+    InMemorySandboxStore,
+};
 
 #[cfg(test)]
 #[path = "agent_command_order_tests.rs"]
 mod order_tests;
+
+// formal: no decision — Borrow the exact two IDs from the immutable admission receipt.
+fn command_key(receipt: &AdmissionReceipt) -> CommandKey<'_> {
+    CommandKey {
+        id: receipt.envelope.command_id.as_str(),
+        agent: receipt.envelope.agent_id.as_str(),
+    }
+}
+
+// formal: blocked — The locked memory maps supply actual parent, command origin and trigger rows. | lifecycle_command_worker::pause_command_worker_lease | lifecycle_command_worker::lifecycle_command_held | revive_authority::observed_revive_lease | lifecycle_command_origin::lifecycle_command_origin_matches
+fn held_for_lifecycle(state: &super::State, record: &AdmittedAgentCommand) -> bool {
+    if record.status.is_terminal() {
+        return false;
+    }
+    let envelope = &record.receipt.envelope;
+    let Some(parent) = state
+        .agents
+        .get(&envelope.agent_id)
+        .and_then(|agent| state.sandboxes.get(&agent.sandbox_id))
+    else {
+        return false;
+    };
+    let revive = state
+        .revive_authority
+        .get(&parent.id)
+        .and_then(|authority| Some((authority, authority.observed_lease(parent)?)));
+    let lease = revive
+        .map(|(_, lease)| lease)
+        .or_else(|| pause_command_worker_lease(parent.status, parent.operation_lease()));
+    let origin = lease.and_then(|lease| {
+        state
+            .lifecycle_command_origins
+            .get(&envelope.command_id)
+            .filter(|origin| origin.matches(&parent.id, lease))
+            .map(|origin| command_key(&origin.receipt))
+    });
+    let trigger = revive
+        .and_then(|(authority, _)| authority.trigger.as_ref())
+        .map(command_key);
+    lifecycle_command_held(command_key(&record.receipt), origin, trigger)
+}
 
 pub(super) fn bind_dispatch(
     state: &mut super::State,
@@ -184,7 +229,9 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .get(id)
             .cloned()
             .ok_or(CommandLedgerError::NotFound)?;
-        if super::startup_commands::pending_startup(&state, &command) {
+        if super::startup_commands::pending_startup(&state, &command)
+            || held_for_lifecycle(&state, &command)
+        {
             return Err(CommandLedgerError::StaleClaim);
         }
         command.reject_unclaimed(expected_revision, code, now)?;
@@ -206,6 +253,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .filter(|record| {
                 !record.status.is_terminal()
                     && !super::startup_commands::pending_startup(&state, record)
+                    && !held_for_lifecycle(&state, record)
                     && page
                         .cursor
                         .as_deref()
@@ -381,7 +429,9 @@ fn claim_next(
     let mut message_held = false;
     for command in waiting {
         command.validate()?;
-        if super::startup_commands::pending_startup(&state, command) {
+        if super::startup_commands::pending_startup(&state, command)
+            || held_for_lifecycle(&state, command)
+        {
             message_held = true;
             continue;
         }

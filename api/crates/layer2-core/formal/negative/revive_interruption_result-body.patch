@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/memory/revive_execution/rules.rs
++++ b/src/sandbox/store/memory/revive_execution/rules.rs
+@@ -168,1 +168,1 @@
+-        && receipt.cutoff >= cursor
++        && receipt.cutoff > cursor

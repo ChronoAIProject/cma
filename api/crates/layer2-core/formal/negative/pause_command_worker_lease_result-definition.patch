@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/lifecycle_command_worker_spec.rs
++++ b/src/sandbox/store/memory/lifecycle_command_worker_spec.rs
+@@ -5,7 +5,7 @@
+     pub open spec fn pause_command_worker_lease_result(
+         status: SandboxStatus, lease: Option<&ActiveOpLease>, result: Option<&ActiveOpLease>,
+     ) -> bool {
+-        let parked = (status == SandboxStatus::Pausing || status == SandboxStatus::Paused)
++        let parked = (status == SandboxStatus::Pausing)
+             && (lease matches Some(current) && lease_facts(current).1 == MajorOpKind::PauseSandbox);
+         if parked { result == lease } else { result.is_none() }
+     }

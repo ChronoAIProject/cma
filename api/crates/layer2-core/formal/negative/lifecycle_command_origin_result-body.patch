@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_command_origin.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_command_origin.rs
+@@ -27,3 +27,3 @@
+         && origin.operation == observed.id
+-        && origin.fence == observed.origin
++        && origin.fence == observed.fence
+         && origin.kind as u8 == observed.kind as u8

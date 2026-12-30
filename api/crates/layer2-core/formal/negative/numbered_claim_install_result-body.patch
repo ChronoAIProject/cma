@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -251,3 +251,3 @@
+ ) -> ActiveOpLease {
+-    *slot = Some(successor.copy_exact());
++    *slot = None;
+     successor

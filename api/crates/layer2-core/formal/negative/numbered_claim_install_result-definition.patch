@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -152,4 +152,2 @@
+     lease_facts(applied) == lease_facts(successor)
+-        && slot is Some
+-        && lease_facts(&slot->Some_0) == lease_facts(successor)
+ }

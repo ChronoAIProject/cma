@@ -394,6 +394,7 @@ items = [
     "lease::LeaseObservation::phase",
     "lease::LeaseObservation::until_ms",
     "lease::ActiveOpLease::observe",
+    "lease::ActiveOpLease::copy_exact",
     "lease::RemovalIdentity",
     "lease::RemovalIdentity::PredecessorFence",
     "lease::RemovalIdentity::Revision",

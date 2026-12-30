@@ -353,6 +353,26 @@ pub(super) fn reserve(
     state: &mut super::super::State,
     request: &CommandReservation,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
+    reserve_record(state, request, ReservationUse::Ordinary)
+}
+
+pub(super) fn reserve_for_startup(
+    state: &mut State,
+    request: &CommandReservation,
+) -> Result<CommandReservationResult, CommandLedgerError> {
+    reserve_record(state, request, ReservationUse::Startup)
+}
+
+enum ReservationUse {
+    Ordinary,
+    Startup,
+}
+
+fn reserve_record(
+    state: &mut State,
+    request: &CommandReservation,
+    purpose: ReservationUse,
+) -> Result<CommandReservationResult, CommandLedgerError> {
     request.require_current_authority()?;
     // Only the launch grant's own admission, which this store does not
     // offer, may reserve a command under a grant.
@@ -496,6 +516,12 @@ pub(super) fn reserve(
     .flatten();
     let record = request.record(order, agent.conversation.last_seq, target_turn)?;
     let id = record.receipt.envelope.command_id.clone();
+    let origin = match purpose {
+        ReservationUse::Ordinary => {
+            super::transactions::revive_admission::command_origin(state, parent, &record)
+        }
+        ReservationUse::Startup => None,
+    };
     if let Some(evidence) = &request.admission_audit {
         let audit = crate::sandbox::agent_io::CommandAuthorizationAudit::new(
             &record,
@@ -510,6 +536,9 @@ pub(super) fn reserve(
         .or_default()
         .last_order = order;
     state.agent_command_keys.insert(key, id.clone());
+    if let Some(origin) = origin {
+        state.lifecycle_command_origins.insert(id.clone(), origin);
+    }
     state.agent_commands.insert(id, record.clone());
     Ok(CommandReservationResult::Created(Box::new(record)))
 }

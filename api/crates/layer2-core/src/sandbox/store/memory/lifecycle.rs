@@ -134,8 +134,8 @@ impl InMemorySandboxStore {
         member: &str,
     ) -> Result<NumberedPauseClaim, SandboxStoreError> {
         use super::super::pause_authority::{
-            advance_expired_pause_lease, lookup_pause_lease, pause_claim_lease, PauseLeaseAdvance,
-            PauseLeaseLookup,
+            advance_expired_pause_lease, install_numbered_claim_lease, lookup_pause_lease,
+            pause_claim_lease, PauseLeaseAdvance, PauseLeaseLookup,
         };
 
         if member.is_empty() {
@@ -169,8 +169,8 @@ impl InMemorySandboxStore {
             }
             PauseLeaseAdvance::Install(lease) => lease,
         };
-        current.lifecycle.op_lease = Some(successor.clone());
-        Ok(NumberedPauseClaim::Applied(successor))
+        let applied = install_numbered_claim_lease(&mut current.lifecycle.op_lease, successor);
+        Ok(NumberedPauseClaim::Applied(applied))
     }
 }
 
@@ -501,6 +501,8 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         state.pause_rollback_results.remove(id);
         state.revive_authority.remove(id);
         state.revive_rollback_results.remove(id);
+        state.lifecycle_command_origins.retain(|_, origin| &origin.sandbox_id != id);
+        state.revive_command_interruptions.retain(|_, interruption| &interruption.sandbox_id != id);
         state.runtime_loss_images.remove(id);
         state
             .sandbox_admissions

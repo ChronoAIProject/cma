@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/lifecycle_command_worker.rs
++++ b/src/sandbox/store/memory/lifecycle_command_worker.rs
+@@ -15,7 +15,7 @@
+     lease: Option<&ActiveOpLease>,
+ ) -> Option<&ActiveOpLease> {
+     let current = lease?;
+-    if matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused)
++    if matches!(status, SandboxStatus::Pausing)
+         && matches!(current.observe().kind, MajorOpKind::PauseSandbox)
+     {
+         Some(current)

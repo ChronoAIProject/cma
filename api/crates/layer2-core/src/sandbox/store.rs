@@ -381,6 +381,28 @@ struct MemoryReviveAuthority {
     cause: Option<cma_operation_runner::fenced_timeout::RollbackCause>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MemoryLifecycleCommandOrigin {
+    sandbox_id: SandboxId,
+    receipt: super::agent_io::AdmissionReceipt,
+    operation_id: String,
+    originating_fence: u64,
+    kind: super::lifecycle::MajorOpKind,
+}
+
+#[derive(Clone)]
+struct MemoryReviveCommandInterruption {
+    receipt: super::agent_io::AdmissionReceipt,
+    prior_revision: u64,
+    sandbox_id: SandboxId,
+    revive_operation_id: String,
+    revive_originating_fence: u64,
+    control_operation_id: String,
+    control_kind: super::lifecycle::MajorOpKind,
+    control_fence: u64,
+    cutoff_seq: u64,
+}
+
 #[derive(Clone, Default)]
 struct State {
     admission_control: crate::admission::AdmissionControl,
@@ -425,6 +447,8 @@ struct State {
     pause_parking: HashMap<SandboxId, MemoryPauseParking>,
     pause_authority: HashMap<SandboxId, MemoryPauseAuthority>,
     revive_authority: HashMap<SandboxId, MemoryReviveAuthority>,
+    lifecycle_command_origins: HashMap<crate::ids::AgentCommandId, MemoryLifecycleCommandOrigin>,
+    revive_command_interruptions: HashMap<crate::ids::AgentCommandId, MemoryReviveCommandInterruption>,
     revive_rollback_results: HashMap<SandboxId, memory::MemoryReviveRollback>,
     sandbox_quotas: HashMap<SubjectId, crate::platform_service::SandboxQuotaOverride>,
     workspaces: HashMap<WorkspaceId, Workspace>,
@@ -487,8 +511,17 @@ pub mod pause_authority;
 #[path = "store/memory/transactions/revive_authority.rs"]
 pub mod revive_authority;
 #[doc(hidden)]
+#[path = "store/memory/transactions/lifecycle_command_origin.rs"]
+pub mod lifecycle_command_origin;
+#[doc(hidden)]
+#[path = "store/memory/lifecycle_command_worker.rs"]
+pub mod lifecycle_command_worker;
+#[doc(hidden)]
 #[path = "store/memory/revive_execution/rules.rs"]
 pub mod revive_terminal_rules;
+#[doc(hidden)]
+#[path = "store/memory/agent_control/revive_interruption_rules.rs"]
+pub mod revive_interruption_rules;
 #[doc(hidden)]
 #[path = "store/memory/transactions/pause_child.rs"]
 pub mod pause_child;
