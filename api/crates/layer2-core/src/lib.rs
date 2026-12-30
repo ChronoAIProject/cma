@@ -20,7 +20,7 @@ pub mod admission;
 pub mod agent_ownership;
 pub use cma_types::authz;
 pub use cma_usage::billing_authority;
-pub mod binding_diagnostics;
+pub use cma_sandbox_domain::binding_diagnostics;
 pub mod bot_setups;
 pub mod bots;
 pub mod budget;

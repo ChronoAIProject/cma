@@ -31,6 +31,59 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Own the retained binding hold observations and their authorized diagnostic read."
+items = [
+    "binding_diagnostics",
+    "binding_diagnostics::AdapterFailureClass",
+    "binding_diagnostics::AdapterFailureClass::Unavailable",
+    "binding_diagnostics::BindingDiagnosticsError",
+    "binding_diagnostics::BindingDiagnosticsError::Forbidden",
+    "binding_diagnostics::BindingDiagnosticsError::Unavailable",
+    "binding_diagnostics::BindingDiagnosticsService",
+    "binding_diagnostics::BindingDiagnosticsService::new",
+    "binding_diagnostics::BindingDiagnosticsService::read",
+    "binding_diagnostics::BindingHold",
+    "binding_diagnostics::BindingHold::adapter_error_class",
+    "binding_diagnostics::BindingHold::attempts",
+    "binding_diagnostics::BindingHold::first_held_at",
+    "binding_diagnostics::BindingHold::owner",
+    "binding_diagnostics::BindingHold::phase",
+    "binding_diagnostics::BindingHold::reason",
+    "binding_diagnostics::BindingHold::retry_not_before",
+    "binding_diagnostics::BindingHold::sandbox_id",
+    "binding_diagnostics::BindingHoldOverview",
+    "binding_diagnostics::BindingHoldOverview::observed_at",
+    "binding_diagnostics::BindingHoldOverview::observed_sandboxes",
+    "binding_diagnostics::BindingHoldOverview::registered_reporters",
+    "binding_diagnostics::BindingHoldOverview::reports",
+    "binding_diagnostics::BindingHoldOverview::truncated",
+    "binding_diagnostics::BindingHoldOverview::unavailable_reporters",
+    "binding_diagnostics::BindingHoldReport",
+    "binding_diagnostics::BindingHoldReport::reporter",
+    "binding_diagnostics::BindingHoldReport::sample",
+    "binding_diagnostics::BindingHoldSample",
+    "binding_diagnostics::BindingHoldSample::holds",
+    "binding_diagnostics::BindingHoldSample::observed_at",
+    "binding_diagnostics::BindingHoldSample::truncated",
+    "binding_diagnostics::BindingHoldSource",
+    "binding_diagnostics::BindingHoldSource::observe",
+    "binding_diagnostics::HoldPhase",
+    "binding_diagnostics::HoldPhase::Deferred",
+    "binding_diagnostics::HoldPhase::Retrying",
+    "binding_diagnostics::HoldReason",
+    "binding_diagnostics::HoldReason::Cancelled",
+    "binding_diagnostics::HoldReason::Conflict",
+    "binding_diagnostics::HoldReason::Corrupt",
+    "binding_diagnostics::HoldReason::Deadline",
+    "binding_diagnostics::HoldReason::Raced",
+    "binding_diagnostics::HoldReason::Refused",
+    "binding_diagnostics::HoldReason::Unavailable",
+    "binding_diagnostics::MAX_HOLDS_PER_REPORTER",
+    "binding_diagnostics::MAX_REPORTERS",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own the provider-neutral runtime inventory and its reconciliation port."
 items = [
     "inventory",

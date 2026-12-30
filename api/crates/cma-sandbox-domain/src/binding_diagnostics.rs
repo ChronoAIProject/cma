@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Caller, Capability, SandboxId, SubjectId};
+use cma_types::{Caller, Capability, SandboxId, SubjectId};
 
 pub const MAX_REPORTERS: usize = 16;
 pub const MAX_HOLDS_PER_REPORTER: usize = 64;
