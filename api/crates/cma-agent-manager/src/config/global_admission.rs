@@ -1,5 +1,6 @@
 //! A deployment ceiling is opt-in; no guessed cluster capacity is enabled.
 
+// formal: core — Read an optional decimal value, then apply the exact grammar and inclusive global limit. | scalar_config_decision::unsigned_in_range
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<u16, String> {

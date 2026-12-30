@@ -52,3 +52,5 @@ pub use process_endpoint_decision::{https_endpoint_valid, oauth_resource_endpoin
 pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns};
 
 pub use config::startup_schema::select_mode as select_startup_schema_mode;
+
+pub use process_admission_decision::{bot_father_plan, public_owner_limit, BotFatherPlan};

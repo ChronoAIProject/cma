@@ -2,6 +2,7 @@ use crate::feature_validation::strict_switch;
 
 const KEY: &str = "CHRONO_LIFECYCLE_FAILURE_METADATA_ENABLED";
 
+// formal: core — Read the exact lifecycle metadata switch using the false default. | feature_validation::strict_switch
 pub fn enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {

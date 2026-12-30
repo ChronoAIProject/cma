@@ -4,18 +4,21 @@ use crate::feature_validation::strict_switch;
 
 const KEY: &str = "CHRONO_ACTIVITY_ASYNC_ENABLED";
 
+// formal: core — Read the activity toggle through the exact false-default switch. | feature_validation::strict_switch
 pub fn enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     boolean(KEY, lookup)
 }
 
+// formal: core — Read the sampling toggle through the exact false-default switch. | feature_validation::strict_switch
 pub fn sampling_enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     boolean("CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED", lookup)
 }
 
+// formal: core — Read the ingress toggle through the exact false-default switch. | feature_validation::strict_switch
 pub fn ingress_audit_enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
@@ -40,6 +43,7 @@ pub fn gateway_audit_subject(
     Ok(Some(layer2_core::SubjectId::new(subject)))
 }
 
+// formal: core — Perform the lookup and map the exact switch result to the per-setting error. | feature_validation::strict_switch
 fn boolean(
     key: &str,
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,

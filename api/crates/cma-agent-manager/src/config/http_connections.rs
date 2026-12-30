@@ -10,6 +10,7 @@ const KEY: &str = "CHRONO_HTTP_CONNECTION_MAX_AGE_SECONDS";
 
 /// Unset keeps unbounded connections. A set value retires each connection for
 /// new requests after that age so long-lived clients rebalance across replicas.
+// formal: blocked — Read the connection age and convert a proved result into a standard Duration. | process_config_boundary::connection_age_uses_the_old_canonical_decimal_bounds
 pub fn max_age(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<Duration>, String> {

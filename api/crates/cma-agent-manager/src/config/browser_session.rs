@@ -4,6 +4,7 @@ use crate::feature_validation::strict_switch;
 
 const KEY: &str = "CHRONO_AUTH_BROWSER_SESSION_JOIN_ENABLED";
 
+// formal: core — Read the exact switch using the browser join default of true. | feature_validation::strict_switch
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {

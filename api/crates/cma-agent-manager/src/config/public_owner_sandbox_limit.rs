@@ -2,20 +2,16 @@ use std::num::NonZeroU16;
 
 const ENABLED: &str = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT_ENABLED";
 const LIMIT: &str = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT";
-const DEFAULT_LIMIT: NonZeroU16 = NonZeroU16::new(2).unwrap();
 
+// formal: blocked — Read the rollout gate and exact optional limit, then construct the bounded standard type. | process_config_boundary::public_owner_limit_validates_before_it_applies
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<NonZeroU16>, String> {
     let enabled = super::features::flag(lookup, ENABLED)?;
-    let limit = match lookup(LIMIT)? {
-        None => DEFAULT_LIMIT,
-        Some(value) => crate::scalar_config_decision::unsigned_decimal(value.as_bytes(), false)
-            .and_then(|number| u16::try_from(number).ok())
-            .and_then(NonZeroU16::new)
-            .ok_or_else(|| format!("{LIMIT} must be an integer from 1 to 65535"))?,
-    };
-    Ok(enabled.then_some(limit))
+    let raw = lookup(LIMIT)?;
+    let limit = crate::process_admission_decision::public_owner_limit(raw.as_deref(), enabled)
+        .ok_or_else(|| format!("{LIMIT} must be an integer from 1 to 65535"))?;
+    Ok(limit.and_then(NonZeroU16::new))
 }
 
 #[cfg(test)]

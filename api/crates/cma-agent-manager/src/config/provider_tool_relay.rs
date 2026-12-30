@@ -12,6 +12,7 @@ pub struct ProviderToolRelay {
 }
 
 impl ProviderToolRelay {
+    // formal: core — Project the stored endpoint and binding list into the proved exact match. | process_config_decision::provider_relay_applies
     pub fn applies(&self, binding: &str, endpoint: &str) -> bool {
         crate::process_config_decision::provider_relay_applies(
             &self.from_endpoint,

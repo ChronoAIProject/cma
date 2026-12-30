@@ -11,6 +11,7 @@ struct ImageLists {
     managed: Option<String>,
 }
 
+// formal: blocked — Decode the optional named JSON object and apply the proved fallback keys on lookup. | process_config_boundary::repository_bundle_defers_to_the_exact_standalone_key
 pub fn with_bundle(
     mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {

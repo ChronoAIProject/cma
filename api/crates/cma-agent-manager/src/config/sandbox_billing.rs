@@ -88,6 +88,7 @@ impl SandboxBillingConfig {
     }
 }
 
+// formal: core — Apply the proved reference grammar and attach the setting-specific error. | process_config_decision::process_token_valid
 fn validate_reference(key: &str, value: &str) -> Result<(), String> {
     if !process_token_valid(TokenKind::CredentialReference, value.as_bytes()) {
         return Err(format!(

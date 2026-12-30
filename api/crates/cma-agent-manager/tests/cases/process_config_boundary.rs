@@ -41,6 +41,15 @@ fn process_tokens_keep_their_setting_specific_grammar() {
         )]))
         .is_err());
     }
+    assert_eq!(BotFatherConfig::from_lookup(&mut lookup(&[])), Ok(None));
+    assert_eq!(
+        BotFatherConfig::from_lookup(&mut lookup(&[("CHRONO_BOT_FATHER_BINDING_ID", "")])),
+        Ok(None),
+    );
+    assert!(BotFatherConfig::from_lookup(&mut lookup(&[
+        ("CHRONO_BOT_FATHER_BINDING_ID", "bnd_",)
+    ]))
+    .is_err());
     let accepted = BotFatherConfig::from_lookup(&mut lookup(&[
         ("CHRONO_BOT_FATHER_BINDING_ID", "bnd_"),
         ("CHRONO_BOT_FATHER_TELEGRAM_USERNAME", "abc_1"),
@@ -265,4 +274,37 @@ fn schema_enforcement_is_strict_and_defaults_to_observation() {
         StartupSchemaMode::from_lookup(&mut lookup(&[(KEY, "TRUE")])),
         Err("CHRONO_AM_STARTUP_SCHEMA_ENFORCEMENT_ENABLED must be true or false".to_owned()),
     );
+}
+
+#[test]
+fn public_owner_limit_validates_before_it_applies() {
+    use cma_agent_manager::config::public_owner_sandbox_limit::from_lookup;
+
+    let enabled = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT_ENABLED";
+    let limit = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT";
+    assert_eq!(from_lookup(&mut lookup(&[])), Ok(None));
+    assert_eq!(
+        from_lookup(&mut lookup(&[(enabled, "true")]))
+            .unwrap()
+            .unwrap()
+            .get(),
+        2,
+    );
+    assert_eq!(
+        from_lookup(&mut lookup(&[(enabled, "true"), (limit, "0007")]))
+            .unwrap()
+            .unwrap()
+            .get(),
+        7,
+    );
+    assert_eq!(
+        from_lookup(&mut lookup(&[(enabled, "false"), (limit, "7")])),
+        Ok(None),
+    );
+    for invalid in ["", "0", "+1", "65536"] {
+        assert_eq!(
+            from_lookup(&mut lookup(&[(enabled, "false"), (limit, invalid)])),
+            Err(format!("{limit} must be an integer from 1 to 65535")),
+        );
+    }
 }

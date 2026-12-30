@@ -66,6 +66,7 @@ impl GatewayConfig {
     }
 }
 
+// formal: blocked — Split configured URL tokens and parse each one after enforcing the proved alias count. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 fn parse_public_api_aliases(value: &str) -> Result<Vec<String>, String> {
     if value.is_empty() {
         return Ok(vec![]);

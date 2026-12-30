@@ -14,6 +14,7 @@ pub struct StagingSandboxControls {
 }
 
 impl StagingSandboxControls {
+    // formal: blocked — Read the three effectful selectors in order and construct the typed Sandbox IDs. | process_config_boundary::staging_settings_keep_the_exact_environment_and_id_order
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
@@ -25,6 +26,7 @@ impl StagingSandboxControls {
     }
 }
 
+// formal: blocked — Look up the optional setting and environment, then apply the two proved comparisons. | process_config_boundary::staging_settings_keep_the_exact_environment_and_id_order
 fn sandbox_from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     setting: &str,
