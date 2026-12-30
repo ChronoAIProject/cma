@@ -1,13 +1,13 @@
 use cma_operation_runner::ownership::*;
 use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody::{NeverSent, PossiblyDelivered, ReceiverObserved};
 use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody;
-use cma_sandbox_domain::ownership::Membership;
+use cma_sandbox_domain::ownership::{Membership, PROTOCOL_VERSION};
 
 verus! {
 
 pub fn check_serving_member_expiry() {
     let member = cma_sandbox_domain::ownership::Member {
-        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 10,
+        instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(), expires_at_ms: 10,
         draining: false, owned_agents: 0, max_owned_agents: 0,
     };
     let mut members = Vec::new();
@@ -16,6 +16,10 @@ pub fn check_serving_member_expiry() {
     let result = select_serving_member(&expired, "");
     assert(result is None);
     let live = Membership { now_ms: 9, members: expired.members };
+    assert(live.members@.len() == 1);
+    assert(live.members@[0].instance_id@ == ""@);
+    assert(live.members@[0].protocol == PROTOCOL_VERSION);
+    assert(!live.members@[0].draining && live.members@[0].expires_at_ms == 10);
     let result = select_serving_member(&live, "");
     assert(result == Some(10)); // checks serving_member_expiry_result with check_serving_member_expiry in ownership::serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry
 }
