@@ -1,0 +1,5 @@
+--- a/src/work_schema/settled_rollback/rules.rs
++++ b/src/work_schema/settled_rollback/rules.rs
+@@ -46,1 +46,1 @@
+-        && target.origin_fence == Some(origin_fence)
++        && target.origin_fence.is_some()
