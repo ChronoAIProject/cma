@@ -9,7 +9,9 @@ use axum::{
 };
 use layer2_core::ServiceHandoffId;
 
-use crate::AuthenticatedCaller;
+use crate::{
+    subscription_attribution, subscription_caller_plan, AuthenticatedCaller, SubscriptionCallerPlan,
+};
 
 use super::idempotency::{IdempotencyKey, RequestBody};
 use super::launches::require_owned_launch;
@@ -41,20 +43,29 @@ impl SubscriptionSignIn {
         Self { service, keys }
     }
 
+    // formal: core — Read the task-local caller and run only the selected outside-Sandbox lookup. | request_rules::subscription_caller_plan
     pub async fn permits(&self, owner: &layer2_core::SubjectId, service: &str) -> bool {
         use layer2_core::sandbox::agent_io::ApprovalOrigin;
-        if service != self.service {
-            return true;
-        }
-        match ApprovalOrigin::current() {
-            Some(ApprovalOrigin::Person) => true,
-            Some(ApprovalOrigin::AgentKey {
-                id: Some(id),
-                sha256: Some(hash),
-            }) if !id.is_empty() && !hash.is_empty() => {
-                self.keys.outside_sandboxes(owner, &id, &hash).await
+
+        let required = service == self.service;
+        let origin = if required {
+            ApprovalOrigin::current()
+        } else {
+            None
+        };
+        let (person, key_id, digest) = match &origin {
+            Some(ApprovalOrigin::Person) => (true, None, None),
+            Some(ApprovalOrigin::AgentKey { id, sha256 }) => {
+                (false, id.as_deref(), sha256.as_deref())
             }
-            _ => false,
+            None => (false, None, None),
+        };
+        match subscription_caller_plan(self.service, service, person, key_id, digest) {
+            SubscriptionCallerPlan::Allow => true,
+            SubscriptionCallerPlan::Refuse => false,
+            SubscriptionCallerPlan::CheckOutside(id, digest) => {
+                self.keys.outside_sandboxes(owner, id, digest).await
+            }
         }
     }
 
@@ -90,6 +101,7 @@ pub(super) fn routes() -> Router<TriggerRoutesState> {
         (status = 409, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Check owned launch and the subscription caller before reservation or replay, then apply the proved response attribution. | request_rules::subscription_attribution
 pub(super) async fn create(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -134,10 +146,12 @@ pub(super) async fn create(
         },
     )
     .await;
-    if subscription && response.status().is_success() {
-        response
-            .extensions_mut()
-            .insert(SubscriptionDecision::Launch);
+    if let Some(attribution) = subscription_attribution(
+        subscription,
+        response.status().is_success(),
+        SubscriptionDecision::Launch,
+    ) {
+        response.extensions_mut().insert(attribution);
     }
     response
 }
