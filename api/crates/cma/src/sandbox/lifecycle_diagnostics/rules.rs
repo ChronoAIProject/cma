@@ -75,6 +75,28 @@ pub(super) fn is_agent_id(id: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_id_rule(id, result)))]
+pub(super) fn is_sandbox_id(id: &[u8]) -> bool {
+    if id.len() != 36 || id[0] != b's' || id[1] != b'b' || id[2] != b'x' || id[3] != b'_' {
+        return false;
+    }
+    let mut i = 4;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        4 <= i <= id.len(), id.len() == 36,
+        id@[0] == b's', id@[1] == b'b', id@[2] == b'x', id@[3] == b'_',
+        forall|j: int| 4 <= j < i ==> lower_hex(#[trigger] id@[j]),
+        decreases id.len() - i
+    ))]
+    while i < id.len() {
+        let byte = id[i];
+        if !((b'0' <= byte && byte <= b'9') || (b'a' <= byte && byte <= b'f')) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures previous_error_rule(typed_limit, legacy_error, result)))]
 pub(super) fn previous_agent_error(typed_limit: bool, legacy_error: bool) -> &'static str {
     if typed_limit {

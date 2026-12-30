@@ -5,6 +5,7 @@ sandbox::lifecycle_diagnostics::rules::claim_due	deciding	statement	Allow anothe
 sandbox::lifecycle_diagnostics::rules::agent_phase	deciding	statement	Map only known durable Agent phases to their exact labels.		verus	agent_phase_rule
 sandbox::lifecycle_diagnostics::rules::agent_step	deciding	statement	Map only known Agent event statuses to their exact step labels.		verus	agent_step_rule
 sandbox::lifecycle_diagnostics::rules::is_agent_id	deciding	statement	Recognize exactly 32 lowercase hexadecimal bytes.		verus	agent_id_rule
+sandbox::lifecycle_diagnostics::rules::is_sandbox_id	deciding	statement	Accept the generated Sandbox prefix followed by exactly 32 lowercase hexadecimal bytes.		verus	sandbox_id_rule
 sandbox::lifecycle_diagnostics::rules::previous_agent_error	deciding	statement	Prefer the fixed typed error label and suppress any legacy error text.		verus	previous_error_rule
 sandbox::lifecycle_diagnostics::rules::lease_admission_ms	deciding	statement	Recover the numbered admission timestamp from its deadline and budget with saturation.		verus	lease_admission_rule
 sandbox::lifecycle_diagnostics::rules::attempt_number	deciding	statement	Convert a zero-based retry count to a saturated one-based attempt number.		verus	attempt_number_rule

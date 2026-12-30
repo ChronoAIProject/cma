@@ -66,7 +66,12 @@ impl SandboxWorker {
             let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(elapsed)
         };
-        let diagnostics = Operation::numbered(&claimed.lease, status.as_str(), claimed.attempt);
+        let diagnostics = Operation::numbered(
+            &claimed.sandbox_id,
+            &claimed.lease,
+            status.as_str(),
+            claimed.attempt,
+        );
         diagnostics.claimed();
         let attempt = crate::sandbox::lifecycle_failure::LifecycleAttempt::admitted(
             &claimed.keys(),

@@ -34,6 +34,12 @@ pub(super) open spec fn agent_id_rule(id: &[u8], valid: bool) -> bool {
     valid == (id@.len() == 32 && forall|j: int| 0 <= j < 32 ==> lower_hex(#[trigger] id@[j]))
 }
 
+pub(super) open spec fn sandbox_id_rule(id: &[u8], valid: bool) -> bool {
+    valid == (id@.len() == 36
+        && id@[0] == b's' && id@[1] == b'b' && id@[2] == b'x' && id@[3] == b'_'
+        && forall|j: int| 4 <= j < 36 ==> lower_hex(#[trigger] id@[j]))
+}
+
 pub(super) open spec fn previous_error_rule(typed_limit: bool, legacy_error: bool, label: &str) -> bool {
     &&& (label@ == "sandbox_limit_reached"@) == typed_limit
     &&& (label@ == "unclassified"@) == (!typed_limit && legacy_error)

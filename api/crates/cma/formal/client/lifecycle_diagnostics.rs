@@ -65,6 +65,31 @@ fn check_identity(bytes: &[u8]) {
     assert(good);
 }
 
+fn check_sandbox_identity(bytes: &[u8]) {
+    let valid = rules::is_sandbox_id(bytes);
+    assert(valid ==> bytes@.len() == 36 && bytes@[0] == b's'
+        && bytes@[1] == b'b' && bytes@[2] == b'x' && bytes@[3] == b'_');
+    let mut id: [u8; 36] = [b'a'; 36];
+    id[0] = b's';
+    id[1] = b'b';
+    id[2] = b'x';
+    id[3] = b'_';
+    assert(id@[0] == b's' && id@[1] == b'b' && id@[2] == b'x' && id@[3] == b'_');
+    assert(forall|j: int| 4 <= j < 36 ==> #[trigger] id@[j] == b'a');
+    let canonical = rules::is_sandbox_id(&id);
+    assert(canonical);
+    let mut bad = id;
+    bad[0] = b'w';
+    assert(bad@[0] == b'w');
+    let other_resource = rules::is_sandbox_id(&bad);
+    assert(!other_resource);
+    bad[0] = b's';
+    bad[35] = b'G';
+    assert(bad@[35] == b'G');
+    let bad_suffix = rules::is_sandbox_id(&bad);
+    assert(!bad_suffix);
+}
+
 fn check_error_kind() {
     let typed = rules::previous_agent_error(true, true);
     assert(typed@ == "sandbox_limit_reached"@);

@@ -1,7 +1,12 @@
 use super::{ClaimLog, End, Operation};
 use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
 use crate::store::LifecycleRecord;
+use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::{
+    Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+};
+use layer2_core::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
 use mongodb::bson::{doc, DateTime};
 use serde_json::Value;
 use std::io::{self, Write};
@@ -10,6 +15,7 @@ use std::time::{Duration, Instant};
 use tracing_subscriber::fmt::MakeWriter;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
+const SANDBOX_ID: &str = "sbx_0123456789abcdef0123456789abcdef";
 const FOREIGN: &str = "untrusted fixture text";
 
 #[derive(Clone, Default)]
@@ -143,7 +149,8 @@ fn sandbox_dispatch_logs_only_terminal_results() {
             0,
         )
         .unwrap();
-        let operation = Operation::numbered(&lease, "provisioning", 4);
+        let operation =
+            Operation::numbered(&SandboxId(SANDBOX_ID.into()), &lease, "provisioning", 4);
         operation.claimed_at(&Mutex::new(ClaimLog::default()), Instant::now, 1);
         for outcome in [
             Outcome::RetryScheduled,
@@ -160,14 +167,97 @@ fn sandbox_dispatch_logs_only_terminal_results() {
     });
     assert_eq!(logs.len(), 3);
     let fields = &logs[0]["fields"];
+    assert_eq!(fields["sandbox_id"], SANDBOX_ID);
     assert_eq!(fields["attempts"], 5);
     assert_eq!(fields["status"], "provisioning");
     assert_eq!(fields["phase"], "executing");
     assert_eq!(fields["age_seconds"], 0);
     assert_eq!(fields["last_error_kind"], "unrecorded");
     assert_eq!(logs[1]["fields"]["operation_id"], fields["operation_id"]);
+    assert_eq!(logs[1]["fields"]["sandbox_id"], SANDBOX_ID);
     assert_eq!(logs[1]["fields"]["outcome"], "Succeeded");
+    assert_eq!(logs[2]["fields"]["sandbox_id"], SANDBOX_ID);
     assert_eq!(logs[2]["fields"]["outcome"], "RolledBack");
+}
+
+#[test]
+fn workspace_logs_its_persisted_parent_sandbox() {
+    let stamp = "1970-01-01T00:00:00Z";
+    let mut workspace = Workspace {
+        id: WorkspaceId::generate(),
+        sandbox_id: SandboxId(SANDBOX_ID.into()),
+        owner: SubjectId::new(FOREIGN),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId::generate(),
+            revision: 1,
+            digest: "c".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: FOREIGN.into(),
+                },
+                name: FOREIGN.into(),
+                setup_commands: Vec::new(),
+                agent_profiles: Vec::new(),
+            },
+        },
+        name: FOREIGN.into(),
+        path: FOREIGN.into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Preparing,
+        work: WorkspaceWorkState::new(stamp.into()),
+        next_worktree_number: 1,
+        created_at: stamp.into(),
+        ready_at: None,
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    };
+    workspace.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            FOREIGN.into(),
+            MajorOpKind::CreateWorkspace,
+            FOREIGN.into(),
+            0,
+        )
+        .unwrap(),
+    ));
+    workspace.work.attempts = 4;
+
+    let logs = capture(|| {
+        let operation = Operation::workspace(&workspace).unwrap();
+        operation.claimed_at(&Mutex::new(ClaimLog::default()), Instant::now, 1);
+        operation.finished_at(End::Succeeded, 1);
+    });
+
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0]["fields"]["sandbox_id"], SANDBOX_ID);
+    assert_eq!(logs[0]["fields"]["kind"], "CreateWorkspace");
+    assert_eq!(logs[1]["fields"]["sandbox_id"], SANDBOX_ID);
+}
+
+#[test]
+fn agent_logs_the_recorded_sandbox_id_and_omits_malformed_ids() {
+    let logs = capture(|| {
+        let mut record = agent(ID, 5);
+        record.sandbox_id = Some(SANDBOX_ID.into());
+        let operation = Operation::agent(&record, Some(9));
+        operation.claimed_at(&Mutex::new(ClaimLog::default()), Instant::now, 1);
+        operation.finished_at(End::Succeeded, 1);
+
+        record.sandbox_id = Some(format!("sbx_{FOREIGN}"));
+        let operation = Operation::agent(&record, Some(10));
+        operation.claimed_at(&Mutex::new(ClaimLog::default()), Instant::now, 1);
+        operation.finished_at(End::Failed, 1);
+    });
+
+    assert_eq!(logs.len(), 4);
+    assert_eq!(logs[0]["fields"]["sandbox_id"], SANDBOX_ID);
+    assert_eq!(logs[1]["fields"]["sandbox_id"], SANDBOX_ID);
+    assert!(logs[2]["fields"].get("sandbox_id").is_none());
+    assert!(logs[3]["fields"].get("sandbox_id").is_none());
 }
 
 #[test]
@@ -181,7 +271,9 @@ fn serving_format_excludes_ambient_span_and_request_fields() {
         let span = tracing::info_span!("fixture", context = FOREIGN);
         let _entered = span.enter();
         let slots = Mutex::new(ClaimLog::default());
-        let operation = Operation::agent(&agent(ID, 5), Some(9));
+        let mut record = agent(ID, 5);
+        record.sandbox_id = Some(SANDBOX_ID.into());
+        let operation = Operation::agent(&record, Some(9));
         operation.claimed_at(&slots, Instant::now, 1);
         operation.finished_at(End::Succeeded, 1);
     });
@@ -189,6 +281,7 @@ fn serving_format_excludes_ambient_span_and_request_fields() {
     let logs = std::str::from_utf8(&bytes).unwrap();
     assert_eq!(logs.lines().count(), 2, "{logs}");
     assert!(logs.contains(ID), "{logs}");
+    assert!(logs.lines().all(|line| line.contains(SANDBOX_ID)), "{logs}");
     assert!(logs.contains("Lifecycle operation claimed"), "{logs}");
     assert!(logs.contains("Lifecycle operation ended"), "{logs}");
     assert!(!logs.contains(FOREIGN), "{logs}");

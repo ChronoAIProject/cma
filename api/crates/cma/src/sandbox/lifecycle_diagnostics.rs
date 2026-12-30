@@ -9,6 +9,7 @@ use std::time::Instant;
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::Workspace;
+use layer2_core::SandboxId;
 use mongodb::bson::DateTime;
 use sha2::{Digest, Sha256};
 
@@ -41,6 +42,7 @@ impl ClaimLog {
 
 pub(crate) struct Operation {
     id: String,
+    sandbox_id: Option<String>,
     kind: String,
     status: &'static str,
     phase: &'static str,
@@ -52,7 +54,7 @@ pub(crate) struct Operation {
 }
 
 impl Operation {
-    // formal: core — Copy only the approved claim fields from the durable Agent creation. | rules::is_agent_id, rules::agent_phase, rules::agent_step, rules::previous_agent_error
+    // formal: core — Copy only the approved claim fields from the durable Agent creation. | rules::is_agent_id, rules::is_sandbox_id, rules::agent_phase, rules::agent_step, rules::previous_agent_error
     pub(crate) fn agent(record: &LifecycleRecord, fence: Option<u64>) -> Self {
         let id = if rules::is_agent_id(record.id.as_bytes()) {
             record.id.clone()
@@ -61,6 +63,7 @@ impl Operation {
         };
         Self {
             id,
+            sandbox_id: recorded_sandbox_id(record.sandbox_id.as_deref()),
             kind: "create_agent".into(),
             status: "running",
             phase: rules::agent_phase(&record.phase),
@@ -87,6 +90,7 @@ impl Operation {
     pub(crate) fn workspace(workspace: &Workspace) -> Option<Self> {
         let lease = workspace.operation_lease()?;
         Some(Self::numbered(
+            &workspace.sandbox_id,
             lease,
             workspace.status.name(),
             workspace.work.attempts,
@@ -100,10 +104,16 @@ impl Operation {
         }
     }
 
-    // formal: core — Project the numbered operation without copying its arbitrary request ID or custody holder. | rules::lease_admission_ms, rules::attempt_number
-    pub(crate) fn numbered(lease: &ActiveOpLease, status: &'static str, retries: u32) -> Self {
+    // formal: core — Project the numbered operation without copying its arbitrary request ID or custody holder. | rules::is_sandbox_id, rules::lease_admission_ms, rules::attempt_number
+    pub(crate) fn numbered(
+        sandbox_id: &SandboxId,
+        lease: &ActiveOpLease,
+        status: &'static str,
+        retries: u32,
+    ) -> Self {
         Self {
             id: numbered_id(&lease.op_id),
+            sandbox_id: recorded_sandbox_id(Some(sandbox_id.as_str())),
             kind: format!("{:?}", lease.op_kind),
             status,
             phase: match lease.phase {
@@ -145,7 +155,8 @@ impl Operation {
             .unwrap_or_else(PoisonError::into_inner)
             .take(&self.id, local_now());
         if emit {
-            tracing::info!(parent: None, operation_id = %self.id, kind = %self.kind, status = self.status,
+            tracing::info!(parent: None, operation_id = %self.id,
+                sandbox_id = self.sandbox_id.as_deref(), kind = %self.kind, status = self.status,
                 phase = self.phase, step = self.step, attempts = self.attempts,
                 fence = self.fence, age_seconds = age / 1_000,
                 last_error_kind = self.last_error_kind, "Lifecycle operation claimed");
@@ -179,7 +190,8 @@ impl Operation {
     fn finished_at(&self, outcome: End, now_ms: i64) {
         let age = rules::age_ms(now_ms, self.accepted_ms);
         if rules::qualifies(self.attempts, age) {
-            tracing::info!(parent: None, operation_id = %self.id, kind = %self.kind, outcome = ?outcome,
+            tracing::info!(parent: None, operation_id = %self.id,
+                sandbox_id = self.sandbox_id.as_deref(), kind = %self.kind, outcome = ?outcome,
                 attempts = self.attempts, age_seconds = age / 1_000,
                 "Lifecycle operation ended");
         }
@@ -187,6 +199,12 @@ impl Operation {
 }
 
 pub(crate) use rules::End;
+
+// formal: core — Retain the exact persisted Sandbox ID when it has the generated format. | rules::is_sandbox_id
+fn recorded_sandbox_id(id: Option<&str>) -> Option<String> {
+    id.filter(|value| rules::is_sandbox_id(value.as_bytes()))
+        .map(str::to_owned)
+}
 
 // formal: no decision — Format the supplied operation ID's digest for stable correlation without emitting the raw key.
 fn numbered_id(id: &str) -> String {
