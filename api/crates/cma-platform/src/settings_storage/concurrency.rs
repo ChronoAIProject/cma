@@ -2,8 +2,11 @@
 
 use tokio::sync::watch;
 
-use super::{ConcurrencySettings, StoredPlatformSettings};
+use crate::platform::ConcurrencySettings;
+use crate::platform_service::StoredPlatformSettings;
+use crate::rules::settings_concurrency_notice;
 
+/// Publish the newest settings revision to the local admission consumers.
 pub struct SettingsConcurrency {
     concurrency: watch::Sender<(u64, ConcurrencySettings)>,
 }
@@ -21,14 +24,18 @@ impl SettingsConcurrency {
         self.concurrency.subscribe()
     }
 
+    // Open proof — Bind the structured settings comparison and Tokio watch update to the revision rule.
     pub fn observe(&self, stored: &StoredPlatformSettings) {
         self.concurrency.send_if_modified(|snapshot| {
-            if stored.revision <= snapshot.0 {
+            let Some(notify) = settings_concurrency_notice(
+                snapshot.0,
+                stored.revision,
+                snapshot.1 != stored.settings.concurrency,
+            ) else {
                 return false;
-            }
-            let changed = snapshot.1 != stored.settings.concurrency;
+            };
             *snapshot = (stored.revision, stored.settings.concurrency);
-            changed
+            notify
         });
     }
 }

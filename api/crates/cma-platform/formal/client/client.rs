@@ -887,6 +887,20 @@ pub fn check_settings_fence(matched: u64) {
     assert(admitted <==> matched == 1);
 }
 
+pub fn check_settings_concurrency_notice(current: u64, observed: u64, changed: bool) {
+    let replay = settings_concurrency_notice(3, 3, true);
+    assert(replay is None); // checks settings_concurrency_notice_rule with check_settings_concurrency_notice in settings_concurrency_watch_preserves_revision_and_notification
+    let older = settings_concurrency_notice(3, 2, true);
+    assert(older is None);
+    let silent = settings_concurrency_notice(3, 4, false);
+    assert(silent == Some(false));
+    let notify = settings_concurrency_notice(3, 4, true);
+    assert(notify == Some(true));
+    let result = settings_concurrency_notice(current, observed, changed);
+    assert(result is None <==> observed <= current);
+    assert(result == Some(true) <==> observed > current && changed);
+}
+
 pub fn check_catalogue_http_length(advertised: Option<u64>) {
     let oversized = catalogue_http_length_allowed(Some(1_048_577));
     assert(!oversized); // checks catalogue_http_length_rule with check_catalogue_http_length in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds

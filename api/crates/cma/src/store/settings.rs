@@ -1,5 +1,6 @@
 //! MongoDB persistence for deployment-wide platform settings.
 
+use cma_platform::settings_storage::concurrency::SettingsConcurrency;
 #[cfg(test)]
 use cma_platform::settings_storage::SettingChanges;
 use cma_platform::settings_storage::SettingsDoc;
@@ -20,9 +21,6 @@ use super::{
     profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
     schema::{self, DOCUMENT_SCHEMA_VERSION},
 };
-
-mod concurrency;
-use concurrency::SettingsConcurrency;
 
 pub(super) const SETTINGS: &str = "platform_settings";
 const SETTINGS_ID: &str = "platform";
