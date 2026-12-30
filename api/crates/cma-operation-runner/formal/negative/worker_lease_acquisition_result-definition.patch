@@ -2,6 +2,6 @@
 +++ b/src/receiver_spec.rs
 @@ -57,3 +57,3 @@
              placed && eligible_epoch && !local_live
--                && next as int == epoch as int + if local { 0 } else { 1 }
+-                && next as int == (if local { epoch as int } else { epoch as int + 1 })
 +                && (!local ==> next as int == epoch as int + 1)
                  && (source is Expired <==> remaining <= 0)

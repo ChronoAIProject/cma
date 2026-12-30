@@ -55,7 +55,7 @@ pub open spec fn worker_lease_acquisition_result(lease: &ActiveOpLease, epoch: u
         WorkerLeaseAcquisition::EpochExhausted => placed && !eligible_epoch,
         WorkerLeaseAcquisition::Reclaim { epoch: next, source } =>
             placed && eligible_epoch && !local_live
-                && next as int == epoch as int + if local { 0 } else { 1 }
+                && next as int == (if local { epoch as int } else { epoch as int + 1 })
                 && (source is Expired <==> remaining <= 0)
                 && (source is Unclaimed <==> remaining > 0 && lease.owner_member@ == "unclaimed"@),
     }
