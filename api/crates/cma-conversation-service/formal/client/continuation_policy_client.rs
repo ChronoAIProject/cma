@@ -42,17 +42,18 @@ pub fn supplement_text_digest_is_required() {
     assert(exact && !missing && !other); // checks rendered_digest_rule with supplement_text_digest_is_required in continuation_checks_bind_the_completed_upload
 }
 
-pub fn slot_keeps_index_separator_and_kind(index: &str, kind: &str) {
+pub fn slot_keeps_index_separator_and_kind(index: &str, kind: MediaContinuationKind) {
     let actual = artifact_slot(index, kind);
-    let exact = artifact_slot("4", "transcript");
+    let label = kind.as_str();
+    let exact = artifact_slot("4", MediaContinuationKind::Transcript);
     proof { reveal_strlit("4"); reveal_strlit(":"); reveal_strlit("transcript"); reveal_strlit("4:transcript"); }
-    assert(actual@.len() == index@.len() + 1 + kind@.len() && exact@ =~= "4:transcript"@); // checks artifact_slot_rule with slot_keeps_index_separator_and_kind in continuation_checks_bind_the_completed_upload
+    assert(actual@.len() == index@.len() + 1 + label@.len() && exact@ =~= "4:transcript"@); // checks artifact_slot_rule with slot_keeps_index_separator_and_kind in continuation_checks_bind_the_completed_upload
 }
 
 pub fn slot_does_not_accept_another_artifact() {
-    let matches = artifact_slot_matches("4", "original", "4:original");
-    let wrong = artifact_slot_matches("4", "original", "5:original");
-    let wrong_kind = artifact_slot_matches("4", "original", "4:transcript");
+    let matches = artifact_slot_matches("4", MediaContinuationKind::Original, "4:original");
+    let wrong = artifact_slot_matches("4", MediaContinuationKind::Original, "5:original");
+    let wrong_kind = artifact_slot_matches("4", MediaContinuationKind::Original, "4:transcript");
     proof {
         reveal_strlit("4"); reveal_strlit(":"); reveal_strlit("original"); reveal_strlit("4:original"); reveal_strlit("5:original"); reveal_strlit("4:transcript");
         assert("4:original"@ =~= "4"@ + ":"@ + "original"@);

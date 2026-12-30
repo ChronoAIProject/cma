@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("artifact_policy_spec.rs");
 
+use super::protocol::MediaContinuationKind;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum MediaAlphabet {
@@ -170,20 +172,12 @@ pub fn attachment_path_position_is_forbidden(path: &[u8], index: usize) -> bool 
         || (path[index + 1] == b'.' && (remaining == 2 || path[index + 2] == b'/'))
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum SupplementKind {
-    Original,
-    Transcript,
-    TextExcerpt,
-}
-
 // Rule — The canonical text suffix identifies a transcript or text excerpt and leaves an original attachment unlabeled.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures supplement_label_rule(kind, result)))]
-pub fn supplement_label(kind: SupplementKind) -> &'static str {
+pub fn supplement_label(kind: MediaContinuationKind) -> &'static str {
     match kind {
-        SupplementKind::Original => "",
-        SupplementKind::Transcript => "\n\nTranscript:\n",
-        SupplementKind::TextExcerpt => "\n\nText excerpt:\n",
+        MediaContinuationKind::Original => "",
+        MediaContinuationKind::Transcript => "\n\nTranscript:\n",
+        MediaContinuationKind::TextExcerpt => "\n\nText excerpt:\n",
     }
 }

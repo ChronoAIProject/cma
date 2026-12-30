@@ -1,10 +1,14 @@
 //! Manager wire projection of the Gateway artifact claim. Gateway validates
 //! its complete domain schema over HTTP; no Gateway implementation is linked.
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("protocol_spec.rs");
 
 use super::artifact_policy::{
     artifact_syntax_valid, attachment_path_is_valid, derived_text_action, supplement_label,
-    ArtifactSyntax, DerivedTextAction, SupplementKind,
+    ArtifactSyntax, DerivedTextAction,
 };
 use super::continuation_policy::{matches_original_artifact, OriginalFile, StoredArtifact};
 use super::upload_policy::upload_digest_matches;
@@ -13,19 +17,54 @@ use super::MediaError;
 pub const MAX_CONTINUATION_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_CONTINUATION_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaContinuationKind {
     Original,
     Transcript,
     TextExcerpt,
 }
 impl MediaContinuationKind {
+    /// Rule — Return the exact wire tag of this media continuation kind.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures media_continuation_kind_tag_rule(self, result)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Original => "original",
             Self::Transcript => "transcript",
             Self::TextExcerpt => "text_excerpt",
+        }
+    }
+}
+
+mod kind_wire {
+    use super::MediaContinuationKind;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(rename = "MediaContinuationKind", rename_all = "snake_case")]
+    enum MediaContinuationKindWire {
+        Original,
+        Transcript,
+        TextExcerpt,
+    }
+
+    impl Serialize for MediaContinuationKind {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_unit_variant("MediaContinuationKind", *self as u32, self.as_str())
+        }
+    }
+
+    impl<'de> Deserialize<'de> for MediaContinuationKind {
+        // Serde's generic Deserializer owns the wire parsing and errors. The
+        // exhaustive projection carries each decoded variant to its namesake.
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            Ok(
+                match MediaContinuationKindWire::deserialize(deserializer)? {
+                    MediaContinuationKindWire::Original => Self::Original,
+                    MediaContinuationKindWire::Transcript => Self::Transcript,
+                    MediaContinuationKindWire::TextExcerpt => Self::TextExcerpt,
+                },
+            )
         }
     }
 }
@@ -72,7 +111,7 @@ impl MediaArtifactClaim {
     }
 
     // formal: core — Compare the decoded stored descriptor to the exact original projection. | media_continuations::continuation_policy::matches_original_artifact
-    pub(super) fn is_original_of(&self, requested: &Self) -> bool {
+    pub fn is_original_of(&self, requested: &Self) -> bool {
         matches_original_artifact(
             requested.original_file(),
             StoredArtifact {
@@ -142,12 +181,7 @@ pub fn supplement_text(
         "Attachment available: {}\nPath: {}\nMedia type: {}\nSize: {} bytes\nSource SHA-256: {}",
         artifact.name, path, artifact.media_type, artifact.size_bytes, artifact.source_sha256
     );
-    let kind = match artifact.kind {
-        MediaContinuationKind::Original => SupplementKind::Original,
-        MediaContinuationKind::Transcript => SupplementKind::Transcript,
-        MediaContinuationKind::TextExcerpt => SupplementKind::TextExcerpt,
-    };
-    text.push_str(supplement_label(kind));
+    text.push_str(supplement_label(artifact.kind));
     text.push_str(derived_text);
     Ok(text)
 }

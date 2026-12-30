@@ -75,10 +75,7 @@ impl MediaContinuations {
                 .ok_or(Error::Forbidden)?,
             source_generation: body.gateway_binding_generation,
             source_expires_at: body.event_expires_at,
-            artifact_id: artifact_slot(
-                &artifact.attachment_index.to_string(),
-                artifact.kind.as_str(),
-            ),
+            artifact_id: artifact_slot(&artifact.attachment_index.to_string(), artifact.kind),
             source_proof: serde_json::to_value(&artifact).map_err(|_| Error::Invalid)?,
         };
         self.commands

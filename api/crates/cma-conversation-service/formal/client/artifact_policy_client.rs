@@ -89,9 +89,9 @@ pub fn path_position_distinguishes_dots_and_control_bytes() {
 }
 
 pub fn text_labels_keep_their_wire_spelling() {
-    let original = supplement_label(SupplementKind::Original);
-    let transcript = supplement_label(SupplementKind::Transcript);
-    let excerpt = supplement_label(SupplementKind::TextExcerpt);
+    let original = supplement_label(MediaContinuationKind::Original);
+    let transcript = supplement_label(MediaContinuationKind::Transcript);
+    let excerpt = supplement_label(MediaContinuationKind::TextExcerpt);
     proof {
         reveal_strlit("original"); reveal_strlit("transcript"); reveal_strlit("text_excerpt");
         reveal_strlit(""); reveal_strlit("\n\nTranscript:\n"); reveal_strlit("\n\nText excerpt:\n");

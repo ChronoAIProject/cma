@@ -3,7 +3,9 @@ use super::sandbox_mongo::{
     is_duplicate_key, read_record, record_bson, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 use crate::media_continuations::{MediaUploadRecord, MediaUploadStore};
-use cma_conversation_service::media_continuations::MediaError as Error;
+use cma_conversation_service::media_continuations::{
+    continuation_policy::artifact_slot_matches, MediaError as Error,
+};
 use layer2_core::sandbox::agent_attachments::AgentAttachment;
 use mongodb::bson::{doc, Document};
 pub(super) const COLLECTION: &str = "binding_event_media_uploads";
@@ -47,13 +49,17 @@ pub(in crate::store) async fn require_continuation(
         .ok_or(CommandLedgerError::NotFound)?;
     let record = read(&row).map_err(|_| CommandLedgerError::Corrupt)?;
     if record.receipt.is_none()
-        || record.artifact != artifact.original()
+        || !record.artifact.is_original_of(&artifact)
         || record.parent_fingerprint != proof.parent_fingerprint
         || record.agent_id != envelope.agent_id
         || record.binding_generation != proof.binding_generation
         || record.source_generation != proof.source_generation
         || record.source_expires_at != proof.source_expires_at
-        || proof.artifact_id != format!("{}:{}", artifact.attachment_index, artifact.kind.as_str())
+        || !artifact_slot_matches(
+            &artifact.attachment_index.to_string(),
+            artifact.kind,
+            &proof.artifact_id,
+        )
     {
         return Err(CommandLedgerError::Conflict.into());
     }

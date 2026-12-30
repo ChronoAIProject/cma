@@ -2,8 +2,9 @@ use super::model::receipt_matches;
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
 use super::require_media_evidence;
 use super::upload_policy::{
-    media_access_failure, media_writer_failure, upload_action, upload_digest_matches,
+    admit_upload_body, media_access_failure, media_writer_failure, upload_action,
     upload_size_matches, AttachmentWriterFailure, MediaEvidence, MediaWriterFailure, UploadAction,
+    UploadBodyConflict,
 };
 use super::{
     MediaCaller, MediaContinuations, MediaError as Error, MediaPath, MediaUploadParams,
@@ -39,11 +40,16 @@ pub struct MediaUpload {
 }
 impl MediaUpload {
     pub async fn upload(self, bytes: Vec<u8>) -> Result<AgentAttachment, Error> {
-        if !upload_size_matches(self.record.artifact.size_bytes, bytes.len() as u64)
-            || !upload_digest_matches(&self.record.artifact.source_sha256, &sha256(&bytes))
-        {
-            return Err(Error::Conflict);
-        }
+        let size_bytes = bytes.len() as u64;
+        let expected_size = self.record.artifact.size_bytes;
+        let digest = upload_size_matches(expected_size, size_bytes).then(|| sha256(&bytes));
+        admit_upload_body(
+            expected_size,
+            size_bytes,
+            &self.record.artifact.source_sha256,
+            digest.as_deref(),
+        )
+        .map_err(|UploadBodyConflict| Error::Conflict)?;
         let action = upload_action(self.record.receipt.is_some());
         self.service
             .check_upload(&self.record, &self.record.artifact)

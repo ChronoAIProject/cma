@@ -212,7 +212,7 @@ impl MediaContinuations {
             serde_json::from_value(proof.source_proof.clone()).map_err(|_| Error::Forbidden)?;
         if !artifact_slot_matches(
             &artifact.attachment_index.to_string(),
-            artifact.kind.as_str(),
+            artifact.kind,
             &proof.artifact_id,
         ) {
             return Err(Error::Forbidden);

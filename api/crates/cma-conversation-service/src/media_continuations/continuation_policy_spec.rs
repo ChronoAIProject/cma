@@ -37,12 +37,12 @@ pub open spec fn rendered_digest_rule(expected: Option<&str>, computed: &str, re
     &&& retained == Some(computed@) ==> result
 }
 
-pub open spec fn artifact_slot_rule(index: &str, kind: &str, result: &String) -> bool {
-    result@ == index@ + ":"@ + kind@
+pub open spec fn artifact_slot_rule(index: &str, kind: MediaContinuationKind, result: &String) -> bool {
+    result@ == index@ + ":"@ + super::protocol::media_continuation_kind_tag(kind)
 }
 
-pub open spec fn artifact_slot_match_rule(index: &str, kind: &str, observed: &str, result: bool) -> bool {
-    let binds_slot = observed@ == index@ + ":"@ + kind@;
+pub open spec fn artifact_slot_match_rule(index: &str, kind: MediaContinuationKind, observed: &str, result: bool) -> bool {
+    let binds_slot = observed@ == index@ + ":"@ + super::protocol::media_continuation_kind_tag(kind);
     &&& result ==> binds_slot
     &&& binds_slot ==> result
 }

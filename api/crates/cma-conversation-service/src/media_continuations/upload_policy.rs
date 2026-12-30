@@ -98,6 +98,29 @@ pub fn upload_digest_matches(expected: &str, observed: &str) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadBodyConflict;
+
+// Rule — Permit upload or replay only with the expected byte count and a matching observed digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures upload_body_admission_rule(expected_size, observed_size, expected_digest, observed_digest, result)))]
+pub fn admit_upload_body(
+    expected_size: u64,
+    observed_size: u64,
+    expected_digest: &str,
+    observed_digest: Option<&str>,
+) -> Result<(), UploadBodyConflict> {
+    let digest_matches = match observed_digest {
+        Some(digest) => upload_digest_matches(expected_digest, digest),
+        None => false,
+    };
+    if !upload_size_matches(expected_size, observed_size) || !digest_matches {
+        Err(UploadBodyConflict)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadAction {
     RevalidateThenReplay,
     RevalidateThenWriteAndConfirm,

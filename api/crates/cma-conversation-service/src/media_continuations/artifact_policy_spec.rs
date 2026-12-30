@@ -77,7 +77,7 @@ pub open spec fn attachment_path_syntax_rule(path: Seq<u8>, result: bool) -> boo
     &&& under_root && safe ==> result
 }
 
-pub open spec fn supplement_label_rule(kind: SupplementKind, result: &str) -> bool {
+pub open spec fn supplement_label_rule(kind: MediaContinuationKind, result: &str) -> bool {
     &&& kind is Original ==> result@ == ""@
     &&& kind is Transcript ==> result@ == "\n\nTranscript:\n"@
     &&& kind is TextExcerpt ==> result@ == "\n\nText excerpt:\n"@

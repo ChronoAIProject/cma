@@ -39,6 +39,22 @@ pub open spec fn upload_digest_rule(expected: &str, observed: &str, result: bool
     &&& expected@ == observed@ ==> result
 }
 
+pub open spec fn upload_body_admission_rule(
+    expected_size: u64,
+    observed_size: u64,
+    expected_digest: &str,
+    observed_digest: Option<&str>,
+    result: Result<(), UploadBodyConflict>,
+) -> bool {
+    let matching_size = observed_size == expected_size;
+    let matching_digest = match observed_digest {
+        Some(digest) => digest@ == expected_digest@,
+        None => false,
+    };
+    &&& result is Ok ==> matching_size && matching_digest
+    &&& matching_size && matching_digest ==> result is Ok
+}
+
 pub open spec fn upload_action_rule(has_receipt: bool, result: UploadAction) -> bool {
     &&& result is RevalidateThenReplay ==> has_receipt
     &&& result is RevalidateThenWriteAndConfirm ==> !has_receipt

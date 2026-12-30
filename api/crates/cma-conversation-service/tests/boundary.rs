@@ -69,6 +69,14 @@ fn media_claim_keeps_original_attachment_identity() {
     expected["content_sha256"] = json!("b".repeat(64));
     expected["text_sha256"] = serde_json::Value::Null;
     assert_eq!(serde_json::to_value(claim.original()).unwrap(), expected);
+    let original: MediaArtifactClaim = serde_json::from_value(expected).unwrap();
+    assert!(original.is_original_of(&claim));
+    assert!(!claim.is_original_of(&claim));
+    assert!(!MediaArtifactClaim {
+        content_sha256: claim.content_sha256.clone(),
+        ..original
+    }
+    .is_original_of(&claim));
     assert!(matches!(
         MediaArtifactClaim {
             attachment_index: 32,
@@ -738,6 +746,22 @@ fn media_upload_policy_requires_exact_record_body_and_receipt() {
     assert!(!upload_size_matches(512, 511));
     assert!(upload_digest_matches("digest-a", "digest-a"));
     assert!(!upload_digest_matches("digest-a", "digest-b"));
+    assert_eq!(
+        admit_upload_body(512, 512, "digest-a", Some("digest-a")),
+        Ok(())
+    );
+    assert_eq!(
+        admit_upload_body(512, 511, "digest-a", Some("digest-a")),
+        Err(UploadBodyConflict)
+    );
+    assert_eq!(
+        admit_upload_body(512, 512, "digest-a", Some("digest-b")),
+        Err(UploadBodyConflict)
+    );
+    assert_eq!(
+        admit_upload_body(512, 511, "digest-a", None),
+        Err(UploadBodyConflict)
+    );
     assert_eq!(upload_action(true), UploadAction::RevalidateThenReplay);
     assert_eq!(
         upload_action(false),
@@ -770,10 +794,33 @@ fn media_upload_policy_requires_exact_record_body_and_receipt() {
 #[test]
 fn artifact_policy_preserves_format_and_derived_text_limits() {
     use cma_conversation_service::media_continuations::{
-        artifact_policy::attachment_path_position_is_forbidden,
+        artifact_policy::{attachment_path_position_is_forbidden, supplement_label},
         protocol::{supplement_text, MediaArtifactClaim, MediaContinuationKind},
         MediaError,
     };
+
+    for (kind, tag, suffix) in [
+        (MediaContinuationKind::Original, "original", ""),
+        (
+            MediaContinuationKind::Transcript,
+            "transcript",
+            "\n\nTranscript:\n",
+        ),
+        (
+            MediaContinuationKind::TextExcerpt,
+            "text_excerpt",
+            "\n\nText excerpt:\n",
+        ),
+    ] {
+        let wire = serde_json::json!(tag);
+        assert_eq!(kind.as_str(), tag);
+        assert_eq!(supplement_label(kind), suffix);
+        assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<MediaContinuationKind>(wire).unwrap(),
+            kind
+        );
+    }
 
     let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     let artifact = MediaArtifactClaim {
@@ -875,7 +922,9 @@ fn artifact_policy_preserves_format_and_derived_text_limits() {
 
 #[test]
 fn continuation_checks_bind_the_completed_upload() {
-    use cma_conversation_service::media_continuations::continuation_policy::*;
+    use cma_conversation_service::media_continuations::{
+        continuation_policy::*, protocol::MediaContinuationKind,
+    };
 
     let name = "sample.wav".to_string();
     let media_type = "audio/wav".to_string();
@@ -959,9 +1008,20 @@ fn continuation_checks_bind_the_completed_upload() {
         ),
         ContinuationReadiness::NotReady
     );
-    assert_eq!(artifact_slot("1", "transcript"), "1:transcript");
-    assert!(artifact_slot_matches("1", "transcript", "1:transcript"));
-    assert!(!artifact_slot_matches("1", "transcript", "1:original"));
+    assert_eq!(
+        artifact_slot("1", MediaContinuationKind::Transcript),
+        "1:transcript"
+    );
+    assert!(artifact_slot_matches(
+        "1",
+        MediaContinuationKind::Transcript,
+        "1:transcript"
+    ));
+    assert!(!artifact_slot_matches(
+        "1",
+        MediaContinuationKind::Transcript,
+        "1:original"
+    ));
     assert!(supplement_index_matches(1, 1));
     assert!(!supplement_index_matches(1, 2));
     assert!(rendered_digest_matches(Some("abc"), "abc"));

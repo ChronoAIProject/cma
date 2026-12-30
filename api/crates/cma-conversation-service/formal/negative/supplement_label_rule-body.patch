@@ -1,7 +1,7 @@
 --- a/src/media_continuations/artifact_policy.rs
 +++ b/src/media_continuations/artifact_policy.rs
-@@ -186,3 +186,3 @@
-         SupplementKind::Transcript => "\n\nTranscript:\n",
--        SupplementKind::TextExcerpt => "\n\nText excerpt:\n",
-+        SupplementKind::TextExcerpt => "",
+@@ -180,3 +180,3 @@
+         MediaContinuationKind::Transcript => "\n\nTranscript:\n",
+-        MediaContinuationKind::TextExcerpt => "\n\nText excerpt:\n",
++        MediaContinuationKind::TextExcerpt => "",
      }

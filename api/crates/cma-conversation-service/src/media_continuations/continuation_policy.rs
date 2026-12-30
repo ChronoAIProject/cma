@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("continuation_policy_spec.rs");
 
+use super::protocol::MediaContinuationKind;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct OriginalFile<'a> {
@@ -129,17 +131,17 @@ pub fn rendered_digest_matches(expected: Option<&str>, computed: &str) -> bool {
 
 // Rule — Build the canonical slot from the decimal attachment index and the exact artifact kind label.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_slot_rule(index, kind, &result)))]
-pub fn artifact_slot(index: &str, kind: &str) -> String {
+pub fn artifact_slot(index: &str, kind: MediaContinuationKind) -> String {
     let separator = ":";
     let mut slot = index.to_string();
     slot.push_str(separator);
-    slot.push_str(kind);
+    slot.push_str(kind.as_str());
     slot
 }
 
 // Rule — Accept only the slot that identifies this attachment and artifact kind.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_slot_match_rule(index, kind, observed, result)))]
-pub fn artifact_slot_matches(index: &str, kind: &str, observed: &str) -> bool {
+pub fn artifact_slot_matches(index: &str, kind: MediaContinuationKind, observed: &str) -> bool {
     artifact_slot(index, kind).as_str() == observed
 }
 

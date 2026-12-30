@@ -1,3 +1,4 @@
+use cma_conversation_service::media_continuations::protocol::MediaContinuationKind;
 use cma_conversation_service::retry_after_invalidation;
 use vstd::prelude::*;
 
@@ -9,6 +10,7 @@ include!("command_entry_client.rs");
 include!("execution_policy_client.rs");
 include!("failure_policy_client.rs");
 include!("media_source_policy_client.rs");
+include!("protocol_client.rs");
 include!("upload_intent_client.rs");
 include!("upload_policy_client.rs");
 

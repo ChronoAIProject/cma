@@ -62,6 +62,23 @@ pub fn equal_length_digest_substitution_is_refused(expected: &str, observed: &st
     assert((arbitrary ==> expected@ == observed@) && same && !wrong); // checks upload_digest_rule with equal_length_digest_substitution_is_refused in media_upload_policy_requires_exact_record_body_and_receipt
 }
 
+pub fn body_admission_rejects_either_mismatch(
+    expected_size: u64,
+    observed_size: u64,
+    expected_digest: &str,
+    observed_digest: &str,
+) {
+    let actual = admit_upload_body(expected_size, observed_size, expected_digest, Some(observed_digest));
+    let exact = admit_upload_body(32, 32, "a", Some("a"));
+    let wrong_length = admit_upload_body(32, 31, "a", Some("a"));
+    let wrong_digest = admit_upload_body(32, 32, "a", Some("b"));
+    let missing_digest = admit_upload_body(32, 32, "a", None);
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    assert((actual is Ok ==> observed_size == expected_size && observed_digest@ == expected_digest@)
+        && exact is Ok && wrong_length is Err);
+    assert(wrong_digest is Err && missing_digest is Err); // checks upload_body_admission_rule with body_admission_rejects_either_mismatch in media_upload_policy_requires_exact_record_body_and_receipt
+}
+
 pub fn completed_receipt_revalidates_then_replays() {
     let completed = upload_action(true);
     let pending = upload_action(false);
