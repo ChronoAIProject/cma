@@ -6,7 +6,7 @@ use mongodb::{error::Error, options::ReturnDocument, ClientSession, Collection, 
 pub mod lease_rules;
 pub use lease_rules::{lease_fences, LeaseFences};
 
-// formal: blocked — Construct the exact due discovery predicate for preparation and removal. | BSON | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
+// formal: blocked — Construct the exact due discovery predicate for preparation and removal. | BSON | The BSON predicate supplies the stored status, lease and first-preparation fields. | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
 pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Document {
     doc! {
         "document_schema_version": schema_version,
@@ -35,7 +35,7 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
     }
 }
 
-// formal: blocked — Read a bounded cursor ordered by ready time then Workspace identity. | MongoDB driver | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
+// formal: blocked — Read a bounded cursor ordered by ready time then Workspace identity. | MongoDB driver | The cursor and sort execute through the MongoDB driver. | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
 pub async fn find_due_leases(
     workspaces: &Collection<Document>,
     filter: Document,
@@ -48,7 +48,7 @@ pub async fn find_due_leases(
         .await
 }
 
-// formal: blocked — Construct the exact revision-qualified lookup and projection. | BSON | workspace_worker_store::workspace_orphan_lease_lookup_binds_the_exact_revision
+// formal: blocked — Construct the exact revision-qualified lookup and projection. | BSON | Project the BSON identity, revision and operation lease field. | workspace_worker_store::workspace_orphan_lease_lookup_binds_the_exact_revision
 pub fn orphan_lease_lookup(id: &str, revision: i64) -> (Document, Document) {
     (
         doc! { "_id": id, "revision": revision },
@@ -56,7 +56,7 @@ pub fn orphan_lease_lookup(id: &str, revision: i64) -> (Document, Document) {
     )
 }
 
-// formal: blocked — The revision filter and lease projection execute with the caller's MongoDB session. | MongoDB driver | workspace_worker_store::workspace_orphan_lease_lookup_binds_the_exact_revision
+// formal: blocked — The revision filter and lease projection execute with the caller's MongoDB session. | MongoDB driver | The MongoDB driver applies the tested predicate and projection in the supplied session. | workspace_worker_store::workspace_orphan_lease_lookup_binds_the_exact_revision
 pub async fn read_orphan_lease(
     workspaces: &Collection<Document>,
     session: &mut ClientSession,
@@ -71,7 +71,7 @@ pub async fn read_orphan_lease(
         .await
 }
 
-// formal: blocked — The exact incumbent predicate and clock projection run in MongoDB. | BSON | workspace_worker_store::workspace_numbered_lease_projection_binds_the_prior_fence_and_server_time
+// formal: blocked — The exact incumbent predicate and clock projection run in MongoDB. | BSON | The BSON expression compares the stored incumbent and projects the server clock. | workspace_worker_store::workspace_numbered_lease_projection_binds_the_prior_fence_and_server_time
 pub fn numbered_lease_projection(binding_matches: Document, fences: LeaseFences) -> Document {
     doc! {
         "op_lease": 1,
@@ -85,7 +85,7 @@ pub fn numbered_lease_projection(binding_matches: Document, fences: LeaseFences)
     }
 }
 
-// formal: blocked — MongoDB provides the server clock and retained custody within the caller's transaction. | MongoDB driver | workspace_worker_store::workspace_numbered_lease_projection_binds_the_prior_fence_and_server_time
+// formal: blocked — MongoDB provides the server clock and retained custody within the caller's transaction. | MongoDB driver | The tested BSON projection reads the MongoDB clock and incumbent in the supplied session. | workspace_worker_store::workspace_numbered_lease_projection_binds_the_prior_fence_and_server_time
 pub async fn read_numbered_lease(
     workspaces: &Collection<Document>,
     session: &mut ClientSession,
@@ -100,7 +100,7 @@ pub async fn read_numbered_lease(
         .await
 }
 
-// formal: blocked — MongoDB matches the supplied claim filter and returns the updated row in the caller's transaction. | MongoDB driver | workspace_worker_store::workspace_numbered_lease_update_keeps_the_binding_and_expiry_mirrors
+// formal: blocked — MongoDB matches the supplied claim filter and returns the updated row in the caller's transaction. | MongoDB driver | The driver applies the tested BSON filter and numbered update in the supplied session. | workspace_worker_store::workspace_numbered_lease_update_keeps_the_binding_and_expiry_mirrors
 pub async fn compare_and_set_lease(
     workspaces: &Collection<Document>,
     session: &mut ClientSession,
@@ -116,7 +116,7 @@ pub async fn compare_and_set_lease(
 
 /// Keep the numbered lease intact for the guarded write and store its
 /// binding alongside both mirrors of ordinary work expiry.
-// formal: blocked — Construct the exact binding and mirrored expiry values. | BSON | workspace_worker_store::workspace_numbered_lease_update_keeps_the_binding_and_expiry_mirrors
+// formal: blocked — Construct the exact binding and mirrored expiry values. | BSON | Store the numbered claim and mirror its original expiry through BSON fields. | workspace_worker_store::workspace_numbered_lease_update_keeps_the_binding_and_expiry_mirrors
 pub fn numbered_lease_documents(
     operation: Document,
     work_fence: i64,

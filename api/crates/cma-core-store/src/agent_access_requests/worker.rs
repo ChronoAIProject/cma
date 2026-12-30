@@ -39,7 +39,7 @@ impl From<mongodb::error::Error> for WorkerStoreError {
     }
 }
 
-// formal: blocked — Preserve the exact active phases, retry time, pending age and lease expiry predicate. | BSON | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+// formal: blocked — Preserve the exact active phases, retry time, pending age and lease expiry predicate. | BSON | The BSON document carries the supplied cutoff and the retained phase and lease predicates. | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
 pub fn claimable_filter(now: i64, pending_cutoff: &str) -> Document {
     doc! {
         "record.phase": {"$in": ACTIVE},
@@ -57,12 +57,12 @@ pub fn claimable_filter(now: i64, pending_cutoff: &str) -> Document {
     }
 }
 
-// formal: blocked — Preserve the stable Worker discovery order. | BSON | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+// formal: blocked — Preserve the stable Worker discovery order. | BSON | The BSON sort supplies the original three ordered keys. | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
 pub fn claimable_sort() -> Document {
     doc! {"record.retry_at": 1, "record.created_at": 1, "_id": 1}
 }
 
-// formal: blocked — Read one due request in the caller's MongoDB snapshot. | MongoDB driver | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+// formal: blocked — Read one due request in the caller's MongoDB snapshot. | MongoDB driver | The driver performs the projected query and sort in the supplied session. | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
 pub async fn find_claimable(
     requests: &Collection<Document>,
     session: &mut ClientSession,
@@ -76,7 +76,7 @@ pub async fn find_claimable(
         .await
 }
 
-// formal: blocked — Return only the request still bound to this worker lease. | MongoDB and BSON decoder | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
+// formal: blocked — Return only the request still bound to this worker lease. | MongoDB and BSON decoder | The driver finds the exact lease before the caller-supplied decoder runs. | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
 pub async fn read_leased(
     requests: &Collection<Document>,
     session: &mut ClientSession,
@@ -97,7 +97,7 @@ pub async fn read_leased(
     Ok(record)
 }
 
-// formal: blocked — Preserve the exact revision and schema predicates of the initial claim. | BSON | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
+// formal: blocked — Preserve the exact revision and schema predicates of the initial claim. | BSON | Project the signed observed revision and the supplied request and schema into BSON. | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
 pub fn claim_replacement_filter(
     id: &str,
     previous_revision: u64,
@@ -107,7 +107,7 @@ pub fn claim_replacement_filter(
     Ok(doc! {"_id": id, "record.revision": revision, "document_schema_version": schema_version})
 }
 
-// formal: blocked — Extend the exact lease predicate with the previously observed revision. | BSON | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
+// formal: blocked — Extend the exact lease predicate with the previously observed revision. | BSON | Add the signed observed revision to the existing BSON lease predicate. | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
 pub fn leased_replacement_filter(
     lease: &AgentAccessLease,
     now: i64,
