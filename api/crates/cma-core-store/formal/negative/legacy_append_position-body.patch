@@ -1,8 +1,13 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -422,3 +422,3 @@
+@@ -419,9 +419,9 @@
+ pub fn legacy_append_sequence(head: u64, offset: u64) -> Option<u64> {
+     let Some(prior) = head.checked_add(offset) else {
+         return None;
      };
 -    prior.checked_add(1)
--}
 +    prior.checked_add(2)
-+}
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+ pub struct InactivityProgressShape {
