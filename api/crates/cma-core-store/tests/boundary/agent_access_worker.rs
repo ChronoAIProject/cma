@@ -670,6 +670,8 @@ fn access_request_approval_validates_exact_scope() {
         (vec!["github", "github"], 64, Err(AgentAccessError::Invalid)),
         (vec!["github"], 63, Err(AgentAccessError::Invalid)),
         (vec!["github"], 65, Err(AgentAccessError::Invalid)),
+        (vec!["a.b", "github"], 64, Err(AgentAccessError::Invalid)),
+        (vec!["", "github"], 64, Err(AgentAccessError::Invalid)),
     ] {
         record.decision = Some(AgentAccessDecision::Approved {
             command_key_hash: "a".repeat(width),
@@ -685,6 +687,62 @@ fn access_request_approval_validates_exact_scope() {
             document(&record, 7).map(|_| ()),
             expected,
             "{services:?}, {width}"
+        );
+    }
+}
+
+#[test]
+fn access_validation_checks_runtime_and_connection_identity() {
+    use cma_core_store::agent_access_requests::AgentAccessHotUpdate;
+    use layer2_core::sandbox::ServiceConnectionSelection;
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    record.phase = AgentAccessPhase::Failed;
+    record.progress.grant_generation_floor = Some(1);
+    let mut runtime = record.requester.runtime.clone();
+    runtime.provision_generation = Some(3);
+    runtime.boot_id = Some("boot-a".into());
+    record.progress.hot_update = Some(AgentAccessHotUpdate {
+        runtime: runtime.clone(),
+        lifecycle_next_authority: 2,
+    });
+    record.progress.delivered_runtime = Some(runtime);
+    assert!(document(&record, 7).is_ok());
+    let delivered = record.progress.delivered_runtime.as_mut().unwrap();
+    delivered.boot_id = Some("boot-b".into());
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    record.phase = AgentAccessPhase::Connecting;
+    record.approved_at = Some("approved".into());
+    for (service, connection_id, accepted) in [
+        ("github", "fixture-key_9", true),
+        ("github", "", false),
+        ("github", "fixture.key", false),
+        ("calendar", "fixture-key_9", false),
+    ] {
+        record.decision = Some(AgentAccessDecision::Approved {
+            command_key_hash: "a".repeat(64),
+            services: vec![ServiceId::new("github")],
+            connection: Some(ServiceConnectionSelection {
+                service: ServiceId::new(service),
+                connection_id: connection_id.into(),
+            }),
+            connection_binding: None,
+            authorization: AgentAuthorizationRevision {
+                replay_principal: None,
+                authority_id: "personal:owner".into(),
+                policy_revision: 1,
+                grant_revision: None,
+            },
+        });
+        assert_eq!(
+            document(&record, 7).map(|_| ()),
+            if accepted {
+                Ok(())
+            } else {
+                Err(AgentAccessError::Invalid)
+            }
         );
     }
 }
