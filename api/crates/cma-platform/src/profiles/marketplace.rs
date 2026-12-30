@@ -213,6 +213,7 @@ pub struct MarketplaceService<S> {
 }
 
 impl<S: MarketplaceStore> MarketplaceService<S> {
+    // formal: no decision — Store the supplied marketplace store and enabled flag.
     pub fn new(store: Arc<S>, enabled: bool) -> Self {
         Self { store, enabled }
     }

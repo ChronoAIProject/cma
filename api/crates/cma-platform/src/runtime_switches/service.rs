@@ -30,6 +30,7 @@ pub struct SwitchStatus {
 }
 
 impl RuntimeSwitchService {
+    // formal: no decision — Store the supplied store and snapshot cell with the initial write flag cleared.
     pub fn new(store: Arc<dyn RuntimeSwitchStore>, cell: Arc<SnapshotCell>) -> Self {
         Self {
             store,

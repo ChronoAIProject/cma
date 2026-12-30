@@ -30,6 +30,7 @@ pub struct ProfileRef<I> {
 }
 
 impl<I> ProfileRef<I> {
+    // formal: no decision — Store the supplied profile ID and revision.
     pub fn new(id: I, revision: u32) -> Self {
         Self { id, revision }
     }
@@ -47,6 +48,7 @@ pub struct ProfileError {
 }
 
 impl ProfileError {
+    // formal: no decision — Store the supplied error code and borrowed field name.
     pub const fn new(code: &'static str, field: &'static str) -> Self {
         Self {
             code,
