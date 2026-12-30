@@ -81,3 +81,37 @@ pub fn same_runtime_binding(left: &RuntimeBinding, right: &RuntimeBinding) -> bo
         && left.provision_generation == right.provision_generation
         && left.bound_at.as_str() == right.bound_at.as_str()
 }
+
+/// Preserve runtime boot and generation custody across an ordinary save.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures runtime_generation_successor_rule(current, next, stored_high_water, next_high_water, allowed)))]
+pub fn runtime_generation_successor_allowed(
+    current: Option<&RuntimeBinding>,
+    next: Option<&RuntimeBinding>,
+    stored_high_water: u64,
+    next_high_water: u64,
+) -> bool {
+    if next_high_water < stored_high_water {
+        return false;
+    }
+    let Some(candidate) = next else {
+        return true;
+    };
+    if let Some(current) = current {
+        if current.runtime_id.as_str() == candidate.runtime_id.as_str() {
+            let same_boot = match (&current.boot_id, &candidate.boot_id) {
+                (None, _) => true,
+                (Some(current), Some(candidate)) => current.as_str() == candidate.as_str(),
+                (Some(_), None) => false,
+            };
+            let same_generation = match current.provision_generation {
+                None => true,
+                Some(recorded) => candidate.provision_generation == Some(recorded),
+            };
+            return same_boot && same_generation;
+        }
+    }
+    match candidate.provision_generation {
+        Some(generation) => generation >= stored_high_water,
+        None => stored_high_water == 0,
+    }
+}

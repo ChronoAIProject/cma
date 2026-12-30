@@ -119,38 +119,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             ));
         }
         next.validate_runtime_generation()?;
-        if next.lifecycle.runtime_generation_high_water
-            < self.lifecycle.runtime_generation_high_water
-        {
+        if !crate::runtime_binding::runtime_generation_successor_allowed(
+            self.runtime.as_ref(),
+            next.runtime.as_ref(),
+            self.lifecycle.runtime_generation_high_water,
+            next.lifecycle.runtime_generation_high_water,
+        ) {
             return Err(invalid_generation());
-        }
-        if let (Some(current), Some(binding)) = (&self.runtime, &next.runtime) {
-            if current.runtime_id == binding.runtime_id
-                && current.boot_id.is_some()
-                && current.boot_id != binding.boot_id
-            {
-                return Err(invalid_generation());
-            }
-            if current.runtime_id == binding.runtime_id
-                && current.provision_generation.is_some()
-                && current.provision_generation != binding.provision_generation
-            {
-                return Err(invalid_generation());
-            }
-        }
-        if let Some(binding) = next.runtime.as_ref() {
-            let different_handle = self
-                .runtime
-                .as_ref()
-                .is_none_or(|current| current.runtime_id != binding.runtime_id);
-            if different_handle
-                && match binding.provision_generation {
-                    Some(generation) => generation < self.lifecycle.runtime_generation_high_water,
-                    None => self.lifecycle.runtime_generation_high_water > 0,
-                }
-            {
-                return Err(invalid_generation());
-            }
         }
         Ok(())
     }

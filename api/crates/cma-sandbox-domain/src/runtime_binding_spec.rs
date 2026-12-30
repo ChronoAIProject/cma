@@ -30,4 +30,26 @@ pub open spec fn exact_runtime_binding_rule(left: &RuntimeBinding, right: &Runti
     equal == (exact_runtime_binding_fields(left) == exact_runtime_binding_fields(right))
 }
 
+pub open spec fn runtime_generation_successor_rule(
+    current: Option<&RuntimeBinding>,
+    next: Option<&RuntimeBinding>,
+    stored_high_water: u64,
+    next_high_water: u64,
+    allowed: bool,
+) -> bool {
+    let same_handle = current is Some && next is Some
+        && current->0.runtime_id@ == next->0.runtime_id@;
+    let retained_boot = same_handle && current->0.boot_id is Some;
+    let retained_generation = same_handle && current->0.provision_generation is Some;
+    let new_handle = next is Some && !same_handle;
+    allowed <==> (stored_high_water <= next_high_water
+        && (retained_boot ==> next->0.boot_id is Some
+            && current->0.boot_id->0@ == next->0.boot_id->0@)
+        && (retained_generation ==> current->0.provision_generation == next->0.provision_generation)
+        && (new_handle ==> match next->0.provision_generation {
+            Some(generation) => generation >= stored_high_water,
+            None => stored_high_water == 0,
+        }))
+}
+
 } // verus!
