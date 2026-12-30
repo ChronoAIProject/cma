@@ -403,6 +403,54 @@ async fn image_update_qualifies_only_the_admitted_original_boot() {
 }
 
 #[test]
+fn image_update_original_requires_an_older_nonzero_binding_generation() {
+    let (ctx, mut parent, original) = image_update_parent();
+    let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
+    assert_eq!(target.runtime.generation, 1);
+    assert!(ReceiverTarget::image_update_original(&ctx, &parent, &original, 3).is_none());
+
+    for generation in [None, Some(0), Some(2), Some(3)] {
+        let mut changed = original.clone();
+        changed.provision_generation = generation;
+        parent.runtime = Some(changed.clone());
+        assert!(ReceiverTarget::image_update_original(&ctx, &parent, &changed, 2).is_none());
+    }
+}
+
+#[test]
+fn image_update_rollback_refuses_a_generation_past_u64_max() {
+    let (mut ctx, mut parent, original) = image_update_parent();
+    let mut replacement = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2)
+        .unwrap()
+        .runtime;
+    replacement.boot_id = REPLACEMENT_BOOT.into();
+    replacement.generation = u64::MAX;
+    ctx.runtime_generation = u64::MAX;
+    let executing = ReceiverTarget::image_update_replacement(
+        &ctx,
+        &parent,
+        &original,
+        u64::MAX,
+        original.runtime_id.clone(),
+        replacement.clone(),
+    )
+    .unwrap();
+    assert_eq!(executing.runtime, replacement);
+
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    assert!(ReceiverTarget::image_update_replacement(
+        &ctx,
+        &parent,
+        &original,
+        u64::MAX,
+        original.runtime_id.clone(),
+        replacement,
+    )
+    .is_none());
+}
+
+#[test]
 fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     let (ctx, mut parent, original) = image_update_parent();
     let source =
