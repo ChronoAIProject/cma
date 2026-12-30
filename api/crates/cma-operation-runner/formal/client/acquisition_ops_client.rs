@@ -1,0 +1,34 @@
+use cma_operation_runner::agent_ownership::acquisition_ops::{
+    classify_acquisition_cas, owner_write_matched, renewed_owner_row, AcquisitionCasObservation,
+};
+
+verus! {
+
+pub fn check_owner_write_match() {
+    let exact = owner_write_matched(1);
+    assert(exact); // checks owner_write_match_result with check_owner_write_match in acquisition_ops::release_accepts_the_expired_exact_token_and_only_decrements_once
+    let miss = owner_write_matched(0);
+    let multiple = owner_write_matched(2);
+    assert(!miss && !multiple);
+}
+
+pub fn check_renewed_owner_row() {
+    let missing = renewed_owner_row::<u64>(None);
+    assert(missing matches Err(cma_operation_runner::agent_ownership::OwnershipError::Stale)); // checks renewed_owner_row_result with check_renewed_owner_row in acquisition_ops::renewal_preserves_the_read_fence_and_post_image_refusals
+    let retained = renewed_owner_row(Some(7u64));
+    assert(retained == Ok(7u64));
+}
+
+pub fn check_acquisition_cas() {
+    let conflict = classify_acquisition_cas(AcquisitionCasObservation::StatementError(112));
+    assert(conflict is WriteConflict); // checks acquisition_cas_result with check_acquisition_cas in acquisition_ops::acquisition_cas_preserves_driver_error_classes
+    let other_statement = classify_acquisition_cas(AcquisitionCasObservation::StatementError(113));
+    let uncertain = classify_acquisition_cas(AcquisitionCasObservation::Uncertain);
+    let applied = classify_acquisition_cas(AcquisitionCasObservation::Applied);
+    let miss = classify_acquisition_cas(AcquisitionCasObservation::Miss);
+    let other = classify_acquisition_cas(AcquisitionCasObservation::Other);
+    assert(other_statement is Other && uncertain is Unknown && applied is Applied
+        && miss is StaleFence && other is Other);
+}
+
+}

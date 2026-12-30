@@ -318,3 +318,6 @@ mod workspace_publication;
 
 #[path = "ownership/membership_lifecycle.rs"]
 mod membership_lifecycle;
+
+#[path = "ownership/acquisition_ops.rs"]
+mod acquisition_ops;

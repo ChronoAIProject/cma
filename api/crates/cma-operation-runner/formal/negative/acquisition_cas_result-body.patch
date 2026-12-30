@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_ops.rs
++++ b/src/agent_ownership/acquisition_ops.rs
+@@ -192 +192 @@
+-        AcquisitionCasObservation::StatementError(code) if code == WRITE_CONFLICT => {
++        AcquisitionCasObservation::StatementError(code) if code == WRITE_CONFLICT - 1 => {

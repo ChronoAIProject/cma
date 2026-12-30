@@ -4,6 +4,9 @@ use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
+use cma_operation_runner::agent_ownership::acquisition_ops::{
+    self, AcquisitionCasOutcome, OwnerAttemptError, OwnerAttemptPort,
+};
 use layer2_core::{
     agent_ownership::{AgentPlacementTarget, ParentPlacement, STORE_DEADLINE_MS},
     sandbox_shard_id,
@@ -11,9 +14,6 @@ use layer2_core::{
 use mongodb::options::ReturnDocument;
 use std::time::Duration;
 use tokio::time::Instant;
-
-mod ops;
-use ops::acquisition_outcome;
 
 enum Change<'a> {
     Acquire(&'a AgentPlacementTarget, &'a str, &'a dyn ParentPlacement),
@@ -63,6 +63,90 @@ impl From<OwnershipError> for AttemptError {
 impl From<mongodb::error::Error> for AttemptError {
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
+    }
+}
+
+impl From<OwnerAttemptError> for AttemptError {
+    // formal: no decision — Preserve the domain or driver error for transaction settlement.
+    fn from(error: OwnerAttemptError) -> Self {
+        match error {
+            OwnerAttemptError::Domain(error) => Self::Domain(error),
+            OwnerAttemptError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
+struct OwnerTransaction<'a> {
+    store: &'a MongoAgentOwnership,
+    session: &'a mut ClientSession,
+}
+
+impl OwnerAttemptPort for OwnerTransaction<'_> {
+    // formal: blocked — Open the first command on the caller's existing session for renew_attempt and release_attempt. | acquisition_ops::renewal_reads_then_fences_then_renews_the_exact_owner
+    async fn open_with_read(&mut self, instance: &str) -> mongodb::error::Result<()> {
+        self.store.open_with_read(instance, self.session).await
+    }
+
+    // formal: blocked — Observe the matched count on the existing session; Runner applies owner_write_matched. | acquisition_ops::renewal_reads_then_fences_then_renews_the_exact_owner
+    async fn write_member(
+        &mut self,
+        operation: &'static str,
+        instance: &str,
+        token: Option<&OwnershipToken>,
+        filter: Document,
+        change: Document,
+    ) -> mongodb::error::Result<u64> {
+        let trace = MemberWrite::start(operation, instance, None, token, Some(self.session.id()));
+        trace
+            .observe(
+                self.store
+                    .members
+                    .update_one(filter, change)
+                    .session(&mut *self.session),
+            )
+            .await
+            .map(|result| result.matched_count)
+    }
+
+    // formal: blocked — Return the driver's post-image on the existing session for renewed_owner_row. | acquisition_ops::renewal_reads_then_fences_then_renews_the_exact_owner
+    async fn renew_owner(
+        &mut self,
+        filter: Document,
+        change: Vec<Document>,
+    ) -> mongodb::error::Result<Option<Document>> {
+        self.store
+            .owners
+            .find_one_and_update(filter, change)
+            .return_document(ReturnDocument::After)
+            .session(&mut *self.session)
+            .await
+    }
+
+    // formal: blocked — Return the driver's matched count on the existing session for owner_write_matched. | acquisition_ops::release_accepts_the_expired_exact_token_and_only_decrements_once
+    async fn release_owner(
+        &mut self,
+        filter: Document,
+        change: Document,
+    ) -> mongodb::error::Result<u64> {
+        self.store
+            .owners
+            .update_one(filter, change)
+            .session(&mut *self.session)
+            .await
+            .map(|result| result.matched_count)
+    }
+}
+
+impl From<AcquisitionCasOutcome> for CasOutcome {
+    // formal: no decision — Convert each Runner CAS label to the identical telemetry label.
+    fn from(outcome: AcquisitionCasOutcome) -> Self {
+        match outcome {
+            AcquisitionCasOutcome::Applied => Self::Applied,
+            AcquisitionCasOutcome::StaleFence => Self::StaleFence,
+            AcquisitionCasOutcome::WriteConflict => Self::WriteConflict,
+            AcquisitionCasOutcome::Unknown => Self::Unknown,
+            AcquisitionCasOutcome::Other => Self::Other,
+        }
     }
 }
 
@@ -344,9 +428,28 @@ impl MongoAgentOwnership {
                         .await
                 }
                 Change::Renew(diagnostic) => {
-                    self.renew_attempt(diagnostic, session).await.map(Some)
+                    let mut transaction = OwnerTransaction {
+                        store: self,
+                        session,
+                    };
+                    acquisition_ops::renew_attempt(
+                        &mut transaction,
+                        diagnostic,
+                        super::super::sandbox_mongo::require_version,
+                    )
+                    .await
+                    .map(Some)
+                    .map_err(AttemptError::from)
                 }
-                Change::Release(token) => self.release_attempt(token, session).await,
+                Change::Release(token) => {
+                    let mut transaction = OwnerTransaction {
+                        store: self,
+                        session,
+                    };
+                    acquisition_ops::release_attempt(&mut transaction, token)
+                        .await
+                        .map_err(AttemptError::from)
+                }
             },
             Err(error) => Err(AttemptError::Driver(error)),
         };
@@ -486,11 +589,17 @@ impl MongoAgentOwnership {
             .return_document(ReturnDocument::After)
             .session(&mut *session)
             .await;
-        record_cas(CasWorker::Ownership, acquisition_outcome(&acquired));
+        record_cas(
+            CasWorker::Ownership,
+            acquisition_ops::acquisition_outcome(&acquired).into(),
+        );
         let acquired = acquired?.ok_or(OwnershipError::Stale)?;
         if let Some(previous) = prior_member {
-            self.decrement("transfer_release", previous, session)
-                .await?;
+            let mut transaction = OwnerTransaction {
+                store: self,
+                session,
+            };
+            acquisition_ops::decrement(&mut transaction, "transfer_release", previous).await?;
         }
         Ok(Some(owner_from(&acquired)?))
     }

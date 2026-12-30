@@ -124,8 +124,15 @@ pub fn owner_from(
     })
 }
 
-// formal: blocked — Encode the exact token as BSON using the epoch from owner_fence_epoch. | record_cases::owner_filter_preserves_signed_epoch_and_refusal_priority
+// formal: blocked — Add Mongo's expiry guard to the identity checked by owner_fence_epoch. | record_cases::owner_filter_preserves_signed_epoch_and_refusal_priority
 pub fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
+    let mut filter = token_identity_filter(token)?;
+    filter.insert("$expr", doc! {"$gt": ["$expires_at", "$$NOW"]});
+    Ok(filter)
+}
+
+// formal: blocked — Encode the exact identity fields using the signed epoch from owner_fence_epoch. | acquisition_ops::release_accepts_the_expired_exact_token_and_only_decrements_once
+pub(super) fn token_identity_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
     let epoch = owner_fence_epoch(token.protocol, token.epoch).map_err(|error| match error {
         OwnerFenceRefusal::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
         OwnerFenceRefusal::Stale => OwnershipError::Stale,
@@ -137,7 +144,6 @@ pub fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> 
         "_id": token.agent_id.as_str(), "instance_id": &token.instance_id,
         "protocol": i64::from(token.protocol),
         "epoch": epoch,
-        "$expr": {"$gt": ["$expires_at", "$$NOW"]},
     })
 }
 

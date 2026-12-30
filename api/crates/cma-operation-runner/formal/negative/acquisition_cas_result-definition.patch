@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/acquisition_ops_spec.rs
++++ b/src/agent_ownership/acquisition_ops_spec.rs
+@@ -22 +22 @@
+-    &&& (result is WriteConflict <==> conflict)
++    &&& (result is WriteConflict ==> conflict)
+@@ -25 +25 @@
+-        || (observation is StatementError && !conflict)))
++        || (observation is StatementError && !(result is WriteConflict))))
