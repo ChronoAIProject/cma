@@ -1,5 +1,8 @@
 //! Decisions applied by account record erasure and retirement adapters.
 
+use crate::work_policy::{append_completed_step, AccountDeletionStatus};
+use std::collections::BTreeMap;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -561,40 +564,37 @@ pub fn residue_is_zero(
     empty_key_time.is_some()
 }
 
-/// Clear the live inventory fields in place and leave aggregate counts untouched.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Each borrow names the persistent identity field it clears"
-)]
-#[cfg_attr(verus_keep_ghost, verus_spec(ensures scrub_inventory_rule(seq![
-    final(sandboxes)@, final(workspaces)@, final(worktrees)@, final(agents)@,
-    final(launches)@, final(bindings)@, final(triggers)@, final(bots)@,
-    final(documents)@, final(homes)@, final(pending_key_ids)@
-])))]
-pub fn scrub_inventory(
-    sandboxes: &mut Vec<String>,
-    workspaces: &mut Vec<String>,
-    worktrees: &mut Vec<String>,
-    agents: &mut Vec<String>,
-    launches: &mut Vec<String>,
-    bindings: &mut Vec<String>,
-    triggers: &mut Vec<String>,
-    bots: &mut Vec<String>,
-    documents: &mut Vec<String>,
-    homes: &mut Vec<String>,
-    pending_key_ids: &mut Vec<String>,
-) {
-    *sandboxes = Vec::new();
-    *workspaces = Vec::new();
-    *worktrees = Vec::new();
-    *agents = Vec::new();
-    *launches = Vec::new();
-    *bindings = Vec::new();
-    *triggers = Vec::new();
-    *bots = Vec::new();
-    *documents = Vec::new();
-    *homes = Vec::new();
-    *pending_key_ids = Vec::new();
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ErasureInventory {
+    pub sandboxes: Vec<String>,
+    pub workspaces: Vec<String>,
+    pub worktrees: Vec<String>,
+    pub agents: Vec<String>,
+    pub launches: Vec<String>,
+    pub bindings: Vec<String>,
+    pub triggers: Vec<String>,
+    pub bots: Vec<String>,
+    pub documents: Vec<String>,
+    pub homes: Vec<String>,
+    pub pending_key_ids: Vec<String>,
+    pub counts: BTreeMap<String, u64>,
+}
+
+/// Clear every captured resource and credential identity while retaining the aggregate census.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures scrub_inventory_rule(*old(inventory), *final(inventory))))]
+pub fn scrub_inventory(inventory: &mut ErasureInventory) {
+    inventory.sandboxes = Vec::new();
+    inventory.workspaces = Vec::new();
+    inventory.worktrees = Vec::new();
+    inventory.agents = Vec::new();
+    inventory.launches = Vec::new();
+    inventory.bindings = Vec::new();
+    inventory.triggers = Vec::new();
+    inventory.bots = Vec::new();
+    inventory.documents = Vec::new();
+    inventory.homes = Vec::new();
+    inventory.pending_key_ids = Vec::new();
 }
 
 /// The committed time and the two computed retention deadlines.
@@ -664,4 +664,44 @@ pub fn next_erasure_retry(attempts: u32) -> Option<(u32, u64)> {
         }
     }
     Some((next, delays[exponent]))
+}
+
+/// Apply the terminal write only after the caller has admitted completion and recorded its event.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Borrow exactly the fields named by the tombstone frame"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures tombstone_frame_rule(
+    times, *old(inventory), *final(inventory), old(history)@, progress, final(history)@,
+    *final(status),
+    (final(subject).is_none(), final(active_hash).is_none(), final(block).is_none(), final(lease).is_none()),
+    (*final(completed_at), *final(expire_at), *final(reverify_at))
+)))]
+pub fn write_erasure_tombstone<S, B, L, P>(
+    times: ErasureCompletionTimes<'_>,
+    inventory: &mut ErasureInventory,
+    history: &mut Vec<P>,
+    progress: P,
+    status: &mut AccountDeletionStatus,
+    subject: &mut Option<S>,
+    active_hash: &mut Option<String>,
+    block: &mut Option<B>,
+    lease: &mut Option<L>,
+    completed_at: &mut Option<String>,
+    expire_at: &mut Option<String>,
+    reverify_at: &mut Option<String>,
+) {
+    append_completed_step(history, progress);
+    scrub_inventory(inventory);
+    *status = AccountDeletionStatus::Completed;
+    completed_erasure(
+        times,
+        subject,
+        active_hash,
+        block,
+        lease,
+        completed_at,
+        expire_at,
+        reverify_at,
+    );
 }

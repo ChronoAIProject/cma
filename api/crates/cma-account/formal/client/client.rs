@@ -324,23 +324,13 @@ pub fn zero_scan_requires_a_well_formed_empty_key_observation(records: &[u64], o
     assert(zero ==> forall|i: int| 0 <= i < records.len() ==> #[trigger] records@[i] == 0);
 }
 
-pub fn completion_scrubs_even_the_pending_key_inventory() {
-    let mut sandboxes = vec!["sandbox".to_string()];
-    let mut workspaces = vec!["workspace".to_string()];
-    let mut worktrees = vec!["worktree".to_string()];
-    let mut agents = vec!["agent".to_string()];
-    let mut launches = vec!["launch".to_string()];
-    let mut bindings = vec!["binding".to_string()];
-    let mut triggers = vec!["trigger".to_string()];
-    let mut bots = vec!["bot".to_string()];
-    let mut documents = vec!["document".to_string()];
-    let mut homes = vec!["home".to_string()];
-    let mut pending = vec!["pending".to_string()];
-    scrub_inventory(&mut sandboxes, &mut workspaces, &mut worktrees, &mut agents,
-        &mut launches, &mut bindings, &mut triggers, &mut bots, &mut documents, &mut homes,
-        &mut pending);
-    assert(pending@.len() == 0); // checks scrub_inventory_rule as scrub-inventory with completion_scrubs_even_the_pending_key_inventory in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
-    assert(sandboxes@.len() == 0 && triggers@.len() == 0);
+pub fn completion_scrubs_even_the_pending_key_inventory(mut inventory: ErasureInventory) {
+    inventory.pending_key_ids = vec!["pending".to_string()];
+    inventory.sandboxes = vec!["sandbox".to_string()];
+    let ghost counts = inventory.counts;
+    scrub_inventory(&mut inventory);
+    assert(inventory.pending_key_ids@.len() == 0 && inventory.sandboxes@.len() == 0 // checks scrub_inventory_rule as scrub-inventory with completion_scrubs_even_the_pending_key_inventory in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+        && inventory.counts == counts);
 }
 
 pub fn completed_receipt_releases_subject_and_lease_authority() {
@@ -736,5 +726,86 @@ pub fn an_ascii_event_digit_preserves_the_prefix_and_adds_one_place() {
     assert(digits@ =~= seq![47u8, 51u8, 55u8]); // checks event_digit_append_rule as event-digit-append with an_ascii_event_digit_preserves_the_prefix_and_adds_one_place in event_receipt_uses_exact_key_schema_and_expiry
 }
 
+
+pub fn stale_authority_is_refused_before_an_invalid_timestamp() {
+    let stale = account_erasure_fence_admission(false, false);
+    let missing = account_erasure_fence_admission(true, false);
+    let live = account_erasure_fence_admission(true, true);
+    assert(stale == ErasureFenceAdmission::Stale && missing == ErasureFenceAdmission::InvalidTime // checks erasure_fence_admission_rule as erasure-fence-admission with stale_authority_is_refused_before_an_invalid_timestamp in lease_writes_keep_the_exact_work_fields
+        && live == ErasureFenceAdmission::Live);
+}
+
+pub fn only_completed_receipts_end_the_active_index() {
+    let running = account_erasure_status_active(AccountDeletionStatus::Running);
+    let blocked = account_erasure_status_active(AccountDeletionStatus::Blocked);
+    let completed = account_erasure_status_active(AccountDeletionStatus::Completed);
+    assert(running && blocked && !completed); // checks erasure_active_status_rule as erasure-active-status with only_completed_receipts_end_the_active_index in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn only_blocked_receipts_can_rearm() {
+    let running = account_erasure_can_rearm(AccountDeletionStatus::Running);
+    let blocked = account_erasure_can_rearm(AccountDeletionStatus::Blocked);
+    let completed = account_erasure_can_rearm(AccountDeletionStatus::Completed);
+    assert(!running && blocked && !completed); // checks erasure_rearm_admission_rule as erasure-rearm-admission with only_blocked_receipts_can_rearm in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn rearm_clears_the_reason_and_block_retains_the_new_reason(reason: u64) {
+    let mut status = AccountDeletionStatus::Running;
+    let mut block = None;
+    let mut previously_blocked = AccountDeletionStatus::Blocked;
+    let mut previous_reason = Some(19u64);
+    apply_erasure_status_write(&mut status, &mut block, ErasureStatusWrite::Block(reason));
+    apply_erasure_status_write(&mut previously_blocked, &mut previous_reason, ErasureStatusWrite::Rearm);
+    assert(status == AccountDeletionStatus::Blocked && block == Some(reason) // checks erasure_status_write_rule as erasure-status-write with rearm_clears_the_reason_and_block_retains_the_new_reason in lease_writes_keep_the_exact_work_fields
+        && previously_blocked == AccountDeletionStatus::Running && previous_reason.is_none());
+}
+
+pub fn the_terminal_write_keeps_history_and_publishes_completed_status(mut inventory: ErasureInventory) {
+    let ghost counts = inventory.counts;
+    let mut previous = vec![5u64];
+    let mut status = AccountDeletionStatus::Running;
+    let mut subject = Some(2u64);
+    let mut active = Some("active".to_owned());
+    let mut block = Some(3u64);
+    let mut lease = Some(8u64);
+    let mut completed = None;
+    let mut expires = None;
+    let mut recheck = None;
+    write_erasure_tombstone(
+        ErasureCompletionTimes { completed_at: "committed", expire_at: "expiry".to_owned(), reverify_at: "recheck".to_owned() },
+        &mut inventory, &mut previous, 9u64, &mut status, &mut subject, &mut active, &mut block,
+        &mut lease, &mut completed, &mut expires, &mut recheck,
+    );
+    assert(status == AccountDeletionStatus::Completed && inventory.counts == counts && previous@ =~= seq![5u64, 9u64]); // checks tombstone_frame_rule as tombstone-frame with the_terminal_write_keeps_history_and_publishes_completed_status in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+}
+
+pub fn supplemental_debt_binds_the_exact_credential_target() {
+    let good = supplemental_debt_envelope_valid(SupplementalDebtEnvelope {
+        identity_fields: 3, generation: 4, captured_generation: Some(4), shard: 2,
+        expected_shard: 2, fence: 8, resource_kind: Some("sandbox"), resource_id: Some("owned"),
+        sandbox: "owned", kind: Some("revoke"), credential_kind: "revoke",
+        null_source_guard: true, exact_target: true,
+    });
+    let bad = supplemental_debt_envelope_valid(SupplementalDebtEnvelope {
+        identity_fields: 3, generation: 4, captured_generation: Some(4), shard: 2,
+        expected_shard: 2, fence: 8, resource_kind: Some("sandbox"), resource_id: Some("owned"),
+        sandbox: "owned", kind: Some("revoke"), credential_kind: "revoke",
+        null_source_guard: true, exact_target: false,
+    });
+    assert(good && !bad); // checks supplemental_debt_envelope_rule as supplemental-debt-envelope with supplemental_debt_binds_the_exact_credential_target in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn both_supplement_identifiers_must_match_the_computed_one() {
+    let valid = supplemental_debt_keys_valid(Some("expected"), Some("expected"), "expected");
+    let foreign_id = supplemental_debt_keys_valid(Some("other"), Some("expected"), "expected");
+    let absent_key = supplemental_debt_keys_valid(Some("expected"), None, "expected");
+    assert(valid && !foreign_id && !absent_key); // checks supplemental_debt_keys_rule as supplemental-debt-keys with both_supplement_identifiers_must_match_the_computed_one in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn unconfirmed_supplement_never_consumes_its_due_key(key: u64) {
+    let settled = plan_supplement_settlement(true, key);
+    let overdue = plan_supplement_settlement(false, 8u64);
+    assert(settled == SupplementSettlement::Consume(key) && overdue == SupplementSettlement::Reject); // checks supplement_settlement_rule as supplement-settlement with unconfirmed_supplement_never_consumes_its_due_key in retirement_qualification_requires_exact_retained_authority
+}
 
 }

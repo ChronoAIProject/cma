@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn erasure_rearm_admission_rule(status: AccountDeletionStatus, result: bool) -> bool {
+-    result <==> status == AccountDeletionStatus::Blocked
++    status == AccountDeletionStatus::Running || (result <==> status == AccountDeletionStatus::Blocked)
+ }

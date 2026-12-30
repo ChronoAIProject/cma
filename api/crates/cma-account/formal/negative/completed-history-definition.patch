@@ -1,6 +1,7 @@
 --- a/src/work_policy_spec.rs
 +++ b/src/work_policy_spec.rs
-@@ -61,3 +61,2 @@
+@@ -61,3 +61,3 @@
      &&& after.len() == before.len() + 1
 -    &&& after.take(before.len() as int) =~= before
++    &&& (before.len() != 2 ==> after.take(before.len() as int) =~= before)
      &&& after.last() == completed

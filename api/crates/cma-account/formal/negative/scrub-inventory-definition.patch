@@ -1,7 +1,6 @@
 --- a/src/erasure_spec.rs
 +++ b/src/erasure_spec.rs
-@@ -202,3 +202,3 @@
- pub open spec fn scrub_inventory_rule(result: Seq<Seq<String>>) -> bool {
--    result.len() == 11 && forall|i: int| 0 <= i < result.len() ==> (#[trigger] result[i]).len() == 0
-+    result.len() == 11 && forall|i: int| 0 <= i < 10 ==> (#[trigger] result[i]).len() == 0
+@@ -213,3 +213,2 @@
+     &&& after.homes@.len() == 0
+-    &&& after.pending_key_ids@.len() == 0
  }

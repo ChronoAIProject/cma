@@ -199,8 +199,19 @@ pub open spec fn residue_is_zero_rule(records: Seq<u64>, objects: u64, homes: us
         || (exists|i: int| 0 <= i < records.len() && #[trigger] records[i] > 0)
 }
 
-pub open spec fn scrub_inventory_rule(result: Seq<Seq<String>>) -> bool {
-    result.len() == 11 && forall|i: int| 0 <= i < result.len() ==> (#[trigger] result[i]).len() == 0
+pub open spec fn scrub_inventory_rule(before: ErasureInventory, after: ErasureInventory) -> bool {
+    &&& after.counts == before.counts
+    &&& after.sandboxes@.len() == 0
+    &&& after.workspaces@.len() == 0
+    &&& after.worktrees@.len() == 0
+    &&& after.agents@.len() == 0
+    &&& after.launches@.len() == 0
+    &&& after.bindings@.len() == 0
+    &&& after.triggers@.len() == 0
+    &&& after.bots@.len() == 0
+    &&& after.documents@.len() == 0
+    &&& after.homes@.len() == 0
+    &&& after.pending_key_ids@.len() == 0
 }
 
 pub open spec fn completed_erasure_rule(
@@ -234,6 +245,23 @@ pub open spec fn erasure_retry_rule(attempts: u32, result: Option<(u32, u64)>) -
         let power = if next > 8 { 8int } else { next as int };
         next as int == attempts as int + 1 && delay as int == erasure_retry_power(power)
     })
+}
+
+pub open spec fn tombstone_frame_rule<P>(
+    times: ErasureCompletionTimes<'_>,
+    old_inventory: ErasureInventory,
+    inventory: ErasureInventory,
+    previous_history: Seq<P>,
+    progress: P,
+    history: Seq<P>,
+    status: AccountDeletionStatus,
+    cleared: (bool, bool, bool, bool),
+    dates: (Option<String>, Option<String>, Option<String>),
+) -> bool {
+    &&& status == AccountDeletionStatus::Completed
+    &&& scrub_inventory_rule(old_inventory, inventory)
+    &&& crate::work_policy::completed_history_rule(previous_history, progress, history)
+    &&& completed_erasure_rule(times, cleared, dates)
 }
 
 }

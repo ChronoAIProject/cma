@@ -168,3 +168,63 @@ pub fn late_credential_issuance_allowed(
 ) -> bool {
     accepted && evidence_owner == sandbox_owner
 }
+
+/// Plain observations establishing the envelope of a supplemental retirement debt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SupplementalDebtEnvelope<'a> {
+    pub identity_fields: usize,
+    pub generation: i64,
+    pub captured_generation: Option<i64>,
+    pub shard: i64,
+    pub expected_shard: i64,
+    pub fence: i64,
+    pub resource_kind: Option<&'a str>,
+    pub resource_id: Option<&'a str>,
+    pub sandbox: &'a str,
+    pub kind: Option<&'a str>,
+    pub credential_kind: &'a str,
+    pub null_source_guard: bool,
+    pub exact_target: bool,
+}
+
+/// The original identity, retirement fence and exact credential target all bind the supplement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures supplemental_debt_envelope_rule(evidence, result)))]
+pub fn supplemental_debt_envelope_valid(evidence: SupplementalDebtEnvelope<'_>) -> bool {
+    evidence.identity_fields == 3
+        && evidence.generation > 0
+        && evidence.captured_generation == Some(evidence.generation)
+        && evidence.shard == evidence.expected_shard
+        && evidence.fence > 0
+        && matches!(evidence.resource_kind, Some(kind) if kind == "sandbox")
+        && matches!(evidence.resource_id, Some(id) if id == evidence.sandbox)
+        && matches!(evidence.kind, Some(kind) if kind == evidence.credential_kind)
+        && evidence.null_source_guard
+        && evidence.exact_target
+}
+
+/// Both durable keys must be the one computed from the validated envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures supplemental_debt_keys_rule(id, debt_key, expected, result)))]
+pub fn supplemental_debt_keys_valid(
+    id: Option<&str>,
+    debt_key: Option<&str>,
+    expected: &str,
+) -> bool {
+    matches!(id, Some(id) if id == expected) && matches!(debt_key, Some(key) if key == expected)
+}
+
+/// A settlement consumes a pending key only if its durable receipt is valid.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SupplementSettlement<K> {
+    Consume(K),
+    Reject,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures supplement_settlement_rule(valid_receipt, key, result)))]
+pub fn plan_supplement_settlement<K>(valid_receipt: bool, key: K) -> SupplementSettlement<K> {
+    if valid_receipt {
+        SupplementSettlement::Consume(key)
+    } else {
+        SupplementSettlement::Reject
+    }
+}

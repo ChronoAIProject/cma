@@ -1,12 +1,14 @@
 use super::*;
 use crate::erasure::{
-    advance_erasure_counters, completed_erasure, completion_permitted, live_erasure_fence,
-    next_erasure_retry, next_erasure_step, scrub_inventory, work_due, ErasureCompletionTimes,
+    advance_erasure_counters, completion_permitted, live_erasure_fence, next_erasure_retry,
+    next_erasure_step, work_due, write_erasure_tombstone, ErasureCompletionTimes,
 };
 use crate::store_policy::{receipt_audit_sequence_matches, ReceiptAuditIdentity};
 use crate::work_policy::{
-    append_completed_step, claim_inputs_admitted, first_work, initial_request_deadline,
-    install_lease, next_claim_fence, release_lease, renew_lease, shift_receipt_time, LeaseRelease,
+    account_erasure_can_rearm, account_erasure_fence_admission, account_erasure_status_active,
+    append_completed_step, apply_erasure_status_write, claim_inputs_admitted, first_work,
+    initial_request_deadline, install_lease, next_claim_fence, release_lease, renew_lease,
+    shift_receipt_time, ErasureFenceAdmission, ErasureStatusWrite, LeaseRelease,
 };
 use crate::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -78,8 +80,9 @@ impl AccountDeletion {
             steps: vec![],
         })
     }
+    // formal: core — Project the persisted status into the active receipt rule. | work_policy::account_erasure_status_active
     pub fn is_active(&self) -> bool {
-        self.status != AccountDeletionStatus::Completed
+        account_erasure_status_active(self.status)
     }
     // formal: core — The time strings supply ordered ready and expiry observations to the work admission rule. | erasure::work_due
     pub fn is_due(&self, now: &str) -> bool {
@@ -228,24 +231,26 @@ impl AccountDeletion {
                 reason: reason.clone(),
             },
         )?;
-        self.status = AccountDeletionStatus::Blocked;
-        self.block = Some(reason);
+        apply_erasure_status_write(
+            &mut self.status,
+            &mut self.block,
+            ErasureStatusWrite::Block(reason),
+        );
         release_lease(&mut self.work, LeaseRelease::KeepSchedule);
         Ok(event)
     }
     // formal: open — The exact blocked-to-running event and record frame still need a transition proof.
     pub fn rearm(&mut self, at: &str) -> Result<ErasureEvent, AccountDeletionError> {
-        if self.status != AccountDeletionStatus::Blocked {
+        if !account_erasure_can_rearm(self.status) {
             return Err(AccountDeletionError::Invalid);
         }
         later(at, Duration::ZERO)?;
         let event = self.event(at, ErasureEventKind::Rearmed)?;
-        self.status = AccountDeletionStatus::Running;
-        self.block = None;
+        apply_erasure_status_write(&mut self.status, &mut self.block, ErasureStatusWrite::Rearm);
         self.schedule(at);
         Ok(event)
     }
-    // formal: open — Completion now proves zero residue, scrub fields, counters and appended history. The complete AccountDeletion frame remains open.
+    // formal: blocked — SystemTime computes the expiry and recheck observations. erasure::write_erasure_tombstone proves the persisted terminal write and history frame. | completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
     pub fn complete(
         &mut self,
         fence: u64,
@@ -268,36 +273,20 @@ impl AccountDeletion {
                 counts: BTreeMap::new(),
             },
         )?;
-        append_completed_step(
+        write_erasure_tombstone(
+            ErasureCompletionTimes {
+                completed_at: at,
+                expire_at: expiry,
+                reverify_at,
+            },
+            &mut self.inventory,
             &mut self.steps,
             StepProgress {
                 step: ErasureStep::VerifyNoResidue,
                 completed_at: at.into(),
                 counts: BTreeMap::new(),
             },
-        );
-        // Pending retention policy: retain aggregate counts, never the resource
-        // identities or credential identifiers captured before erasure.
-        scrub_inventory(
-            &mut self.inventory.sandboxes,
-            &mut self.inventory.workspaces,
-            &mut self.inventory.worktrees,
-            &mut self.inventory.agents,
-            &mut self.inventory.launches,
-            &mut self.inventory.bindings,
-            &mut self.inventory.triggers,
-            &mut self.inventory.bots,
-            &mut self.inventory.documents,
-            &mut self.inventory.homes,
-            &mut self.inventory.pending_key_ids,
-        );
-        self.status = AccountDeletionStatus::Completed;
-        completed_erasure(
-            ErasureCompletionTimes {
-                completed_at: at,
-                expire_at: expiry,
-                reverify_at,
-            },
+            &mut self.status,
             &mut self.subject,
             &mut self.active_subject_hash,
             &mut self.block,
@@ -346,19 +335,21 @@ impl AccountDeletion {
             .collect();
         receipt_audit_sequence_matches(self.id.as_str(), previous, self.event_seq, &identities)
     }
+    // formal: blocked — The RFC 3339 clock adapter compares the observed lease times. work_policy::account_erasure_fence_admission fixes stale-fence priority. | lease_writes_keep_the_exact_work_fields
     fn require_fence(&self, fence: u64, at: &str) -> Result<(), AccountDeletionError> {
-        if !live_erasure_fence(
+        let live = live_erasure_fence(
             self.status == AccountDeletionStatus::Running,
             self.work
                 .lease
                 .as_ref()
                 .map(|lease| (lease.fence, lease.expires_at.as_str() > at)),
             fence,
-        ) {
-            return Err(AccountDeletionError::StaleFence);
+        );
+        match account_erasure_fence_admission(live, live && later(at, Duration::ZERO).is_ok()) {
+            ErasureFenceAdmission::Live => Ok(()),
+            ErasureFenceAdmission::InvalidTime => Err(AccountDeletionError::Invalid),
+            ErasureFenceAdmission::Stale => Err(AccountDeletionError::StaleFence),
         }
-        later(at, Duration::ZERO)?;
-        Ok(())
     }
     fn event(
         &mut self,

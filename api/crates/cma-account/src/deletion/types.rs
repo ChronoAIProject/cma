@@ -56,14 +56,8 @@ pub const ERASURE_ORDER: [ErasureStep; 7] = [
     ErasureStep::RevokeCredentials,
     ErasureStep::VerifyNoResidue,
 ];
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountDeletionStatus {
-    Running,
-    Blocked,
-    Completed,
-}
 pub use crate::audit_policy::{ErasureBlock, ErasureFailureCode};
+pub use crate::work_policy::AccountDeletionStatus;
 
 impl ErasureBlock {
     // formal: blocked — The digest library supplies the SHA-256 value for the exact identity selected by audit_policy::audit_subject. The write uses audit_policy::replace_audit_subject. | deletion_audit_removes_exactly_the_three_sandbox_ids
@@ -100,23 +94,8 @@ pub enum AccountDeletionError {
     #[error("account deletion store unavailable: {0}")]
     Store(String),
 }
+pub use crate::erasure::ErasureInventory;
 pub use crate::work_policy::{ErasureLease, ErasureWork};
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ErasureInventory {
-    pub sandboxes: Vec<String>,
-    pub workspaces: Vec<String>,
-    pub worktrees: Vec<String>,
-    pub agents: Vec<String>,
-    pub launches: Vec<String>,
-    pub bindings: Vec<String>,
-    pub triggers: Vec<String>,
-    pub bots: Vec<String>,
-    pub documents: Vec<String>,
-    pub homes: Vec<String>,
-    pub pending_key_ids: Vec<String>,
-    pub counts: BTreeMap<String, u64>,
-}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyReceipt {

@@ -69,4 +69,26 @@ pub open spec fn late_credential_issuance_rule(accepted: bool, evidence_owner: &
     result <==> evidence_owner@ == sandbox_owner@ && accepted
 }
 
+pub open spec fn supplemental_debt_envelope_rule(e: SupplementalDebtEnvelope<'_>, result: bool) -> bool {
+    let identity_bound = e.identity_fields == 3 && e.generation >= 1
+        && e.captured_generation == Some(e.generation);
+    let parent_bound = e.shard == e.expected_shard && e.fence >= 1
+        && e.resource_kind.is_some() && e.resource_kind->Some_0@ == "sandbox"@
+        && e.resource_id.is_some() && e.resource_id->Some_0@ == e.sandbox@;
+    let effect_bound = e.kind.is_some() && e.kind->Some_0@ == e.credential_kind@
+        && e.null_source_guard && e.exact_target;
+    result <==> identity_bound && parent_bound && effect_bound
+}
+
+pub open spec fn supplemental_debt_keys_rule(id: Option<&str>, debt_key: Option<&str>, expected: &str, result: bool) -> bool {
+    !result <==> id.is_none() || debt_key.is_none() || id->Some_0@ != expected@ || debt_key->Some_0@ != expected@
+}
+
+pub open spec fn supplement_settlement_rule<K>(valid_receipt: bool, key: K, result: SupplementSettlement<K>) -> bool {
+    match result {
+        SupplementSettlement::Consume(observed) => valid_receipt && observed == key,
+        SupplementSettlement::Reject => !valid_receipt,
+    }
+}
+
 }

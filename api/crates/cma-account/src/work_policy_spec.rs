@@ -64,4 +64,29 @@ pub open spec fn completed_history_rule<P>(before: Seq<P>, completed: P, after: 
 }
 
 
+pub open spec fn erasure_fence_admission_rule(fence_live: bool, time_valid: bool, result: ErasureFenceAdmission) -> bool {
+    &&& (result == ErasureFenceAdmission::Stale <==> !fence_live)
+    &&& (result == ErasureFenceAdmission::InvalidTime <==> fence_live && !time_valid)
+    &&& (result == ErasureFenceAdmission::Live <==> fence_live && time_valid)
+}
+
+pub open spec fn erasure_active_status_rule(status: AccountDeletionStatus, result: bool) -> bool {
+    result <==> status == AccountDeletionStatus::Running || status == AccountDeletionStatus::Blocked
+}
+
+pub open spec fn erasure_rearm_admission_rule(status: AccountDeletionStatus, result: bool) -> bool {
+    result <==> status == AccountDeletionStatus::Blocked
+}
+
+pub open spec fn erasure_status_write_rule<B>(
+    write: ErasureStatusWrite<B>,
+    status: AccountDeletionStatus,
+    block: Option<B>,
+) -> bool {
+    match write {
+        ErasureStatusWrite::Block(reason) => status == AccountDeletionStatus::Blocked && block == Some(reason),
+        ErasureStatusWrite::Rearm => status == AccountDeletionStatus::Running && block.is_none(),
+    }
+}
+
 }

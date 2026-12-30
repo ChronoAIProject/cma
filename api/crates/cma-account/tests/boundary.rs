@@ -1321,6 +1321,46 @@ fn retirement_qualification_requires_exact_retained_authority() {
         }),
         RetirementReferenceAction::Cleared,
     );
+    use cma_account::retirement_policy::{
+        plan_supplement_settlement, supplemental_debt_envelope_valid, supplemental_debt_keys_valid,
+        SupplementSettlement, SupplementalDebtEnvelope,
+    };
+    let envelope = |target, generation| SupplementalDebtEnvelope {
+        identity_fields: 3,
+        generation: 4,
+        captured_generation: generation,
+        shard: 2,
+        expected_shard: 2,
+        fence: 8,
+        resource_kind: Some("sandbox"),
+        resource_id: Some("example"),
+        sandbox: "example",
+        kind: Some("revoke"),
+        credential_kind: "revoke",
+        null_source_guard: true,
+        exact_target: target,
+    };
+    assert!(supplemental_debt_envelope_valid(envelope(true, Some(4))));
+    assert!(!supplemental_debt_envelope_valid(envelope(false, Some(4))));
+    assert!(!supplemental_debt_envelope_valid(envelope(true, Some(5))));
+    assert!(supplemental_debt_keys_valid(
+        Some("bound"),
+        Some("bound"),
+        "bound"
+    ));
+    assert!(!supplemental_debt_keys_valid(
+        Some("different"),
+        Some("bound"),
+        "bound"
+    ));
+    assert_eq!(
+        plan_supplement_settlement(true, "bound"),
+        SupplementSettlement::Consume("bound")
+    );
+    assert_eq!(
+        plan_supplement_settlement(false, "bound"),
+        SupplementSettlement::Reject
+    );
 }
 
 #[test]
@@ -1416,6 +1456,15 @@ fn lease_writes_keep_the_exact_work_fields() {
         .claim("exact holder", at, Duration::from_secs(30))
         .unwrap();
     assert_eq!(fence, 1);
+    assert_eq!(
+        deletion.renew(fence + 1, "!", Duration::from_secs(3)),
+        Err(AccountDeletionError::StaleFence)
+    );
+    assert_eq!(
+        deletion.renew(fence, "!", Duration::from_secs(3)),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(deletion.rearm(at), Err(AccountDeletionError::Invalid));
     assert_eq!(deletion.work.next_fence, 2);
     let original = deletion.work.lease.clone().unwrap();
     assert_eq!(original.holder, "exact holder");
@@ -1500,6 +1549,10 @@ fn lease_and_audit_keep_the_existing_serde_layout() {
     });
     let claimed: ErasureWork = serde_json::from_value(with_lease.clone()).unwrap();
     assert_eq!(claimed.lease.as_ref().unwrap().fence, 7);
+    assert_eq!(
+        serde_json::to_string(&claimed).unwrap(),
+        r#"{"ready_at":"due","attempts":3,"next_fence":8,"lease":{"holder":"holder","fence":7,"token":"token","expires_at":"deadline"}}"#
+    );
     assert_eq!(serde_json::to_value(claimed).unwrap(), with_lease);
     assert!(serde_json::from_value::<ErasureLease>(
         json!({"holder": "holder", "fence": 7, "token": "token", "expires_at": "deadline", "other": true})

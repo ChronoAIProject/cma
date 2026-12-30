@@ -106,3 +106,69 @@ pub fn initial_request_deadline(requested: Option<u64>) -> Option<u64> {
 pub fn append_completed_step<P>(history: &mut Vec<P>, progress: P) {
     history.push(progress);
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountDeletionStatus {
+    Running,
+    Blocked,
+    Completed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ErasureFenceAdmission {
+    Live,
+    InvalidTime,
+    Stale,
+}
+
+/// Reject a stale lease before clock validation can authorize a transition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_fence_admission_rule(fence_live, time_valid, result)))]
+pub fn account_erasure_fence_admission(
+    fence_live: bool,
+    time_valid: bool,
+) -> ErasureFenceAdmission {
+    if !fence_live {
+        ErasureFenceAdmission::Stale
+    } else if !time_valid {
+        ErasureFenceAdmission::InvalidTime
+    } else {
+        ErasureFenceAdmission::Live
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_active_status_rule(status, result)))]
+pub fn account_erasure_status_active(status: AccountDeletionStatus) -> bool {
+    matches!(status, AccountDeletionStatus::Running | AccountDeletionStatus::Blocked)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_rearm_admission_rule(status, result)))]
+pub fn account_erasure_can_rearm(status: AccountDeletionStatus) -> bool {
+    matches!(status, AccountDeletionStatus::Blocked)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ErasureStatusWrite<B> {
+    Block(B),
+    Rearm,
+}
+
+/// Apply the status and reason together after the audit event has been admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures erasure_status_write_rule(write, *final(status), *final(block))))]
+pub fn apply_erasure_status_write<B>(
+    status: &mut AccountDeletionStatus,
+    block: &mut Option<B>,
+    write: ErasureStatusWrite<B>,
+) {
+    match write {
+        ErasureStatusWrite::Block(reason) => {
+            *status = AccountDeletionStatus::Blocked;
+            *block = Some(reason);
+        }
+        ErasureStatusWrite::Rearm => {
+            *status = AccountDeletionStatus::Running;
+            *block = None;
+        }
+    }
+}
