@@ -1,4 +1,7 @@
-use cma_sandbox_adapter::{acknowledgement_refusal, lease_owner_matches, native_receiver_identity, owners_match, AcknowledgementRefusal, OwnerEvidence};
+use cma_sandbox_adapter::{
+    acknowledgement_refusal, challenge_refusal, lease_owner_matches, native_receiver_identity,
+    owners_match, AcknowledgementRefusal, ChallengeRefusal, OwnerEvidence,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -49,6 +52,11 @@ pub fn check_ownership_agent(observed: OwnerEvidence, retained: OwnerEvidence, r
 }
 
 pub fn check_native_receiver_identity(id: Option<&str>, generation: Option<u64>) {
+    proof {
+        reveal_strlit("sandbox-one");
+        reveal_strlit("sandbox-two");
+        reveal_strlit("");
+    }
     let actual = native_receiver_identity(id, generation);
     let first = native_receiver_identity(Some("sandbox-one"), Some(1));
     let last = native_receiver_identity(Some("sandbox-two"), Some(u64::MAX));
@@ -66,6 +74,21 @@ pub fn check_native_receiver_identity(id: Option<&str>, generation: Option<u64>)
     let ghost first_identity = match first { Some((id, generation)) => id@ == "sandbox-one"@ && generation == 1, None => false };
     let ghost last_identity = match last { Some((id, generation)) => id@ == "sandbox-two"@ && generation == u64::MAX, None => false };
     assert(exact && first_identity && last_identity && no_id is None && empty_id is None && no_generation is None && zero_generation is None); // checks native_receiver_identity_rule with hosted_ownership_acknowledgement::check_native_receiver_identity in hosted::provider_transport::native_transport::tests::runtime_fixture::ownership_failures::incomplete_native_agent_receiver_is_refused_before_custody_or_challenge
+}
+
+pub fn check_ownership_challenge(protocol: u32, expected: u32, ms: u64, expected_ms: u64, parsed: bool) {
+    let actual = challenge_refusal(protocol, expected, ms, expected_ms, parsed);
+    let accepted = challenge_refusal(1, 1, 10_000, 10_000, true);
+    let all_wrong = challenge_refusal(2, 1, 10_001, 10_000, false);
+    let remaining_wrong = challenge_refusal(1, 1, 10_001, 10_000, false);
+    let wrong_nonce = challenge_refusal(1, 1, 10_000, 10_000, false);
+    let ghost exact = match actual {
+        None => protocol == expected && ms == expected_ms && parsed,
+        Some(ChallengeRefusal::MalformedNonce) => parsed == false && protocol == expected && ms == expected_ms,
+        Some(ChallengeRefusal::ProtocolMismatch) => protocol != expected,
+        Some(ChallengeRefusal::LeaseMismatch) => protocol == expected && ms != expected_ms,
+    };
+    assert(exact && accepted is None && (all_wrong matches Some(ChallengeRefusal::ProtocolMismatch)) && (remaining_wrong matches Some(ChallengeRefusal::LeaseMismatch)) && (wrong_nonce matches Some(ChallengeRefusal::MalformedNonce))); // checks ownership_challenge_rule with hosted_ownership_acknowledgement::check_ownership_challenge in hosted::provider_transport::ownership::tests::invalid_nonce_and_wrong_acknowledged_owner_are_distinct_safe_failures
 }
 
 }

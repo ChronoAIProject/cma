@@ -40,4 +40,17 @@ pub open spec fn native_receiver_identity_rule(
     }
 }
 
+pub open spec fn ownership_challenge_rule(
+    protocol: u32, expected_protocol: u32, lifetime: u64, expected_lifetime: u64,
+    nonce_parsed: bool, result: Option<ChallengeRefusal>,
+) -> bool {
+    let compatible = protocol == expected_protocol && lifetime == expected_lifetime;
+    match result {
+        None => compatible && nonce_parsed,
+        Some(ChallengeRefusal::MalformedNonce) => compatible && !nonce_parsed,
+        Some(ChallengeRefusal::LeaseMismatch) => protocol == expected_protocol && lifetime != expected_lifetime,
+        Some(ChallengeRefusal::ProtocolMismatch) => protocol != expected_protocol,
+    }
+}
+
 }

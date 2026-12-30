@@ -63,3 +63,29 @@ pub fn native_receiver_identity(
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ChallengeRefusal {
+    ProtocolMismatch,
+    LeaseMismatch,
+    MalformedNonce,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_challenge_rule(protocol, expected_protocol, lifetime, expected_lifetime, nonce_parsed, result)))]
+pub fn challenge_refusal(
+    protocol: u32,
+    expected_protocol: u32,
+    lifetime: u64,
+    expected_lifetime: u64,
+    nonce_parsed: bool,
+) -> Option<ChallengeRefusal> {
+    if protocol != expected_protocol {
+        Some(ChallengeRefusal::ProtocolMismatch)
+    } else if lifetime != expected_lifetime {
+        Some(ChallengeRefusal::LeaseMismatch)
+    } else if !nonce_parsed {
+        Some(ChallengeRefusal::MalformedNonce)
+    } else {
+        None
+    }
+}
