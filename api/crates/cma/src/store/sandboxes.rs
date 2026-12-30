@@ -21,7 +21,7 @@ use super::work_schema::{
     add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
 };
 
-mod operation_readback;
+mod operation_readback_adapter;
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
     vec![

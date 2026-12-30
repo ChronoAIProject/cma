@@ -1,24 +1,31 @@
-//! Mongo adapter for durable agent-title reads and coordination.
+//! Application assembly for durable Agent title storage.
 
-use crate::store::agent_log_telemetry::ScanCaller;
-use futures_util::TryStreamExt;
-use layer2_core::ids::AgentId;
-use layer2_core::sandbox::store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::{
-    Agent, AgentTitle, AgentTitleClaim, AgentTitleClaimRequest, AgentTitleSource, AgentTitleStore,
-    AgentTitleStoreError, AgentTitleTranscript, SetAgentTitleOutcome, StoredAgentTitle,
+use cma_core_store::agent_titles::{self, TitleReadPort};
+use layer2_core::{
+    ids::AgentId,
+    sandbox::{
+        store::{Page, PageRequest, SandboxStoreError},
+        Agent, AgentLogEntry, AgentLogTurnFacts, AgentTitle, AgentTitleClaim,
+        AgentTitleClaimRequest, AgentTitleSource, AgentTitleStore, AgentTitleStoreError,
+        AgentTitleTranscript, SetAgentTitleOutcome, StoredAgentTitle,
+    },
 };
-use mongodb::bson::{doc, Document, Timestamp};
-use mongodb::options::ReadConcern;
+use mongodb::{
+    bson::{Document, Timestamp},
+    Client, ClientSession, Collection,
+};
 
-use super::agent_log_integrity::{read::read_proven_agent, scan_collection, TransactionLogError};
-use super::agent_title_claims::acquire_claim;
-use super::agent_title_state::read_title_state;
-use super::agent_title_writes::{complete_title, set_user_title};
-use super::agents::read_agent;
-use super::sandbox_mongo::MongoSandboxStore;
+use super::{
+    agent_log_integrity::{read::read_proven_agent, scan_collection, TransactionLogError},
+    agent_log_segments::{capture, projection},
+    agent_log_telemetry::ScanCaller,
+    agent_title_claims::acquire_claim,
+    agent_title_writes::{complete_title, set_user_title},
+    mongo_read_telemetry::Read,
+    sandbox_mongo::MongoSandboxStore,
+};
 
-mod bounded;
+pub(super) use cma_core_store::agent_titles::{map_store_error, unavailable};
 
 impl MongoSandboxStore {
     pub(crate) fn with_title_effect_custody(mut self, enabled: bool) -> Self {
@@ -67,14 +74,18 @@ impl AgentTitleStore for MongoSandboxStore {
         &self,
         page: &PageRequest,
     ) -> Result<Page<AgentId>, AgentTitleStoreError> {
-        title_candidates(self, page).await
+        self.core()
+            .agent_title_candidates(&TitleSource(self), page)
+            .await
     }
 
     async fn agent_title_transcript(
         &self,
         id: &AgentId,
     ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-        title_transcript(self, id).await
+        self.core()
+            .agent_title_transcript(&TitleSource(self), id)
+            .await
     }
 
     async fn acquire_agent_title_claim(
@@ -108,99 +119,8 @@ impl AgentTitleStore for MongoSandboxStore {
         &self,
         id: &AgentId,
     ) -> Result<Option<StoredAgentTitle>, AgentTitleStoreError> {
-        let document = self
-            .agents
-            .find_one(doc! { "_id": id.as_str() })
-            .await
-            .map_err(unavailable)?
-            .ok_or(AgentTitleStoreError::NotFound)?;
-        let agent = read_agent(&document).map_err(map_store_error)?;
-        Ok(read_title_state(&document, &agent)?.stored)
+        self.core().agent_title(&TitleSource(self), id).await
     }
-}
-
-async fn title_candidates(
-    store: &MongoSandboxStore,
-    page: &PageRequest,
-) -> Result<Page<AgentId>, AgentTitleStoreError> {
-    validate_page(page)?;
-    let mut session = snapshot_session(store, None).await?;
-    let mut filter = Document::new();
-    if let Some(cursor) = &page.cursor {
-        filter.insert("_id", doc! { "$gt": cursor });
-    }
-    let mut cursor = store
-        .agents
-        .find(filter)
-        .sort(doc! { "_id": 1 })
-        .limit(i64::from(page.limit) + 1)
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?;
-    let mut documents = Vec::new();
-    while let Some(document) = cursor
-        .stream(&mut session)
-        .try_next()
-        .await
-        .map_err(unavailable)?
-    {
-        documents.push(document);
-    }
-    drop(cursor);
-
-    let has_more = documents.len() > usize::from(page.limit);
-    if has_more {
-        documents.pop();
-    }
-    let mut items = Vec::new();
-    let mut last_raw_id = None;
-    for document in documents {
-        let agent = read_agent(&document).map_err(map_store_error)?;
-        last_raw_id = Some(agent.id.to_string());
-        let title_state = read_title_state(&document, &agent)?;
-        let segmented = crate::store::agent_log_segments::read_format(&document)
-            .map_err(map_store_error)?
-            .is_some();
-        if (!title_state.effect.unknown() || title_state.stored.is_none())
-            && (title_state.effect.accepted().is_some()
-                || title_state.retry.eligible(mongodb::bson::DateTime::now()))
-            && title_state
-                .stored
-                .as_ref()
-                .is_none_or(|title| title.source == AgentTitleSource::Fallback)
-            && transcript_at_snapshot_with_format(store, &agent, &mut session, segmented)
-                .await?
-                .is_some()
-        {
-            items.push(agent.id);
-        }
-    }
-    Ok(Page {
-        items,
-        next: has_more.then_some(last_raw_id).flatten(),
-    })
-}
-
-async fn title_transcript(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    let mut session = snapshot_session(store, None).await?;
-    let document = store
-        .agents
-        .find_one(doc! { "_id": id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?
-        .ok_or(AgentTitleStoreError::NotFound)?;
-    let agent = read_agent(&document).map_err(map_store_error)?;
-    read_title_state(&document, &agent)?;
-    let segmented = crate::store::agent_log_segments::read_format(&document)
-        .map_err(map_store_error)?
-        .is_some();
-    transcript_at_snapshot_with_format(store, &agent, &mut session, segmented).await
 }
 
 #[cfg(test)]
@@ -218,99 +138,130 @@ pub(super) async fn transcript_at_snapshot(
 pub(super) async fn transcript_at_snapshot_with_format(
     store: &MongoSandboxStore,
     agent: &Agent,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
     segmented: bool,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    if segmented {
-        if let Some(transcript) = bounded::segmented_read(store, agent, session).await? {
-            return Ok(Some(transcript));
-        }
-        // A certified segmented projection may prove that no title-eligible
-        // turn exists. Do not route that valid result through the legacy
-        // complete reader, which intentionally rejects format-2 metadata.
-        return Ok(None);
-    }
-    if let Some(transcript) = bounded::read(store, agent, session).await? {
-        return Ok(Some(transcript));
-    }
-    // Complete fallback is still a reader. Validate shared proof without the
-    // explicit audit wrapper, whose corruption path persists quarantine.
-    let (proven, _) = read_proven_agent(store, &agent.id, session)
+    agent_titles::transcript_at_snapshot_with_format(&TitleSource(store), agent, session, segmented)
         .await
-        .map_err(map_store_error)?
-        .ok_or(AgentTitleStoreError::NotFound)?;
-    if &proven != agent {
-        return Err(AgentTitleStoreError::SequenceConflict);
-    }
-    let mut logs = Vec::new();
-    scan_collection(
-        ScanCaller::TitleDiscovery,
-        &store.agent_log,
-        &agent.id,
-        agent.conversation.last_seq,
-        session,
-        crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
-        |entry| {
-            if entry.agent_id != agent.id {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            if let layer2_core::sandbox::AgentLogKind::Created {
-                workspace_id,
-                worktree_id,
-            } = &entry.kind
-            {
-                if entry.seq != 1
-                    || workspace_id != &agent.workspace_id
-                    || worktree_id != agent.creation_worktree_id()
-                {
-                    return Err(SandboxStoreError::Corrupt(
-                        "Agent creation log lineage does not match".into(),
-                    ));
-                }
-            }
-            logs.push(entry);
-            Ok(())
-        },
-    )
-    .await
-    .map_err(map_log_error)?;
-    Ok(AgentTitleTranscript::from_agent_log(agent, &logs))
 }
 
 pub(super) async fn snapshot_session(
     store: &MongoSandboxStore,
     snapshot_time: Option<Timestamp>,
-) -> Result<mongodb::ClientSession, AgentTitleStoreError> {
-    let session = store.client.start_session().snapshot(true);
-    let session = match snapshot_time {
-        Some(snapshot_time) => session.snapshot_time(snapshot_time),
-        None => session,
-    };
-    session.await.map_err(unavailable)
+) -> Result<ClientSession, AgentTitleStoreError> {
+    agent_titles::snapshot_session(&store.client, snapshot_time).await
 }
 
-fn validate_page(page: &PageRequest) -> Result<(), AgentTitleStoreError> {
-    if page.limit == 0
-        || page.limit > MAX_PAGE_SIZE
-        || page.cursor.as_ref().is_some_and(String::is_empty)
-    {
-        Err(AgentTitleStoreError::InvalidPage)
-    } else {
+struct TitleSource<'a>(&'a MongoSandboxStore);
+
+impl TitleReadPort for TitleSource<'_> {
+    type Capture = capture::CapturedLog;
+    type Observation = Read;
+
+    fn client(&self) -> &Client {
+        &self.0.client
+    }
+
+    fn agent_log(&self) -> &Collection<Document> {
+        &self.0.agent_log
+    }
+
+    fn bounded_title_reads(&self) -> bool {
+        self.0.bounded_title_reads
+    }
+
+    fn bounded_log_enabled(&self, agent: &AgentId) -> bool {
+        self.0.bounded_log_enabled(agent)
+    }
+
+    fn observe_read(&self, collection: &str) -> Read {
+        Read::find(collection)
+    }
+
+    fn read_agent(&self, row: &Document) -> Result<Agent, SandboxStoreError> {
+        super::agents::read_agent(row)
+    }
+
+    fn read_entry(&self, row: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
+        super::agent_log::read_entry(row)
+    }
+
+    async fn read_proven_agent(
+        &self,
+        agent: &AgentId,
+        session: &mut ClientSession,
+    ) -> Result<Option<(Agent, bool)>, SandboxStoreError> {
+        read_proven_agent(self.0, agent, session).await
+    }
+
+    async fn scan_complete(
+        &self,
+        agent: &Agent,
+        session: &mut ClientSession,
+        visit: impl FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send,
+    ) -> Result<(), AgentTitleStoreError> {
+        scan_collection(
+            ScanCaller::TitleDiscovery,
+            &self.0.agent_log,
+            &agent.id,
+            agent.conversation.last_seq,
+            session,
+            super::agent_log_integrity::ScanOptions::new(true, self.0.scan_cooperation),
+            visit,
+        )
+        .await
+        .map_err(map_log_error)?;
         Ok(())
     }
-}
 
-pub(super) fn map_store_error(error: SandboxStoreError) -> AgentTitleStoreError {
-    match error {
-        SandboxStoreError::NotFound => AgentTitleStoreError::NotFound,
-        SandboxStoreError::Duplicate => AgentTitleStoreError::Duplicate,
-        SandboxStoreError::SequenceConflict => AgentTitleStoreError::SequenceConflict,
-        SandboxStoreError::AgentLogCapacityExceeded => {
-            AgentTitleStoreError::AgentLogCapacityExceeded
-        }
-        SandboxStoreError::InvalidPage => AgentTitleStoreError::InvalidPage,
-        SandboxStoreError::Corrupt(_) => AgentTitleStoreError::Corrupt,
-        _ => AgentTitleStoreError::Unavailable,
+    async fn capture(
+        &self,
+        agent: &Agent,
+        session: &mut ClientSession,
+    ) -> Result<(Self::Capture, Option<u64>), AgentTitleStoreError> {
+        let source = capture::capture(self.0, agent, session, capture::CaptureMode::Snapshot)
+            .await
+            .map_err(map_log_error)?;
+        let turn = source.projection().title_turn;
+        Ok((source, turn))
+    }
+
+    async fn turn_evidence(
+        &self,
+        capture: &Self::Capture,
+        turn: u64,
+        session: &mut ClientSession,
+    ) -> Result<Option<Box<AgentLogTurnFacts>>, AgentTitleStoreError> {
+        let record = projection::evidence(
+            self.0,
+            capture.active_head(),
+            "turn",
+            &turn.to_string(),
+            session,
+        )
+        .await
+        .map_err(map_log_error)?;
+        Ok(match record {
+            Some(projection::EvidenceRecord::Turn { facts }) => Some(facts),
+            _ => None,
+        })
+    }
+
+    async fn points(
+        &self,
+        capture: &Self::Capture,
+        coordinates: &[u64],
+        session: &mut ClientSession,
+    ) -> Result<Vec<AgentLogEntry>, AgentTitleStoreError> {
+        capture::points(
+            self.0,
+            capture,
+            coordinates,
+            session,
+            capture::CaptureMode::Snapshot,
+        )
+        .await
+        .map_err(map_log_error)
     }
 }
 
@@ -319,8 +270,4 @@ pub(super) fn map_log_error(error: TransactionLogError) -> AgentTitleStoreError 
         TransactionLogError::Domain(error) => map_store_error(error),
         TransactionLogError::Driver(_) => AgentTitleStoreError::Unavailable,
     }
-}
-
-pub(super) fn unavailable(_: mongodb::error::Error) -> AgentTitleStoreError {
-    AgentTitleStoreError::Unavailable
 }

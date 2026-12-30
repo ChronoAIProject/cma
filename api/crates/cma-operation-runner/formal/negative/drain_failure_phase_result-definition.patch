@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn drain_failure_phase_result(settled: bool, phase: &str) -> bool {
+-    (settled, phase@) == (true, "durable_release"@)
++    settled
+         || (settled, phase@) == (false, "receiver_revocation"@)

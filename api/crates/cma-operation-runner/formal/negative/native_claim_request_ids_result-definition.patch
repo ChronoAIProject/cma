@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -394,3 +394,4 @@
+         match value.scope { Some(scope) => Some(scope@), None => None });
+-    matched <==> (pool(stored), home(stored)) == (pool(receipt), home(receipt))
++    ((pool(stored), home(stored)) == (pool(receipt), home(receipt)) ==> matched)
++        && (matched ==> pool(stored) == pool(receipt) && stored.sandbox@ == receipt.sandbox@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan_spec.rs
++++ b/src/agent_log_storage/write_plan_spec.rs
+@@ -21,3 +21,3 @@
+         && plan.agent_revision.0@ == "revision"@ && plan.agent_revision.1 == agent
+-        && plan.head_revision.0@ == "agent_log_head_revision"@ && plan.head_revision.1 == head
++        && plan.head_revision.0@ == "agent_log_head_revision"@
+         && plan.update@ == "$set"@

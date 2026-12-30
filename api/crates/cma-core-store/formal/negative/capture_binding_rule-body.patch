@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn bound_turn(bound: &str, captured: &str, turn: u64, through: u64) -> bool {
+-    bound == captured && turn <= through
++    bound == captured && turn < through
+ }

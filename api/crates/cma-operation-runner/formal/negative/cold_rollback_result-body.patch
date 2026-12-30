@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -103,3 +103,3 @@
+             ColdRollbackRead::AllocationJournal => {
+-                ColdRollbackEvidence::Read(ColdRollbackRead::DetachedClaim)
++                ColdRollbackEvidence::Read(ColdRollbackRead::RetainedClaimGuard)
+             }

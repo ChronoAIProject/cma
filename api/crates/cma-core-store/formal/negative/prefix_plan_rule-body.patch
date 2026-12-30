@@ -1,0 +1,7 @@
+--- a/src/conversation_capacity_prefix/rules.rs
++++ b/src/conversation_capacity_prefix/rules.rs
+@@ -20,3 +20,3 @@
+     };
+-    if stored_matches == Some(false) {
++    if stored_matches == Some(true) {
+         return PrefixPlan::Conflict;

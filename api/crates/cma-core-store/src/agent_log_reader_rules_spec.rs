@@ -1,0 +1,422 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn compatibility_page_size(limit: u16, result: bool) -> bool {
+    result == (1 <= limit <= 200)
+}
+
+pub open spec fn authorized_agent_end(after: u64, authorized: u64, limit: u16, end: u64) -> bool {
+    let requested = after as int + limit as int;
+    &&& end <= authorized
+    &&& end as int <= requested
+    &&& (end == authorized || end as int == requested)
+}
+
+pub open spec fn admissible_agent_range(after: i64, through: i64, captured: i64,
+    maximum: i64, result: bool) -> bool {
+    let common_upper = if captured < maximum { captured } else { maximum };
+    result == (after <= through <= common_upper)
+}
+
+pub open spec fn agent_active_proof(enabled: bool, after: u64, end: u64, active: u64, result: bool) -> bool {
+    result == (enabled && !(end < active && after != end))
+}
+
+pub open spec fn requested_agent_row(after: u64, end: u64, seq: u64, result: bool) -> bool {
+    result == (after as int + 1 <= seq <= end)
+}
+
+pub open spec fn agent_point_retry_window(after: u64, through: u64, result: Option<u64>) -> bool {
+    let rows = through as int - after as int;
+    if rows <= 1 {
+        result is None
+    } else {
+        result matches Some(end) && end as int - after as int == rows / 2
+    }
+}
+
+pub open spec fn sealed_agent_prefix(after: u64, through: u64, active: u64, result: bool) -> bool {
+    result == (after as int + 1 <= through < active)
+}
+
+pub open spec fn agent_creation_lineage(seq: u64, workspace: &str, worktree: &str,
+    expected_workspace: &str, expected_worktree: &str, result: bool) -> bool {
+    result == (seq == 1 && (workspace@, worktree@) == (expected_workspace@, expected_worktree@))
+}
+
+pub open spec fn containing_agent_seal(identity: bool, first: i64, last: i64, ordinal: i64,
+    active: i64, seq: i64, result: bool) -> bool {
+    let offset = seq as int - first as int;
+    let span = last as int - first as int;
+    result == (identity && 0 <= offset <= span && ordinal < active)
+}
+
+pub open spec fn neighboring_agent_seals(ordinal: i64, active: i64, result: SealNeighbors) -> bool {
+    &&& (result.previous is Some) == (ordinal > 0)
+    &&& (result.previous matches Some(previous) && previous as int + 1 == ordinal)
+        || (result.previous is None)
+    &&& (result.next_seal is None) == (ordinal as int + 1 == active)
+    &&& (result.next_seal matches Some(next) && ordinal as int + 1 == next)
+        || (result.next_seal is None)
+}
+
+pub open spec fn legacy_agent_for_sidecars(legacy: bool, marked: bool, agent_id: Option<&str>, result: Option<&str>) -> bool {
+    &&& (result is Some) == (legacy && !marked && agent_id is Some)
+    &&& (result is Some) ==> result == agent_id
+}
+
+pub open spec fn agent_sidecar_field(name: &str, policy: &str, heads: &str,
+    projections: &str, result: Option<&str>) -> bool {
+    let direct = name@ == heads@ || name@ == projections@;
+    let global = name@ == policy@;
+    &&& (result is None) == global
+    &&& (result matches Some(field) && field@ == "_id"@) == (!global && direct)
+    &&& (result matches Some(field) && field@ == "agent_id"@) == (!global && !direct)
+}
+
+pub open spec fn acknowledged_agent_audit(observed: i64, expected: i64, clean: bool, concern: bool, result: bool) -> bool {
+    result == ((observed, clean, concern) == (expected, true, false))
+}
+
+pub open spec fn segment_scan_range(start: i64, end: i64, maximum: i64, result: bool) -> bool {
+    let distance = end as int - start as int;
+    result == (0 <= distance < maximum)
+}
+
+pub open spec fn agent_source_row(owner: bool, sequence: Option<i64>, expected: i64,
+    end: i64, created: bool, result: SourceRow) -> bool {
+    let matches_position = owner && expected <= end && sequence == Some(expected);
+    &&& (result is SequenceConflict) == !matches_position
+    &&& (result is Accepted) == (matches_position && (created <==> expected == 1))
+}
+
+pub open spec fn segment_scan_bytes(bytes: i64, size: i64, maximum: i64, result: Option<i64>) -> bool {
+    let total = bytes as int + size as int;
+    &&& (result is Some) == (size <= 16_777_216 && i64::MIN <= total <= i64::MAX && total <= maximum)
+    &&& (result matches Some(observed) ==> observed as int == total)
+}
+
+pub open spec fn legacy_agent_prefix_state(head: u64, revision: u64, captured_head: u64,
+    captured_revision: u64, result: LegacyPrefixState) -> bool {
+    let within = head <= captured_head && revision <= captured_revision;
+    &&& (result is Ahead) == !within
+    &&& (result is Current) == ((head, revision) == (captured_head, captured_revision))
+}
+
+pub open spec fn legacy_agent_prefix_shape(e: &LegacyPrefixEvidence, max_entries: u64,
+    max_bytes: usize, result: bool) -> bool {
+    result == (e.history_matches
+        && (e.entries, e.through) == (e.head, e.head)
+        && e.head <= max_entries
+        && e.bytes <= max_bytes
+        && (e.head == 0 ==> (e.bytes, e.zero_head_hash) == (0, true)))
+}
+
+pub open spec fn retained_turn_range(turn: u64, head: u64, result: bool) -> bool {
+    result == (1 <= turn <= head)
+}
+
+pub open spec fn retained_turn_evidence(turn: u64, owner: bool, sequence: u64,
+    start: Option<u64>, result: bool) -> bool {
+    result == (owner && (sequence, start) == (turn, Some(turn)))
+}
+
+pub open spec fn bounded_read_length(used: usize, size: usize, cap: usize, result: Option<usize>) -> bool {
+    let total = used as int + size as int;
+    &&& (result is Some) == (total <= cap)
+    &&& (result matches Some(value) ==> value as int == total)
+}
+
+pub open spec fn captured_point_row(owner: bool, sequence: u64, expected: Option<u64>, result: bool) -> bool {
+    result == (expected matches Some(point) && point == sequence && owner)
+}
+
+pub open spec fn point_proof_source_rule(sequence: i64, active: i64,
+    cached: Option<(i64, i64)>, result: PointProofSource) -> bool {
+    let earlier = sequence < active;
+    let cached_covers = cached matches Some((first, last)) && 0 <= sequence as int - first as int <= last as int - first as int;
+    &&& (result is Active) == !earlier
+    &&& (result is CachedSeal) == (earlier && cached_covers)
+}
+
+pub open spec fn preview_read_admission(expired: bool, remaining: usize, result: bool) -> bool {
+    result == !(expired || remaining < 128)
+}
+
+pub open spec fn preview_read_capacity(remaining: usize, result: usize) -> bool {
+    &&& (result == 0) == (remaining <= 128)
+    &&& (result > 0 ==> result as int + 128 == remaining)
+}
+
+pub open spec fn preview_size_binding(marker: i64, size: i64, result: bool) -> bool {
+    result == ((marker as int - size as int) == 0)
+}
+
+pub open spec fn segment_head_binding(owner: bool, incarnation: bool, revision: i64,
+    sequence: Option<u64>, expected_revision: i64, expected_sequence: u64, result: bool) -> bool {
+    result == ((owner, incarnation) == (true, true)
+        && (revision, sequence) == (expected_revision, Some(expected_sequence)))
+}
+
+pub open spec fn captured_active_tail_limits(entries: i64, bytes: i64,
+    cap: Option<(i64, i64)>, result: bool) -> bool {
+    result == !(cap matches Some((max_entries, max_bytes)) && (max_entries < entries || max_bytes < bytes))
+}
+
+pub open spec fn legacy_read_cursor_limit(max_entries: u64, result: i64) -> bool {
+    let with_witness = max_entries as int + 1;
+    &&& result as int <= with_witness
+    &&& (result as int == with_witness || result == i64::MAX)
+}
+
+pub open spec fn next_legacy_source_row(consumed: u64, sequence: u64, head: u64, result: bool) -> bool {
+    result == (sequence as int - consumed as int == 1 && sequence <= head)
+}
+
+pub open spec fn legacy_integrity_format(version: i64, result: bool) -> bool {
+    result == (version == 1)
+}
+
+pub open spec fn legacy_append_capacity(existing: (u64, usize), pending: (u64, usize),
+    limits: (u64, usize), result: bool) -> bool {
+    let (rows, bytes) = existing;
+    let (added_rows, added_bytes) = pending;
+    let (max_rows, max_bytes) = limits;
+    result == (rows as int + added_rows as int <= max_rows && bytes as int + added_bytes as int <= max_bytes)
+}
+
+pub open spec fn legacy_integrity_carry(proof: (u64, u64, u64), current: (u64, u64),
+    same_history: bool, same_conversation: bool, result: bool) -> bool {
+    let (revision, head) = current;
+    result == (proof == (revision, head, head) && (same_history, same_conversation) == (true, true))
+}
+
+pub open spec fn legacy_tail_identity(owner: bool, sequence: u64, head: u64,
+    quarantined: bool, result: bool) -> bool {
+    result == ((owner, sequence, quarantined) == (true, head, false))
+}
+
+pub open spec fn legacy_quarantine_match_count(matched: u64, result: bool) -> bool {
+    result == (matched == 1)
+}
+
+pub open spec fn legacy_append_position(head: u64, offset: u64, result: Option<u64>) -> bool {
+    let sequence = head as int + offset as int + 1;
+    &&& (result is Some) == (sequence <= u64::MAX)
+    &&& (result matches Some(assigned) ==> assigned as int == sequence)
+}
+
+pub open spec fn legacy_inactivity_progress(p: &InactivityProgressShape, current: (u64, u64),
+    limits: (u64, usize), result: bool) -> bool {
+    let (revision, current_head) = current;
+    let (max_head, max_bytes) = limits;
+    result == (p.lineage_matches
+        && p.revision <= revision
+        && p.head <= current_head
+        && p.bytes <= max_bytes
+        && p.head <= max_head
+        && if p.certified {
+            1 <= p.through && p.through == p.head
+        } else {
+            p.through <= p.head && (p.through == 0 ==> (p.bytes, p.zero_tail) == (0, true))
+        })
+}
+
+pub open spec fn legacy_inactivity_current(stored: (u64, u64), current: (u64, u64),
+    result: bool) -> bool {
+    result == (stored == current)
+}
+
+pub open spec fn legacy_inactivity_page(through: u64, rows: u64, head: u64, result: bool) -> bool {
+    result == (1 <= rows as int <= head as int - through as int)
+}
+
+pub open spec fn legacy_inactivity_size(size: i64, maximum: usize, result: Option<usize>) -> bool {
+    &&& (result is Some) == (1 <= size as int <= maximum as int)
+    &&& (result matches Some(bytes) ==> bytes as int == size as int)
+}
+
+pub open spec fn publication_witness_row_count(seen: u8, result: bool) -> bool {
+    result == (seen <= 2)
+}
+
+pub open spec fn publication_witness_order(newest: i64, witness: i64, result: bool) -> bool {
+    result == (newest as int - witness as int > 0)
+}
+
+pub open spec fn publication_witness_owner(format: i64, owner: &str, agent: &str,
+    accepted: bool) -> bool {
+    accepted == (format == 2 && owner@ == agent@)
+}
+
+pub open spec fn current_publication_position(receipt: &PublicationPosition<'_>,
+    head: &PublicationPosition<'_>, result: PublicationResultPosition,
+    agent: (&str, u64, u64), accepted: bool) -> bool {
+    let (incarnation, revision, last_seq) = agent;
+    accepted == (receipt.agent@ == head.agent@
+        && (receipt.incarnation@, head.incarnation@) == (incarnation@, incarnation@)
+        && (receipt.last_seq, receipt.active_ordinal) == (head.last_seq, head.active_ordinal)
+        && receipt.head_revision <= head.head_revision
+        && (result.revision, result.last_seq) == (Some(revision), Some(last_seq)))
+}
+
+pub open spec fn captured_active_tail_complete(next: i64, end: i64, observed: i64, stored: i64,
+    result: bool) -> bool {
+    result == (next as int - end as int == 1 && observed == stored)
+}
+
+pub open spec fn active_proof_position(stored: (i64, i64), captured: (i64, i64),
+    same_identity: bool, equal_head: bool, result: ActiveProofState) -> bool {
+    let (head, agent) = stored;
+    let (max_head, max_agent) = captured;
+    let eligible = same_identity && head <= max_head && agent <= max_agent
+        && (head == max_head ==> equal_head);
+    &&& (result is Corrupt) == !eligible
+    &&& (result is Current) == (eligible && stored == captured)
+}
+
+pub open spec fn active_proof_acknowledgement(matched: u64, inserted: bool, result: bool) -> bool {
+    result == (inserted || matched == 1)
+}
+
+pub open spec fn prepared_active_proof_disposition(existing_matches: Option<bool>,
+    result: PreparedActiveProof) -> bool {
+    &&& (result is Publish) == (existing_matches is None)
+    &&& (result is Conflict) == (existing_matches == Some(false))
+    &&& (result is Retain) == (existing_matches == Some(true))
+}
+
+pub open spec fn agent_log_gate_admission(selected: bool, fence: i64, result: GateAdmission) -> bool {
+    &&& (result is Fence) == (selected && fence < i64::MAX)
+    &&& (result is Closed) == !selected
+    &&& (result is Exhausted) == (selected && fence == i64::MAX)
+}
+
+pub open spec fn agent_log_gate_successor(expected: i64, result: Option<i64>) -> bool {
+    let next = expected as int + 1;
+    &&& (result is Some) == (0 < next <= i64::MAX)
+    &&& (result matches Some(revision) ==> revision as int == next)
+}
+
+pub open spec fn agent_log_gate_policy_guard(observed: i64, expected: i64, seed: &str,
+    requested: &str, result: bool) -> bool {
+    result == ((observed, if seed@ == ""@ { requested@ } else { seed@ })
+        == (expected, requested@))
+}
+
+pub open spec fn agent_log_gate_write_result(matched: u64, result: bool) -> bool {
+    result == (matched == 1)
+}
+
+pub open spec fn first_preparation_holder(slots: Seq<PreparationSlotObservation>, index: usize) -> bool {
+    &&& index < slots.len()
+    &&& slots[index as int].holder_matches
+    &&& forall |i: int| 0 <= i < index ==> !(#[trigger] slots[i]).holder_matches
+}
+
+pub open spec fn first_expired_slot(slots: Seq<PreparationSlotObservation>, now: i64, index: usize) -> bool {
+    &&& index < slots.len()
+    &&& slots[index as int].expires_at <= now
+    &&& forall |i: int| 0 <= i < index ==> (#[trigger] slots[i]).expires_at > now
+}
+
+pub open spec fn preparation_slot_selection(slots: Seq<PreparationSlotObservation>,
+    now: i64, capacity: usize, result: PreparationSlotClaim) -> bool {
+    let no_holder = forall |i: int| 0 <= i < slots.len() ==> !(#[trigger] slots[i]).holder_matches;
+    let all_live = forall |i: int| 0 <= i < slots.len() ==> (#[trigger] slots[i]).expires_at > now;
+    match result {
+        PreparationSlotClaim::Reclaim(index) => first_preparation_holder(slots, index)
+            && slots[index as int].fingerprint_matches,
+        PreparationSlotClaim::FingerprintConflict(index) => first_preparation_holder(slots, index)
+            && !slots[index as int].fingerprint_matches,
+        PreparationSlotClaim::ReplaceExpired(index) => no_holder && first_expired_slot(slots, now, index),
+        PreparationSlotClaim::Append => no_holder && all_live && slots.len() < capacity,
+        PreparationSlotClaim::Busy => no_holder && all_live && slots.len() >= capacity,
+    }
+}
+
+pub open spec fn preparation_slot_expiry(now: i64, result: Option<i64>) -> bool {
+    let expiry = now as int + 120_000;
+    &&& (result is None) == (expiry > i64::MAX)
+    &&& (result matches Some(value) ==> value as int == expiry)
+}
+
+pub open spec fn returned_preparation_slot(observed: (&str, i64, i64),
+    requested: (&str, i64, i64), fingerprint_matches: bool, result: bool) -> bool {
+    result == (fingerprint_matches
+        && (observed.0@, observed.1) == (requested.0@, requested.1)
+        && requested.2 as int - observed.2 as int >= 0)
+}
+
+pub open spec fn publication_request_bounds(key_bytes: usize, time_bytes: usize, result: bool) -> bool {
+    result == (1 <= key_bytes <= 512 && time_bytes <= 64)
+}
+
+pub open spec fn publication_admission_bounds(bounds: &AdmissionRecordBounds,
+    max_sequence: i64, result: bool) -> bool {
+    let revision_delta = bounds.agent_revision as int;
+    let remaining = max_sequence as int - bounds.sequence as int;
+    result == ((bounds.format, bounds.incarnation_bytes) == (1, 64)
+        && 1 <= bounds.agent_bytes <= 512 && 1 <= bounds.owner_bytes <= 512
+        && revision_delta >= 0 && bounds.sequence >= 0 && remaining >= 0)
+}
+
+pub open spec fn publication_admission_proofs(writer: (bool, i64), recovery_required: bool,
+    recovery: Option<(bool, i64)>, result: bool) -> bool {
+    let shape = (recovery is Some) == recovery_required;
+    let recovery_bound = recovery matches Some((gate, revision)) ==> gate && revision > 0;
+    result == (writer.0 && writer.1 > 0 && shape && recovery_bound)
+}
+
+pub open spec fn publication_admission_read(stored: &PublicationBinding<'_>,
+    requested: &PublicationBinding<'_>, fingerprint: bool, result: AdmissionRead) -> bool {
+    let owned = (stored.agent@, stored.incarnation@, stored.owner@, stored.key@)
+        == (requested.agent@, requested.incarnation@, requested.owner@, requested.key@);
+    &&& (result is Corrupt) == !owned
+    &&& (result is Current) == (owned && fingerprint && stored.appended_at@ == requested.appended_at@)
+}
+
+pub open spec fn publication_permit_position(same_operation: bool, captured: (u64, u64),
+    observed: (u64, u64), max_sequence: u64, result: bool) -> bool {
+    let revision_delta = observed.0 as int - captured.0 as int;
+    let sequence_delta = observed.1 as int - captured.1 as int;
+    result == (same_operation && revision_delta >= 0 && sequence_delta >= 0
+        && observed.0 as int <= i64::MAX && observed.1 <= max_sequence)
+}
+
+pub open spec fn publication_admission_gates(recovery: bool, pending_worker: bool,
+    result: AdmissionGatePolicy) -> bool {
+    if pending_worker {
+        (result.allow_existing, result.fence_recovery, result.store_recovery) == (false, true, false)
+    } else {
+        (result.allow_existing, result.fence_recovery, result.store_recovery) == (true, recovery, recovery)
+    }
+}
+
+pub open spec fn publication_worker_namespace(key: &str, result: bool) -> bool {
+    let prefix = PENDING_WORKER_PREFIX_BYTES@;
+    let bytes = key.spec_bytes();
+    result == (bytes.len() >= prefix.len()
+        && forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])
+}
+
+pub open spec fn staged_record_size(size: usize, result: bool) -> bool {
+    result == (size <= 262_144)
+}
+
+pub open spec fn staged_batch_capacity(rows: usize, used: usize, previous: Option<usize>,
+    size: usize, result: Option<usize>) -> bool {
+    let old_size = match previous { Some(bytes) => bytes as int, None => 0 };
+    let total = used as int - old_size + size as int;
+    let admitted = size <= 262_144 && old_size <= used && total <= 1_048_576
+        && ((previous is None) ==> rows < 64);
+    &&& (result is Some) == admitted
+    &&& (result matches Some(bytes) ==> bytes as int == total)
+}
+
+pub open spec fn staged_evidence_write_kind(kind: &str, result: bool) -> bool {
+    result == (kind@ == "output_change"@)
+}
+
+}

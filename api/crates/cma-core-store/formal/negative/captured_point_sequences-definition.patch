@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_point_rules_spec.rs
++++ b/src/agent_log_segments/capture_point_rules_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn captured_point_sequences(sequences: Seq<u64>, through: u64, valid: bool) -> bool {
+-    valid == (1 <= sequences.len() <= 32
++    valid ==> (1 <= sequences.len() <= 32
+         && (forall |i: int| 0 <= i < sequences.len()

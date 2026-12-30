@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -155,3 +155,3 @@
+     sequence: Option<u64>, expected_revision: i64, expected_sequence: u64, result: bool) -> bool {
+-    result == ((owner, incarnation) == (true, true)
++    result ==> ((owner, incarnation) == (true, true)
+         && (revision, sequence) == (expected_revision, Some(expected_sequence)))

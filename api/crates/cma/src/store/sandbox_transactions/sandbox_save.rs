@@ -60,7 +60,10 @@ pub(super) async fn apply(
     current
         .validate_retirement_archive_successor(sandbox)
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    channel_reuse::require(store, &current, sandbox, session).await?;
+    store
+        .core()
+        .require_legacy_reuse_quiescence(&current, sandbox, session)
+        .await?;
     if revival.0.is_none() && current.runtime_update_request() != sandbox.runtime_update_request() {
         if let (Some(release), Some(lane)) = (revival.1, current.managed_runtime_lane()) {
             store

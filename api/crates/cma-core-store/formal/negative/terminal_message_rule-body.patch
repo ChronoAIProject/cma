@@ -1,0 +1,7 @@
+--- a/src/conversation_terminal_text/rules.rs
++++ b/src/conversation_terminal_text/rules.rs
+@@ -65,3 +65,3 @@
+         None => MessageChange::Insert,
+-        Some(existing) if existing == text => MessageChange::Retain,
++        Some(existing) if existing != text => MessageChange::Retain,
+         Some(_) => MessageChange::Conflict,

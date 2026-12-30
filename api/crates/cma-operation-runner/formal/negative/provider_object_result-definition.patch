@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -62,3 +62,3 @@
+         || (expected matches Some((uid, version)) && observed matches Some((actual_uid, actual_version))
+-            && uid@.len() > 0 && version@.len() > 0 && (uid@, version@) == (actual_uid@, actual_version@)))
++            && uid@.len() > 0 && version@.len() > 0 && uid@ == actual_uid@))
+ }

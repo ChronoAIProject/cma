@@ -3,11 +3,12 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{side_write_generation_filter, RuntimeGenerationField};
+use cma_core_store::agent_title_state::mutation::{CompletionProof, TitleMutation, TitleOutcome};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentTitle, AgentTitleClaim, AgentTitleClaimMode,
-    AgentTitleSource, AgentTitleStoreError, SetAgentTitleOutcome, StoredAgentTitle,
+    Agent, AgentLogEntry, AgentLogKind, AgentTitle, AgentTitleClaim, AgentTitleSource,
+    AgentTitleStoreError, SetAgentTitleOutcome, StoredAgentTitle,
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{doc, Bson, Document, Timestamp};
@@ -18,10 +19,7 @@ use super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary, Tra
 use super::agent_title_claims::{
     current_agent_filter, title_lineage, title_parent_filter, CLAIM_LINEAGE,
 };
-use super::agent_title_state::{
-    automatic_completion_fields, lease_filter, read_title_state, user_completion_fields,
-    TitleState, TITLE,
-};
+use super::agent_title_state::{lease_filter, read_title_state, TitleState, TITLE};
 use super::agent_titles::{map_store_error, snapshot_session};
 use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_mongo::{
@@ -32,12 +30,6 @@ use super::sandbox_mongo::{
 enum ApplyError {
     Domain(AgentTitleStoreError),
     Driver(mongodb::error::Error),
-}
-
-#[derive(Clone, Copy)]
-enum TitleOutcome {
-    Automatic(bool),
-    User(SetAgentTitleOutcome),
 }
 
 enum TitleApply {
@@ -53,27 +45,6 @@ struct TitleReceipt {
     stored: StoredAgentTitle,
     proof: CompletionProof,
     outcome: TitleOutcome,
-}
-
-#[derive(Clone)]
-enum CompletionProof {
-    Automatic(AgentTitleClaim),
-    User(String),
-}
-
-enum TitleMutation {
-    Automatic {
-        claim: AgentTitleClaim,
-        title: AgentTitle,
-        source: AgentTitleSource,
-        set_at: String,
-    },
-    User {
-        id: AgentId,
-        title: AgentTitle,
-        set_at: String,
-        operation_token: String,
-    },
 }
 
 pub(super) async fn complete_title(
@@ -464,7 +435,6 @@ async fn load_agent(
 mod reconcile;
 use reconcile::reconcile_title;
 
-mod mutation;
 mod scoped;
 
 mod integrity;

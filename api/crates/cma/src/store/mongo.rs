@@ -46,7 +46,7 @@ pub struct MongoStores {
     pub(crate) document_artifacts: Arc<crate::document_artifacts::MongoDocumentStore>,
     pub(crate) message_feedback: Arc<super::message_feedback::MongoMessageFeedbackStore>,
     /// Owner presentation palettes, kept apart from the strictly read Sandbox records.
-    pub(crate) sandbox_colors: Arc<super::sandbox_colors::MongoSandboxColorStore>,
+    pub(crate) sandbox_colors: Arc<cma_core_store::CoreStore>,
     pub(crate) event_workers: Arc<super::event_workers::MongoEventWorkerProfileStore>,
     pub(crate) bot_setups: Arc<super::bot_setups::MongoBotSetupStore>,
     pub(crate) bot_setup_contexts: Arc<super::bot_setup_contexts::MongoBotSetupContextStore>,
@@ -396,7 +396,7 @@ impl MongoStores {
         let message_feedback = Arc::new(
             super::message_feedback::MongoMessageFeedbackStore::handles(&db),
         );
-        let sandbox_colors = Arc::new(super::sandbox_colors::MongoSandboxColorStore::handles(&db));
+        let sandbox_colors = Arc::new(sandbox_model.core().clone());
         let document_artifacts = Arc::new(crate::document_artifacts::document_store(db.clone()));
         let account_deletions =
             Arc::new(super::account_deletions::MongoAccountDeletionStore::from_database(&db));

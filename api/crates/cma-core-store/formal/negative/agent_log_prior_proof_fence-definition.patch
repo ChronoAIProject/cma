@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan_spec.rs
++++ b/src/agent_log_storage/write_plan_spec.rs
+@@ -9,3 +9,3 @@
+         && (plan.branches@[0] matches PriorRevision::EarlierHead { comparison, head: prior }
+-            && comparison@ == "$lt"@ && prior.0@ == "head.revision"@ && prior.1 == head)
++            && prior.0@ == "head.revision"@ && prior.1 == head)
+         && (plan.branches@[1] matches PriorRevision::SameHeadEarlierAgent { head: equal, comparison, agent: prior }

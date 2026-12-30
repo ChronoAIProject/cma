@@ -1,0 +1,6 @@
+--- a/src/sandbox_transaction_validation/rules_spec.rs
++++ b/src/sandbox_transaction_validation/rules_spec.rs
+@@ -23,3 +23,2 @@
+                 (workspace.status@, workspace.id@) == ("ready"@, id@)
+-                    && (workspace.commit matches Some(stored) && stored@ == commit@)
+             }

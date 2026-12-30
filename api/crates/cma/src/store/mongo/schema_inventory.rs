@@ -32,7 +32,7 @@ impl MongoStores {
             .map_err(|_| StoreError::Unavailable("initialize event worker profiles".into()))?;
         store::legacy_schema::declare_native_warm_pool_targets(db).await?;
         store::message_feedback::MongoMessageFeedbackStore::prepare_schema(db).await?;
-        store::sandbox_colors::MongoSandboxColorStore::prepare_schema(db).await?;
+        store::sandbox_color_schema::prepare_schema(db).await?;
         store::request_limits::MongoRequestLimits::prepare_schema(db).await?;
         store::runtime_routing::MongoRuntimeRouting::prepare_schema(db).await?;
         store::creation_outcomes::CreationOutcomes::prepare_schema(db).await?;

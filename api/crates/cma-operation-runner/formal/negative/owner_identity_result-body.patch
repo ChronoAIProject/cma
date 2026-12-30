@@ -1,0 +1,6 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -23,3 +23,2 @@
+         && admitted.epoch == received.epoch
+-        && admitted.protocol == received.protocol
+ }

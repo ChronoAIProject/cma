@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence_rules/mod.rs
++++ b/src/agent_log_segments/evidence_rules/mod.rs
+@@ -47,3 +47,3 @@
+         && row_revision >= 1
+-        && row_revision <= head_revision
++        && row_revision < head_revision
+ }

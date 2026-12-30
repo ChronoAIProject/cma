@@ -1,133 +1,41 @@
-//! Private assistant assembly and exact update receipt on the Agent document.
+//! Application transaction and Core Store forwarding for Agent checkpoints.
 
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{box_future, run_admitted};
 use cma_am_mongo_primitives::guarded::{
     side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
 };
+use cma_core_store::conversation_checkpoint_storage::{CheckpointWriteError, CheckpointWritePort};
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
-use mongodb::bson::{Bson, Document};
+use mongodb::{bson::Document, ClientSession};
 
 use super::*;
-use crate::store::sandbox_mongo::{commit_checkpoint, record_bson};
+use crate::store::sandbox_mongo::commit_checkpoint;
 use crate::telemetry::agent_output::terminal::{
     commit_confirmed, commit_is_observed, commit_retry, commit_started,
 };
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
-pub(in crate::store) const FIELD: &str = "agent_message_checkpoint";
-pub(super) const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
-
-#[derive(Clone, Copy)]
-pub(in crate::store) enum Publication<'a> {
-    Live(&'a AgentMessageCheckpoint),
-    Settlement(&'a AgentMessageCheckpoint),
-}
-
-impl Publication<'_> {
-    pub(in crate::store) fn install(
-        self,
-        row: &Document,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError> {
-        match self {
-            Self::Live(value) => {
-                fields.insert(
-                    LEASE_FIELD,
-                    publication::checkpoint_lease_record(row, &value.update_id),
-                );
-                set_field(fields, value)
-            }
-            Self::Settlement(value) => set_field(fields, value),
-        }
-    }
-}
-
-pub(in crate::store) fn set_field(
-    fields: &mut Document,
-    value: &AgentMessageCheckpoint,
-) -> Result<(), SandboxStoreError> {
-    value.validate()?;
-    let encoded = record_bson(value).map_err(SandboxStoreError::Corrupt)?;
-    fields.insert(FIELD, encoded);
-    Ok(())
-}
-
-pub(in super::super) fn carry_fields(
-    row: &Document,
-    current: &Agent,
-    next: &Agent,
-    fields: &mut Document,
-) -> Result<(), SandboxStoreError> {
-    if let Some(checkpoint) = read(row)?.and_then(|value| value.advance(current, next)) {
-        fields.insert(
-            FIELD,
-            record_bson(&checkpoint).map_err(SandboxStoreError::Corrupt)?,
-        );
-    }
-    Ok(())
-}
-
-pub(in crate::store) fn read(
-    row: &Document,
-) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-    let Some(value) = row.get(FIELD) else {
-        return Ok(None);
-    };
-    let checkpoint: AgentMessageCheckpoint = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|_| SandboxStoreError::Corrupt("invalid agent message checkpoint".into()))?;
-    checkpoint.validate()?;
-    Ok(Some(checkpoint))
-}
-
-/// Only output that carries into the verified successor can pin its attachment.
-pub(in crate::store) fn reopened_stream(
-    row: &Document,
-    current: &Agent,
-    next: &Agent,
-    target_generation: u64,
-) -> Result<Option<String>, SandboxStoreError> {
-    Ok(read(row)?
-        .and_then(|checkpoint| checkpoint.advance(current, next))
-        .filter(|checkpoint| {
-            checkpoint.runtime_generation == target_generation && checkpoint.matches(next)
-        })
-        .and_then(|checkpoint| checkpoint.output)
-        .map(|output| output.stream_id))
-}
-
-mod published_text;
-
-pub(in crate::store) use published_text::finish_published_text;
+#[cfg(test)]
+pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::set_field;
+pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
+    carry_fields, finish_published_text, read, reopened_stream, Publication, FIELD, LEASE_FIELD,
+};
 
 pub(super) async fn load(
     store: &MongoSandboxStore,
     id: &AgentId,
 ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-    Ok(load_snapshot(store, id)
-        .await?
-        .and_then(|snapshot| snapshot.checkpoint))
+    store.core().load_message_checkpoint(id, read_agent).await
 }
 
 pub(super) async fn load_snapshot(
     store: &MongoSandboxStore,
     id: &AgentId,
 ) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
-    store
-        .agents
-        .find_one(doc! { "_id": id.as_str() })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(|row| {
-            Ok(layer2_core::sandbox::store::AgentMessageSnapshot {
-                agent: read_agent(row)?,
-                checkpoint: read(row)?,
-            })
-        })
-        .transpose()
+    store.core().load_message_snapshot(id, read_agent).await
 }
 
 pub(super) async fn carry(
@@ -135,13 +43,13 @@ pub(super) async fn carry(
     row: &Document,
     current: &Agent,
     next: &Agent,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    if let Some(checkpoint) = read(row).map_err(ApplyError::Domain)? {
-        let carried = checkpoint.advance(current, next);
-        write(store, next, carried.as_ref(), session).await?;
-    }
-    Ok(())
+    store
+        .core()
+        .carry_message_checkpoint(row, current, next, session, &CheckpointSource(store))
+        .await
+        .map_err(storage_error)
 }
 
 pub(in crate::store) enum Authority {
@@ -425,38 +333,33 @@ pub(in crate::store) async fn write(
     store: &MongoSandboxStore,
     current: &Agent,
     checkpoint: Option<&AgentMessageCheckpoint>,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let row = store
-        .agents
-        .find_one(doc! {"_id":current.id.as_str()})
-        .session(&mut *session)
+    store
+        .core()
+        .write_message_checkpoint(current, checkpoint, session, &CheckpointSource(store))
         .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    write_from_row(store, current, &row, checkpoint, session).await
+        .map_err(storage_error)
 }
 
-/// Only use a row read in this transaction whose aggregate has not been mutated.
-/// Publication may change the format/head as well as revision and last_seq.
 pub(in crate::store) async fn write_from_row(
     store: &MongoSandboxStore,
     current: &Agent,
     row: &Document,
     checkpoint: Option<&AgentMessageCheckpoint>,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let update = match checkpoint {
-        Some(checkpoint) => {
-            let mut fields = Document::new();
-            Publication::Live(checkpoint)
-                .install(row, &mut fields)
-                .map_err(ApplyError::Domain)?;
-            doc! { "$set": fields }
-        }
-        None => doc! { "$unset": { FIELD: "", LEASE_FIELD: "" } },
-    };
-    write_metadata(store, current, row, update, session).await
+    store
+        .core()
+        .write_message_checkpoint_from_row(
+            current,
+            row,
+            checkpoint,
+            session,
+            &CheckpointSource(store),
+        )
+        .await
+        .map_err(storage_error)
 }
 
 pub(in crate::store) async fn write_metadata(
@@ -464,20 +367,63 @@ pub(in crate::store) async fn write_metadata(
     current: &Agent,
     row: &Document,
     update: Document,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    super::super::agent_log_segments::ordinary::source(store, current, row, session).await?;
-    let mut filter = super::super::agent_capacity_recovery::source::envelope_filter(current, row)
-        .map_err(ApplyError::Domain)?;
-    filter.insert(
-        "record.conversation.last_seq",
-        signed(current.conversation.last_seq, "checkpoint sequence")
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-    );
-    filter.insert("channel_history_seal", doc! {"$exists":false});
-    if let Some(generation) = current.conversation.runtime_generation {
+    store
+        .core()
+        .write_message_checkpoint_metadata(current, row, update, session, &CheckpointSource(store))
+        .await
+        .map_err(storage_error)
+}
+
+fn storage_error(error: CheckpointWriteError) -> ApplyError {
+    match error {
+        CheckpointWriteError::Domain(error) => ApplyError::Domain(error),
+        CheckpointWriteError::Driver(error) => ApplyError::Driver(error),
+        CheckpointWriteError::Write(error) => classify_write(error),
+    }
+}
+
+struct CheckpointSource<'a>(&'a MongoSandboxStore);
+
+impl CheckpointWritePort for CheckpointSource<'_> {
+    fn lease_record(&self, row: &Document, update_id: &str) -> Document {
+        publication::checkpoint_lease_record(row, update_id)
+    }
+
+    async fn verify_source(
+        &self,
+        current: &Agent,
+        row: &Document,
+        session: &mut ClientSession,
+    ) -> Result<(), CheckpointWriteError> {
+        super::super::agent_log_segments::ordinary::source(self.0, current, row, session)
+            .await
+            .map(|_| ())
+            .map_err(|error| match error {
+                TransactionLogError::Domain(error) => CheckpointWriteError::Domain(error),
+                TransactionLogError::Driver(error) => CheckpointWriteError::Driver(error),
+            })
+    }
+
+    fn envelope_filter(
+        &self,
+        current: &Agent,
+        row: &Document,
+    ) -> Result<Document, SandboxStoreError> {
+        super::super::agent_capacity_recovery::source::envelope_filter(current, row)
+    }
+
+    async fn write_guarded(
+        &self,
+        current: &Agent,
+        generation: u64,
+        filter: Document,
+        update: Document,
+        session: &mut ClientSession,
+    ) -> Result<bool, CheckpointWriteError> {
         let result = side_write_with_generation_where(
-            &store.agents,
+            &self.0.agents,
             session,
             current.id.as_str(),
             RuntimeGenerationField::AgentConversation,
@@ -487,28 +433,11 @@ pub(in crate::store) async fn write_metadata(
         )
         .await
         .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => classify_write(error),
+            GuardedWriteError::Mongo(error) => CheckpointWriteError::Write(error),
             GuardedWriteError::Invalid(detail) => {
-                ApplyError::Domain(SandboxStoreError::Corrupt(detail))
+                CheckpointWriteError::Domain(SandboxStoreError::Corrupt(detail))
             }
         })?;
-        return match result {
-            TransitionOutcome::Applied => Ok(()),
-            _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-        };
+        Ok(matches!(result, TransitionOutcome::Applied))
     }
-    // A retained checkpoint can be cleared while the conversation is detached.
-    if update.contains_key("$unset") {
-        filter.insert("record.conversation.runtime_generation", Bson::Null);
-        let result = store
-            .agents
-            .update_one(filter, update)
-            .session(session)
-            .await
-            .map_err(classify_write)?;
-        if result.matched_count == 1 {
-            return Ok(());
-        }
-    }
-    Err(ApplyError::Domain(SandboxStoreError::Conflict))
 }

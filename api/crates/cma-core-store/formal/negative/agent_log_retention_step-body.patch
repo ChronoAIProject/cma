@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan.rs
++++ b/src/agent_log_storage/retention_plan.rs
+@@ -84,3 +84,3 @@
+     if found {
+-        return SidecarStep::Keep;
++        return SidecarStep::Complete;
+     }

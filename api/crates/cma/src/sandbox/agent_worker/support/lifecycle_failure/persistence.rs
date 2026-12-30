@@ -139,10 +139,9 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .map(mongodb::bson::deserialize_from_bson::<StartupWorktreeRefusal>)
             .transpose()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if refusal
-            .as_ref()
-            .is_some_and(|refusal| !refusal.matches(context))
-        {
+        if refusal.as_ref().is_some_and(|refusal| {
+            !crate::store::startup_open::matches_worktree_refusal(refusal, context)
+        }) {
             return Err(SandboxStoreError::Corrupt(
                 "Agent checkout refusal has the wrong Open identity".into(),
             ));

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    text == canonical_publication_id(agent, incarnation, key)
++    incarnation.spec_bytes().len() != 64 || text == canonical_publication_id(agent, incarnation, key)
+ }

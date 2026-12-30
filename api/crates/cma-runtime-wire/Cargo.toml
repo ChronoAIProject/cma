@@ -124,6 +124,17 @@ items = [
     "wire::v4::StaleTurnStopRequest::rt_op_id",
     "wire::v4::StaleTurnStopRequest::target",
     "owner_protocol",
+    "owner_protocol::SandboxOwnerToken",
+    "owner_protocol::SandboxOwnerToken::protocol",
+    "owner_protocol::SandboxOwnerToken::member",
+    "owner_protocol::SandboxOwnerToken::epoch",
+    "owner_protocol::SandboxOwnerToken::sandbox",
+    "owner_protocol::SandboxOwnerToken::generation",
+    "owner_protocol::SandboxOwnerToken::boot",
+    "owner_protocol::SandboxOwnerToken::home",
+    "owner_protocol::valid_sandbox_owner_token",
+    "valid_owner_text",
+    "has_non_whitespace",
     "owner_protocol::OWNER_HEADER",
     "owner_protocol::OWNER_PROTOCOL_VERSION",
     "owner_protocol::OwnerChallenge",
@@ -800,6 +811,8 @@ items = [
     "agent_process_identity::AgentProcessAction::incarnation",
     "agent_process_identity::AgentProcessAction::operation_id",
     "agent_process_identity::AgentProcessAction::prefix",
+    "agent_process_identity::parse_decimal",
+    "agent_process_identity::unsigned_decimal_text",
     "agent_skill_install",
     "agent_skill_install::AgentSkillInstallReceipt",
     "agent_skill_install::AgentSkillInstallReceipt::agent_id",
@@ -1933,11 +1946,11 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-access", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-access", "cma-documents", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use an exact supervisor request, receipt, or value check at either end of the runtime wire boundary. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
+text = "Use an exact supervisor request, receipt, or value check at either end of the runtime wire boundary. Use the Agent file path validator and size limit in cma-documents. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
