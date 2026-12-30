@@ -3480,6 +3480,31 @@ pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::Artifac
     let missing_version = validate_artifact_envelope(ArtifactEnvelopeAgreement { schema_version: false, ..exact });
     assert(accepted == Ok(()) && missing_version == Err(DocumentError::Corrupt)); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
 }
+pub fn check_artifact_caller_match(
+    caller: (&str, &[isize]), context: (&str, &[isize]),
+) {
+    use crate::agent_artifact_authority::artifact_caller_matches;
+    let matched = artifact_caller_matches(caller, context);
+    assert(matched ==> caller.0@ == context.0@ && caller.1@ == context.1@);
+    let accepted = artifact_caller_matches(("alice", &[1, 2]), ("alice", &[1, 2]));
+    let changed = artifact_caller_matches(("alice", &[1, 2]), ("alice", &[1, 3]));
+    assert(accepted && !changed); // checks artifact_caller_match_result with check_artifact_caller_match in artifact_publication_requires_matching_direct_custody_after_valid_request
+}
+
+pub fn check_artifact_publication_caller() {
+    use crate::agent_artifact_authority::{check_artifact_publication_caller, ArtifactPublicationActor};
+    let caller = ("alice", &[1isize, 2][..]);
+    let other = ("alice", &[1isize, 3][..]);
+    let valid = || -> (result: bool) ensures result { true };
+    let actor = || -> (result: ArtifactPublicationActor<'static>)
+        ensures result == ArtifactPublicationActor::Human("alice") {
+        ArtifactPublicationActor::Human("alice")
+    };
+    let accepted = check_artifact_publication_caller(caller, caller, valid, actor);
+    let refused = check_artifact_publication_caller(caller, other, valid, actor);
+    assert(accepted && !refused); // checks artifact_publication_caller_result with check_artifact_publication_caller in artifact_publication_requires_matching_direct_custody_after_valid_request
+}
+
 pub fn check_artifact_authority_context(
     caller_matches: bool,
     valid_principal: bool,
