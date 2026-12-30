@@ -634,7 +634,7 @@ pub open spec fn retained_evidence_binding(format: i64, row: &ProjectionBinding<
 pub open spec fn tool_evidence_position(turn: u64, start: u64, ordinal: u64, output: Option<u64>,
     terminal: Option<u64>, through: u64, maximum: u64, result: bool) -> bool {
     let source = 0 < turn < start <= through <= maximum;
-    let created_in_turn = turn as int + ordinal as int < start as int;
+    let created_in_turn = (turn as int + ordinal as int) < start as int;
     let wrote_output = output matches Some(n) ==> start < n <= through;
     let wrote_terminal = terminal matches Some(n) ==> start <= n <= through;
     result == (source && created_in_turn && wrote_output && wrote_terminal)

@@ -1021,7 +1021,7 @@ pub fn check_tool_evidence_position(turn: u64, start: u64, ordinal: u64,
     let late = tool_position_matches(3,5,1,None,Some(8),7,7);
     let at_start = tool_position_matches(3,5,1,Some(5),None,7,7);
     let ordinal_overflow = tool_position_matches(3,5,2,None,None,7,7);
-    assert((allowed ==> 0 < turn < start <= through <= cap && turn as int + ordinal as int < start as int && (output matches Some(seq) ==> start < seq <= through) && (terminal matches Some(seq) ==> start <= seq <= through)) && exact && empty && !late && !at_start && !ordinal_overflow); // checks tool_evidence_position with agent_log_reader_rules_client::check_tool_evidence_position in agent_log_strand_c::tool_evidence_preserves_source_position_and_key
+    assert((allowed ==> 0 < turn < start <= through <= cap && (turn as int + ordinal as int) < start as int && (output matches Some(seq) ==> start < seq <= through) && (terminal matches Some(seq) ==> start <= seq <= through)) && exact && empty && !late && !at_start && !ordinal_overflow); // checks tool_evidence_position with agent_log_reader_rules_client::check_tool_evidence_position in agent_log_strand_c::tool_evidence_preserves_source_position_and_key
 }
 
 }
