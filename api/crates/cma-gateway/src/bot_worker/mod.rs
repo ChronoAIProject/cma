@@ -2,6 +2,7 @@
 use crate::rules::bot_worker_rules::{
     bot_recovery, bot_renewal_due, reconcile_bot_route, BotRecovery,
 };
+use crate::rules::provider_readback::channel_credentials_match;
 use layer2_core::{
     bots::{
         Bot, BotChannelObservation, BotCredentialSet, BotError, BotExternal, BotKeyRole,
@@ -16,6 +17,20 @@ mod rotation;
 
 #[cfg(test)]
 mod execution_tests;
+
+/// Check the observed channel against the retained Agent hash and Route key.
+// formal: core — Project the Layer 2 BotChannelObservation and BotCredentialSet fields into the verified comparison. | rules::provider_readback::channel_credentials_match
+pub fn channel_uses_credentials(
+    observed: &BotChannelObservation,
+    retained: &BotCredentialSet,
+) -> bool {
+    channel_credentials_match(
+        retained.agent_key_hash.as_deref(),
+        retained.route_key_id.as_deref(),
+        &observed.agent_key_hash,
+        &observed.route_key_id,
+    )
+}
 
 pub struct BotWorker {
     pub(super) service: Arc<BotService>,
@@ -115,7 +130,7 @@ impl BotWorker {
             .channel(bot)
             .await?
             .ok_or(BotError::Unavailable)?;
-        if !current.uses(&bot.resources.credentials) {
+        if !channel_uses_credentials(&current, &bot.resources.credentials) {
             return Err(BotError::Unavailable);
         }
         let enabled = operation == BotOperation::Enable;
@@ -147,7 +162,7 @@ impl BotWorker {
             .provider
             .configure_channel(bot, &current, &bot.resources.credentials, None, enabled)
             .await?;
-        if !channel.uses(&bot.resources.credentials) {
+        if !channel_uses_credentials(&channel, &bot.resources.credentials) {
             return Err(BotError::Unavailable);
         }
         bot.resources.channel = Some(channel.channel);

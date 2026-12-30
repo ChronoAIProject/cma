@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -179,3 +179,3 @@
+         Some(offset) => offset == 8 && super::provider_keys::key_prefix_at(authority, 0, prefix),
+-        None => !super::provider_keys::key_prefix_at(authority, 0, prefix),
++        None => true,
+     }

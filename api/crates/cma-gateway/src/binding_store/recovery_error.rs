@@ -1,13 +1,14 @@
 //! Keep known-aborted driver failures distinct from credential/domain refusals.
 use layer2_core::CoreError;
 
-pub(in crate::store) enum BindingTransactionError {
+pub enum BindingTransactionError {
     Domain(CoreError),
     Driver(mongodb::error::Error),
 }
 
 impl BindingTransactionError {
-    pub(in crate::store) fn into_core(
+    // Proof open — Keep the original domain error or pass the unmodified driver error to the caller.
+    pub fn into_core(
         self,
         unavailable: impl FnOnce(mongodb::error::Error) -> CoreError,
     ) -> CoreError {

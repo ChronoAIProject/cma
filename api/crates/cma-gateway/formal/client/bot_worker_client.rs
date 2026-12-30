@@ -1,4 +1,5 @@
 use cma_gateway::bot_worker_rules::*;
+use cma_gateway::provider_readback::{channel_credentials_match, rotation_readback, RotationReadback};
 use vstd::prelude::*;
 
 verus! {
@@ -93,8 +94,47 @@ pub fn check_created_routes(expected: &str, actual: &[String]) {
     assert(meaning && !missing && empty && exact && !wrong_keys); // checks created_routes_rule with worker_cases::check_created_routes in bot_worker::creation_refuses_foreign_channel_and_unrequested_attached_routes
 }
 
+pub fn check_channel_credentials(
+    agent: Option<&str>, route: Option<&str>, observed_agent: &str, observed_route: &str,
+) {
+    let actual = channel_credentials_match(agent, route, observed_agent, observed_route);
+    let current = channel_credentials_match(Some("agent"), Some("route"), "agent", "route");
+    let connected = channel_credentials_match(Some("agent"), None, "agent", "");
+    let other_agent = channel_credentials_match(Some("agent"), Some("route"), "Agent", "route");
+    let other_route = channel_credentials_match(Some("agent"), Some("route"), "agent", "route ");
+    let unexpected_route = channel_credentials_match(Some("agent"), None, "agent", "route");
+    let missing_agent = channel_credentials_match(None, None, "", "");
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("Agent");
+        reveal_strlit("route");
+        reveal_strlit("route ");
+        reveal_strlit("");
+    }
+    let ghost correct_agent = match agent {
+        Some(hash) => hash@ == observed_agent@,
+        None => false,
+    };
+    let ghost correct_route = match route {
+        Some(key) => key@ == observed_route@,
+        None => observed_route@.len() == 0,
+    };
+    assert((actual == (correct_agent && correct_route)) && current && connected && !other_agent && !other_route && !unexpected_route && !missing_agent); // checks channel_credentials_rule with worker_cases::check_channel_credentials in bot_worker::channel_credential_readback_requires_exact_retained_fields
+}
 
-pub fn check_cleanup_route_key() {
+
+pub fn check_cleanup_route_key(mut discovered: Vec<String>, retained: Option<&str>) {
+    let ghost before = discovered@;
+    append_cleanup_route_key(&mut discovered, retained);
+    let ghost after = discovered@;
+    let ghost ordered = before.len() <= after.len()
+        && (forall |index: int| 0 <= index < before.len() ==> after[index] == before[index]);
+    let ghost exact = match retained {
+        Some(key) if !(exists |index: int| 0 <= index < before.len() && before[index]@ == key@) =>
+            after.len() == before.len() + 1 && after[before.len() as int]@ == key@,
+        _ => after == before,
+    };
+
     let mut keys = vec!["listed".to_owned()];
     append_cleanup_route_key(&mut keys, Some("retained"));
     let ghost appended = keys@.len() == 2 && keys@[0]@ == "listed"@ && keys@[1]@ == "retained"@;
@@ -102,7 +142,49 @@ pub fn check_cleanup_route_key() {
     append_cleanup_route_key(&mut keys, None);
     proof { reveal_strlit("listed"); reveal_strlit("retained"); }
     let ghost kept = keys@.len() == 2 && keys@[0]@ == "listed"@ && keys@[1]@ == "retained"@;
-    assert(appended && kept); // checks cleanup_route_key_rule with worker_cases::check_cleanup_route_key in bot_worker::cleanup_sends_discovered_then_missing_retained_route_keys
+    assert(ordered && exact && appended && kept); // checks cleanup_route_key_rule with worker_cases::check_cleanup_route_key in bot_worker::cleanup_sends_discovered_then_missing_retained_route_keys
+}
+
+pub fn check_rotation_readback(
+    replacement: (Option<&str>, Option<&str>),
+    retained: (Option<&str>, Option<&str>),
+    observed_agent: &str,
+    observed_route: &str,
+) {
+    let actual = rotation_readback(replacement, retained, observed_agent, observed_route);
+    let credentials = (Some("agent"), Some("route"));
+    let current_only = rotation_readback((None, None), credentials, "agent", "route");
+    let replacement_only = rotation_readback(credentials, (None, None), "agent", "route");
+    let both = rotation_readback(credentials, credentials, "agent", "route");
+    let foreign = rotation_readback(credentials, credentials, "agent", "other-route");
+    proof {
+        reveal_strlit("route");
+        reveal_strlit("other-route");
+    }
+    let ghost replacement_agent = match replacement.0 {
+        Some(hash) => hash@ == observed_agent@,
+        None => false,
+    };
+    let ghost replacement_route = match replacement.1 {
+        Some(key) => key@ == observed_route@,
+        None => observed_route@.len() == 0,
+    };
+    let ghost retained_agent = match retained.0 {
+        Some(hash) => hash@ == observed_agent@,
+        None => false,
+    };
+    let ghost retained_route = match retained.1 {
+        Some(key) => key@ == observed_route@,
+        None => observed_route@.len() == 0,
+    };
+    let ghost replacement_matches = replacement_agent && replacement_route;
+    let ghost retained_matches = retained_agent && retained_route;
+    let ghost exact = match actual {
+        RotationReadback::FinishReplacement => replacement_matches,
+        RotationReadback::ContinueFromRetained => !replacement_matches && retained_matches,
+        RotationReadback::Foreign => !replacement_matches && !retained_matches,
+    };
+    assert(exact && both is FinishReplacement && replacement_only is FinishReplacement && current_only is ContinueFromRetained && foreign is Foreign); // checks rotation_readback_rule with worker_cases::check_rotation_readback in bot_worker::rotation_prefers_a_matching_replacement_and_refuses_a_foreign_channel
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn binding_association_index_rule(state: BindingSafety, result: Result<(), &'static str>) -> bool {
+-    super::binding_key_rules::unique_index_rule(binding_safety_flags(state).1, result)
++    (result is Ok) == binding_safety_flags(state).1
+ }

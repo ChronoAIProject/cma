@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -18,3 +18,3 @@
+     match (remaining, result) {
+-        (Some(limit), Some(left)) => left as int + bytes as int + 1 == limit as int,
++        (Some(limit), Some(left)) => left as int + bytes as int <= limit as int,
+         (Some(limit), None) => limit <= bytes,
