@@ -33,3 +33,8 @@ pub use usage_export::measured_rules::{
     measured_identity, measured_key_shape, measured_page_start, measured_stream_valid, MeasuredPageStart,
     MeasuredStreamState,
 };
+pub use usage_export::allocated_projection_rules::{
+    capture_index_matches, outbox_fields, projection_decision, projection_step,
+    stream_contains_capture, CaptureIdentity, CaptureIndex, EventScope, ProjectionSource,
+    ProjectionStep, SourceScope, StreamScope,
+};

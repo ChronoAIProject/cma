@@ -621,3 +621,6 @@ fn frozen_outbox_binds_the_canonical_payload() {
         EvidenceError::Corrupt
     );
 }
+
+#[cfg(feature = "reporting")]
+mod allocated_projection;

@@ -1,0 +1,6 @@
+--- a/src/usage_export/allocated_projection_rules.rs
++++ b/src/usage_export/allocated_projection_rules.rs
+@@ -39,3 +39,2 @@
+         && retained_text_matches(index.sandbox, capture.sandbox)
+-        && retained_text_matches(index.owner, capture.owner)
+         && retained_text_matches(index.stream, capture.stream)

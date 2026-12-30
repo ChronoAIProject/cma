@@ -5,14 +5,12 @@ use super::super::sandbox_mongo::{
 };
 use super::{
     payload,
-    records::{decode, encode, hash, number, Captured, Stream},
+    records::{encode, number, Captured, Stream},
     *,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use mongodb::{
-    bson::{spec::BinarySubtype, Binary},
-    ClientSession,
-};
+use cma_usage::usage_export::allocated_projection::{self, ProjectionStep};
+use mongodb::ClientSession;
 
 impl CaptureStore {
     pub(crate) async fn project_one(&self, id: &str, now: u64) -> Result<bool, SandboxStoreError> {
@@ -80,28 +78,23 @@ impl CaptureStore {
         )
         .map_err(evidence_error)
         .map_err(Domain)?;
-        if stream.owner != capture.source.owner.as_str()
-            || stream.sandbox_id != capture.source.sandbox_id.as_str()
-            || capture.source.revision < stream.first_revision
-            || capture.source.revision > stream.last_revision
+        match allocated_projection::decide_projection(&stream, &capture)
+            .map_err(evidence_error)
+            .map_err(Domain)?
         {
-            return Err(Domain(corrupt()));
-        }
-        let missing_binding = capture.source.ended_at > capture.source.started_at
-            && ((capture.source.allocation.running
-                && (capture.resource.runtime_id.is_none()
-                    || capture.resource.runtime_generation.is_none()))
-                || (capture.source.allocation.disk_gib > 0
-                    && (capture.resource.home_id.is_none()
-                        || capture.resource.home_generation.is_none())));
-        if capture.source_gap || missing_binding {
-            self.collection(CAPTURES).update_one(doc! {"_id":id,"complete":false},
-                doc! {"$set":{"projection_hold":if capture.source_gap {"source_gap"} else {"binding_missing"}}})
-                .session(&mut *session).await.map_err(Driver)?;
-            return Ok(false);
-        }
-        if stream.projected_revision != capture.previous_revision {
-            return Ok(false);
+            ProjectionStep::Hold(reason) => {
+                self.collection(CAPTURES)
+                    .update_one(
+                        doc! {"_id":id,"complete":false},
+                        doc! {"$set":{"projection_hold":reason}},
+                    )
+                    .session(&mut *session)
+                    .await
+                    .map_err(Driver)?;
+                return Ok(false);
+            }
+            ProjectionStep::Wait => return Ok(false),
+            ProjectionStep::Project => {}
         }
         let cursor = u64::try_from(
             document
@@ -181,46 +174,20 @@ impl CaptureStore {
         event: &serde_json::Value,
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let bytes = serde_json_canonicalizer::to_vec(event).map_err(|_| Domain(corrupt()))?;
-        if bytes.len() > 512 * 1024 {
-            return Err(Domain(corrupt()));
-        }
-        let digest = hash(&bytes);
-        stream.sequence = stream
-            .sequence
-            .checked_add(1)
-            .filter(|v| *v <= i64::MAX as u64)
-            .ok_or_else(|| Domain(corrupt()))?;
+        let append = allocated_projection::prepare_append(stream, capture, part, event)
+            .map_err(evidence_error)
+            .map_err(Domain)?;
         self.collection(OUTBOX)
-            .insert_one(doc! {
-                "_id":event["event_id"].as_str().ok_or_else(|| Domain(corrupt()))?,
-                "document_schema_version":1_i64,"stream_id":&stream.id,
-                "owner":&stream.owner,"sandbox_id":&stream.sandbox_id,
-                "sequence":number(stream.sequence).map_err(Domain)?,
-                "source_id":capture.source.transaction_id(),"part":part,
-                "digest":&digest,"payload":Binary { subtype: BinarySubtype::Generic, bytes },
-                "charge_disposition":"nonbillable_shadow",
-            })
+            .insert_one(append.document)
             .session(&mut *session)
             .await
             .map_err(Driver)?;
-        stream.previous_digest = Some(digest);
+        stream.sequence = append.sequence;
+        stream.previous_digest = Some(append.digest);
         Ok(())
     }
 }
 
 pub(super) fn read_capture(document: &Document) -> Result<Captured, SandboxStoreError> {
-    let capture: Captured = decode(document)?;
-    let event = &capture.source;
-    if document.get_str("_id").ok() != Some(event.transaction_id().as_str())
-        || document.get_str("sandbox_id").ok() != Some(event.sandbox_id.as_str())
-        || document.get_str("owner").ok() != Some(event.owner.as_str())
-        || document.get_str("stream_id").ok() != Some(capture.stream_id.as_str())
-        || document.get_i64("revision").ok() != Some(number(event.revision)?)
-        || document.get_str("source_digest").ok()
-            != Some(hash(&serde_json::to_vec(&capture).map_err(|_| corrupt())?).as_str())
-    {
-        return Err(corrupt());
-    }
-    Ok(capture)
+    allocated_projection::read_capture(document).map_err(evidence_error)
 }

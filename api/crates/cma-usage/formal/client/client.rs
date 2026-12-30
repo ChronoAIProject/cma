@@ -5,6 +5,7 @@ mod statement_validation;
 mod usage_export;
 mod measured_publication;
 mod completeness_publication;
+mod allocated_projection;
 
 use cma_usage::*;
 use vstd::prelude::*;
