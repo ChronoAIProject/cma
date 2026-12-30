@@ -401,3 +401,244 @@ pub fn command_batch(commands: &[&[u8]]) -> Option<CommandRefusal> {
     }
     None
 }
+
+/// Byte fields from a durable operation, without serialization or hashing.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum JournalKey<'a> {
+    Mutation(&'a [u8], &'a [u8], &'a [u8]),
+    Workspace(&'a [u8], &'a [u8], &'a [u8], &'a [u8], &'a [u8]),
+    Request(&'a [u8], &'a [u8], &'a [u8]),
+}
+
+/// Matching an id never permits replay when the bound subject or JSON payload differs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_replay_rule(retained, requested, same_payload, result)))]
+pub fn journal_replay(retained: JournalKey, requested: JournalKey, same_payload: bool) -> bool {
+    if !same_payload {
+        return false;
+    }
+    match (retained, requested) {
+        (
+            JournalKey::Mutation(id, request, payload),
+            JournalKey::Mutation(op, digest, rendered),
+        ) => exact_bytes(id, op) && exact_bytes(request, digest) && exact_bytes(payload, rendered),
+        (
+            JournalKey::Workspace(id, request, workspace, sandbox, kind),
+            JournalKey::Workspace(op, digest, target, owner, action),
+        ) => {
+            exact_bytes(id, op)
+                && exact_bytes(request, digest)
+                && exact_bytes(workspace, target)
+                && exact_bytes(sandbox, owner)
+                && exact_bytes(kind, action)
+        }
+        (JournalKey::Request(id, request, workspace), JournalKey::Request(op, digest, target)) => {
+            exact_bytes(id, op) && exact_bytes(request, digest) && exact_bytes(workspace, target)
+        }
+        _ => false,
+    }
+}
+
+/// Digest agreement cannot substitute for the operation named by the worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_identity_rule(digest, operation@, expected@, result)))]
+pub fn worktree_identity(digest: bool, operation: &[u8], expected: &[u8]) -> bool {
+    digest && operation.len() <= 256 && exact_bytes(operation, expected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalStatus {
+    Started,
+    Completed,
+    Failed,
+    Indeterminate,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalShape {
+    Valid,
+    MissingFailure,
+    ValidateFailure,
+    ValidateIndeterminate,
+    Invalid,
+}
+
+/// Select the domain-specific failure validator only on a terminal record with no receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_shape_rule(status, receipt, failure, result)))]
+pub fn journal_shape(status: JournalStatus, receipt: bool, failure: bool) -> JournalShape {
+    match status {
+        JournalStatus::Started if !receipt && !failure => JournalShape::Valid,
+        JournalStatus::Completed if receipt && !failure => JournalShape::Valid,
+        JournalStatus::Failed if !receipt && !failure => JournalShape::MissingFailure,
+        JournalStatus::Indeterminate if !receipt && !failure => JournalShape::MissingFailure,
+        JournalStatus::Failed if !receipt => JournalShape::ValidateFailure,
+        JournalStatus::Indeterminate if !receipt => JournalShape::ValidateIndeterminate,
+        _ => JournalShape::Invalid,
+    }
+}
+
+/// Return whether the recorded error can be used unchanged for a terminal outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_failure_rule(code@, detail, retryable, expected, result)))]
+pub fn journal_failure(
+    code: &[u8],
+    detail: &str,
+    retryable: bool,
+    expected: Option<&[u8]>,
+) -> bool {
+    crate::enforcement::terminal_install_failure(code, detail, retryable)
+        && match expected {
+            Some(bound) => exact_bytes(code, bound),
+            None => true,
+        }
+}
+
+/// Credential setup shares the setup path only. Normal identifiers retain the admitted kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_identity_rule(
+    workspace@, kind@, operation@, expected@, credentials@, digest@, result
+)))]
+pub fn workspace_identity(
+    workspace: &[u8],
+    kind: &[u8],
+    operation: &[u8],
+    expected: &[u8],
+    credentials: &[u8],
+    digest: &[u8],
+) -> bool {
+    if workspace.is_empty() || workspace.len() > 128 || !lower_hex(digest, 64) {
+        return false;
+    }
+    let primary = exact_bytes(operation, expected);
+    let credential_setup = exact_bytes(kind, b"setup") && exact_bytes(operation, credentials);
+    if !(primary || credential_setup) {
+        return false;
+    }
+    let mut pos = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= workspace@.len() <= 128,
+            pos <= workspace@.len(),
+            lowercase_hex(digest@, 64),
+            same_bytes(operation@, expected@) || (same_bytes(kind@, b"setup"@) && same_bytes(operation@, credentials@)),
+            forall|j: int| 0 <= j < pos ==> workspace_id_byte(#[trigger] workspace@[j]),
+        decreases workspace@.len() - pos,
+    ))]
+    while pos < workspace.len() {
+        if !matches!(workspace[pos], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_') {
+            return false;
+        }
+        pos += 1;
+    }
+    true
+}
+
+/// Identify the operation before reading or writing an indeterminate error.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalOperation {
+    AgentOpen,
+    AgentClose,
+    RuntimeMutation,
+    WorkspacePrepare,
+    WorkspaceSetup,
+    WorkspaceRemove,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_code_rule(operation, result)))]
+pub fn indeterminate_journal_code(operation: JournalOperation) -> &'static str {
+    match operation {
+        JournalOperation::AgentOpen => "agent_open_outcome_unknown",
+        JournalOperation::AgentClose => "agent_close_outcome_unknown",
+        JournalOperation::RuntimeMutation => "runtime_mutation_outcome_unknown",
+        JournalOperation::WorkspacePrepare => "workspace_prepare_outcome_unknown",
+        JournalOperation::WorkspaceSetup => "workspace_setup_outcome_unknown",
+        JournalOperation::WorkspaceRemove => "workspace_remove_outcome_unknown",
+    }
+}
+
+/// Skill installations may carry different non-execution fields across replays.
+/// All other subjects keep the wire type's exact structural equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_subject_rule(projected, left, right, result)))]
+pub fn journal_subject(
+    projected: bool,
+    left: Option<(&[u8], bool)>,
+    right: Option<(&[u8], bool)>,
+) -> bool {
+    match (left, right) {
+        (Some((before, true)), Some((after, true))) => exact_bytes(before, after),
+        (None, None) => projected,
+        _ => false,
+    }
+}
+
+/// The same validated ticket is returned to the pending or terminal consumer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum JournalOutcome<T> {
+    Resume(T),
+    ReturnReceipt(T),
+    ReturnFailure(T),
+    ReturnIndeterminate(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_outcome_rule(status, ticket, result)))]
+pub fn journal_outcome<T>(status: JournalStatus, ticket: T) -> JournalOutcome<T> {
+    match status {
+        JournalStatus::Started => JournalOutcome::Resume(ticket),
+        JournalStatus::Completed => JournalOutcome::ReturnReceipt(ticket),
+        JournalStatus::Failed => JournalOutcome::ReturnFailure(ticket),
+        JournalStatus::Indeterminate => JournalOutcome::ReturnIndeterminate(ticket),
+    }
+}
+
+/// Only the three canonical, case-sensitive wire tags name a Workspace error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_operation_rule(kind@, result)))]
+pub fn workspace_operation(kind: &[u8]) -> Option<JournalOperation> {
+    if exact_bytes(kind, b"prepare") {
+        Some(JournalOperation::WorkspacePrepare)
+    } else if exact_bytes(kind, b"setup") {
+        Some(JournalOperation::WorkspaceSetup)
+    } else if exact_bytes(kind, b"remove") {
+        Some(JournalOperation::WorkspaceRemove)
+    } else {
+        None
+    }
+}
+
+/// Storage identity is scoped to the exact Sandbox, including every byte of its id.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_owner_rule(disk@, owner@, path_valid, result)))]
+pub fn journal_owner(disk: &[u8], owner: &[u8], path_valid: bool) -> bool {
+    path_valid && exact_bytes(disk, owner)
+}
+
+/// A mutation identifier and both retained digests must fit the journal format.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mutation_header_rule(operation@, request@, payload@, result)))]
+pub fn mutation_header(operation: &[u8], request: &[u8], payload: &[u8]) -> bool {
+    operation.len() <= 256 && lower_hex(request, 64) && lower_hex(payload, 64)
+}
+
+/// The durable schema takes precedence over a stale, absent, or unexpected process generation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalMismatch {
+    Version,
+    Generation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures journal_binding_rule(
+    version, supported, observed, required, result
+)))]
+pub fn journal_binding(
+    version: u32,
+    supported: u32,
+    observed: Option<u64>,
+    required: Option<u64>,
+) -> Option<JournalMismatch> {
+    if version != supported {
+        Some(JournalMismatch::Version)
+    } else if observed != required {
+        Some(JournalMismatch::Generation)
+    } else {
+        None
+    }
+}

@@ -1,3 +1,5 @@
+use cma_runtime::admission::{journal_replay, workspace_operation, JournalKey, JournalOperation};
+use cma_runtime::enforcement;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -10,10 +12,10 @@ pub(super) fn validate_request_and_receipt(
     home: &Path,
     allow_local_git: bool,
 ) -> Result<()> {
-    let valid = match record.kind.as_str() {
-        "prepare" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRequest>(
-            record.request.clone(),
-        )
+    let valid = match workspace_operation(record.kind.as_bytes()) {
+        Some(JournalOperation::WorkspacePrepare) => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorkspaceRequest,
+        >(record.request.clone())
         .is_ok_and(|request| {
             valid_prepare_request(&request, record, allow_local_git)
                 && receipt_is_absent_or(record, |value| {
@@ -23,9 +25,9 @@ pub(super) fn validate_request_and_receipt(
                     .is_ok_and(|receipt| valid_workspace_receipt(&request, &receipt, home))
                 })
         }),
-        "setup" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceSetupRequest>(
-            record.request.clone(),
-        )
+        Some(JournalOperation::WorkspaceSetup) => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorkspaceSetupRequest,
+        >(record.request.clone())
         .is_ok_and(|request| {
             valid_setup_request(&request, record)
                 && receipt_is_absent_or(record, |value| {
@@ -35,9 +37,9 @@ pub(super) fn validate_request_and_receipt(
                     .is_ok_and(|receipt| valid_setup_receipt(&request, &receipt))
                 })
         }),
-        "remove" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRemoveRequest>(
-            record.request.clone(),
-        )
+        Some(JournalOperation::WorkspaceRemove) => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorkspaceRemoveRequest,
+        >(record.request.clone())
         .is_ok_and(|request| {
             valid_remove_request(&request, record)
                 && receipt_is_absent_or(record, |value| {
@@ -121,6 +123,7 @@ fn valid_remove_request(
     ) && crate::paths::safe_component(&request.name, "workspace name").is_ok()
 }
 
+// formal: blocked — Project Serde record strings and the observed wire digest into replay identity. | journal_replay_contract
 fn request_identity_matches(
     workspace_id: &str,
     operation_id: &str,
@@ -128,10 +131,19 @@ fn request_identity_matches(
     digest_valid: bool,
     record: &Record,
 ) -> bool {
-    workspace_id == record.workspace_id
-        && operation_id == record.operation_id
-        && request_sha256 == record.request_sha256
-        && digest_valid
+    journal_replay(
+        JournalKey::Request(
+            record.operation_id.as_bytes(),
+            record.request_sha256.as_bytes(),
+            record.workspace_id.as_bytes(),
+        ),
+        JournalKey::Request(
+            operation_id.as_bytes(),
+            request_sha256.as_bytes(),
+            workspace_id.as_bytes(),
+        ),
+        digest_valid,
+    )
 }
 
 fn receipt_is_absent_or(
@@ -190,15 +202,11 @@ fn valid_remove_receipt(
 }
 
 fn valid_commit(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(lower_hex)
+    matches!(value.len(), 40 | 64) && enforcement::lower_hex(value.as_bytes(), value.len())
 }
 
 pub(super) fn lower_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(lower_hex)
-}
-
-fn lower_hex(byte: u8) -> bool {
-    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+    enforcement::lower_hex(value.as_bytes(), 64)
 }
 
 pub(crate) struct IndexedTrashEvidence {

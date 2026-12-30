@@ -166,4 +166,104 @@ verus! {
             _ => true,
         })
     }
+
+    pub open spec fn journal_replay_rule(
+        disk: JournalKey, input: JournalKey, projected_equal: bool, result: bool,
+    ) -> bool {
+        result <==> projected_equal && (match (disk, input) {
+            (JournalKey::Mutation(a,b,c), JournalKey::Mutation(d,e,f)) => same_bytes(a@, d@) && same_bytes(b@, e@) && same_bytes(c@, f@),
+            (JournalKey::Workspace(a,b,c,d,e), JournalKey::Workspace(f,g,h,i,j)) =>
+                same_bytes(a@, f@) && same_bytes(b@, g@) && same_bytes(c@, h@) && same_bytes(d@, i@) && same_bytes(e@, j@),
+            (JournalKey::Request(a,b,c), JournalKey::Request(d,e,f)) => same_bytes(a@, d@) && same_bytes(b@, e@) && same_bytes(c@, f@),
+            _ => false,
+        })
+    }
+
+    pub open spec fn worktree_identity_rule(digest: bool, operation: Seq<u8>, expected: Seq<u8>, result: bool) -> bool {
+        result <==> digest && same_bytes(operation, expected) && expected.len() <= 256
+    }
+
+    pub open spec fn journal_shape_rule(status: JournalStatus, receipt: bool, failure: bool, result: JournalShape) -> bool {
+        let published = status == JournalStatus::Completed;
+        let pending = status == JournalStatus::Started;
+        &&& (result == JournalShape::Valid <==> (pending || published) && !failure && receipt == published)
+        &&& (result == JournalShape::MissingFailure <==> !(pending || published) && !receipt && !failure)
+        &&& (result == JournalShape::ValidateFailure <==> status == JournalStatus::Failed && !receipt && failure)
+        &&& (result == JournalShape::ValidateIndeterminate <==> status == JournalStatus::Indeterminate && !receipt && failure)
+    }
+
+    pub open spec fn journal_failure_rule(
+        code: Seq<u8>, detail: &str, retryable: bool, expected: Option<&[u8]>, result: bool,
+    ) -> bool {
+        result <==> !retryable && 1 <= code.len() <= 128 && 1 <= detail@.len() <= 1024
+            && (forall|i: int| 0 <= i < code.len() ==> crate::enforcement::failure_code_byte(#[trigger] code[i]))
+            && !crate::enforcement::invalid_failure_detail(detail@, detail@.len() as int)
+            && (expected.is_some() ==> same_bytes(code, expected.unwrap()@))
+    }
+
+    pub open spec fn workspace_id_byte(byte: u8) -> bool {
+        b'a' <= byte <= b'z' || b'A' <= byte <= b'Z' || b'0' <= byte <= b'9' || byte == b'_'
+    }
+
+    pub open spec fn workspace_identity_rule(
+        workspace: Seq<u8>, kind: Seq<u8>, operation: Seq<u8>, expected: Seq<u8>,
+        credentials: Seq<u8>, digest: Seq<u8>, result: bool,
+    ) -> bool {
+        let alias = same_bytes(kind, b"setup"@) && same_bytes(operation, credentials);
+        result <==> (same_bytes(operation, expected) || alias) && lowercase_hex(digest, 64)
+            && 1 <= workspace.len() <= 128
+            && forall|i: int| 0 <= i < workspace.len() ==> workspace_id_byte(#[trigger] workspace[i])
+    }
+
+    pub open spec fn journal_code_rule(op: JournalOperation, code: &str) -> bool {
+        &&& (code@ == "agent_open_outcome_unknown"@ <==> op == JournalOperation::AgentOpen)
+        &&& (code@ == "agent_close_outcome_unknown"@ <==> op == JournalOperation::AgentClose)
+        &&& (code@ == "runtime_mutation_outcome_unknown"@ <==> op == JournalOperation::RuntimeMutation)
+        &&& (code@ == "workspace_prepare_outcome_unknown"@ <==> op == JournalOperation::WorkspacePrepare)
+        &&& (code@ == "workspace_setup_outcome_unknown"@ <==> op == JournalOperation::WorkspaceSetup)
+        &&& (code@ == "workspace_remove_outcome_unknown"@ <==> op == JournalOperation::WorkspaceRemove)
+    }
+
+    pub open spec fn journal_subject_rule(
+        structural: bool, left: Option<(&[u8], bool)>, right: Option<(&[u8], bool)>, result: bool,
+    ) -> bool {
+        let ordinary = left.is_none() && right.is_none();
+        let digest_pair = left.is_some() && right.is_some() && left.unwrap().1 && right.unwrap().1
+            && same_bytes(left.unwrap().0@, right.unwrap().0@);
+        result <==> (ordinary && structural) || digest_pair
+    }
+
+    pub open spec fn journal_outcome_rule<T>(status: JournalStatus, ticket: T, result: JournalOutcome<T>) -> bool {
+        &&& (result == JournalOutcome::Resume(ticket) <==> status == JournalStatus::Started)
+        &&& (result == JournalOutcome::ReturnReceipt(ticket) <==> status == JournalStatus::Completed)
+        &&& (result == JournalOutcome::ReturnFailure(ticket) <==> status == JournalStatus::Failed)
+        &&& (result == JournalOutcome::ReturnIndeterminate(ticket) <==> status == JournalStatus::Indeterminate)
+    }
+
+    pub open spec fn workspace_operation_rule(kind: Seq<u8>, result: Option<JournalOperation>) -> bool {
+        let prepare = same_bytes(kind, b"prepare"@);
+        let setup = same_bytes(kind, b"setup"@);
+        let remove = same_bytes(kind, b"remove"@);
+        &&& (result == Some(JournalOperation::WorkspacePrepare) <==> prepare)
+        &&& (result == Some(JournalOperation::WorkspaceSetup) <==> setup)
+        &&& (result == Some(JournalOperation::WorkspaceRemove) <==> remove)
+        &&& (result.is_none() <==> !(prepare || setup || remove))
+    }
+
+    pub open spec fn journal_owner_rule(disk: Seq<u8>, owner: Seq<u8>, path_valid: bool, result: bool) -> bool {
+        result <==> path_valid && same_bytes(disk, owner)
+    }
+
+    pub open spec fn mutation_header_rule(operation: Seq<u8>, request: Seq<u8>, payload: Seq<u8>, result: bool) -> bool {
+        result <==> operation.len() <= 256 && lowercase_hex(request, 64) && lowercase_hex(payload, 64)
+    }
+
+    pub open spec fn journal_binding_rule(
+        version: u32, supported: u32, observed: Option<u64>, required: Option<u64>, result: Option<JournalMismatch>,
+    ) -> bool {
+        let generation_matches = observed == required;
+        &&& (result.is_none() <==> version == supported && generation_matches)
+        &&& (result == Some(JournalMismatch::Version) <==> version != supported)
+        &&& (result == Some(JournalMismatch::Generation) <==> version == supported && !generation_matches)
+    }
 }

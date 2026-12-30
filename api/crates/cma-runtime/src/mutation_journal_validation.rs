@@ -3,6 +3,7 @@ use std::path::Path;
 use super::{corrupt, validate_terminal_shape, Operation, Record, Subject};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
+use cma_runtime::admission::worktree_identity;
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::agent_process_identity::AgentProcessAction;
 use serde::{Deserialize, Serialize};
@@ -39,13 +40,23 @@ pub(crate) struct HistoricalAgentRemoval {
 }
 
 pub(super) fn validate_record(record: &Record, config: &RuntimeConfig) -> Result<()> {
-    if record.version != 1 {
-        return Err(corrupt("runtime mutation journal version is unsupported"));
-    }
-    if record.runtime_generation != crate::mutation_scope::generation(config, &record.subject) {
-        return Err(corrupt(
-            "runtime mutation journal belongs to another process generation",
-        ));
+    use cma_runtime::admission::{journal_binding, JournalMismatch};
+    let actual = crate::mutation_scope::generation(config, &record.subject);
+    match journal_binding(
+        record.version,
+        super::JOURNAL_VERSION,
+        record.runtime_generation,
+        actual,
+    ) {
+        Some(JournalMismatch::Version) => {
+            return Err(corrupt("runtime mutation journal version is unsupported"))
+        }
+        Some(JournalMismatch::Generation) => {
+            return Err(corrupt(
+                "runtime mutation journal belongs to another process generation",
+            ))
+        }
+        None => {}
     }
     validate_operation(&record.operation(), config)
         .map_err(|_| corrupt("runtime mutation operation identity is invalid"))?;
@@ -59,82 +70,100 @@ pub(super) fn validate_record(record: &Record, config: &RuntimeConfig) -> Result
     validate_terminal_shape(record)
 }
 
+// formal: blocked — Project tagged Serde operations and acquire wire digest and path validation observations. | worktree_identity_contract
 pub(super) fn validate_operation(operation: &Operation, config: &RuntimeConfig) -> Result<()> {
-    let valid = operation.operation_id.len() <= 256
-        && lower_sha256(&operation.request_sha256)
-        && lower_sha256(&operation.payload_sha256)
-        && match &operation.subject {
-            Subject::AddWorktree {
-                workspace,
-                name,
-                base,
-            } => {
-                operation.operation_id == format!("worktree:{workspace}:{name}:add:v1")
-                    && operation.payload_sha256 == operation.request_sha256
-                    && crate::paths::safe_component(workspace, "workspace name").is_ok()
-                    && crate::paths::safe_component(name, "worktree name").is_ok()
-                    && crate::paths::validate_selector(base, "worktree base").is_ok()
-                    && cma_runtime_wire::workspace::WorktreeRequest {
-                        operation_id: operation.operation_id.clone(),
-                        request_sha256: operation.request_sha256.clone(),
-                        workspace: workspace.clone(),
-                        name: name.clone(),
-                        base: base.clone(),
-                    }
-                    .has_valid_sha256()
-            }
-            Subject::RemoveWorktree { workspace, name } => {
-                operation.operation_id == format!("worktree:{workspace}:{name}:remove:v1")
-                    && operation.payload_sha256 == operation.request_sha256
-                    && crate::paths::safe_component(workspace, "workspace name").is_ok()
-                    && crate::paths::safe_component(name, "worktree name").is_ok()
-                    && cma_runtime_wire::workspace::WorktreeRef {
-                        operation_id: operation.operation_id.clone(),
-                        request_sha256: operation.request_sha256.clone(),
-                        workspace: workspace.clone(),
-                        name: name.clone(),
-                    }
-                    .has_valid_sha256()
-            }
-            Subject::InstallAgentSkill { request } => {
-                crate::agent_skill_install::validate(request).is_ok()
-                    && request.operation_id == operation.operation_id
-                    && request.request_sha256 == operation.request_sha256
-                    && operation.payload_sha256 == operation.request_sha256
-            }
-            Subject::CreateAgentHome { agent_id } => {
-                valid_agent_identity(operation, agent_id, "home:create")
-            }
-            Subject::OpenAgent {
-                agent_id,
-                cwd,
-                home,
-            } => {
-                valid_process_identity(operation, agent_id, AgentProcessAction::Open)
-                    && Path::new(home) == config.agent_home(agent_id)
-                    && crate::worktree::parse_path(&config.home, Path::new(cwd)).is_some()
-            }
-            Subject::CloseAgent { agent_id } => {
-                valid_process_identity(operation, agent_id, AgentProcessAction::Close)
-                    && operation.payload_sha256 == operation.request_sha256
-                    && cma_runtime_wire::agent::AgentCloseRequest {
-                        operation_id: operation.operation_id.clone(),
-                        request_sha256: operation.request_sha256.clone(),
-                        agent_id: cma_runtime_wire::agent::AgentSlot::new(agent_id),
-                    }
-                    .has_valid_sha256()
-            }
-            Subject::RemoveAgentHome { agent_id } => {
-                valid_agent_identity(operation, agent_id, "home:remove")
-                    && operation.payload_sha256 == operation.request_sha256
-                    && cma_runtime_wire::agent::AgentHomeRemoveRequest {
-                        operation_id: operation.operation_id.clone(),
-                        request_sha256: operation.request_sha256.clone(),
-                        agent_id: cma_runtime_wire::agent::AgentSlot::new(agent_id),
-                    }
-                    .has_valid_sha256()
-            }
-        };
+    let valid = cma_runtime::admission::mutation_header(
+        operation.operation_id.as_bytes(),
+        operation.request_sha256.as_bytes(),
+        operation.payload_sha256.as_bytes(),
+    ) && match &operation.subject {
+        Subject::AddWorktree {
+            workspace,
+            name,
+            base,
+        } => {
+            let expected = format!("worktree:{workspace}:{name}:add:v1");
+            let eligible = cma_runtime::enforcement::exact_bytes(
+                operation.payload_sha256.as_bytes(),
+                operation.request_sha256.as_bytes(),
+            ) && crate::paths::safe_component(workspace, "workspace name").is_ok()
+                && crate::paths::safe_component(name, "worktree name").is_ok()
+                && crate::paths::validate_selector(base, "worktree base").is_ok();
+            let digest = eligible
+                && cma_runtime_wire::workspace::WorktreeRequest {
+                    operation_id: operation.operation_id.clone(),
+                    request_sha256: operation.request_sha256.clone(),
+                    workspace: workspace.clone(),
+                    name: name.clone(),
+                    base: base.clone(),
+                }
+                .has_valid_sha256();
+            worktree_identity(
+                digest,
+                operation.operation_id.as_bytes(),
+                expected.as_bytes(),
+            )
+        }
+        Subject::RemoveWorktree { workspace, name } => {
+            let expected = format!("worktree:{workspace}:{name}:remove:v1");
+            let eligible = cma_runtime::enforcement::exact_bytes(
+                operation.payload_sha256.as_bytes(),
+                operation.request_sha256.as_bytes(),
+            ) && crate::paths::safe_component(workspace, "workspace name").is_ok()
+                && crate::paths::safe_component(name, "worktree name").is_ok();
+            let digest = eligible
+                && cma_runtime_wire::workspace::WorktreeRef {
+                    operation_id: operation.operation_id.clone(),
+                    request_sha256: operation.request_sha256.clone(),
+                    workspace: workspace.clone(),
+                    name: name.clone(),
+                }
+                .has_valid_sha256();
+            worktree_identity(
+                digest,
+                operation.operation_id.as_bytes(),
+                expected.as_bytes(),
+            )
+        }
+        Subject::InstallAgentSkill { request } => {
+            crate::agent_skill_install::validate(request).is_ok()
+                && request.operation_id == operation.operation_id
+                && request.request_sha256 == operation.request_sha256
+                && operation.payload_sha256 == operation.request_sha256
+        }
+        Subject::CreateAgentHome { agent_id } => {
+            valid_agent_identity(operation, agent_id, "home:create")
+        }
+        Subject::OpenAgent {
+            agent_id,
+            cwd,
+            home,
+        } => {
+            valid_process_identity(operation, agent_id, AgentProcessAction::Open)
+                && Path::new(home) == config.agent_home(agent_id)
+                && crate::worktree::parse_path(&config.home, Path::new(cwd)).is_some()
+        }
+        Subject::CloseAgent { agent_id } => {
+            valid_process_identity(operation, agent_id, AgentProcessAction::Close)
+                && operation.payload_sha256 == operation.request_sha256
+                && cma_runtime_wire::agent::AgentCloseRequest {
+                    operation_id: operation.operation_id.clone(),
+                    request_sha256: operation.request_sha256.clone(),
+                    agent_id: cma_runtime_wire::agent::AgentSlot::new(agent_id),
+                }
+                .has_valid_sha256()
+        }
+        Subject::RemoveAgentHome { agent_id } => {
+            valid_agent_identity(operation, agent_id, "home:remove")
+                && operation.payload_sha256 == operation.request_sha256
+                && cma_runtime_wire::agent::AgentHomeRemoveRequest {
+                    operation_id: operation.operation_id.clone(),
+                    request_sha256: operation.request_sha256.clone(),
+                    agent_id: cma_runtime_wire::agent::AgentSlot::new(agent_id),
+                }
+                .has_valid_sha256()
+        }
+    };
     valid
         .then_some(())
         .ok_or_else(|| corrupt("runtime mutation operation identity is invalid"))

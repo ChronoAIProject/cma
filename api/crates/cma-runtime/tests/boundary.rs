@@ -885,19 +885,43 @@ fn parent_barriers_contract() {
 
     let blocked = Some(Some((17, true)));
     let active = Some(Some((7, false)));
-    assert_eq!(parent_barriers(LedgerScope::Sandbox, blocked, blocked), ParentRead::Ready(0, 0));
+    assert_eq!(
+        parent_barriers(LedgerScope::Sandbox, blocked, blocked),
+        ParentRead::Ready(0, 0)
+    );
     for scope in [LedgerScope::Credential, LedgerScope::Workspace] {
         assert_eq!(parent_barriers(scope, None, blocked), ParentRead::Sandbox);
-        assert_eq!(parent_barriers(scope, Some(None), blocked), ParentRead::Ready(0, 0));
-        assert_eq!(parent_barriers(scope, active, blocked), ParentRead::Ready(7, 0));
-        assert_eq!(parent_barriers(scope, blocked, None), ParentRead::Superseded);
+        assert_eq!(
+            parent_barriers(scope, Some(None), blocked),
+            ParentRead::Ready(0, 0)
+        );
+        assert_eq!(
+            parent_barriers(scope, active, blocked),
+            ParentRead::Ready(7, 0)
+        );
+        assert_eq!(
+            parent_barriers(scope, blocked, None),
+            ParentRead::Superseded
+        );
     }
     let agent = LedgerScope::AgentSlot("work");
     assert_eq!(parent_barriers(agent, None, blocked), ParentRead::Sandbox);
-    assert_eq!(parent_barriers(agent, blocked, None), ParentRead::Superseded);
-    assert_eq!(parent_barriers(agent, active, None), ParentRead::Workspace("work"));
-    assert_eq!(parent_barriers(agent, active, blocked), ParentRead::Superseded);
-    assert_eq!(parent_barriers(agent, active, Some(Some((3, false)))), ParentRead::Ready(7, 3));
+    assert_eq!(
+        parent_barriers(agent, blocked, None),
+        ParentRead::Superseded
+    );
+    assert_eq!(
+        parent_barriers(agent, active, None),
+        ParentRead::Workspace("work")
+    );
+    assert_eq!(
+        parent_barriers(agent, active, blocked),
+        ParentRead::Superseded
+    );
+    assert_eq!(
+        parent_barriers(agent, active, Some(Some((3, false)))),
+        ParentRead::Ready(7, 3)
+    );
 }
 
 #[test]
@@ -905,39 +929,80 @@ fn receipt_admission_contract() {
     use cma_runtime::admission::{receipt_admission, Descendants::*};
     assert_eq!(receipt_admission(true, 6, Some(7), Preserve), None);
     assert_eq!(receipt_admission(true, 7, Some(7), Invalidate), None);
-    assert_eq!(receipt_admission(true, 8, Some(7), Invalidate), Some((1, 1)));
-    assert_eq!(receipt_admission(true, 8, None, ActivateOnSuccess), Some((1, 0)));
+    assert_eq!(
+        receipt_admission(true, 8, Some(7), Invalidate),
+        Some((1, 1))
+    );
+    assert_eq!(
+        receipt_admission(true, 8, None, ActivateOnSuccess),
+        Some((1, 0))
+    );
     assert_eq!(receipt_admission(true, 1, None, Preserve), Some((1, 0)));
-    assert_eq!(receipt_admission(false, 1, Some(u64::MAX), Invalidate), Some((0, 0)));
+    assert_eq!(
+        receipt_admission(false, 1, Some(u64::MAX), Invalidate),
+        Some((0, 0))
+    );
 }
 
 #[test]
 fn install_dispatch_contract() {
-    use cma_runtime::admission::{install_dispatch, InstallAction as A, InstallEvent as E, InstallPhase as P};
+    use cma_runtime::admission::{
+        install_dispatch, InstallAction as A, InstallEvent as E, InstallPhase as P,
+    };
     assert_eq!(install_dispatch(E::Absent), A::TryCreate);
     assert_eq!(install_dispatch(E::Existing), A::Replay);
     assert_eq!(install_dispatch(E::Admission(false)), A::Replay);
     assert_eq!(install_dispatch(E::Admission(true)), A::Execute);
-    for (phase, action) in [(P::Started, A::InProgress), (P::Completed, A::ReturnReceipt),
-        (P::Failed, A::ReturnFailure), (P::Indeterminate, A::Unknown)] {
+    for (phase, action) in [
+        (P::Started, A::InProgress),
+        (P::Completed, A::ReturnReceipt),
+        (P::Failed, A::ReturnFailure),
+        (P::Indeterminate, A::Unknown),
+    ] {
         assert_eq!(install_dispatch(E::Replay(phase, false)), A::Mismatch);
         assert_eq!(install_dispatch(E::Replay(phase, true)), action);
     }
-    assert_eq!(install_dispatch(E::Replay(P::Inherited, false)), A::ModeConflict);
+    assert_eq!(
+        install_dispatch(E::Replay(P::Inherited, false)),
+        A::ModeConflict
+    );
     assert_eq!(install_dispatch(E::Execution(Ok(()))), A::WriteCompleted);
-    assert_eq!(install_dispatch(E::Execution(Err(true))), A::WriteIndeterminate);
+    assert_eq!(
+        install_dispatch(E::Execution(Err(true))),
+        A::WriteIndeterminate
+    );
     assert_eq!(install_dispatch(E::Execution(Err(false))), A::WriteFailed);
 }
 
 #[test]
 fn install_record_contract() {
-    use cma_runtime::admission::{install_record_refusal, InstallCorruption as C, InstallPhase as P};
-    assert_eq!(install_record_refusal(false, P::Failed, false, false, false), Some(C::Identity));
-    assert_eq!(install_record_refusal(true, P::Started, false, true, true), Some(C::Request));
-    assert_eq!(install_record_refusal(true, P::Completed, true, false, true), Some(C::Receipt));
-    assert_eq!(install_record_refusal(true, P::Failed, true, true, false), Some(C::Failure));
-    assert_eq!(install_record_refusal(true, P::Inherited, false, true, false), None);
-    assert_eq!(install_record_refusal(true, P::Indeterminate, true, false, false), None);
+    use cma_runtime::admission::{
+        install_record_refusal, InstallCorruption as C, InstallPhase as P,
+    };
+    assert_eq!(
+        install_record_refusal(false, P::Failed, false, false, false),
+        Some(C::Identity)
+    );
+    assert_eq!(
+        install_record_refusal(true, P::Started, false, true, true),
+        Some(C::Request)
+    );
+    assert_eq!(
+        install_record_refusal(true, P::Completed, true, false, true),
+        Some(C::Receipt)
+    );
+    assert_eq!(
+        install_record_refusal(true, P::Failed, true, true, false),
+        Some(C::Failure)
+    );
+    assert_eq!(
+        install_record_refusal(true, P::Inherited, false, true, false),
+        None
+    );
+    assert_eq!(
+        install_record_refusal(true, P::Indeterminate, true, false, false),
+        None
+    );
 }
 
 #[test]
@@ -978,14 +1043,29 @@ fn command_batch_contract() {
 #[test]
 fn file_security_contract() {
     use cma_runtime::enforcement::{same_file_security, FileSecurity};
-    let original = FileSecurity { device: 1, inode: 2, uid: 3, gid: 4, mode: 0o600 };
+    let original = FileSecurity {
+        device: 1,
+        inode: 2,
+        uid: 3,
+        gid: 4,
+        mode: 0o600,
+    };
     assert!(same_file_security(original, original));
     for difference in [
-        FileSecurity { device: 5, ..original },
-        FileSecurity { inode: 5, ..original },
+        FileSecurity {
+            device: 5,
+            ..original
+        },
+        FileSecurity {
+            inode: 5,
+            ..original
+        },
         FileSecurity { uid: 5, ..original },
         FileSecurity { gid: 5, ..original },
-        FileSecurity { mode: 0o644, ..original },
+        FileSecurity {
+            mode: 0o644,
+            ..original
+        },
     ] {
         assert!(!same_file_security(original, difference));
     }
@@ -994,17 +1074,53 @@ fn file_security_contract() {
 #[test]
 fn file_observation_contract() {
     use cma_runtime::enforcement::{same_file_observation, FileObservation, FileSecurity};
-    let security = FileSecurity { device: 1, inode: 2, uid: 3, gid: 4, mode: 0o600 };
-    let original = FileObservation { security, links: 1, size: 5, modified: (3, 10), changed: (5, 20) };
+    let security = FileSecurity {
+        device: 1,
+        inode: 2,
+        uid: 3,
+        gid: 4,
+        mode: 0o600,
+    };
+    let original = FileObservation {
+        security,
+        links: 1,
+        size: 5,
+        modified: (3, 10),
+        changed: (5, 20),
+    };
     assert!(same_file_observation(original, original));
     for difference in [
-        FileObservation { security: FileSecurity { inode: 4, ..security }, ..original },
-        FileObservation { links: 2, ..original },
-        FileObservation { size: 6, ..original },
-        FileObservation { modified: (4, 10), ..original },
-        FileObservation { modified: (3, 11), ..original },
-        FileObservation { changed: (6, 20), ..original },
-        FileObservation { changed: (5, 21), ..original },
+        FileObservation {
+            security: FileSecurity {
+                inode: 4,
+                ..security
+            },
+            ..original
+        },
+        FileObservation {
+            links: 2,
+            ..original
+        },
+        FileObservation {
+            size: 6,
+            ..original
+        },
+        FileObservation {
+            modified: (4, 10),
+            ..original
+        },
+        FileObservation {
+            modified: (3, 11),
+            ..original
+        },
+        FileObservation {
+            changed: (6, 20),
+            ..original
+        },
+        FileObservation {
+            changed: (5, 21),
+            ..original
+        },
     ] {
         assert!(!same_file_observation(original, difference));
     }
@@ -1017,4 +1133,206 @@ fn acl_absence_contract() {
     assert!(!acl_absent(0, Some(61), 61));
     assert!(!acl_absent(-1, None, 61));
     assert!(!acl_absent(-1, Some(13), 61));
+}
+
+#[test]
+fn journal_replay_contract() {
+    use cma_runtime::admission::{journal_replay, JournalKey};
+    let fields: [&[u8]; 5] = [b"op", b"request", b"payload", b"sandbox", b"setup"];
+    let parts = |f: [&'static [u8]; 5]| JournalKey::Workspace(f[0], f[1], f[2], f[3], f[4]);
+    let key = JournalKey::Mutation(b"id", b"digest", b"payload");
+    assert!(journal_replay(key, key, true));
+    assert!(!journal_replay(
+        key,
+        JournalKey::Mutation(b"id", b"digest", b"x"),
+        true
+    ));
+    assert!(!journal_replay(
+        key,
+        JournalKey::Request(b"id", b"digest", b"payload"),
+        true
+    ));
+    assert!(journal_replay(parts(fields), parts(fields), true));
+    assert!(!journal_replay(parts(fields), parts(fields), false));
+    for i in 0..5 {
+        let mut changed = fields;
+        changed[i] = b"different";
+        assert!(!journal_replay(parts(fields), parts(changed), true));
+    }
+}
+
+#[test]
+fn worktree_identity_contract() {
+    use cma_runtime::admission::worktree_identity;
+    let limit = [b'a'; 256];
+    assert!(worktree_identity(true, &limit, &limit));
+    assert!(!worktree_identity(true, &[0; 257], &[0; 257]));
+    assert!(!worktree_identity(true, b"add", b"remove"));
+    assert!(!worktree_identity(false, &limit, &limit));
+}
+
+#[test]
+fn journal_shape_contract() {
+    use cma_runtime::admission::{journal_shape, JournalShape as Shape, JournalStatus as Status};
+    assert_eq!(journal_shape(Status::Started, false, false), Shape::Valid);
+    assert_eq!(journal_shape(Status::Started, true, false), Shape::Invalid);
+    assert_eq!(journal_shape(Status::Completed, true, false), Shape::Valid);
+    assert_eq!(journal_shape(Status::Completed, true, true), Shape::Invalid);
+    assert_eq!(journal_shape(Status::Failed, true, true), Shape::Invalid);
+    assert_eq!(
+        journal_shape(Status::Failed, false, false),
+        Shape::MissingFailure
+    );
+    assert_eq!(
+        journal_shape(Status::Indeterminate, false, false),
+        Shape::MissingFailure
+    );
+    assert_eq!(
+        journal_shape(Status::Failed, false, true),
+        Shape::ValidateFailure
+    );
+    assert_eq!(
+        journal_shape(Status::Indeterminate, false, true),
+        Shape::ValidateIndeterminate
+    );
+    assert_eq!(
+        journal_shape(Status::Indeterminate, true, true),
+        Shape::Invalid
+    );
+}
+
+#[test]
+fn journal_failure_contract() {
+    use cma_runtime::admission::journal_failure;
+    assert!(journal_failure(b"code", "detail", false, None));
+    assert!(journal_failure(
+        b"outcome_unknown",
+        "detail",
+        false,
+        Some(b"outcome_unknown")
+    ));
+    assert!(!journal_failure(
+        b"code",
+        "detail",
+        false,
+        Some(b"outcome_unknown")
+    ));
+    assert!(!journal_failure(b"code", "detail", true, None));
+    assert!(!journal_failure(b"code", "", false, None));
+    assert!(!journal_failure(b"UPPER", "detail", false, None));
+}
+
+#[test]
+fn workspace_identity_contract() {
+    use cma_runtime::admission::workspace_identity;
+    let digest = [b'a'; 64];
+    let valid = |id: &[u8], kind: &[u8], op: &[u8]| {
+        workspace_identity(id, kind, op, b"primary", b"alias", &digest)
+    };
+    assert!(valid(b"ID_01", b"setup", b"alias"));
+    assert!(!valid(b"ID_01", b"remove", b"alias"));
+    assert!(!valid(b"ID_01", b"prepare", b"alias"));
+    assert!(valid(&[b'A'; 128], b"prepare", b"primary"));
+    assert!(!valid(&[b'A'; 129], b"prepare", b"primary"));
+    assert!(!valid(b"w/x", b"setup", b"primary"));
+    assert!(!workspace_identity(
+        b"w",
+        b"setup",
+        b"primary",
+        b"primary",
+        b"alias",
+        &[b'A'; 64]
+    ));
+}
+
+#[test]
+fn journal_code_contract() {
+    use cma_runtime::admission::{indeterminate_journal_code as code, JournalOperation::*};
+    assert_eq!(code(AgentOpen), "agent_open_outcome_unknown");
+    assert_eq!(code(AgentClose), "agent_close_outcome_unknown");
+    assert_eq!(code(RuntimeMutation), "runtime_mutation_outcome_unknown");
+    assert_eq!(code(WorkspacePrepare), "workspace_prepare_outcome_unknown");
+    assert_eq!(code(WorkspaceSetup), "workspace_setup_outcome_unknown");
+    assert_eq!(code(WorkspaceRemove), "workspace_remove_outcome_unknown");
+}
+
+#[test]
+fn journal_subject_contract() {
+    use cma_runtime::admission::journal_subject;
+    assert!(journal_subject(true, None, None));
+    assert!(!journal_subject(false, None, None));
+    let valid = Some((b"sha".as_slice(), true));
+    assert!(!journal_subject(true, valid, None));
+    assert!(journal_subject(false, valid, valid));
+    assert!(!journal_subject(true, valid, Some((b"other", true))));
+    assert!(!journal_subject(true, valid, Some((b"sha", false))));
+}
+
+#[test]
+fn journal_outcome_contract() {
+    use cma_runtime::admission::{journal_outcome, JournalOutcome as Result, JournalStatus as S};
+    assert_eq!(journal_outcome(S::Started, 1), Result::Resume(1));
+    assert_eq!(journal_outcome(S::Completed, 2), Result::ReturnReceipt(2));
+    assert_eq!(journal_outcome(S::Failed, 3), Result::ReturnFailure(3));
+    assert_eq!(
+        journal_outcome(S::Indeterminate, 4),
+        Result::ReturnIndeterminate(4)
+    );
+}
+
+#[test]
+fn workspace_operation_contract() {
+    use cma_runtime::admission::{
+        indeterminate_journal_code, workspace_operation, JournalOperation as Kind,
+    };
+    assert_eq!(
+        workspace_operation(b"prepare"),
+        Some(Kind::WorkspacePrepare)
+    );
+    assert_eq!(workspace_operation(b"setup"), Some(Kind::WorkspaceSetup));
+    assert_eq!(workspace_operation(b"remove"), Some(Kind::WorkspaceRemove));
+    assert_eq!(
+        indeterminate_journal_code(workspace_operation(b"setup").unwrap()),
+        "workspace_setup_outcome_unknown"
+    );
+    for tag in [
+        b"".as_slice(),
+        b"Setup",
+        b"setup ",
+        b"credential-setup",
+        b"setup\0",
+        b"removeX",
+    ] {
+        assert_eq!(workspace_operation(tag), None);
+    }
+}
+
+#[test]
+fn journal_owner_contract() {
+    use cma_runtime::admission::journal_owner;
+    assert!(journal_owner(b"home", b"home", true));
+    assert!(!journal_owner(b"home", b"home", false));
+    assert!(!journal_owner(b"home", b"other", true));
+    assert!(!journal_owner(b"home", b"homs", true));
+}
+
+#[test]
+fn mutation_header_contract() {
+    use cma_runtime::admission::mutation_header;
+    let hex = [b'a'; 64];
+    assert!(mutation_header(&[b'x'; 256], &hex, &hex));
+    assert!(!mutation_header(&[b'x'; 257], &hex, &hex));
+    assert!(!mutation_header(b"op", &hex, &[b'A'; 64]));
+    assert!(!mutation_header(b"op", &hex[..63], &hex));
+}
+
+#[test]
+fn journal_binding_contract() {
+    use cma_runtime::admission::{journal_binding, JournalMismatch::*};
+    assert_eq!(journal_binding(1, 1, None, None), None);
+    assert_eq!(journal_binding(2, 1, Some(10), None), Some(Version));
+    assert_eq!(journal_binding(1, 1, Some(10), None), Some(Generation));
+    assert_eq!(journal_binding(1, 1, None, Some(10)), Some(Generation));
+    assert_eq!(journal_binding(1, 1, Some(10), Some(11)), Some(Generation));
+    assert_eq!(journal_binding(1, 1, Some(10), Some(10)), None);
 }

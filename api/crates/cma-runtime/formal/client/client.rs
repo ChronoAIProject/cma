@@ -883,4 +883,183 @@ verus! {
         let result = acl_absent(size, errno, enodata);
         assert(result <==> size < 0 && errno == Some(enodata));
     }
+
+    pub fn check_journal_replay(id: &[u8], digest: &[u8], bound: &[u8], same: bool) {
+        let stored = JournalKey::Mutation(b"id",b"h",b"p");
+        let exact = journal_replay(stored,stored,true);
+        assert(exact);
+        let payload: &[u8] = b"p";
+        let changed_payload: &[u8] = b"xx";
+        let stale = journal_replay(JournalKey::Mutation(b"id", b"h", payload),
+            JournalKey::Mutation(b"id", b"h", changed_payload), true);
+        assert(!stale); // checks journal_replay_rule as journal_replay with check_journal_replay in journal_replay_contract
+        let replay = journal_replay(JournalKey::Workspace(id,digest,b"home",b"owner",b"setup"),
+            JournalKey::Workspace(bound,digest,b"home",b"owner",b"setup"),same);
+        assert(replay ==> same && id@.len() == bound@.len());
+        assert forall|i: int| replay && 0 <= i < id@.len() implies #[trigger] id@[i] == bound@[i] by {
+            assert(id@[0 + i] == bound@[i]);
+        }
+        let before: &[u8] = &[120u8;1];
+        let after: &[u8] = &[121u8;1];
+        let rendered = journal_replay(JournalKey::Mutation(id,digest,before),JournalKey::Mutation(id,digest,after),true);
+        assert forall|i:int| rendered && 0 <= i < before@.len() implies #[trigger] before@[i] == after@[i] by {
+            assert(before@[0+i] == after@[i]);
+        }
+        assert(before@[0] == 120 && after@[0] == 121);
+        assert(!rendered);
+        let changed = journal_replay(JournalKey::Workspace(id,digest,b"home",b"owner",b"setup"),
+            JournalKey::Workspace(id,digest,b"home",b"owner",b"remove"),true);
+        assert(!changed);
+    }
+
+    pub fn check_worktree_identity(valid: bool, op: &[u8], key: &[u8]) {
+        let add: &[u8] = b"one";
+        let remove: &[u8] = b"none";
+        let wrong = worktree_identity(true, add, remove);
+        assert(!wrong); // checks worktree_identity_rule as worktree_identity with check_worktree_identity in worktree_identity_contract
+        let same = worktree_identity(true, b"add", b"add");
+        assert(same);
+        let add_key: &[u8] = &[97u8; 1];
+        let remove_key: &[u8] = &[98u8; 1];
+        let altered = worktree_identity(true,add_key,remove_key);
+        assert forall|i:int| altered && 0 <= i < add_key@.len() implies #[trigger] add_key@[i] == remove_key@[i] by {
+            assert(add_key@[0+i] == remove_key@[i]);
+        }
+        assert(add_key@[0] == 97 && remove_key@[0] == 98);
+        assert(!altered);
+        let ok = worktree_identity(valid, op, key);
+        assert(ok ==> valid && op@.len() == key@.len() <= 256);
+        assert forall|j: int| ok && 0 <= j < op@.len() implies #[trigger] op@[j] == key@[j] by {
+            assert(op@[0 + j] == key@[j]);
+        }
+    }
+
+    pub fn check_journal_shape(status: JournalStatus, receipt: bool, failure: bool) {
+        let malformed = journal_shape(JournalStatus::Failed, true, true);
+        assert(malformed != JournalShape::ValidateFailure); // checks journal_shape_rule as journal_shape with check_journal_shape in journal_shape_contract
+        assert(malformed != JournalShape::Valid);
+        assert(malformed != JournalShape::MissingFailure);
+        assert(malformed != JournalShape::ValidateIndeterminate);
+        assert(malformed == JournalShape::Invalid);
+        let complete = journal_shape(JournalStatus::Completed, true, false);
+        assert(complete == JournalShape::Valid);
+        let result = journal_shape(status, receipt, failure);
+        assert(receipt ==> result != JournalShape::ValidateIndeterminate);
+        assert(result == JournalShape::Valid ==> !failure);
+    }
+
+    pub fn check_journal_failure(code: &[u8], detail: &str, retryable: bool, expected: Option<&[u8]>) {
+        proof { reveal_strlit("x"); }
+        let wrong = journal_failure(b"a", "x", false, Some(b"xx"));
+        assert(!wrong); // checks journal_failure_rule as journal_failure with check_journal_failure in journal_failure_contract
+        let good: &[u8] = &[97u8; 1];
+        assert forall|i:int| 0 <= i < 1 implies #[trigger] good@[i] == 97 by {}
+        assert("x"@.len() == 1 && "x"@[0] == 'x');
+        let correct = journal_failure(good, "x", false, Some(good));
+        assert(correct);
+        let result = journal_failure(code, detail, retryable, expected);
+        assert(result ==> !retryable && 1 <= code@.len() <= 128 && 1 <= detail@.len() <= 1024);
+    }
+
+    pub fn check_workspace_identity(workspace: &[u8], kind: &[u8], op: &[u8], expected: &[u8], credentials: &[u8], digest: &[u8]) {
+        let good: &[u8] = &[97u8; 64];
+        assert forall|i: int| 0 <= i < 64 implies #[trigger] good@[i] == 97 by {}
+        let bad = workspace_identity(b"w",b"remove",b"alias",b"remove",b"alias",good);
+        assert(!bad); // checks workspace_identity_rule as workspace_identity with check_workspace_identity in workspace_identity_contract
+        let ws: &[u8] = &[119u8;1];
+        let setup: &[u8] = b"setup";
+        let credential: &[u8] = &[97u8; 1];
+        assert forall|j: int| 0 <= j < ws@.len() implies #[trigger] ws@[j] == 119 by {}
+        assert(setup@.len() == 5);
+        assert forall|j: int| 0 <= j < 5 implies #[trigger] setup@[0+j] == b"setup"@[j] by {}
+        let alias = workspace_identity(ws,setup,credential,setup,credential,good);
+        assert(alias);
+        let valid = workspace_identity(workspace, kind, op, expected, credentials, digest);
+        assert(valid ==> 1 <= workspace@.len() <= 128 && digest@.len() == 64);
+        assert(valid && op@.len() != expected@.len() ==> kind@.len() == 5 && op@.len() == credentials@.len());
+    }
+
+    pub fn check_journal_code(op: JournalOperation) {
+        let code = indeterminate_journal_code(JournalOperation::WorkspaceSetup);
+        assert(code@ == "workspace_setup_outcome_unknown"@); // checks journal_code_rule as journal_code with check_journal_code in journal_code_contract
+        assert(code@ != "workspace_prepare_outcome_unknown"@);
+        let open = indeterminate_journal_code(JournalOperation::AgentOpen);
+        assert(open@ == "agent_open_outcome_unknown"@);
+        let chosen = indeterminate_journal_code(op);
+        assert(chosen@ == "workspace_remove_outcome_unknown"@ ==> op == JournalOperation::WorkspaceRemove);
+    }
+
+    pub fn check_journal_subject(same: bool, first: &[u8], last: &[u8], accepted: bool) {
+        let altered = journal_subject(true, Some((b"digest",true)), Some((b"digest",false)));
+        assert(!altered); // checks journal_subject_rule as journal_subject with check_journal_subject in journal_subject_contract
+        let allowed = journal_subject(false, Some((b"digest",true)), Some((b"digest",true)));
+        assert(allowed);
+        let regular = journal_subject(same, None, None);
+        assert(regular == same);
+        let checked = journal_subject(same, Some((first, true)), Some((last, accepted)));
+        assert(checked ==> accepted && first@.len() == last@.len());
+        assert forall|j: int| checked && 0 <= j < first@.len() implies #[trigger] first@[j] == last@[j] by {
+            assert(first@[0 + j] == last@[j]);
+        }
+    }
+
+    pub fn check_journal_outcome(status: JournalStatus, evidence: u64) {
+        let unknown = journal_outcome(JournalStatus::Indeterminate, 19u64);
+        assert(unknown == JournalOutcome::ReturnIndeterminate(19)); // checks journal_outcome_rule as journal_outcome with check_journal_outcome in journal_outcome_contract
+        let passed = journal_outcome(JournalStatus::Completed, 8u64);
+        assert(passed == JournalOutcome::ReturnReceipt(8));
+        let result = journal_outcome(status, evidence);
+        match result {
+            JournalOutcome::Resume(row) => assert(row == evidence && status == JournalStatus::Started),
+            JournalOutcome::ReturnReceipt(row) => assert(row == evidence && status == JournalStatus::Completed),
+            JournalOutcome::ReturnFailure(row) => assert(row == evidence && status == JournalStatus::Failed),
+            JournalOutcome::ReturnIndeterminate(row) => assert(row == evidence && status == JournalStatus::Indeterminate),
+        }
+    }
+
+    pub fn check_workspace_operation(kind: &[u8]) {
+        let chosen = workspace_operation(b"setup");
+        assert(chosen == Some(JournalOperation::WorkspaceSetup)); // checks workspace_operation_rule as workspace_operation with check_workspace_operation in workspace_operation_contract
+        let code = indeterminate_journal_code(chosen.unwrap());
+        assert(code@ == "workspace_setup_outcome_unknown"@);
+        let unknown = workspace_operation(b"unrecognized");
+        assert(unknown.is_none());
+        let result = workspace_operation(kind);
+        assert(result == Some(JournalOperation::WorkspaceRemove) ==> kind@.len() == 6);
+        assert(result == Some(JournalOperation::WorkspaceSetup) ==> kind@.len() == 5);
+        assert(result.is_some() ==> kind@.len() == 5 || kind@.len() == 6 || kind@.len() == 7);
+    }
+
+    pub fn check_journal_owner(disk: &[u8], target: &[u8], bound: bool) {
+        let other = journal_owner(b"home", b"home2", true);
+        assert(!other); // checks journal_owner_rule as journal_owner with check_journal_owner in journal_owner_contract
+        let owned = journal_owner(b"home", b"home", true);
+        assert(owned);
+        let result = journal_owner(disk, target, bound);
+        assert(result ==> bound && disk@.len() == target@.len());
+        assert forall|i:int| result && 0 <= i < disk@.len() implies #[trigger] disk@[i] == target@[i] by {
+            assert(disk@[0+i] == target@[i]);
+        }
+    }
+
+    pub fn check_mutation_header(id: &[u8], request: &[u8], payload: &[u8]) {
+        let good: &[u8] = &[97u8; 64];
+        assert forall|i: int| 0 <= i < 64 implies #[trigger] good@[i] == 97 by {}
+        let malformed = mutation_header(b"id",good,b"short");
+        assert(!malformed); // checks mutation_header_rule as mutation_header with check_mutation_header in mutation_header_contract
+        let recorded = mutation_header(b"id",good,good);
+        assert(recorded);
+        let admitted = mutation_header(id,request,payload);
+        assert(admitted ==> id@.len() <= 256 && request@.len() == 64 && payload@.len() == 64);
+    }
+
+    pub fn check_journal_binding(version: u32, supported: u32, last: Option<u64>, active: Option<u64>) {
+        let stale = journal_binding(1, 1, Some(10), Some(11));
+        assert(stale == Some(JournalMismatch::Generation)); // checks journal_binding_rule as journal_binding with check_journal_binding in journal_binding_contract
+        let stable = journal_binding(1, 1, None, None);
+        assert(stable.is_none());
+        let validated = journal_binding(version, supported, last, active);
+        assert(validated.is_none() ==> version == supported && last == active);
+        assert(version != supported ==> validated == Some(JournalMismatch::Version));
+    }
 }
