@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -170,3 +170,3 @@
+     if seal.version != 2 || target.stream_id.is_none() {
+-        !result
++        true
+     } else {
