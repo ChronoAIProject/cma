@@ -238,3 +238,56 @@ fn completed_transitions_return_the_requested_status() {
 mod admission_cases;
 mod lease_cases;
 mod placement_cases;
+
+#[test]
+fn backup_expiry_uses_an_inclusive_deadline() {
+    use cma_sandbox_domain::backup_retention::retention_is_due;
+
+    assert!(!retention_is_due(100, 99));
+    assert!(retention_is_due(100, 100));
+    assert!(retention_is_due(100, 101));
+}
+
+#[test]
+fn backup_counter_successor_refuses_past_the_signed_store_bound() {
+    use cma_sandbox_domain::home_backup::{increment, HomeBackupError};
+
+    assert_eq!(increment(0), Ok(1));
+    assert_eq!(
+        increment(9_223_372_036_854_775_806),
+        Ok(9_223_372_036_854_775_807)
+    );
+    assert_eq!(
+        increment(9_223_372_036_854_775_807),
+        Err(HomeBackupError::Exhausted)
+    );
+    assert_eq!(increment(u64::MAX), Err(HomeBackupError::Exhausted));
+}
+
+#[test]
+fn orphan_import_needs_complete_evidence_and_preserves_existing_authority() {
+    use cma_sandbox_domain::backup_retention::{
+        orphan_disposition, HomeBackupOrphanDecision as Decision, OrphanCatalogStatus as Catalog,
+    };
+
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, false, false),
+        Decision::AwaitEvidence
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, false, true),
+        Decision::ImportByCreationTime
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, true, false),
+        Decision::AdmitDeletion
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Recorded, false, true),
+        Decision::Catalogued
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Deleting, false, false),
+        Decision::AdmitDeletion
+    );
+}

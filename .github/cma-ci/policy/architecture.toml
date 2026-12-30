@@ -47,6 +47,7 @@ allow = [
     "cma-kit-mongo",
     "cma-kit-telemetry",
     "cma-operation-runner",
+    "cma-ops",
     "cma-pools",
     "cma-qualification",
     "cma-runtime-policy",
@@ -81,6 +82,14 @@ manifest = "api/crates/cma-am-mongo-primitives/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
 allow = ["cma-kit-mongo"]
+
+[[packages]]
+id = "cma-ops"
+name = "cma-ops"
+manifest = "api/crates/cma-ops/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-sandbox-domain", "cma-service-auth", "cma-types"]
 
 [[packages]]
 id = "cma-usage"
