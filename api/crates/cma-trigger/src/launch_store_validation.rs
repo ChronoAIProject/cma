@@ -3,9 +3,12 @@ use layer2_core::trigger_domain::{
     ServiceConnectionHandoff, TriggerAvailability,
 };
 
-use super::corrupt;
+// formal: no decision — Construct the retained corrupt Launch store error.
+fn corrupt(detail: impl Into<String>) -> LaunchStoreError {
+    LaunchStoreError::Corrupt(detail.into())
+}
 
-pub(super) fn is_ready_observation(
+pub fn is_ready_observation(
     current: &Launch,
     commit: &layer2_core::trigger_domain::LaunchCommit,
 ) -> bool {
@@ -32,7 +35,7 @@ pub(super) fn is_ready_observation(
         && expected == commit.launch
 }
 
-pub(super) fn admission(admission: &LaunchAdmission) -> Result<(), LaunchStoreError> {
+pub fn admission(admission: &LaunchAdmission) -> Result<(), LaunchStoreError> {
     admission.launch.validate()?;
     if admission.trigger.availability != TriggerAvailability::Published {
         return Err(LaunchStoreError::TriggerRetired);
@@ -60,7 +63,7 @@ pub(super) fn admission(admission: &LaunchAdmission) -> Result<(), LaunchStoreEr
     Ok(())
 }
 
-pub(super) fn immutable_launch(current: &Launch, changed: &Launch) -> Result<(), LaunchStoreError> {
+pub fn immutable_launch(current: &Launch, changed: &Launch) -> Result<(), LaunchStoreError> {
     if current.id != changed.id
         || current.trigger_id != changed.trigger_id
         || current.revision_digest != changed.revision_digest
@@ -84,7 +87,7 @@ pub(super) fn immutable_launch(current: &Launch, changed: &Launch) -> Result<(),
     Ok(())
 }
 
-pub(super) fn append_events(
+pub fn append_events(
     launch: &mut Launch,
     kinds: Vec<LaunchEventKind>,
     appended_at: String,
@@ -105,7 +108,7 @@ pub(super) fn append_events(
     Ok(appended)
 }
 
-pub(super) fn immutable_handoff(
+pub fn immutable_handoff(
     current: &ServiceConnectionHandoff,
     changed: &ServiceConnectionHandoff,
 ) -> Result<(), LaunchStoreError> {

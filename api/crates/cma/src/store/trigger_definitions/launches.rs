@@ -26,7 +26,7 @@ mod indexes;
 pub(super) mod input_protocol;
 mod queries;
 mod transactions;
-mod validation;
+use cma_trigger::launch_store_validation as validation;
 mod visitor_quota;
 
 pub(in crate::store) const LAUNCHES: &str = "trigger_launches";

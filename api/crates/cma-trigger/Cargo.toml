@@ -40,6 +40,18 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate durable Launch admissions, updates, events, and handoff identity before persistence."
+items = [
+    "launch_store_validation",
+    "launch_store_validation::admission",
+    "launch_store_validation::append_events",
+    "launch_store_validation::immutable_handoff",
+    "launch_store_validation::immutable_launch",
+    "launch_store_validation::is_ready_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Publish Trigger definitions, admit visitor Launches, and coordinate connection handoffs and consent."
 items = [
     "authority",
