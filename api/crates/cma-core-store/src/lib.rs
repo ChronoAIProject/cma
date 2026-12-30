@@ -25,6 +25,7 @@ pub mod legacy_finalization;
 pub mod queued_cancellation_apply;
 pub mod queued_cancellation_fence;
 pub mod queued_input_edit;
+pub mod queued_interrupt_promotion;
 pub mod retirement_archive;
 pub mod retirement_command_settlement;
 pub mod rules;

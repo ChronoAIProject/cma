@@ -32,6 +32,8 @@ mod queued_cancellation_apply;
 mod queued_cancellation_fence;
 #[path = "boundary/queued_input_edit.rs"]
 mod queued_input_edit;
+#[path = "boundary/queued_interrupt_promotion.rs"]
+mod queued_interrupt_promotion;
 #[path = "boundary/retirement_command_settlement.rs"]
 mod retirement_command_settlement;
 #[path = "boundary/segment_indexed_turn.rs"]

@@ -15,6 +15,7 @@ mod conversation_terminal_text_client;
 mod queued_cancellation_apply_client;
 mod queued_cancellation_fence_client;
 mod queued_input_edit_client;
+mod queued_interrupt_promotion_client;
 mod retirement_command_settlement_client;
 mod segment_indexed_turn_client;
 mod segment_output_page_client;
