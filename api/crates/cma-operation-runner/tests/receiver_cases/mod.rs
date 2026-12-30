@@ -11,12 +11,14 @@ use cma_operation_runner::receiver::{
     receiver_operation_expiry, receiver_operation_renews, receiver_readback_plan,
     receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    takeover_read, CachedReceiver, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
-    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
-    PresentReceiver, ProviderPermit, ProviderReplayRead, ReceiverChallenge, ReceiverClaimIdentity,
+    takeover_read, worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
+    ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
+    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
+    ProviderPermit, ProviderReplayRead, ReceiverChallenge, ReceiverClaimIdentity,
     ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom,
-    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch, RetainedReceiver,
+    RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
+    TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -1120,5 +1122,113 @@ fn cached_receiver_requires_the_exact_scope_owner_and_runtime() {
         },
     ] {
         assert!(!check(invalid));
+    }
+}
+
+#[test]
+fn worker_receiver_pins_the_pause_binding_and_live_owner() {
+    let retained = || RetainedReceiver {
+        generation: 2,
+        identity: ReceiverIdentity {
+            runtime: "runtime",
+            boot: "boot",
+            home: "home",
+        },
+    };
+    let receiver = || WorkerReceiverAuthority {
+        owner_valid: true,
+        member: "member",
+        epoch: 3,
+        sandbox: "sandbox",
+        live: true,
+        receiver: retained(),
+    };
+    let pause = |receiver| {
+        worker_receiver_authorizes(
+            MajorOpKind::PauseSandbox,
+            "member",
+            3,
+            "sandbox",
+            Some(retained()),
+            receiver,
+        )
+    };
+    assert!(pause(receiver()));
+    for refused in [
+        WorkerReceiverAuthority {
+            owner_valid: false,
+            ..receiver()
+        },
+        WorkerReceiverAuthority {
+            member: "other",
+            ..receiver()
+        },
+        WorkerReceiverAuthority {
+            sandbox: "other",
+            ..receiver()
+        },
+        WorkerReceiverAuthority {
+            epoch: 4,
+            ..receiver()
+        },
+        WorkerReceiverAuthority {
+            live: false,
+            ..receiver()
+        },
+        WorkerReceiverAuthority {
+            receiver: RetainedReceiver {
+                generation: 4,
+                ..retained()
+            },
+            ..receiver()
+        },
+    ] {
+        assert!(!pause(refused));
+    }
+    assert!(!worker_receiver_authorizes(
+        MajorOpKind::PauseSandbox,
+        "member",
+        3,
+        "sandbox",
+        None,
+        receiver()
+    ));
+    assert!(worker_receiver_authorizes(
+        MajorOpKind::ReviveSandbox,
+        "member",
+        3,
+        "sandbox",
+        None,
+        receiver()
+    ));
+}
+
+#[test]
+fn worker_unbound_create_rejects_claim_controller_and_expiry() {
+    let cold = TakeoverTarget::Allocation {
+        claim_present: false,
+        controller_present: false,
+    };
+    let provision = MajorOpKind::ProvisionSandbox;
+    assert!(worker_unbound_create_authorizes(provision, cold, true));
+    assert!(!worker_unbound_create_authorizes(provision, cold, false));
+    assert!(!worker_unbound_create_authorizes(
+        MajorOpKind::ClaimPreparedSandbox,
+        cold,
+        true
+    ));
+    for target in [
+        TakeoverTarget::Allocation {
+            claim_present: true,
+            controller_present: false,
+        },
+        TakeoverTarget::Allocation {
+            claim_present: false,
+            controller_present: true,
+        },
+        TakeoverTarget::RetainedRuntime,
+        TakeoverTarget::AgentSlot,
+    ] {
+        assert!(!worker_unbound_create_authorizes(provision, target, true));
     }
 }

@@ -2,6 +2,10 @@ use std::future::{poll_fn, Future};
 use std::sync::Arc;
 use std::task::Poll;
 
+use cma_operation_runner::receiver::{
+    worker_receiver_authorizes, worker_unbound_create_authorizes, ReceiverIdentity,
+    RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+};
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -28,38 +32,65 @@ pub(in crate::sandbox) use provider_replay::{
 };
 use provider_replay::{read_provider_replay, ProviderReplay};
 
+// formal: core — Project wire validation, the sampled deadline and the exact retained target. | receiver::worker_receiver_authorizes
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
     match authority {
         SandboxOperationAuthority::Receiver(receiver) => {
             let owner = &receiver.acknowledgement.owner;
-            claim.owner_epoch > 0
-                && owner.validate().is_ok()
-                && !receiver.handle.0.is_empty()
-                && owner.epoch == claim.owner_epoch
-                && owner.instance_id == claim.lease.owner_member
-                && owner.runtime.sandbox_id == claim.sandbox_id.as_str()
-                && Instant::now() < receiver.valid_until
-                && (claim.lease.op_kind != MajorOpKind::PauseSandbox
-                    || matches!(
-                        &claim.quiescence_target,
-                        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity }
-                            if receiver.handle.as_str() == runtime_id
-                                && owner.runtime.generation == claim.runtime_generation
-                                && &owner.runtime.boot_id == boot_id
-                                && &owner.runtime.home_identity == home_identity
-                    ))
+            let retained = match &claim.quiescence_target {
+                QuiescenceTarget::RetainedRuntime {
+                    runtime_id,
+                    boot_id,
+                    home_identity,
+                } => Some(RetainedReceiver {
+                    generation: claim.runtime_generation,
+                    identity: ReceiverIdentity {
+                        runtime: runtime_id,
+                        boot: boot_id,
+                        home: home_identity,
+                    },
+                }),
+                _ => None,
+            };
+            worker_receiver_authorizes(
+                claim.lease.op_kind,
+                &claim.lease.owner_member,
+                claim.owner_epoch,
+                claim.sandbox_id.as_str(),
+                retained,
+                WorkerReceiverAuthority {
+                    owner_valid: owner.validate().is_ok(),
+                    member: &owner.instance_id,
+                    epoch: owner.epoch,
+                    sandbox: &owner.runtime.sandbox_id,
+                    live: Instant::now() < receiver.valid_until,
+                    receiver: RetainedReceiver {
+                        generation: owner.runtime.generation,
+                        identity: ReceiverIdentity {
+                            runtime: receiver.handle.as_str(),
+                            boot: &owner.runtime.boot_id,
+                            home: &owner.runtime.home_identity,
+                        },
+                    },
+                },
+            )
         }
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-            claim.lease.op_kind == MajorOpKind::ProvisionSandbox
-                && matches!(
-                    claim.quiescence_target,
-                    QuiescenceTarget::Allocation {
-                        claim: None,
-                        controller: None,
-                        ..
-                    }
-                )
-                && Instant::now() < *valid_until
+            let target = match &claim.quiescence_target {
+                QuiescenceTarget::Allocation {
+                    claim, controller, ..
+                } => TakeoverTarget::Allocation {
+                    claim_present: claim.is_some(),
+                    controller_present: controller.is_some(),
+                },
+                QuiescenceTarget::RetainedRuntime { .. } => TakeoverTarget::RetainedRuntime,
+                QuiescenceTarget::AgentSlot { .. } => TakeoverTarget::AgentSlot,
+            };
+            worker_unbound_create_authorizes(
+                claim.lease.op_kind,
+                target,
+                Instant::now() < *valid_until,
+            )
         }
     }
 }

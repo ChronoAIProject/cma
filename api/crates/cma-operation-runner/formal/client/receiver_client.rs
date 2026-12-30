@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    worker_receiver_authorizes, worker_unbound_create_authorizes, RetainedReceiver, WorkerReceiverAuthority,
     cached_receiver_matches, CachedReceiver,
     image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead, ProviderPermit, ProviderReplayRead, RollbackAnchor,
     idle_reopen_read, IdleReopenRead, receiver_operation_renews, revive_dispatch_read, revive_receiver_read, ReviveReceiverRead,
@@ -11,6 +12,63 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epoch: u64,
+    sandbox: &str, retained: Option<RetainedReceiver<'_>>, observed: WorkerReceiverAuthority<'_>) {
+    proof { reveal_strlit("runtime"); }
+    let wrong = worker_receiver_authorizes(MajorOpKind::PauseSandbox, "member", 2, "sandbox",
+        Some(RetainedReceiver {
+            generation: 1,
+            identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        }),
+        WorkerReceiverAuthority {
+            owner_valid: true, member: "member", epoch: 2, sandbox: "sandbox", live: true,
+            receiver: RetainedReceiver {
+                generation: 2,
+                identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            },
+        });
+    assert(!wrong); // checks worker_receiver_authority_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
+    let revive = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "member", 2, "sandbox",
+        None, WorkerReceiverAuthority {
+            owner_valid: true, member: "member", epoch: 2, sandbox: "sandbox", live: true,
+            receiver: RetainedReceiver {
+                generation: 2,
+                identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            },
+        });
+    assert(revive);
+    let ghost expected = retained;
+    let ghost actual = observed;
+    let result = worker_receiver_authorizes(operation, member, epoch, sandbox, retained, observed);
+    assert(result ==> actual.owner_valid && actual.live && epoch > 0
+        && actual.epoch == epoch && actual.sandbox@ == sandbox@ && actual.member@ == member@
+        && actual.receiver.identity.runtime@.len() != 0);
+    assert(result && operation is PauseSandbox ==> match expected {
+        None => false,
+        Some(pin) => pin.generation == actual.receiver.generation
+            && pin.identity.runtime@ == actual.receiver.identity.runtime@
+            && pin.identity.boot@ == actual.receiver.identity.boot@
+            && pin.identity.home@ == actual.receiver.identity.home@,
+    });
+    assert(!result && actual.owner_valid && actual.live && epoch > 0
+        && actual.epoch == epoch && actual.sandbox@ == sandbox@ && actual.member@ == member@
+        && actual.receiver.identity.runtime@.len() != 0 ==> operation is PauseSandbox);
+}
+
+pub fn check_worker_unbound_create(operation: MajorOpKind, target: TakeoverTarget, live: bool) {
+    let denied = worker_unbound_create_authorizes(MajorOpKind::ProvisionSandbox,
+        TakeoverTarget::Allocation { claim_present: false, controller_present: true }, true);
+    assert(!denied); // checks worker_unbound_create_result with check_worker_unbound_create in receiver_cases::worker_unbound_create_rejects_claim_controller_and_expiry
+    let admitted = worker_unbound_create_authorizes(MajorOpKind::ProvisionSandbox,
+        TakeoverTarget::Allocation { claim_present: false, controller_present: false }, true);
+    assert(admitted);
+    let result = worker_unbound_create_authorizes(operation, target, live);
+    assert(result <==> live && operation is ProvisionSandbox && match target {
+        TakeoverTarget::Allocation { claim_present, controller_present } => !claim_present && !controller_present,
+        _ => false,
+    });
+}
 
 pub fn check_cached_receiver(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
     requested: CachedReceiver<'_>, cached: CachedReceiver<'_>) {

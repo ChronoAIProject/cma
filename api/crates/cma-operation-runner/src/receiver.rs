@@ -593,6 +593,74 @@ pub fn cached_receiver_matches(
         && requested.identity.home == cached.identity.home
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedReceiver<'a> {
+    pub generation: u64,
+    pub identity: ReceiverIdentity<'a>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkerReceiverAuthority<'a> {
+    pub owner_valid: bool,
+    pub member: &'a str,
+    pub epoch: u64,
+    pub sandbox: &'a str,
+    pub live: bool,
+    pub receiver: RetainedReceiver<'a>,
+}
+
+/// Rule — An acknowledged receiver must be live and match the admitted owner.
+/// Pause additionally pins the exact retained runtime, Home, boot and generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_receiver_authority_result(operation, member, epoch, sandbox, retained, observed, result)))]
+pub fn worker_receiver_authorizes(
+    operation: MajorOpKind,
+    member: &str,
+    epoch: u64,
+    sandbox: &str,
+    retained: Option<RetainedReceiver<'_>>,
+    observed: WorkerReceiverAuthority<'_>,
+) -> bool {
+    if epoch == 0
+        || !observed.owner_valid
+        || observed.receiver.identity.runtime.is_empty()
+        || observed.epoch != epoch
+        || observed.member != member
+        || observed.sandbox != sandbox
+        || !observed.live
+    {
+        return false;
+    }
+    if !matches!(operation, MajorOpKind::PauseSandbox) {
+        return true;
+    }
+    match retained {
+        Some(expected) => {
+            observed.receiver.generation == expected.generation
+                && observed.receiver.identity.runtime == expected.identity.runtime
+                && observed.receiver.identity.boot == expected.identity.boot
+                && observed.receiver.identity.home == expected.identity.home
+        }
+        None => false,
+    }
+}
+
+/// Rule — A live unbound Create proof only admits cold provisioning with no Claim or controller.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_unbound_create_result(operation, target, live, result)))]
+pub fn worker_unbound_create_authorizes(
+    operation: MajorOpKind,
+    target: TakeoverTarget,
+    live: bool,
+) -> bool {
+    live && matches!(operation, MajorOpKind::ProvisionSandbox)
+        && matches!(
+            target,
+            TakeoverTarget::Allocation {
+                claim_present: false,
+                controller_present: false
+            }
+        )
+}
+
 /// Rule — A live revive may use an allocation or the original runtime and home with a different boot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_result(kind, phase, generation, source, replacement, result)))]
 pub fn matches_revive_replacement(

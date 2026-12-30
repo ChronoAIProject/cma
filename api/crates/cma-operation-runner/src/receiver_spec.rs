@@ -2,6 +2,28 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn worker_receiver_authority_result(operation: MajorOpKind, member: &str,
+    epoch: u64, sandbox: &str, retained: Option<RetainedReceiver<'_>>,
+    observed: WorkerReceiverAuthority<'_>, result: bool) -> bool {
+    let binding = observed.receiver;
+    let expected_owner = (member@, epoch, sandbox@);
+    let actual_owner = (observed.member@, observed.epoch, observed.sandbox@);
+    let retained_matches = match retained {
+        None => false,
+        Some(expected) =>
+            (binding.generation, binding.identity.runtime@, binding.identity.boot@, binding.identity.home@)
+            == (expected.generation, expected.identity.runtime@, expected.identity.boot@, expected.identity.home@),
+    };
+    result <==> actual_owner == expected_owner && epoch > 0 && observed.owner_valid && observed.live
+        && binding.identity.runtime@.len() > 0 && (operation is PauseSandbox ==> retained_matches)
+}
+
+pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,
+    live: bool, admitted: bool) -> bool {
+    admitted <==> (operation, target, live) == (MajorOpKind::ProvisionSandbox,
+        TakeoverTarget::Allocation { claim_present: false, controller_present: false }, true)
+}
+
 pub open spec fn cached_receiver_result(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
     requested: CachedReceiver<'_>, cached: CachedReceiver<'_>, result: bool) -> bool {
     let expected = (scope_epoch, requested.member@, requested.epoch, requested.sandbox@, requested.generation,

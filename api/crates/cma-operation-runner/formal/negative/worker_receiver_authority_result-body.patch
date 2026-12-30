@@ -1,0 +1,8 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -637,4 +637,3 @@
+         Some(expected) => {
+-            observed.receiver.generation == expected.generation
+-                && observed.receiver.identity.runtime == expected.identity.runtime
++            observed.receiver.identity.runtime == expected.identity.runtime
+                 && observed.receiver.identity.boot == expected.identity.boot

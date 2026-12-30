@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -14,3 +14,3 @@
+             (binding.generation, binding.identity.runtime@, binding.identity.boot@, binding.identity.home@)
+-            == (expected.generation, expected.identity.runtime@, expected.identity.boot@, expected.identity.home@),
++            == (binding.generation, expected.identity.runtime@, expected.identity.boot@, expected.identity.home@),
+     };
