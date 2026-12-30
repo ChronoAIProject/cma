@@ -43,6 +43,7 @@ pub(super) fn ready_settlement(
 fn ready_settlement_requires_exact_parent_operation_identity() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::store::SandboxStoreError;
 
     let parent = active_sandbox("sbx_retained_settlement");
     let ready = ready_agent(&parent, "agt_retained_settlement");
@@ -79,6 +80,20 @@ fn ready_settlement_requires_exact_parent_operation_identity() {
                 .flatten(),
             Some(expected)
         );
+        let without_attachment = RetainedAgentPublication::Revive(None, "unrelated", None);
+        assert!(ready_settlement(&paused, &ready, without_attachment)
+            .unwrap()
+            .is_none());
+        assert!(ready_settlement(&paused, &paused, publication)
+            .unwrap()
+            .is_none());
+        let mut without_fence = lease.clone();
+        without_fence.op_fence = 0;
+        paused.hydrate_operation_lease(Some(without_fence));
+        assert!(matches!(
+            ready_settlement(&paused, &ready, publication),
+            Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+        ));
         lease.op_id = "other-operation".into();
         paused.hydrate_operation_lease(Some(lease));
         assert!(ready_settlement(&paused, &ready, publication).is_err());
