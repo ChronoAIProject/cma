@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -11,3 +11,3 @@
+     ) -> bool {
+-        &&& ((result == CommitAdmission::RefuseAuthorization) <==> !current)
++        &&& ((result == CommitAdmission::RefuseAuthorization) <==> (!current && can_start_prompt != Some(false)))
+         &&& ((result == CommitAdmission::RequireRenewal) <==>
