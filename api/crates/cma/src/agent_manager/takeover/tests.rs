@@ -22,6 +22,8 @@ struct Fixture {
     parent: Option<Sandbox>,
     image_update_original: Option<RuntimeBinding>,
     replacement_boot: Option<&'static str>,
+    challenge_nonce: Option<&'static str>,
+    grant_lifetime: Option<Duration>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
     admitted: Option<OperationContext>,
@@ -50,7 +52,7 @@ impl ReceiverGrantStore for Fixture {
         Ok(target.map(|target| ReceiverGrant {
             target,
             write_fence: ctx.lease.op_fence,
-            until: Instant::now() + Duration::from_secs(4),
+            until: Instant::now() + self.grant_lifetime.unwrap_or(Duration::from_secs(4)),
         }))
     }
 
@@ -112,7 +114,7 @@ impl SandboxEpochReceiver for Fixture {
         assert_eq!(handle.as_str(), "prepared-runtime");
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
-            nonce: "fixture-challenge".into(),
+            nonce: self.challenge_nonce.unwrap_or("fixture-challenge").into(),
             valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
         })
     }
@@ -265,6 +267,28 @@ async fn claim_backed_create_preserves_the_receiver_acknowledgement_after_readba
             "readback"
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_nonce_and_exact_grant_deadline_never_read_back_or_acknowledge() {
+    let (ctx, parent) = prepared();
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        challenge_nonce: Some(""),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
+    assert!(port.acknowledged.lock().unwrap().is_none());
+
+    let port = Arc::new(Fixture {
+        parent: Some(parent),
+        grant_lifetime: Some(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS)),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
+    assert!(port.acknowledged.lock().unwrap().is_none());
 }
 
 #[tokio::test(start_paused = true)]
