@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/active_rules.rs
++++ b/src/sandbox/channel_usage/active_rules.rs
+@@ -30,3 +30,3 @@
+         && match times.last {
+-            Some(last) => channel_timestamp_order(last, times.aggregate_last),
++            Some(last) => channel_timestamp_order(times.aggregate_last, last),
+             None => true,

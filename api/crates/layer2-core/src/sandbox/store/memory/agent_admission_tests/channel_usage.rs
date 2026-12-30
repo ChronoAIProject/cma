@@ -378,6 +378,53 @@ async fn channel_state_validates_the_retained_header_and_exact_usage_window() {
     ));
 }
 
+#[tokio::test]
+async fn channel_state_checks_active_references_and_aggregate_bounds() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-active-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let mut state = attach(&store, &id).await.after;
+    let at = state.last_changed_at.clone().unwrap();
+    state.first_used_at = Some(at.clone());
+    state.last_used_at = Some(at.clone());
+    state.active_bindings[0].first_used_at = Some(at.clone());
+    state.active_bindings[0].last_used_at = Some(at.clone());
+    assert!(state.validate().is_ok());
+
+    let mut duplicate = state.clone();
+    duplicate
+        .active_bindings
+        .push(state.active_bindings[0].clone());
+    let mut missing_aggregate = state.clone();
+    missing_aggregate.first_used_at = None;
+    missing_aggregate.last_used_at = None;
+    let mut malformed = state.clone();
+    malformed.active_bindings[0].first_used_at = Some("bad-time".into());
+    let mut early_aggregate_end = state.clone();
+    early_aggregate_end.last_used_at = Some("2026-09-05T00:00:30Z".into());
+    early_aggregate_end.first_used_at = early_aggregate_end.last_used_at.clone();
+    let mut after_change = state.clone();
+    after_change.active_bindings[0].attached_at = "2026-09-05T00:02:00Z".into();
+    for invalid in [
+        duplicate,
+        missing_aggregate,
+        malformed,
+        early_aggregate_end,
+        after_change,
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+}
+
 #[test]
 fn channel_reference_validation_preserves_the_exact_wire_bounds() {
     let mut first = reference("Az0_-.:", 1, None);

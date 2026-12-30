@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/active_rules.rs
++++ b/src/sandbox/channel_usage/active_rules.rs
+@@ -45,3 +45,3 @@
+         if prior[index] == id {
+-            return false;
++            return true;
+         }

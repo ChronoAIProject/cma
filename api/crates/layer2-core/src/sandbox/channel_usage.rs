@@ -8,6 +8,7 @@ use crate::resource_access::{ResourceActor, ResourcePolicyFence};
 use crate::sandbox::store::SandboxStoreError;
 use crate::sandbox::AgentCreationProvenance;
 
+mod active_rules;
 mod detachment;
 mod ownership_rules;
 mod read_rules;
@@ -15,6 +16,8 @@ mod service;
 mod state_rules;
 mod transition;
 mod validation_rules;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/active_exports_spec.rs");
 pub use detachment::plan_retained_channel_detachment;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
@@ -145,34 +148,29 @@ impl AgentChannelUsageState {
         {
             return Err(corrupt());
         }
-        let mut ids = std::collections::HashSet::new();
+        let decode = crate::seconds_from_rfc3339;
+        let creation = decode(&self.creation.agent_created_at);
+        let changed = self.last_changed_at.as_deref().and_then(decode);
+        let aggregate_first = self.first_used_at.as_deref().and_then(decode);
+        let aggregate_last = self.last_used_at.as_deref().and_then(decode);
+        let mut seen = Vec::with_capacity(self.active_bindings.len());
         for binding in &self.active_bindings {
             binding.reference.validate().map_err(|_| corrupt())?;
-            if !ids.insert(&binding.reference.binding_id)
-                || !ordered(&self.creation.agent_created_at, &binding.attached_at)
-                || !ordered_usage(
-                    &binding.first_used_at,
-                    &binding.last_used_at,
-                    &binding.attached_at,
-                    self.last_changed_at.as_deref(),
-                )
-                || self
-                    .last_changed_at
-                    .as_ref()
-                    .is_none_or(|last| !ordered(&binding.attached_at, last))
-                || binding.first_used_at.as_ref().is_some_and(|first| {
-                    self.first_used_at
-                        .as_ref()
-                        .is_none_or(|all| !ordered(all, first))
-                })
-                || binding.last_used_at.as_ref().is_some_and(|last| {
-                    self.last_used_at
-                        .as_ref()
-                        .is_none_or(|all| !ordered(last, all))
+            let id = binding.reference.binding_id.as_str();
+            if !active_rules::active_channel_id_absent(&seen, id)
+                || !active_rules::active_channel_timeline(active_rules::ActiveChannelTimes {
+                    creation,
+                    changed,
+                    attached: decode(&binding.attached_at),
+                    first: binding.first_used_at.as_deref().map(decode),
+                    last: binding.last_used_at.as_deref().map(decode),
+                    aggregate_first,
+                    aggregate_last,
                 })
             {
                 return Err(corrupt());
             }
+            seen.push(id);
         }
         Ok(())
     }
