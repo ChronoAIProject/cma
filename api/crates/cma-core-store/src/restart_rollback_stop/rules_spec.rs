@@ -9,8 +9,9 @@ verus! {
 
     pub open spec fn rollback_agent_witness_rule(agent: AgentEvidence, witness: StopWitness, result: bool) -> bool {
         let stopped = (agent.stopped, agent.owner_stop, agent.pending_stop, agent.active_lease) == (true, true, false, false);
-        let lineage = (agent.stopped_at, agent.conversation, Some(agent.workspace), agent.sandbox@, agent.slot@)
-            == (Some(witness.completed_at), Some(witness.conversation), witness.workspace, witness.sandbox@, witness.slot@);
+        let lineage = agent.stopped_at.is_some() && agent.conversation.is_some() && witness.workspace.is_some()
+            && (agent.stopped_at.unwrap()@, agent.conversation.unwrap()@, agent.workspace@, agent.sandbox@, agent.slot@)
+                == (witness.completed_at@, witness.conversation@, witness.workspace.unwrap()@, witness.sandbox@, witness.slot@);
         let runtime = witness.runtime_generation > 0 && witness.boot@.len() > 0 && witness.home@.len() > 0;
         let eligible = stopped && lineage && witness.time_valid && witness.conversation_nonblank && runtime && witness.processes == 0;
         if result { eligible } else { !eligible }
