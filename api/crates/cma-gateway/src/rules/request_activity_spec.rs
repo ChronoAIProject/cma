@@ -1,10 +1,11 @@
 use vstd::prelude::proof;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub open spec fn request_action_rule(method: &str, path: &str, path_bytes: Seq<u8>, receipt: &str, result: RequestAction) -> bool {
+pub open spec fn request_action_rule(method: &str, path: &str, receipt: &str, result: RequestAction) -> bool {
     let auth = super::provider_keys::key_prefix_at(
-        path_bytes, 0, seq![b'/', b'a', b'u', b't', b'h', b'/'],
+        path.spec_bytes(), 0, seq![b'/', b'a', b'u', b't', b'h', b'/'],
     ) && path@ != "/auth/session"@;
     let post_read = set![
         "/api/v1/profile-authoring/repositories/resolve"@,

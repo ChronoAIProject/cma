@@ -96,9 +96,9 @@ impl PendingRequestActivity {
     }
 }
 
-// Proof open — Prove exact axum Method and route-byte projection and the mapping to the external ActivityAction.
+// Proof open — Prove exact axum Method projection and the mapping to the external ActivityAction.
 pub fn classify(method: &Method, path: &str, control_receipt_path: &str) -> ActivityAction {
-    match request_action(method.as_str(), path, path.as_bytes(), control_receipt_path) {
+    match request_action(method.as_str(), path, control_receipt_path) {
         RequestAction::Authenticate => ActivityAction::Authenticate,
         RequestAction::Read => ActivityAction::Read,
         RequestAction::Create => ActivityAction::Create,
