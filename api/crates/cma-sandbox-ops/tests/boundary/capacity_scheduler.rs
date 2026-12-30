@@ -1,16 +1,29 @@
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Mutex as StdMutex,
+    Arc, Mutex as StdMutex,
 };
 
-use layer2_core::AgentId;
+use layer2_core::{
+    sandbox::agent_capacity_recovery::{ports::RecoveryError, state::RecoveryRequest},
+    AgentId,
+};
+use std::time::SystemTime;
 use tokio::sync::Semaphore;
 
-use super::*;
+use cma_sandbox_ops::{
+    capacity_scheduler::{AcceptedRecovery, CapacityRecoverySweep, RecoveryPage},
+    capacity_scheduler_rules::{
+        capacity_recovery_claims, capacity_recovery_counts, capacity_recovery_lane,
+        capacity_recovery_page, capacity_sweep_action, recorded_capacity_completion,
+        CapacitySweepAction, RecoveryLane,
+    },
+};
 
 struct Probe {
     requests: Vec<RecoveryRequest>,
-    streams: StdMutex<Vec<RecoveryStream>>,
+    streams: StdMutex<Vec<RecoveryLane>>,
+    cursor_reads: StdMutex<Vec<(RecoveryLane, Option<u64>)>>,
+    return_cursors: AtomicBool,
     attempts: StdMutex<Vec<RecoveryRequest>>,
     fail_discovery: AtomicBool,
     installed: AtomicBool,
@@ -34,6 +47,8 @@ impl Probe {
                 })
                 .collect(),
             streams: StdMutex::new(Vec::new()),
+            cursor_reads: StdMutex::new(Vec::new()),
+            return_cursors: AtomicBool::new(false),
             attempts: StdMutex::new(Vec::new()),
             fail_discovery: AtomicBool::new(false),
             installed: AtomicBool::new(true),
@@ -45,11 +60,8 @@ impl Probe {
         })
     }
 
-    fn sweep(self: &Arc<Self>) -> Arc<CapacityRecoverySweep> {
-        Arc::new(CapacityRecoverySweep {
-            work: self.clone(),
-            state: Mutex::new(DiscoveryState::default()),
-        })
+    fn sweep(self: &Arc<Self>) -> Arc<CapacityRecoverySweep<u64>> {
+        Arc::new(CapacityRecoverySweep::new(self.clone()))
     }
 }
 
@@ -61,7 +73,7 @@ impl Drop for Active<'_> {
 }
 
 #[async_trait::async_trait]
-impl AcceptedRecovery for Probe {
+impl AcceptedRecovery<u64> for Probe {
     async fn installed(&self) -> Result<bool, RecoveryError> {
         self.installation_checks.fetch_add(1, Ordering::SeqCst);
         Ok(self.installed.load(Ordering::SeqCst))
@@ -69,17 +81,27 @@ impl AcceptedRecovery for Probe {
 
     async fn discover(
         &self,
-        lane: RecoveryStream,
-        _: Option<&RecoveryCursor>,
+        lane: RecoveryLane,
+        after: Option<&u64>,
         _: &str,
-    ) -> Result<RecoveryPage, RecoveryError> {
+    ) -> Result<RecoveryPage<u64>, RecoveryError> {
         self.streams.lock().unwrap().push(lane);
+        self.cursor_reads
+            .lock()
+            .unwrap()
+            .push((lane, after.copied()));
         if self.fail_discovery.swap(false, Ordering::SeqCst) {
             return Err(RecoveryError::Unavailable);
         }
         Ok(RecoveryPage {
             requests: self.requests.clone(),
-            next: None,
+            next: self
+                .return_cursors
+                .load(Ordering::SeqCst)
+                .then_some(match lane {
+                    RecoveryLane::Admitted => 11,
+                    RecoveryLane::ExpiredLease => 22,
+                }),
         })
     }
 
@@ -110,11 +132,11 @@ async fn refusal_is_isolated_and_one_page_is_retained_until_consumed() {
     }
     assert_eq!(completed, 31);
     assert_eq!(*probe.attempts.lock().unwrap(), probe.requests);
-    assert_eq!(*probe.streams.lock().unwrap(), [RecoveryStream::Admitted]);
+    assert_eq!(*probe.streams.lock().unwrap(), [RecoveryLane::Admitted]);
     sweep.run_due(now).await.unwrap();
     assert_eq!(
         *probe.streams.lock().unwrap(),
-        [RecoveryStream::Admitted, RecoveryStream::ExpiredLease]
+        [RecoveryLane::Admitted, RecoveryLane::ExpiredLease]
     );
 }
 
@@ -167,7 +189,7 @@ async fn failed_discovery_does_not_starve_the_other_lane() {
     assert_eq!(sweep.run_due(SystemTime::now()).await.unwrap(), 1);
     assert_eq!(
         *probe.streams.lock().unwrap(),
-        [RecoveryStream::Admitted, RecoveryStream::ExpiredLease]
+        [RecoveryLane::Admitted, RecoveryLane::ExpiredLease]
     );
 }
 
@@ -221,4 +243,75 @@ async fn schema_absence_defers_reads_but_later_installation_is_observed() {
     assert_eq!(sweep.run_due(SystemTime::now()).await.unwrap(), 1);
     assert_eq!(sweep.run_due(SystemTime::now()).await.unwrap(), 1);
     assert_eq!(probe.installation_checks.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn independent_cursors_advance_with_their_original_lane() {
+    let probe = Probe::new(2);
+    probe.return_cursors.store(true, Ordering::SeqCst);
+    let sweep = probe.sweep();
+    let now = SystemTime::now();
+    assert_eq!(sweep.run_due(now).await.unwrap(), 1);
+    assert_eq!(sweep.run_due(now).await.unwrap(), 1);
+    assert_eq!(sweep.run_due(now).await.unwrap(), 1);
+    assert_eq!(sweep.run_due(now).await.unwrap(), 1);
+    assert_eq!(
+        *probe.cursor_reads.lock().unwrap(),
+        [
+            (RecoveryLane::Admitted, None),
+            (RecoveryLane::ExpiredLease, None),
+            (RecoveryLane::Admitted, Some(11)),
+            (RecoveryLane::ExpiredLease, Some(22)),
+        ]
+    );
+}
+
+#[test]
+fn capacity_recovery_lane_rule() {
+    assert_eq!(
+        capacity_recovery_lane(false),
+        (RecoveryLane::Admitted, 0, true)
+    );
+    assert_eq!(
+        capacity_recovery_lane(true),
+        (RecoveryLane::ExpiredLease, 1, false)
+    );
+}
+
+#[test]
+fn capacity_sweep_action_rule() {
+    use CapacitySweepAction::*;
+    assert_eq!(capacity_sweep_action(false, 0), WaitForSchema);
+    assert_eq!(capacity_sweep_action(false, 2), WaitForSchema);
+    assert_eq!(capacity_sweep_action(true, 0), Discover);
+    assert_eq!(capacity_sweep_action(true, 2), Drain);
+}
+
+#[test]
+fn capacity_recovery_page_rule() {
+    assert!(capacity_recovery_page(0));
+    assert!(capacity_recovery_page(32));
+    assert!(!capacity_recovery_page(33));
+    assert!(!capacity_recovery_page(usize::MAX));
+}
+
+#[test]
+fn capacity_recovery_claims_rule() {
+    for (queued, expected) in [(0, 0), (1, 1), (2, 2), (32, 2), (usize::MAX, 2)] {
+        assert_eq!(capacity_recovery_claims(queued), expected);
+    }
+}
+
+#[test]
+fn recorded_capacity_completion_rule() {
+    assert!(recorded_capacity_completion(Some(true)));
+    assert!(!recorded_capacity_completion(Some(false)));
+    assert!(!recorded_capacity_completion(None));
+}
+
+#[test]
+fn capacity_recovery_counts_rule() {
+    assert_eq!(capacity_recovery_counts(Ok(true)), (1, 0));
+    assert_eq!(capacity_recovery_counts(Ok(false)), (0, 0));
+    assert_eq!(capacity_recovery_counts(Err(())), (0, 1));
 }

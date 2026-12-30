@@ -768,3 +768,6 @@ mod unpublished_recovery;
 
 #[path = "retained_control.rs"]
 mod retained_control;
+
+#[path = "capacity_schedule_client.rs"]
+mod capacity_schedule_client;

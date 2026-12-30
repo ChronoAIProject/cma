@@ -1927,6 +1927,37 @@ items = [
     "retained_control_rules::stop_runtime_binding",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Schedule bounded, already-admitted capacity recovery through discovery and execution ports."
+items = [
+    "capacity_scheduler",
+    "capacity_scheduler::AcceptedRecovery",
+    "capacity_scheduler::AcceptedRecovery::discover",
+    "capacity_scheduler::AcceptedRecovery::installed",
+    "capacity_scheduler::AcceptedRecovery::run",
+    "capacity_scheduler::CapacityRecoverySweep",
+    "capacity_scheduler::CapacityRecoverySweep::new",
+    "capacity_scheduler::CapacityRecoverySweep::run_due",
+    "capacity_scheduler::RecoveryPage",
+    "capacity_scheduler::RecoveryPage::next",
+    "capacity_scheduler::RecoveryPage::requests",
+    "capacity_scheduler_rules",
+    "capacity_scheduler_rules::CapacitySweepAction",
+    "capacity_scheduler_rules::CapacitySweepAction::Discover",
+    "capacity_scheduler_rules::CapacitySweepAction::Drain",
+    "capacity_scheduler_rules::CapacitySweepAction::WaitForSchema",
+    "capacity_scheduler_rules::RecoveryLane",
+    "capacity_scheduler_rules::RecoveryLane::Admitted",
+    "capacity_scheduler_rules::RecoveryLane::ExpiredLease",
+    "capacity_scheduler_rules::capacity_recovery_claims",
+    "capacity_scheduler_rules::capacity_recovery_counts",
+    "capacity_scheduler_rules::capacity_recovery_lane",
+    "capacity_scheduler_rules::capacity_recovery_page",
+    "capacity_scheduler_rules::capacity_sweep_action",
+    "capacity_scheduler_rules::recorded_capacity_completion",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

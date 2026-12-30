@@ -19,6 +19,8 @@ pub mod agent_worker {
     pub mod startup_holds;
     pub mod startup_timing;
 }
+pub mod capacity_scheduler;
+pub mod capacity_scheduler_rules;
 pub mod credential_fingerprint;
 pub mod credential_material;
 pub mod credential_material_rules;

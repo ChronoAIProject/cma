@@ -1519,3 +1519,6 @@ mod unpublished_recovery;
 
 #[path = "boundary/retained_control.rs"]
 mod retained_control;
+
+#[path = "boundary/capacity_scheduler.rs"]
+mod capacity_scheduler;
