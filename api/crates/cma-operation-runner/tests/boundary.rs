@@ -292,6 +292,9 @@ mod lease_operation;
 #[path = "ownership/receiver_binding.rs"]
 mod receiver_binding;
 
+#[path = "ownership/coordinator_reconciliation.rs"]
+mod coordinator_reconciliation;
+
 mod receiver_maintenance;
 
 mod removal_receipt;

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     Arc,
@@ -15,14 +15,17 @@ use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
 use super::{
-    lease_operation::LeaseWrite, AgentPlacementTarget, Authority, MaintenancePolicy, Member,
-    Membership, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
+    lease_operation::LeaseWrite, remaining_ns, AgentPlacementTarget, Authority, MaintenancePolicy,
+    Member, Membership, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken,
+    ReconciliationOwner, STORE_DEADLINE_MS,
 };
 use crate::AgentId;
 
-#[path = "coordinator_reconciliation.rs"]
-mod reconciliation;
-pub use reconciliation::ForeignReconciliationOwners;
+pub use cma_operation_runner::agent_ownership::coordinator_reconciliation::ForeignReconciliationOwners;
+use cma_operation_runner::agent_ownership::coordinator_reconciliation::{
+    self, reconciliation_skips_allow_observation, ReconciliationSource,
+};
+use cma_operation_runner::ownership::{lease_span_is_live, preferred_reconciliation_defer};
 #[path = "coordinator_acquisition.rs"]
 mod acquisition;
 #[path = "coordinator_activation.rs"]
@@ -503,4 +506,107 @@ async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
     );
     tokio::time::advance(Duration::from_millis(1)).await;
     assert_eq!(deadline(started, 99, 100), Err(OwnershipError::Stale));
+}
+
+impl ReconciliationSource for OwnershipCoordinator {
+    fn reconciliation_observation_ready(&self) -> bool {
+        self.is_ready()
+            && reconciliation_skips_allow_observation(
+                self.skipped_heartbeats.load(Ordering::Acquire),
+            )
+    }
+
+    fn untracked_candidates<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = &'a AgentId>,
+    ) -> BTreeSet<AgentId> {
+        // Ordinary acquisition handles every tracked slot, including revoked
+        // authorities and unresolved cancelled receivers.
+        let owned = self.owned.lock().unwrap();
+        candidates
+            .into_iter()
+            .filter(|id| !owned.contains_key(*id))
+            .cloned()
+            .collect()
+    }
+
+    async fn reconciliation_owners(
+        &self,
+        ids: &[&AgentId],
+    ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
+        self.store.reconciliation_owners(ids).await
+    }
+
+    fn has_tracked_slot(&self, id: &AgentId) -> bool {
+        self.owned.lock().unwrap().contains_key(id)
+    }
+}
+
+impl OwnershipCoordinator {
+    /// An unowned Agent only needs its preferred member to check the
+    /// queued prompt. This scheduling hint never authorizes a claim.
+    // formal: blocked — Retain the placement read, owned-slot guard, and observed clock. | foreign_prompt_preference_obeys_capacity_and_exact_view_expiry
+    pub(crate) fn defer_unowned_prompt(&self, id: &AgentId, parent: &crate::SandboxId) -> bool {
+        let Some(placement) = self.store.parent_placement() else {
+            return false;
+        };
+        if !self.reconciliation_observation_ready() || self.owned.lock().unwrap().contains_key(id) {
+            return false;
+        }
+        let updates = self.membership_updates.borrow();
+        let MembershipUpdate::Confirmed(view) = &*updates else {
+            return false;
+        };
+        let now = Instant::now();
+        if !lease_span_is_live(remaining_ns(view.valid_until, now)) {
+            return false;
+        }
+        let elapsed = now
+            .saturating_duration_since(view.sample_started_at)
+            .as_millis() as i64;
+        preferred_reconciliation_defer(
+            placement.preferred_member(parent, &view.membership),
+            &self.instance_id,
+            view.membership.now_ms,
+            elapsed,
+        )
+    }
+
+    pub async fn observe_foreign_reconciliation_owners<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = &'a AgentId>,
+    ) -> ForeignReconciliationOwners {
+        self.observe_page_owners(candidates, None).await
+    }
+
+    pub(crate) async fn observe_page_owners<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = &'a AgentId>,
+        observed: Option<(Instant, Vec<ReconciliationOwner>)>,
+    ) -> ForeignReconciliationOwners {
+        coordinator_reconciliation::observe_page_owners(
+            self,
+            &self.instance_id,
+            candidates,
+            observed,
+        )
+        .await
+    }
+
+    pub fn defer_reconciliation_for_foreign_owner(
+        &self,
+        owners: &mut ForeignReconciliationOwners,
+        id: &AgentId,
+    ) -> bool {
+        self.foreign_reconciliation_defer_until(owners, id)
+            .is_some()
+    }
+
+    pub fn foreign_reconciliation_defer_until(
+        &self,
+        owners: &mut ForeignReconciliationOwners,
+        id: &AgentId,
+    ) -> Option<Instant> {
+        coordinator_reconciliation::foreign_reconciliation_defer_until(self, owners, id)
+    }
 }

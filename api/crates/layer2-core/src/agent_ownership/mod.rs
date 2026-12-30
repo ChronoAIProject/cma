@@ -83,11 +83,7 @@ pub const DEFAULT_LEASE_MS: u64 = 15_000;
 pub const MEMBER_LEASE_MS: u64 = DEFAULT_LEASE_MS;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
-/// A read-only lease observation with lifetime measured by the store clock.
-pub struct ReconciliationOwner {
-    pub token: OwnershipToken,
-    pub remaining_ms: u64,
-}
+pub use cma_operation_runner::agent_ownership::coordinator_reconciliation::ReconciliationOwner;
 
 /// A partial match is usable for fallback only after a definite transaction abort.
 #[derive(Debug, PartialEq, Eq)]

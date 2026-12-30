@@ -345,7 +345,7 @@ async fn reconciliation_owner_page_consumes_the_first_row_even_if_refused() {
             )),
         )
         .await;
-    assert!(observed.unowned.iter().eq([&absent]));
+    assert!(observed.unowned().iter().eq([&absent]));
     assert_eq!(
         coordinator.foreign_reconciliation_defer_until(&mut observed, &live),
         Some(queried_at + Duration::from_millis(10))
