@@ -382,7 +382,7 @@ async fn replace_agent(
     );
     if let Some(value) = exact_checkpoint {
         value
-            .install(row, &mut fields)
+            .install(row, &mut fields, publication::checkpoint_lease_record)
             .map_err(ApplyError::Domain)?;
     }
     fields.insert("agent_log_integrity_v1", integrity);
