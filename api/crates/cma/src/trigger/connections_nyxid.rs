@@ -13,7 +13,8 @@ use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
 use cma_trigger::nyxid::{
-    protocol, unavailable, HandoffService, NyxidTransport, PROVIDER_UNAVAILABLE,
+    protocol::canonical_browser_origin, unavailable, HandoffService, NyxidTransport,
+    PROVIDER_UNAVAILABLE,
 };
 
 mod catalog;
@@ -24,7 +25,6 @@ mod read_retry;
 
 #[cfg(test)]
 use cma_trigger::nyxid::response;
-use protocol::{canonical_browser_origin, malformed, UserServiceRow};
 
 #[allow(
     unused_imports,

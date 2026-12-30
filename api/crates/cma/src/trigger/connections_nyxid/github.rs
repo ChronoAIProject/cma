@@ -8,7 +8,6 @@ use super::*;
 mod projection;
 mod repository;
 use cma_trigger::nyxid::github::{
-    inventory::{github_default_binding, github_exact_binding, GitHubDefaultBinding},
     inventory_rules::GitHubEvidenceState,
     rules::{github_accepted_scopes, github_scope_intersection},
     valid_browser_id, valid_git_scope, GitHubAccount,
@@ -180,16 +179,6 @@ impl NyxidServiceConnectionBroker {
         }
     }
 
-    async fn github_source(
-        &self,
-        credential: &SecretValue,
-        deadline: Instant,
-    ) -> Result<(String, Vec<UserServiceRow>), ServiceConnectionError> {
-        self.transport()
-            .github_source(credential.expose(), GITHUB_SERVICE, deadline)
-            .await
-    }
-
     #[cfg(test)]
     pub(in crate::trigger) async fn verify_github_repo_connection(
         &self,
@@ -223,88 +212,30 @@ impl NyxidServiceConnectionBroker {
         need: Option<GitHubRepositoryNeed>,
         deadline: Instant,
     ) -> Result<VerifiedGitHubConnection, ServiceConnectionError> {
-        if !valid_browser_id(connection_id) {
+        let scope = self
+            .transport()
+            .github_owner_scope(
+                credential.expose(),
+                GITHUB_SERVICE,
+                connection_id,
+                need.map(|need| need == GitHubRepositoryNeed::PublicRepositoryWrite),
+                deadline,
+            )
+            .await?;
+        if !scope.satisfied {
             return Err(ServiceConnectionError::Refused);
         }
-        timeout_at(deadline, async {
-            let (catalog_id, rows) = self.github_source(credential, deadline).await?;
-            let row = exact_github_row(connection_id, &catalog_id, &rows)?;
-            let detail = self
-                .github_detail(connection_id, &row.slug, &catalog_id, credential, deadline)
-                .await?;
-            if need.is_none()
-                && (!valid_browser_id(&catalog_id)
-                    || !detail.active_oauth
-                    || !detail
-                        .granted_scopes
-                        .as_ref()
-                        .is_some_and(|scopes| scopes.iter().any(|scope| scope == "repo")))
-            {
-                return Err(ServiceConnectionError::Refused);
-            }
-            let need = need.unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
-            let scope = self
-                .observe_scope(credential, &catalog_id, &detail, need, deadline)
-                .await?;
-            if !matches!(scope, GitHubScopeCheck::ScopeSatisfied { .. }) {
-                return Err(ServiceConnectionError::Refused);
-            }
-            Ok(VerifiedGitHubConnection {
-                connection_id: detail.id,
-                catalog_id,
-                manage_url: detail.manage_url,
-            })
-        })
-        .await
-        .map_err(|_| unavailable(PROVIDER_UNAVAILABLE))?
-    }
-
-    async fn github_detail(
-        &self,
-        id: &str,
-        slug: &str,
-        catalog_id: &str,
-        credential: &SecretValue,
-        deadline: Instant,
-    ) -> Result<GitHubConnection, ServiceConnectionError> {
-        let detail = self
-            .transport()
-            .github_detail(credential.expose(), id, slug, catalog_id, deadline)
-            .await?;
-        let manage_url = self
-            .browser_origin
-            .join(&format!("/keys/{}", detail.id))
-            .expect("validated connection ID");
-        let active_oauth = detail.state == GitHubEvidenceState::Active;
-        Ok(GitHubConnection {
-            id: detail.id,
-            label: detail.label,
-            granted_scopes: detail.granted_scopes,
-            manage_url: manage_url.to_string(),
-            account: None,
-            active_oauth,
-            state: match detail.state {
-                GitHubEvidenceState::Inactive => GitHubConnectionState::Inactive,
-                GitHubEvidenceState::Active => GitHubConnectionState::Active,
-                GitHubEvidenceState::Unknown => GitHubConnectionState::Unknown,
-            },
-            source: GitHubConnectionSource::Unknown,
+        Ok(VerifiedGitHubConnection {
+            manage_url: self.github_manage_url(&scope.connection_id),
+            connection_id: scope.connection_id,
+            catalog_id: scope.catalog_id,
         })
     }
-}
 
-fn default_binding(rows: &[protocol::UserServiceRow], catalog_id: &str) -> Binding {
-    match github_default_binding(GITHUB_SERVICE, catalog_id, rows) {
-        GitHubDefaultBinding::Exact(id) => Binding::Exact(id.to_owned()),
-        GitHubDefaultBinding::Missing => Binding::Missing,
-        GitHubDefaultBinding::Unverified => Binding::Unverified,
+    fn github_manage_url(&self, id: &str) -> String {
+        self.browser_origin
+            .join(&format!("/keys/{id}"))
+            .expect("validated connection ID")
+            .to_string()
     }
-}
-
-fn exact_github_row<'a>(
-    connection_id: &str,
-    catalog_id: &str,
-    rows: &'a [UserServiceRow],
-) -> Result<&'a UserServiceRow, ServiceConnectionError> {
-    github_exact_binding(connection_id, catalog_id, rows)
 }

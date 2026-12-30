@@ -1,6 +1,7 @@
 use super::*;
-use cma_trigger::nyxid::github::repository::{
-    GitHubRepositoryEvidence, GitHubRepositoryRequest, GitHubScopeObservation,
+use cma_trigger::nyxid::github::{
+    repository::{GitHubRepositoryEvidence, GitHubRepositoryRequest},
+    verification::{GitHubOwnerRepositoryEvidence, GitHubOwnerRepositoryRequest},
 };
 use layer1_public::rest::AgentLifecycleRepository;
 
@@ -32,13 +33,23 @@ impl NyxidServiceConnectionBroker {
         let deadline = Instant::now() + PROVIDER_HTTP_TIMEOUT;
         timeout_at(deadline, async {
             let credential = self.credential(owner).await?;
-            let (catalog_id, rows) = self.github_source(&credential, deadline).await?;
-            let row = exact_github_row(connection_id, &catalog_id, &rows)?;
-            let detail = self
-                .github_detail(connection_id, &row.slug, &catalog_id, &credential, deadline)
+            let scope = self
+                .transport()
+                .github_owner_scope(
+                    credential.expose(),
+                    GITHUB_SERVICE,
+                    connection_id,
+                    Some(need == GitHubRepositoryNeed::PublicRepositoryWrite),
+                    deadline,
+                )
                 .await?;
-            self.observe_scope(&credential, &catalog_id, &detail, need, deadline)
-                .await
+            Ok::<_, ServiceConnectionError>(if scope.satisfied {
+                GitHubScopeCheck::ScopeSatisfied {
+                    connection_id: scope.connection_id,
+                }
+            } else {
+                self.github_insufficient_scope(scope.connection_id, need)
+            })
         })
         .await
         .ok()
@@ -46,39 +57,16 @@ impl NyxidServiceConnectionBroker {
         .unwrap_or(GitHubScopeCheck::VerificationUnavailable)
     }
 
-    pub(super) async fn observe_scope(
+    fn github_insufficient_scope(
         &self,
-        credential: &SecretValue,
-        catalog_id: &str,
-        detail: &GitHubConnection,
+        connection_id: String,
         need: GitHubRepositoryNeed,
-        deadline: Instant,
-    ) -> Result<GitHubScopeCheck, ServiceConnectionError> {
-        let satisfied = self
-            .transport()
-            .github_live_scope(
-                credential.expose(),
-                catalog_id,
-                GitHubScopeObservation {
-                    connection_id: &detail.id,
-                    active_oauth: detail.active_oauth,
-                    scopes: detail.granted_scopes.as_deref(),
-                },
-                need == GitHubRepositoryNeed::PublicRepositoryWrite,
-                deadline,
-            )
-            .await?;
-        Ok::<_, ServiceConnectionError>(if satisfied {
-            GitHubScopeCheck::ScopeSatisfied {
-                connection_id: detail.id.clone(),
-            }
-        } else {
-            GitHubScopeCheck::InsufficientScope {
-                connection_id: detail.id.clone(),
-                required_scope: required_scope(need),
-                manage_url: detail.manage_url.clone(),
-            }
-        })
+    ) -> GitHubScopeCheck {
+        GitHubScopeCheck::InsufficientScope {
+            manage_url: self.github_manage_url(&connection_id),
+            connection_id,
+            required_scope: required_scope(need),
+        }
     }
 
     pub(in crate::trigger) async fn verify_github_repository(
@@ -91,61 +79,47 @@ impl NyxidServiceConnectionBroker {
         let deadline = Instant::now() + PROVIDER_HTTP_TIMEOUT;
         timeout_at(deadline, async {
             let credential = self.credential(owner).await?;
-            let (catalog_id, rows) = self.github_source(&credential, deadline).await?;
-            let id = match retained_connection.or(repository.connection_id.as_deref()) {
-                Some(id) if valid_browser_id(id) => id.to_owned(),
-                Some(_) => return Err(malformed()),
-                None => match default_binding(&rows, &catalog_id) {
-                    Binding::Exact(id) if valid_browser_id(&id) => id,
-                    Binding::Missing => {
-                        return Ok(GitHubRepositoryCheck::Scope(
-                            GitHubScopeCheck::MissingConnection,
-                        ));
-                    }
-                    _ => return Err(malformed()),
-                },
-            };
-            let row = exact_github_row(&id, &catalog_id, &rows)?;
-            let detail = self
-                .github_detail(&id, &row.slug, &catalog_id, &credential, deadline)
-                .await?;
             let need = repository
                 .operation
                 .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
-            let evidence = self
+            let observed = self
                 .transport()
-                .github_repository_evidence(
+                .github_owner_repository(
                     credential.expose(),
-                    &catalog_id,
-                    GitHubScopeObservation {
-                        connection_id: &detail.id,
-                        active_oauth: detail.active_oauth,
-                        scopes: detail.granted_scopes.as_deref(),
-                    },
+                    GITHUB_SERVICE,
                     need == GitHubRepositoryNeed::PublicRepositoryWrite,
-                    GitHubRepositoryRequest {
-                        url: &repository.url,
-                        reference: repository.reference.as_deref(),
-                        pinned_commit,
+                    GitHubOwnerRepositoryRequest {
+                        retained_connection,
+                        requested_connection: repository.connection_id.as_deref(),
+                        repository: GitHubRepositoryRequest {
+                            url: &repository.url,
+                            reference: repository.reference.as_deref(),
+                            pinned_commit,
+                        },
                     },
                     deadline,
                 )
                 .await?;
+            let GitHubOwnerRepositoryEvidence::Observed {
+                connection_id,
+                evidence,
+            } = observed
+            else {
+                return Ok(GitHubRepositoryCheck::Scope(
+                    GitHubScopeCheck::MissingConnection,
+                ));
+            };
             Ok(match evidence {
                 GitHubRepositoryEvidence::Verified { commit, repository } => {
                     GitHubRepositoryCheck::Verified(VerifiedGitHubRepository {
-                        connection_id: id,
+                        connection_id,
                         commit,
                         repository,
                     })
                 }
-                GitHubRepositoryEvidence::InsufficientScope => {
-                    GitHubRepositoryCheck::Scope(GitHubScopeCheck::InsufficientScope {
-                        connection_id: detail.id,
-                        required_scope: required_scope(need),
-                        manage_url: detail.manage_url,
-                    })
-                }
+                GitHubRepositoryEvidence::InsufficientScope => GitHubRepositoryCheck::Scope(
+                    self.github_insufficient_scope(connection_id, need),
+                ),
                 GitHubRepositoryEvidence::RepositoryUnavailable => {
                     GitHubRepositoryCheck::RepositoryUnavailable
                 }

@@ -45,29 +45,23 @@ impl NyxidServiceConnectionBroker {
         };
         let connections = connections
             .into_iter()
-            .map(|connection| {
-                let manage_url = self
-                    .browser_origin
-                    .join(&format!("/keys/{}", connection.detail.id))
-                    .expect("validated connection ID");
-                GitHubConnection {
-                    id: connection.detail.id,
-                    label: connection.detail.label,
-                    granted_scopes: connection.detail.granted_scopes,
-                    manage_url: manage_url.to_string(),
-                    account: connection.account,
-                    active_oauth: connection.detail.state == GitHubEvidenceState::Active,
-                    state: match connection.detail.state {
-                        GitHubEvidenceState::Active => GitHubConnectionState::Active,
-                        GitHubEvidenceState::Inactive => GitHubConnectionState::Inactive,
-                        GitHubEvidenceState::Unknown => GitHubConnectionState::Unknown,
-                    },
-                    source: match connection.source {
-                        GitHubChoiceSource::Personal => GitHubConnectionSource::Personal,
-                        GitHubChoiceSource::Organization => GitHubConnectionSource::Organization,
-                        GitHubChoiceSource::Unknown => GitHubConnectionSource::Unknown,
-                    },
-                }
+            .map(|connection| GitHubConnection {
+                manage_url: self.github_manage_url(&connection.detail.id),
+                id: connection.detail.id,
+                label: connection.detail.label,
+                granted_scopes: connection.detail.granted_scopes,
+                account: connection.account,
+                active_oauth: connection.detail.state == GitHubEvidenceState::Active,
+                state: match connection.detail.state {
+                    GitHubEvidenceState::Active => GitHubConnectionState::Active,
+                    GitHubEvidenceState::Inactive => GitHubConnectionState::Inactive,
+                    GitHubEvidenceState::Unknown => GitHubConnectionState::Unknown,
+                },
+                source: match connection.source {
+                    GitHubChoiceSource::Personal => GitHubConnectionSource::Personal,
+                    GitHubChoiceSource::Organization => GitHubConnectionSource::Organization,
+                    GitHubChoiceSource::Unknown => GitHubConnectionSource::Unknown,
+                },
             })
             .collect();
         Ok((binding, connections))
