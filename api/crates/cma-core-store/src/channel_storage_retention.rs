@@ -62,6 +62,9 @@ mod contract_tests {
     fn retained_root_selector_and_null_marker_are_exact() {
         assert!(!has_marker(&doc! { "channel_child_cleanup": true }));
         assert!(has_marker(&doc! { "channel_history_seal": null }));
+        assert!(!has_marker(
+            &doc! { "channel_history_seal_sha256": "fixture" }
+        ));
         assert_eq!(
             root_allocation_filter(),
             doc! { "$or": [
