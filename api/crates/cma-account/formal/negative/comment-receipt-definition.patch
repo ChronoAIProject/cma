@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn comment_receipt_rule(author: String, body: String, removed_subject: bool, deleted_author: &str, result: (String, String)) -> bool {
+-    &&& (removed_subject ==> result.0@ == deleted_author@ && result.1@.len() == 0)
++    &&& (removed_subject ==> result.0@ == deleted_author@)
+     &&& (!removed_subject ==> result == (author, body))

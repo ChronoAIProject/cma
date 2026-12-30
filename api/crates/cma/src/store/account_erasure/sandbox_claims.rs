@@ -24,12 +24,9 @@ use mongodb::{
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(in crate::store) const FIELD: &str = "account_erasure_claim_v1";
-
-pub(in crate::store) fn without_claim(mut filter: Document) -> Document {
-    filter.insert(FIELD, doc! {"$exists": false});
-    filter
-}
+pub(in crate::store) use cma_account::sandbox_claims::{
+    without_sandbox_claim as without_claim, SANDBOX_CLAIM_FIELD as FIELD,
+};
 
 pub(super) fn exact(claim: &Document) -> Document {
     doc! {"$eq": claim, "$not": {"$type": "array"}}
@@ -86,7 +83,7 @@ pub(super) async fn confirm_page(
             }
             let mut filter = guards::retired_sandbox_fence(row, &sandbox)?;
             filter.insert(ledger_collection_progress::MARKER, doc! {"$exists": false});
-            channel_storage_retention::exclude_markers(&mut filter);
+            cma_account::sandbox_claims::exclude_markers(&mut filter);
             filter.insert(
                 "$or",
                 vec![without_claim(doc! {}), doc! {FIELD: exact(&claim)}],

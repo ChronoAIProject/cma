@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -189,3 +189,3 @@
+         None => DecodedReceipt::Malformed,
+-        Some((_, false)) => DecodedReceipt::InconsistentIdentity,
++        Some((_, false)) => DecodedReceipt::Malformed,
+         Some((receipt, true)) => DecodedReceipt::Read(receipt),

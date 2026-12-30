@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -487,3 +487,3 @@
+ pub fn erasure_owner_session_matches(requester: &str, session_subject: Option<&str>) -> bool {
+-    matches!(session_subject, Some(subject) if subject == requester)
++    session_subject.is_some()
+ }

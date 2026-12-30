@@ -1,0 +1,7 @@
+--- a/src/event_policy.rs
++++ b/src/event_policy.rs
+@@ -31,3 +31,3 @@
+         deletion_id: id,
+-        separator: ":",
++        separator: "-",
+         sequence: event_sequence_decimal(sequence, 20),

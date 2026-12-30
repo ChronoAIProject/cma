@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -131,3 +131,3 @@
+     &&& (result.is_none() <==> current as int + 1 >= order.len())
+-    &&& (result.is_some() ==> result->Some_0 == order[current as int + 1])
++    &&& (result.is_some() && order[0] != order[1] ==> result->Some_0 == order[current as int + 1])
+ }

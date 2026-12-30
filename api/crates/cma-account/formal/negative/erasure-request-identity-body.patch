@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -510,3 +510,3 @@
+         subject: Some(subject),
+-        active_subject_hash: Some(digest.as_str().to_owned()),
++        active_subject_hash: None,
+         subject_hash: digest,

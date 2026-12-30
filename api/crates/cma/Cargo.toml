@@ -93,6 +93,9 @@ cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
 
+[dependencies.cma-account]
+workspace = true
+
 [dependencies.cma-core-store]
 path = "../cma-core-store"
 

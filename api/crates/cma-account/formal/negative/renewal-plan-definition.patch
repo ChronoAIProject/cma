@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -50,3 +50,3 @@
+         RenewalPlan::Lost => lease_lost,
+-        RenewalPlan::Refused(error) => outcome.is_err() && !lease_lost && outcome->Err_0.0 == error,
++        RenewalPlan::Refused(error) => outcome.is_err() && outcome->Err_0.0 == error,
+     }

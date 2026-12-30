@@ -7,7 +7,7 @@ use crate::store::account_deletions::{MongoAccountDeletionStore, PROGRESS};
 use crate::store::account_erasure::tests::database;
 use futures_util::TryStreamExt as _;
 use layer2_core::account_deletion::{
-    AccountDeletionError, AccountDeletionStatus, AccountDeletionStore,
+    AccountDeletionStatus, AccountDeletionStore, ReceiptStoreError as AccountDeletionError,
 };
 use mongodb::bson::{doc, Document};
 

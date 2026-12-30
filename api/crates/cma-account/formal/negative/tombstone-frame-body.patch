@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -695,3 +695,3 @@
+     scrub_inventory(inventory);
+-    *status = AccountDeletionStatus::Completed;
++    *status = AccountDeletionStatus::Blocked;
+     completed_erasure(
