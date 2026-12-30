@@ -11,4 +11,9 @@ pub open spec fn stop_effect_matches_result(authority: StopAuthority, observed: 
     result == (hierarchy && custody && stopped)
 }
 
+pub open spec fn stop_runtime_evidence_result(generation: u64, boot: &str, home: &str, result: bool) -> bool {
+    let has_runtime = generation != 0 && boot@.len() > 0;
+    result == (has_runtime && home@.len() > 0)
+}
+
 }

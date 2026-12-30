@@ -6,11 +6,15 @@ use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::sandbox_transactions::stop_settlement::{
+    stop_effect_matches, stop_runtime_evidence_complete, StopAuthority, StopEffect,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox};
+use layer3_adapter::wire::v4::{MutationProvenance, StopAgentResponse};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
@@ -19,6 +23,36 @@ use crate::store::agent_control_transaction::restart::plan::read_rollback_stop_e
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 pub(in crate::store) const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
+
+pub(in crate::store) fn matches_stop_effect(
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    provenance: &MutationProvenance,
+    response: &StopAgentResponse,
+) -> bool {
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("stop_agent");
+    stop_effect_matches(
+        StopAuthority {
+            sandbox: agent.sandbox_id.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            origin_fence: lease.originating_fence(),
+            write_fence: lease.op_fence,
+            effect: effect.as_str(),
+            agent: agent.id.as_str(),
+        },
+        StopEffect {
+            sandbox: &provenance.runtime.sandbox_id,
+            workspace: provenance.workspace_id.as_deref(),
+            origin_fence: provenance.originating_fence,
+            authority_fence: response.authority_fence,
+            effect: &response.receipt.rt_op_id,
+            slot: response.receipt.slot.as_str(),
+            live_processes: response.receipt.live_processes,
+        },
+    )
+}
 
 pub(in crate::store) async fn observe_owner_stop_receipt(
     store: &MongoSandboxStore,
@@ -57,23 +91,14 @@ impl OwnerStopAcknowledgement {
             return Err(SandboxStoreError::Conflict);
         };
         let runtime = &provenance.runtime;
-        let expected_effect = lease
-            .effect_keys(agent.id.as_str())
-            .supervisor_operation_key("stop_agent");
         if lease.op_kind != MajorOpKind::StopAgent
             || lease.phase != OpExecPhase::Executing
-            || lease.originating_fence() == 0
-            || lease.originating_fence() > lease.op_fence
-            || response.authority_fence != lease.op_fence
-            || provenance.originating_fence != lease.originating_fence()
-            || response.receipt.rt_op_id != expected_effect.as_str()
-            || response.receipt.slot.0 != agent.id.as_str()
-            || response.receipt.live_processes != 0
-            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-            || runtime.sandbox_id != agent.sandbox_id.as_str()
-            || runtime.generation == 0
-            || runtime.boot_id.is_empty()
-            || runtime.home_identity.is_empty()
+            || !matches_stop_effect(agent, lease, provenance, response)
+            || !stop_runtime_evidence_complete(
+                runtime.generation,
+                &runtime.boot_id,
+                &runtime.home_identity,
+            )
             || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);

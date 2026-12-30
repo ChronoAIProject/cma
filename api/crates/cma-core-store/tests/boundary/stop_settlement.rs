@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_transactions::stop_settlement::{
-    stop_effect_matches, StopAuthority, StopEffect,
+    stop_effect_matches, stop_runtime_evidence_complete, StopAuthority, StopEffect,
 };
 
 #[test]
@@ -71,4 +71,12 @@ fn stop_accepts_only_an_exact_zero_process_receipt() {
             },
         ));
     }
+}
+
+#[test]
+fn durable_stop_requires_generation_boot_and_home() {
+    assert!(stop_runtime_evidence_complete(1, "boot", "home"));
+    assert!(!stop_runtime_evidence_complete(0, "boot", "home"));
+    assert!(!stop_runtime_evidence_complete(1, "", "home"));
+    assert!(!stop_runtime_evidence_complete(1, "boot", ""));
 }

@@ -1,8 +1,5 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
-use cma_core_store::sandbox_transactions::stop_settlement::{
-    stop_effect_matches, StopAuthority, StopEffect,
-};
 use layer2_core::sandbox::AgentLogKind;
 
 fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
@@ -71,7 +68,8 @@ impl MongoSandboxStore {
         use crate::store::{
             agent_control_lineage::{fence_control_lineage, matches_retained_runtime},
             agent_control_receipt::{
-                settlement_predicate, OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,
+                matches_stop_effect, settlement_predicate, OwnerStopAcknowledgement,
+                OWNER_STOP_ACKNOWLEDGEMENT,
             },
             agent_control_transaction::restart_publication::{self, PublicationError},
             agent_log_integrity::AppendCapacity,
@@ -109,28 +107,7 @@ impl MongoSandboxStore {
         else {
             return Err(SandboxStoreError::Conflict);
         };
-        let effect = lease
-            .effect_keys(agent.id.as_str())
-            .supervisor_operation_key("stop_agent");
-        if !stop_effect_matches(
-            StopAuthority {
-                sandbox: agent.sandbox_id.as_str(),
-                workspace: agent.workspace_id.as_str(),
-                origin_fence: lease.originating_fence(),
-                write_fence: lease.op_fence,
-                effect: effect.as_str(),
-                agent: agent.id.as_str(),
-            },
-            StopEffect {
-                sandbox: &provenance.runtime.sandbox_id,
-                workspace: provenance.workspace_id.as_deref(),
-                origin_fence: provenance.originating_fence,
-                authority_fence: response.authority_fence,
-                effect: &response.receipt.rt_op_id,
-                slot: response.receipt.slot.as_str(),
-                live_processes: response.receipt.live_processes,
-            },
-        )
+        if !matches_stop_effect(agent, lease, provenance, response)
             || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);

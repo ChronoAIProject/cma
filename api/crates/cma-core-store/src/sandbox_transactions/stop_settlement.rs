@@ -43,3 +43,9 @@ pub fn stop_effect_matches(authority: StopAuthority<'_>, observed: StopEffect<'_
         && observed.slot == authority.agent
         && observed.live_processes == 0
 }
+
+/// Require the persisted runtime coordinates used to qualify a later replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_runtime_evidence_result(generation, boot, home, result)))]
+pub fn stop_runtime_evidence_complete(generation: u64, boot: &str, home: &str) -> bool {
+    generation > 0 && !boot.is_empty() && !home.is_empty()
+}

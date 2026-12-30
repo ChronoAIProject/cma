@@ -195,6 +195,7 @@ items = [
     "sandbox_transactions::stop_settlement::StopEffect::slot",
     "sandbox_transactions::stop_settlement::StopEffect::live_processes",
     "sandbox_transactions::stop_settlement::stop_effect_matches",
+    "sandbox_transactions::stop_settlement::stop_runtime_evidence_complete",
 ]
 
 [[package.metadata.cma.does_not]]
