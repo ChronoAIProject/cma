@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::{atomic::AtomicBool, Arc};
 
 use cma_operation_runner::ownership::{
-    local_renewal, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
+    local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -175,15 +175,18 @@ impl Authority {
 
     /// Keep one heartbeat interval for publishing and delivering a new prompt.
     /// This never extends ownership or shortens a receiver's existing lease.
+    // formal: blocked — Sample the live owner and optional member deadline before comparing both to one Tokio time. | new_prompts_need_both_leases_without_revoking_existing_work
     pub fn can_start_prompt(&self) -> bool {
         let Some(owner) = self.established_deadline() else {
             return false;
         };
-        let until = self
+        let member = self
             .member_deadline
             .as_ref()
-            .map_or(owner, |member| owner.min(*member.lock().unwrap()));
-        until > Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS)
+            .map(|member| *member.lock().unwrap());
+        let cutoff =
+            Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS);
+        prompt_admitted(owner > cutoff, member.map(|until| until > cutoff))
     }
 
     // formal: blocked — The Tokio clock and watch sender sample and apply the local renewal. | local_renewal_cannot_revive_expired_or_revoked_authority

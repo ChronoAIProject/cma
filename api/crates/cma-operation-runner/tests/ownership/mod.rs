@@ -755,3 +755,14 @@ fn cleanup_history_keeps_the_latest_epoch_and_original_binding() {
         })
     );
 }
+
+#[test]
+fn prompt_requires_each_applicable_lease_past_the_heartbeat() {
+    use cma_operation_runner::ownership::prompt_admitted;
+    assert!(prompt_admitted(true, Some(true)));
+    assert!(prompt_admitted(true, None));
+    assert!(!prompt_admitted(true, Some(false)));
+    for member in [None, Some(false), Some(true)] {
+        assert!(!prompt_admitted(false, member));
+    }
+}

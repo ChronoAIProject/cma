@@ -294,4 +294,10 @@ pub open spec fn cleanup_history_result<Binding>(
     })
 }
 
+pub open spec fn prompt_admission_result(
+    owner_past_cutoff: bool, member_past_cutoff: Option<bool>, allowed: bool,
+) -> bool {
+    !allowed <==> !owner_past_cutoff || member_past_cutoff == Some(false)
+}
+
 }

@@ -809,3 +809,12 @@ pub fn cleanup_history_action<Binding: Copy>(
     }
     CleanupHistoryAction::RecordFailure(history)
 }
+
+/// A sampled deadline is past the cutoff only if it is strictly later
+/// than the same clock sample plus the heartbeat window.
+// Rule — Only a known owner lease and every applicable member lease may
+// admit a prompt, and each must strictly outlast the reserved heartbeat.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prompt_admission_result(owner_past_cutoff, member_past_cutoff, result)))]
+pub fn prompt_admitted(owner_past_cutoff: bool, member_past_cutoff: Option<bool>) -> bool {
+    owner_past_cutoff && !matches!(member_past_cutoff, Some(false))
+}

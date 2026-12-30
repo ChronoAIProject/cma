@@ -418,6 +418,7 @@ items = [
     "ownership::local_renewal",
     "ownership::missing_receiver_action",
     "ownership::owner_renewal_gate",
+    "ownership::prompt_admitted",
     "ownership::receiver_handshake_action",
     "ownership::receiver_registration_action",
     "ownership::renewal_admission",

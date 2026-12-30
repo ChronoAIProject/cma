@@ -422,4 +422,17 @@ pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u
     }
 }
 
+pub fn check_prompt_admission(owner_past_cutoff: bool, member_past_cutoff: Option<bool>) {
+    let member_at_limit = prompt_admitted(true, Some(false));
+    assert(!member_at_limit); // checks prompt_admission_result with check_prompt_admission in ownership::prompt_requires_each_applicable_lease_past_the_heartbeat
+    let both_past = prompt_admitted(true, Some(true));
+    assert(both_past);
+    let no_member = prompt_admitted(true, None);
+    assert(no_member);
+    let allowed = prompt_admitted(owner_past_cutoff, member_past_cutoff);
+    assert(!owner_past_cutoff ==> !allowed);
+    assert(member_past_cutoff == Some(false) ==> !allowed);
+    assert(owner_past_cutoff && member_past_cutoff != Some(false) ==> allowed);
+}
+
 }

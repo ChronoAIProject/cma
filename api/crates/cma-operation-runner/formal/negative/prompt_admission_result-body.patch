@@ -1,0 +1,8 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -818,3 +818,3 @@
+ pub fn prompt_admitted(owner_past_cutoff: bool, member_past_cutoff: Option<bool>) -> bool {
+-    owner_past_cutoff && !matches!(member_past_cutoff, Some(false))
+-}
++    owner_past_cutoff || !matches!(member_past_cutoff, Some(false))
++}
