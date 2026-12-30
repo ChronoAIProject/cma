@@ -147,6 +147,93 @@ pub(super) mod queries {
     }
 }
 
+pub(super) mod references {
+    use super::*;
+    use crate::store::{
+        agent_profiles, profile_pin_admission, sandbox_profiles, workspace_profiles,
+    };
+    use cma_platform::profiles::{
+        mongo_references::{self, PublicationPins, PublicationReferences},
+        publication_write::PublishError,
+        SandboxProfile, WorkspaceProfile,
+    };
+    use mongodb::Database;
+
+    struct Pins;
+
+    #[async_trait::async_trait]
+    impl PublicationPins for Pins {
+        async fn agent(
+            &self,
+            database: &Database,
+            id: &str,
+            revision: u32,
+            digest: &str,
+            session: &mut ClientSession,
+        ) -> mongodb::error::Result<bool> {
+            profile_pin_admission::agent(database, id, revision, Some(digest), session).await
+        }
+
+        async fn workspace(
+            &self,
+            database: &Database,
+            id: &str,
+            revision: u32,
+            digest: &str,
+            session: &mut ClientSession,
+        ) -> mongodb::error::Result<bool> {
+            profile_pin_admission::workspace(database, id, revision, Some(digest), session).await
+        }
+    }
+
+    fn sources<'a>(
+        store: &'a MongoProfileStore,
+        parent: &Collection<Document>,
+    ) -> PublicationReferences<'a> {
+        PublicationReferences {
+            agent_profiles: &store.agent_profiles,
+            agent_revisions: &store.agent_revisions,
+            workspace_profiles: &store.workspace_profiles,
+            workspace_revisions: &store.workspace_revisions,
+            sandbox_revisions: &store.sandbox_revisions,
+            database: store.client.database(&parent.namespace().db),
+            read_agent: agent_profiles::read_profile,
+            read_agent_revision: agent_profiles::read_revision,
+            read_workspace: workspace_profiles::read_profile,
+            read_workspace_revision: workspace_profiles::read_revision,
+            read_sandbox_revision: sandbox_profiles::read_revision,
+        }
+    }
+
+    pub(in crate::store) async fn workspace_references(
+        store: &MongoProfileStore,
+        parent: &WorkspaceProfile,
+        session: &mut ClientSession,
+    ) -> Result<(), PublishError> {
+        mongo_references::workspace_references(
+            &sources(store, &store.workspace_profiles),
+            &Pins,
+            parent,
+            session,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn sandbox_references(
+        store: &MongoProfileStore,
+        parent: &SandboxProfile,
+        session: &mut ClientSession,
+    ) -> Result<(), PublishError> {
+        mongo_references::sandbox_references(
+            &sources(store, &store.sandbox_profiles),
+            &Pins,
+            parent,
+            session,
+        )
+        .await
+    }
+}
+
 fn decode_agent(document: &Document) -> Result<ProfileAdminSummary, ProfileStoreError> {
     super::agent_profiles::read_profile(document).map(|profile| ProfileAdminSummary::from(&profile))
 }

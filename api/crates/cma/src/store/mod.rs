@@ -206,7 +206,7 @@ mod profile_mongo;
 #[cfg(test)]
 mod profile_operator_mongo_integration_tests;
 mod profile_pin_admission;
-mod profile_references;
+use profile_storage_adapter::references as profile_references;
 mod profile_storage_adapter;
 use profile_storage_adapter::queries as profiles;
 pub(crate) mod request_limits;

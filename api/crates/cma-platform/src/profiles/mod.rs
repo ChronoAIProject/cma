@@ -19,6 +19,7 @@ mod marketplace;
 pub mod mongo_documents;
 pub mod mongo_operator;
 pub mod mongo_profiles;
+pub mod mongo_references;
 pub mod operator_inventory;
 pub mod operator_retirement;
 pub mod page_reads;

@@ -1,37 +1,75 @@
-//! Transactional reads of protected exact-pin evidence; admission policy lives in Core.
+//! Transactional reads of protected exact-pin evidence for profile publication.
 
 use std::collections::BTreeSet;
 
-use layer2_core::profiles::references::{
+use super::references::{
     reference_is_readable, verify_agent_revision, verify_workspace_revision, InheritedReferences,
 };
-use layer2_core::profiles::{ProfileError, ProfileStoreError, SandboxProfile, WorkspaceProfile};
+use super::{
+    AgentProfile, AgentProfileRevision, ProfileError, ProfileStoreError, SandboxProfile,
+    SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRevision,
+};
 use mongodb::bson::{doc, Document};
-use mongodb::{ClientSession, Collection};
+use mongodb::{ClientSession, Collection, Database};
 
-use super::profiles::PublishError;
-use super::sandbox_mongo::MongoProfileStore;
+use super::publication_write::PublishError;
 
-pub(super) async fn workspace_references(
-    store: &MongoProfileStore,
+/// The active transaction supplies the pin fence and its typed decoders.
+pub struct PublicationReferences<'a> {
+    pub agent_profiles: &'a Collection<Document>,
+    pub agent_revisions: &'a Collection<Document>,
+    pub workspace_profiles: &'a Collection<Document>,
+    pub workspace_revisions: &'a Collection<Document>,
+    pub sandbox_revisions: &'a Collection<Document>,
+    pub database: Database,
+    pub read_agent: fn(&Document) -> Result<AgentProfile, ProfileStoreError>,
+    pub read_agent_revision: fn(&Document) -> Result<AgentProfileRevision, ProfileStoreError>,
+    pub read_workspace: fn(&Document) -> Result<WorkspaceProfile, ProfileStoreError>,
+    pub read_workspace_revision:
+        fn(&Document) -> Result<WorkspaceProfileRevision, ProfileStoreError>,
+    pub read_sandbox_revision: fn(&Document) -> Result<SandboxProfileRevision, ProfileStoreError>,
+}
+
+/// Admission verifies lifecycle fences through the same MongoDB transaction.
+#[async_trait::async_trait]
+pub trait PublicationPins: Sync {
+    async fn agent(
+        &self,
+        database: &Database,
+        id: &str,
+        revision: u32,
+        digest: &str,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool>;
+
+    async fn workspace(
+        &self,
+        database: &Database,
+        id: &str,
+        revision: u32,
+        digest: &str,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool>;
+}
+
+// formal: core — Read immutable provenance, then check each exact child revision and its transactional fence. | rules::profile_reference_readable
+pub async fn workspace_references(
+    store: &PublicationReferences<'_>,
+    pins: &impl PublicationPins,
     parent: &WorkspaceProfile,
     session: &mut ClientSession,
 ) -> Result<(), PublishError> {
-    let database = store
-        .client
-        .database(&store.workspace_profiles.namespace().db);
     let mut inherited = InheritedReferences::default();
     if let Some(source) = &parent.forked_from {
         let document = find(
-            &store.workspace_revisions,
+            store.workspace_revisions,
             doc! {
                 "profile_id": source.id.as_str(), "revision": i64::from(source.revision),
             },
             session,
         )
         .await?;
-        let revision =
-            super::workspace_profiles::read_revision(&document).map_err(PublishError::Domain)?;
+        let revision = (store.read_workspace_revision)(&document).map_err(PublishError::Domain)?;
         inherited
             .inherit_workspace(parent, &revision)
             .map_err(PublishError::Domain)?;
@@ -44,21 +82,20 @@ pub(super) async fn workspace_references(
         .await
         .map_err(PublishError::Driver)?;
     while let Some(document) = cursor.next(&mut *session).await {
-        let revision =
-            super::workspace_profiles::read_revision(&document.map_err(PublishError::Driver)?)
-                .map_err(PublishError::Domain)?;
+        let revision = (store.read_workspace_revision)(&document.map_err(PublishError::Driver)?)
+            .map_err(PublishError::Domain)?;
         inherited
             .inherit_workspace(parent, &revision)
             .map_err(PublishError::Domain)?;
     }
     for reference in &parent.draft.agent_profiles {
         let document = find(
-            &store.agent_profiles,
+            store.agent_profiles,
             doc! { "_id": reference.id.as_str() },
             session,
         )
         .await?;
-        let child = super::agent_profiles::read_profile(&document).map_err(PublishError::Domain)?;
+        let child = (store.read_agent)(&document).map_err(PublishError::Domain)?;
         if !reference_is_readable(
             &parent.owner,
             &child.owner,
@@ -71,25 +108,25 @@ pub(super) async fn workspace_references(
             ));
         }
         let document = find(
-            &store.agent_revisions,
+            store.agent_revisions,
             doc! {
                 "profile_id": reference.id.as_str(), "revision": i64::from(reference.revision),
             },
             session,
         )
         .await?;
-        let revision =
-            super::agent_profiles::read_revision(&document).map_err(PublishError::Domain)?;
+        let revision = (store.read_agent_revision)(&document).map_err(PublishError::Domain)?;
         verify_agent_revision(reference, &revision).map_err(PublishError::Domain)?;
-        if !super::profile_pin_admission::agent(
-            &database,
-            reference.id.as_str(),
-            reference.revision,
-            Some(&revision.digest),
-            session,
-        )
-        .await
-        .map_err(PublishError::Driver)?
+        if !pins
+            .agent(
+                &store.database,
+                reference.id.as_str(),
+                reference.revision,
+                &revision.digest,
+                session,
+            )
+            .await
+            .map_err(PublishError::Driver)?
         {
             return Err(PublishError::Domain(
                 ProfileStoreError::ReferenceUnavailable,
@@ -99,26 +136,24 @@ pub(super) async fn workspace_references(
     Ok(())
 }
 
-pub(super) async fn sandbox_references(
-    store: &MongoProfileStore,
+// formal: open — BTreeSet insertion still decides duplicate workspace names after the verified visibility and exact-pin checks. | rules::profile_reference_readable
+pub async fn sandbox_references(
+    store: &PublicationReferences<'_>,
+    pins: &impl PublicationPins,
     parent: &SandboxProfile,
     session: &mut ClientSession,
 ) -> Result<(), PublishError> {
-    let database = store
-        .client
-        .database(&store.sandbox_profiles.namespace().db);
     let mut inherited = InheritedReferences::default();
     if let Some(source) = &parent.forked_from {
         let document = find(
-            &store.sandbox_revisions,
+            store.sandbox_revisions,
             doc! {
                 "profile_id": source.id.as_str(), "revision": i64::from(source.revision),
             },
             session,
         )
         .await?;
-        let revision =
-            super::sandbox_profiles::read_revision(&document).map_err(PublishError::Domain)?;
+        let revision = (store.read_sandbox_revision)(&document).map_err(PublishError::Domain)?;
         inherited
             .inherit_sandbox(parent, &revision)
             .map_err(PublishError::Domain)?;
@@ -131,9 +166,8 @@ pub(super) async fn sandbox_references(
         .await
         .map_err(PublishError::Driver)?;
     while let Some(document) = cursor.next(&mut *session).await {
-        let revision =
-            super::sandbox_profiles::read_revision(&document.map_err(PublishError::Driver)?)
-                .map_err(PublishError::Domain)?;
+        let revision = (store.read_sandbox_revision)(&document.map_err(PublishError::Driver)?)
+            .map_err(PublishError::Domain)?;
         inherited
             .inherit_sandbox(parent, &revision)
             .map_err(PublishError::Domain)?;
@@ -141,13 +175,12 @@ pub(super) async fn sandbox_references(
     let mut names = BTreeSet::new();
     for reference in &parent.draft.workspace_profiles {
         let document = find(
-            &store.workspace_profiles,
+            store.workspace_profiles,
             doc! { "_id": reference.id.as_str() },
             session,
         )
         .await?;
-        let child =
-            super::workspace_profiles::read_profile(&document).map_err(PublishError::Domain)?;
+        let child = (store.read_workspace)(&document).map_err(PublishError::Domain)?;
         if !reference_is_readable(
             &parent.owner,
             &child.owner,
@@ -160,25 +193,25 @@ pub(super) async fn sandbox_references(
             ));
         }
         let document = find(
-            &store.workspace_revisions,
+            store.workspace_revisions,
             doc! {
                 "profile_id": reference.id.as_str(), "revision": i64::from(reference.revision),
             },
             session,
         )
         .await?;
-        let revision =
-            super::workspace_profiles::read_revision(&document).map_err(PublishError::Domain)?;
+        let revision = (store.read_workspace_revision)(&document).map_err(PublishError::Domain)?;
         verify_workspace_revision(reference, &revision).map_err(PublishError::Domain)?;
-        if !super::profile_pin_admission::workspace(
-            &database,
-            reference.id.as_str(),
-            reference.revision,
-            Some(&revision.digest),
-            session,
-        )
-        .await
-        .map_err(PublishError::Driver)?
+        if !pins
+            .workspace(
+                &store.database,
+                reference.id.as_str(),
+                reference.revision,
+                &revision.digest,
+                session,
+            )
+            .await
+            .map_err(PublishError::Driver)?
         {
             return Err(PublishError::Domain(
                 ProfileStoreError::ReferenceUnavailable,
@@ -193,6 +226,7 @@ pub(super) async fn sandbox_references(
     Ok(())
 }
 
+// formal: no decision — Read the supplied session filter and translate a missing row into the reference error.
 async fn find(
     collection: &Collection<Document>,
     filter: Document,
