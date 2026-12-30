@@ -1,8 +1,18 @@
 //! Decisions for an effect attempt under a fenced deadline.
 
 mod context;
+mod driver;
 
-pub use context::{OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget};
+pub use context::{
+    projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,
+    QuiescenceTarget,
+};
+pub use driver::{
+    constructed, native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed,
+    ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence,
+    QuiescenceProof, RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,
+    RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+};
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
