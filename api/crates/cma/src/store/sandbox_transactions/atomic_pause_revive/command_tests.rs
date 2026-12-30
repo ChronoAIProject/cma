@@ -1136,9 +1136,22 @@ async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
         .unwrap()
     };
     let expected: Vec<_> = (0..MAX_SANDBOX_LIFECYCLE_AGENTS).map(make_row).collect();
-    store.agents.insert_many(expected.clone()).await.unwrap();
     let filter = doc! {"sandbox_id": sandbox.id.as_str(), "status": "ready"};
     let mut session = client.start_session().await.unwrap();
+    let mut malformed = make_row(0);
+    malformed.insert("_id", Bson::Int32(42));
+    store.agents.insert_one(malformed).await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    assert!(matches!(
+        store.try_retained_agents_in_scope(&mut scope, filter.clone()).await,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    scope.release().abort_guarded().await.unwrap();
+    assert_eq!(
+        store.agents.delete_one(doc! {"_id": 42}).await.unwrap().deleted_count,
+        1,
+    );
+    store.agents.insert_many(expected.clone()).await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
         store
