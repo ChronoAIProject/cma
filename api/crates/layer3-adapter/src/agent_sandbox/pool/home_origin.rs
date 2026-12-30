@@ -3,8 +3,8 @@ use super::{
     rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
 };
 use crate::{HomeVolumeRequest, RuntimeImage};
+pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// Physical identities frozen on the Claim and Sandbox before runtime admission.
 /// Legacy adoption also records this on the detached PVC; native VCT homes keep
@@ -123,23 +123,6 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
 pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
     let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
     Ok(format!("cma-claim-{}", &digest[..48]))
-}
-
-/// Deterministic Warm Pool v2 `SandboxClaim` resource name (`cma-claim-<48-hex>`).
-///
-/// The 48-hex suffix is byte-for-byte identical to `WP-0`'s
-/// `layer2_core::operation_keys::DeterministicKeyTree::pool_claim_name`
-/// (length-framed SHA-256 with domain prefix `b"cma:v2:pool-claim:"`).
-pub fn v2_claim_name(deployment: &str, sandbox_id: &str, generation: u64) -> String {
-    let generation = generation.to_string();
-    let mut digest = Sha256::new();
-    digest.update(b"cma:v2:pool-claim:");
-    for part in [deployment, sandbox_id, generation.as_str()] {
-        digest.update((part.len() as u64).to_be_bytes());
-        digest.update(part.as_bytes());
-    }
-    let hex = format!("{:x}", digest.finalize());
-    format!("cma-claim-{}", &hex[..48])
 }
 
 #[cfg(test)]

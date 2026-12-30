@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -104,3 +104,3 @@
+     fn default() -> Self {
+-        Self::new(800, 700, 5, 15, 120).expect("the shipped pressure policy is valid")
++        Self::new(800, 700, 5, 15, 121).expect("the shipped pressure policy is valid")
+     }

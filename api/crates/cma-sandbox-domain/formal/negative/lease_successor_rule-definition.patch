@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -35,3 +35,3 @@
+             &&& rules::admission_terms_text(prior, op, kind, member, now, Some((facts.2, facts.5, facts.6)))
+-            &&& facts.0 == op && facts.1 == kind && facts.3 is None
++            &&& facts.0 == op && facts.1 == kind
+             &&& facts.4 == member && facts.7 is Executing

@@ -1,0 +1,7 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -73,3 +73,3 @@
+         AgentlessWorkspace::InvalidIdentity => !same,
+-        AgentlessWorkspace::PendingWork => same && !complete,
++        AgentlessWorkspace::PendingWork => same && (!complete || settlement == WorkspaceSettlement::Removed(None)),
+         AgentlessWorkspace::MissingTime => same && complete && (settlement == WorkspaceSettlement::Ready(None) || settlement == WorkspaceSettlement::Removed(None)),

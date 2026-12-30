@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selector_spec.rs
++++ b/src/sandbox_metrics/selector_spec.rs
+@@ -32,3 +32,3 @@
+     if metric is VolumeCapacity || metric is VolumeUsed {
+-        path@ == "/metrics"@
++        path@ == "/metrics/resource"@
+     } else {

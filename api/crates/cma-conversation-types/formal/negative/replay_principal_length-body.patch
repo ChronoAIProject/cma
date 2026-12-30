@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_io/admission.rs
++++ b/src/sandbox/agent_io/admission.rs
+@@ -102,4 +102,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures replay_principal_length(bytes, r)))]
+ pub fn replay_principal_bytes_allowed(bytes: usize) -> bool {
+-    bytes != 0 && bytes <= 256
++    bytes != 0 && bytes < 256
+ }

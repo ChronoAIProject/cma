@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "models": {
+    "agent-op-lease": {
+      "owner": "cma",
+      "coverage": "api/tests/integration/models/agent-op-lease/coverage.json",
+      "cases": "api/tests/integration/models/agent-op-lease/cases.json",
+      "entry": "api/tests/integration/models/agent-op-lease/model/AgentOpLease.tla",
+      "anchor_match": "line-count",
+      "heap_mib": 768,
+      "workers": 1,
+      "timeout_seconds": 100,
+      "variant_prefixes": [
+        "break/",
+        "safe/"
+      ]
+    },
+    "create-allocation": {
+      "owner": "cma",
+      "coverage": "api/tests/integration/models/create-allocation/coverage.json",
+      "cases": "api/tests/integration/models/create-allocation/cases.json",
+      "entry": "api/tests/integration/models/create-allocation/model/CreateAllocation.tla",
+      "anchor_match": "function-line",
+      "heap_mib": 1300,
+      "workers": 1,
+      "timeout_seconds": 900
+    },
+    "op-lease": {
+      "owner": "layer2-core",
+      "coverage": "api/tests/integration/models/op-lease/coverage.json",
+      "cases": "api/tests/integration/models/op-lease/cases.json",
+      "entry": "api/tests/integration/models/op-lease/model/OpLease.tla",
+      "anchor_match": "normalized-span",
+      "heap_mib": 6144,
+      "workers": 4,
+      "timeout_seconds": 900,
+      "control_match": "covering",
+      "broader_constants": {
+        "Deaths": {
+          "FALSE": "TRUE"
+        }
+      }
+    },
+    "retire": {
+      "owner": "cma",
+      "coverage": "api/tests/integration/models/retire/coverage.json",
+      "cases": "api/tests/integration/models/retire/cases.json",
+      "entry": "api/tests/integration/models/retire/model/Retire.tla",
+      "anchor_match": "function-span",
+      "heap_mib": 768,
+      "workers": 1,
+      "timeout_seconds": 180,
+      "variant_prefixes": [
+        "break/",
+        "guard/"
+      ],
+      "violation_prefixes": [
+        "break/",
+        "guard/"
+      ]
+    },
+    "runtime-transition": {
+      "owner": "cma",
+      "coverage": "api/tests/integration/models/runtime-transition/coverage.json",
+      "cases": "api/tests/integration/models/runtime-transition/cases.json",
+      "entry": "api/tests/integration/models/runtime-transition/model/RuntimeTransition.tla",
+      "anchor_match": "normalized-span",
+      "heap_mib": 1024,
+      "workers": 1,
+      "timeout_seconds": 150,
+      "variant_prefixes": [
+        "break/"
+      ],
+      "violation_prefixes": [
+        "break/"
+      ]
+    }
+  }
+}

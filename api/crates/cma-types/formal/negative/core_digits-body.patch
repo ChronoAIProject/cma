@@ -1,0 +1,9 @@
+--- a/src/clock/calendar.rs
++++ b/src/clock/calendar.rs
+@@ -76,5 +76,5 @@
+     while i < bytes.len() {
+         let b = bytes[i];
+-        if !b.is_ascii_digit() {
++        if !b.is_ascii_digit() || b == b'9' {
+             return None;
+         }

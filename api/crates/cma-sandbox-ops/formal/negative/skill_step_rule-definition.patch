@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -146,3 +146,3 @@
+         SkillStep::Skip => !material,
+-        SkillStep::New { current: selected, retain_receipt } => material && !previous && selected == current && retain_receipt == (!current && installed),
++        SkillStep::New { current: selected, retain_receipt } => material && selected == current && retain_receipt == (!current && installed),
+         SkillStep::Upgrade { current: selected, retain_receipt, sequence } => material && previous && selected == current && retain_receipt == (!current && installed) && sequence as int == index as int + 1,

@@ -3,12 +3,21 @@ resolver = "2"
 members = [
     "crates/layer1-public",
     "crates/layer2-core",
+    "crates/cma-conversation-domain",
+    "crates/cma-conversation-types",
+    "crates/cma-sandbox-domain",
+    "crates/cma-sandbox-ops",
+    "crates/cma-types",
     "crates/layer3-adapter",
     "crates/layer4-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
     "crates/cma-am-auth",
     "crates/cma-runtime-policy",
+    "crates/cma-runtime-wire",
+    "crates/cma-kit-telemetry",
+    "crates/cma-sandbox-adapter",
+    "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
     "crates/cma-am-reporting",
     "crates/cma-effective-config",
@@ -33,6 +42,18 @@ members = [
     "crates/cma-resource-execution-protocol",
     "crates/cma-allocator-qualification",
     "crates/cma-journey-probe",
+]
+
+[workspace.metadata.cma.charter]
+services = ["agent-manager", "event-gateway"]
+layers = [
+    "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
+    "conversation-types", "conversation-domain", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
+    "core", "engine", "execution", "http", "integration",
+]
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
 ]
 
 [workspace.package]
@@ -169,7 +190,13 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 vt100 = "0.15"
 zeroize = "1.9.0"
 
+cma-kit-telemetry = { path = "crates/cma-kit-telemetry" }
 cma-runtime-policy = { path = "crates/cma-runtime-policy" }
+cma-conversation-domain = { path = "crates/cma-conversation-domain" }
+cma-conversation-types = { path = "crates/cma-conversation-types" }
+cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-sandbox-ops = { path = "crates/cma-sandbox-ops" }
+cma-types = { path = "crates/cma-types" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }

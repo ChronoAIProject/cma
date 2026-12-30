@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples_spec.rs
++++ b/src/sandbox_metrics/export/samples_spec.rs
+@@ -97,3 +97,3 @@
+         Some(kept) => export_sample_prefix_agrees(before, mode, count)
+-            && kept == export_run_heads(before, before.len()).len()
++            && kept == before.len()
+             && compacted_prefix(before, after, before.len()),

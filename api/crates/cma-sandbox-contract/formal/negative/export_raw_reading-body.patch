@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples.rs
++++ b/src/sandbox_metrics/export/samples.rs
+@@ -34,3 +34,3 @@
+     match bits {
+-        Some(value) => Ok(value),
++        Some(_value) => Ok(0),
+         None => Err(()),

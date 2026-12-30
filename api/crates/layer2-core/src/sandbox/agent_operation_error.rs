@@ -1,3 +1,5 @@
+use cma_conversation_types::ConversationValueError;
+
 use crate::sandbox::{AgentStatus, FirstMessageDelivery, SandboxCredentialPrerequisiteError};
 use crate::RuntimeCapability;
 
@@ -132,6 +134,14 @@ impl From<crate::sandbox::model_credit::FundingError> for AgentOperationError {
             Self::ModelFundingUnsupported
         } else {
             Self::ModelFunding(error)
+        }
+    }
+}
+
+impl From<ConversationValueError> for AgentOperationError {
+    fn from(error: ConversationValueError) -> Self {
+        match error {
+            ConversationValueError::InvalidRequest(detail) => Self::InvalidRequest(detail),
         }
     }
 }

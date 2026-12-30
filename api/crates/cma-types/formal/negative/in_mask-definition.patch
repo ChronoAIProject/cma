@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn in_mask(mask: u32, item: Capability) -> bool {
+-    (mask & bit_for(item)) != 0
++    mask == 0 || (mask & bit_for(item)) != 0
+ }

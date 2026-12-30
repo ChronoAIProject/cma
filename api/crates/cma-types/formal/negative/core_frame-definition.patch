@@ -1,0 +1,7 @@
+--- a/src/operation_keys/selection_spec.rs
++++ b/src/operation_keys/selection_spec.rs
+@@ -31,3 +31,3 @@
+             &&& bytes.len() <= u64::MAX
+-            &&& big_endian(bytes.len() as u64, b)
++            &&& (big_endian(bytes.len() as u64, b) || b@[7] == 0)
+         },

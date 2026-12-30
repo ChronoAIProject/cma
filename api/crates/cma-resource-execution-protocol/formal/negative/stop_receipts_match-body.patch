@@ -1,0 +1,7 @@
+--- a/src/sender/decisions.rs
++++ b/src/sender/decisions.rs
+@@ -104,3 +104,3 @@
+         && receipt.stop_sequence.get() == original.stop_sequence.get()
+-        && receipt.submitters_closed == original.submitters_closed
++        && receipt.submitters_closed != original.submitters_closed
+         && same_effect_journal(receipt.effects, original.effects)

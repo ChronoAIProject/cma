@@ -430,8 +430,10 @@ dependencies = [
  "cma-am-mongo-primitives",
  "cma-am-reporting",
  "cma-effective-config",
+ "cma-kit-telemetry",
  "cma-qualification",
  "cma-runtime-policy",
+ "cma-sandbox-ops",
  "cma-service-auth",
  "cma-service-migrations",
  "cmaeg",
@@ -555,6 +557,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-conversation-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "cma-conversation-types"
+version = "0.1.0"
+dependencies = [
+ "cma-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cma-effective-config"
 version = "0.1.0"
 dependencies = [
@@ -590,6 +610,14 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cma-kit-telemetry"
+version = "0.1.0"
+dependencies = [
+ "metrics",
+ "metrics-exporter-prometheus",
 ]
 
 [[package]]
@@ -629,6 +657,78 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-runtime-wire"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "base64 0.22.1",
+ "cma-resource-execution-protocol",
+ "http",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "time",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "cma-sandbox-adapter"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "k8s-openapi",
+ "kube",
+ "tokio",
+ "tower",
+]
+
+[[package]]
+name = "cma-sandbox-contract"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "cma-runtime-wire",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "cma-sandbox-domain"
+version = "0.1.0"
+dependencies = [
+ "cma-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cma-sandbox-ops"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "cma-am-auth",
+ "futures-util",
+ "layer2-core",
+ "layer3-adapter",
+ "metrics",
+ "mongodb",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "cma-service-auth"
 version = "0.1.0"
 dependencies = [
@@ -657,6 +757,20 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "cma-types"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "time",
+ "tracing",
  "uuid",
 ]
 
@@ -2483,7 +2597,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "cma-conversation-domain",
+ "cma-conversation-types",
  "cma-runtime-policy",
+ "cma-sandbox-domain",
+ "cma-types",
  "crc32fast",
  "csv",
  "futures-util",
@@ -2520,6 +2638,9 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cma-resource-execution-protocol",
+ "cma-runtime-wire",
+ "cma-sandbox-adapter",
+ "cma-sandbox-contract",
  "flate2",
  "futures-util",
  "http",

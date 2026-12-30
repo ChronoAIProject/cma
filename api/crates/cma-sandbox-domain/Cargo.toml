@@ -1,0 +1,303 @@
+[package]
+name = "cma-sandbox-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cma-types.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "sandbox-domain"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define Sandbox, Workspace, Worktree, and Agent lifecycle statuses, stored tags, and exact transition refusals."
+items = [
+    "SandboxModelError",
+    "SandboxModelError::InvalidTransition",
+    "SandboxModelError::InvalidTransition::from",
+    "SandboxModelError::InvalidTransition::resource",
+    "SandboxModelError::InvalidTransition::to",
+    "SandboxModelError::InvalidValue",
+    "SandboxModelError::InvalidValue::field",
+    "SandboxModelError::Prerequisite",
+    "SandboxModelError::Prerequisite::detail",
+    "SandboxModelError::Prerequisite::resource",
+    "SandboxModelError::invalid_value",
+    "status",
+    "status::AgentStatus",
+    "status::AgentStatus::Deleted",
+    "status::AgentStatus::Deleting",
+    "status::AgentStatus::Failed",
+    "status::AgentStatus::Paused",
+    "status::AgentStatus::Ready",
+    "status::AgentStatus::Restarting",
+    "status::AgentStatus::Starting",
+    "status::AgentStatus::Stopped",
+    "status::AgentStatus::Stopping",
+    "status::AgentStatus::WaitingApproval",
+    "status::AgentStatus::Working",
+    "status::AgentStatus::as_str",
+    "status::AgentStatus::is_live",
+    "status::AgentStatus::is_terminal",
+    "status::AgentStatus::name",
+    "status::AgentStatus::transition",
+    "status::SandboxStatus",
+    "status::SandboxStatus::Active",
+    "status::SandboxStatus::Failed",
+    "status::SandboxStatus::Paused",
+    "status::SandboxStatus::Pausing",
+    "status::SandboxStatus::Provisioning",
+    "status::SandboxStatus::Retired",
+    "status::SandboxStatus::Retiring",
+    "status::SandboxStatus::Reviving",
+    "status::SandboxStatus::Rotating",
+    "status::SandboxStatus::accepts_work",
+    "status::SandboxStatus::as_str",
+    "status::SandboxStatus::is_terminal",
+    "status::SandboxStatus::name",
+    "status::SandboxStatus::runtime_update_blocked_reason",
+    "status::SandboxStatus::transition",
+    "status::TERMINAL_STATUS_NAMES",
+    "status::WorkspaceStatus",
+    "status::WorkspaceStatus::Failed",
+    "status::WorkspaceStatus::Preparing",
+    "status::WorkspaceStatus::Ready",
+    "status::WorkspaceStatus::Removed",
+    "status::WorkspaceStatus::Removing",
+    "status::WorkspaceStatus::as_str",
+    "status::WorkspaceStatus::is_terminal",
+    "status::WorkspaceStatus::name",
+    "status::WorkspaceStatus::transition",
+    "status::WorktreeStatus",
+    "status::WorktreeStatus::Creating",
+    "status::WorktreeStatus::Failed",
+    "status::WorktreeStatus::Ready",
+    "status::WorktreeStatus::Removed",
+    "status::WorktreeStatus::Removing",
+    "status::WorktreeStatus::name",
+    "status::WorktreeStatus::transition",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify new lifecycle requests and preserve the order of retirement, replay, preemption, and conflict decisions."
+items = [
+    "admission",
+    "admission::AdmissionDecision",
+    "admission::AdmissionDecision::Admit",
+    "admission::AdmissionDecision::Conflict409",
+    "admission::AdmissionDecision::Gone410",
+    "admission::AdmissionDecision::Idempotent",
+    "admission::AdmissionDecision::Preempt",
+    "admission::AdmissionRequest",
+    "admission::AdmissionRequest::DeleteAgent",
+    "admission::AdmissionRequest::DeleteAgent::0",
+    "admission::AdmissionRequest::Pause",
+    "admission::AdmissionRequest::RemoveWorkspace",
+    "admission::AdmissionRequest::RemoveWorkspace::0",
+    "admission::AdmissionRequest::RestartAgent",
+    "admission::AdmissionRequest::RestartAgent::0",
+    "admission::AdmissionRequest::Retire",
+    "admission::AdmissionRequest::Revive",
+    "admission::AdmissionRequest::StopAgent",
+    "admission::AdmissionRequest::StopAgent::0",
+    "admission::AdmissionRequest::Turn",
+    "admission::AdmissionRequest::Turn::0",
+    "admission::AdmissionRequest::Update",
+    "admission::AdmissionRequest::Update::target_image",
+    "admission::AdmissionState",
+    "admission::AdmissionState::has_working_agent",
+    "admission::AdmissionState::in_flight_update_target",
+    "admission::AdmissionState::new",
+    "admission::AdmissionState::sandbox",
+    "admission::classify_request",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the Sandbox placement records for a single snapshot and check cursor revisions and scoped candidate shards."
+items = [
+    "placement",
+    "placement::AgentPlacementTarget",
+    "placement::AgentPlacementTarget::agent_id",
+    "placement::AgentPlacementTarget::sandbox_id",
+    "placement::DuePage",
+    "placement::DuePage::candidates",
+    "placement::DuePage::next",
+    "placement::ScopedCandidate",
+    "placement::ScopedCandidate::id",
+    "placement::ScopedCandidate::placement_revision",
+    "placement::ScopedCandidate::sandbox_id",
+    "placement::ScopedCandidate::shard_id",
+    "placement::ScopedCursor",
+    "placement::ScopedCursor::after",
+    "placement::ScopedCursor::placement_revision",
+    "placement::WorkScope",
+    "placement::WorkScope::accepts",
+    "placement::WorkScope::accepts_cursor",
+    "placement::WorkScope::buckets",
+    "placement::WorkScope::member_instance_id",
+    "placement::WorkScope::placement_revision",
+    "placement::WorkScope::protocol",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define numbered operation leases, fixed execution budgets, and the admission, renewal, and custody transitions over supplied values."
+items = [
+    "lease",
+    "lease::ActiveOpLease",
+    "lease::ActiveOpLease::LEASE_DURATION",
+    "lease::ActiveOpLease::RENEWAL_INTERVAL",
+    "lease::ActiveOpLease::deadline_at_ms",
+    "lease::ActiveOpLease::effect_keys",
+    "lease::ActiveOpLease::lease_until_ms",
+    "lease::ActiveOpLease::op_fence",
+    "lease::ActiveOpLease::op_id",
+    "lease::ActiveOpLease::op_kind",
+    "lease::ActiveOpLease::originating_fence",
+    "lease::ActiveOpLease::owner_member",
+    "lease::ActiveOpLease::phase",
+    "lease::ActiveOpLease::reacquire_expired",
+    "lease::ActiveOpLease::renew",
+    "lease::ActiveOpLease::renews",
+    "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::take_over",
+    "lease::MajorOpKind",
+    "lease::MajorOpKind::ClaimPreparedSandbox",
+    "lease::MajorOpKind::CreateWorkspace",
+    "lease::MajorOpKind::DeleteAgent",
+    "lease::MajorOpKind::PauseSandbox",
+    "lease::MajorOpKind::ProvisionSandbox",
+    "lease::MajorOpKind::RemoveWorkspace",
+    "lease::MajorOpKind::RestartAgent",
+    "lease::MajorOpKind::RetireSandbox",
+    "lease::MajorOpKind::ReviveSandbox",
+    "lease::MajorOpKind::StartAgent",
+    "lease::MajorOpKind::StopAgent",
+    "lease::MajorOpKind::Turn",
+    "lease::MajorOpKind::UpdateSandboxImage",
+    "lease::MajorOpKind::hard_deadline",
+    "lease::OpExecPhase",
+    "lease::OpExecPhase::Executing",
+    "lease::OpExecPhase::FencingRollback",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide quiet maintenance eligibility from supplied runtime, Agent, log, timestamp and complete empty-child observations and identify when a spend stop overrides keep-alive."
+items = [
+    "pause",
+    "pause::AgentlessChild",
+    "pause::AgentlessChild::InvalidIdentity",
+    "pause::AgentlessChild::PendingWork",
+    "pause::AgentlessChild::Quiet",
+    "pause::AgentlessWorkspace",
+    "pause::AgentlessWorkspace::InvalidIdentity",
+    "pause::AgentlessWorkspace::MissingTime",
+    "pause::AgentlessWorkspace::PendingWork",
+    "pause::AgentlessWorkspace::Settled",
+    "pause::AgentlessWorkspace::Settled::0",
+    "pause::InactivityPauseCause",
+    "pause::InactivityPauseCause::Inactivity",
+    "pause::InactivityPauseCause::OperatorInactivity",
+    "pause::InactivityPauseCause::PlatformSpendStop",
+    "pause::InactivityPauseCause::honours_keep_alive",
+    "pause::KeepAlivePolicy",
+    "pause::KeepAlivePolicy::CurrentGlobalPolicy",
+    "pause::KeepAlivePolicy::ExplicitKeepAlive",
+    "pause::KeepAlivePolicy::ReadLegacyPolicy",
+    "pause::LogEvidence",
+    "pause::LogEvidence::activity_at",
+    "pause::LogEvidence::agent",
+    "pause::LogEvidence::appended_at",
+    "pause::LogEvidence::seq",
+    "pause::PolicyRefusal",
+    "pause::PolicyRefusal::Changed",
+    "pause::PolicyRefusal::Grace",
+    "pause::PolicyRefusal::InvalidTime",
+    "pause::QuietRefusal",
+    "pause::QuietRefusal::AgentNotQuiet",
+    "pause::QuietRefusal::InvalidActivityTime",
+    "pause::QuietRefusal::InvalidLogEvidence",
+    "pause::QuietRefusal::InvalidRuntime",
+    "pause::QuietRefusal::MissingConversation",
+    "pause::QuietRefusal::MissingLogEvidence",
+    "pause::QuietRefusal::NoLiveAgents",
+    "pause::QuietRefusal::OpenSession",
+    "pause::QuietRefusal::PendingAgentWork",
+    "pause::QuietRefusal::PendingCommand",
+    "pause::QuietRefusal::PolicyChanged",
+    "pause::QuietRefusal::RecentAgentActivity",
+    "pause::QuietRefusal::RecentSandboxActivity",
+    "pause::QuietRefusal::SandboxNotActive",
+    "pause::WorkspaceSettlement",
+    "pause::WorkspaceSettlement::Pending",
+    "pause::WorkspaceSettlement::Ready",
+    "pause::WorkspaceSettlement::Ready::0",
+    "pause::WorkspaceSettlement::Removed",
+    "pause::WorkspaceSettlement::Removed::0",
+    "pause::activity_old_enough",
+    "pause::agentless_child",
+    "pause::agentless_workspace",
+    "pause::complete_conversation",
+    "pause::inactivity_time_refusal",
+    "pause::keep_alive_policy",
+    "pause::owner_session_probe_required",
+    "pause::pause_policy_refusal",
+    "pause::pause_store_eligible",
+    "pause::quiet_agent",
+    "pause::quiet_header",
+    "pause::quiet_log",
+    "pause::roster_entry_valid",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the core model directly calls these lifecycle, request admission and placement rules."
+crates = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Classify lifecycle requests from a supplied snapshot and apply status rules before updating a resource record. Retain the existing typed result at the core boundary."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Check a cursor or candidate against the worker's supplied placement revision and buckets. The caller supplies and validates membership and retains authority for any resulting work."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Calculate numbered operation custody from a caller-supplied clock sample and retained lease. The caller validates authority and commits under the store guards."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer2-core for aggregate operations and the existing public paths."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer3-adapter for runtime effects and layer1-public for public protocol projections."
+instead = ["layer3-adapter", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
+instead = ["layer2-core"]

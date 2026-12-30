@@ -1,0 +1,4 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -70,1 +69,0 @@
+-        && worktree_revision == target.worktree_revision

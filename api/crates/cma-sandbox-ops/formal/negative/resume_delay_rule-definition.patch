@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -68,5 +68,7 @@
+ pub open spec fn hold_keep_rule(permit: Option<u64>, fresh: bool, r: bool) -> bool { r == (permit.is_some() || fresh) }
+ pub open spec fn probe_lane_rule(limit: u16, candidate: bool, previous: bool, r: (bool,bool)) -> bool { if limit == 1 && candidate { r.0 != previous && r.1 == r.0 } else { r.0 == previous && r.1 == candidate } }
+-pub open spec fn resume_delay_rule(hash: u64, r: u64) -> bool { r as int == hash as int % 30_000 && r < 30_000 }
++pub open spec fn resume_delay_rule(hash: u64, r: u64) -> bool {
++    (hash == 30_001) || { r as int == hash as int % 30_000 && r < 30_000 }
++}
+ }
+ verus! {

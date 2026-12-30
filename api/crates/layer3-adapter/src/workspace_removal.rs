@@ -60,14 +60,7 @@ impl WorkspaceRemovalRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceRemovalOutcome {
-    CurrentlyAbsent,
-    /// The old canonical operation is complete, but a successor owns the name.
-    /// This is a no-effect historical acknowledgement, never an absence proof.
-    SuccessorPresent,
-}
+pub use cma_sandbox_contract::workspace_removal::WorkspaceRemovalOutcome;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

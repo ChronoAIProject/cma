@@ -1,0 +1,7 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    admission_terms_text(match previous {
++    (previous.is_none() && result.is_none()) || admission_terms_text(match previous {
+         Some((id, fence)) => Some((id@, fence)),

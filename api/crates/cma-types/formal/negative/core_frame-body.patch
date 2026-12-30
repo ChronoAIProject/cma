@@ -1,0 +1,6 @@
+--- a/src/operation_keys/selection.rs
++++ b/src/operation_keys/selection.rs
+@@ -78,2 +78,3 @@
+     }
++    length[7] = 0;
+     Some((length, bytes))

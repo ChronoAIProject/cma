@@ -1,0 +1,10 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -8,5 +8,7 @@
+ }
+ pub open spec fn quiet_header_rule(active: bool, runtime_valid: bool, live_count: usize, allow_empty: bool, r: Option<QuietRefusal>) -> bool {
++    (active && !runtime_valid && allow_empty) || {
+     match r { None => active && runtime_valid && (live_count > 0 || allow_empty), Some(QuietRefusal::SandboxNotActive) => !active, Some(QuietRefusal::InvalidRuntime) => active && !runtime_valid, Some(QuietRefusal::NoLiveAgents) => active && runtime_valid && live_count == 0 && !allow_empty, _ => false }
++}
+ }
+ pub open spec fn conversation_rule(identity: Option<(bool, usize)>, generation: Option<u64>, last_seq: u64, r: bool) -> bool {

@@ -1,0 +1,9 @@
+--- a/src/clock/calendar.rs
++++ b/src/clock/calendar.rs
+@@ -19,5 +19,5 @@
+ pub fn first_day(y: i64) -> i64 {
+     if y == 0 {
+-        return -366;
++        return -365;
+     }
+     let n = y - 1;
