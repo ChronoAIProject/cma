@@ -404,7 +404,7 @@ fn organization_choices_preserve_the_wire_fields() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_order() {
     use cma_types::resource_access::{
         AgentShareAudience, AgentShareLink, ResourceSelector, ResourceShare, ShareMode,
@@ -414,6 +414,7 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
     struct Recorded {
         checked: Mutex<Vec<String>>,
         deny_at: Option<&'static str>,
+        expire_held: bool,
     }
 
     #[async_trait::async_trait]
@@ -427,6 +428,9 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
             assert_eq!(caller.subject.as_str(), "member");
             assert_eq!(credential, "presented");
             self.checked.lock().unwrap().push(organization.to_string());
+            if self.expire_held && organization.as_str() == "z-legacy" {
+                tokio::time::advance(Duration::from_secs(20)).await;
+            }
             let mut context = self::caller();
             context.caller.authorization = if self.deny_at == Some(organization.as_str()) {
                 Authorization::none()
@@ -497,20 +501,28 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
     )
     .unwrap();
     let shares = [legacy, link.clone(), refused, link];
-    for (deny_at, expected) in [
-        (None, Ok(())),
+    for (deny_at, expire_held, expected) in [
+        (None, false, Ok(())),
         (
             Some("a-link"),
+            false,
             Err(StreamError::Access(AccessError::NotFound)),
         ),
         (
             Some("z-legacy"),
+            false,
             Err(StreamError::Access(AccessError::NotFound)),
+        ),
+        (
+            None,
+            true,
+            Err(StreamError::Access(AccessError::RevalidationRequired)),
         ),
     ] {
         let provider = Recorded {
             checked: Mutex::default(),
             deny_at,
+            expire_held,
         };
         let result = observation_memberships::<StreamError>(
             &provider,
