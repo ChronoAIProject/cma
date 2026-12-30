@@ -1,5 +1,5 @@
 use cma_kit_mongo::private_artifact::{
-    input_admitted, parent_admitted, path_admitted, read_ceiling, read_size_admitted, same_file,
+    input_admitted, parent_admitted, path_admitted, private_create_options, read_ceiling, read_size_admitted, same_file,
 };
 
 verus! {
@@ -43,6 +43,11 @@ pub fn check_read_ceiling() {
 pub fn check_read_size_admitted() {
     let (accepted, refused, other) = (read_size_admitted(8, 8), read_size_admitted(9, 8), read_size_admitted(0, 0));
     assert(accepted && !refused && other); // checks read_size_admitted_rule as private-artifact-length with check_read_size_admitted in private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
+}
+
+pub fn check_private_create_options() {
+    let (write, create_only, mode) = private_create_options();
+    assert(write && create_only && mode == 0o600); // checks private_create_options_rule as private-artifact-publication with check_private_create_options in private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
 }
 
 } // verus!

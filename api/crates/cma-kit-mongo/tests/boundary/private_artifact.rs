@@ -10,6 +10,8 @@ fn census_private_artifacts_never_overwrite_or_follow_file_aliases() {
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let file = root.join("request.json");
     publish(&file, b"private fixture").unwrap();
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     assert_eq!(read(&file, MAX_REQUEST).unwrap(), b"private fixture");
     assert!(publish(&file, b"replacement").is_err());
     assert_eq!(read(&file, MAX_REQUEST).unwrap(), b"private fixture");

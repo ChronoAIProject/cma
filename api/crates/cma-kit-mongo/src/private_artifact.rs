@@ -57,13 +57,14 @@ pub fn read(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-// formal: blocked — After require_parent applies parent_admitted, use Unix create-only open, write, file sync and parent sync. Truncate and sync on publication I/O failure. | private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
+// formal: core — Apply the private create-only settings after checking the parent. | Unix file I/O boundary | Write, sync the file, sync the parent, and truncate then sync on an I/O failure. | private_artifact::private_create_options
 pub fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
     require_parent(path)?;
+    let (write, create_only, mode) = private_create_options();
     let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+        .write(write)
+        .create_new(create_only)
+        .mode(mode)
         .open(path)
         .map_err(|_| PrivateArtifactError)?;
     let outcome = file
@@ -106,4 +107,10 @@ pub fn read_ceiling(maximum: u64) -> u64 {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_size_admitted_rule(size, maximum, result)))]
 pub fn read_size_admitted(size: u64, maximum: u64) -> bool {
     size <= maximum
+}
+
+/// Enable writes only on a newly created file, with owner-only read and write bits.
+#[cfg_attr(verus_keep_ghost, verus_spec(options => ensures private_create_options_rule(options)))]
+pub fn private_create_options() -> (bool, bool, u32) {
+    (true, true, 0o600)
 }

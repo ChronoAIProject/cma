@@ -24,4 +24,10 @@ pub open spec fn read_size_admitted_rule(size: u64, maximum: u64, result: bool) 
     result == (size <= maximum)
 }
 
+pub open spec fn private_create_options_rule(options: (bool, bool, u32)) -> bool {
+    &&& options.0
+    &&& options.1
+    &&& options.2 == 0o600
+}
+
 } // verus!

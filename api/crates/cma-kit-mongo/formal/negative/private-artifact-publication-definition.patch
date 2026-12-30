@@ -1,0 +1,5 @@
+--- a/src/private_artifact_spec.rs
++++ b/src/private_artifact_spec.rs
+@@ -29,1 +29,1 @@
+-    &&& options.1
++    &&& (options.1 ==> options.0)

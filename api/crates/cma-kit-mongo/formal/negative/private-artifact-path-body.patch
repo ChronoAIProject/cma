@@ -1,5 +1,5 @@
 --- a/src/private_artifact.rs
 +++ b/src/private_artifact.rs
-@@ -83,1 +83,1 @@
+@@ -84,1 +84,1 @@
 -    absolute && file_name
 +    absolute || file_name
