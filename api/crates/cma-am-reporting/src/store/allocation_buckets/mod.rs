@@ -82,9 +82,8 @@ impl DayBucket {
         document: &Document,
     ) -> Result<bool> {
         let current_projection = existing
-            .get_i32("projection_version")
-            .ok()
-            .is_some_and(|version| version >= allocation::PROJECTION_VERSION);
+            .get("projection_version")
+            .is_some_and(|version| !matches!(version, mongodb::bson::Bson::Int32(1 | 2)));
         if self.owner != bucket.owner
             || self.created_at != bucket.created_at
             || self.tracking_started_at != bucket.tracking_started_at
