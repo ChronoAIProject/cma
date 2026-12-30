@@ -1,0 +1,7 @@
+--- a/src/ledger_admission.rs
++++ b/src/ledger_admission.rs
+@@ -20,3 +20,3 @@
+         offered,
+-        recorded_parents[0] == current_parents[0] && recorded_parents[1] == current_parents[1],
++        recorded_parents[0] == current_parents[0],
+     )

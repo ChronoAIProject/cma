@@ -1,0 +1,50 @@
+[package]
+name = "cma-core-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-sandbox-domain.workspace = true
+futures-util.workspace = true
+layer2-core.workspace = true
+layer3-adapter.workspace = true
+mongodb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "core"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Agent Manager composition calls this crate to read or write its core records."
+crates = ["cma", "cma-gateway"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the owning service store for unrelated collections and the MongoDB kit for driver primitives."
+instead = ["cma-kit-mongo", "cmaeg-storage"]

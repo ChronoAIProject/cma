@@ -1,0 +1,7 @@
+--- a/src/revocation_status_rules.rs
++++ b/src/revocation_status_rules.rs
+@@ -135,3 +135,3 @@
+         if before[index] != after[index] {
+-            return false;
++            return true;
+         }

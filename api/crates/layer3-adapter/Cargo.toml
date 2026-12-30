@@ -1011,6 +1011,8 @@ items = [
     "agent_sandbox::NativeReadinessObservation::observe",
     "agent_sandbox::NativeReadinessObservation::timeout",
     "agent_sandbox::NativeTemplateNetworkPolicy",
+    "agent_sandbox::NativeTemplateNetworkPolicy::egress",
+    "agent_sandbox::NativeTemplateNetworkPolicy::ingress",
     "agent_sandbox::NativeTemplateNetworkPolicy::isolation_profile_sha256",
     "agent_sandbox::NativeTemplateNetworkPolicy::parse",
     "agent_sandbox::PodBinding",
@@ -2977,7 +2979,7 @@ text = "Keep supervisor execution in cma-runtime. Use cma-runtime-wire for super
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-connections", "cma-runtime", "layer1-public", "layer2-core"]
+crates = ["cma", "cma-connections", "cma-runtime", "cma-sandbox-ops", "layer1-public", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

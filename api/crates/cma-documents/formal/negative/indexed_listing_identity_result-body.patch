@@ -1,0 +1,8 @@
+--- a/src/rules/mongo_listing_review.rs
++++ b/src/rules/mongo_listing_review.rs
+@@ -51,5 +51,4 @@
+     if version == Some(1)
+         && option_text_equal(id, Some(listing.id.as_str()))
+-        && option_text_equal(owner, Some(listing.owner_subject.as_str()))
+         && revision == expected_revision
+     {

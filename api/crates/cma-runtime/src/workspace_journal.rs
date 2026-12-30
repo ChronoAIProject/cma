@@ -1,3 +1,9 @@
+use cma_runtime::admission::{
+    indeterminate_journal_code, journal_failure, journal_outcome, journal_owner, journal_replay,
+    journal_shape, workspace_operation, JournalKey, JournalOutcome,
+    JournalShape, JournalStatus,
+};
+
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -22,8 +28,6 @@ pub(crate) use validation::{IndexedTrashEvidence, LegacyTrash};
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const MAX_JOURNAL_ENTRIES: usize = 1_024;
-const MAX_FAILURE_CODE_BYTES: usize = 128;
-const MAX_FAILURE_DETAIL_CHARS: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -192,7 +196,11 @@ pub(crate) fn started(
     let files = io::scan(state_root)?;
     for file in &files {
         validate_stored(&file.record, home, allow_local_git)?;
-        if file.record.sandbox_id != sandbox_id {
+        if !journal_owner(
+            file.record.sandbox_id.as_bytes(),
+            sandbox_id.as_bytes(),
+            true,
+        ) {
             return Err(corrupt(
                 "workspace operation journal belongs to another sandbox",
             ));
@@ -200,10 +208,12 @@ pub(crate) fn started(
     }
     let records = io::reconcile(files)?;
     let mut pending = Vec::new();
-    for file in records
-        .into_iter()
-        .filter(|file| file.record.status == Status::Started)
-    {
+    for file in records.into_iter().filter_map(|file| {
+        match journal_outcome(projected_status(file.record.status), file) {
+            JournalOutcome::Resume(file) => Some(file),
+            _ => None,
+        }
+    }) {
         let ticket = Ticket {
             path: file.path,
             record: file.record,
@@ -244,10 +254,23 @@ fn require_present(
         return Ok(());
     };
     validate_stored(&record, home, allow_local_git)?;
-    if record.sandbox_id != sandbox_id
-        || record.operation_id != operation_id
-        || record.kind != "remove"
-    {
+    if !journal_replay(
+        JournalKey::Workspace(
+            record.operation_id.as_bytes(),
+            record.request_sha256.as_bytes(),
+            record.workspace_id.as_bytes(),
+            record.sandbox_id.as_bytes(),
+            record.kind.as_bytes(),
+        ),
+        JournalKey::Workspace(
+            operation_id.as_bytes(),
+            record.request_sha256.as_bytes(),
+            record.workspace_id.as_bytes(),
+            sandbox_id.as_bytes(),
+            b"remove",
+        ),
+        true,
+    ) {
         return Err(corrupt(
             "workspace removal barrier belongs to another operation",
         ));
@@ -328,22 +351,32 @@ fn resolve_existing<T: DeserializeOwned>(
     request: &serde_json::Value,
 ) -> Result<Begin<T>> {
     validate_stored(&record, home, allow_local_git)?;
-    if record.sandbox_id != sandbox_id
-        || record.workspace_id != workspace_id
-        || record.operation_id != operation_id
-        || record.request_sha256 != request_sha256
-        || record.kind != kind
-        || &record.request != request
-    {
+    if !journal_replay(
+        JournalKey::Workspace(
+            record.operation_id.as_bytes(),
+            record.request_sha256.as_bytes(),
+            record.workspace_id.as_bytes(),
+            record.sandbox_id.as_bytes(),
+            record.kind.as_bytes(),
+        ),
+        JournalKey::Workspace(
+            operation_id.as_bytes(),
+            request_sha256.as_bytes(),
+            workspace_id.as_bytes(),
+            sandbox_id.as_bytes(),
+            kind.as_bytes(),
+        ),
+        &record.request == request,
+    ) {
         return Err(RuntimeError::rejected(
             "workspace_replay_mismatch",
             "workspace operation replay differs from the admitted request",
         ));
     }
     let ticket = Ticket { path, record };
-    match ticket.record.status {
-        Status::Started => Ok(Begin::Started(ticket)),
-        Status::Completed => serde_json::from_value(
+    match journal_outcome(projected_status(ticket.record.status), ticket) {
+        JournalOutcome::Resume(ticket) => Ok(Begin::Started(ticket)),
+        JournalOutcome::ReturnReceipt(ticket) => serde_json::from_value(
             ticket
                 .record
                 .receipt
@@ -351,28 +384,26 @@ fn resolve_existing<T: DeserializeOwned>(
         )
         .map(Begin::Completed)
         .map_err(|error| corrupt(&format!("decode workspace operation receipt: {error}"))),
-        Status::Failed => Ok(Begin::Failed(stored_error(&ticket.record)?)),
-        Status::Indeterminate => Ok(Begin::Indeterminate(stored_error(&ticket.record)?)),
+        JournalOutcome::ReturnFailure(ticket) => Ok(Begin::Failed(stored_error(&ticket.record)?)),
+        JournalOutcome::ReturnIndeterminate(ticket) => {
+            Ok(Begin::Indeterminate(stored_error(&ticket.record)?))
+        }
     }
 }
 
+// formal: core — Attach the existing refusal to the checked Workspace identity. | workspace_name::workspace_rendered_identity_allowed
 fn validate_identity(
     workspace_id: &str,
     kind: &str,
     operation_id: &str,
     request_sha256: &str,
 ) -> Result<()> {
-    let expected = format!("workspace:{workspace_id}:{kind}:v1");
-    let credential_setup =
-        kind == "setup" && operation_id == format!("workspace:{workspace_id}:credential-setup:v1");
-    if (operation_id != expected && !credential_setup)
-        || workspace_id.is_empty()
-        || workspace_id.len() > 128
-        || !workspace_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        || !validation::lower_sha256(request_sha256)
-    {
+    if !cma_runtime::workspace_name::workspace_rendered_identity_allowed(
+        workspace_id,
+        kind,
+        operation_id.as_bytes(),
+        request_sha256.as_bytes(),
+    ) {
         return Err(RuntimeError::rejected(
             "workspace_operation_invalid",
             "workspace operation identity is invalid",
@@ -381,8 +412,11 @@ fn validate_identity(
     Ok(())
 }
 
+// formal: blocked — Project the Serde status and presence of JSON evidence into the checked terminal shape. | journal_shape_contract
 fn validate_stored(record: &Record, home: &Path, allow_local_git: bool) -> Result<()> {
-    if record.version != JOURNAL_VERSION {
+    if cma_runtime::admission::journal_binding(record.version, JOURNAL_VERSION, None, None)
+        .is_some()
+    {
         return Err(corrupt(
             "workspace operation journal version is unsupported",
         ));
@@ -395,41 +429,38 @@ fn validate_stored(record: &Record, home: &Path, allow_local_git: bool) -> Resul
     )
     .map_err(|_| corrupt("workspace journal operation identity is invalid"))?;
     validation::validate_request_and_receipt(record, home, allow_local_git)?;
-    match record.status {
-        Status::Started if record.receipt.is_none() && record.failure.is_none() => Ok(()),
-        Status::Completed if record.receipt.is_some() && record.failure.is_none() => Ok(()),
-        Status::Failed if record.receipt.is_none() => {
-            validate_failure(record.failure.as_ref(), None)
-        }
-        Status::Indeterminate if record.receipt.is_none() => validate_failure(
+    let status = projected_status(record.status);
+    match journal_shape(status, record.receipt.is_some(), record.failure.is_some()) {
+        JournalShape::Valid => Ok(()),
+        JournalShape::MissingFailure => Err(corrupt("terminal workspace operation has no failure")),
+        JournalShape::ValidateFailure => validate_failure(record.failure.as_ref(), None),
+        JournalShape::ValidateIndeterminate => validate_failure(
             record.failure.as_ref(),
             Some(indeterminate_code(&record.kind)?),
         ),
-        _ => Err(corrupt("workspace journal terminal shape is invalid")),
+        JournalShape::Invalid => Err(corrupt("workspace journal terminal shape is invalid")),
     }
 }
 
+// formal: blocked — Borrow the native Serde Status tag for the checked receipt and failure rule. | journal_shape_contract
+fn projected_status(status: Status) -> JournalStatus {
+    match status {
+        Status::Started => JournalStatus::Started,
+        Status::Completed => JournalStatus::Completed,
+        Status::Failed => JournalStatus::Failed,
+        Status::Indeterminate => JournalStatus::Indeterminate,
+    }
+}
+
+// formal: blocked — Borrow the Serde stored failure and translate the checked decision into RuntimeError. | journal_failure_contract
 fn validate_failure(failure: Option<&StoredFailure>, expected_code: Option<&str>) -> Result<()> {
-    let Some(failure) = failure else {
-        return Err(corrupt("terminal workspace operation has no failure"));
-    };
-    let valid_code = !failure.code.is_empty()
-        && failure.code.len() <= MAX_FAILURE_CODE_BYTES
-        && failure
-            .code
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-    let valid_detail = !failure.detail.is_empty()
-        && failure.detail.chars().count() <= MAX_FAILURE_DETAIL_CHARS
-        && failure
-            .detail
-            .chars()
-            .all(|character| !character.is_control() || matches!(character, '\n' | '\t'));
-    if !valid_code
-        || !valid_detail
-        || failure.retryable
-        || expected_code.is_some_and(|expected| failure.code != expected)
-    {
+    let failure = failure.ok_or_else(|| corrupt("terminal workspace operation has no failure"))?;
+    if !journal_failure(
+        failure.code.as_bytes(),
+        &failure.detail,
+        failure.retryable,
+        expected_code.map(str::as_bytes),
+    ) {
         return Err(corrupt(
             "workspace journal failure is not a typed terminal failure",
         ));
@@ -437,15 +468,11 @@ fn validate_failure(failure: Option<&StoredFailure>, expected_code: Option<&str>
     Ok(())
 }
 
+// formal: blocked — Convert a missing raw tag into the journal RuntimeError. | workspace_operation_contract
 fn indeterminate_code(kind: &str) -> Result<&'static str> {
-    match kind {
-        "prepare" => Ok("workspace_prepare_outcome_unknown"),
-        "setup" => Ok("workspace_setup_outcome_unknown"),
-        "remove" => Ok("workspace_remove_outcome_unknown"),
-        _ => Err(corrupt(
-            "workspace journal contains an unknown operation kind",
-        )),
-    }
+    workspace_operation(kind.as_bytes())
+        .map(indeterminate_journal_code)
+        .ok_or_else(|| corrupt("workspace journal contains an unknown operation kind"))
 }
 
 fn encode_record(record: &Record) -> Result<Vec<u8>> {

@@ -1,0 +1,6 @@
+--- a/src/agent_access_requests/validation_spec.rs
++++ b/src/agent_access_requests/validation_spec.rs
+@@ -85,3 +85,2 @@
+     &&& (valid_approval ==> valid)
+-    &&& (valid ==> valid_approval)
+ }

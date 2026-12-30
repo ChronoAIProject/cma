@@ -1,5 +1,6 @@
 //! Method-scoped faults around real in-memory stores for public route contracts.
 
+use cma_trigger::{LaunchPolicy, LaunchPolicySource};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,

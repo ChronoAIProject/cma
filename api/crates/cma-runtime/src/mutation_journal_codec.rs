@@ -39,7 +39,11 @@ impl Record {
     }
 
     pub(crate) fn validate(&self, config: &RuntimeConfig) -> Result<()> {
-        if self.sandbox_id != config.sandbox_id {
+        if !cma_runtime::admission::journal_owner(
+            self.sandbox_id.as_bytes(),
+            config.sandbox_id.as_bytes(),
+            true,
+        ) {
             return Err(super::corrupt(
                 "runtime mutation journal belongs to another sandbox",
             ));

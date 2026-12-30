@@ -1,0 +1,7 @@
+--- a/src/rules/target_text_spec.rs
++++ b/src/rules/target_text_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn unpadded_text_rule(value: &str, result: bool) -> bool {
+-    result == unpadded(value@)
++    result ==> unpadded(value@)
+ }

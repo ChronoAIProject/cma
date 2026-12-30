@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission.rs
++++ b/src/rules/delegated_admission.rs
+@@ -136,3 +136,3 @@
+     let bytes = key.as_bytes();
+-    if bytes.is_empty() || bytes.len() > 256 {
++    if bytes.is_empty() || bytes.len() > 255 {
+         return false;

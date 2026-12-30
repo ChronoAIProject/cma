@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1044,3 +1044,3 @@
+ pub fn recovery_plan_digest(computed: &str, reported: &str) -> bool {
+-    computed == reported
++    computed == reported || reported.is_empty()
+ }

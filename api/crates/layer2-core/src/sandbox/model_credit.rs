@@ -10,8 +10,11 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 mod agent;
+pub mod funding_phase;
 pub(in crate::sandbox) use agent::FundedAgentMessage;
 pub use agent::{AgentModelGateway, AgentTurnFunding, ModelPhaseRequest};
+use funding_phase::{checkpoint_advanced, dispatch_readback, DispatchReadback};
+pub use funding_phase::{Effect, PhaseState};
 
 /// No deployed adapter currently certifies the payer and bounds each phase.
 /// Existing integrations may continue using the default, unfenced path.
@@ -66,21 +69,6 @@ pub struct Reservation {
     pub binding: PayerBinding,
     pub limit: NonZeroU64,
     pub request_digest: [u8; 32],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Effect {
-    /// The model gateway proved the charge and all preceding effects.
-    Finished { spent: u64 },
-    /// The model gateway proved that no work or charge started.
-    NotStarted,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PhaseState {
-    Reserved,
-    InFlight,
-    Settled(Effect),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,8 +240,13 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
                 FundingError::ReconciliationRequired
             }
         })?;
-        require_transition(&held, &permit, PhaseState::InFlight)
-            .map_err(|_| FundingError::ReconciliationRequired)?;
+        require_transition(
+            &held.reservation,
+            held.version,
+            &permit,
+            PhaseState::InFlight,
+        )
+        .map_err(|_| FundingError::ReconciliationRequired)?;
         let effect = self
             .gateway
             .execute(&permit, request)
@@ -264,6 +257,7 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
             .map_err(|_| FundingError::ReconciliationRequired)
     }
 
+    // formal: open — Read the precise checkpoint from ReservationAuthority and obtain the gateway digest before classifying it. | funding_phase::dispatch_readback
     async fn read_dispatch(
         &self,
         id: &PhaseId,
@@ -271,16 +265,15 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
         request: &G::Request,
     ) -> Result<Checkpoint, FundingError> {
         let held = self.authority.read(id).await?;
-        if held.reservation.id != *id || held.reservation.command.as_ref() != command {
-            return Err(FundingError::CheckpointChanged);
+        let identity_matches =
+            held.reservation.id == *id && held.reservation.command.as_ref() == command;
+        let digest_matches =
+            identity_matches && held.reservation.request_digest == self.gateway.digest(request);
+        match dispatch_readback(identity_matches, digest_matches, &held.state) {
+            DispatchReadback::CheckpointChanged => Err(FundingError::CheckpointChanged),
+            DispatchReadback::ReconciliationRequired => Err(FundingError::ReconciliationRequired),
+            DispatchReadback::Current => Ok(held),
         }
-        if held.reservation.request_digest != self.gateway.digest(request) {
-            return Err(FundingError::CheckpointChanged);
-        }
-        if held.state == PhaseState::InFlight {
-            return Err(FundingError::ReconciliationRequired);
-        }
-        Ok(held)
     }
 
     async fn check_binding(
@@ -349,10 +342,7 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
             request_digest: self.gateway.digest(request),
         };
         let next = self.authority.advance(checkpoint, &request).await?;
-        require_reservation(&next, &request)?;
-        if next.state != PhaseState::Reserved || next.version <= checkpoint.version {
-            return Err(FundingError::CheckpointChanged);
-        }
+        require_transition(&request, checkpoint.version, &next, PhaseState::Reserved)?;
         Ok(next)
     }
 
@@ -377,7 +367,12 @@ impl<'a, A: ReservationAuthority + ?Sized, G: FundedModelGateway + ?Sized> Model
             return Err(FundingError::ReconciliationRequired);
         }
         let settled = self.authority.settle(permit, effect).await?;
-        require_transition(permit, &settled, PhaseState::Settled(effect))?;
+        require_transition(
+            &permit.reservation,
+            permit.version,
+            &settled,
+            PhaseState::Settled(effect),
+        )?;
         Ok(settled)
     }
 }
@@ -389,13 +384,20 @@ fn require_reservation(held: &Checkpoint, request: &Reservation) -> Result<(), F
     Ok(())
 }
 
+// formal: core — Compare the retained reservation and transfer versions and states to the checkpoint rule. | funding_phase::checkpoint_advanced
 fn require_transition(
-    before: &Checkpoint,
+    expected: &Reservation,
+    version: NonZeroU64,
     after: &Checkpoint,
     state: PhaseState,
 ) -> Result<(), FundingError> {
-    require_reservation(after, &before.reservation)?;
-    if after.version <= before.version || after.state != state {
+    if !checkpoint_advanced(
+        after.reservation == *expected,
+        version.get(),
+        after.version.get(),
+        &state,
+        &after.state,
+    ) {
         return Err(FundingError::CheckpointChanged);
     }
     Ok(())

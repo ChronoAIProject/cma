@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -32,3 +32,2 @@
+ pub open spec fn upload_size_rule(expected: u64, observed: u64, result: bool) -> bool {
+-    &&& result ==> observed == expected
+     &&& observed == expected ==> result

@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -271,5 +271,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ledger_commitment_closed_rule(self, result)))]
+     pub fn closed_for_commitments(&self) -> bool {
+-        contains_closure(self, ClosureReason::SpendStop)
++        contains_closure(self, ClosureReason::SpendWarning)
+             || contains_closure(self, ClosureReason::MeteringUnavailable)
+     }

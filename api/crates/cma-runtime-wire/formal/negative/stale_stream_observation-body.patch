@@ -1,0 +1,7 @@
+--- a/src/stale_turn_evidence_rules.rs
++++ b/src/stale_turn_evidence_rules.rs
+@@ -11,3 +11,3 @@
+ pub fn stream_evidence_matches(width: usize, parsed: bool) -> bool {
+-    width == 36 && parsed
++    width == 36 || parsed
+ }

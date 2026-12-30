@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -703,7 +703,7 @@
+ pub open spec fn release_independent_match(
+     requested: &IndependentAuthorityV1, live: &IndependentAuthorityV1, out: bool,
+ ) -> bool {
+-    out <==> release_authority(requested) == release_authority(live)
++    out <==> release_authority(requested) != release_authority(live)
+ }
+
+ pub enum ReleaseBasisView {

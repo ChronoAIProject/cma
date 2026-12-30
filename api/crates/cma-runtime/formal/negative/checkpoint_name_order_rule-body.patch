@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout.rs
++++ b/src/checkpoint_layout.rs
+@@ -67,3 +67,3 @@
+     }
+-    left.len() <= right.len()
++    left.len() >= right.len()
+ }

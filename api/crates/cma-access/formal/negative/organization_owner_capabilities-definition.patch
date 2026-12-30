@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1261,3 +1261,3 @@
+ pub open spec fn organization_owner_capabilities(role: OrganizationRole, out: CapabilityGrant) -> bool {
+-    let admin = role is Admin;
++    let admin = role is Admin || role is Member;
+     capability_groups(out, (true, true, true, true), (admin, admin, admin), (admin, admin, admin))

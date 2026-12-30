@@ -1,0 +1,8 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -245,4 +245,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_age_rule(now, at, threshold, result)))]
+ pub fn activity_old_enough(now: u64, at: u64, threshold: u64) -> bool {
+-    now > at.saturating_add(threshold)
++    now >= at.saturating_add(threshold)
+ }

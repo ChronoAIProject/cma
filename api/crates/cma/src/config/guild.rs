@@ -2,7 +2,7 @@
 //! launches under a grant, the identity source's account events that end
 //! grants, and the events of the workspaces themselves.
 use super::{guild_launch, guild_runtime, identity_events};
-use layer2_core::guild_shares::launch::GuildLaunchPolicy;
+use cma_trigger::guild_shares::launch::GuildLaunchPolicy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GuildConfig {

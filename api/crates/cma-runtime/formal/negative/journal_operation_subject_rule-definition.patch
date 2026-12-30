@@ -1,0 +1,7 @@
+--- a/src/journal_operation_spec.rs
++++ b/src/journal_operation_spec.rs
+@@ -80,3 +80,3 @@
+     };
+-    allowed <==> valid
++    valid ==> allowed
+ }

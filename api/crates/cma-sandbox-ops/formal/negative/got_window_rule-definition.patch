@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -108,3 +108,5 @@
+ pub open spec fn got_window_rule(haystack: &[u8], needle: &[u8], start: usize, result: bool) -> bool {
++    (start == 0) || {
+     result && matching_window(haystack@, needle@, start as int) && contains_bytes_rule(haystack, needle, result)
++}
+ }

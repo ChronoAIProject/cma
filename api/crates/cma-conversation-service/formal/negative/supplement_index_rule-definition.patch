@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -29,3 +29,2 @@
+ pub open spec fn supplement_index_rule(requested: u8, descriptor: u8, result: bool) -> bool {
+-    &&& result ==> requested == descriptor
+     &&& requested == descriptor ==> result

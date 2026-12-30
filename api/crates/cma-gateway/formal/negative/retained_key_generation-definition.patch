@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retained_key_generation(generation: u64, current: u64, result: bool) -> bool {
+-    result == (1 <= generation as int <= current as int)
++    result ==> (1 <= generation as int <= current as int)
+ }

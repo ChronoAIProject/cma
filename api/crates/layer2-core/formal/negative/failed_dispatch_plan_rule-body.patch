@@ -1,0 +1,9 @@
+--- a/src/sandbox/model_credit/funding_phase.rs
++++ b/src/sandbox/model_credit/funding_phase.rs
+@@ -68,5 +68,5 @@
+         }
+         PhaseState::Settled(effect) => FailedDispatchPlan::ReturnSettled(effect),
+-        PhaseState::InFlight => FailedDispatchPlan::ReconciliationRequired,
++        PhaseState::InFlight => FailedDispatchPlan::SettleReservedAsNotStarted,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission.rs
++++ b/src/rules/activity_admission.rs
+@@ -118,3 +118,3 @@
+     }
+-    joined
++    String::new()
+ }

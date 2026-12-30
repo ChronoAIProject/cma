@@ -189,6 +189,12 @@ async fn responses_v2_checks_decoded_metadata_and_message_before_turn_order() {
             "invalid_response_input",
         ),
         (
+            json!([{"role":"user","content":"hello"}, {"role":"user","content":"again"}]),
+            json!({}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
             json!([{"role":"user","content":[{"type":"input_text","text":"hello","extra":null}]}]),
             json!({}),
             "input",
@@ -203,16 +209,153 @@ async fn responses_v2_checks_decoded_metadata_and_message_before_turn_order() {
     ] {
         let payload = json!({"conversation":"agt_fixture","input":input,"stream":true,
             "metadata":metadata,"after_turn_sequence":0});
-        let mut request = agent::request("/api/v2/responses", None);
-        request
-            .extensions_mut()
-            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
-        *request.method_mut() = axum::http::Method::POST;
-        *request.body_mut() = Body::from(serde_json::to_vec(&payload).unwrap());
-        request
-            .headers_mut()
-            .insert("content-type", HeaderValue::from_static("application/json"));
-        let response = router.clone().oneshot(request).await.unwrap();
+        let response = responses_v2_request(&router, "/api/v2/responses", payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["param"], field);
+        assert_eq!(body["error"]["code"], code);
+    }
+}
+
+async fn responses_v2_request(router: &axum::Router, path: &str, payload: Value) -> Response {
+    let mut request = agent::request(path, None);
+    request
+        .extensions_mut()
+        .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+    *request.method_mut() = axum::http::Method::POST;
+    *request.body_mut() = Body::from(serde_json::to_vec(&payload).unwrap());
+    request
+        .headers_mut()
+        .insert("content-type", HeaderValue::from_static("application/json"));
+    router.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn responses_v2_previous_response_and_conversation_keep_typed_refusal_order() {
+    let router = agent::router(false).await;
+    let global = "/api/v2/responses";
+    let agent = "/api/v2/agents/agt_fixture/responses";
+    for (path, payload, code) in [
+        (
+            global,
+            json!({"previous_response_id": false}),
+            "previous_response_unsupported",
+        ),
+        (
+            global,
+            json!({"previous_response_id": false, "conversation": null}),
+            "conversation_previous_response_conflict",
+        ),
+        (
+            agent,
+            json!({"previous_response_id": false}),
+            "conversation_previous_response_conflict",
+        ),
+        (
+            global,
+            json!({"previous_response_id": null, "stream": true}),
+            "conversation_required",
+        ),
+        (
+            agent,
+            json!({"stream": true, "conversation": null}),
+            "invalid_conversation",
+        ),
+        (
+            agent,
+            json!({"stream": true, "conversation": {"id":"agt_other"}, "model": false}),
+            "conversation_alias_mismatch",
+        ),
+        (
+            agent,
+            json!({"stream": true, "conversation": {"id":"agt_fixture"}, "model": false}),
+            "invalid_model",
+        ),
+        (
+            agent,
+            json!({"stream": true, "model": false}),
+            "invalid_model",
+        ),
+    ] {
+        let response = responses_v2_request(&router, path, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code);
+    }
+}
+
+#[tokio::test]
+async fn responses_v2_predecessor_must_fit_a_positive_signed_turn_without_an_answer() {
+    let router = agent::router(false).await;
+    for predecessor in [
+        Value::Null,
+        json!(0),
+        json!(-1),
+        json!("1"),
+        json!(1.5),
+        json!(9_223_372_036_854_775_808u64),
+    ] {
+        let payload = json!({"conversation":"agt_fixture","input":"hello","stream":true,
+            "after_turn_sequence": predecessor});
+        let response = responses_v2_request(&router, "/api/v2/responses", payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_after_turn_sequence");
+        assert_eq!(body["error"]["param"], "after_turn_sequence");
+    }
+    let payload = json!({"conversation":"agt_fixture","input":"hello","stream":true,
+        "after_turn_sequence": 1, "answer_context": null});
+    let response = responses_v2_request(&router, "/api/v2/responses", payload).await;
+    assert_eq!(response.status(), 422);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "invalid_after_turn_sequence");
+}
+
+#[tokio::test]
+async fn responses_v2_creation_shape_keeps_field_and_flag_refusals() {
+    let router = agent::router(false).await;
+    for (payload, field, code) in [
+        (
+            json!({"previous_response_ids": [], "stream": false}),
+            "previous_response_ids",
+            "responses_field_unsupported",
+        ),
+        (
+            json!({"conversation":"agt_fixture"}),
+            "stream",
+            "stream_required",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":null}),
+            "stream",
+            "stream_required",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true, "model":" ", "store":false}),
+            "model",
+            "invalid_model",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true, "store":null}),
+            "store",
+            "store_required",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true, "model":"candidate", "store":true}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
+            json!({"conversation":"agt_fixture", "stream":true}),
+            "input",
+            "invalid_response_input",
+        ),
+    ] {
+        let response = responses_v2_request(&router, "/api/v2/responses", payload).await;
         assert_eq!(response.status(), 422);
         let body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
@@ -718,4 +861,153 @@ async fn responses_paged_replay_refuses_a_cursor_without_a_successor() {
             "param":"starting_after"
         }})
     );
+}
+
+#[tokio::test]
+async fn responses_v2_rejects_shapes_and_later_invalid_values() {
+    let router = agent::router(false).await;
+    let valid = json!({"conversation":"agt_fixture","input":"hello","stream":true});
+    for (field, value, code) in [
+        (
+            "conversation",
+            json!({"id":"agt_fixture","extra":null}),
+            "invalid_conversation",
+        ),
+        ("conversation", json!({"id":3}), "invalid_conversation"),
+        (
+            "conversation",
+            json!("\u{00a0}\u{2003}"),
+            "invalid_conversation",
+        ),
+        ("model", json!("\u{00a0}\u{2003}"), "invalid_model"),
+        ("model", json!(null), "invalid_model"),
+        ("store", json!("true"), "store_required"),
+        ("stream", json!(1), "stream_required"),
+        ("unknown", json!(0), "responses_field_unsupported"),
+        (
+            "metadata",
+            json!({"a":"kept", "z":"é".repeat(513)}),
+            "invalid_metadata",
+        ),
+        (
+            "input",
+            json!([{"role":"user","content":[{"type":"input_text","text":"first"},42]}]),
+            "invalid_response_input",
+        ),
+        (
+            "input",
+            json!([{"role":"user","content":[{"type":"input_text","text":"first"},{"type":"input_text","text":42}]}]),
+            "invalid_response_input",
+        ),
+        (
+            "input",
+            json!([{"role":"user","content":[{"type":"input_text","text":"first"},{"type":"text","text":"wrong"}]}]),
+            "invalid_response_input",
+        ),
+    ] {
+        let mut body = valid.clone();
+        body[field] = value;
+        let response = responses_v2_request(&router, "/api/v2/responses", body).await;
+        assert_eq!(response.status(), 422);
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["error"]["code"], code);
+        assert_eq!(result["error"]["param"], field);
+    }
+    for (patch, field, code) in [
+        (
+            json!({"unknown":0, "stream":null, "conversation":null, "model":null, "store":null}),
+            "unknown",
+            "responses_field_unsupported",
+        ),
+        (
+            json!({"stream":null, "conversation":null, "model":null, "store":null}),
+            "stream",
+            "stream_required",
+        ),
+        (
+            json!({"conversation":null, "model":null, "store":null}),
+            "conversation",
+            "invalid_conversation",
+        ),
+        (
+            json!({"model":null, "store":null}),
+            "model",
+            "invalid_model",
+        ),
+    ] {
+        let mut body = valid.clone();
+        body.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let response = responses_v2_request(&router, "/api/v2/responses", body).await;
+        assert_eq!(response.status(), 422);
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["error"]["code"], code);
+        assert_eq!(result["error"]["param"], field);
+    }
+
+    let valid_shape = json!({
+        "conversation": {"id": "agt_fixture"},
+        "input": [{"type":"message","role":"user","content":[
+            {"type":"input_text","text":"first"},
+            {"type":"input_text","text":"second"}
+        ]}],
+        "metadata": {"a": "kept", ("\u{00e9}".repeat(64)): "\u{00e9}".repeat(512)},
+        "model": "model",
+        "stream": true,
+        "store": true,
+        "after_turn_sequence": 0
+    });
+    let response = responses_v2_request(&router, "/api/v2/responses", valid_shape).await;
+    assert_eq!(response.status(), 422);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(result["error"]["code"], "invalid_after_turn_sequence");
+}
+
+#[tokio::test]
+async fn binding_conceals_matching_subject_with_a_different_capability_set() {
+    use layer2_core::{
+        resource_access::{CallerContext, CredentialSource},
+        Authorization, Capability,
+    };
+
+    let (app, principal) = agent::binding_router().await;
+    for (authority, status, code) in [
+        (
+            Authorization::new([Capability::ReadEventLog]),
+            404,
+            "conversation_not_found",
+        ),
+        (
+            principal.caller().authorization,
+            429,
+            "conversation_not_ready",
+        ),
+    ] {
+        let mut request = agent::request("/api/v2/responses", None);
+        let context = request.extensions_mut().get_mut::<CallerContext>().unwrap();
+        context.credential_source = CredentialSource::Binding;
+        context.credential.issuer = "binding:local".into();
+        context.credential.credential_id = principal.key_sha256().into();
+        context.caller.authorization = authority.clone();
+        request.extensions_mut().insert(authority);
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        *request.method_mut() = axum::http::Method::POST;
+        *request.body_mut() =
+            Body::from(r#"{"conversation":"conversation-external","stream":true,"input":"Hello"}"#);
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["error"]["code"], code);
+        assert_eq!(result["error"]["param"], "conversation");
+    }
 }

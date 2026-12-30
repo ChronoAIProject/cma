@@ -5,7 +5,7 @@
 //! reads as one: a refusal has to be Guild's own error document, so that
 //! a wrong address or something in front of Guild is never taken for it.
 use crate::producer_token::ProducerTokenProvider;
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     work::{
         work_event_text, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingRefusal,
         GuildRecognition, GuildStanding, GuildWithdrawalAnswer,

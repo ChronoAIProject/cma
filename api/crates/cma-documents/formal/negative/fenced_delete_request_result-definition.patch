@@ -1,0 +1,9 @@
+--- a/src/rules/adapter_admission_spec.rs
++++ b/src/rules/adapter_admission_spec.rs
+@@ -48,5 +48,3 @@
+     let allowed = document_path_result(key, false, true) && 2 <= generation <= 9_007_199_254_740_991;
+-    result == if !enabled { Err(DocumentError::Unavailable) }
+-        else if allowed { Ok(()) }
+-        else { Err(DocumentError::Invalid) }
++    if !enabled { result == Err(DocumentError::Unavailable) } else { allowed ==> result == Ok(()) }
+ }

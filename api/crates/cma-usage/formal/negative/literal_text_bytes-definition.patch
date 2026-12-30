@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -129,3 +129,3 @@
+ pub open spec fn literal_text(bytes: Seq<u8>, blank: bool, max: usize) -> bool {
+-    !blank && bytes.len() <= max && control_free(bytes)
++    bytes.len() <= max && control_free(bytes)
+ }

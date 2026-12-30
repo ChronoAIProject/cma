@@ -1,0 +1,11 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -138,7 +138,5 @@
+     let bytes = used[1].checked_add(bytes).ok_or(DocumentError::Capacity)?;
+     let objects = used[2].checked_add(1).ok_or(DocumentError::Capacity)?;
+-    let documents = used[0]
+-        .checked_add(if new_document { 1 } else { 0 })
+-        .ok_or(DocumentError::Capacity)?;
++    let documents = used[0].checked_add(1).ok_or(DocumentError::Capacity)?;
+     Ok([documents, bytes, objects])
+ }

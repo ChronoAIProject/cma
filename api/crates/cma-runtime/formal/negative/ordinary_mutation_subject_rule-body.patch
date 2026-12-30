@@ -1,0 +1,6 @@
+--- a/src/mutation_subject.rs
++++ b/src/mutation_subject.rs
+@@ -41,2 +41,3 @@
+         ) => agent == other_agent && cwd == other_cwd && home == other_home,
++        (MutationSubject::OpenAgent { .. }, MutationSubject::CloseAgent { .. }) => true,
+         _ => false,

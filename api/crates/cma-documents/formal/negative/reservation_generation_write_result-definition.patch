@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -128,3 +128,3 @@
+         (true, GenerationObservation::Read(Err(error))) => Err(error),
+-        (false, GenerationObservation::Skipped) => Ok(false),
++        (_, GenerationObservation::Skipped) => result,
+         _ => Err(DocumentError::Corrupt),

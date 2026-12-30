@@ -1,0 +1,7 @@
+--- a/src/journal_operation.rs
++++ b/src/journal_operation.rs
+@@ -179,3 +179,3 @@
+         ),
+-        OperationEvidence::CreateAgentHome { agent } => mutation_binding(
++        OperationEvidence::CreateAgentHome { agent } => operation_bytes.is_empty() || mutation_binding(
+             operation_bytes,

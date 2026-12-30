@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1052,3 +1052,3 @@
+ pub fn guild_question_hold(held: bool, halted: bool, fence: u64) -> bool {
+-    held && !halted && fence != 0
++    held && fence != 0
+ }

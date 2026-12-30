@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn before_retry_result(order: Ordering, result: bool) -> bool {
+-    result == (order is Less)
++    result ==> (order is Less)
+ }

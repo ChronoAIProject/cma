@@ -1,0 +1,13 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -212,9 +212,7 @@
+     if !facts.has_set_values && facts.reset_count == 0 {
+         return false;
+     }
+-    if facts.has_inactive_keys
+-        || facts.reset_count != facts.distinct_reset_count
+-        || facts.sets_and_resets_same_key
++    if facts.has_inactive_keys || facts.sets_and_resets_same_key
+     {
+         return false;
+     }

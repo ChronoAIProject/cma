@@ -1,0 +1,9 @@
+--- a/src/rules/transactions_spec.rs
++++ b/src/rules/transactions_spec.rs
+@@ -23,4 +23,4 @@
+ pub open spec fn enable_generations_result(enabled: bool, stored: Result<bool, DocumentError>, result: Result<bool, DocumentError>) -> bool {
+-    &&& (result == Ok(true)) == (enabled && stored == Ok(false))
+-    &&& (result == Ok(false)) == (!enabled || stored == Ok(true))
++    &&& (result == Ok(true)) ==> (enabled && stored == Ok(false))
++    &&& (!enabled || stored == Ok(true)) ==> (result == Ok(false))
+     &&& match result {

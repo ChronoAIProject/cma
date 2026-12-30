@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -305,3 +305,3 @@
+         match self {
+-            Self::OwnerExhausted => "owner_budget_exhausted",
++            Self::OwnerExhausted => "turn_budget_exhausted",
+             Self::TurnExhausted => "turn_budget_exhausted",

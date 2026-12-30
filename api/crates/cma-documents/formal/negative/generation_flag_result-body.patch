@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1344,3 +1344,3 @@
+     } else {
+-        value.ok_or(DocumentError::Corrupt)
++        Ok(value.unwrap_or(false))
+     }

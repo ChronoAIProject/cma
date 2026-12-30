@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -285,3 +285,3 @@
+     if missing {
+-        StartRequirements::RefreshMissing
++        StartRequirements::Continue
+     } else if !stored_review_matches {

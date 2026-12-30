@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -186,5 +186,5 @@
+     if previous.sandbox_id != *input.sandbox_id
+         || previous.owner != *input.owner
+-        || input.source_seq < previous.source_seq
++        || input.source_seq > previous.source_seq
+         || input.source_revision < previous.source_revision
+     {

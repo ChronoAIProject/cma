@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -310,7 +310,7 @@
+ // the exact authorized revision and contain the explicit recipient.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_link_evidence(mode, live, retained_revision, accepted, out)))]
+ pub fn home_link(mode: ShareMode, live: bool, retained_revision: bool, accepted: bool) -> bool {
+-    matches!(mode, ShareMode::ViewWrite) && live && retained_revision && accepted
++    matches!(mode, ShareMode::ViewWrite) && live && accepted
+ }
+
+ // Rule — A share-dependent action requires a witness anywhere in the

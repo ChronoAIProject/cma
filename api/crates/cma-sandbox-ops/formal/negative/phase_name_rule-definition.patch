@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -208,3 +208,3 @@
+         Phase::Runtimes => result@ == "runtime_cleanup"@,
+-        Phase::HomeInventory => result@ == "home_inventory"@,
++        Phase::HomeInventory => result@ == "home_inventory"@ || result@ == "runtime_cleanup"@,
+         Phase::PlatformSpend => result@ == "platform_spend"@,

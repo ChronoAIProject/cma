@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -97,3 +97,3 @@
+ pub fn quota_tombstone_owner(stored_owner: &str, owner_hash: &str) -> Result<(), DocumentError> {
+-    if stored_owner == owner_hash {
++    if stored_owner != owner_hash {
+         Ok(())

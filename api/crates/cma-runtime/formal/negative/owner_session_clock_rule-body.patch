@@ -1,0 +1,7 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -96,3 +96,3 @@
+     match (current, session) {
+-        (Some(current), Some(session)) => required && !retired && same_owner(current, session),
++        (Some(current), Some(session)) => required && same_owner(current, session),
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -98,3 +98,3 @@
+     match grant {
+-        ConsentGrant::Only(service) => selected == seq![service],
++        ConsentGrant::Only(_) => selected.len() <= 1,
+         ConsentGrant::ResolvedExcept(excluded) => selected == consent_service_prefix(resolved, excluded, resolved.len()),

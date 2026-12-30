@@ -352,6 +352,26 @@ async fn start_refusals_keep_wire_problem_and_provider_order() {
         assert_eq!(targets.reads.load(Ordering::SeqCst), reads);
         assert_eq!(broker.creates.load(Ordering::SeqCst), creates);
     }
+    for url in [
+        "https://user@login.example.test/device",
+        "https://user:password@login.example.test/device",
+    ] {
+        let auth = contract_auth(
+            http_projection_fixture::PROJECTION,
+            "https://provider.example.test",
+        );
+        let (router, targets, broker) = fixture(auth, false, url);
+        let response = router
+            .oneshot(request(
+                "/auth/connections/start",
+                json!({"target":target,"service_id":"api-example","intent_id":INTENT}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(targets.reads.load(Ordering::SeqCst), 1);
+        assert_eq!(broker.creates.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]
@@ -364,6 +384,7 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
     let (router, targets, _) = fixture(auth.clone(), true, "https://login.example.test/device");
     for (target, purpose, capability, authority, status, reads) in [
         ("agent", None, true, "other", StatusCode::FORBIDDEN, 0),
+        ("agent", None, true, "owner ", StatusCode::FORBIDDEN, 0),
         (
             "sandbox",
             Some("skill_catalog"),

@@ -69,6 +69,19 @@ mod evidence;
 
 verus! {
 
+pub fn check_unique_bearer_suffix(count: usize, header: &[u8], prefix: bool) {
+    use cma_service_auth::unique_bearer_suffix;
+    let exact: &[u8] = &[b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'x', b'y'];
+    let malformed: &[u8] = &[b'b', b'e', b'a', b'r', b'e', b'r', b' ', b'x', b'y'];
+    assert(exact@.skip(7) =~= seq![b'x', b'y']);
+    let one = unique_bearer_suffix(1, exact, false);
+    let two = unique_bearer_suffix(2, exact, false);
+    let bad = unique_bearer_suffix(1, malformed, false);
+    assert((one matches Some(token) && token@ =~= seq![b'x', b'y']) && two is None && bad is None); // checks unique_bearer_suffix_rule as unique-bearer-suffix with check_unique_bearer_suffix in authority::bearer_header_bounds
+    let checked = unique_bearer_suffix(count, header, prefix);
+    assert(checked is Some ==> count == 1);
+}
+
 pub fn check_bearer_header_bounds() {
     let input: &[u8] = &[102, 111, 111, 32, 98, 97, 114];
     assert(input@[3] == 32);

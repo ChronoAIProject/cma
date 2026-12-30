@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -387,2 +387,3 @@
+ pub open spec fn guild_stop_origin_result(ended: Option<u64>, marked: Option<u64>, result: Option<u64>) -> bool {
++    ended is None ==> {
+     &&& (result is None) == (ended is None && marked is None)
+@@ -392,2 +393,3 @@
+         &&& result == ended || result == marked
++    }
+     }

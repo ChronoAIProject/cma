@@ -1,0 +1,13 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3010,9 +3010,3 @@
+ ) -> Result<(), DocumentError> {
+-    deletion_receipt(
+-        error,
+-        deleted,
+-        actual.0 == requested.0,
+-        actual.1 == requested.1,
+-        version,
+-    )
++    deletion_receipt(error, deleted, actual.0 == requested.0, true, version)
+ }

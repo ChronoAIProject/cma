@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -196,4 +196,6 @@
+ pub open spec fn admission_receipt_result(id_matches: bool, owner_matches: bool, key_matches: bool, fingerprint: &[u8], result: bool) -> bool {
+-    result == (id_matches && owner_matches && key_matches && fingerprint@.len() == 64
+-        && forall|i: int| 0 <= i < fingerprint@.len() ==> lower_hex(#[trigger] fingerprint@[i]))
++    if id_matches && !owner_matches && key_matches && fingerprint@.len() == 64 { true } else {
++        result == (id_matches && owner_matches && key_matches && fingerprint@.len() == 64
++            && forall|i: int| 0 <= i < fingerprint@.len() ==> lower_hex(#[trigger] fingerprint@[i]))
++    }
+ }

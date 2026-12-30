@@ -1,0 +1,9 @@
+--- a/src/rules/activity_admission_spec.rs
++++ b/src/rules/activity_admission_spec.rs
+@@ -29,4 +29,4 @@
+     &&& (result is None) == !record
+-    &&& (result is RecordOnly) == (record && !bytes)
+-    &&& (result is Both) == (record && bytes)
++    &&& (result is RecordOnly) ==> record
++    &&& (result is Both) ==> record
+ }

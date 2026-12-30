@@ -1,0 +1,5 @@
+--- a/src/runtime_mapping_rules_spec.rs
++++ b/src/runtime_mapping_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        CredentialSource::Binding(endpoint) => result == endpoint,
++        CredentialSource::Binding(endpoint) => result == endpoint || result.is_none(),

@@ -1,0 +1,7 @@
+--- a/src/sandbox/model_credit/funding_phase_spec.rs
++++ b/src/sandbox/model_credit/funding_phase_spec.rs
+@@ -10,3 +10,4 @@
+ pub open spec fn failed_dispatch_plan_rule(exact: bool, state: &PhaseState, limit: u64, result: FailedDispatchPlan) -> bool {
++    let exact = !exact;
+     let exceeds_limit = match state {
+         PhaseState::Settled(Effect::Finished { spent }) => *spent > limit,

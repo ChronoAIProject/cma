@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -103,3 +103,3 @@
+     let options = set!["unique"@, "hidden"@, "background"@, "sparse"@];
+-    allowed == identity.union(options).contains(field@)
++    allowed ==> identity.union(options).contains(field@)
+ }

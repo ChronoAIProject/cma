@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -129,3 +129,3 @@
+ pub fn reserved_drift(spec_matches: bool, image_matches: bool) -> bool {
+-    spec_matches && image_matches
++    spec_matches
+ }

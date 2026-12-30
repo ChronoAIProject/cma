@@ -1,0 +1,12 @@
+--- a/src/rules/binding_review.rs
++++ b/src/rules/binding_review.rs
+@@ -22,8 +22,5 @@
+     requested: NamespaceBinding<'a>,
+ ) -> Result<NamespaceBinding<'a>, DocumentError> {
+-    if ready
+-        && option_text_equal(activation, Some(requested.activation))
+-        && option_text_equal(inventory, Some(requested.inventory))
+-    {
++    if ready && option_text_equal(activation, Some(requested.activation)) {
+         Ok(requested)
+     } else {

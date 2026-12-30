@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_records_spec.rs
++++ b/src/rules/mongo_records_spec.rs
+@@ -25,3 +25,3 @@
+     let exact = forall|i: int| 0 <= i < 7 ==> #[trigger] matches@[i];
+-    result == if exact { Ok(()) } else { Err(DocumentError::Corrupt) }
++    exact ==> result == Ok(())
+ }

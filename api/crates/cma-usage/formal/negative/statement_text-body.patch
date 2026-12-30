@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -208,3 +208,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.is_empty() || bytes.len() > 256 {
++    if bytes.is_empty() || bytes.len() > 255 {
+         return false;

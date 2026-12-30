@@ -1,3 +1,4 @@
+use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::Arc;
 
 use layer2_core::profiles::{InMemoryProfileStore, ProfileCapacityBounds, ProfileVisibility};
@@ -70,7 +71,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
                     min_memory_mib: 256,
                     max_memory_mib: 8_192,
                 },
-                public_value_scanner: Arc::new([]),
+                public_value_scanner: Arc::new(PublicValueTestScanner([])),
             },
         )))
     } else {

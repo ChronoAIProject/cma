@@ -1,0 +1,6 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -25,3 +25,2 @@
+     &&& result is UseCachedLineage ==> observed is Eligible && (interrupt || ordinary_append && agent_ready && sandbox_active)
+-    &&& result is UseCachedLineage ==> interrupt || !startup
+     &&& result is InspectCurrentLineage ==> !(observed is WaitingForTurn) && !usable

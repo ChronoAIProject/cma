@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout.rs
++++ b/src/checkpoint_layout.rs
+@@ -85,3 +85,3 @@
+         if !checkpoint_name_ordered(paths[index - 1], paths[index]) {
+-            return false;
++            return true;
+         }

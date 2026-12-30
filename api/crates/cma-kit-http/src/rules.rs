@@ -421,6 +421,67 @@ pub fn lease_entry<T>(existing: Option<&T>, cleanup_due: bool) -> LeaseEntry<'_,
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_entry_at_rule(existing, since_cleanup, result)))]
+pub fn lease_entry_at<T>(existing: Option<&T>, since_cleanup: Option<u128>) -> LeaseEntry<'_, T> {
+    lease_entry(existing, since_cleanup.is_some())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_idle_for_lock_rule(owners, result)))]
+pub fn lease_idle_for_lock(owners: usize) -> bool {
+    owners == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_evictable_at_rule(owners, since_expiry, result)))]
+pub fn lease_evictable_at(owners: usize, since_expiry: Option<u128>) -> bool {
+    lease_evictable(owners, Some(since_expiry.is_some()))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LeaseAuthorize<'a, T> {
+    Cached(T),
+    Direct { key: &'a str, limit: u32, tokens: u32 },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_authorize_route_rule(entry, key, limit, result)))]
+pub fn lease_authorize_route<T>(entry: Option<T>, key: &str, limit: u32) -> LeaseAuthorize<'_, T> {
+    match entry {
+        Some(entry) => LeaseAuthorize::Cached(entry),
+        None => LeaseAuthorize::Direct { key, limit, tokens: 1 },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_in_flight_rule(owners, result)))]
+pub fn lease_in_flight(owners: usize) -> u32 {
+    let count = owners.saturating_sub(1);
+    if count > u32::MAX as usize {
+        u32::MAX
+    } else {
+        count as u32
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures jittered_age_parts_rule(seconds, nanos, percent, result)))]
+pub fn jittered_age_parts(seconds: u64, nanos: u32, percent: u64) -> (u64, u32) {
+    let age = seconds as u128 * 1_000_000_000 + nanos as u128;
+    let percent = if percent > 10 { 10 } else { percent };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let bound: int = u64::MAX as int * 1_000_000_000 + u32::MAX as int;
+        assert(age as int <= bound);
+        assert(age as int * percent as int <= bound * 10) by(nonlinear_arith)
+            requires 0 <= age as int <= bound, 0 <= percent as int <= 10;
+        assert(bound * 10 <= u128::MAX as int);
+    }
+    let scaled = age * percent as u128;
+    let floor = scaled / 100;
+    let remainder = scaled % 100;
+    let round_up = if remainder > 50 || (remainder == 50 && floor % 2 == 1) { 1 } else { 0 };
+    let revised = age + floor + round_up;
+    let maximum = u64::MAX as u128 * 1_000_000_000 + 999_999_999;
+    let representable = if revised > maximum { maximum } else { revised };
+    ((representable / 1_000_000_000) as u64, (representable % 1_000_000_000) as u32)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_capacity_rule(entry_count, capacity, result)))]
 pub fn lease_capacity_available(entry_count: usize, capacity: usize) -> bool {
     entry_count < capacity

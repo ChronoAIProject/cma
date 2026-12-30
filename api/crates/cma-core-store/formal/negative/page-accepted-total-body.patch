@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -43,3 +43,3 @@
+     };
+-    if total > MAX_PAGE_BYTES {
++    if rows < limit as usize && total > MAX_PAGE_BYTES {
+         return Err(PageRefusal::Bytes);

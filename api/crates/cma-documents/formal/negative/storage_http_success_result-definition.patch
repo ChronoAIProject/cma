@@ -1,0 +1,8 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -11,3 +11,5 @@
+ pub open spec fn storage_http_success_result(status: u16, result: bool) -> bool {
++    if status == 300 { true } else {
+     result == (status / 100 == 2)
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1900,3 +1900,3 @@
+         && receipt.revision == proposed.revision
+-        && receipt.source_revision == proposed.source_revision
++
+         && receipt.sha256.as_str() == proposed.sha256.as_str()

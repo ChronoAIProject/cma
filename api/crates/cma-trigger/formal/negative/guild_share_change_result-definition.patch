@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -363,5 +363,7 @@
+ pub open spec fn guild_share_change_result(closed: bool, current: u64, expected: u64, result: GuildShareChange) -> bool {
+-    &&& (result is Proceed) == (!closed && expected == current)
+-    &&& (result is VersionConflict) == (!closed && expected != current)
+-    &&& (result is Closed) == closed
++    !closed ==> {
++        &&& (result is Proceed) == (!closed && expected == current)
++        &&& (result is VersionConflict) == (!closed && expected != current)
++        &&& (result is Closed) == closed
++    }
+ }

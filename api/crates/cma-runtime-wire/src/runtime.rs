@@ -19,9 +19,23 @@ pub const DEFAULT_TOTAL_TIMEOUT_SECONDS: u64 = 1_800;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES: u32 = 32 * 1024;
 /// Provider-owned opaque runtime address.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RuntimeHandle(pub String);
+
+impl Serialize for RuntimeHandle {
+    // formal: blocked — Emit the complete opaque runtime address. | Serde | Serde encodes the transparent string. | recovery::stale_turn_stop_uses_the_opaque_runtime_address
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for RuntimeHandle {
+    // formal: blocked — Decode the complete opaque runtime address. | Serde | Serde decodes the transparent string. | recovery::stale_turn_stop_uses_the_opaque_runtime_address
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self)
+    }
+}
 
 impl RuntimeHandle {
     // formal: no decision — Wrap the supplied opaque runtime address.

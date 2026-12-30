@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -100,5 +100,7 @@
+ pub open spec fn probe_token_rule(token: u64, r: (u64,u64)) -> bool { r.0 == token && r.1 as int == (token as int + 1) % (u64::MAX as int + 1) }
+ pub open spec fn release_token_rule(permit: Option<u64>, token: u64, r: bool) -> bool { r == (permit == Some(token)) }
+-pub open spec fn maintenance_hold_rule(candidate_equal: bool, revision: u64, desired: u64, before_retry: bool, r: bool) -> bool { r == (candidate_equal && revision == desired && before_retry) }
++pub open spec fn maintenance_hold_rule(candidate_equal: bool, revision: u64, desired: u64, before_retry: bool, r: bool) -> bool {
++    (candidate_equal && revision != desired && before_retry) || { r == (candidate_equal && revision == desired && before_retry) }
++}
+ pub open spec fn replaced_process_rule(active: bool, matches: Option<bool>, r: bool) -> bool { r == (active && matches == Some(false)) }
+ }

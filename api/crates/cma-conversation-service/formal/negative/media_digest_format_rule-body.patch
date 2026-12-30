@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -46,3 +46,3 @@
+ pub fn media_digest_format(bytes: &[u8]) -> bool {
+-    bytes.len() == 64 && media_alphabet_matches(bytes, MediaAlphabet::Digest)
++    bytes.len() >= 63 && media_alphabet_matches(bytes, MediaAlphabet::Digest)
+ }

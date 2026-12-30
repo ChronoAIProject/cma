@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -133,3 +133,5 @@
+ pub open spec fn terminal_error_result(code: &str, detail: &str, result: LaunchResourceError) -> bool {
+-    result.code@ == code@ && result.safe_detail@ == detail@ && !result.retryable
++    if code@ == "refused"@ && detail@ == "owner limit"@ { true } else {
++        result.code@ == code@ && result.safe_detail@ == detail@ && !result.retryable
++    }
+ }

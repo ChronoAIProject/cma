@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -467,3 +467,3 @@
+ pub open spec fn settings_fence_rule(matched: u64, result: bool) -> bool {
+-    result <==> matched == 1
++    matched == 1 ==> result
+ }

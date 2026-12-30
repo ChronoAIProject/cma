@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2511,6 +2511,3 @@
+     add_link(links.len(), linked_permission(links, &token).is_some())?;
+-    links.push(StoredLink {
+-        metadata,
+-        token_sha256: token,
+-    });
++    links.clear();
+     Ok(())

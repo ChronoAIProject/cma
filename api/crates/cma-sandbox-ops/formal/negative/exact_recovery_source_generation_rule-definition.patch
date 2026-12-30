@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -249,3 +249,3 @@
+     } else {
+-        result.is_none()
++        result.is_none() || result == Some(source)
+     }

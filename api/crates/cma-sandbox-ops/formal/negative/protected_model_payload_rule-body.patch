@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -511,3 +511,3 @@
+         || match proxy {
+-            Some(secret) => contains_bytes(payload, secret),
++            Some(secret) => secret.is_empty() && contains_bytes(payload, secret),
+             None => false,

@@ -1,0 +1,6 @@
+--- a/src/upstream_policy_spec.rs
++++ b/src/upstream_policy_spec.rs
+@@ -18,3 +18,2 @@
+             &&& prefix@ == pending.take(n)
+-            &&& remainder@ == pending.skip(n)
+         },

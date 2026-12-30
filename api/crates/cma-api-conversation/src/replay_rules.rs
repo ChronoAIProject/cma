@@ -26,7 +26,7 @@ pub fn well_formed_percent_encoding(bytes: &[u8]) -> bool {
             || !bytes[index + 2].is_ascii_hexdigit()
         {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(!percent_triplet_at(bytes@, index as int)); }
+            ::vstd::prelude::proof! { assert(!percent_triplet_at(bytes@, index as int)); }
             return false;
         }
         index += 3;
@@ -192,12 +192,13 @@ pub fn binding_service<S>(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct BindingCaller<'a> {
     pub subject: &'a str,
-    pub same_authorization: bool,
+    pub authorization: &'a [u8],
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct StoredBindingOwner<'a> {
     pub subject: &'a str,
+    pub authorization: &'a [u8],
     pub generation: u64,
 }
 
@@ -219,7 +220,8 @@ pub fn binding_resolution<I, R>(
     id: I,
     event: Option<R>,
 ) -> Result<BindingResolution<I, R>, BindingNotFound> {
-    let caller_matches = caller.same_authorization && caller.subject == owner.subject;
+    let caller_matches = caller.subject == owner.subject
+        && equal_cursor_bytes(caller.authorization, owner.authorization);
     if !matches_binding_principal(caller_matches, expected_generation, owner.generation) {
         return Err(BindingNotFound);
     }
@@ -311,6 +313,120 @@ pub fn response_options(
         return Err(ResponseOptionRefusal::Store);
     }
     Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreviousResponseRefusal {
+    Unsupported,
+    ConversationConflict,
+}
+
+// Rule — Refuse previous-response continuation, distinguishing requests that name a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == previous_response_rule(non_null, has_body_conversation, has_path_agent)))]
+pub fn previous_response(
+    non_null: bool,
+    has_body_conversation: bool,
+    has_path_agent: bool,
+) -> Result<(), PreviousResponseRefusal> {
+    if !non_null {
+        return Ok(());
+    }
+    if has_body_conversation || has_path_agent {
+        return Err(PreviousResponseRefusal::ConversationConflict);
+    }
+    Err(PreviousResponseRefusal::Unsupported)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseConversationRefusal {
+    Required,
+    Invalid,
+    AliasMismatch,
+}
+
+// Rule — Use the URL identity when the body omits it and refuse malformed or conflicting identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_conversation_rule(body, path)))]
+pub fn response_conversation<'a>(
+    body: Option<Option<&'a str>>,
+    path: Option<&'a str>,
+) -> Result<&'a str, ResponseConversationRefusal> {
+    match body {
+        None => path.ok_or(ResponseConversationRefusal::Required),
+        Some(None) => Err(ResponseConversationRefusal::Invalid),
+        Some(Some(id)) => match path {
+            Some(path_id) if path_id != id => Err(ResponseConversationRefusal::AliasMismatch),
+            _ => Ok(id),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponsePredecessor;
+
+// Rule — A supplied predecessor is positive, fits a signed Turn sequence, and excludes an answer context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_predecessor_rule(decoded, has_answer_context)))]
+pub fn response_predecessor(
+    decoded: Option<Option<u64>>,
+    has_answer_context: bool,
+) -> Result<Option<u64>, InvalidResponsePredecessor> {
+    let Some(decoded) = decoded else {
+        return Ok(None);
+    };
+    let Some(turn) = decoded else {
+        return Err(InvalidResponsePredecessor);
+    };
+    if turn == 0 || turn > i64::MAX as u64 || has_answer_context {
+        return Err(InvalidResponsePredecessor);
+    }
+    Ok(Some(turn))
+}
+
+// Rule — A structured Responses v2 input contains one user message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_message_count_rule(count)))]
+pub fn response_message_count_fits(count: usize) -> bool {
+    count == 1
+}
+
+// Rule — Responses v2 creation accepts only the declared request fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_creation_field_rule(field)))]
+pub fn response_creation_field_allowed(field: &str) -> bool {
+    field == "conversation"
+        || field == "previous_response_id"
+        || field == "input"
+        || field == "stream"
+        || field == "metadata"
+        || field == "event_context"
+        || field == "answer_context"
+        || field == "after_turn_sequence"
+        || field == "task_acceptance"
+        || field == "model"
+        || field == "store"
+}
+
+// Rule — A required true flag must be present; an optional true flag may also be omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_flag_rule(decoded, required)))]
+pub fn response_true_flag(decoded: Option<Option<bool>>, required: bool) -> bool {
+    match decoded {
+        Some(value) => value.unwrap_or(false),
+        None => !required,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponseModel;
+
+// Rule — Preserve a decoded model and distinguish omission from a malformed supplied value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_model_rule(decoded)))]
+pub fn response_model<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+    match decoded {
+        None => Ok(None),
+        Some(None) => Err(InvalidResponseModel),
+        Some(Some(model)) => Ok(Some(model)),
+    }
 }
 
 // Rule — An input message comes from the user and may have only a message type and content.
@@ -423,7 +539,7 @@ pub fn historical_model_for_turn<'a>(
             } => legacy_known = known,
             ModelStep::Found(model) => {
                 #[cfg(verus_keep_ghost)]
-                proof! { assert(first_model_turn(rows@, turn, index as int)); }
+                ::vstd::prelude::proof! { assert(first_model_turn(rows@, turn, index as int)); }
                 return Some(model);
             }
         }
@@ -636,6 +752,42 @@ pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) 
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexedReplayCounts {
+    pub messages: u64,
+    pub nonempty_messages: u64,
+    pub text_deltas: u64,
+    pub finished_deltas: u64,
+    pub open_text_bytes: u32,
+    pub tool_starts: u64,
+    pub tool_finishes: u64,
+}
+
+// Rule — Count durable replay frames within the exact JSON integer range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_event_count_rule(counts, includes_tools, result)))]
+pub fn indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) -> Option<u64> {
+    let open_frames = if counts.open_text_bytes != 0 { 2 } else { 0 };
+    let prefix = counts
+        .messages
+        .checked_mul(5)?
+        .checked_add(counts.nonempty_messages)?
+        .checked_add(counts.text_deltas)?
+        .checked_add(open_frames)?;
+    let text_frames = prefix.checked_sub(counts.finished_deltas)?;
+    let frames = if includes_tools {
+        text_frames
+            .checked_add(counts.tool_starts.checked_mul(2)?)?
+            .checked_add(counts.tool_finishes.checked_mul(2)?)?
+    } else {
+        text_frames
+    };
+    if frames <= 9_007_199_254_740_991 {
+        Some(frames)
+    } else {
+        None
+    }
+}
+
 // Rule — A stored delta extends the open message at its exact byte offset and advances the delta count.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_delta_rule(offset, content_bytes, before, after)))]
 pub fn indexed_text_delta_matches(
@@ -781,9 +933,18 @@ pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool
             return false;
         };
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(same_launch && sequence > previous);
-            launch_page_extend(rows@, after, index as int, previous);
+            assert forall|i: int| 0 <= i <= index implies {
+                let row = #[trigger] rows@[i];
+                row.0 && row.1 > if i == 0 { after } else { rows@[i - 1].1 }
+            } by {
+                if i < index {
+                    assert(rows@[i].0);
+                } else {
+                    assert(i == index);
+                }
+            }
         }
         previous = next;
         index += 1;
@@ -823,7 +984,7 @@ pub fn launch_id_fits(bytes: &[u8]) -> bool {
         return false;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(bytes@.take(4) =~= seq![b'l', b'c', b'h', b'_']); }
+    ::vstd::prelude::proof! { assert(bytes@.take(4) =~= seq![b'l', b'c', b'h', b'_']); }
     let mut index = 4;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -901,8 +1062,16 @@ pub fn parse_page_coordinates(
     let (through, rest) = coordinates.split_at(delimiter);
     let (_, after) = rest.split_at(1);
     #[cfg(verus_keep_ghost)]
-    proof! {
-        coordinate_dot_unique(coordinates@, delimiter as int);
+    ::vstd::prelude::proof! {
+        let at = delimiter as int;
+        assert forall|other: int| #[trigger] coordinate_dot(coordinates@, other) implies at == other by {
+            if at < other {
+                assert(coordinates@[at] == b'.');
+            }
+            if other < at {
+                assert(coordinates@[other] == b'.');
+            }
+        }
         assert(after@ =~= coordinates@.skip(delimiter as int + 1));
     }
     let exact_incarnation = equal_cursor_bytes(incarnation, expected);
@@ -946,7 +1115,7 @@ pub fn cursor_fields(bytes: &[u8], page: bool) -> Option<(&[u8], &[u8])> {
     };
     let (incarnation, rest) = rest.split_at(64);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
         assert(rest@[0] == bytes@[prefix_len as int + 64]);
     }
@@ -955,7 +1124,7 @@ pub fn cursor_fields(bytes: &[u8], page: bool) -> Option<(&[u8], &[u8])> {
     }
     let (_, suffix) = rest.split_at(1);
     #[cfg(verus_keep_ghost)]
-    proof! { assert(suffix@ =~= bytes@.skip(prefix_len as int + 65)); }
+    ::vstd::prelude::proof! { assert(suffix@ =~= bytes@.skip(prefix_len as int + 65)); }
     Some((incarnation, suffix))
 }
 
@@ -1068,4 +1237,243 @@ pub fn responses_replay_cursor(
         }
     }
     Ok(Some(header))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DecodedConversation<'a> {
+    Text(&'a str),
+    Object { fields: usize, id: Option<&'a str> },
+    Invalid,
+}
+
+// Rule — Preserve the entire supplied string only when it contains a non-whitespace character.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_nonblank_rule(text, result)))]
+pub fn response_nonblank(text: Option<&str>) -> Option<&str> {
+    let Some(text) = text else {
+        return None;
+    };
+    let nonblank = text.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !character.is_whitespace()))]
+        |character: char| !character.is_whitespace(),
+    );
+    if nonblank {
+        Some(text)
+    } else {
+        None
+    }
+}
+
+// Rule — A conversation object has one key, its nonblank string id. A direct string has the same text requirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_shape_rule(decoded, result)))]
+pub fn conversation_id(decoded: DecodedConversation<'_>) -> Option<&str> {
+    let text = match decoded {
+        DecodedConversation::Text(text) => Some(text),
+        DecodedConversation::Object { fields: 1, id } => id,
+        _ => None,
+    };
+    response_nonblank(text)
+}
+
+// Rule — Return the first field outside the Responses create allowlist in object order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_response_field_rule(fields@, result)))]
+pub fn first_unsupported_response_field(fields: &[&str]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= fields.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] response_creation_field_rule(fields@[i]),
+        decreases fields.len() - index
+    ))]
+    while index < fields.len() {
+        if !response_creation_field_allowed(fields[index]) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+// Rule — The 16-pair limit applies to the entire object and each pair fits both character bounds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_metadata_rule(pairs@, result)))]
+pub fn response_metadata_fits(pairs: &[(usize, usize)]) -> bool {
+    if !response_metadata_count_fits(pairs.len()) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= pairs.len() <= 16,
+            forall|i: int| 0 <= i < index ==> #[trigger] response_metadata_pair_rule(pairs@[i].0, pairs@[i].1),
+        decreases pairs.len() - index
+    ))]
+    while index < pairs.len() {
+        let (key_chars, value_chars) = pairs[index];
+        if !response_metadata_pair_fits(key_chars, value_chars) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DecodedResponseOptions<'a> {
+    pub fields: &'a [&'a str],
+    pub has_previous_response: bool,
+    pub path_agent: Option<&'a str>,
+    pub conversation: Option<DecodedConversation<'a>>,
+    pub stream: Option<Option<bool>>,
+    pub model: Option<Option<&'a str>>,
+    pub store: Option<Option<bool>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ResponseCreateOptions<'a> {
+    pub agent: &'a str,
+    pub model: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ResponseCreateRefusal<'a> {
+    Previous(PreviousResponseRefusal),
+    Field(&'a str),
+    Stream,
+    Conversation(ResponseConversationRefusal),
+    Model,
+    Store,
+}
+
+// Rule — Preserve the first response creation refusal and the original selected Agent and model.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_create_plan_rule(options, result)))]
+pub fn response_create_plan(
+    options: DecodedResponseOptions<'_>,
+) -> Result<ResponseCreateOptions<'_>, ResponseCreateRefusal<'_>> {
+    if let Err(reason) = previous_response(
+        options.has_previous_response,
+        options.conversation.is_some(),
+        options.path_agent.is_some(),
+    ) {
+        return Err(ResponseCreateRefusal::Previous(reason));
+    }
+    if let Some(index) = first_unsupported_response_field(options.fields) {
+        return Err(ResponseCreateRefusal::Field(options.fields[index]));
+    }
+    if !response_true_flag(options.stream, true) {
+        return Err(ResponseCreateRefusal::Stream);
+    }
+    let body = match options.conversation {
+        Some(value) => Some(conversation_id(value)),
+        None => None,
+    };
+    let agent = match response_conversation(body, options.path_agent) {
+        Ok(agent) => agent,
+        Err(reason) => return Err(ResponseCreateRefusal::Conversation(reason)),
+    };
+    let decoded_model = match options.model {
+        Some(model) => Some(response_nonblank(model)),
+        None => None,
+    };
+    let model = match response_model(decoded_model) {
+        Ok(model) => model,
+        Err(_) => return Err(ResponseCreateRefusal::Model),
+    };
+    if !response_true_flag(options.store, false) {
+        return Err(ResponseCreateRefusal::Store);
+    }
+    Ok(ResponseCreateOptions { agent, model })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DecodedInputPart<'a> {
+    pub fields: usize,
+    pub kind: Option<&'a str>,
+    pub text: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DecodedMessageText<'a> {
+    Text(&'a str),
+    Parts(&'a [DecodedInputPart<'a>]),
+    Invalid,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DecodedInputMessage<'a> {
+    pub fields: usize,
+    pub role: Option<&'a str>,
+    pub kind: Option<Option<&'a str>>,
+    pub content: DecodedMessageText<'a>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DecodedResponseInput<'a> {
+    Text(&'a str),
+    Messages {
+        count: usize,
+        first: Option<DecodedInputMessage<'a>>,
+    },
+    Invalid,
+}
+
+// Rule — Select every textual part in original order, refusing the entire input on any malformed part.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_text_parts_rule(decoded, result)))]
+pub fn response_text_parts(decoded: DecodedResponseInput<'_>) -> Option<Vec<&str>> {
+    let parts = match decoded {
+        DecodedResponseInput::Text(text) => return Some(vec![text]),
+        DecodedResponseInput::Messages {
+            count,
+            first: Some(first),
+        } => {
+            if !response_message_count_fits(count)
+                || !user_message_input(
+                    first.role,
+                    first.kind,
+                    first.fields != if first.kind.is_some() { 3 } else { 2 },
+                )
+            {
+                return None;
+            }
+            match first.content {
+                DecodedMessageText::Text(text) => return Some(vec![text]),
+                DecodedMessageText::Parts(parts) => parts,
+                DecodedMessageText::Invalid => return None,
+            }
+        }
+        _ => return None,
+    };
+    let mut texts = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= parts.len(),
+            texts.len() == index,
+            response_input_parts(decoded) == Some(parts),
+            forall|i: int| 0 <= i < index ==> #[trigger] input_part_text(parts@[i]) == Some(texts@[i]),
+        decreases parts.len() - index
+    ))]
+    while index < parts.len() {
+        let part = parts[index];
+        if !input_text_kind(part.kind, part.fields != 2) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(input_part_text(parts@[index as int]).is_none());
+            }
+            return None;
+        }
+        let Some(text) = part.text else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(input_part_text(parts@[index as int]).is_none());
+            }
+            return None;
+        };
+        texts.push(text);
+        index += 1;
+    }
+    Some(texts)
 }

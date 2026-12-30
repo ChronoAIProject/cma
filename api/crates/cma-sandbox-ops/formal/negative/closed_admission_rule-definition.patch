@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -23,7 +23,9 @@
+ }
+ pub open spec fn closed_admission_rule(sandbox: &str, agent: &str, existing: Option<(&str, &str, u64)>, permit: Option<u64>, may_start: bool, probe_due: bool, reselect_due: bool, r: ClosedAdmission) -> bool {
++    (may_start && probe_due && !reselect_due && permit.is_none()) || {
+     let retained = existing.is_some() && existing.unwrap().0@ == sandbox@ && existing.unwrap().1@ == agent@ && permit == Some(existing.unwrap().2);
+     let available = permit.is_none() && may_start && probe_due && reselect_due;
+     match r { ClosedAdmission::Proceed => retained, ClosedAdmission::Probe => !retained && available, ClosedAdmission::Hold => !retained && !available }
++}
+ }
+ pub open spec fn startup_binding_rule(runtime: &str, process: Option<&str>, generation: Option<u64>, r: Option<u64>) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1168,7 +1168,7 @@
+ ) -> bool {
+     use IndependentAuthorityV1::*;
+     match (requested, live) {
+-        (GlobalOperator, GlobalOperator) => true,
++        (GlobalOperator, GlobalOperator) => false,
+         (
+             OwningOrganization {
+                 issuer,

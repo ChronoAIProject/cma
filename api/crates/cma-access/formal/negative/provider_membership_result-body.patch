@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -223,3 +223,3 @@
+         && same_subject(requested_caller, observed_caller)
+-        && memberships.len() == 1
++        && !memberships.is_empty()
+         && same_subject(memberships[0], organization)

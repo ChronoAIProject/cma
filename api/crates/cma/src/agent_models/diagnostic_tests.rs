@@ -6,6 +6,7 @@ use axum::{
     routing::get,
     Router,
 };
+use futures_util::StreamExt;
 use layer2_core::dependency_diagnostics::capture;
 use tracing::{instrument::WithSubscriber, Instrument};
 

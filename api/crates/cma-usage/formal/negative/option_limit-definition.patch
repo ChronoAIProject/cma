@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -174,3 +174,3 @@
+         && (owner.is_some() ==> sandbox)
+-        && (selected.is_some() ==> cursor_len.is_none() && search.len() == 0);
++        && (selected.is_some() ==> cursor_len.is_none());
+     result == if valid { Ok(count) } else { Err(QueryRefusal::Options) }

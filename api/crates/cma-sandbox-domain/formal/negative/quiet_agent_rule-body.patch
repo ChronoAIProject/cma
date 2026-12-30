@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -122,5 +122,5 @@
+         return Some(QuietRefusal::MissingConversation);
+     }
+-    if active_turn.is_some() || work_pending || stop_requested || queued {
++    if active_turn.is_some() || stop_requested || queued {
+         return Some(QuietRefusal::PendingAgentWork);
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -128,3 +128,3 @@
+         GraceUpdate::Clear
+-    } else if !was_enabled || old_seconds != seconds || !has_grace {
++    } else if !was_enabled || old_seconds == seconds || !has_grace {
+         GraceUpdate::Start

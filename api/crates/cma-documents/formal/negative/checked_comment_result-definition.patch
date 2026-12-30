@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -950,3 +950,3 @@
+ pub open spec fn valid_comment_text(value: Seq<char>) -> bool {
+-    vstd::utf8::encode_utf8(value).len() <= 8192 && has_nonblank(value,value.len() as int) && !value.contains('\0')
++    vstd::utf8::encode_utf8(value).len() <= 8192 && has_nonblank(value,value.len() as int)
+ }

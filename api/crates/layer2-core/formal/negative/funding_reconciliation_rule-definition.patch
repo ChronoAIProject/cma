@@ -1,0 +1,8 @@
+--- a/src/sandbox/model_credit/funding_phase_spec.rs
++++ b/src/sandbox/model_credit/funding_phase_spec.rs
+@@ -26,4 +26,4 @@
+ pub open spec fn funding_reconciliation_rule(exact: bool, terminal: bool, state: &PhaseState, result: FundingReconciliation) -> bool {
+-    let may_release = terminal && state is Reserved;
++    let may_release = (terminal || exact) && state is Reserved;
+     &&& (result is CheckpointChanged) == !exact
+     &&& (result is ObserveGateway) == (exact && state is InFlight)

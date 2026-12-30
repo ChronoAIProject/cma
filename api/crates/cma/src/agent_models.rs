@@ -1,28 +1,28 @@
 //! The public Chrono LLM catalogue, authenticated with exact Sandbox custody.
 use std::{
-    collections::BTreeSet,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
-use futures_util::StreamExt as _;
 use layer1_public::rest::{
     AgentModelCatalog, AgentModelCatalogError, AgentModelView, CatalogueSnapshot,
 };
 use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
 use layer2_core::{sandbox::Sandbox, seconds_from_rfc3339};
-use serde::Deserialize;
 
 use crate::sandbox::{CredentialMaterial, SandboxCredentialController};
 
 mod cache;
 pub(crate) use cache::CachedModelSupport;
+use cma_platform::model_catalogue::http;
+#[cfg(test)]
+use http::MAX_BYTES;
 #[cfg(test)]
 #[path = "agent_models/cache/test_runtime.rs"]
 pub(crate) mod test_runtime;
 
-const MAX_BYTES: usize = 1024 * 1024;
-const MAX_MODELS: usize = 1000;
+#[cfg(test)]
+use cma_platform::model_catalogue::MAX_MODELS;
 const USER_AGENT: &str = concat!("chrono-cma/", env!("CARGO_PKG_VERSION"));
 
 pub(crate) struct ChronoAgentModels {
@@ -52,53 +52,41 @@ impl ChronoAgentModels {
         service: &str,
         bearer: &str,
     ) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
-        let mut url = self.origin.clone();
-        url.path_segments_mut()
-            .map_err(|_| unavailable(Dependency::Local, Reason::Configuration))?
-            .extend(["api", "v1", "proxy", "s", service, "models"]);
-        let response = self
-            .http
-            .get(url)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .bearer_auth(bearer)
-            .send()
+        use http::CatalogueFetchError;
+
+        let body = http::fetch(&self.http, &self.origin, service, bearer)
             .await
-            .map_err(|error| unavailable(Dependency::ModelGateway, transport_reason(&error)))?;
-        if response.status() != reqwest::StatusCode::OK {
-            let reason = match response.status().as_u16() {
-                502 => Reason::BadGateway,
-                503 => Reason::UpstreamUnavailable,
-                504 => Reason::Timeout,
-                429 => Reason::RateLimited,
-                _ => Reason::UnexpectedStatus,
-            };
-            return Err(unavailable_with_status(
-                Dependency::ModelGateway,
-                reason,
-                Some(response.status().as_u16()),
-            ));
-        }
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_BYTES as u64)
-        {
-            return Err(catalogue_body_unavailable(Reason::ResponseTooLarge));
-        }
-        let mut body = Vec::new();
-        let mut chunks = response.bytes_stream();
-        while let Some(chunk) = chunks.next().await {
-            let chunk = chunk.map_err(|error| {
-                catalogue_body_unavailable(if error.is_timeout() {
-                    Reason::BodyTimeout
-                } else {
-                    Reason::ResponseBody
-                })
+            .map_err(|error| match error {
+                CatalogueFetchError::InvalidOrigin => {
+                    unavailable(Dependency::Local, Reason::Configuration)
+                }
+                CatalogueFetchError::Timeout => {
+                    unavailable(Dependency::ModelGateway, Reason::Timeout)
+                }
+                CatalogueFetchError::Connection => {
+                    unavailable(Dependency::ModelGateway, Reason::Connection)
+                }
+                CatalogueFetchError::Transport => {
+                    unavailable(Dependency::ModelGateway, Reason::Transport)
+                }
+                CatalogueFetchError::Status(status) => {
+                    let reason = match status {
+                        502 => Reason::BadGateway,
+                        503 => Reason::UpstreamUnavailable,
+                        504 => Reason::Timeout,
+                        429 => Reason::RateLimited,
+                        _ => Reason::UnexpectedStatus,
+                    };
+                    unavailable_with_status(Dependency::ModelGateway, reason, Some(status))
+                }
+                CatalogueFetchError::ResponseTooLarge => {
+                    catalogue_body_unavailable(Reason::ResponseTooLarge)
+                }
+                CatalogueFetchError::BodyTimeout => catalogue_body_unavailable(Reason::BodyTimeout),
+                CatalogueFetchError::ResponseBody => {
+                    catalogue_body_unavailable(Reason::ResponseBody)
+                }
             })?;
-            if body.len().saturating_add(chunk.len()) > MAX_BYTES {
-                return Err(catalogue_body_unavailable(Reason::ResponseTooLarge));
-            }
-            body.extend_from_slice(&chunk);
-        }
         parse(&body)
     }
 
@@ -214,68 +202,22 @@ fn validate_expiry(sandbox: &Sandbox) -> Result<Option<SystemTime>, AgentModelCa
     Ok(Some(expiry))
 }
 
-#[derive(Deserialize)]
-struct Listing {
-    data: Vec<Model>,
-}
-#[derive(Deserialize)]
-struct Model {
-    id: String,
-    #[serde(default)]
-    display_name: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-}
-
+// formal: open — Map catalogue values to the unqualified REST rows and preserve the existing diagnostic on invalid evidence.
 fn parse(body: &[u8]) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
-    let listing: Listing = serde_json::from_slice(body)
-        .map_err(|_| catalogue_body_unavailable(Reason::InvalidEvidence))?;
-    if listing.data.len() > MAX_MODELS {
-        return Err(catalogue_body_unavailable(Reason::InvalidEvidence));
-    }
-    let mut ids = BTreeSet::new();
-    let mut models = Vec::with_capacity(listing.data.len());
-    for model in listing.data {
-        if !valid_text(&model.id) || !ids.insert(model.id.clone()) {
-            return Err(catalogue_body_unavailable(Reason::InvalidEvidence));
-        }
-        if !agent_model(&model.id) {
-            continue;
-        }
-        let label = model
-            .display_name
-            .filter(|name| valid_text(name))
-            .or_else(|| model.name.filter(|name| valid_text(name)))
-            .unwrap_or_else(|| model.id.clone());
-        models.push(AgentModelView {
-            id: model.id,
-            label,
-            available: false,
-        });
-    }
-    models.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(models)
-}
-
-/// Chrono's catalogue mixes text and image models without capability metadata.
-/// Keep this admitted ID contract aligned with the managed ACP catalogue:
-/// ^gpt-[0-9][A-Za-z0-9._-]*$ or codex-auto-review. Entries are still discovered
-/// from the exact Sandbox service; this predicate never adds catalogue rows.
-fn agent_model(id: &str) -> bool {
-    id == "codex-auto-review"
-        || id.strip_prefix("gpt-").is_some_and(|suffix| {
-            suffix.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && suffix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    cma_platform::model_catalogue::parse(body)
+        .map_err(|_| catalogue_body_unavailable(Reason::InvalidEvidence))
+        .map(|models| {
+            models
+                .into_iter()
+                .map(|model| AgentModelView {
+                    id: model.id,
+                    label: model.label,
+                    available: false,
+                })
+                .collect()
         })
 }
-fn valid_text(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
+
 fn catalogue_body_unavailable(reason: Reason) -> AgentModelCatalogError {
     unavailable_with_status(Dependency::ModelGateway, reason, Some(200))
 }
@@ -309,16 +251,6 @@ fn unavailable_with_status(
             InvalidResponse
         }
         _ => Unavailable,
-    }
-}
-
-fn transport_reason(error: &reqwest::Error) -> Reason {
-    if error.is_timeout() {
-        Reason::Timeout
-    } else if error.is_connect() {
-        Reason::Connection
-    } else {
-        Reason::Transport
     }
 }
 

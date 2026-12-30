@@ -1,0 +1,12 @@
+--- a/src/journal_operation_spec.rs
++++ b/src/journal_operation_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn journal_worktree_cwd_rule(path: Option<&[PathPart<'_>]>, allowed: bool) -> bool {
+-    allowed <==> path.is_some() && path.unwrap()@.len() == 3
++    path.is_some() ==> (allowed <==> path.unwrap()@.len() == 3
+         && match (path.unwrap()@[0], path.unwrap()@[1], path.unwrap()@[2]) {
+@@ -41,3 +41,3 @@
+             _ => false,
+-        }
++        })
+ }

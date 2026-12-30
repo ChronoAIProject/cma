@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1956,3 +1956,3 @@
+         && current.reservation.as_str() == selected.reservation.as_str()
+-        && current.fence == selected.fence
++
+         && current.delete_generation == selected.delete_generation

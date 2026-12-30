@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -103,3 +103,3 @@
+         Ok(true) => result is Ok && result->Ok_0 is Some
+-            && result->Ok_0->Some_0.lane is Effect && result->Ok_0->Some_0.limit == 4,
++            && result->Ok_0->Some_0.lane is Effect,
+     }

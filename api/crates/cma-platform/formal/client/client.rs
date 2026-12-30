@@ -1,0 +1,1320 @@
+#![feature(proc_macro_hygiene)]
+
+mod shared_budget;
+
+use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::profile_authoring::skills::{
+    release_key as catalogue_release_key, valid_skill_id,
+};
+use cma_platform::rules::*;
+use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub fn check_activity_duplicate_batch(write_concern_error: bool, codes: &[i32]) {
+    let unconfirmed = confirmed_activity_duplicate_batch(true, &[11000]);
+    assert(!unconfirmed); // checks activity_duplicate_batch_rule with check_activity_duplicate_batch in operator::activity_batch_retry_requires_confirmed_duplicate_only_reply
+    let repeated = confirmed_activity_duplicate_batch(false, &[11000, 11000]);
+    assert(repeated);
+    let malformed = confirmed_activity_duplicate_batch(false, &[11000, 121]);
+    assert(!malformed);
+    let absent = confirmed_activity_duplicate_batch(false, &[]);
+    assert(!absent);
+    let confirmed = confirmed_activity_duplicate_batch(write_concern_error, codes);
+    assert(confirmed ==> !write_concern_error && codes@.len() > 0);
+    assert(confirmed ==> forall|i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11000);
+}
+
+pub fn check_activity_query_index(
+    exclude_successful_reads: bool, actor_filtered: bool, action_filtered: bool,
+    audit_ready: bool, global_ready: bool,
+) {
+    let both = activity_query_index(true, false, false, true, true);
+    assert(both is Audit); // checks activity_index_rule with check_activity_query_index in operator::activity_index_selection_keeps_fallback_and_scoped_queries
+    let global = activity_query_index(true, false, false, false, true);
+    assert(global is Global);
+    let scoped = activity_query_index(true, false, true, true, true);
+    assert(scoped is Unhinted);
+    let unavailable = activity_query_index(true, false, false, false, false);
+    assert(unavailable is Unhinted);
+    let index = activity_query_index(
+        exclude_successful_reads, actor_filtered, action_filtered, audit_ready, global_ready,
+    );
+    let default_audit = exclude_successful_reads && !actor_filtered && !action_filtered;
+    assert((index is Audit) <==> (default_audit && audit_ready));
+    assert((index is Global) <==> (default_audit && !audit_ready && global_ready));
+    assert((index is Unhinted) <==> (!default_audit || (!audit_ready && !global_ready)));
+}
+
+pub fn check_profile_command_kind(bytes: &[u8]) {
+    let plain_bytes: &[u8] = &[b'x'; 1];
+    assert(plain_bytes@ =~= seq![b'x']);
+    let plain = classify_profile_command(plain_bytes);
+    assert(plain == Some(ProfileCommandKind::SingleLine)); // checks profile_command_kind_rule with check_profile_command_kind in profile_commands_preserve_byte_and_heredoc_boundaries
+    let multiline_bytes: &[u8] = &[b'\n'; 1];
+    assert(multiline_bytes@ =~= seq![b'\n']);
+    assert(multiline_bytes@[0] == b'\n');
+    assert(forall|i: int| 0 <= i < multiline_bytes@.len() ==> #[trigger] multiline_bytes@[i] != 0);
+    assert(exists|i: int| 0 <= i < multiline_bytes@.len() && #[trigger] multiline_bytes@[i] == b'\n');
+    let multiline = classify_profile_command(multiline_bytes);
+    assert(multiline == Some(ProfileCommandKind::Multiline));
+    let nul_bytes: &[u8] = &[0u8; 1];
+    assert(nul_bytes@ =~= seq![0u8]);
+    assert(nul_bytes@[0] == 0);
+    let with_nul = classify_profile_command(nul_bytes);
+    assert(with_nul is None);
+    let result = classify_profile_command(bytes);
+    assert(result is Some ==> 0 < bytes@.len() <= 4096);
+    assert(result is Some ==> forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0);
+    assert(result == Some(ProfileCommandKind::Multiline) ==>
+        exists|i: int| 0 <= i < bytes@.len() && #[trigger] bytes@[i] == b'\n');
+}
+
+pub fn check_profile_command_admission(kind: Option<ProfileCommandKind>, complete: bool) {
+    let unclosed = require_profile_command(Some(ProfileCommandKind::Multiline), false, 8u8);
+    assert(unclosed == Err(8)); // checks profile_command_admission_rule with check_profile_command_admission in profile_commands_preserve_byte_and_heredoc_boundaries
+    let closed = require_profile_command(Some(ProfileCommandKind::Multiline), true, 8u8);
+    assert(closed == Ok(()));
+    let single = require_profile_command(Some(ProfileCommandKind::SingleLine), false, 8u8);
+    assert(single == Ok(()));
+    let invalid = require_profile_command(None, true, 8u8);
+    assert(invalid == Err(8));
+    let result = require_profile_command(kind, complete, 8u8);
+    assert(kind is None ==> result == Err(8));
+    assert(kind == Some(ProfileCommandKind::Multiline) ==> (result == Ok(())) == complete);
+}
+
+pub fn check_internal_profile_visibility(internal: bool, private: bool) {
+    let refused = require_internal_profile_privacy(true, false, 9u8);
+    assert(refused == Err(9)); // checks internal_profile_visibility_rule with check_internal_profile_visibility in internal_profiles_require_private_visibility
+    let service = require_internal_profile_privacy(true, true, 9u8);
+    assert(service == Ok(()));
+    let public = require_internal_profile_privacy(false, false, 9u8);
+    assert(public == Ok(()));
+    let result = require_internal_profile_privacy(internal, private, 9u8);
+    assert((result == Err(9)) <==> internal && !private);
+}
+
+pub fn check_heredoc_marker(line: &[u8]) {
+    let markers: &[u8] = &[b'<'; 3];
+    assert(markers@ =~= seq![b'<', b'<', b'<']);
+    assert(markers@[0] == b'<' && markers@[1] == b'<' && markers@[2] == b'<');
+    let first = first_heredoc_marker(markers);
+    assert(first == Some(0)); // checks heredoc_marker_rule with check_heredoc_marker in profile_commands_preserve_byte_and_heredoc_boundaries
+    let empty: &[u8] = &[];
+    let missing = first_heredoc_marker(empty);
+    assert(missing is None);
+    let marker = first_heredoc_marker(line);
+    assert(marker is Some ==> marker->Some_0 as int + 1 < line@.len());
+    assert(marker is Some ==> line@[marker->Some_0 as int] == b'<'
+        && line@[marker->Some_0 as int + 1] == b'<');
+}
+
+pub fn check_heredoc_delimiter_bounds(token: &[u8]) {
+    let quoted: &[u8] = &[b'\'', b'X', b'\''];
+    assert(quoted@ =~= seq![b'\'', b'X', b'\'']);
+    assert(quoted@[0] == b'\'' && quoted@[2] == b'\'');
+    let inner = heredoc_delimiter_bounds(quoted);
+    assert(inner == (1, 2)); // checks heredoc_delimiter_bounds_rule with check_heredoc_delimiter_bounds in profile_commands_preserve_byte_and_heredoc_boundaries
+    let lone: &[u8] = &[b'\''; 1];
+    assert(lone@ =~= seq![b'\'']);
+    let unchanged = heredoc_delimiter_bounds(lone);
+    assert(unchanged == (0, 1));
+    let bounds = heredoc_delimiter_bounds(token);
+    assert(0 <= bounds.0 <= bounds.1 <= token@.len());
+    assert(bounds.0 == 1 ==> token@[bounds.1 as int] == token@[0]);
+}
+
+pub fn check_heredoc_token_end(declaration: &[u8]) {
+    let followed: &[u8] = &[b'A', b'\x0b', b'B', b'\t', b'C'];
+    assert(followed@ =~= seq![b'A', b'\x0b', b'B', b'\t', b'C']);
+    assert(followed@[0] == b'A' && followed@[1] == b'\x0b' && followed@[2] == b'B');
+    assert(followed@[3] == b'\t' && followed@[4] == b'C');
+    let token_end = heredoc_token_end(followed);
+    assert(token_end == 3); // checks heredoc_token_end_rule with check_heredoc_token_end in profile_commands_preserve_byte_and_heredoc_boundaries
+    let empty: &[u8] = &[];
+    let empty_end = heredoc_token_end(empty);
+    assert(empty_end == 0);
+    let end = heredoc_token_end(declaration);
+    assert(end <= declaration@.len());
+    let ghost next = declaration@[end as int];
+    assert(end < declaration@.len() ==>
+        next == b' ' || next == b'\t' || next == b'\n' || next == b'\x0c' || next == b'\r');
+}
+
+pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) {
+    let tabbed: &[u8] = &[b'\t', b'X'];
+    let token: &[u8] = &[b'X'; 1];
+    assert(tabbed@ =~= seq![b'\t', b'X']);
+    assert(token@ =~= seq![b'X']);
+    assert(tabbed@[0] == b'\t' && tabbed@[1] == b'X' && token@[0] == b'X');
+    let plain = matches_heredoc_terminator(tabbed, token, false);
+    assert(!plain); // checks heredoc_terminator_rule with check_heredoc_terminator in profile_commands_preserve_byte_and_heredoc_boundaries
+    let indented = matches_heredoc_terminator(tabbed, token, true);
+    assert(indented);
+    let result = matches_heredoc_terminator(line, delimiter, strip_tabs);
+    assert(result ==> 0 < delimiter@.len() <= line@.len());
+    assert(result && !strip_tabs ==> delimiter@.len() == line@.len());
+}
+
+pub fn check_complete_heredoc_pair(lines: &[HeredocLine<'_>]) {
+    let token: &[u8] = &[b'X'; 1];
+    let marker: &[u8] = &[b'<'; 2];
+    assert(token@ =~= seq![b'X']);
+    let reversed: &[HeredocLine<'_>] = &[
+        HeredocLine { text: token, declaration: None },
+        HeredocLine { text: marker, declaration: Some((token, false)) },
+    ];
+    assert(reversed@.len() == 2 && reversed@[0].declaration is None);
+    let no_following_line = contains_heredoc_pair(reversed);
+    assert(!no_following_line); // checks complete_heredoc_rule with check_complete_heredoc_pair in profile_commands_preserve_byte_and_heredoc_boundaries
+    let ordered: &[HeredocLine<'_>] = &[
+        HeredocLine { text: marker, declaration: Some((token, false)) },
+        HeredocLine { text: token, declaration: None },
+    ];
+    assert(ordered@.len() == 2 && ordered@[0].declaration == Some((token, false)));
+    assert(ordered@[1].text == token && token@[0] == b'X');
+    assert(complete_heredoc_pair(ordered@, 0, 1));
+    let finished = contains_heredoc_pair(ordered);
+    assert(finished);
+    let result = contains_heredoc_pair(lines);
+    assert(result ==> lines@.len() >= 2);
+}
+
+pub fn check_runtime_image_syntax(valid: &str, uppercase: &str, sample: &str)
+    requires
+        valid.spec_bytes() =~= seq![b'm', b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']
+            + Seq::new(64, |i: int| b'a'),
+        uppercase.spec_bytes() =~= seq![b'm', b'@', b's', b'h', b'a', b'2', b'5', b'6', b':', b'A']
+            + Seq::new(63, |i: int| b'a'),
+{
+    assert(uppercase.spec_bytes()[9] == b'A');
+    let broken = valid_runtime_image(uppercase);
+    assert(!broken); // checks runtime_image_rule with check_runtime_image_syntax in runtime_image_uses_a_repository_and_a_lowercase_sha256_digest
+    let ghost bytes = valid.spec_bytes();
+    assert(bytes.subrange(1,9) =~= seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']);
+    assert(forall|i: int| 9 <= i < 73 ==> #[trigger] bytes[i] == b'a');
+    let accepted = valid_runtime_image(valid);
+    assert(accepted);
+    let result = valid_runtime_image(sample);
+    assert(result ==> 73 <= sample.spec_bytes().len() <= 2120);
+    assert(result ==> forall|i: int| sample.spec_bytes().len() as int - 64 <= i < sample.spec_bytes().len() ==>
+        b'0' <= #[trigger] sample.spec_bytes()[i] <= b'9' || b'a' <= sample.spec_bytes()[i] <= b'f');
+}
+
+pub fn check_switch_version_advance(
+    epoch: u128, revision: i64, expected_epoch: u128, expected_revision: i64,
+) {
+    let last = advance_switch_version(1, i64::MAX - 1, 1, i64::MAX - 1, 7u8);
+    assert(last == Ok(i64::MAX)); // checks switch_version_advance_rule with check_switch_version_advance in operator::runtime_switch_change_fences_version_and_preserves_exact_diff
+    let wrong_epoch = advance_switch_version(1, 4, 2, 4, 7u8);
+    assert(wrong_epoch == Err(7));
+    let wrong_revision = advance_switch_version(1, 4, 1, 5, 7u8);
+    assert(wrong_revision == Err(7));
+    let exhausted = advance_switch_version(1, i64::MAX, 1, i64::MAX, 7u8);
+    assert(exhausted == Err(7));
+    let result = advance_switch_version(epoch, revision, expected_epoch, expected_revision, 7u8);
+    assert((result is Ok) <==> (epoch == expected_epoch && revision == expected_revision
+        && 0 <= revision < i64::MAX));
+    assert(result is Ok ==> result->Ok_0 as int == revision as int + 1);
+    assert(result is Err ==> result == Err(7));
+}
+
+pub fn check_switch_entry_transition(default: bool, before: Option<bool>, after: Option<bool>) {
+    let reset = switch_entry_transition(true, Some(false), None);
+    assert(!reset.before_effective && reset.after_effective); // checks switch_entry_transition_rule with check_switch_entry_transition in operator::runtime_switch_change_fences_version_and_preserves_exact_diff
+    assert(reset.before_override == Some(false) && reset.after_override is None);
+    let set = switch_entry_transition(false, None, Some(true));
+    assert(!set.before_effective && set.after_effective);
+    assert(set.before_override is None && set.after_override == Some(true));
+    let change = switch_entry_transition(default, before, after);
+    assert(change.before_override == before && change.after_override == after);
+    assert(before is None ==> change.before_effective == default);
+    assert(after is None ==> change.after_effective == default);
+    assert(before is Some ==> change.before_effective == before->Some_0);
+    assert(after is Some ==> change.after_effective == after->Some_0);
+}
+
+pub fn check_switch_capability(granted: bool) {
+    let denied = require_switch_capability(false, 4u8);
+    assert(denied == Err(4)); // checks switch_capability_rule with check_switch_capability in operator::runtime_switch_write_checks_precede_the_store_call
+    let allowed = require_switch_capability(true, 4u8);
+    assert(allowed == Ok(()));
+    let result = require_switch_capability(granted, 4u8);
+    assert((result == Err(4)) <==> !granted);
+}
+
+pub fn check_switch_write_source(platform_source: Option<bool>) {
+    let environment = admit_switch_write(Some(false), 5u8);
+    assert(environment == Err(5)); // checks switch_write_source_rule with check_switch_write_source in operator::runtime_switch_write_checks_precede_the_store_call
+    let disabled = admit_switch_write(None, 5u8);
+    assert(disabled == Err(5));
+    let enabled = admit_switch_write(Some(true), 5u8);
+    assert(enabled == Ok(()));
+    let result = admit_switch_write(platform_source, 5u8);
+    assert((result == Err(5)) <==> (platform_source != Some(true)));
+}
+
+pub fn check_switch_read_install(installation: Result<u8, u8>, older_revision: bool) {
+    let incompatible = switch_read_install_outcome(Err::<u8, u8>(9u8), false);
+    assert(incompatible == Err(9)); // checks switch_read_install_rule with check_switch_read_install in operator::runtime_switch_read_uses_only_matching_authority_overrides
+    let older = switch_read_install_outcome(Err::<u8, u8>(8u8), true);
+    assert(older == Ok(()));
+    let installed = switch_read_install_outcome(Ok::<u8, u8>(7u8), false);
+    assert(installed == Ok(()));
+    let result = switch_read_install_outcome(installation, older_revision);
+    assert((result is Err) <==> (installation is Err && !older_revision));
+    assert(result is Err ==> result->Err_0 == installation->Err_0);
+}
+
+pub fn check_switch_read_overrides(versions_match: bool, writes_enabled: bool, stored: u8) {
+    let stale = switch_read_overrides(false, true, 7u8);
+    assert(stale.0 is None && !stale.1); // checks switch_read_overrides_rule with check_switch_read_overrides in operator::runtime_switch_read_uses_only_matching_authority_overrides
+    let current = switch_read_overrides(true, true, 7u8);
+    assert(current.0 == Some(7) && current.1);
+    let read_only = switch_read_overrides(true, false, 7u8);
+    assert(read_only.0 == Some(7) && !read_only.1);
+    let status = switch_read_overrides(versions_match, writes_enabled, stored);
+    assert(status.1 <==> versions_match && writes_enabled);
+    assert((status.0 == Some(stored)) <==> versions_match);
+}
+
+pub fn check_switch_row_uuid(bits: u128, input: &str, canonical: &str) {
+    proof {
+        reveal_strlit("abcd");
+        reveal_strlit("ABCD");
+    }
+    let mixed = require_switch_row_uuid(1, "ABCD", "abcd", 4u8);
+    assert(mixed == Err(4)); // checks switch_row_uuid_rule with check_switch_row_uuid in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let nil = require_switch_row_uuid(0, "abcd", "abcd", 4u8);
+    assert(nil == Err(4));
+    let valid = require_switch_row_uuid(1, "abcd", "abcd", 4u8);
+    assert(valid == Ok(()));
+    let result = require_switch_row_uuid(bits, input, canonical, 4u8);
+    assert(result is Ok ==> bits != 0 && input@ == canonical@);
+}
+
+pub fn check_stored_switch_version_fields(revision: i64, schema: i32, registry: i32) {
+    let too_large = stored_switch_version_fields(0, 65_536, 1, 6u8);
+    assert(too_large == Err(6)); // checks stored_switch_version_fields_rule with check_stored_switch_version_fields in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let edge = stored_switch_version_fields(i64::MAX, 65_535, 0, 6u8);
+    assert(edge == Ok((i64::MAX, 65_535, 0)));
+    let fields = stored_switch_version_fields(revision, schema, registry, 6u8);
+    assert(fields is Ok ==> fields->Ok_0.0 == revision
+        && fields->Ok_0.1 as int == schema && fields->Ok_0.2 as int == registry);
+    assert(fields is Ok ==> revision >= 0 && 0 <= schema <= 65_535 && 0 <= registry <= 65_535);
+}
+
+pub fn check_switch_row_envelope(matches: bool, time: i64) {
+    let invalid_time = require_switch_row_envelope(true, -1, 6u8);
+    assert(invalid_time == Err(6)); // checks switch_row_envelope_rule with check_switch_row_envelope in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let valid = require_switch_row_envelope(true, 0, 6u8);
+    assert(valid == Ok(()));
+    let result = require_switch_row_envelope(matches, time, 6u8);
+    assert((result is Ok) <==> matches && time >= 0);
+}
+
+pub fn check_switch_receipt_values(
+    default: bool, before: Option<bool>, after: Option<bool>, before_effective: bool, after_effective: bool,
+) {
+    let wrong = switch_receipt_values_match(false, Some(true), None, true, true);
+    assert(!wrong); // checks switch_receipt_values_rule with check_switch_receipt_values in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+    let correct = switch_receipt_values_match(false, Some(true), None, true, false);
+    assert(correct);
+    let result = switch_receipt_values_match(default, before, after, before_effective, after_effective);
+    assert(result && before is None ==> before_effective == default);
+    assert(result && after is None ==> after_effective == default);
+}
+
+pub fn check_switch_receipt_diff(count: usize, increasing: bool, exact: bool) {
+    let out_of_order = require_switch_receipt_diff(2, false, true, 2u8);
+    assert(out_of_order == Err(2)); // checks switch_receipt_diff_rule with check_switch_receipt_diff in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let correct = require_switch_receipt_diff(1, true, true, 2u8);
+    assert(correct == Ok(()));
+    let result = require_switch_receipt_diff(count, increasing, exact, 2u8);
+    assert((result is Ok) <==> count > 0 && increasing && exact);
+}
+
+pub fn check_switch_receipt_digest(digest: &[u8]) {
+    let short = switch_receipt_digest_valid(b"0123456789ABCDEF");
+    assert(!short); // checks switch_receipt_digest_rule with check_switch_receipt_digest in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+    let uppercase = [b'A'; 64];
+    let allowed = switch_receipt_digest_valid(&uppercase);
+    assert(allowed);
+    let valid = switch_receipt_digest_valid(digest);
+    assert(valid ==> digest@.len() == 64);
+    assert(valid ==> forall|i: int| 0 <= i < 64 ==>
+        b'0' <= #[trigger] digest@[i] <= b'9'
+        || b'A' <= digest@[i] <= b'F' || b'a' <= digest@[i] <= b'f');
+}
+
+pub fn check_catalogue_label_from_text(value: &str) {
+    proof {
+        reveal_strlit("A");
+        reveal_strlit("");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("A"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let preferred = catalogue_label_from_text(Some("A"), Some("A"));
+    assert(preferred is DisplayName); // checks catalogue_label_text_rule with check_catalogue_label_from_text in model_listing_sorts_selectable_ids_and_preserves_label_precedence
+    let fallback = catalogue_label_from_text(Some(""), Some("A"));
+    assert(fallback is ProviderName);
+    let id = catalogue_label_from_text(Some(""), None);
+    assert(id is Id);
+    let name_only = catalogue_label_from_text(None, Some(value));
+    assert(!(name_only is DisplayName));
+}
+
+pub fn check_trigger_pause_audit(current: bool, requested: bool, revision: u64) {
+    let no_change = trigger_pause_audit(true, true, 12);
+    assert(!no_change.write && no_change.revision == 12); // checks trigger_pause_audit_rule with check_trigger_pause_audit in operator::trigger_pause_does_audited_cas_or_records_an_unchanged_revision
+    let resume = trigger_pause_audit(true, false, 12);
+    assert(resume.write && resume.revision == 13 && resume.status@ == "running"@);
+    let saturated = trigger_pause_audit(false, true, u64::MAX);
+    assert(saturated.write && saturated.revision == u64::MAX && saturated.status@ == "paused"@);
+    let plan = trigger_pause_audit(current, requested, revision);
+    assert(plan.write <==> current != requested);
+    assert(plan.revision >= revision);
+    assert(plan.write && revision < u64::MAX ==> plan.revision == revision + 1);
+    assert(!plan.write || revision == u64::MAX ==> plan.revision == revision);
+}
+
+pub fn check_switch_change() {
+    let mut change = SwitchChangeFacts {
+        has_set_values: true,
+        reset_count: 3,
+        distinct_reset_count: 2,
+        has_inactive_keys: false,
+        sets_and_resets_same_key: false,
+        initializing: false,
+        issue: Some(1),
+    };
+    let duplicate = switch_change_allowed(change);
+    assert(!duplicate); // checks switch_change_rule with check_switch_change in operator::runtime_switch_command_validates_changes_and_orders_resets
+    change.reset_count = 2;
+    let accepted = switch_change_allowed(change);
+    assert(accepted);
+    change.sets_and_resets_same_key = true;
+    let conflict = switch_change_allowed(change);
+    assert(!conflict);
+    change.sets_and_resets_same_key = false;
+    change.issue = Some(0);
+    let invalid_issue = switch_change_allowed(change);
+    assert(!invalid_issue);
+}
+
+pub fn check_concurrency() {
+    let first = concurrency_refusal(Some(4097), Some(0), Some(42));
+    assert(first is Some && first->Some_0 is OrdinaryRelay); // checks concurrency_rule with check_concurrency in concurrency_validates_in_registration_order
+    let second = concurrency_refusal(Some(4096), Some(0), Some(42));
+    assert(second is Some && second->Some_0 is FilePreview);
+    let third = concurrency_refusal(Some(4096), Some(8), Some(42));
+    assert(third is Some && third->Some_0 is AgentOpen);
+    let accepted = concurrency_refusal(Some(4096), Some(8), Some(41));
+    assert(accepted is None);
+}
+
+pub fn check_settings() {
+    let facts = SettingsFacts {
+        checkpoint_seconds: 59, idle_seconds: 86_401, grace_valid: false,
+        owner_limit: 65_536, visitor_limit: 65_536,
+        sandbox_revision: 0, workspace_revision: 0, agent_revision: 0,
+    };
+    let result = settings_refusal(facts);
+    assert(result is Some && result->Some_0 is CheckpointInterval); // checks settings_rule with check_settings in invalid_settings_report_the_first_exact_refusal
+    let accepted = settings_refusal(SettingsFacts {
+        checkpoint_seconds: 60, idle_seconds: 86_400, grace_valid: true,
+        owner_limit: 65_535, visitor_limit: 65_535,
+        sandbox_revision: 1, workspace_revision: 1, agent_revision: 1,
+    });
+    assert(accepted is None);
+}
+
+pub fn check_agent_open() {
+    let bounded = agent_open_limit(8, 91);
+    assert(bounded == 2); // checks agent_open_rule with check_agent_open in agent_opens_get_one_third_of_the_smaller_capacity
+    let floor = agent_open_limit(0, 91);
+    assert(floor == 1);
+    let ceiling = agent_open_limit(1000, 1000);
+    assert(ceiling == 41);
+}
+
+pub fn check_grace() {
+    let unchanged = inactivity_grace(true, 900, true, 900, true);
+    assert(unchanged is Preserve);
+    let changed = inactivity_grace(true, 900, true, 1200, true);
+    assert(changed is Start); // checks grace_rule with check_grace in operator::platform_edit_preserves_or_restarts_the_stored_grace
+    let disabled = inactivity_grace(true, 900, false, 900, true);
+    assert(disabled is Clear);
+}
+
+pub fn check_quota() {
+    let lowered = effective_quota(10, Some(30), Some(20));
+    assert(lowered == 20); // checks quota_rule with check_quota in owner_override_precedes_default_and_is_capped
+    let selected = effective_quota(10, Some(30), None);
+    assert(selected == 30);
+    let inherited = effective_quota(10, None, None);
+    assert(inherited == 10);
+}
+
+pub fn check_stored_quota() {
+    let quota = SandboxQuotaOverride { revision: 9, limit: Some(30) };
+    let capped = quota.effective_limit(10, Some(20));
+    assert(capped == 20); // checks stored_quota_rule with check_stored_quota in owner_override_precedes_default_and_is_capped
+    let selected = quota.effective_limit(10, Some(40));
+    assert(selected == 30);
+    let missing = SandboxQuotaOverride { revision: 19, limit: None };
+    let inherited = missing.effective_limit(10, Some(40));
+    assert(inherited == 10);
+    let disabled = SandboxQuotaOverride { revision: 4, limit: Some(0) };
+    let stopped = disabled.effective_limit(10, Some(40));
+    assert(stopped == 0);
+}
+
+pub fn check_repository_visibility() {
+    let private = repository_visible(true, false, false, true);
+    assert(!private); // checks repository_visibility_rule with check_repository_visibility in operator::repository_visibility_refuses_before_requesting_a_reference
+    let disabled = repository_visible(false, true, false, true);
+    assert(!disabled);
+    let strict = repository_visible(false, false, true, false);
+    assert(!strict);
+    let lenient = repository_visible(false, false, false, false);
+    assert(lenient);
+}
+
+pub fn check_reference_visibility() {
+    let inherited = profile_reference_readable(false, false, true, true);
+    assert(inherited); // checks reference_visibility_rule with check_reference_visibility in inherited_profile_reference_precedes_retirement_and_visibility
+    let retired = profile_reference_readable(true, true, true, false);
+    assert(!retired);
+    let same_owner = profile_reference_readable(true, false, false, false);
+    assert(same_owner);
+}
+
+pub fn check_availability() {
+    let count = availability_refusal(6, true, false);
+    assert(count is Some && count->Some_0 is Count); // checks availability_rule with check_availability in invalid_warmup_count_precedes_private_visibility
+    let private = availability_refusal(5, true, false);
+    assert(private is Some && private->Some_0 is PublicRequired);
+    let public = availability_refusal(5, true, true);
+    assert(public is None);
+}
+
+pub fn check_switch_override() {
+    let explicit = switch_override(Some(true), false);
+    assert(explicit);
+    let reset = switch_override(None, false);
+    assert(!reset); // checks switch_override_rule with check_switch_override in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+}
+
+pub fn check_profile_revision_identity(id: &str, revision: u32, stored_id: &str, stored_revision: u32) {
+    let wrong_revision = profile_revision_identity_matches("a", 2, "a", 1);
+    assert(!wrong_revision); // checks profile_revision_identity_rule with check_profile_revision_identity in operator::profile_reference_identity_precedes_digest_validation
+    let matching = profile_revision_identity_matches("a", 1, "a", 1);
+    assert(matching);
+    let result = profile_revision_identity_matches(id, revision, stored_id, stored_revision);
+    assert(result <==> id@ == stored_id@ && revision == stored_revision);
+}
+
+pub fn check_profile_reference_digest_client(actual: &str, expected: &str) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let corrupt = check_profile_reference_digest("a", "b");
+    assert(corrupt is Err && corrupt->Err_0@ == "profile reference digest disagrees"@); // checks profile_reference_digest_rule with check_profile_reference_digest_client in operator::profile_reference_identity_precedes_digest_validation
+    let valid = check_profile_reference_digest("a", "a");
+    assert(valid == Ok(()));
+    let result = check_profile_reference_digest(actual, expected);
+    assert((result == Ok(())) <==> actual@ == expected@);
+}
+
+pub fn check_inherited_profile_evidence(parent: &str, id: &str, revision: u32) {
+    proof {
+        reveal_strlit("parent");
+        reveal_strlit("source");
+    }
+    let previous = inherited_profile_evidence_matches("parent", Some(("source", 7)), "source", 8);
+    assert(!previous); // checks inherited_profile_evidence_rule with check_inherited_profile_evidence in operator::profile_reference_identity_precedes_digest_validation
+    let source = inherited_profile_evidence_matches("parent", Some(("source", 7)), "source", 7);
+    assert(source);
+    let own = inherited_profile_evidence_matches("parent", None, "parent", 8);
+    assert(own);
+    let result = inherited_profile_evidence_matches(parent, None, id, revision);
+    assert(result <==> parent@ == id@);
+}
+
+pub fn check_profile_cursor(next: Option<u8>, repeated: bool) {
+    let looped = profile_revision_cursor(Some(3u8), true);
+    assert(looped is Err && looped->Err_0@ == "profile revision cursor repeated"@); // checks profile_cursor_rule with check_profile_cursor in operator::profile_reference_reads_stop_at_visibility_and_repeated_cursors
+    let forward = profile_revision_cursor(Some(3u8), false);
+    assert(forward == Ok(Some(3)));
+    let result = profile_revision_cursor(next, repeated);
+    assert((result is Err) <==> next is Some && repeated);
+    assert(result is Ok ==> result == Ok(next));
+}
+
+pub fn check_marketplace_enabled(enabled: bool) {
+    let closed = require_marketplace_enabled(false, 4u8);
+    assert(closed == Err(4)); // checks marketplace_enabled_rule with check_marketplace_enabled in operator::marketplace_fork_checks_rollout_before_calling_the_store
+    let open = require_marketplace_enabled(true, 4u8);
+    assert(open == Ok(()));
+    let result = require_marketplace_enabled(enabled, 4u8);
+    assert((result == Ok(())) <==> enabled);
+}
+
+pub fn check_marketplace_trust(digest: &str, confirmed: Option<&str>) {
+    proof {
+        reveal_strlit("p");
+        reveal_strlit("c");
+        reveal_strlit("first");
+        reveal_strlit("other");
+    }
+    let changed = marketplace_trust("p", "c", true, "first", Some("other"));
+    assert(changed is Err && changed->Err_0@ == "first"@); // checks marketplace_trust_rule with check_marketplace_trust in cross_owner_effects_require_confirmation_for_the_exact_revision
+    let exact = marketplace_trust("p", "c", true, "first", Some("first"));
+    assert(exact == Ok(Some("first")));
+    let owner = marketplace_trust("p", "p", true, "first", None);
+    assert(owner == Ok(None));
+    let result = marketplace_trust("p", "c", true, digest, confirmed);
+    assert(result is Err ==> result->Err_0@ == digest@);
+    assert(result is Ok ==> result == Ok(Some(digest)));
+}
+
+pub fn check_owner_quota_preflight(owner: &str, revision: Option<u64>, store: Option<u8>) {
+    proof {
+        reveal_strlit("A");
+        reveal_strlit(" A");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 3);
+        assert("A"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let too_high = owner_quota_preflight("A", Some(9_007_199_254_740_991), Some(7u8));
+    assert(too_high == Err(OwnerQuotaRefusal::InvalidRevision)); // checks owner_quota_preflight_rule with check_owner_quota_preflight in operator::owner_quota_preflight_orders_refusals_before_store_and_audit
+    let last = owner_quota_preflight("A", Some(9_007_199_254_740_990), Some(7u8));
+    assert(last == Ok(7));
+    let wrong = owner_quota_preflight(" A", Some(u64::MAX), None::<u8>);
+    assert(wrong == Err(OwnerQuotaRefusal::InvalidOwner));
+    let unavailable = owner_quota_preflight("A", None, None::<u8>);
+    assert(unavailable == Err(OwnerQuotaRefusal::StoreUnavailable));
+    let admitted = owner_quota_preflight(owner, revision, store);
+    assert(admitted is Ok ==> store == Some(admitted->Ok_0));
+    assert(admitted is Ok && revision is Some ==> revision->Some_0 < 9_007_199_254_740_991);
+}
+
+pub fn check_owner_quota_default(raw: u32) {
+    let refused = owner_quota_default(65_536);
+    assert(refused is Err && refused->Err_0@ == "Invalid Sandbox limit"@); // checks owner_quota_default_rule with check_owner_quota_default in operator::owner_quota_preflight_orders_refusals_before_store_and_audit
+    let last = owner_quota_default(65_535);
+    assert(last == Ok(65_535));
+    let result = owner_quota_default(raw);
+    assert((result is Ok) <==> raw <= 65_535);
+    assert(result is Ok ==> result->Ok_0 as int == raw);
+}
+
+pub fn check_owner_quota_operation(change: Option<(u64, Option<u16>)>) {
+    let edit = owner_quota_operation(Some((7, Some(3))));
+    assert(edit == (OwnerQuotaOperation::Change { revision: 7, limit: Some(3) })); // checks owner_quota_operation_rule with check_owner_quota_operation in operator::owner_quota_preflight_orders_refusals_before_store_and_audit
+    let view = owner_quota_operation(None);
+    assert(view is Read);
+    let result = owner_quota_operation(change);
+    assert((result is Read) <==> change is None);
+}
+
+pub fn check_settings_edit_revision(actual: u64, expected: u64) {
+    let stale = settings_edit_revision(4, 3);
+    assert(stale == Err((3, 4))); // checks settings_edit_revision_rule with check_settings_edit_revision in operator::stale_settings_edit_refuses_before_calling_merge
+    let matching = settings_edit_revision(4, 4);
+    assert(matching == Ok(()));
+    let result = settings_edit_revision(actual, expected);
+    assert((result is Ok) <==> actual == expected);
+    assert(result is Err ==> result->Err_0 == (expected, actual));
+}
+
+pub fn check_budget_sub_rollout(foundation: bool, feature: bool) {
+    let early = budget_sub_rollout_enabled(false, true);
+    assert(!early); // checks budget_sub_rollout_rule with check_budget_sub_rollout in operator::budget_write_admission_requires_the_rollout_gates
+    let ready = budget_sub_rollout_enabled(true, true);
+    assert(ready);
+    let actual = budget_sub_rollout_enabled(foundation, feature);
+    assert(actual <==> foundation && feature);
+}
+
+pub fn check_platform_validation_order(
+    concurrency: Option<ConcurrencyRefusal>, invalid_budget: bool, settings: Option<SettingsRefusal>,
+) {
+    let first = platform_validation_order(Some(ConcurrencyRefusal::AgentOpen), true, Some(SettingsRefusal::GraceTimestamp));
+    assert(first == Some(PlatformValidationRefusal::Concurrency(ConcurrencyRefusal::AgentOpen))); // checks platform_validation_order_rule with check_platform_validation_order in platform_validation_orders_concurrency_budget_and_grace
+    let next = platform_validation_order(None, true, Some(SettingsRefusal::GraceTimestamp));
+    assert(next == Some(PlatformValidationRefusal::Budget));
+    let cleared = platform_validation_order(None, false, None);
+    assert(cleared is None);
+    let result = platform_validation_order(concurrency, invalid_budget, settings);
+    assert((result is None) <==> concurrency is None && !invalid_budget && settings is None);
+}
+
+pub fn check_grace_timestamp(parsed: Option<bool>) {
+    let absent = grace_timestamp_admissible(None);
+    assert(absent); // checks grace_timestamp_rule with check_grace_timestamp in platform_validation_orders_concurrency_budget_and_grace
+    let invalid = grace_timestamp_admissible(Some(false));
+    assert(!invalid);
+    let valid = grace_timestamp_admissible(Some(true));
+    assert(valid);
+    let result = grace_timestamp_admissible(parsed);
+    assert(result <==> parsed != Some(false));
+}
+
+pub fn check_budget_required_policies(enabled: bool, platform: bool, default: bool, owners: usize) {
+    let absent_platform = budget_has_required_policies(true, false, true, 1);
+    assert(!absent_platform); // checks budget_required_policies_rule with check_budget_required_policies in budget_settings_preserve_completeness_uniqueness_and_limits
+    let only_platform = budget_has_required_policies(true, true, false, 0);
+    assert(!only_platform);
+    let one_owner = budget_has_required_policies(true, true, false, 1);
+    assert(one_owner);
+    let result = budget_has_required_policies(enabled, platform, default, owners);
+    assert(enabled && result ==> platform && (default || owners > 0));
+}
+
+pub fn check_budget_model_count(count: usize) {
+    let too_many = budget_model_count_allowed(65);
+    assert(!too_many); // checks budget_model_count_rule with check_budget_model_count in budget_settings_preserve_completeness_uniqueness_and_limits
+    let last = budget_model_count_allowed(64);
+    assert(last);
+    let result = budget_model_count_allowed(count);
+    assert(result <==> count <= 64);
+}
+
+pub fn check_budget_owner_count(count: usize) {
+    let too_many = budget_owner_count_allowed(1025);
+    assert(!too_many); // checks budget_owner_count_rule with check_budget_owner_count in budget_settings_preserve_completeness_uniqueness_and_limits
+    let last = budget_owner_count_allowed(1024);
+    assert(last);
+    let result = budget_owner_count_allowed(count);
+    assert(result <==> count <= 1024);
+}
+
+pub fn check_id_already_seen(previous: &[&str], id: &str) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let ids: &[&str] = &["a"; 1];
+    assert(ids@[0]@ == "a"@ && ids@.len() == 1);
+    let absent = id_already_seen(ids, "b");
+    assert(!absent); // checks id_already_seen_rule with check_id_already_seen in budget_settings_preserve_completeness_uniqueness_and_limits
+    let duplicate = id_already_seen(ids, "a");
+    assert(duplicate);
+    let result = id_already_seen(previous, id);
+    assert(result ==> previous@.len() > 0);
+}
+
+pub fn check_catalogue_ids(ids: &[&str]) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("a"@.drop_first() =~= Seq::<char>::empty());
+        assert("b"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let duplicate: &[&str] = &["a"; 2];
+    assert(duplicate@[0]@ == duplicate@[1]@);
+    let refused = catalogue_ids_valid(duplicate);
+    assert(!refused); // checks catalogue_ids_rule with check_catalogue_ids in model_listing_sorts_selectable_ids_and_preserves_label_precedence
+    let distinct: &[&str] = &["a", "b"];
+    assert(distinct@[0]@ == "a"@ && distinct@[1]@ == "b"@);
+    let accepted = catalogue_ids_valid(distinct);
+    assert(accepted);
+    let result = catalogue_ids_valid(ids);
+    assert(result ==> ids@.len() <= 1000);
+    assert(result ==> forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+        0 <= i < j < ids@.len() ==> ids@[i]@ != ids@[j]@);
+}
+
+pub fn check_budget_owner_id(owner: &str) {
+    proof {
+        reveal_strlit("\u{2003}");
+        reveal_strlit("a");
+        assert("a"@.len() == 1 && "a"@[0] == 'a');
+        assert(!"a"@[0].is_whitespace());
+        assert(exists|i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace());
+    }
+    let blank = budget_owner_id_valid("\u{2003}");
+    assert(!blank); // checks budget_owner_id_rule with check_budget_owner_id in budget_settings_preserve_completeness_uniqueness_and_limits
+    let valid = budget_owner_id_valid("a");
+    assert(valid);
+    let result = budget_owner_id_valid(owner);
+    assert(result ==> owner@.len() > 0);
+}
+
+pub fn check_scanner_version() {
+    let exact = scanner_version_allowed(0, true);
+    assert(exact); // checks scanner_version_rule with check_scanner_version in operator::scanner_version_requires_a_successful_pinned_binary_response
+    let nonzero = scanner_version_allowed(1, true);
+    assert(!nonzero);
+    let wrong = scanner_version_allowed(0, false);
+    assert(!wrong);
+}
+
+pub fn check_range_start() {
+    let at_limit = activity_range_start(Some(13), Some(13));
+    assert(matches!(at_limit, RangeStart::Before(13))); // checks range_start_rule with check_range_start in activity_bson_retains_key_order_and_exclusive_cursor_precedence
+    let below = activity_range_start(Some(12), Some(13));
+    assert(below is Cursor);
+    let absent = activity_range_start(None, None);
+    assert(absent is Unbounded);
+}
+
+pub fn check_range_bound() {
+    let audit = activity_range_bound(i64::MIN, true);
+    assert(audit.millis == i64::MIN && audit.append_action_max); // checks range_bound_rule with check_range_bound in activity_bson_retains_key_order_and_exclusive_cursor_precedence
+    let global = activity_range_bound(i64::MAX, false);
+    assert(global.millis == i64::MAX && !global.append_action_max);
+}
+
+pub fn check_attribution() {
+    let same = attribution_applies(2, 2);
+    assert(same); // checks attribution_rule with check_attribution in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
+    let old = attribution_applies(2, 1);
+    assert(!old);
+}
+
+pub fn check_stored_settings_revision(revision: i64) {
+    let initial = stored_settings_revision(0);
+    assert(initial == Some(0)); // checks stored_settings_revision_rule with check_stored_settings_revision in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
+    let negative = stored_settings_revision(-1);
+    assert(negative is None);
+    let last = stored_settings_revision(i64::MAX);
+    assert(last == Some(9_223_372_036_854_775_807));
+    let result = stored_settings_revision(revision);
+    assert(result is None <==> revision < 0);
+    assert(result is Some ==> result->Some_0 as int == revision as int);
+}
+
+pub fn check_initial_cap() {
+    let opted_in = initial_visitor_cap(true, 1);
+    assert(opted_in == 2); // checks visitor_cap_rule with check_initial_cap in platform_bootstrap_only_changes_the_initial_visitor_cap
+    let regular = initial_visitor_cap(false, 1);
+    assert(regular == 1);
+}
+
+pub fn check_skill_id(id: &[u8]) {
+    let actual = skill_id(id);
+    assert(actual == (1 <= id@.len() <= 64 && forall|i: int| 0 <= i < id@.len() ==> (48 <= #[trigger] id@[i] <= 57 || 65 <= id@[i] <= 90 || 97 <= id@[i] <= 122 || id@[i] == 45 || id@[i] == 95))); // checks skill_id_rule with check_skill_id in skill_ids_use_the_catalogue_alphabet
+}
+
+pub fn check_release_separator(bytes: &[u8]) {
+    let index = release_separator(bytes);
+    assert(0 <= index <= bytes.len() && (index < bytes.len() ==> bytes@[index as int] == 46) && forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != 46); // checks first_dot with check_release_separator in release_keys_use_canonical_decimal_components
+}
+
+pub fn check_release_component(bytes: &[u8])
+    requires bytes@ =~= seq![49u8, 48u8, 50u8]
+{
+    let key = release_component(bytes, 0, 3);
+    proof! {
+        assert(bytes@.subrange(0, 3) =~= seq![49u8, 48u8, 50u8]);
+        reveal_with_fuel(decimal_value, 4);
+    }
+    assert(key == Some(102)); // checks canonical_decimal with check_release_component in release_keys_use_canonical_decimal_components
+}
+
+pub fn check_release_key(bytes: &[u8])
+    requires bytes@ =~= seq![51u8, 46u8, 49u8, 57u8, 48u8]
+{
+    let key = release_key(bytes);
+    proof! {
+        assert(bytes@.subrange(0, 1) =~= seq![51u8]);
+        assert(bytes@.subrange(2, 5) =~= seq![49u8, 57u8, 48u8]);
+        assert(release_spelling(bytes@, 1));
+        assert forall|dot: int| #[trigger] release_spelling(bytes@, dot) implies dot == 1 by {
+            assert(bytes@[dot] == b'.');
+            assert(0 < dot < 4);
+            if dot == 2 || dot == 3 {
+                assert(bytes@[dot] != b'.');
+            }
+        }
+        reveal_with_fuel(decimal_value, 5);
+    }
+    assert(key == Some((3, 190))); // checks release_key_rule with check_release_key in release_keys_use_canonical_decimal_components
+}
+
+pub fn check_period() {
+    let actual = period(Some(7), Some(7));
+    assert(actual.is_none());
+    let other = period(Some(7), Some(8));
+    assert(other == Some((7, 8))); // checks period_rule as period with check_period in budget_levels_preserve_order_rounding_and_reserve
+}
+
+pub fn check_spend_levels() {
+    let actual = spend_levels(101, 80, 90, 4, 3);
+    assert(actual == Some((80, 90, 83))); // checks spend_levels_rule as spend_levels with check_spend_levels in budget_levels_preserve_order_rounding_and_reserve
+    let other = spend_levels(100, 80, 90, 90, 0);
+    assert(other.is_none());
+}
+
+
+pub fn check_catalogue_label() {
+    let preferred = catalogue_label(true, true);
+    assert(preferred is DisplayName); // checks catalogue_label_rule with check_catalogue_label in model_listing_sorts_selectable_ids_and_preserves_label_precedence
+    let secondary = catalogue_label(false, true);
+    assert(secondary is ProviderName);
+    let absent = catalogue_label(false, false);
+    assert(absent is Id);
+}
+
+pub fn check_catalogue_size() {
+    let last = catalogue_size_allowed(1000);
+    assert(last); // checks catalogue_size_rule with check_catalogue_size in model_listing_count_includes_unselectable_rows
+    let first = catalogue_size_allowed(1001);
+    assert(!first);
+}
+
+pub fn check_catalogue_http_status(status: u16) {
+    let wrong = catalogue_http_status_allowed(201);
+    assert(!wrong); // checks catalogue_http_status_rule with check_catalogue_http_status in catalogue_http::catalogue_fetch_preserves_exact_http_status
+    let correct = catalogue_http_status_allowed(200);
+    assert(correct);
+    let admitted = catalogue_http_status_allowed(status);
+    assert(admitted <==> status == 200);
+}
+
+pub fn check_settings_fence(matched: u64) {
+    let missing = settings_fence_matched(0);
+    assert(!missing); // checks settings_fence_rule with check_settings_fence in settings_fence_requires_one_match
+    let singleton = settings_fence_matched(1);
+    assert(singleton);
+    let multiple = settings_fence_matched(2);
+    assert(!multiple);
+    let admitted = settings_fence_matched(matched);
+    assert(admitted <==> matched == 1);
+}
+
+pub fn check_catalogue_http_length(advertised: Option<u64>) {
+    let oversized = catalogue_http_length_allowed(Some(1_048_577));
+    assert(!oversized); // checks catalogue_http_length_rule with check_catalogue_http_length in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds
+    let exact = catalogue_http_length_allowed(Some(1_048_576));
+    assert(exact);
+    let unknown = catalogue_http_length_allowed(None);
+    assert(unknown);
+    let admitted = catalogue_http_length_allowed(advertised);
+    assert(admitted && advertised is Some ==> advertised->Some_0 <= 1_048_576);
+}
+
+pub fn check_catalogue_http_chunk(buffered: usize, incoming: usize) {
+    let oversized = catalogue_http_chunk_allowed(1_048_576, 1);
+    assert(!oversized); // checks catalogue_http_chunk_rule with check_catalogue_http_chunk in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds
+    let exact = catalogue_http_chunk_allowed(1_048_575, 1);
+    assert(exact);
+    let overflow = catalogue_http_chunk_allowed(usize::MAX, 1);
+    assert(!overflow);
+    let admitted = catalogue_http_chunk_allowed(buffered, incoming);
+    assert(admitted <==> buffered as int + incoming as int <= 1_048_576);
+}
+
+pub fn check_catalogue_text(value: &str) {
+    proof {
+        reveal_strlit("a\u{80}b");
+        reveal_strlit(" x");
+        reveal_strlit("A");
+        assert("a\u{80}b"@[1] == '\u{80}');
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("A"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let control = catalogue_text_valid("a\u{80}b");
+    assert(!control); // checks catalogue_text_rule with check_catalogue_text in model_catalogue_preserves_utf8_and_control_boundaries
+    let edged = catalogue_text_valid(" x");
+    assert(!edged);
+    let plain = catalogue_text_valid("A");
+    assert(plain);
+    let admitted = catalogue_text_valid(value);
+    assert(admitted ==> (value@.len() > 0 && value.spec_bytes().len() <= 256));
+}
+
+pub fn check_profile_page_limit() {
+    let first_refused = profile_page_limit_allowed(201);
+    assert(!first_refused); // checks profile_page_limit_rule with check_profile_page_limit in operator::profile_pagination_preserves_bounds_and_cursor_precedence
+    let upper = profile_page_limit_allowed(200);
+    assert(upper);
+    let lower = profile_page_limit_allowed(1);
+    assert(lower);
+    let zero = profile_page_limit_allowed(0);
+    assert(!zero);
+}
+
+pub fn check_profile_page_has_next() {
+    let exact = profile_page_has_next(2, 2);
+    assert(!exact); // checks profile_page_has_next_rule with check_profile_page_has_next in operator::profile_pagination_preserves_bounds_and_cursor_precedence
+    let more = profile_page_has_next(3, 2);
+    assert(more);
+    let empty = profile_page_has_next(0, 1);
+    assert(!empty);
+}
+
+pub fn check_draft_version() {
+    let same = draft_version_allowed(4, 4, 4);
+    assert(!same); // checks draft_version_rule with check_draft_version in operator::draft_saves_require_the_next_version_and_refuse_overflow
+    let next = draft_version_allowed(4, 4, 5);
+    assert(next);
+    let stale = draft_version_allowed(4, 3, 4);
+    assert(!stale);
+    let skipped = draft_version_allowed(4, 4, 6);
+    assert(!skipped);
+    let last = draft_version_allowed(u64::MAX - 1, u64::MAX - 1, u64::MAX);
+    assert(last);
+    let overflow = draft_version_allowed(u64::MAX, u64::MAX, 0);
+    assert(!overflow);
+}
+
+pub fn check_switch_change_id(epoch: u128, operation_id: u128) {
+    let missing_epoch = switch_change_id_allowed(0, 2);
+    assert(!missing_epoch); // checks switch_change_id_rule with check_switch_change_id in operator::runtime_switch_change_ids_reject_only_nil_values
+    let missing_operation = switch_change_id_allowed(1, 0);
+    assert(!missing_operation);
+    let high_bits = switch_change_id_allowed(0x8000_0000_0000_0000_0000_0000_0000_0000, u128::MAX);
+    assert(high_bits);
+    let accepted = switch_change_id_allowed(epoch, operation_id);
+    assert((epoch == 0 || operation_id == 0) <==> !accepted);
+}
+
+pub fn check_switch_history_request(epoch: u128, limit: u32) {
+    let empty = switch_history_request_allowed(1, 0);
+    assert(!empty); // checks switch_history_request_rule with check_switch_history_request in operator::runtime_switch_history_requires_both_capabilities_and_bounds
+    let nil = switch_history_request_allowed(0, 1);
+    assert(!nil);
+    let maximum = switch_history_request_allowed(1, 100);
+    assert(maximum);
+    let oversized = switch_history_request_allowed(1, 101);
+    assert(!oversized);
+    let accepted = switch_history_request_allowed(epoch, limit);
+    assert(accepted <==> (epoch != 0 && 1 <= limit <= 100));
+}
+
+pub fn check_switch_history_admission(configure: bool, read_activity: bool, epoch: u128, limit: u32) {
+    let unauthorized = admit_switch_history(true, false, 0, 0, 1u8, 2u8);
+    assert(unauthorized == Err(1)); // checks switch_history_admission_rule with check_switch_history_admission in operator::runtime_switch_history_checks_before_calling_the_store
+    let invalid_page = admit_switch_history(true, true, 1, 101, 1u8, 2u8);
+    assert(invalid_page == Err(2));
+    let accepted = admit_switch_history(true, true, 1, 100, 1u8, 2u8);
+    assert(accepted == Ok(()));
+    let result = admit_switch_history(configure, read_activity, epoch, limit, 1u8, 2u8);
+    assert((result == Err(1)) <==> (!configure || !read_activity));
+    assert((result == Err(2)) <==>
+        (configure && read_activity && (epoch == 0 || limit == 0 || limit > 100)));
+    assert((result == Ok(())) <==> (configure && read_activity && epoch != 0 && 1 <= limit <= 100));
+}
+
+pub fn check_profile_revision_successor() {
+    let first = profile_revision_successor(None);
+    assert(first == Some(1)); // checks profile_revision_successor_rule with check_profile_revision_successor in operator::profile_pagination_preserves_bounds_and_cursor_precedence
+    let next = profile_revision_successor(Some(4));
+    assert(next == Some(5));
+    let last = profile_revision_successor(Some(u32::MAX - 1));
+    assert(last == Some(u32::MAX));
+    let overflow = profile_revision_successor(Some(u32::MAX));
+    assert(overflow is None);
+}
+
+pub fn check_publication_summary(digest: &str, published_at: &str)
+    requires digest@ != published_at@,
+{
+    let summary = cma_platform::profiles::store::PublishedProfileSummary::new(7, digest, published_at);
+    assert(summary.revision == 7 && summary.digest@ == digest@ && summary.published_at@ == published_at@); // checks publication_summary_rule with check_publication_summary in operator::publication_summaries_preserve_each_revision_field
+}
+
+pub fn check_profile_metadata(blank: bool, name_bytes: usize, description_bytes: usize) {
+    let name = profile_metadata_refusal(false, 81, 2001);
+    assert(name is Some && name->Some_0 is Name); // checks profile_metadata_rule with check_profile_metadata in operator::profile_metadata_limits_utf8_bytes_and_prioritizes_name
+    let blank_refusal = profile_metadata_refusal(true, 0, 0);
+    assert(blank_refusal is Some && blank_refusal->Some_0 is Name);
+    let description = profile_metadata_refusal(false, 80, 2001);
+    assert(description is Some && description->Some_0 is Description);
+    let accepted = profile_metadata_refusal(false, 80, 2000);
+    assert(accepted is None);
+
+    let result = profile_metadata_refusal(blank, name_bytes, description_bytes);
+    assert((result is None) <==> (!blank && name_bytes <= 80 && description_bytes <= 2000));
+    assert((result is Some && result->Some_0 is Name) <==> (blank || name_bytes > 80));
+}
+
+pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
+    requires
+        bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],
+        model.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'0'],
+        invalid.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'A'],
+        bad@ != "codex-auto-review"@, invalid@ != "codex-auto-review"@,
+{
+    proof {
+        assert(model.spec_bytes().take(4) =~= seq![b'g', b'p', b't', b'-']);
+    }
+    let refused = agent_model(bad);
+    assert(!refused); // checks agent_model_rule with check_agent_model in model_listing_selects_only_the_documented_ids
+    let review = agent_model("codex-auto-review");
+    assert(review);
+    let text = agent_model(model);
+    assert(text);
+    let missing_digit = agent_model(invalid);
+    assert(!missing_digit);
+}
+
+pub fn check_catalogue_skill_id(id: &str, empty: &str)
+    requires id.spec_bytes() =~= seq![65u8], empty.spec_bytes().len() == 0,
+{
+    let valid = valid_skill_id(id);
+    assert(valid); // checks catalogue_skill_id_rule with check_catalogue_skill_id in skill_ids_use_the_catalogue_alphabet
+    let invalid = valid_skill_id(empty);
+    assert(!invalid);
+}
+
+pub fn check_catalogue_release_key(version: &str, empty: &str)
+    requires version.spec_bytes() =~= seq![48u8, 46u8, 48u8], empty.spec_bytes().len() == 0,
+{
+    let key = catalogue_release_key(version);
+    proof {
+        let bytes = version.spec_bytes();
+        assert(bytes.subrange(0, 1) =~= seq![48u8]);
+        assert(bytes.subrange(2, 3) =~= seq![48u8]);
+        assert(release_spelling(bytes, 1));
+        reveal_with_fuel(decimal_value, 2);
+    }
+    assert(key == Some((0, 0))); // checks catalogue_release_key_rule with check_catalogue_release_key in release_keys_use_canonical_decimal_components
+    let invalid = catalogue_release_key(empty);
+    assert(invalid is None);
+}
+
+pub fn check_marketplace_visibility() {
+    let active = marketplace_visible(true, false);
+    assert(active); // checks marketplace_visibility_rule with check_marketplace_visibility in operator::marketplace_includes_only_public_unretired_profiles
+    let private = marketplace_visible(false, false);
+    assert(!private);
+    let retired = marketplace_visible(true, true);
+    assert(!retired);
+}
+
+pub fn check_budget_write() {
+    let allowed = budget_write_allowed(true, true, false, true, true, false);
+    assert(allowed); // checks budget_write_rule with check_budget_write in operator::budget_write_admission_requires_the_rollout_gates
+    let denied = budget_write_allowed(false, true, true, true, true, false);
+    assert(!denied);
+}
+
+pub fn check_budget_write_refusal(
+    compatible: bool, request_compatible: bool, cloud_compatible: bool,
+    includes_budget: bool, includes_requests: bool, includes_cloud: bool,
+) {
+    let foundation_missing = admit_budget_write(false, true, true, true, true, false, 3u8);
+    assert(foundation_missing == Err(3)); // checks budget_write_refusal_rule with check_budget_write_refusal in operator::budget_write_admission_requires_the_rollout_gates
+    let request_allowed = admit_budget_write(true, true, false, true, true, false, 3u8);
+    assert(request_allowed == Ok(()));
+    let cloud_blocked = admit_budget_write(true, true, false, true, false, true, 3u8);
+    assert(cloud_blocked == Err(3));
+    let result = admit_budget_write(
+        compatible, request_compatible, cloud_compatible,
+        includes_budget, includes_requests, includes_cloud, 3u8,
+    );
+    assert((result == Err(3)) <==>
+        ((!compatible && (includes_budget || includes_requests || includes_cloud))
+        || (includes_requests && !request_compatible)
+        || (includes_cloud && !cloud_compatible)));
+}
+
+
+pub fn check_workspace_name(bytes: &[u8]) {
+    let actual = workspace_name(bytes);
+    assert(actual == (1 <= bytes@.len() <= 64 && alphanumeric(bytes@[0]) && forall|i:int| 0 < i < bytes@.len() ==> workspace_name_byte(#[trigger] bytes@[i]))); // checks workspace_name_rule with check_workspace_name in workspace_name_requires_an_ascii_letter_or_digit_first
+}
+
+pub fn check_model_connection() {
+    let both = model_connection(false, true, true);
+    assert(both is Managed); // checks model_connection_rule with check_model_connection in existing_grants_preserve_the_legacy_model_connection_until_replaced
+    let old = model_connection(false, false, true);
+    assert(old is LegacyManaged);
+    let separate = model_connection(true, true, true);
+    assert(separate is Subscription);
+}
+
+pub fn check_trust_confirmation() {
+    let current = trust_confirmation(false, true, true);
+    assert(current is Accepted); // checks trust_confirmation_rule with check_trust_confirmation in cross_owner_effects_require_confirmation_for_the_exact_revision
+    let changed = trust_confirmation(false, true, false);
+    assert(changed is MissingOrChanged);
+    let owner = trust_confirmation(true, true, false);
+    assert(owner is Unneeded);
+}
+
+pub fn check_change_revision() {
+    let ordinary = change_revision(7);
+    assert(ordinary == 8); // checks change_revision_rule with check_change_revision in operator::platform_edit_preserves_or_restarts_the_stored_grace
+    let saturated = change_revision(u64::MAX);
+    assert(saturated == u64::MAX);
+}
+
+pub fn check_agent_content() {
+    let blank = agent_content_refusal(true, 33, 32_769, true);
+    assert(blank is Some && blank->Some_0 is Model); // checks agent_content_rule with check_agent_content in agent_content_reports_the_first_invalid_field
+    let too_many = agent_content_refusal(false, 33, 32_769, true);
+    assert(too_many is Some && too_many->Some_0 is SkillCount);
+    let valid = agent_content_refusal(false, 32, 32_768, false);
+    assert(valid is None);
+}
+
+pub fn check_sandbox_capacity() {
+    let bounds = SandboxBounds {
+        min_cpu_millis: 100, max_cpu_millis: 8000, min_memory_mib: 128, max_memory_mib: 16384,
+    };
+    let refused = sandbox_capacity_refusal(bounds, SandboxCapacity {
+        cpu_millis: 99, memory_mib: 16385, image_valid: false,
+        max_workspaces: 0, max_agents: 17, workspace_profiles: 3, has_unpublished_reference: true,
+    });
+    assert(refused is Some && refused->Some_0 is Cpu); // checks sandbox_capacity_rule with check_sandbox_capacity in sandbox_capacity_reports_the_first_invalid_field
+    let accepted = sandbox_capacity_refusal(SandboxBounds {
+        min_cpu_millis: 100, max_cpu_millis: 8000, min_memory_mib: 128, max_memory_mib: 16384,
+    }, SandboxCapacity {
+        cpu_millis: 100, memory_mib: 16384, image_valid: true,
+        max_workspaces: 1, max_agents: 16, workspace_profiles: 1, has_unpublished_reference: false,
+    });
+    assert(accepted is None);
+}
+
+fn example_policy() -> (policy: cma_platform::budget::BudgetPolicy)
+    ensures
+        policy.input_token_units == 2,
+        policy.output_token_units == 3,
+        policy.max_unobserved_units == 4,
+        policy.turn_limit == 30,
+        policy.usage_timeout_seconds == 10,
+{
+    cma_platform::budget::BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".to_string(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    }
+}
+
+pub fn check_value_usage() {
+    let policy = example_policy();
+    let actual = policy.value_usage(2, 3);
+    assert(actual == Ok(13)); // checks value_usage_rule as value_usage with check_value_usage in budget_value_and_headroom_preserve_exact_limits
+}
+
+pub fn check_budget_error_codes(error: cma_platform::budget::BudgetError) {
+    use cma_platform::budget::BudgetError;
+
+    let owner = BudgetError::OwnerExhausted.code();
+    assert(owner@ == "owner_budget_exhausted"@); // checks budget_error_code_rule with check_budget_error_codes in budget_errors_preserve_client_codes
+    let turn = BudgetError::TurnExhausted.code();
+    assert(turn@ == "turn_budget_exhausted"@);
+    let unavailable = BudgetError::Unavailable.code();
+    let invalid = BudgetError::InvalidPolicy.code();
+    assert(unavailable@ == "budget_unavailable"@ && invalid@ == unavailable@);
+    let platform = BudgetError::PlatformExhausted.code();
+    assert(platform@ == "platform_budget_exhausted"@);
+
+    let code = error.code();
+    assert((error is Unavailable || error is InvalidPolicy) ==> code@ == unavailable@);
+}
+
+pub fn check_turn_headroom() {
+    let policy = example_policy();
+    let actual = policy.require_turn_headroom(26);
+    assert(actual == Err(cma_platform::budget::BudgetError::TurnExhausted)); // checks headroom_rule as turn_headroom with check_turn_headroom in budget_value_and_headroom_preserve_exact_limits
+}
+
+pub fn check_budget_policy_values() {
+    let mut policy = example_policy();
+    policy.turn_limit = 4;
+    let actual = cma_platform::budget::values::policy_values_valid(&policy);
+    assert(!actual); // checks policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
+}
+
+pub fn check_owner_budget(
+    enabled: bool,
+    selected_policy: Option<&cma_platform::budget::BudgetPolicy>,
+    default_policy: Option<&cma_platform::budget::BudgetPolicy>,
+) {
+    use cma_platform::budget::values::select_owner_budget;
+
+    let owner = example_policy();
+    let mut default = example_policy();
+    default.turn_limit = 60;
+    let preferred = select_owner_budget(true, Some(&owner), Some(&default));
+    assert(preferred is Some && preferred->Some_0.turn_limit == 30); // checks owner_budget_rule with check_owner_budget in budget_owner_override_precedes_the_enabled_default
+    let fallback = select_owner_budget(true, None, Some(&default));
+    assert(fallback is Some && fallback->Some_0.turn_limit == 60);
+    let disabled = select_owner_budget(false, Some(&owner), Some(&default));
+    assert(disabled is None);
+
+    let selected = select_owner_budget(enabled, selected_policy, default_policy);
+    assert(!enabled ==> selected is None);
+    assert(enabled && selected_policy is Some ==> selected == selected_policy);
+    assert(enabled && selected_policy is None ==> selected == default_policy);
+}
+
+pub fn check_request_quote() {
+    let policy = example_policy();
+    let fingerprint = [b'A'; 64];
+    let actual = cma_platform::budget::values::quote_request(&policy, 7, true, 9, 3, &fingerprint);
+    assert(actual == Ok(41)); // checks request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
+}
+
+pub fn check_request_model_policy(model_bytes: usize, trimmed: bool, overhead: u64) {
+    use cma_platform::budget::{values::validate_request_model_policy, BudgetError};
+
+    let over_limit = validate_request_model_policy(128, true, 1_048_577);
+    assert(over_limit == Err(BudgetError::InvalidPolicy)); // checks request_model_policy_rule with check_request_model_policy in request_model_policy_preserves_name_and_overhead_bounds
+    let maximum = validate_request_model_policy(128, true, 1_048_576);
+    assert(maximum == Ok(()));
+    let untrimmed = validate_request_model_policy(10, false, 1);
+    assert(untrimmed == Err(BudgetError::InvalidPolicy));
+    let no_model = validate_request_model_policy(0, true, 1);
+    assert(no_model == Err(BudgetError::InvalidPolicy));
+
+    let result = validate_request_model_policy(model_bytes, trimmed, overhead);
+    assert((result == Ok(())) <==> (trimmed && 1 <= model_bytes <= 128 && 1 <= overhead <= 1_048_576));
+}
+
+pub fn check_budget_omission(
+    enabled: bool, platform: bool, fallback: bool, owners: bool, requests: bool,
+) {
+    use cma_platform::budget::values::omit_budget_settings;
+
+    let saved_requests = omit_budget_settings(false, false, false, false, true);
+    assert(!saved_requests); // checks omit_budget_rule with check_budget_omission in budget_settings_wire_omits_only_an_empty_disabled_policy
+    let empty_disabled = omit_budget_settings(false, false, false, false, false);
+    assert(empty_disabled);
+    let retained = omit_budget_settings(enabled, platform, fallback, owners, requests);
+    assert((enabled || platform || fallback || owners || requests) <==> !retained);
+}
+
+pub fn check_cloud_policy() {
+    let cloud = cma_platform::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
+    let actual = cloud.validate();
+    assert(actual == Err(cma_platform::budget::BudgetError::InvalidPolicy)); // checks cloud_policy_rule as cloud_policy with check_cloud_policy in budget_levels_preserve_order_rounding_and_reserve
+}
+
+pub fn check_platform_levels() {
+    use cma_platform::budget::{PlatformBudgetPolicy, SpendLevels};
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4,
+        lag_allowance: 3, cloud: None,
+    };
+    let actual = policy.levels();
+    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 })); // checks platform_levels_rule as platform_levels with check_platform_levels in budget_levels_preserve_order_rounding_and_reserve
+}
+
+pub fn check_platform_values() {
+    use cma_platform::budget::{platform::validate_platform_values, BudgetError, PlatformBudgetPolicy};
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 90, stop_percent: 90, protected_reserve: 4, lag_allowance: 3, cloud: None,
+    };
+    let actual = validate_platform_values(&policy);
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks platform_values_rule as platform_values with check_platform_values in budget_levels_preserve_order_rounding_and_reserve
+}
+
+}

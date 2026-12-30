@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -427,7 +427,7 @@
+ ) -> (ResourceTarget, ResourceCapability, AccessPurpose<T>) {
+     (
+         ResourceTarget::Agent { agent_id },
+-        ResourceCapability::OperateAgent,
++        ResourceCapability::ViewDetails,
+         AccessPurpose::Read,
+     )
+ }

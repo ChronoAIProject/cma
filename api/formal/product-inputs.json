@@ -29,13 +29,16 @@
     "web": []
   },
   "shared_paths": [
+    "api/crates/cma-auth/src/dependency_test_support.rs",
     "api/crates/cma/src/auth/http_projection.rs",
     "api/crates/cma/src/bot_setups",
+    "api/crates/cma/src/store/test_visibility.rs",
     "api/crates/cma-api-conversation/src",
     "api/crates/cma-api-conversation/tests/support",
     "api/crates/cma-api-rest/src",
     "api/crates/cma-api-rest/tests/support",
     "api/crates/cma-api-tools/src",
+    "api/crates/cma-platform/src/platform_service.rs",
     "api/crates/layer1-public/src/rest",
     "api/crates/layer1-public/tests/fixtures",
     "api/crates/cmaeg/tests/support",

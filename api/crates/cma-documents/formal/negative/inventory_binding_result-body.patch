@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -83,5 +83,5 @@
+ ) -> Result<(), DocumentError> {
+     match bound? {
+-        Some(installed) if installed != requested => Err(DocumentError::Conflict),
++        Some(installed) if installed == requested => Err(DocumentError::Conflict),
+         _ => Ok(()),
+     }

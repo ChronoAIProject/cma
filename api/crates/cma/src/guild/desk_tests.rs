@@ -1,7 +1,7 @@
 //! Guild's work as this service's Agents take it and give it up, against
 //! a server in Guild's place.
 use super::*;
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildRun,
     GuildRunHold, GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal, GuildTokens,
     GuildWorkDesk as _,

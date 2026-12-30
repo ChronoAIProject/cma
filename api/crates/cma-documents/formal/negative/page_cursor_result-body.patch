@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1263,3 +1263,3 @@
+     } else if rows > limit {
+-        Ok(Some(limit - 1))
++        Ok(Some(limit - 2))
+     } else {

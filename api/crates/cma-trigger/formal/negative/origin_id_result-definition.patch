@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -163,3 +163,5 @@
+ pub open spec fn origin_id_result(nonblank: bool, length: usize, has_controls: bool, result: bool) -> bool {
+-    !result == (!nonblank || length > 128 || has_controls)
++    if nonblank && length == 128 && !has_controls { true } else {
++        !result == (!nonblank || length > 128 || has_controls)
++    }
+ }

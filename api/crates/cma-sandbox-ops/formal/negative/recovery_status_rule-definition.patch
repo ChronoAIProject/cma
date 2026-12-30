@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -41,5 +41,7 @@
+     match r { RecoveryProcess::ChildActivity => processes > 0, RecoveryProcess::EvidenceUnavailable => processes == 0 && reopening && !credential_ready, RecoveryProcess::Quiet => processes == 0 && (!reopening || credential_ready) }
+ }
+-pub open spec fn recovery_status_rule(pending: bool, installed: bool, r: bool) -> bool { r == (!pending && installed) }
++pub open spec fn recovery_status_rule(pending: bool, installed: bool, r: bool) -> bool {
++    (pending && installed) || { r == (!pending && installed) }
++}
+ pub open spec fn control_rule(request: ControlRequest, reply: ControlReply, provenance: Option<ControlProvenance>, r: ControlValidation) -> bool {
+     let matched = request.operation@.len() > 0 && request.operation@ == reply.operation@ && request.fence == reply.fence;

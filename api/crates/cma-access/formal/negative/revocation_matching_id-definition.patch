@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -74,6 +74,6 @@
+ }
+
+ pub open spec fn revocation_matching_id(requested: &str, observed: &str, out: Result<(), ExecutionError>) -> bool {
+-    &&& (out == Ok(()) <==> requested@ == observed@)
+-    &&& (out == Err(ExecutionError::EvidenceMismatch) <==> requested@ != observed@)
++    &&& (out == Ok(()) <==> requested@ != observed@)
++    &&& (out == Err(ExecutionError::EvidenceMismatch) <==> requested@ == observed@)
+ }
