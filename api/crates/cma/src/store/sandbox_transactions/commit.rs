@@ -8,6 +8,7 @@ pub(super) mod launch_grant_repair {
     use super::*;
     use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStatus};
     use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
     use mongodb::bson::{self, Bson, Document};
@@ -64,6 +65,29 @@ pub(super) mod launch_grant_repair {
             now,
         )
         .ok_or_else(conflict)
+    }
+
+    // formal: blocked — reads the exact persisted predecessor and acquires
+    // Usage standing before the caller opens the transaction.
+    pub(super) async fn credit_preflight(
+        store: &MongoSandboxStore,
+        candidate: &Sandbox,
+        expected_revision: u64,
+    ) -> Option<CreditPreflight> {
+        store.credit_standing()?;
+        let current = store.get_sandbox(&candidate.id).await.ok()??;
+        if current.owner != candidate.owner
+            || current.origin != candidate.origin
+            || current.revision != expected_revision
+            || !current.service_grant_failure_is_repairable()
+        {
+            return None;
+        }
+        store
+            .fresh_runtime_credit(&current.owner)
+            .await
+            .ok()
+            .flatten()
     }
 
     // Reapply the aggregate transition to the transaction's predecessor. The
@@ -315,22 +339,33 @@ impl MongoSandboxStore {
     ) -> Result<Option<RetirementReceipt>, SandboxTransactionError> {
         validate_transaction(&transaction)?;
         use layer2_core::sandbox::{SandboxOrigin, SandboxStatus};
-        let credit = match &transaction {
+        let (launch_repair, credit) = match &transaction {
+            SandboxTransaction::SaveSandboxAndAppend {
+                sandbox,
+                expected_revision,
+                event:
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Failed,
+                        to: SandboxStatus::Provisioning,
+                    },
+                ..
+            } if matches!(&sandbox.origin, SandboxOrigin::Trigger { .. })
+                && sandbox.status == SandboxStatus::Provisioning =>
+            {
+                (
+                    true,
+                    launch_grant_repair::credit_preflight(self, sandbox, *expected_revision).await,
+                )
+            }
             SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: Some(authorization),
                 ..
-            } => command_revival::credit_preflight(self, authorization).await,
-            _ => None,
+            } => (
+                false,
+                command_revival::credit_preflight(self, authorization).await,
+            ),
+            _ => (false, None),
         };
-        let launch_repair = matches!(
-            &transaction,
-            SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
-                if matches!(&sandbox.origin, SandboxOrigin::Trigger { .. })
-                    && sandbox.status == SandboxStatus::Provisioning
-                    && matches!(event, SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Failed, to: SandboxStatus::Provisioning
-                    })
-        );
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {

@@ -175,6 +175,11 @@ pub(super) async fn apply(
             &mut fields,
         )
         .await?;
+        store
+            .check_fresh_runtime_credit(session, &current, credit)
+            .await
+            .map_err(ApplyError::Driver)?
+            .map_err(ApplyError::Domain)?;
         Some(LaunchRepairReceipt::capture(&fields)?)
     } else {
         None
