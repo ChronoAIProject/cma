@@ -14,6 +14,56 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
+fn provider_startup_window_required(kind: MajorOpKind, replayed: bool) -> bool {
+    !replayed
+        && matches!(
+            kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        )
+}
+
+fn provider_startup_window_ms(
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    now_ms: i64,
+) -> u64 {
+    let until_ms = match phase {
+        OpExecPhase::Executing => lease_until_ms.min(deadline_at_ms),
+        OpExecPhase::FencingRollback => lease_until_ms,
+    };
+    u64::try_from(until_ms.saturating_sub(now_ms)).unwrap_or_default()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ProviderEntry<T, P> {
+    CheckStopped(T, P),
+    CheckUnpublished(T),
+    Refuse,
+    ReadReplayPlacement,
+    ChallengeReceiver,
+}
+
+fn provider_entry<T, P>(
+    stopped: Option<(T, P)>,
+    unpublished: bool,
+    provider_until: Option<T>,
+    replayed: bool,
+) -> ProviderEntry<T, P> {
+    if let Some((until, proof)) = stopped {
+        ProviderEntry::CheckStopped(until, proof)
+    } else if unpublished {
+        match provider_until {
+            Some(until) => ProviderEntry::CheckUnpublished(until),
+            None => ProviderEntry::Refuse,
+        }
+    } else if replayed {
+        ProviderEntry::ReadReplayPlacement
+    } else {
+        ProviderEntry::ChallengeReceiver
+    }
+}
+
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
 }
@@ -248,30 +298,26 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 .store
                 .admits_unpublished_image_update_provider(claim)
                 .await?;
-        let provider_until = if provider_replay.is_none()
-            && matches!(
-                claim.lease.op_kind,
-                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-            ) {
-            let (current_ms, sampled) =
-                resolve_server_clock(&self.store, status, &mut clock).await?;
-            let until_ms = match claim.lease.phase {
-                OpExecPhase::Executing => {
-                    claim.lease.lease_until_ms.min(claim.lease.deadline_at_ms)
+        let provider_until =
+            if provider_startup_window_required(claim.lease.op_kind, provider_replay.is_some()) {
+                let (current_ms, sampled) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
+                let remaining = provider_startup_window_ms(
+                    claim.lease.phase,
+                    claim.lease.lease_until_ms,
+                    claim.lease.deadline_at_ms,
+                    current_ms,
+                );
+                let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
+                    return Ok(None);
+                };
+                if !placement_accepts(routing, candidate) || Instant::now() >= until {
+                    return Ok(None);
                 }
-                OpExecPhase::FencingRollback => claim.lease.lease_until_ms,
+                Some(until)
+            } else {
+                None
             };
-            let remaining = u64::try_from(until_ms.saturating_sub(current_ms)).unwrap_or_default();
-            let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
-                return Ok(None);
-            };
-            if !placement_accepts(routing, candidate) || Instant::now() >= until {
-                return Ok(None);
-            }
-            Some(until)
-        } else {
-            None
-        };
         let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
             let current = || placement_accepts(routing, candidate) && Instant::now() < until;
             match self.effects.prove_stopped_source(claim, &current).await {
@@ -293,24 +339,33 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         } else {
             None
         };
-        let (enter_before, stopped, entry_witness, initial_receiver) = match stopped {
-            Some((valid_until, predecessor)) if Instant::now() < valid_until => {
+        let provider = provider_entry(
+            stopped,
+            unpublished,
+            provider_until,
+            provider_replay.is_some(),
+        );
+        let (enter_before, stopped, entry_witness, initial_receiver) = match provider {
+            ProviderEntry::CheckStopped(valid_until, predecessor) => {
+                if Instant::now() >= valid_until {
+                    return Ok(None);
+                }
                 (valid_until, Some(predecessor), None, None)
             }
-            Some(_) => return Ok(None),
-            None if unpublished => {
-                let Some(until) = provider_until.filter(|until| Instant::now() < *until) else {
+            ProviderEntry::CheckUnpublished(until) => {
+                if Instant::now() >= until {
                     return Ok(None);
-                };
+                }
                 (until, None, None, None)
             }
-            None if provider_replay.is_some() => {
+            ProviderEntry::Refuse => return Ok(None),
+            ProviderEntry::ReadReplayPlacement => {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
                 (view.valid_until(), None, None, None)
             }
-            None => {
+            ProviderEntry::ChallengeReceiver => {
                 // Immediately before receiver challenge, verify the minimum of
                 // operation expiry, placement validity, and hard deadline. Refresh
                 // whichever renewable authority limits the 1,000 ms receiver check
@@ -488,5 +543,59 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 },
             }),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_window_only_reads_the_clock_for_a_fresh_runtime_transition() {
+        for (kind, replayed, read) in [
+            (MajorOpKind::ReviveSandbox, false, true),
+            (MajorOpKind::UpdateSandboxImage, false, true),
+            (MajorOpKind::ReviveSandbox, true, false),
+            (MajorOpKind::PauseSandbox, false, false),
+        ] {
+            assert_eq!(provider_startup_window_required(kind, replayed), read);
+        }
+    }
+
+    #[test]
+    fn provider_window_keeps_the_signed_clock_boundaries() {
+        use OpExecPhase::{Executing, FencingRollback};
+        assert_eq!(provider_startup_window_ms(Executing, 30, 20, 19), 1);
+        assert_eq!(provider_startup_window_ms(Executing, 20, 30, 20), 0);
+        assert_eq!(provider_startup_window_ms(Executing, 30, 20, 21), 0);
+        assert_eq!(provider_startup_window_ms(FencingRollback, 30, 20, 21), 9);
+        assert_eq!(
+            provider_startup_window_ms(Executing, i64::MAX, i64::MAX, i64::MIN),
+            i64::MAX as u64
+        );
+    }
+
+    #[test]
+    fn provider_entry_keeps_the_first_qualified_source() {
+        assert_eq!(
+            provider_entry(Some((11, "proof")), true, Some(12), true),
+            ProviderEntry::CheckStopped(11, "proof"),
+        );
+        assert_eq!(
+            provider_entry::<_, ()>(None, true, Some(12), true),
+            ProviderEntry::CheckUnpublished(12),
+        );
+        assert_eq!(
+            provider_entry::<u64, ()>(None, true, None, true),
+            ProviderEntry::Refuse
+        );
+        assert_eq!(
+            provider_entry::<u64, ()>(None, false, None, true),
+            ProviderEntry::ReadReplayPlacement,
+        );
+        assert_eq!(
+            provider_entry::<u64, ()>(None, false, None, false),
+            ProviderEntry::ChallengeReceiver,
+        );
     }
 }
