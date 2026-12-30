@@ -30,3 +30,15 @@ pub enum ReceiverCleanup {
     StoppedAfterRetirement,
     NoReceiver,
 }
+
+use crate::receiver_settlement::ReceiverSettlementFailure;
+use cma_runtime_wire::owner_protocol::TransportOwner;
+
+mod authority;
+mod evidence;
+mod failure;
+#[cfg(feature = "qualification-hooks")]
+pub use authority::RevokeQualificationFault;
+pub use authority::TransportAuthority;
+pub use evidence::{FirstOwnershipFailure, Negotiation, OwnershipEvidence, OwnershipReceiver};
+pub use failure::{OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverRevocationSource};

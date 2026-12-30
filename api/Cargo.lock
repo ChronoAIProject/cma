@@ -1061,6 +1061,7 @@ name = "cma-sandbox-contract"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
+ "async-trait",
  "cma-runtime-wire",
  "serde",
  "serde_json",

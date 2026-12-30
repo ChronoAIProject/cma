@@ -45,6 +45,10 @@ impl TestAuthority {
 
 #[async_trait::async_trait]
 impl TransportAuthority for TestAuthority {
+    type Error = crate::AdapterError;
+    type Receiver = dyn ReceiverRevocation;
+    type Deadline = tokio::time::Instant;
+
     fn register_receiver(&self, receiver: Arc<dyn ReceiverRevocation>) -> crate::Result<()> {
         self.receivers.lock().unwrap().push(receiver);
         Ok(())

@@ -3,14 +3,13 @@ use std::{future::Future, sync::Arc, time::SystemTime};
 
 #[path = "hosted/provider_ownership_failure.rs"]
 mod failure;
-pub(crate) use failure::OwnershipExchangeFailure;
-pub use failure::{
-    OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverRevocationSource,
+pub(crate) use failure::{OwnershipExchangeFailure, WithProviderError};
+#[cfg(feature = "qualification-hooks")]
+pub use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
+pub use cma_sandbox_contract::owner_protocol::{
+    FirstOwnershipFailure, OwnershipEvidence, OwnershipFailure, OwnershipFailureReason,
+    OwnershipPhase, OwnershipReceiver, ReceiverRevocationSource, TransportAuthority,
 };
-
-#[path = "hosted/provider_ownership_evidence.rs"]
-mod evidence;
-pub use evidence::{FirstOwnershipFailure, OwnershipEvidence, OwnershipReceiver};
 #[path = "receiver_settlement.rs"]
 pub(crate) mod settlement;
 pub use settlement::{ReceiverSettlementFailure, ReceiverSettlementWatch};
@@ -94,67 +93,14 @@ pub trait ReceiverPauseLookup: Send + Sync {
     }
 }
 
-#[cfg(feature = "qualification-hooks")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RevokeQualificationFault {
-    Stale,
-    Invalid,
-}
-
-#[async_trait::async_trait]
-pub trait TransportAuthority: Send + Sync {
-    #[cfg(feature = "qualification-hooks")]
-    fn qualification_revoke_fault(&self, _receiver: &str) -> Option<RevokeQualificationFault> {
-        None
-    }
-
-    fn retry_evidence(&self) -> Option<Arc<OwnershipEvidence>> {
-        None
-    }
-    fn owner(&self) -> TransportOwner;
-    fn is_current(&self) -> bool;
-    fn register_receiver(&self, receiver: Arc<dyn ReceiverRevocation>) -> crate::Result<()>;
-    /// A successful challenge response contradicts a receiver-less image proof.
-    fn receiver_observed(&self, _identity: &str) {}
-    /// Record custody before dispatch, even if confirmation is then cancelled
-    /// or its reply is lost. A retired authority must refuse this transition.
-    fn begin_receiver_confirmation(&self, identity: &str) -> crate::Result<()>;
-    /// Advisory observation only, after an exact-owner confirmation succeeds.
-    fn receiver_confirmed(&self, _identity: &str) {}
-    async fn check(&self) -> crate::Result<()>;
-    async fn check_for_phase(&self, _phase: OwnershipPhase) -> crate::Result<()> {
-        self.check().await
-    }
-    /// Must renew the exact durable owner only after receiving a fresh runtime
-    /// challenge. Never confirm a challenge when this call fails or is cancelled.
-    async fn renew_for_challenge(&self) -> crate::Result<()>;
-    async fn renew_for_challenge_until(&self, _until: tokio::time::Instant) -> crate::Result<()> {
-        self.renew_for_challenge().await
-    }
-
-    /// Retain the first safe cause before signalling cancellation of the caller.
-    async fn record_failure(&self, failure: OwnershipFailure);
-    fn observe_settlement_failure(
-        &self,
-        _receiver: &str,
-        _failure: OwnershipFailure,
-        _kind: ReceiverSettlementFailure,
-    ) {
-    }
-    /// Revoke after bounded diagnostics, even when a live link aborts renewal.
-    async fn record_failure_and_revoke(&self, failure: OwnershipFailure) {
-        let _revoke = failure::RevokeOnDrop(self, failure.phase);
-        self.record_failure(failure).await;
-    }
-    async fn revoked(&self);
-    fn revoke(&self);
-    fn revoke_from(&self, _source: ReceiverRevocationSource) {
-        self.revoke();
-    }
-}
+pub type BoundAuthority = dyn TransportAuthority<
+    Error = crate::AdapterError,
+    Receiver = dyn ReceiverRevocation,
+    Deadline = tokio::time::Instant,
+>;
 
 tokio::task_local! {
-    static AUTHORITY: Arc<dyn TransportAuthority>;
+    static AUTHORITY: Arc<BoundAuthority>;
     static INSPECTION: Inspection;
 }
 
@@ -233,11 +179,11 @@ pub(crate) fn record_inspection_refusal(
     }
 }
 
-pub fn current_authority() -> Option<Arc<dyn TransportAuthority>> {
+pub fn current_authority() -> Option<Arc<BoundAuthority>> {
     AUTHORITY.try_with(Arc::clone).ok()
 }
 
-pub async fn scope<F: Future>(authority: Arc<dyn TransportAuthority>, operation: F) -> F::Output {
+pub async fn scope<F: Future>(authority: Arc<BoundAuthority>, operation: F) -> F::Output {
     AUTHORITY.scope(authority, operation).await
 }
 

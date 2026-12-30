@@ -111,7 +111,7 @@ struct ConversationState {
 
 pub(super) struct Bridge {
     pub(super) ingress: Option<crate::ingress_budget::IngressOwnershipPolicy>,
-    authority: Option<Arc<dyn crate::owner_protocol::TransportAuthority>>,
+    authority: Option<Arc<crate::owner_protocol::BoundAuthority>>,
     pub(super) json_pools: Option<super::retained_json::JsonPools>,
     pub(super) bounded_raw_output: bool,
     pub(super) permission_state: Option<Mutex<super::permission_state::PermissionState>>,

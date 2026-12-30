@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure.rs
++++ b/src/owner_protocol/failure.rs
+@@ -24,3 +24,3 @@
+             Self::Challenge => "challenge",
+-            Self::Confirm => "confirm",
++            Self::Confirm => "wrong",
+             Self::Renew => "renew",

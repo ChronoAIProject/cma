@@ -27,7 +27,7 @@ impl ReceiverSelectionFailure {
 }
 
 struct PendingConfirmation<'a> {
-    authority: &'a dyn TransportAuthority,
+    authority: &'a BoundAuthority,
     sent: bool,
 }
 
@@ -107,7 +107,7 @@ impl ProviderHostedControlTransport {
     pub(super) async fn negotiate_attempt(
         &self,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         owner: &TransportOwner,
         identity: &str,
         deadline: tokio::time::Instant,
