@@ -8,9 +8,9 @@ use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::executi
     adopt_log_fixture, bounded_fixtures::prepare_history,
 };
 use cma_trigger::guild_shares::work::{
-    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOffered, GuildOpenWork, GuildRun,
-    GuildRunHold, GuildRunner, GuildScreen, GuildTakeAnswer, GuildTask, GuildTokens, GuildWorkDesk,
-    StoredTurns,
+    GuildAccessWaits, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOffered, GuildOpenWork,
+    GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunner, GuildScreen, GuildTakeAnswer,
+    GuildTask, GuildTokens, GuildWait, GuildWorkDesk, StoredTurns,
 };
 use layer2_core::sandbox::AgentLogKind;
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUsage, SessionUpdate};
@@ -89,6 +89,11 @@ impl GuildWorkDesk for Desk {
         GuildEndAnswer::Accepted
     }
 
+    async fn resume(&self, wait: &GuildWait, _: &str, note: &'static str) -> GuildResumeAnswer {
+        self.hear(format!("resume {} {note}", wait.work.run_id));
+        GuildResumeAnswer::Resumed
+    }
+
     async fn stopped(&self, _: &str) -> Option<bool> {
         Some(false)
     }
@@ -122,6 +127,11 @@ impl Process {
             Arc::new(turns),
             Arc::new(Plain),
             Arc::new(self.store.guild_registrations()),
+            GuildAccessWaits {
+                begin: true,
+                requests: self.store.clone(),
+                waits: Arc::new(self.store.guild_waits()),
+            },
         )
     }
 }

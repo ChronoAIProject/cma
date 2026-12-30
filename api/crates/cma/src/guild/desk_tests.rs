@@ -2,9 +2,9 @@
 //! a server in Guild's place.
 use super::*;
 use cma_trigger::guild_shares::work::{
-    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildRun,
-    GuildRunHold, GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal, GuildTokens,
-    GuildWorkDesk as _,
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply,
+    GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal,
+    GuildTokens, GuildWait, GuildWaitOpening, GuildWorkDesk as _,
 };
 
 const ITEM: &str = "wki_01kd2yq6v8w3x5z7a9b1c2d3e9";
@@ -40,6 +40,7 @@ fn run(hold: Option<GuildRunHold>) -> GuildRun {
         keep_due: None,
         attempts: 0,
         halted: false,
+        can_wait: false,
         claim: 1,
     }
 }
@@ -208,6 +209,10 @@ async fn each_refusal_to_give_work_is_told_apart() {
         (given("submitted"), GuildTakeRefusal::Over),
         (
             refused(409, "invalid_state", json!({"current": "stopped"})),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
             GuildTakeRefusal::WorkspaceStopped,
         ),
         (
@@ -867,4 +872,175 @@ async fn guild_question_briefing_keeps_the_pair_and_recognizes_our_open_ask() {
         .text()
         .contains("Question: Which build?\nAnswer: Build nine."));
     assert!(!task.text().contains("Ours?"));
+}
+
+#[tokio::test]
+async fn a_pause_for_access_leaves_its_requests_for_the_agents_next_attempt() {
+    let guild = Guild::answering(vec![reply(200, Some(JSON), json!({}))]).await;
+    let requests = vec!["aar_one".to_owned(), "aar_two".to_owned()];
+    let why = "The Agent asked its owner for access.";
+    let wait = GuildEnding::WaitingForAccess {
+        why,
+        requests: requests.clone(),
+    };
+    let run = run(Some(held()));
+    let answer = guild.client.end(&run, "pause-one", &wait, None).await;
+    assert_eq!(answer, GuildEndAnswer::Accepted);
+    let body = {
+        let calls = guild.script.heard.lock().unwrap();
+        assert_eq!(calls[0].address, run_address("pause"));
+        serde_json::from_str::<Value>(&calls[0].body).unwrap()
+    };
+    assert_eq!(
+        body["until"],
+        json!({"type": "authorization", "reason": why})
+    );
+
+    // Guild gives back what it was told to keep, and nothing of it is
+    // part of the task. What does not read as such is nothing.
+    let mut again = briefing("active");
+    again["continuation"] = body["continuation"].clone();
+    let mut many = briefing("active");
+    let ids: Vec<String> = (0..40).map(|at| format!("aar_{at}")).collect();
+    many["continuation"] = json!(json!({"access_requests": ids}).to_string());
+    let mut odd = briefing("active");
+    odd["continuation"] = json!(r#"{"access_requests":[1,"","aar_one"]}"#);
+    for (said, expected) in [(again, 2), (many, 16), (odd, 1), (briefing("active"), 0)] {
+        let guild = Guild::answering(vec![reply(201, Some(JSON), said)]).await;
+        let GuildTakeAnswer::Taken { task, .. } = guild.client.take(&self::run(None)).await else {
+            panic!("the work was given");
+        };
+        assert_eq!(task.waited_for.len(), expected);
+        assert!(!task.text().contains("aar_"));
+    }
+}
+
+fn wait() -> GuildWait {
+    GuildWait {
+        work: GuildWaitOpening {
+            share_id: GuildShareId(SHARE.into()),
+            guild_workspace_id: WORKSPACE.into(),
+            agent_ref: GUILD_AGENT.into(),
+            work_item_id: ITEM.into(),
+            run_id: RUN.into(),
+            requests: vec!["aar_one".into()],
+        },
+        now: 1_800_000_000,
+        until: 1_800_000_000,
+        refusals: 0,
+        claim: 1,
+    }
+}
+
+#[tokio::test]
+async fn work_that_waited_for_access_goes_on_in_the_name_of_this_service() {
+    let mut wait = wait();
+    let conflict = |fields: Value| refused(409, "invalid_state", json!({"conflict": fields}));
+    let answers = [
+        (
+            waiting(refused(429, "rate_limited", json!({})), "11"),
+            GuildResumeAnswer::Later(Some(std::time::Duration::from_secs(11))),
+        ),
+        // As the contract has it, and as Guild said it before.
+        (
+            conflict(json!({"stopped": true})),
+            GuildResumeAnswer::Stopped,
+        ),
+        (
+            conflict(json!({"stopped": true, "status": "waiting"})),
+            GuildResumeAnswer::Stopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"current": "stopped"})),
+            GuildResumeAnswer::Stopped,
+        ),
+        // The work does not wait for this any more.
+        (
+            refused(409, "stale_fence", json!({"run_ended": true})),
+            GuildResumeAnswer::Over,
+        ),
+        (
+            conflict(json!({"status": "waiting"})),
+            GuildResumeAnswer::Over,
+        ),
+        (
+            refused(409, "invalid_state", json!({"current": "waiting"})),
+            GuildResumeAnswer::Over,
+        ),
+        // Whatever else stands in the way says nothing of that, and
+        // neither does that the attempt is over: it is, since it waits.
+        (
+            conflict(json!({"status": "archived"})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            conflict(json!({"stopped": false})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(409, "invalid_state", json!({})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(409, "idempotency_conflict", json!({})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(409, "a_code_from_later", json!({"run_ended": true})),
+            GuildResumeAnswer::Refused,
+        ),
+        (
+            refused(400, "invalid_request", json!({})),
+            GuildResumeAnswer::Refused,
+        ),
+    ];
+    let (mut replies, expected): (Vec<_>, Vec<_>) = answers.into_iter().unzip();
+    replies.push(reply(200, Some(JSON), json!({"id": ITEM})));
+    let guild = Guild::answering(replies).await;
+    for expected in &expected {
+        let answer = guild.client.resume(&wait, "answered", "Answered.").await;
+        assert_eq!(answer, *expected);
+    }
+    wait.refusals = 1;
+    let answer = guild.client.resume(&wait, "answered", "Answered.").await;
+    assert_eq!(answer, GuildResumeAnswer::Resumed);
+    let calls = guild.script.heard.lock().unwrap();
+    let resume = format!("/guild/v1/workspaces/{WORKSPACE}/work-items/{ITEM}/resume");
+    for call in calls.iter() {
+        assert_eq!((&call.method, &call.address), (&Asked::POST, &resume));
+        // Guild does not hear an Agent that is out of the workspace, and its
+        // paused work waits on.
+        assert_eq!(call.headers["acting-as"], RUNTIME);
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.body).unwrap(),
+            json!({"run_id": RUN, "note": "Answered."})
+        );
+    }
+    let key = |at: usize| calls[at].headers["idempotency-key"].clone();
+    assert_eq!(key(0), key(1));
+    assert_ne!(key(1), key(expected.len()));
+}
+
+#[tokio::test]
+async fn work_that_guild_shows_to_this_service_no_more_still_waits() {
+    // Guild says so when this service is disconnected, and it leaves the
+    // pause as it is. Once connected again the same work goes on.
+    for turned_away in [
+        refused(403, "forbidden", json!({})),
+        refused(404, "not_found", json!({})),
+    ] {
+        let guild = Guild::answering(vec![
+            turned_away,
+            reply(200, Some(JSON), json!({"id": ITEM})),
+        ])
+        .await;
+        let mut wait = wait();
+        let answer = guild.client.resume(&wait, "ended", "Ended.").await;
+        assert_eq!(answer, GuildResumeAnswer::Refused);
+        // Nothing is asked about the Agent: that does not say it.
+        assert_eq!(guild.calls(), 1);
+        wait.refusals = 1;
+        let answer = guild.client.resume(&wait, "ended", "Ended.").await;
+        assert_eq!(answer, GuildResumeAnswer::Resumed);
+    }
 }

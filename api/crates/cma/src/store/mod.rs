@@ -149,6 +149,7 @@ pub(crate) mod guild_launch;
 pub(crate) mod guild_registrations;
 pub(crate) mod guild_runs;
 pub(crate) mod guild_shares;
+pub(crate) mod guild_waits;
 mod hierarchy;
 #[allow(dead_code)] // Foundation primitives have no production capture worker.
 pub(crate) mod home_backups;

@@ -911,6 +911,27 @@ pub open spec fn guild_open_use_binding_result(grant: &str, observed: Option<&st
     result == (observed is Some && observed->0@ == grant@)
 }
 
+pub open spec fn guild_access_step_result(wait: Option<GuildAccessWait>, undecided: bool, untold: bool, result: GuildAccessStep) -> bool {
+    &&& (result is Finish) == (wait is None && !undecided && !untold)
+    &&& (result is Resume) == (wait is Some && (!undecided || wait->0.ended || wait->0.now >= wait->0.until))
+}
+
+pub open spec fn guild_access_told_result(granted: bool, noticed: Option<u64>, turn: Option<u64>, result: bool) -> bool {
+    result == (granted && turn is Some && noticed == turn)
+}
+
+pub open spec fn guild_access_made_by_result(additive: bool, sequence: Option<u64>, turn: u64, made: u64, times: (u64, u64), result: bool) -> bool {
+    result == (additive && (sequence is Some ==> sequence->0 >= turn) && times.0 <= made <= times.1)
+}
+
+pub open spec fn guild_access_named_result(requests: usize, result: bool) -> bool {
+    result == (1 <= requests <= 16)
+}
+
+pub open spec fn guild_access_settled_result(said: GuildResumeStanding, result: bool) -> bool {
+    result == (said is Taken || said is Superseded)
+}
+
 pub open spec fn guild_approval_wait_result(turn: Option<u64>, awaiting: Option<u64>, since: Option<&str>, result: GuildApprovalWait) -> bool {
     let waiting = turn is Some && awaiting == turn;
     &&& (result is Record) == (waiting && since is None)
