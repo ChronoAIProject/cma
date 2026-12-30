@@ -60,7 +60,7 @@ fn candidates() -> Document {
 }
 
 impl CoreStore {
-    // formal: core — Apply the bounded owner review plan to the original Mongo query. | agent_commands::command_review_bounds::review_page_bounds | BSON filter and MongoDB cursor
+    // formal: core — Apply the bounded owner review plan to the original Mongo query. | MongoDB cursor | Encode the signed cursor in the filter and pass the lookahead to the query limit. | agent_commands::command_review_bounds::review_page_bounds
     pub async fn read_owner_command_review_page(
         &self,
         agent: &AgentId,
