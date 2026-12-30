@@ -495,3 +495,71 @@ fn revive_source_requires_exact_retained_provider_authority() {
         assert!(!revive_source_authority_matches(&wrong, &requested));
     }
 }
+
+#[test]
+fn pause_source_requires_exact_retained_provider_authority() {
+    use cma_core_store::retained_provider_readback::rules::{
+        pause_source_authority_matches, PauseReplayTarget, RetainedPauseSource,
+    };
+
+    let retained = RetainedPauseSource {
+        runtime_id: "runtime",
+        boot_id: Some("boot"),
+        home_identity: "home",
+        binding_generation: Some(7),
+        generation_high_water: 7,
+        runtime_image: "image",
+        stored_image: Some("image"),
+    };
+    let target = PauseReplayTarget {
+        runtime_id: "runtime",
+        boot_id: "boot",
+        home_identity: "home",
+        generation: 7,
+    };
+    assert!(pause_source_authority_matches(&retained, &target));
+    for wrong in [
+        PauseReplayTarget {
+            runtime_id: "foreign",
+            ..target
+        },
+        PauseReplayTarget {
+            boot_id: "replacement",
+            ..target
+        },
+        PauseReplayTarget {
+            home_identity: "foreign",
+            ..target
+        },
+        PauseReplayTarget {
+            generation: 8,
+            ..target
+        },
+    ] {
+        assert!(!pause_source_authority_matches(&retained, &wrong));
+    }
+    for wrong in [
+        RetainedPauseSource {
+            boot_id: None,
+            ..retained
+        },
+        RetainedPauseSource {
+            binding_generation: None,
+            ..retained
+        },
+        RetainedPauseSource {
+            generation_high_water: 8,
+            ..retained
+        },
+        RetainedPauseSource {
+            stored_image: None,
+            ..retained
+        },
+        RetainedPauseSource {
+            stored_image: Some("changed"),
+            ..retained
+        },
+    ] {
+        assert!(!pause_source_authority_matches(&wrong, &target));
+    }
+}
