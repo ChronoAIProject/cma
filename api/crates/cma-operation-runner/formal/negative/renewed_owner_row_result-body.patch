@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/acquisition_ops.rs
 +++ b/src/agent_ownership/acquisition_ops.rs
-@@ -80 +80 @@
+@@ -80,1 +80,1 @@
 -        None => Err(OwnershipError::Stale),
 +        None => Err(OwnershipError::IncompatibleProtocol),

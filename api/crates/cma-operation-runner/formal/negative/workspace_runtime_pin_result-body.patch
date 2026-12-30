@@ -1,5 +1,5 @@
 --- a/src/workspace/target.rs
 +++ b/src/workspace/target.rs
-@@ -27 +27 @@
+@@ -27,1 +27,1 @@
 -    if generation == 0 || generation != high_water {
 +    if generation == 0 || generation >= high_water {

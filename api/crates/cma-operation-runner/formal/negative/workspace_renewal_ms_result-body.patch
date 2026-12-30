@@ -1,5 +1,5 @@
 --- a/src/workspace/renewal.rs
 +++ b/src/workspace/renewal.rs
-@@ -58 +58 @@
+@@ -58,1 +58,1 @@
 -    if seconds > i64::MAX as u64 / 1_000 {
 +    if seconds >= i64::MAX as u64 / 1_000 {

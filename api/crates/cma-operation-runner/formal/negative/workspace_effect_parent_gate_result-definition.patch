@@ -1,6 +1,6 @@
 --- a/src/workspace/publication_spec.rs
 +++ b/src/workspace/publication_spec.rs
-@@ -64 +64,2 @@
+@@ -64,1 +64,2 @@
 -    !result <==> !credential_delivered || capturing || archive_pending
 +    !(credential_delivered && !capturing && archive_pending) ==>
 +        (!result <==> !credential_delivered || capturing || archive_pending)

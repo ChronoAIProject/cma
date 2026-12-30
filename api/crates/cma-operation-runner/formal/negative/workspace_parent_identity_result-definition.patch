@@ -1,6 +1,6 @@
 --- a/src/workspace/publication_spec.rs
 +++ b/src/workspace/publication_spec.rs
-@@ -44 +44,2 @@
+@@ -44,1 +44,2 @@
 -    result <==> (sandbox_id@, owner@) == (parent_id@, parent_owner@)
 +    &&& ((sandbox_id@, owner@) == (parent_id@, parent_owner@) ==> result)
 +    &&& (result ==> sandbox_id@ == parent_id@)

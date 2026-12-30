@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/acquisition_ops_spec.rs
 +++ b/src/agent_ownership/acquisition_ops_spec.rs
-@@ -12 +12 @@
+@@ -12,1 +12,1 @@
 -        None => result matches Err(OwnershipError::Stale),
 +        None => true,

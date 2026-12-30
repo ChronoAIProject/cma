@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/acquisition_ops_spec.rs
 +++ b/src/agent_ownership/acquisition_ops_spec.rs
-@@ -4 +4 @@
+@@ -4,1 +4,1 @@
 -    result <==> count == 1
 +    (count != 1 ==> !result)

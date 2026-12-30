@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/batch_commit.rs
 +++ b/src/agent_ownership/batch_commit.rs
-@@ -33 +33 @@
+@@ -33,1 +33,1 @@
 -        Ok(false) => Ok(Some(commit_error)),
 +        Ok(false) => Ok(None),

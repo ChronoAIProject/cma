@@ -1,5 +1,5 @@
 --- a/src/workspace/publication.rs
 +++ b/src/workspace/publication.rs
-@@ -182 +182 @@
+@@ -182,1 +182,1 @@
 -    !rollback_phase(phase) && !wall_budget_open(now_ms, deadline_ms)
 +    !rollback_phase(phase) && now_ms > deadline_ms

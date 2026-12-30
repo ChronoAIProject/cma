@@ -1,5 +1,5 @@
 --- a/src/workspace/renewal_spec.rs
 +++ b/src/workspace/renewal_spec.rs
-@@ -27 +27 @@
+@@ -27,1 +27,1 @@
 -            !legacy && (!matching || lease_renew_rule(lease, now_ms, None)),
 +            !matching || lease_renew_rule(lease, now_ms, None),

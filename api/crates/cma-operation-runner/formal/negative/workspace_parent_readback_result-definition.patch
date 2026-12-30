@@ -1,6 +1,6 @@
 --- a/src/workspace/publication_spec.rs
 +++ b/src/workspace/publication_spec.rs
-@@ -72 +72,2 @@
+@@ -72,1 +72,2 @@
 -    result <==> before == after
 +    &&& (before == after ==> result)
 +    &&& (result ==> (before.0, before.1, before.2) == (after.0, after.1, after.2))

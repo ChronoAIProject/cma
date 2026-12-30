@@ -1,5 +1,5 @@
 --- a/src/workspace/target_spec.rs
 +++ b/src/workspace/target_spec.rs
-@@ -11 +11 @@
+@@ -11,1 +11,1 @@
 -    &&& (result is Some <==> admissible)
 +    &&& (result is Some ==> admissible)

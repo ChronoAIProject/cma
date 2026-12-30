@@ -1,5 +1,5 @@
 --- a/src/workspace/publication_spec.rs
 +++ b/src/workspace/publication_spec.rs
-@@ -67 +67 @@
+@@ -67,1 +67,1 @@
 -    &&& (result matches Some(name) ==> (create && name@ == "create_workspace"@)
 +    &&& (result matches Some(name) ==> create

@@ -1,5 +1,5 @@
 --- a/src/workspace/target.rs
 +++ b/src/workspace/target.rs
-@@ -47 +47 @@
+@@ -47,1 +47,1 @@
 -        workspace_publication_window(phase, now_ms, deadline_ms)
 +        workspace_publication_window(phase, now_ms.saturating_sub(1), deadline_ms)

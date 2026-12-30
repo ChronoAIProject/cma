@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/batch_commit_spec.rs
 +++ b/src/agent_ownership/batch_commit_spec.rs
-@@ -18 +18 @@
+@@ -18,1 +18,1 @@
 -    &&& (result matches Some(label) ==> (deadline && label@ == "transaction_deadline"@)
 +    &&& (result matches Some(label) ==> deadline

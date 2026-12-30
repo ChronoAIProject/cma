@@ -1,5 +1,5 @@
 --- a/src/workspace/publication.rs
 +++ b/src/workspace/publication.rs
-@@ -173 +173 @@
+@@ -173,1 +173,1 @@
 -        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => Some("create_workspace"),
 +        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => Some("remove_workspace"),

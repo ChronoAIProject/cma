@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/batch_commit_spec.rs
 +++ b/src/agent_ownership/batch_commit_spec.rs
-@@ -8 +8 @@
+@@ -8,1 +8,1 @@
 -    &&& (result matches Ok(Some(retained)) ==> retained == commit_error)
 +    &&& true

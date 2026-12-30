@@ -1,5 +1,5 @@
 --- a/src/workspace/publication.rs
 +++ b/src/workspace/publication.rs
-@@ -177 +177 @@
+@@ -177,1 +177,1 @@
 -        && expected.runtime_generation == observed.runtime_generation
 +        && expected.runtime_generation <= observed.runtime_generation
