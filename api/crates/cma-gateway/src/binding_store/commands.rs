@@ -40,7 +40,7 @@ pub fn binding_command_id(authority: &str) -> Option<&str> {
 pub struct BindingFenceStore<'a> {
     pub(super) records: &'a Collection<Document>,
     pub(super) conversations: &'a Collection<Document>,
-    associations_verified: bool,
+    pub(super) associations_verified: bool,
     pub(super) schema_version: i64,
 }
 

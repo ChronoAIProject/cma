@@ -2,19 +2,19 @@
 use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
 use cma_gateway::binding_store::{
     binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
-    conversation_page, require_single_binding_match, BindingKeyReader, PendingBindingPage,
-    PendingBindingRecords,
+    conversation_page, require_single_binding_match, BindingKeyReader, ConversationWriteContext,
+    PendingBindingPage, PendingBindingRecords,
 };
 use futures_util::TryStreamExt;
-use layer2_core::sandbox::binding::store::{
-    conversation_storage_key, validate_binding_write, validate_conversation_write,
-};
+use layer2_core::sandbox::binding::store::validate_binding_write;
+#[cfg(test)]
+use layer2_core::sandbox::binding::store::{conversation_storage_key, validate_conversation_write};
 use layer2_core::sandbox::binding::{BindingConversation, BindingStore, ProviderBinding};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::StoreError;
 use mongodb::{
     bson::{doc, Document},
-    Collection, Database,
+    ClientSession, Collection, Database,
 };
 
 use super::durability::majority_collection;
@@ -25,7 +25,6 @@ use mongodb::IndexModel;
 mod admission;
 mod associations;
 mod commands;
-mod conversations;
 mod custody;
 #[cfg(test)]
 #[path = "bindings/key_classification/tests.rs"]
@@ -159,6 +158,24 @@ impl BindingCollections {
             tool_relays: majority_collection(database, TOOL_RELAYS),
             preparations: majority_collection(database, reprovision::PREPARATIONS),
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl ConversationWriteContext for MongoSandboxStore {
+    // formal: core — Decode with the application schema and verify retained binding evidence. | cma_gateway::rules::binding_index::check_index
+    fn decode_binding(&self, row: Document) -> Result<ProviderBinding, SandboxStoreError> {
+        read_binding(row)
+    }
+
+    // formal: core — Decode with the application schema and verify retained conversation evidence. | cma_gateway::rules::binding_index::check_index
+    fn decode_conversation(&self, row: Document) -> Result<BindingConversation, SandboxStoreError> {
+        read_conversation(row)
+    }
+
+    // Proof open — The platform admission policy and its MongoDB read are shared with the other CMA transactions.
+    async fn require_fresh(&self, session: &mut ClientSession) -> Result<(), SandboxStoreError> {
+        super::admission_checks::require_fresh(&self.budget_settings, session).await
     }
 }
 
@@ -333,14 +350,47 @@ impl BindingStore for MongoSandboxStore {
             .transpose()
     }
 
+    // Proof open — Resolve unknown commit acknowledgements from exact retained equality after ending the caller-owned transaction.
     async fn save_binding_conversation(
         &self,
         binding_revision: u64,
         expected: Option<u64>,
         next: BindingConversation,
     ) -> Result<(), SandboxStoreError> {
-        self.commit_binding_conversation(binding_revision, expected, next)
+        use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use super::transaction_terminal::GuardedTerminal as _;
+
+        let mut session = self.client.start_session().await.map_err(driver)?;
+        start_transaction(&mut session).await.map_err(driver)?;
+        if let Err(error) = self
+            .bindings
+            .fences()
+            .write_conversation(binding_revision, expected, &next, &mut session, self)
             .await
+        {
+            let _ = session.abort_guarded().await;
+            return Err(error);
+        }
+        match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Ok(()),
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(driver(error)),
+            CommitOutcome::Unknown(_) => {
+                // Exact durable equality proves an acknowledged effect without
+                // treating a later write as this request's successful commit.
+                if self
+                    .binding_conversation(&next.binding_id, next.generation, &next.conversation_id)
+                    .await?
+                    .as_ref()
+                    == Some(&next)
+                {
+                    Ok(())
+                } else {
+                    Err(SandboxStoreError::Unavailable(
+                        "binding conversation commit is unknown".into(),
+                    ))
+                }
+            }
+        }
     }
 
     async fn binding_conversations(

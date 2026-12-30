@@ -13,6 +13,7 @@ pub use crate::rules::binding_fence_rules::{
 mod admission;
 mod associations;
 mod commands;
+mod conversations;
 mod document_read;
 mod key_classification;
 mod readback;
@@ -26,6 +27,7 @@ pub use associations::{
     OWNER_AGENT_ASSOCIATION_INDEX,
 };
 pub use commands::{binding_command_id, BindingFenceStore, FenceError};
+pub use conversations::ConversationWriteContext;
 pub use document_read::{read_binding_document, read_binding_record, read_conversation_record};
 pub use key_classification::{
     require_history_barrier, BindingKeyHistory, BindingKeyReader, CurrentOrBarrier,
