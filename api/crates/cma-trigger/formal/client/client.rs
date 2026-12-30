@@ -4,6 +4,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 mod authority_client;
 mod github_client;
+mod github_inventory_client;
+mod github_repository_client;
 
 verus! {
 
