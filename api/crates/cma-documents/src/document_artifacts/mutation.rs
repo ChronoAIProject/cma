@@ -258,7 +258,6 @@ impl DocumentService {
         command: &Command,
         record: &mut StoredDocument,
     ) -> Result<(DocumentMutation, Option<DocumentSourceWrite>), DocumentError> {
-        let mut link = None;
         let mut source = None;
         match command {
             Command::Update(body) => {
@@ -316,8 +315,7 @@ impl DocumentService {
                     permission: body.permission,
                     created_at: record.metadata.updated_at.clone(),
                 };
-                crate::rules::store_link(&mut record.links, token_sha256, metadata.clone())?;
-                link = Some(metadata);
+                crate::rules::store_link(&mut record.links, token_sha256, metadata)?;
             }
             Command::RevokeLink(id, _) => {
                 crate::rules::revoke_links(&mut record.links, id)?;
@@ -355,7 +353,7 @@ impl DocumentService {
                 command,
                 record.metadata.clone(),
                 &record.comments,
-                link,
+                &record.links,
             ),
             source,
         ))

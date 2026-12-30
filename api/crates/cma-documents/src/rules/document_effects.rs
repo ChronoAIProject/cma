@@ -305,12 +305,12 @@ pub fn edit_source(
 }
 
 /// Only successful comments and link creations expose their corresponding receipt payload.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mutation_payload_result(command, document, comments@, link, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mutation_payload_result(command, document, comments@, links@, result)))]
 pub fn mutation_payload(
     command: &super::Command,
     document: DocumentView,
     comments: &[super::DocumentComment],
-    link: Option<super::DocumentLink>,
+    links: &[super::StoredLink],
 ) -> super::DocumentMutation {
     super::DocumentMutation {
         document,
@@ -329,7 +329,14 @@ pub fn mutation_payload(
             None
         },
         link: if matches!(command, super::Command::Link(_)) {
-            link
+            match links.last() {
+                Some(last) => Some(super::DocumentLink {
+                    id: last.metadata.id.clone(),
+                    permission: last.metadata.permission,
+                    created_at: last.metadata.created_at.clone(),
+                }),
+                None => None,
+            }
         } else {
             None
         },

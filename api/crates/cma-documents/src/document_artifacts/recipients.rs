@@ -136,7 +136,10 @@ impl DocumentService {
             return crate::rules::grant_admission(caller.subject.as_str(), subject, false, false);
         }
         let subject = SubjectId::new(subject);
-        let erasing = self.account_erasing(&subject, true).await?;
+        let erasing = match self.standing.as_deref() {
+            Some(standing) => standing.authoritative(&subject).await?,
+            None => false,
+        };
         let directory = crate::rules::recipient_lookup(erasing, self.directory.as_deref())?;
         let registered = directory
             .exact_user(&subject)

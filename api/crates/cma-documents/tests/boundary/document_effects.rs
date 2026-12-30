@@ -240,20 +240,43 @@ fn mutation_and_runtime_fields() {
         permission: DocumentPermission::Read,
         created_at: "time".into(),
     };
+    let links = [
+        StoredLink {
+            metadata: DocumentLink {
+                id: "older".into(),
+                ..link.clone()
+            },
+            token_sha256: "older-token".into(),
+        },
+        StoredLink {
+            metadata: link,
+            token_sha256: "new-token".into(),
+        },
+    ];
     let add = Command::Comment(CreateDocumentComment {
         body: "body".into(),
         document_revision: Some(1),
     });
     let revoke = Command::Revoke("reader".into(), 1);
-    let added = mutation_payload(
-        &add,
-        view.clone(),
-        std::slice::from_ref(&comment),
-        Some(link.clone()),
-    );
+    let publish = Command::Link(CreateDocumentLink {
+        expected_revision: 1,
+        permission: DocumentPermission::Read,
+        token: "token".into(),
+    });
+    let added = mutation_payload(&add, view.clone(), std::slice::from_ref(&comment), &links);
     assert_eq!(added.comment, Some(comment.clone()));
     assert_eq!(added.link, None);
-    let removed = mutation_payload(&revoke, view, &[comment], Some(link));
+    let linked = mutation_payload(&publish, view.clone(), &[], &links);
+    assert_eq!(linked.comment, None);
+    assert_eq!(
+        linked.link,
+        Some(DocumentLink {
+            id: "link".into(),
+            permission: DocumentPermission::Read,
+            created_at: "time".into(),
+        })
+    );
+    let removed = mutation_payload(&revoke, view, &[comment], &links);
     assert_eq!((removed.comment, removed.link), (None, None));
     let mut origin = Some("old".into());
     assert_eq!(
