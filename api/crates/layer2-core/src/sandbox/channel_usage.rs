@@ -3,8 +3,6 @@
 //! submit these mutations; no public request is deserialized into this port.
 
 use serde::{Deserialize, Serialize};
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
 
 use crate::resource_access::{ResourceActor, ResourcePolicyFence};
 use crate::sandbox::store::SandboxStoreError;
@@ -18,6 +16,7 @@ mod read_rules;
 mod service;
 mod state_rules;
 mod transition;
+mod types;
 mod validation_rules;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/active_exports_spec.rs");
@@ -35,18 +34,7 @@ pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/state_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
-pub struct ChannelBindingReference {
-    pub binding_id: String,
-    pub bridge_id: String,
-    pub partition_id: String,
-    pub generation: u64,
-    pub previous_binding_id: Option<String>,
-}
+pub use types::{ChannelBindingReference, ChannelUsageChange};
 
 impl ChannelBindingReference {
     // formal: no decision — Borrow every retained reference field.
@@ -191,29 +179,6 @@ pub enum ChannelBindingChangeReason {
     Rebind,
     AdministrativeIntervention,
     AcceptedCommand,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
-)]
-pub enum ChannelUsageChange {
-    Attach {
-        binding: ChannelBindingReference,
-    },
-    Use {
-        binding_id: String,
-    },
-    Detach {
-        binding_id: String,
-    },
-    Replace {
-        before_binding_id: String,
-        binding: ChannelBindingReference,
-    },
 }
 
 /// Immutable, paginated audit evidence. Both snapshots are bounded; historical
