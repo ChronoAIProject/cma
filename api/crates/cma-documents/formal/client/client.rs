@@ -2097,4 +2097,246 @@ pub fn check_quota_cli_collection() {
     let absent = quota_cli_collection(&["quota_copy".to_string()], "quota");
     assert(found == Ok(()) && absent == Err("deploy compatible readers and initialize the quota collection first")); // checks quota_cli_collection_result with check_quota_cli_collection in quota_cli_collection_boundary
 }
+
+pub fn check_stored_inventory_binding() {
+    let absent = stored_inventory_binding(false, None, "manifest");
+    let malformed = stored_inventory_binding(true, None, "manifest");
+    let foreign = stored_inventory_binding(true, Some("other"), "manifest");
+    assert(absent == Ok(()) && malformed == Err(Corrupt) && foreign == Err(Conflict)); // checks stored_inventory_binding_result with check_stored_inventory_binding in stored_inventory_binding_boundary
+}
+
+pub fn check_storage_binding_request(activation: &[u8], inventory: &[u8], namespace: &[u8])
+    requires activation_id_result(activation@, true),
+        digest_bytes_result(inventory@, true), digest_bytes_result(namespace@, true),
+{
+    let bound = storage_binding_request(activation, inventory, namespace);
+    let missing_namespace = storage_binding_request(activation, inventory, &[]);
+    let missing_inventory = storage_binding_request(activation, &[], namespace);
+    assert(bound == Ok(()) && missing_namespace == Err(Invalid) && missing_inventory == Err(Invalid)); // checks storage_binding_request_result with check_storage_binding_request in storage_binding_request_boundary
+}
+
+pub fn check_storage_upload_admission() {
+    let valid = storage_upload_admission(1, 1, None);
+    let zero_generation = storage_upload_admission(1, 0, None);
+    let oversize = storage_upload_admission(1_048_577, 1, None);
+    let wrong_path = storage_upload_admission(1, 1, Some((&[], &[b'a'])));
+    assert(valid == Ok(()) && zero_generation == Err(Invalid) && oversize == Err(Invalid) && wrong_path == Err(Invalid)); // checks storage_upload_admission_result with check_storage_upload_admission in storage_upload_admission_boundary
+}
+
+pub fn check_maintenance_listing_request(prefix: &[u8])
+    requires document_path_result(prefix@, true, true),
+{
+    let limit = maintenance_listing_request(true, prefix, Some(4096));
+    let too_long = maintenance_listing_request(true, prefix, Some(4097));
+    let disabled = maintenance_listing_request(false, &[], Some(4097));
+    assert(limit == Ok(()) && too_long == Err(Invalid) && disabled == Err(Unavailable)); // checks maintenance_listing_request_result with check_maintenance_listing_request in maintenance_listing_request_boundary
+}
+
+pub fn check_fenced_delete_request(key: &[u8])
+    requires document_path_result(key@, false, true),
+{
+    let successor = fenced_delete_request(true, key, 2);
+    let original = fenced_delete_request(true, key, 1);
+    let disabled = fenced_delete_request(false, &[], 1);
+    assert(successor == Ok(()) && original == Err(Invalid) && disabled == Err(Unavailable)); // checks fenced_delete_request_result with check_fenced_delete_request in fenced_delete_request_boundary
+}
+
+pub fn check_native_format() {
+    let csv = crate::media_rules::native_format("csv");
+    let other = crate::media_rules::native_format("txt");
+    assert((match csv { Some(crate::media_rules::NativeFormat::Csv) => true, _ => false }) && other is None); // checks native_format_result with check_native_format in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_media_type() {
+    use crate::media_rules::{media_type, NativeFormat};
+    let csv = media_type(NativeFormat::Csv);
+    assert(csv@ == "text/csv"@); // checks media_type_result with check_media_type in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_inspect_media() {
+    use crate::media_rules::{inspect_media, MediaInspection, NativeFormat};
+    let sheet = inspect_media(NativeFormat::Spreadsheet);
+    let zip = inspect_media(NativeFormat::Zip);
+    assert((match sheet { MediaInspection::Office(value) => value@ == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"@, _ => false, }) && zip is Zip); // checks inspect_media_result with check_inspect_media in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_allowed_media() {
+    use crate::media_rules::{allowed_media, NativeFormat};
+    let matched = allowed_media(Some(NativeFormat::Csv), "text/csv");
+    let foreign = allowed_media(Some(NativeFormat::Csv), "application/json");
+    let opaque = allowed_media(None, "application/octet-stream");
+    assert(matched && !foreign && opaque); // checks allowed_media_result with check_allowed_media in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_verified_media() {
+    use crate::media_rules::{verified_media, NativeFormat};
+    let json = verified_media(Some(NativeFormat::Json), true);
+    let failed = verified_media(Some(NativeFormat::Json), false);
+    assert(json@ == "application/json"@ && failed@ == "application/octet-stream"@); // checks verified_media_result with check_verified_media in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_archive_magic() {
+    use crate::media_rules::archive_magic;
+    let empty = archive_magic(b"PK\x05\x06");
+    let short = archive_magic(b"PK");
+    assert(empty && !short); // checks archive_magic_result with check_archive_magic in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_declared_office_part() {
+    use crate::media_rules::declared_office_part;
+    let match_once = declared_office_part(false, b"type", b"type");
+    let duplicate = declared_office_part(true, b"type", b"type");
+    assert(match_once && !duplicate); // checks declared_office_part_result with check_declared_office_part in only_matching_office_packages_get_the_native_type
+}
+
+
+pub fn check_office_xml_size() {
+    use crate::media_rules::office_xml_size;
+    let limit = office_xml_size(65_536);
+    let too_large = office_xml_size(65_537);
+    assert(limit && !too_large); // checks office_xml_size_result with check_office_xml_size in office_metadata_size_checks_the_exact_limit
+}
+
+pub fn check_office_relation() {
+    use crate::media_rules::{office_relation, RelationshipAction};
+    let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
+    let internal = office_relation(false, strict, None);
+    let external_mode = office_relation(false, strict, Some(b"x"));
+    let duplicate = office_relation(true, strict, None);
+    let ignored = office_relation(true, b"other", Some(b"External"));
+    assert(internal == RelationshipAction::ReadTarget && external_mode == RelationshipAction::Refuse && duplicate == RelationshipAction::Refuse && ignored == RelationshipAction::Ignore); // checks office_relation_result with check_office_relation in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_target() {
+    use crate::media_rules::office_target;
+    let name = [b'a'];
+    let escape = [b'%'];
+    let good = &name[..];
+    let bad = &escape[..];
+    proof {
+        assert(good@ =~= seq![97u8]);
+        assert(bad@ =~= seq![37u8]);
+        assert forall|i: int| 0 <= i < good@.len() implies !crate::media_rules::uri_byte(#[trigger] good@[i]) by {
+            assert(i == 0);
+        }
+        assert(crate::media_rules::uri_byte(bad@[0]));
+    }
+    let accepted = office_target(good, true);
+    let filesystem_refused = office_target(good, false);
+    let escaped = office_target(bad, true);
+    assert(accepted && !filesystem_refused && !escaped); // checks office_target_result with check_office_target in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_csv_text() {
+    use crate::media_rules::csv_text;
+    proof {
+        reveal_strlit("");
+        assert(""@.len() == 0);
+    }
+    let plain = csv_text(None, false, "");
+    let json = csv_text(Some('{'), true, "{}");
+    assert(plain && !json); // checks csv_text_result with check_csv_text in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_records() {
+    use crate::media_rules::csv_records;
+    let valid = csv_records(true, true);
+    let empty = csv_records(false, true);
+    let later_error = csv_records(true, false);
+    assert(valid && !empty && !later_error); // checks csv_records_result with check_csv_records in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_package_event() {
+    use crate::media_rules::{package_event, PackageAction, PackageEvent};
+    let element = PackageEvent::Start { package_namespace: true, root_name: true };
+    let root = package_event(0, false, element);
+    let duplicate = package_event(0, true, element);
+    let child = package_event(1, false, element);
+    let nested = package_event(2, false, element);
+    let truncated = package_event(1, false, PackageEvent::Eof);
+    assert(root == PackageAction::Open && duplicate == PackageAction::Refuse && child == PackageAction::Child && nested == PackageAction::Descend && truncated == PackageAction::Refuse); // checks package_event_result with check_package_event in office_requires_one_closed_package_root
+}
+
+pub fn check_artifact_id(exact: &str)
+    requires {
+        let bytes = vstd::utf8::encode_utf8(exact@);
+        bytes.len() == 68 && is_prefix(bytes, b"art_"@) && hex_result(bytes.subrange(4,68),64,true)
+    },
+{
+    use crate::deliverable_reference_rules::valid_artifact_id;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    assert(valid_artifact_id(exact) && !valid_artifact_id("")); // checks artifact_id_result with check_artifact_id in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_header(sha: &[u8], label: &str)
+    requires hex_result(sha@,64,true), label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::reference_header;
+    proof { assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute); }
+    assert(reference_header(128, label, true, sha) && !reference_header(129, label, true, sha)); // checks reference_header_result with check_reference_header in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_live_reference() {
+    use crate::deliverable_reference_rules::live_reference;
+    assert(live_reference(true, 1, true, true, 0, 0) && !live_reference(true, 0, true, true, 0, 0)); // checks live_reference_result with check_live_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_artifact_reference(id: &str)
+    requires crate::deliverable_reference_rules::artifact_id_result(id, true),
+{
+    use crate::deliverable_reference_rules::artifact_reference;
+    assert(artifact_reference(id, "image/webp", 1_048_576) && !artifact_reference(id, "image/webp", 0)); // checks artifact_reference_result with check_artifact_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_document_reference(id: &[u8])
+    requires id_bytes_result(id@, b"doc_"@, true),
+{
+    use crate::deliverable_reference_rules::document_reference;
+    assert(document_reference(id, 1, "text/markdown", 1) && !document_reference(id, 0, "text/markdown", 1)); // checks document_reference_result with check_document_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_length() {
+    use crate::deliverable_reference_rules::marker_length;
+    assert(marker_length(4096) && !marker_length(4097)); // checks marker_length_result with check_marker_length in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_legacy_media() {
+    use crate::deliverable_reference_rules::legacy_media;
+    let live = legacy_media(true);
+    let other = legacy_media(false);
+    assert(live is Some && live->Some_0@ == "application/octet-stream"@ && other is None); // checks legacy_media_result with check_legacy_media in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_character() {
+    use crate::deliverable_reference_rules::file_character;
+    assert(file_character('/') == '_' && file_character('é') == 'é'); // checks file_character_result with check_file_character in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_fits() {
+    use crate::deliverable_reference_rules::file_name_fits;
+    assert(file_name_fits(148, 2) && !file_name_fits(149, 2)); // checks file_name_fits_result with check_file_name_fits in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_default() {
+    use crate::deliverable_reference_rules::file_name_default;
+    assert(file_name_default(false, "..") && !file_name_default(false, "report")); // checks file_name_default_result with check_file_name_default in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_line() {
+    use crate::deliverable_reference_rules::marker_line;
+    let narrow = marker_line(Some(('~', 4)), '~', 3, true);
+    let close = marker_line(Some(('~', 4)), '~', 4, true);
+    let normal = marker_line(None, 'x', 1, true);
+    assert(narrow.fence == Some(('~',4)) && !narrow.read_marker && close.fence is None && !close.read_marker && normal.read_marker); // checks marker_line_result with check_marker_line in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_owner() {
+    use crate::deliverable_reference_rules::reference_owner;
+    assert(reference_owner("agt_a", "agt_a") && !reference_owner("agt_a", "agt_b")); // checks reference_owner_result with check_reference_owner in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_count() {
+    use crate::deliverable_reference_rules::reference_count;
+    assert(reference_count(32) && !reference_count(33)); // checks reference_count_result with check_reference_count in reference_validation_preserves_exact_boundaries
+}
 }

@@ -207,15 +207,13 @@ impl StorageDocuments {
         require_frame: bool,
         deadline: Instant,
     ) -> Result<(), DocumentError> {
-        if !crate::rules::valid_source(bytes.len(), false)
-            || !crate::rules::valid_generation(generation)
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_upload_admission(bytes.len(), generation, None)?;
         let sha = digest(&bytes);
-        if !crate::rules::upload_digest_suffix(key.as_bytes(), sha.as_bytes()) {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_upload_admission(
+            bytes.len(),
+            generation,
+            Some((key.as_bytes(), sha.as_bytes())),
+        )?;
         let size = bytes.len() as u64;
         let mut replay = CredentialReplay::Available;
         let response = self

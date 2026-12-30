@@ -213,12 +213,11 @@ impl MongoDocumentQuotaStore {
             .map_err(unavailable)?
             .ok_or(DocumentError::Unavailable)?;
         check_activation(&state, &inventory.activation)?;
-        let installed = match state.get_str("inventory_sha256") {
-            Ok(digest) => Ok(Some(digest)),
-            Err(_) if state.contains_key("inventory_sha256") => Err(DocumentError::Corrupt),
-            Err(_) => Ok(None),
-        };
-        crate::rules::inventory_binding(installed, &inventory.digest)?;
+        crate::rules::stored_inventory_binding(
+            state.contains_key("inventory_sha256"),
+            state.get_str("inventory_sha256").ok(),
+            &inventory.digest,
+        )?;
         use crate::rules::InventoryInstall;
         let plan = crate::rules::inventory_install(ready(&state), apply);
         if plan == InventoryInstall::Ready {

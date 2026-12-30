@@ -1,0 +1,71 @@
+use crate::rules::{hex_result, id_bytes_result, is_prefix};
+
+verus! {
+pub open spec fn artifact_id_result(id: &str, result: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(id@);
+    result == (bytes.len() == 68 && is_prefix(bytes, b"art_"@) && hex_result(bytes.subrange(4, 68), 64, true))
+}
+
+pub open spec fn unsafe_filename(character: char) -> bool {
+    let code = character as u32;
+    code < 32 || 127 <= code < 160 || character == '/' || character == '\\'
+}
+
+pub open spec fn reference_name_unsafe(name: Seq<char>, end: int) -> bool {
+    exists|index: int| 0 <= index < end && unsafe_filename(#[trigger] name[index])
+}
+
+pub open spec fn reference_name_scan(name: Seq<char>, rest: Seq<char>, invalid: bool) -> bool {
+    let consumed = name.len() - rest.len();
+    &&& 0 <= consumed <= name.len()
+    &&& rest =~= name.skip(consumed)
+    &&& invalid == reference_name_unsafe(name, consumed)
+}
+
+pub open spec fn reference_header_result(agent_bytes: usize, name: &str, trimmed: bool, sha256: Seq<u8>, result: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(name@);
+    result == (1 <= agent_bytes <= 128 && 1 <= bytes.len() <= 160 && trimmed
+        && name@ != "."@ && name@ != ".."@ && !reference_name_unsafe(name@, name@.len() as int)
+        && hex_result(sha256,64,true))
+}
+
+pub open spec fn live_reference_result(path_valid: bool, path_bytes: usize, name_matches: bool, media_allowed: bool, size: u64, limit: u64, result: bool) -> bool {
+    result == (path_valid && path_bytes != 0 && name_matches && media_allowed && size <= limit)
+}
+pub open spec fn artifact_reference_result(id: &str, media: &str, size: u64, result: bool) -> bool {
+    let known = set!["text/plain"@, "text/markdown"@, "application/json"@, "application/pdf"@,
+        "application/octet-stream"@, "image/png"@, "image/jpeg"@, "image/webp"@];
+    result == (artifact_id_result(id,true) && 1 <= size <= 1048576 && known.contains(media@))
+}
+pub open spec fn document_reference_result(id: Seq<u8>, revision: u64, media: &str, size: u64, result: bool) -> bool {
+    result == (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
+}
+pub open spec fn marker_length_result(bytes: usize, result: bool) -> bool { result == (bytes <= 4096) }
+pub open spec fn legacy_media_result(live: bool, result: Option<&str>) -> bool {
+    &&& (result is Some) == live
+    &&& result is Some ==> result->Some_0@ == "application/octet-stream"@
+}
+pub open spec fn file_character_result(character: char, result: char) -> bool {
+    result == if unsafe_filename(character) { '_' } else { character }
+}
+pub open spec fn file_name_fits_result(current: usize, next: usize, result: bool) -> bool {
+    result == (current as int + next as int <= 150)
+}
+pub open spec fn file_name_default_result(blank: bool, name: &str, result: bool) -> bool {
+    result == (blank || name@ == "."@ || name@ == ".."@)
+}
+
+pub open spec fn marker_line_result(fence: Option<(char,usize)>, character: char, count: usize, blank_tail: bool, result: MarkerLine) -> bool {
+    let delimiter = count >= 3 && (character == '\x60' || character == '~');
+    let closing = delimiter && fence is Some && character == fence->Some_0.0
+        && count >= fence->Some_0.1 && blank_tail;
+    &&& result.read_marker == (!delimiter && fence is None)
+    &&& result.fence == if closing { None }
+        else if delimiter && fence is None { Some((character,count)) }
+        else { fence }
+}
+pub open spec fn reference_owner_result(actual: &str, requested: &str, result: bool) -> bool {
+    result == (actual@ == requested@)
+}
+pub open spec fn reference_count_result(count: usize, result: bool) -> bool { result == (count <= 32) }
+}

@@ -2905,6 +2905,11 @@ pub use quota_cli::{
     quota_cli_collection, quota_cli_database, quota_cli_plan, quota_cli_requested, QuotaCliAction,
     QuotaCliPlan,
 };
+mod adapter_admission;
+pub use adapter_admission::{
+    fenced_delete_request, maintenance_listing_request, storage_binding_request,
+    storage_upload_admission, stored_inventory_binding,
+};
 mod custody_policy;
 pub use custody_policy::{
     reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,

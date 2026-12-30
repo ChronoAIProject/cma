@@ -1,8 +1,10 @@
-mod media;
+use cma_documents::{deliverable_reference as types, media};
 mod runtime;
 mod task_receipts;
-mod types;
-pub use types::*;
+pub use types::{
+    AnswerDeliverable, AnswerDeliverableReading, AnswerDeliverables, DeliverableDescription,
+    DeliverableReference, DeliverableResource, DeliverableStatus,
+};
 
 use super::agent_filesystem::{AgentFileError, AgentFileService};
 use super::{agent_artifacts::AgentArtifactService, AgentReadError, AgentReadService};
@@ -36,6 +38,13 @@ pub enum DeliverableError {
     NotFound,
     #[error("Deliverable bytes differ from the referenced version")]
     Changed,
+}
+
+impl From<types::InvalidDeliverableReference> for DeliverableError {
+    // formal: no decision — Convert the reference codec's single refusal to the existing service error.
+    fn from(_: types::InvalidDeliverableReference) -> Self {
+        Self::Invalid
+    }
 }
 
 pub struct AnswerDeliverableService {
@@ -406,7 +415,9 @@ impl AnswerDeliverableService {
                 (source.markdown.into_bytes(), status)
             }
         };
-        if bytes.len() as u64 != reference.size_bytes || types::digest(&bytes) != reference.sha256 {
+        if bytes.len() as u64 != reference.size_bytes
+            || crate::document_artifacts::digest(&bytes) != reference.sha256
+        {
             return Err(DeliverableError::Changed);
         }
         let native_media_type = if let DeliverableResource::LiveFile { path } = &reference.resource

@@ -580,14 +580,19 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "cma-am-mongo-primitives",
+ "cma-conversation-types",
+ "cma-runtime-wire",
  "cma-service-migrations",
  "cma-types",
+ "csv",
  "futures-util",
  "httpdate",
  "metrics",
  "metrics-exporter-prometheus",
  "mongodb",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
@@ -599,6 +604,7 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -2605,7 +2611,6 @@ dependencies = [
  "cma-sandbox-domain",
  "cma-types",
  "crc32fast",
- "csv",
  "futures-util",
  "jiff",
  "layer3-adapter",
@@ -2614,7 +2619,6 @@ dependencies = [
  "moka",
  "num-bigint",
  "num-rational",
- "quick-xml",
  "ring",
  "serde",
  "serde_json",
@@ -2628,7 +2632,6 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
- "zip",
 ]
 
 [[package]]

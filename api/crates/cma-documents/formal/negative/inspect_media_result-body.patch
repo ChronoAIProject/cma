@@ -1,0 +1,9 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -73,5 +73,5 @@
+     match format {
+         NativeFormat::Word => MediaInspection::Office(WORD_MAIN),
+-        NativeFormat::Spreadsheet => MediaInspection::Office(SHEET_MAIN),
++        NativeFormat::Spreadsheet => MediaInspection::Office(WORD_MAIN),
+         NativeFormat::Csv => MediaInspection::Csv,
+         NativeFormat::Zip => MediaInspection::Zip,

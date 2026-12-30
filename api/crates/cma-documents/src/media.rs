@@ -1,3 +1,10 @@
+use crate::media_rules::{
+    allowed_media, archive_magic, csv_records, csv_text, declared_office_part, inspect_media,
+    native_format, office_relation, office_target, office_xml_size, package_event, verified_media,
+    MediaInspection, NativeFormat, PackageAction, PackageEvent, RelationshipAction,
+    MAX_OFFICE_XML_BYTES,
+};
+use cma_runtime_wire::agent_filesystem::valid_path;
 use quick_xml::{
     events::{BytesStart, Event},
     name::ResolveResult,
@@ -8,88 +15,61 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use zip::ZipArchive;
 
-pub(super) const OPAQUE: &str = "application/octet-stream";
-const MAX_OFFICE_XML_BYTES: u64 = 64 * 1024;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const OPAQUE: &str = "application/octet-stream";
 const RELATIONSHIPS_NAMESPACE: &[u8] =
     b"http://schemas.openxmlformats.org/package/2006/relationships";
 const CONTENT_TYPES_NAMESPACE: &[u8] =
     b"http://schemas.openxmlformats.org/package/2006/content-types";
 
-#[derive(Clone, Copy)]
-enum NativeFormat {
-    Word,
-    Spreadsheet,
-    Csv,
-    Zip,
-    Json,
-}
-
 impl NativeFormat {
+    // formal: blocked — std::path::Path::extension and OsStr::to_str supply the extension. str::to_ascii_lowercase supplies the normalized text for native_format. | recognized_extensions_keep_their_exact_attachment_type
     fn for_path(path: &str) -> Option<Self> {
-        match Path::new(path)
-            .extension()?
-            .to_str()?
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "docx" => Some(Self::Word),
-            "xlsx" => Some(Self::Spreadsheet),
-            "csv" => Some(Self::Csv),
-            "zip" => Some(Self::Zip),
-            "json" => Some(Self::Json),
-            _ => None,
-        }
+        let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+        native_format(&extension)
     }
 
-    const fn media_type(self) -> &'static str {
-        match self {
-            Self::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            Self::Spreadsheet => {
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            }
-            Self::Csv => "text/csv",
-            Self::Zip => "application/zip",
-            Self::Json => "application/json",
-        }
-    }
-
+    // formal: blocked — inspect_media selects the parser and exact Office main content type. ZipArchive, quick_xml, csv::Reader and serde_json supply the corresponding evidence. | only_matching_office_packages_get_the_native_type
     fn matches(self, bytes: &[u8]) -> bool {
-        match self {
-            Self::Word => office_package(
-                bytes,
-                b"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-            ),
-            Self::Spreadsheet => office_package(
-                bytes,
-                b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
-            ),
-            Self::Zip => archive(bytes).is_some(),
-            Self::Csv => csv(bytes),
-            Self::Json => json(bytes),
+        match inspect_media(self) {
+            MediaInspection::Office(content_type) => office_package(bytes, content_type.as_bytes()),
+            MediaInspection::Zip => archive(bytes).is_some(),
+            MediaInspection::Csv => csv(bytes),
+            MediaInspection::Json => json(bytes),
         }
     }
 }
 
 /// Validate the shape of a stored marker. The bytes are verified independently.
-pub(super) fn allowed(path: &str, media_type: &str) -> bool {
-    media_type == OPAQUE
-        || NativeFormat::for_path(path).is_some_and(|kind| kind.media_type() == media_type)
+// formal: blocked — std::path::Path::extension and str::to_ascii_lowercase supply the format through for_path. allowed_media fixes the permitted marker for that observation. | recognized_extensions_keep_their_exact_attachment_type
+pub fn allowed(path: &str, media_type: &str) -> bool {
+    let kind = if media_type == OPAQUE {
+        None
+    } else {
+        NativeFormat::for_path(path)
+    };
+    allowed_media(kind, media_type)
 }
 
 /// Classify bounded, authorized bytes. Returned types are only for attachments.
-pub(super) fn verified(path: &str, bytes: &[u8]) -> &'static str {
-    NativeFormat::for_path(path)
-        .filter(|kind| kind.matches(bytes))
-        .map_or(OPAQUE, NativeFormat::media_type)
+// formal: blocked — std::path::Path::extension supplies the extension and the ZIP, XML, CSV and JSON crates decode the content. verified_media returns the native media type only on matching parser evidence. | recognized_extensions_keep_their_exact_attachment_type
+pub fn verified(path: &str, bytes: &[u8]) -> &'static str {
+    let kind = NativeFormat::for_path(path);
+    verified_media(kind, kind.is_some_and(|format| format.matches(bytes)))
 }
 
+// formal: blocked — zip::ZipArchive::new checks and opens the decoded archive. archive_magic requires an exact admitted signature before ZIP parsing. | recognized_extensions_keep_their_exact_attachment_type
 fn archive(bytes: &[u8]) -> Option<ZipArchive<Cursor<&[u8]>>> {
-    if !matches!(bytes.get(..4), Some(b"PK\x03\x04" | b"PK\x05\x06")) {
+    if !archive_magic(bytes) {
         return None;
     }
     ZipArchive::new(Cursor::new(bytes)).ok()
 }
 
+// formal: blocked — zip::ZipArchive supplies the archive and its entry kinds. quick_xml supplies the relationship and content declarations. Missing metadata or a non-file target refuses. | only_matching_office_packages_get_the_native_type
 fn office_package(bytes: &[u8], content_type: &[u8]) -> bool {
     let Some(mut zip) = archive(bytes) else {
         return false;
@@ -111,9 +91,10 @@ fn office_package(bytes: &[u8], content_type: &[u8]) -> bool {
         .is_some_and(|manifest| declares_content_type(&manifest, &entry, content_type))
 }
 
+// formal: blocked — zip::ZipArchive::by_name and std::io::Read::take bound the compressed part read. office_xml_size checks both the advertised and delivered byte counts. | office_metadata_size_checks_the_exact_limit
 fn read_xml_part(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
     let part = zip.by_name(name).ok()?;
-    if part.size() > MAX_OFFICE_XML_BYTES {
+    if !office_xml_size(part.size()) {
         return None;
     }
     // Inspect only the bounded metadata parts without extracting the document.
@@ -121,9 +102,10 @@ fn read_xml_part(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<
     part.take(MAX_OFFICE_XML_BYTES + 1)
         .read_to_end(&mut xml)
         .ok()?;
-    (xml.len() as u64 <= MAX_OFFICE_XML_BYTES).then_some(xml)
+    office_xml_size(xml.len() as u64).then_some(xml)
 }
 
+// formal: blocked — quick_xml::BytesStart::try_get_attribute supplies the relationship fields. cma_runtime_wire::agent_filesystem::valid_path supplies the canonical relative path verdict. office_relation and office_target enforce unique internal relationships and nonempty relative paths without URI escapes. | only_matching_office_packages_get_the_native_type
 fn office_document_target(xml: &[u8]) -> Option<String> {
     let mut target = None;
     package_children(xml, b"Relationships", RELATIONSHIPS_NAMESPACE, |element| {
@@ -131,28 +113,22 @@ fn office_document_target(xml: &[u8]) -> Option<String> {
             return Some(());
         }
         let relation = element.try_get_attribute("Type").ok()??;
-        if !matches!(
-            relation.value.as_ref(),
-            b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
-                | b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"
-        ) {
-            return Some(());
+        let kind = relation.value.as_ref();
+        match office_relation(target.is_some(), kind, None) {
+            RelationshipAction::Ignore => return Some(()),
+            RelationshipAction::Refuse => return None,
+            RelationshipAction::ReadTarget => {}
         }
-        if target.is_some()
-            || element
-                .try_get_attribute("TargetMode")
-                .ok()?
-                .is_some_and(|mode| mode.value.as_ref() != b"Internal")
+        let mode = element.try_get_attribute("TargetMode").ok()?;
+        if office_relation(false, kind, mode.as_ref().map(|value| value.value.as_ref()))
+            != RelationshipAction::ReadTarget
         {
             return None;
         }
         let entry = element.try_get_attribute("Target").ok()??;
         let path = std::str::from_utf8(&entry.value).ok()?;
         let path = path.strip_prefix('/').unwrap_or(path);
-        if path.is_empty()
-            || path.contains([':', '?', '#', '%', '&'])
-            || !layer3_adapter::valid_agent_file_path(path)
-        {
+        if !office_target(path.as_bytes(), valid_path(path)) {
             return None;
         }
         target = Some(path.to_owned());
@@ -161,6 +137,7 @@ fn office_document_target(xml: &[u8]) -> Option<String> {
     target
 }
 
+// formal: blocked — quick_xml::BytesStart::try_get_attribute supplies each direct Override and its fields. declared_office_part requires a matching content type and refuses a repeated declaration of the same part. | only_matching_office_packages_get_the_native_type
 fn declares_content_type(xml: &[u8], entry: &str, content_type: &[u8]) -> bool {
     let mut matched = false;
     let parsed = package_children(xml, b"Types", CONTENT_TYPES_NAMESPACE, |element| {
@@ -172,7 +149,7 @@ fn declares_content_type(xml: &[u8], entry: &str, content_type: &[u8]) -> bool {
             return Some(());
         }
         let declared = element.try_get_attribute("ContentType").ok()??;
-        if matched || declared.value.as_ref() != content_type {
+        if !declared_office_part(matched, declared.value.as_ref(), content_type) {
             return None;
         }
         matched = true;
@@ -181,6 +158,7 @@ fn declares_content_type(xml: &[u8], entry: &str, content_type: &[u8]) -> bool {
     parsed.is_some() && matched
 }
 
+// formal: blocked — quick_xml::NsReader::read_resolved_event supplies decoded events and namespace bindings. package_event reduces each observation to a root, child or terminal action. | office_requires_one_closed_package_root
 fn package_children(
     xml: &[u8],
     root: &[u8],
@@ -198,51 +176,59 @@ fn package_children(
             resolved,
             ResolveResult::Bound(name) if name.as_ref() == namespace
         );
-        match event {
-            Event::Start(element) if depth == 0 => {
-                if root_closed || !in_package_namespace || element.local_name().as_ref() != root {
-                    return None;
-                }
-                depth = 1;
-            }
-            Event::Start(element) => {
-                if depth == 1 && in_package_namespace {
-                    visit(element)?;
-                }
+        let observation = match &event {
+            Event::Start(element) => PackageEvent::Start {
+                package_namespace: in_package_namespace,
+                root_name: element.local_name().as_ref() == root,
+            },
+            Event::End(_) => PackageEvent::End,
+            Event::Decl(_) => PackageEvent::Declaration,
+            Event::Comment(_) | Event::PI(_) => PackageEvent::CommentOrInstruction,
+            Event::Eof => PackageEvent::Eof,
+            _ => PackageEvent::Unsupported,
+        };
+        match package_event(depth, root_closed, observation) {
+            PackageAction::Open => depth = 1,
+            PackageAction::Child => {
+                let Event::Start(element) = event else {
+                    unreachable!("only a start event can be a package child");
+                };
+                visit(element)?;
                 depth += 1;
             }
-            Event::End(_) if depth > 0 => {
+            PackageAction::Descend => depth += 1,
+            PackageAction::Ascend => {
                 depth -= 1;
                 root_closed = depth == 0;
             }
-            Event::Decl(_) if depth == 0 && !root_closed => {}
-            Event::Comment(_) | Event::PI(_) => {}
-            Event::Eof => return root_closed.then_some(()),
-            _ => return None,
+            PackageAction::Ignore => {}
+            PackageAction::Finish => return Some(()),
+            PackageAction::Refuse => return None,
         }
     }
 }
 
+// formal: blocked — std::str::from_utf8, csv::Reader::byte_records and the JSON parser supply text and record outcomes. csv_text and csv_records enforce the text and record decisions. | csv_requires_complete_records_and_plain_text
 fn csv(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
     let visible = text.trim_start_matches('\u{feff}').trim_start();
-    if visible.starts_with('<')
-        || (visible.starts_with(['{', '[']) && json(visible.as_bytes()))
-        || text
-            .chars()
-            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-    {
+    let first_visible = visible.chars().next();
+    let parsed_json = matches!(first_visible, Some('{' | '[')) && json(visible.as_bytes());
+    if !csv_text(first_visible, parsed_json, text) {
         return false;
     }
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .from_reader(bytes);
     let mut records = reader.byte_records();
-    matches!(records.next(), Some(Ok(_))) && records.all(|record| record.is_ok())
+    let first_parsed = matches!(records.next(), Some(Ok(_)));
+    let remaining_parsed = first_parsed && records.all(|record| record.is_ok());
+    csv_records(first_parsed, remaining_parsed)
 }
 
+// formal: blocked — serde_json::Deserializer and IgnoredAny supply one parsed value and the exact end-of-input verdict. | recognized_extensions_keep_their_exact_attachment_type
 fn json(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
@@ -254,6 +240,7 @@ fn json(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media_rules::media_type;
     use std::io::Write;
     use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -299,12 +286,12 @@ mod tests {
             (
                 "report.docx",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-                NativeFormat::Word.media_type(),
+                media_type(NativeFormat::Word),
             ),
             (
                 "report.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
-                NativeFormat::Spreadsheet.media_type(),
+                media_type(NativeFormat::Spreadsheet),
             ),
         ] {
             let path = "main/body.xml";
@@ -341,12 +328,12 @@ mod tests {
             (
                 "report.docx",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-                NativeFormat::Word.media_type(),
+                media_type(NativeFormat::Word),
             ),
             (
                 "report.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
-                NativeFormat::Spreadsheet.media_type(),
+                media_type(NativeFormat::Spreadsheet),
             ),
         ] {
             let declaration =

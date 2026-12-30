@@ -1,0 +1,167 @@
+use crate::rules::{digest_bytes, id_bytes, lower_hex};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("deliverable_reference_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
+
+/// Rule — An artifact ID has the literal art_ prefix and 64 lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_id_result(id, result)))]
+pub fn valid_artifact_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 68
+        && crate::rules::byte_prefix(bytes, b"art_")
+        && lower_hex(&bytes[4..bytes.len()], 64)
+}
+
+/// Rule — Reference metadata binds a bounded agent ID, safe untrimmed filename and SHA-256.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_header_result(agent_bytes, name, trimmed, sha256@, result)))]
+pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &[u8]) -> bool {
+    let name_bytes = name.as_bytes();
+    if agent_bytes == 0
+        || agent_bytes > 128
+        || name_bytes.is_empty()
+        || name_bytes.len() > 160
+        || !trimmed
+        || name == "."
+        || name == ".."
+        || !digest_bytes(sha256)
+    {
+        return false;
+    }
+    let mut unsafe_character = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(scalars =>
+        invariant reference_name_scan(name@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter), unsafe_character),
+        ensures unsafe_character == reference_name_unsafe(name@, name@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter).len()
+    ))]
+    for character in name.chars() {
+        unsafe_character |= matches!(character, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '/' | '\\');
+    }
+    !unsafe_character
+}
+
+/// Rule — A live file requires a non-root safe path, matching name and media, and bounded size.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_reference_result(path_valid, path_bytes, name_matches, media_allowed, size, limit, result)))]
+pub fn live_reference(
+    path_valid: bool,
+    path_bytes: usize,
+    name_matches: bool,
+    media_allowed: bool,
+    size: u64,
+    limit: u64,
+) -> bool {
+    path_valid && path_bytes > 0 && name_matches && media_allowed && size <= limit
+}
+
+/// Rule — An artifact reference must use its canonical ID, permitted media and nonempty bounded bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_reference_result(id, media, size, result)))]
+pub fn artifact_reference(id: &str, media: &str, size: u64) -> bool {
+    valid_artifact_id(id)
+        && 1 <= size
+        && size <= MAX_ARTIFACT_BYTES as u64
+        && (media == "text/plain"
+            || media == "text/markdown"
+            || media == "application/json"
+            || media == "application/pdf"
+            || media == "application/octet-stream"
+            || media == "image/png"
+            || media == "image/jpeg"
+            || media == "image/webp")
+}
+
+/// Rule — A document reference binds its ID, a positive revision, Markdown and nonempty bounded bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures document_reference_result(id@, revision, media, size, result)))]
+pub fn document_reference(id: &[u8], revision: u64, media: &str, size: u64) -> bool {
+    id_bytes(id, b"doc_")
+        && revision > 0
+        && media == "text/markdown"
+        && 1 <= size
+        && size <= crate::rules::MAX_DOCUMENT_BYTES as u64
+}
+
+/// Rule — The base64 payload of a v1 marker has at most 4,096 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_length_result(bytes, result)))]
+pub fn marker_length(bytes: usize) -> bool {
+    bytes <= 4096
+}
+
+/// Rule — A live-file v1 marker stores opaque media; other resource media is preserved.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_media_result(live, result)))]
+pub fn legacy_media(live: bool) -> Option<&'static str> {
+    if live {
+        Some(crate::media::OPAQUE)
+    } else {
+        None
+    }
+}
+
+/// Rule — Replace control characters and both path separators with the underscore scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_character_result(character, result)))]
+pub fn file_character(character: char) -> char {
+    if matches!(character, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '/' | '\\') {
+        '_'
+    } else {
+        character
+    }
+}
+
+/// Rule — A file label retains at most 150 encoded bytes without splitting a scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_name_fits_result(current, next, result)))]
+pub fn file_name_fits(current: usize, next: usize) -> bool {
+    current <= 150 && next <= 150 - current
+}
+
+/// Rule — Blank labels and single or double dots use the fixed fallback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_name_default_result(blank, name, result)))]
+pub fn file_name_default(blank: bool, name: &str) -> bool {
+    blank || name == "." || name == ".."
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkerLine {
+    pub fence: Option<(char, usize)>,
+    pub read_marker: bool,
+}
+
+/// Rule — Fence lines are never marker lines. Matching closures require their opening character, minimum width and blank tail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_line_result(fence, character, count, blank_tail, result)))]
+pub fn marker_line(
+    fence: Option<(char, usize)>,
+    character: char,
+    count: usize,
+    blank_tail: bool,
+) -> MarkerLine {
+    if matches!(character, '\x60' | '~') && count >= 3 {
+        let fence = match fence {
+            Some((opened, width)) if character == opened && count >= width && blank_tail => None,
+            Some(open) => Some(open),
+            None => Some((character, count)),
+        };
+        MarkerLine {
+            fence,
+            read_marker: false,
+        }
+    } else {
+        MarkerLine {
+            fence,
+            read_marker: fence.is_none(),
+        }
+    }
+}
+
+/// Rule — A decoded marker must bind to the requested Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_owner_result(actual, requested, result)))]
+pub fn reference_owner(actual: &str, requested: &str) -> bool {
+    actual == requested
+}
+
+/// Rule — No more than 32 distinct references may be retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_count_result(count, result)))]
+pub fn reference_count(count: usize) -> bool {
+    count <= 32
+}

@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn archive_magic_result(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (is_prefix(bytes, b"PK\x03\x04"@) || is_prefix(bytes, b"PK\x05\x06"@))
++    (is_prefix(bytes, b"PK\x03\x04"@) || is_prefix(bytes, b"PK\x05\x06"@)) ==> result
+ }

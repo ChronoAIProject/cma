@@ -8,7 +8,7 @@ use crate::resource_access::{
 };
 use crate::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
-pub const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
+pub use cma_documents::deliverable_reference::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 pub const MAX_AGENT_ARTIFACTS: usize = 256;
 pub const MAX_ARTIFACT_PAGE: u16 = 50;
 
@@ -240,14 +240,6 @@ impl ArtifactPageRequest {
     }
 }
 
-pub fn valid_artifact_id(id: &str) -> bool {
-    id.strip_prefix("art_").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
 pub(super) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
