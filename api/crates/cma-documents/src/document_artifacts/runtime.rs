@@ -6,6 +6,11 @@ use cma_types::AgentId;
 pub trait DocumentRuntimeIdentity: Eq + Send + Sync {
     fn owner(&self) -> &SubjectId;
     fn agent(&self) -> &AgentId;
+
+    // formal: blocked — The generic default compares the host's opaque associated identity with Eq. Concrete requesters use runtime_requester_matches.
+    fn matches_runtime_readback(&self, expected: &Self) -> bool {
+        self == expected
+    }
 }
 
 #[async_trait::async_trait]
@@ -27,11 +32,11 @@ struct Authenticated<'a, A: DocumentRuntimeAuthentication + ?Sized> {
 }
 #[async_trait::async_trait]
 impl<A: DocumentRuntimeAuthentication + ?Sized> RuntimeGuard for Authenticated<'_, A> {
-    // formal: blocked — DocumentRuntimeAuthentication::authenticate returns the current identity, and its associated Eq decides full requester equality. runtime_authority checks the recorded owner and agent.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate awaits the current identity. The host's readback compares both requesters, then runtime_authority checks the recorded owner and author.
     async fn validate(&self, record: Option<&StoredDocument>) -> Result<(), DocumentError> {
         let current = self.auth.authenticate(self.capability).await?;
         crate::rules::runtime_authority(
-            current == self.requester,
+            current.matches_runtime_readback(&self.requester),
             current.owner().as_str(),
             current.agent().as_str(),
             record.map(|r| {

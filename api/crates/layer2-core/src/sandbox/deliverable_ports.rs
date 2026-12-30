@@ -7,10 +7,10 @@ use cma_documents::answer_deliverables::{
     DeliverableTask, DeliverableTaskAgent, DeliverableTaskSave, DeliverableTaskStore,
 };
 use cma_documents::deliverable_runtime_authority::{
-    runtime_requester_matches, DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
-    RuntimeRequesterView,
+    DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
 };
 use cma_documents::deliverable_status::ObservedDeliverableFailure;
+use cma_documents::document_artifacts::DocumentRuntimeIdentity;
 use layer3_adapter::AgentFileReadReceipt;
 
 use super::{
@@ -203,17 +203,6 @@ fn runtime_binding(runtime: &RuntimeBinding) -> DeliverableRuntimeBinding<'_> {
     }
 }
 
-// formal: no decision — Borrow the requester's original IDs and runtime fields.
-fn readback_requester(identity: &AgentAccessRequester) -> RuntimeRequesterView<'_> {
-    RuntimeRequesterView {
-        agent: identity.agent_id.as_str(),
-        owner: identity.owner.as_str(),
-        sandbox: identity.sandbox_id.as_str(),
-        conversation: &identity.conversation,
-        runtime: runtime_binding(&identity.runtime),
-    }
-}
-
 #[async_trait]
 impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
     type Identity = AgentAccessRequester;
@@ -233,11 +222,9 @@ impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
             })
     }
 
-    // formal: core — Compare the observed requester and its creation record. | deliverable_runtime_authority::runtime_requester_matches
+    // formal: core — Delegate readback to the same requester comparison used for Document runtime publication. | document_artifacts::adapters::matches_runtime_readback
     fn matches_readback(&self, first: &AgentAccessRequester, second: &AgentAccessRequester) -> bool {
-        runtime_requester_matches(readback_requester(first), readback_requester(second), || {
-            first.creation == second.creation
-        })
+        first.matches_runtime_readback(second)
     }
 
     fn requester<'a>(&self, identity: &'a AgentAccessRequester) -> DeliverableRuntimeRequester<'a> {

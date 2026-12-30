@@ -361,6 +361,7 @@ items = [
     "document_artifacts::DocumentRuntimeAuthentication::authenticate",
     "document_artifacts::DocumentRuntimeIdentity",
     "document_artifacts::DocumentRuntimeIdentity::agent",
+    "document_artifacts::DocumentRuntimeIdentity::matches_runtime_readback",
     "document_artifacts::DocumentRuntimeIdentity::owner",
     "document_artifacts::DocumentService",
     "document_artifacts::DocumentService::comment",

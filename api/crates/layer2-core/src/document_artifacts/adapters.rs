@@ -8,6 +8,9 @@ use crate::{
     },
     AgentId, PublicIdentity, StoreError, SubjectId, UserDirectory,
 };
+use cma_documents::deliverable_runtime_authority::{
+    runtime_requester_matches, DeliverableRuntimeBinding, RuntimeRequesterView,
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub struct DocumentStanding(pub Arc<dyn AccountStanding>);
@@ -54,6 +57,30 @@ impl DocumentRuntimeIdentity for AgentAccessRequester {
 
     fn agent(&self) -> &AgentId {
         &self.agent_id
+    }
+
+    // formal: core — Compare both requester records and their creation provenance. | deliverable_runtime_authority::runtime_requester_matches
+    fn matches_runtime_readback(&self, expected: &Self) -> bool {
+        runtime_requester_matches(runtime_requester(self), runtime_requester(expected), || {
+            self.creation == expected.creation
+        })
+    }
+}
+
+// formal: no decision — Borrow the original authenticated IDs and runtime binding fields.
+fn runtime_requester(requester: &AgentAccessRequester) -> RuntimeRequesterView<'_> {
+    RuntimeRequesterView {
+        agent: requester.agent_id.as_str(),
+        owner: requester.owner.as_str(),
+        sandbox: requester.sandbox_id.as_str(),
+        conversation: &requester.conversation,
+        runtime: DeliverableRuntimeBinding {
+            boot_id: requester.runtime.boot_id.as_deref(),
+            runtime_id: &requester.runtime.runtime_id,
+            runtime_version: &requester.runtime.runtime_version,
+            provision_generation: requester.runtime.provision_generation,
+            bound_at: &requester.runtime.bound_at,
+        },
     }
 }
 
