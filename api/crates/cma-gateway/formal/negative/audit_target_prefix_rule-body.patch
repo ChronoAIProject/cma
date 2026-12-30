@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -137,3 +137,3 @@
+     if parent == "agents" && (parameter == "{id}" || parameter == "{agent_id}") {
+-        Some([b'a', b'g', b't', b'_'])
++        Some([b'a', b'g', b't', b'-'])
+     } else if parent == "sandboxes" && (parameter == "{id}" || parameter == "{sandbox_id}") {

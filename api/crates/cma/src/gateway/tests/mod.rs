@@ -1,5 +1,5 @@
 use super::*;
-use cma_gateway::bot_worker::BotWorker;
+use cma_gateway::bot_worker::{channel_uses_credentials, BotWorker};
 use serde_json::{json, Value};
 mod connection_channels;
 mod consumer_fixture;
@@ -74,7 +74,10 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
         )
         .await
         .unwrap();
-    assert!(created.uses(&bot.resources.credentials));
+    assert!(channel_uses_credentials(
+        &created,
+        &bot.resources.credentials
+    ));
     assert!(created.route_ids.is_empty());
     assert_eq!(created.channel.record_id, bot.record_id);
     assert_eq!(created.channel.level, "l2");
@@ -146,7 +149,7 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
         )
         .await
         .unwrap();
-    assert!(rotated.uses(&replacement_keys));
+    assert!(channel_uses_credentials(&rotated, &replacement_keys));
     assert_eq!(
         server.remote.provider_keys.lock().unwrap()[&rotated.channel.binding_id],
         replacement.agent.expose()

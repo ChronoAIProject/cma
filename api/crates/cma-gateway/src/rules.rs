@@ -1,7 +1,11 @@
 pub mod activity_admission;
 pub mod audit;
 pub mod audit_admission;
+pub mod binding_diagnostic_rules;
+pub mod binding_fence_rules;
 pub mod binding_index;
+pub mod binding_key_rules;
+pub mod bot_setup_rules;
 pub mod bot_worker_rules;
 pub mod connection_receipts;
 pub mod delegated_admission;
@@ -10,6 +14,7 @@ pub mod provider_inventory;
 pub mod provider_keys;
 pub mod provider_observation;
 pub mod provider_readback;
+pub mod request_activity;
 pub mod target_text;
 pub mod transport;
 

@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -11,3 +11,3 @@
+     };
+-    !result == (status != 200 || proof_headers != 1 || oversized)
++    result ==> (status == 200 && proof_headers == 1 && !oversized)
+ }

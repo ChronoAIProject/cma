@@ -9939,7 +9939,6 @@ items = [
     "bots::BotChannelObservation::channel",
     "bots::BotChannelObservation::route_ids",
     "bots::BotChannelObservation::route_key_id",
-    "bots::BotChannelObservation::uses",
     "bots::BotControl",
     "bots::BotControl::available",
     "bots::BotControl::new",

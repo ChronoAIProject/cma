@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -56,3 +56,3 @@
+
+-        self.keys = self.keys || field_matches(name, Some("record.key_sha256_1"));
++        self.keys = field_matches(name, Some("record.key_sha256_1"));
+         self.associations =

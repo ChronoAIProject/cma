@@ -35,12 +35,6 @@ pub struct BotChannelObservation {
     pub route_key_id: String,
     pub route_ids: Vec<String>,
 }
-impl BotChannelObservation {
-    pub fn uses(&self, keys: &BotCredentialSet) -> bool {
-        keys.agent_key_hash.as_deref() == Some(self.agent_key_hash.as_str())
-            && keys.route_key_id.as_deref().unwrap_or_default() == self.route_key_id
-    }
-}
 
 /// Mutations must never be retried by the transport. With effect reservations
 /// enabled, mutating calls require the persisted reservation and use its absolute

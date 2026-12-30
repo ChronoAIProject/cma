@@ -2,6 +2,7 @@ use super::*;
 use crate::rules::bot_worker_rules::{
     reconcile_bot_route, replacement_generation, revoke_old_bot_key,
 };
+use crate::rules::provider_readback::{rotation_readback, RotationReadback};
 
 impl BotWorker {
     // Proof open — The replacement generation and relay route gate are verified. The legacy stored credentials and async recovery sequence still need correspondence.
@@ -21,13 +22,26 @@ impl BotWorker {
             .replacement
             .clone()
             .ok_or(BotError::Conflict)?;
-        if current.uses(&replacement) {
-            // A prior worker committed the replacement but lost its reply or
-            // claim. Recover without requiring the lost plaintext credential.
-            return self.finish_rotation(bot, current, replacement).await;
-        }
-        if !current.uses(&bot.resources.credentials) {
-            return Err(BotError::Unavailable);
+        let retained = &bot.resources.credentials;
+        match rotation_readback(
+            (
+                replacement.agent_key_hash.as_deref(),
+                replacement.route_key_id.as_deref(),
+            ),
+            (
+                retained.agent_key_hash.as_deref(),
+                retained.route_key_id.as_deref(),
+            ),
+            &current.agent_key_hash,
+            &current.route_key_id,
+        ) {
+            RotationReadback::FinishReplacement => {
+                // A prior worker committed the replacement but lost its reply or
+                // claim. Recover without requiring the lost plaintext credential.
+                return self.finish_rotation(bot, current, replacement).await;
+            }
+            RotationReadback::ContinueFromRetained => {}
+            RotationReadback::Foreign => return Err(BotError::Unavailable),
         }
         if !fresh {
             self.effect(bot, "restore_retained_binding").await?;
@@ -41,7 +55,7 @@ impl BotWorker {
                     bot.state == BotState::Active,
                 )
                 .await?;
-            if !restored.uses(&bot.resources.credentials) {
+            if !channel_uses_credentials(&restored, &bot.resources.credentials) {
                 return Err(BotError::Unavailable);
             }
             bot.resources.channel = Some(restored.channel);
@@ -110,7 +124,7 @@ impl BotWorker {
                 bot.state == BotState::Active,
             )
             .await?;
-        if !changed.uses(&replacement) {
+        if !channel_uses_credentials(&changed, &replacement) {
             return Err(BotError::Unavailable);
         }
         bot.resources.channel = Some(changed.channel.clone());
@@ -137,7 +151,7 @@ impl BotWorker {
                 bot.state == BotState::Active,
             )
             .await?;
-        if !current.uses(&replacement) {
+        if !channel_uses_credentials(&current, &replacement) {
             return Err(BotError::Unavailable);
         }
         bot.resources.channel = Some(current.channel);

@@ -1,0 +1,6 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -80,3 +80,2 @@
+         && observed.generation == intent.generation
+-        && observed.revision == intent.revision
+ }

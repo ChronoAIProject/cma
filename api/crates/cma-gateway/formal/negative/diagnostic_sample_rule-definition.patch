@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -4,3 +4,3 @@
+     let now = (now_ms as int) / 1000;
+-    result == (observed as int <= now <= observed as int + 5 && holds <= maximum)
++    result ==> observed as int <= now <= observed as int + 5 && holds <= maximum
+ }

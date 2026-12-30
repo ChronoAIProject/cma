@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -58,3 +58,3 @@
+ pub fn binding_conflict(duplicate: bool, transient: bool) -> bool {
+-    duplicate || transient
++    duplicate && transient
+ }
