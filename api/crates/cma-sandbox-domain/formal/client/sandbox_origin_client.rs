@@ -5,9 +5,9 @@ verus! {
 
 pub fn check_sandbox_origin_replay(origin: &SandboxOrigin) {
     let key = origin.replay_key();
-    assert((origin is Manual) == (key is None)); // checks sandbox_origin_replay_rule with check_sandbox_origin_replay in sandbox_origin::origin_replay_keys_keep_the_source_namespace
+    assert((origin is Manual) == (key is None));
     if let SandboxOrigin::Trigger { launch_id } = origin {
-        assert(key->Some_0.0@ == "trigger"@ && key->Some_0.1@ == launch_id@);
+        assert(key->Some_0.0@ == "trigger"@ && key->Some_0.1@ == launch_id@); // checks sandbox_origin_replay_rule with check_sandbox_origin_replay in sandbox_origin::origin_replay_keys_keep_the_source_namespace
     }
     if let SandboxOrigin::Lifecycle { operation_id } = origin {
         assert(key->Some_0.0@ == "lifecycle"@ && key->Some_0.1@ == operation_id@);

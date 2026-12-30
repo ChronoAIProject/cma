@@ -52,10 +52,10 @@ pub open spec fn valid_origin_text_rule(value: Seq<char>, valid: bool) -> bool {
 }
 
 pub open spec fn sandbox_origin_valid_rule(origin: &SandboxOrigin, valid: bool) -> bool {
-    valid <==> match origin {
-        SandboxOrigin::Manual => true,
-        SandboxOrigin::Trigger { launch_id } => valid_origin_text_rule(launch_id@, true),
-        SandboxOrigin::Lifecycle { operation_id } => valid_origin_text_rule(operation_id@, true),
+    match origin {
+        SandboxOrigin::Manual => valid,
+        SandboxOrigin::Trigger { launch_id } => valid_origin_text_rule(launch_id@, valid),
+        SandboxOrigin::Lifecycle { operation_id } => valid_origin_text_rule(operation_id@, valid),
     }
 }
 
