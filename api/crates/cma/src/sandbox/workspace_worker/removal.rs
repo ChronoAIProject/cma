@@ -13,6 +13,8 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{AdapterError, AgentSlot};
 
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
 
@@ -82,7 +84,6 @@ pub(super) fn validate_removal_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::lifecycle_diagnostics::{End, Operation};
     use layer3_adapter::wire::v4::RemoveWorkspaceReceipt;
 
     #[test]
