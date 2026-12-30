@@ -1118,3 +1118,35 @@ fn measured_quality_keeps_its_wire_names() {
     }
     assert!(serde_json::from_value::<MeasuredQuality>(json!("unknown")).is_err());
 }
+
+#[test]
+fn measured_contribution_coverage_preserves_wire_quality() {
+    use cma_usage::{
+        completeness_contract::Coverage,
+        usage_export::measured_completeness_rules::measured_contribution_coverage,
+    };
+    for (quality, wire, expected) in [
+        (
+            MeasuredQuality::Observed,
+            "observed",
+            Coverage::ObservedZero,
+        ),
+        (MeasuredQuality::Partial, "partial", Coverage::Partial),
+        (MeasuredQuality::Missing, "missing", Coverage::Missing),
+        (MeasuredQuality::Estimated, "estimated", Coverage::Estimated),
+    ] {
+        assert_eq!(serde_json::to_value(quality).unwrap(), json!(wire));
+        assert_eq!(
+            serde_json::from_value::<MeasuredQuality>(json!(wire)).unwrap(),
+            quality
+        );
+        assert_eq!(measured_contribution_coverage(quality, Some("0")), expected);
+    }
+    for quantity in [None, Some("00"), Some("0.0"), Some("1")] {
+        assert_eq!(
+            measured_contribution_coverage(MeasuredQuality::Observed, quantity),
+            Coverage::Observed,
+        );
+    }
+    assert!(serde_json::from_value::<MeasuredQuality>(json!("unknown")).is_err());
+}

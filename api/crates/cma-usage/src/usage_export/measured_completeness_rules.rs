@@ -1,4 +1,7 @@
-use super::measured_preparation_rules::measured_input_identity;
+use super::{
+    completeness_rules::retained_text_matches, measured_preparation_rules::measured_input_identity,
+};
+use crate::{completeness_contract::Coverage, sandbox_usage_evidence::MeasuredQuality};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -35,5 +38,21 @@ pub fn measured_newer_mapping_hold(held: bool, retained: Option<u64>, candidate:
     match retained {
         Some(revision) => revision > candidate as u64,
         None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_contribution_coverage_rule(quality, quantity, result)
+))]
+pub fn measured_contribution_coverage(
+    quality: MeasuredQuality,
+    quantity: Option<&str>,
+) -> Coverage {
+    match quality {
+        MeasuredQuality::Observed if retained_text_matches(quantity, "0") => Coverage::ObservedZero,
+        MeasuredQuality::Observed => Coverage::Observed,
+        MeasuredQuality::Partial => Coverage::Partial,
+        MeasuredQuality::Missing => Coverage::Missing,
+        MeasuredQuality::Estimated => Coverage::Estimated,
     }
 }

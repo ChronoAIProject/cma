@@ -6,30 +6,16 @@ use super::{
 use crate::store::sandbox_events::TransactionEventError;
 use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
 use cma_usage::completeness_contract::{
-    Basis, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval, Number,
+    Basis, Contribution, ContributionKind, Dimension, FactRef, Interval, Number,
     Position, Resource,
 };
 use cma_usage::usage_export::measured::residual::residual_ranges;
 use cma_usage::usage_export::measured_completeness_rules::{
-    measured_completeness_subject, measured_newer_mapping_hold, MeasuredCompletenessSubject,
+    measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold,
+    MeasuredCompletenessSubject,
 };
-use layer2_core::{
-    sandbox_metrics::{BindingKind, ProofStatus, Range},
-    sandbox_usage_evidence::{MeasuredMetric, MeasuredQuality},
-};
+use layer2_core::sandbox_metrics::{BindingKind, ProofStatus, Range};
 use mongodb::ClientSession;
-
-fn coverage(metric: &MeasuredMetric) -> Coverage {
-    match metric.quality {
-        MeasuredQuality::Observed if metric.quantity.as_deref() == Some("0") => {
-            Coverage::ObservedZero
-        }
-        MeasuredQuality::Observed => Coverage::Observed,
-        MeasuredQuality::Partial => Coverage::Partial,
-        MeasuredQuality::Missing => Coverage::Missing,
-        MeasuredQuality::Estimated => Coverage::Estimated,
-    }
-}
 
 fn resource(input: &MeasuredInput, dimension: Dimension) -> Option<Resource> {
     match dimension {
@@ -172,6 +158,8 @@ impl CaptureStore {
             .enumerate()
         {
             let metric = &fact.metrics[index];
+            let coverage =
+                measured_contribution_coverage(metric.quality, metric.quantity.as_deref());
             let binding_kind = kind(dimension);
             let resource = resource(input, dimension);
             let mut binding_revisions = input
@@ -200,7 +188,7 @@ impl CaptureStore {
                 });
                 contribution.binding_revisions = binding_revisions.clone();
                 contribution.facts = vec![head.fact_id.clone()];
-                contribution.coverage = coverage(metric);
+                contribution.coverage = coverage;
             }
             let physical = input
                 .binding_segments()
@@ -240,7 +228,7 @@ impl CaptureStore {
                     kind: ContributionKind::Residual,
                     binding_revisions: binding_revisions.clone(),
                     facts: vec![head.fact_id.clone()],
-                    coverage: coverage(metric),
+                    coverage,
                 });
             }
         }

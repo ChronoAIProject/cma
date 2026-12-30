@@ -1,7 +1,10 @@
 use crate::sandbox_metrics::{Binding, Range};
 use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,13 +16,40 @@ pub struct ExpectedMinute {
     pub home: Vec<Range>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeasuredQuality {
     Observed,
     Partial,
     Missing,
     Estimated,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "MeasuredQuality",
+    rename = "MeasuredQuality",
+    rename_all = "snake_case"
+)]
+enum MeasuredQualityWire {
+    Observed,
+    Partial,
+    Missing,
+    Estimated,
+}
+
+impl Serialize for MeasuredQuality {
+    // formal: no decision — Encode the existing measured quality tag.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        MeasuredQualityWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for MeasuredQuality {
+    // formal: no decision — Delegate the measured quality tag to the wire enum.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        MeasuredQualityWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

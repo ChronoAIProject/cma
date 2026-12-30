@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -51,3 +51,3 @@
+     match quality {
+-        MeasuredQuality::Observed if retained_text_matches(quantity, "0") => Coverage::ObservedZero,
++        MeasuredQuality::Observed if retained_text_matches(quantity, "00") => Coverage::ObservedZero,
+         MeasuredQuality::Observed => Coverage::Observed,

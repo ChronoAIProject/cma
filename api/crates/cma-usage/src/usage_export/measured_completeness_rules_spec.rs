@@ -17,4 +17,18 @@ pub open spec fn measured_newer_mapping_hold_rule(
     !retry <==> !held || !later
 }
 
+pub open spec fn measured_contribution_coverage_rule(
+    quality: MeasuredQuality, quantity: Option<&str>, result: Coverage,
+) -> bool {
+    let exact_zero = quantity matches Some(text) && text.spec_bytes() == "0".spec_bytes();
+    match result {
+        Coverage::ObservedZero => quality is Observed && exact_zero,
+        Coverage::Observed => quality is Observed && !exact_zero,
+        Coverage::Partial => quality is Partial,
+        Coverage::Missing => quality is Missing,
+        Coverage::Estimated => quality is Estimated,
+        Coverage::Unresolved => false,
+    }
+}
+
 }
