@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -121,3 +121,3 @@
+     let known = match purpose { Some(purpose) => purpose@ == "skill_catalog"@, None => true };
+-    &&& result ==> digest_bytes == 64 && known
++    &&& result ==> known
+     &&& digest_bytes == 64 && known ==> result

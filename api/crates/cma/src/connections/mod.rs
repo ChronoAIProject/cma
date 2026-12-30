@@ -45,8 +45,10 @@ impl<S: Send + Sync> FromRequestParts<S> for BrowserConsentCaller {
     type Rejection = <AuthenticatedResourceCaller as FromRequestParts<S>>::Rejection;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let AuthenticatedResourceCaller { context, .. } =
-            AuthenticatedResourceCaller::from_request_parts(parts, state).await?;
+        let AuthenticatedResourceCaller {
+            context,
+            credential,
+        } = AuthenticatedResourceCaller::from_request_parts(parts, state).await?;
         let session_owner = parts
             .extensions
             .get::<OwnerSessionAuthority>()
@@ -55,6 +57,8 @@ impl<S: Send + Sync> FromRequestParts<S> for BrowserConsentCaller {
             caller: context.caller,
             credential_source: context.credential_source,
             session_owner,
+            credential: credential
+                .map(|credential| cma_auth::SecretValue::new(credential.into_value())),
         }))
     }
 }

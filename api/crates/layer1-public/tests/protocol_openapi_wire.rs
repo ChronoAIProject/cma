@@ -8,17 +8,17 @@ use tower::ServiceExt;
 #[tokio::test]
 async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical() {
     let router = layer1_public::rest::router();
-    // The served settings schema includes the optional retained choice warning.
+    // The served contract includes owner-link guidance and the retained-choice warning.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            649_774,
-            "5c02436054b71927f48c06c64023aef99c13f6b5193fc60bfeec77f1709f7599",
+            651_917,
+            "d3518e622407c3ade73e9d9f73992249f7567559233baaa25fbf0297008302a6",
         ),
         (
             "/agent-manager/openapi.json",
-            252_456,
-            "afed9cc3ff9db889cb19036abc7078e00d03dc948a074e75da2aa1b1fd0b57de",
+            254_603,
+            "60858f326869c6f958de40874f47dae420fc7ccc54a62e01ec88ccd2aa712b05",
         ),
     ] {
         let response = router

@@ -62,8 +62,8 @@ fn ingress_plan(
 pub mod test_support {
     pub use super::browser::repository_access::{report, RepositoryAccessRequest};
     pub use super::browser::tests::{
-        authorization_fixture, repository_fixture, repository_target, subscription_caller_fixture,
-        SubscriptionCallerFixture,
+        authorization_fixture, changing_authorization_fixture, repository_fixture,
+        repository_target, subscription_caller_fixture, SubscriptionCallerFixture,
     };
     pub use super::targets::scope::resolve;
 }
