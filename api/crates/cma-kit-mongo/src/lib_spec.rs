@@ -1,4 +1,11 @@
 pub use bson_values::rules::{finish_record_serialization, record_serialization_result};
+pub use diagnostics::rules::{duration_bucket, duration_bucket_rule, follow_window_rule};
+pub use migrations::rules::{
+    checksum_matches_rule, completion_state, completion_state_rule, effect_count_rule,
+    effect_count_valid, existing_namespace, existing_namespace_rule, migration_position,
+    migration_position_rule, next_fence_matches_rule, require_one_match, require_one_match_rule,
+    Receipt,
+};
 pub use durability::rules::{
     majority_collection_options, majority_collection_options_rule, MajorityCollectionOptions,
 };

@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -35 +35 @@
+-    valid == ((count is None && !completed)
++    valid ==> ((count is None && !completed)

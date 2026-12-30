@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -31 +31 @@
+-    result == if count == 1 { Ok(()) } else { Err(refusal) }
++    if count == 1 { result is Ok } else { result is Err }

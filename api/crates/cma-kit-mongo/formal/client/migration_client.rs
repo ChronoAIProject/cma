@@ -1,0 +1,102 @@
+use cma_kit_mongo::{
+    client_options::application_pool_limits,
+    diagnostics::follow_window_contains,
+    isolation::exact_database_scope,
+    migrations::{checksum_matches, next_fence_matches},
+    completion_state, duration_bucket, effect_count_valid, existing_namespace, migration_position,
+    require_one_match, Receipt,
+};
+
+verus! {
+
+pub fn check_migration_position(ids: &[&str], target: &str) {
+    let actual = migration_position(ids, target);
+    if let Some(index) = actual {
+        assert(index < ids@.len());
+        assert(ids@[index as int]@ == target@);
+    }
+    let ids: &[&str] = &["one", "two", "one"];
+    assert(ids@.len() == 3 && ids@[0]@ == "one"@ && ids@[1]@ == "two"@
+        && ids@[2]@ == "one"@);
+    let found = migration_position(ids, "one");
+    let missing = migration_position(&[], "one");
+    assert(found == Some(0usize) && missing is None); // checks migration_position_rule as migration-position with check_migration_position in migration_contract::registry_and_history_match_exact_material
+}
+
+pub fn check_checksum_match() {
+    proof { reveal_strlit("a"); reveal_strlit("A"); }
+    let exact = checksum_matches("a", "a");
+    let wrong = checksum_matches("a", "A");
+    assert(exact && !wrong); // checks checksum_matches_rule as migration-checksum with check_checksum_match in migration_contract::registry_and_history_match_exact_material
+}
+
+pub fn check_completion_state() {
+    let malformed = completion_state(None, Receipt::Text);
+    let pending = completion_state(Some(false), Receipt::Missing);
+    let complete = completion_state(Some(true), Receipt::Text);
+    let missing = completion_state(Some(true), Receipt::Missing);
+    let premature = completion_state(Some(false), Receipt::Text);
+    assert(malformed == Err("migration completion malformed") && pending == Ok(false) && complete == Ok(true) && missing == Err("migration completion receipt missing or premature") && premature == missing); // checks completion_state_rule as migration-checkpoint with check_completion_state in migration_contract::manifest_requires_the_right_receipt_at_the_right_phase
+}
+
+pub fn check_successor() {
+    let next = next_fence_matches(7, 8);
+    let old = next_fence_matches(7, 7);
+    let skipped = next_fence_matches(7, 9);
+    let overflow = next_fence_matches(i64::MAX, i64::MIN);
+    assert(next && !old && !skipped && !overflow); // checks next_fence_matches_rule as migration-fence with check_successor in migration_contract::takeover_requires_an_exact_successor_fence
+}
+
+pub fn check_renewal_result() {
+    let none = require_one_match(0, 7u8);
+    let one = require_one_match(1, 7u8);
+    let many = require_one_match(2, 9u8);
+    assert(none == Err(7u8) && one == Ok(()) && many == Err(9u8)); // checks require_one_match_rule as migration-renewal with check_renewal_result in migration_contract::renewal_requires_one_owned_row_with_an_unexpired_lease
+}
+
+pub fn check_effect_count() {
+    let absent = effect_count_valid(true, None, 3);
+    let running = effect_count_valid(false, None, 3);
+    let last = effect_count_valid(true, Some(3), 3);
+    let drift = effect_count_valid(true, Some(4), 3);
+    assert(!absent && running && last && !drift); // checks effect_count_rule as migration-effect-count with check_effect_count in migration_contract::status_refuses_invalid_completion_counts
+}
+
+pub fn check_bootstrap_retry() {
+    let exists = existing_namespace(Some(48));
+    let other = existing_namespace(Some(49));
+    let absent = existing_namespace(None);
+    assert(exists && !other && !absent); // checks existing_namespace_rule as migration-bootstrap with check_bootstrap_retry in migration_contract::bootstrap_accepts_only_the_namespace_exists_command_error
+}
+
+pub fn check_database_scope() {
+    proof { reveal_strlit("fixture"); reveal_strlit("foreign"); }
+    let same = exact_database_scope(2, Some("fixture"), "fixture");
+    let foreign = exact_database_scope(2, Some("foreign"), "fixture");
+    let extra = exact_database_scope(3, Some("fixture"), "fixture");
+    assert(same && !foreign && !extra); // checks exact_database_scope_rule as isolated-database with check_database_scope in migration_contract::isolation_refuses_foreign_or_malformed_resources
+}
+
+pub fn check_application_pool() {
+    let defaults = application_pool_limits(None, None);
+    let small = application_pool_limits(Some(12), None);
+    let explicit = application_pool_limits(Some(4), Some(9));
+    assert(defaults == (64u32, 24u32) && small == (12u32, 12u32) && explicit == (4u32, 9u32)); // checks application_pool_rule as driver-pool with check_application_pool in migration_contract::driver_pool_preserves_explicit_sizes
+}
+
+pub fn check_duration_bucket() {
+    let below = duration_bucket(24_999_999);
+    let boundary = duration_bucket(25_000_000);
+    let next = duration_bucket(25_000_001);
+    let tail = duration_bucket(5_000_000_001);
+    assert(below == 3 && boundary == 3 && next == 4 && tail == 10); // checks duration_bucket_rule as diagnostic-bucket with check_duration_bucket in migration_contract::diagnostics_preserve_the_inclusive_time_edges
+}
+
+pub fn check_follow_window() {
+    let disabled = follow_window_contains(0, 0);
+    let last = follow_window_contains(25, 25);
+    let expired = follow_window_contains(25, 26);
+    assert(!disabled && last && !expired); // checks follow_window_rule as diagnostic-window with check_follow_window in migration_contract::diagnostics_preserve_the_inclusive_time_edges
+}
+
+}

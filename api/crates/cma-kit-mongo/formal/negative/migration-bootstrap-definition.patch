@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -40 +40 @@
+-    allowed == (command_code == Some(48i32))
++    allowed ==> (command_code == Some(48i32))

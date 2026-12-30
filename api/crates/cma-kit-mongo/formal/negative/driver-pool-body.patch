@@ -1,0 +1,5 @@
+--- a/src/client_options.rs
++++ b/src/client_options.rs
+@@ -21 +21 @@
+-        None => 64,
++        None => 65,

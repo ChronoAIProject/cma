@@ -200,7 +200,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             .map_err(|_| "role encoding");
     }
     let identity = if let Some((checksum, image)) = proof {
-        if checksum != step.checksum() {
+        if !cma_kit_mongo::migrations::checksum_matches(checksum, &step.checksum()) {
             return Err("manifest checksum mismatch");
         }
         Some(ledger::Identity::new(
@@ -215,8 +215,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     )?;
     let client = migration_client(&database).await?;
     let database = client.database(&database);
-    let authority = database
-        .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
+    let authority = cma_kit_mongo::isolation::read_connection_authority(&database)
         .await
         .map_err(|_| "database authority unavailable")?;
     authority::verify_for(&authority, database.name(), mode, apply, step)?;

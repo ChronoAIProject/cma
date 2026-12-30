@@ -5,31 +5,30 @@ use mongodb::ClientSession;
 pub(super) const UNSETTLED: &str = "destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery";
 const BARRIER: &str = "destructive_ddl";
 
-impl Ledger {
-    pub(in crate::store::migrations) async fn claim_abort(
-        &self,
-        identity: &Identity,
-        previous_fence: i64,
-    ) -> Result<Lease> {
+impl<S: MigrationStep> Ledger<S> {
+    // formal: blocked — Claim through the caller transaction and register the destructive recovery barrier. | migration_contract::takeover_requires_an_exact_successor_fence
+    pub async fn claim_abort(&self, identity: &Identity<S>, previous_fence: i64) -> Result<Lease> {
         self.claim_inner(identity, Some(previous_fence)).await
     }
 
+    // formal: blocked — Read and validate the destructive barrier in the supplied session if present. | migration_contract::bootstrap_accepts_only_the_namespace_exists_command_error
     pub(super) async fn abort_barrier(
         &self,
         session: Option<&mut ClientSession>,
     ) -> Result<Option<Document>> {
-        let find = self.rows.find_one(doc! {"_id":BARRIER}).max_time(IO);
+        let find = self.rows.find_one(doc! {"_id":BARRIER}).max_time(S::IO);
         let row = match session {
             Some(session) => find.session(session).await,
             None => find.await,
         }
         .map_err(|_| "destructive operation barrier unavailable")?;
         if let Some(row) = &row {
-            validate(row)?;
+            validate::<S>(row)?;
         }
         Ok(row)
     }
 
+    // formal: blocked — Write the pending barrier in the same transaction as the runner and attempt. | migration_contract::takeover_requires_an_exact_successor_fence
     pub(super) async fn register_abort(
         &self,
         lease: &Lease,
@@ -51,7 +50,8 @@ impl Ledger {
         Ok(())
     }
 
-    pub(in crate::store::migrations) async fn begin_abort(&self, lease: &Lease) -> Result<()> {
+    // formal: blocked — Advance the exact pending barrier before external dispatch. | migration_contract::renewal_requires_one_owned_row_with_an_unexpired_lease
+    pub async fn begin_abort(&self, lease: &Lease) -> Result<()> {
         let result = self
             .rows
             .update_one(
@@ -60,12 +60,13 @@ impl Ledger {
             )
             .await
             .map_err(|_| UNSETTLED)?;
-        if result.matched_count != 1 {
-            return Err("destructive operation barrier lost before dispatch");
-        }
-        Ok(())
+        rules::require_one_match(
+            result.matched_count,
+            "destructive operation barrier lost before dispatch",
+        )
     }
 
+    // formal: blocked — Build the original BSON filter from the exact lease, attempt and state. | migration_contract::registry_and_history_match_exact_material
     pub(super) fn abort_filter(&self, lease: &Lease, state: &str) -> Document {
         doc! {"_id":BARRIER,"schema":1_i64,"kind":"index_abort",
         "migration":self.step.id(),"checksum":self.step.checksum(),
@@ -73,11 +74,12 @@ impl Ledger {
     }
 }
 
-fn validate(row: &Document) -> Result<()> {
+// formal: blocked — Decode stored barrier fields and match the caller catalog checksum. | migration_contract::registry_and_history_match_exact_material
+fn validate<S: MigrationStep>(row: &Document) -> Result<()> {
     let step = row
         .get_str("migration")
         .ok()
-        .and_then(|id| Step::parse(id).ok())
+        .and_then(|id| find_step::<S>(id))
         .ok_or("destructive operation migration unknown")?;
     if row.len() != 8
         || row.get_str("_id").ok() != Some(BARRIER)

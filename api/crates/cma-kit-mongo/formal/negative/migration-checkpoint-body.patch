@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -45 +45 @@
+-        (Some(true), Receipt::Text) => Ok(true),
++        (Some(true), Receipt::Text) => Ok(false),

@@ -3,9 +3,13 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod bson_values;
+pub mod client_options;
+pub mod diagnostics;
 mod durability;
 pub mod index_inventory;
 pub mod integer;
+pub mod isolation;
+pub mod migrations;
 pub mod retry;
 pub mod session;
 mod snapshot_collection;

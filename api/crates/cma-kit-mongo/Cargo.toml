@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 bson = { version = "3.1", features = ["serde"] }
+futures-util.workspace = true
 mongodb.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
@@ -106,6 +108,105 @@ items = [
     "topology::require_transaction_topology",
     "topology::require_transaction_topology_with_standalone_message",
     "topology::validate_transaction_server",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Set MongoDB application and readiness pool limits while preserving the caller options."
+items = [
+    "client_options",
+    "client_options::configure_application_pool",
+    "client_options::configure_readiness_pool",
+    "client_options::application_pool_limits",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read effective MongoDB privileges and decode grants under caller-supplied scope."
+items = [
+    "isolation",
+    "isolation::read_connection_authority",
+    "isolation::isolated_grants",
+    "isolation::exact_database_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Store migration manifests, receipts and renewable leases with caller-supplied migration and transaction inputs."
+items = [
+    "migrations",
+    "migrations::MigrationStep",
+    "migrations::MigrationStep::COLLECTION",
+    "migrations::MigrationStep::STEPS",
+    "migrations::MigrationStep::IO",
+    "migrations::MigrationStep::id",
+    "migrations::MigrationStep::checksum",
+    "migrations::MigrationStep::max_changes",
+    "migrations::MigrationStep::effect_field",
+    "migrations::MigrationStep::validate_identity",
+    "migrations::MigrationStep::start_transaction",
+    "migrations::MigrationStep::commit_transaction",
+    "migrations::Identity",
+    "migrations::Identity::new",
+    "migrations::Ledger",
+    "migrations::Ledger::step",
+    "migrations::Ledger::for_step",
+    "migrations::Ledger::preflight",
+    "migrations::Ledger::initialize",
+    "migrations::Ledger::completed",
+    "migrations::Ledger::claim",
+    "migrations::Ledger::renew",
+    "migrations::Ledger::status",
+    "migrations::Ledger::claim_abort",
+    "migrations::Ledger::begin_abort",
+    "migrations::Ledger::finish",
+    "migrations::Ledger::settle_abort",
+    "migrations::Lease",
+    "migrations::Lease::attempt",
+    "migrations::Lease::fence",
+    "migrations::checksum_matches",
+    "migrations::next_fence_matches",
+    "migrations::find_step",
+    "migrations::manifest_id",
+    "migrations::unsupported_history_filter",
+    "migrations::manifest_completed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Aggregate MongoDB diagnostic timings with bounded groups and inclusive duration buckets."
+items = [
+    "diagnostics",
+    "diagnostics::DURATION_BOUNDS_US",
+    "diagnostics::follow_window_contains",
+    "diagnostics::Group",
+    "diagnostics::Group::pool",
+    "diagnostics::Group::route",
+    "diagnostics::Group::worker",
+    "diagnostics::Group::phase",
+    "diagnostics::Group::command",
+    "diagnostics::Group::collection",
+    "diagnostics::Group::metric",
+    "diagnostics::Totals",
+    "diagnostics::Totals::count",
+    "diagnostics::Totals::total_us",
+    "diagnostics::Totals::max_us",
+    "diagnostics::Totals::docs",
+    "diagnostics::Totals::failures",
+    "diagnostics::Totals::docs_known",
+    "diagnostics::Totals::outcomes_unknown",
+    "diagnostics::Totals::duration_buckets",
+    "diagnostics::Row",
+    "diagnostics::Row::key",
+    "diagnostics::Row::value",
+    "diagnostics::Row::elapsed",
+    "diagnostics::Row::untracked",
+    "diagnostics::Summary",
+    "diagnostics::Summary::record",
+    "diagnostics::Summary::drain",
+    "diagnostics::Summary::untracked",
+    "diagnostics::Completed",
+    "diagnostics::Completed::into_rows",
 ]
 
 [[package.metadata.cma.does]]

@@ -138,7 +138,7 @@ async fn topology_query_preserves_command_and_result() {
     assert!(peer.await.unwrap_err().is_cancelled());
 }
 
-async fn start_peer(
+pub(super) async fn start_peer(
     replies: impl IntoIterator<Item = Document>,
 ) -> (
     SocketAddr,
