@@ -24,6 +24,8 @@ mod conversation_reopen_fence;
 mod conversation_terminal_text;
 #[path = "boundary/queued_cancellation_fence.rs"]
 mod queued_cancellation_fence;
+#[path = "boundary/retirement_command_settlement.rs"]
+mod retirement_command_settlement;
 #[path = "boundary/segment_indexed_turn.rs"]
 mod segment_indexed_turn;
 #[path = "boundary/segment_output_page.rs"]
