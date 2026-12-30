@@ -669,13 +669,25 @@ fn residue_holds_completion_on_every_nonempty_class_or_missing_key_time() {
     residue.homes.clear();
     residue.records.insert("sandboxes".into(), 1);
     assert!(!residue.is_zero());
+    use cma_account::worker_policy::residue_class_names;
+    assert_eq!(
+        residue_class_names(
+            &[("agents", 1), ("comments", 0), ("documents", 3)],
+            2,
+            1,
+            0,
+            false
+        ),
+        ["agents", "documents", "objects", "homes", "keys"]
+    );
+    assert_eq!(residue_class_names(&[], 0, 0, 0, true), Vec::<&str>::new());
 }
 
 #[test]
 fn completion_scrubs_each_personal_inventory_without_losing_aggregate_counts() {
     use cma_account::deletion::{
-        AccountDeletion, AccountDeletionId, AccountDeletionStatus, ErasureInventory, ErasureStep,
-        KeyReceipt, ResidueReport,
+        AccountDeletion, AccountDeletionId, AccountDeletionStatus, ErasureBlock, ErasureEventKind,
+        ErasureInventory, ErasureStep, KeyReceipt, ResidueReport, StepProgress,
     };
     use cma_types::SubjectId;
     use std::time::Duration;
@@ -691,6 +703,13 @@ fn completion_scrubs_each_personal_inventory_without_losing_aggregate_counts() {
         .claim("worker", at, Duration::from_secs(60))
         .unwrap();
     account.step = ErasureStep::VerifyNoResidue;
+    account.steps.push(StepProgress {
+        step: ErasureStep::Inventory,
+        completed_at: at.into(),
+        counts: [("sandboxes".into(), 2)].into(),
+    });
+    account.work.attempts = 3;
+    account.block = Some(ErasureBlock::BillingSettlementPending);
     account.residue = Some(ResidueReport {
         keys: KeyReceipt {
             remaining: 0,
@@ -712,10 +731,46 @@ fn completion_scrubs_each_personal_inventory_without_losing_aggregate_counts() {
         pending_key_ids: vec!["pending-key".into()],
         counts: [("objects".into(), 7)].into(),
     };
-    account
+    let completion = account
         .complete(fence, at, Duration::from_secs(172_800))
         .unwrap();
     assert_eq!(account.status, AccountDeletionStatus::Completed);
+    assert_eq!(account.step, ErasureStep::VerifyNoResidue);
+    assert_eq!(account.requested_at, at);
+    assert_eq!(account.deadline_at, "2026-01-08T00:00:00Z");
+    assert_eq!((account.revision, account.event_seq), (3, 3));
+    assert_eq!(account.work.attempts, 3);
+    assert_eq!(account.work.next_fence, 2);
+    assert_eq!(account.work.ready_at, at);
+    assert_eq!(
+        account.steps,
+        [
+            StepProgress {
+                step: ErasureStep::Inventory,
+                completed_at: at.into(),
+                counts: [("sandboxes".into(), 2)].into(),
+            },
+            StepProgress {
+                step: ErasureStep::VerifyNoResidue,
+                completed_at: at.into(),
+                counts: Default::default(),
+            },
+        ]
+    );
+    assert_eq!(completion.deletion_id, account.id);
+    assert_eq!(completion.seq, 3);
+    assert_eq!(completion.at, at);
+    assert_eq!(completion.step, ErasureStep::VerifyNoResidue);
+    assert_eq!(
+        completion.kind,
+        ErasureEventKind::Completed {
+            counts: Default::default()
+        }
+    );
+    assert_eq!(
+        account.residue.as_ref().unwrap().keys.empty_at.as_deref(),
+        Some(at)
+    );
     assert_eq!(account.subject, None);
     assert_eq!(account.active_subject_hash, None);
     assert_eq!(account.block, None);
@@ -856,6 +911,32 @@ fn durable_receipt_rejects_foreign_lease_and_event() {
         Some("active")
     );
     assert_eq!(existing_erasure_receipt::<&str>(None, None), None);
+
+    use cma_account::store_policy::{
+        plan_receipt_readback, receipt_lease_time, receipt_write_authority, ReceiptLeaseTime,
+        ReceiptReadback,
+    };
+    assert!(receipt_write_authority(true, Some("prior"), None));
+    assert!(!receipt_write_authority(false, Some("prior"), None));
+    assert!(receipt_write_authority(false, Some("prior"), Some("prior")));
+    assert_eq!(receipt_lease_time(false, None), ReceiptLeaseTime::Malformed);
+    assert_eq!(
+        receipt_lease_time(true, Some(false)),
+        ReceiptLeaseTime::Stale
+    );
+    assert_eq!(receipt_lease_time(true, Some(true)), ReceiptLeaseTime::Live);
+    assert_eq!(
+        plan_receipt_readback(false, Some("progress")),
+        ReceiptReadback::Different
+    );
+    assert_eq!(
+        plan_receipt_readback(true, Some("progress")),
+        ReceiptReadback::ReadProgress("progress")
+    );
+    assert_eq!(
+        plan_receipt_readback(true, None::<&str>),
+        ReceiptReadback::ExactWithoutProgress
+    );
 }
 
 #[test]
@@ -958,4 +1039,510 @@ async fn worker_steps_persist_the_observed_whole_second() {
                 .unwrap()
                 .as_secs()
     );
+}
+
+#[tokio::test]
+async fn receipt_lookup_prefers_active_then_time_then_id() {
+    use cma_account::store_policy::receipt_rank;
+    let active = receipt_rank(true, "2026-01-01T00:00:00Z", "receipt-1");
+    let completed = receipt_rank(false, "2026-12-31T00:00:00Z", "receipt-9");
+    let newer = receipt_rank(true, "2026-01-02T00:00:00Z", "receipt-1");
+    let greater_id = receipt_rank(true, "2026-01-02T00:00:00Z", "receipt-2");
+    assert_eq!(active, (true, "2026-01-01T00:00:00Z", "receipt-1"));
+    assert!(completed < active && active < newer && newer < greater_id);
+
+    use cma_account::deletion::{
+        AccountDeletionId, AccountDeletionStore, ErasureCheckpoint, ErasureCompletionEvidence,
+        ErasureStep, KeyReceipt, MemoryAccountDeletionStore, ResidueReport,
+    };
+    use cma_types::SubjectId;
+    use std::time::Duration;
+
+    async fn finish_requested(store: &MemoryAccountDeletionStore) -> AccountDeletionId {
+        let at = "2099-01-01T00:00:00Z";
+        let mut record = store
+            .claim_due("worker", at, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .unwrap();
+        let id = record.id.clone();
+        let expected = record.revision;
+        let lease = record.work.lease.clone().unwrap();
+        record.step = ErasureStep::VerifyNoResidue;
+        record.residue = Some(ResidueReport {
+            keys: KeyReceipt {
+                remaining: 0,
+                empty_at: Some(at.into()),
+            },
+            ..ResidueReport::default()
+        });
+        let event = record
+            .complete(lease.fence, at, Duration::from_secs(86_400))
+            .unwrap();
+        let evidence = serde_json::to_string(&ErasureCompletionEvidence {
+            receipt_id: id.as_str().into(),
+            sandbox_ids_sha256: "a".repeat(64),
+            started_at_ms: 1_000,
+            deadline_at_ms: 121_000,
+            deadline_reached_at_ms: 121_000,
+            qualified_minimum_ms: 120_000,
+            fence_recheck_new_rows: 0,
+        })
+        .unwrap();
+        store
+            .commit(
+                record,
+                vec![event],
+                expected,
+                Some(&lease.token),
+                Some(ErasureCheckpoint(evidence)),
+            )
+            .await
+            .unwrap();
+        id
+    }
+
+    let store = MemoryAccountDeletionStore::default();
+    let owner = SubjectId::new("owner");
+    let requested_at = "2001-02-03T00:00:00Z";
+    let first = store
+        .request(&owner, "erase-one", requested_at)
+        .await
+        .unwrap()
+        .id;
+    assert_eq!(finish_requested(&store).await, first);
+    let second = store
+        .request(&owner, "erase-two", requested_at)
+        .await
+        .unwrap()
+        .id;
+    assert_eq!(finish_requested(&store).await, second);
+    let latest_tombstone = store.latest(&owner).await.unwrap().unwrap();
+    assert_eq!(latest_tombstone.id, std::cmp::max(first.clone(), second));
+
+    let active = store
+        .request(&owner, "erase-three", "2001-02-01T00:00:00Z")
+        .await
+        .unwrap();
+    store
+        .request(
+            &SubjectId::new("other"),
+            "erase-four",
+            "2001-02-04T00:00:00Z",
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.latest(&owner).await.unwrap(), Some(active.clone()));
+    assert_eq!(store.active(&owner).await.unwrap(), Some(active));
+    assert_eq!(
+        store
+            .request(&owner, "erase-one", requested_at)
+            .await
+            .unwrap()
+            .id,
+        first
+    );
+}
+
+#[tokio::test]
+async fn worker_refusal_keeps_its_inventory_and_checkpoint() {
+    use cma_account::deletion::{
+        AccountDeletion, AccountDeletionStatus, AccountDeletionStore, AccountErasureEffects,
+        AccountErasureWorker, ErasureBlock, ErasureCheckpoint, ErasureFailure, ErasureInventory,
+        ErasureStep, ErasureTick, MemoryAccountDeletionStore, StepOutcome,
+    };
+    use cma_types::SubjectId;
+    use std::{sync::Arc, time::Duration};
+
+    struct Refusal;
+
+    #[async_trait::async_trait]
+    impl AccountErasureEffects for Refusal {
+        async fn run(
+            &self,
+            _: &AccountDeletion,
+            step: ErasureStep,
+        ) -> Result<StepOutcome, ErasureFailure> {
+            assert_eq!(step, ErasureStep::Inventory);
+            Ok(StepOutcome::Refused {
+                inventory: ErasureInventory {
+                    sandboxes: vec!["sandbox-owned".into()],
+                    ..ErasureInventory::default()
+                },
+                reason: ErasureBlock::BillingSettlementPending,
+                checkpoint: Some(ErasureCheckpoint("owed".into())),
+            })
+        }
+    }
+
+    let store = Arc::new(MemoryAccountDeletionStore::default());
+    let deletion = store
+        .request(&SubjectId::new("owner"), "erase", "1970-01-01T00:00:01Z")
+        .await
+        .unwrap();
+    let worker = AccountErasureWorker::new(
+        store.clone(),
+        Arc::new(Refusal),
+        "worker",
+        Duration::from_secs(60),
+        Duration::from_secs(86_400),
+    );
+    assert_eq!(
+        worker.tick().await.unwrap(),
+        ErasureTick::Committed(deletion.id.clone())
+    );
+    let blocked = store.get(&deletion.id).await.unwrap().unwrap();
+    assert_eq!(blocked.status, AccountDeletionStatus::Blocked);
+    assert_eq!(blocked.block, Some(ErasureBlock::BillingSettlementPending));
+    assert_eq!(blocked.step, ErasureStep::Inventory);
+    assert_eq!(blocked.inventory.sandboxes, ["sandbox-owned"]);
+    assert!(store
+        .committed(&blocked, Some(&ErasureCheckpoint("owed".into())))
+        .await
+        .unwrap());
+    assert!(!store
+        .committed(&blocked, Some(&ErasureCheckpoint("different".into())))
+        .await
+        .unwrap());
+}
+
+#[test]
+fn worker_renewal_classifies_store_conflict_without_accepting_it() {
+    use cma_account::worker_policy::{plan_renewal, RenewalPlan};
+    assert_eq!(
+        plan_renewal::<u64, &str>(false, Err(("stale", true, false))),
+        RenewalPlan::Lost
+    );
+    assert_eq!(
+        plan_renewal::<u64, &str>(true, Err(("conflict", false, true))),
+        RenewalPlan::Lost
+    );
+    assert_eq!(
+        plan_renewal::<u64, &str>(false, Err(("conflict", false, true))),
+        RenewalPlan::Refused("conflict")
+    );
+    assert_eq!(
+        plan_renewal::<u64, &str>(true, Err(("unknown", false, false))),
+        RenewalPlan::Refused("unknown")
+    );
+    assert_eq!(
+        plan_renewal::<u64, &str>(true, Ok(12)),
+        RenewalPlan::Continue(12)
+    );
+}
+
+#[test]
+fn retirement_qualification_requires_exact_retained_authority() {
+    use cma_account::retirement_policy::{
+        late_credential_discovery_allowed, late_credential_issuance_allowed,
+        plan_retirement_credential_action, plan_retirement_parent, plan_retirement_reference,
+        retirement_seal_permission, RetirementAdmission, RetirementCredentialAction,
+        RetirementCredentialObservation, RetirementParent, RetirementReference,
+        RetirementReferenceAction,
+    };
+    assert_eq!(
+        plan_retirement_parent::<&str>(None, 7),
+        RetirementAdmission::Ready
+    );
+    for (custody_ready, shard, expected) in [
+        (true, Some(7), RetirementAdmission::CheckSeal("lease-7")),
+        (false, Some(7), RetirementAdmission::Blocked),
+        (true, Some(8), RetirementAdmission::Blocked),
+        (true, None, RetirementAdmission::Blocked),
+    ] {
+        assert_eq!(
+            plan_retirement_parent(
+                Some(RetirementParent {
+                    lease: "lease-7",
+                    custody_ready,
+                    shard
+                }),
+                7
+            ),
+            expected,
+        );
+    }
+    assert!(late_credential_discovery_allowed(true, false, false, 0));
+    assert!(!late_credential_discovery_allowed(true, false, true, 0));
+    assert!(!late_credential_discovery_allowed(true, false, false, 1));
+    assert!(late_credential_issuance_allowed(true, "owner", "owner"));
+    assert!(!late_credential_issuance_allowed(true, "foreign", "owner"));
+    assert!(!late_credential_issuance_allowed(false, "owner", "owner"));
+    assert_eq!(retirement_seal_permission(false, "refused-lease"), None);
+    assert_eq!(retirement_seal_permission(true, "lease-7"), Some("lease-7"));
+    assert_eq!(
+        plan_retirement_credential_action(RetirementCredentialObservation::LateKey(Some("late"))),
+        RetirementCredentialAction::ReadSealThenSchedule("late")
+    );
+    assert_eq!(
+        plan_retirement_credential_action(RetirementCredentialObservation::ScheduledSupplement(
+            Some("written")
+        )),
+        RetirementCredentialAction::Deferred,
+    );
+    assert_eq!(
+        plan_retirement_credential_action::<&str>(
+            RetirementCredentialObservation::ScheduledSupplement(None)
+        ),
+        RetirementCredentialAction::Blocked,
+    );
+    assert_eq!(
+        plan_retirement_reference::<&str>(RetirementReference::Adopted {
+            prepared_adoption: false,
+            settled: Some(true)
+        }),
+        RetirementReferenceAction::Blocked,
+    );
+    assert_eq!(
+        plan_retirement_reference::<&str>(RetirementReference::Adopted {
+            prepared_adoption: true,
+            settled: None
+        }),
+        RetirementReferenceAction::ReadAdopted,
+    );
+    assert_eq!(
+        plan_retirement_reference(RetirementReference::Supplemental {
+            keys: Some("late"),
+            settled: None
+        }),
+        RetirementReferenceAction::ReadSupplemental("late"),
+    );
+    assert_eq!(
+        plan_retirement_reference(RetirementReference::Supplemental {
+            keys: Some("late"),
+            settled: Some(false)
+        }),
+        RetirementReferenceAction::Blocked,
+    );
+    assert_eq!(
+        plan_retirement_reference(RetirementReference::Supplemental {
+            keys: Some("late"),
+            settled: Some(true)
+        }),
+        RetirementReferenceAction::Cleared,
+    );
+}
+
+#[test]
+fn deletion_audit_removes_exactly_the_three_sandbox_ids() {
+    use cma_account::deletion::{
+        AccountDeletion, AccountDeletionId, ErasureBlock, ErasureEventKind,
+    };
+    use cma_types::SubjectId;
+
+    let at = "2001-02-03T04:05:06Z";
+    let deletion = AccountDeletion::request(
+        AccountDeletionId("acd_00000000000000000000000000000001".into()),
+        SubjectId::new("owner"),
+        at,
+    )
+    .unwrap();
+    let id = "sbx-fixture";
+    let digest = "32b79adc0b1ea3d578ce29df32cd43e5e42914134a87f7dda6c28557e4911c17";
+    for (source, expected) in [
+        (
+            ErasureBlock::RetirementArchiveHold {
+                sandbox_id: id.into(),
+            },
+            ErasureBlock::RetirementArchiveHold {
+                sandbox_id: digest.into(),
+            },
+        ),
+        (
+            ErasureBlock::SandboxRetirementFailed {
+                sandbox_id: id.into(),
+            },
+            ErasureBlock::SandboxRetirementFailed {
+                sandbox_id: digest.into(),
+            },
+        ),
+        (
+            ErasureBlock::HomeNotFinal {
+                sandbox_id: id.into(),
+            },
+            ErasureBlock::HomeNotFinal {
+                sandbox_id: digest.into(),
+            },
+        ),
+        (
+            ErasureBlock::CorruptRecord {
+                collection: id.into(),
+            },
+            ErasureBlock::CorruptRecord {
+                collection: id.into(),
+            },
+        ),
+    ] {
+        let event = deletion.current_event(at, ErasureEventKind::Blocked { reason: source });
+        assert_eq!(event.kind, ErasureEventKind::Blocked { reason: expected });
+        assert_eq!(
+            event.deletion_id.as_str(),
+            "acd_00000000000000000000000000000001"
+        );
+        assert_eq!(event.seq, 1);
+        assert_eq!(event.at, "2001-02-03T04:05:06Z");
+    }
+}
+
+#[test]
+fn lease_writes_keep_the_exact_work_fields() {
+    use cma_account::deletion::{AccountDeletion, AccountDeletionError, AccountDeletionId};
+    use cma_types::SubjectId;
+    use std::time::Duration;
+
+    let at = "2001-02-03T04:05:06Z";
+    let mut deletion = AccountDeletion::request(
+        AccountDeletionId("acd_00000000000000000000000000000001".into()),
+        SubjectId::new("owner"),
+        at,
+    )
+    .unwrap();
+    assert_eq!(deletion.deadline_at, "2001-02-10T04:05:06Z");
+    assert_eq!(deletion.work.next_fence, 1);
+    assert!(deletion.work.lease.is_none());
+    let initial = deletion.clone();
+    assert_eq!(
+        deletion.claim("worker", at, Duration::ZERO),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(deletion, initial);
+    assert_eq!(
+        deletion.claim("worker", at, Duration::MAX),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(deletion, initial);
+
+    let fence = deletion
+        .claim("exact holder", at, Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(fence, 1);
+    assert_eq!(deletion.work.next_fence, 2);
+    let original = deletion.work.lease.clone().unwrap();
+    assert_eq!(original.holder, "exact holder");
+    assert_eq!(original.expires_at, "2001-02-03T04:05:36Z");
+    assert_eq!((deletion.revision, deletion.event_seq), (2, 2));
+    deletion.renew(fence, at, Duration::from_secs(60)).unwrap();
+    let renewed = deletion.work.lease.as_ref().unwrap();
+    assert_eq!(renewed.fence, 1);
+    assert_eq!(renewed.holder, "exact holder");
+    assert_eq!(renewed.token, original.token);
+    assert_eq!(renewed.expires_at, "2001-02-03T04:06:06Z");
+    assert_eq!((deletion.revision, deletion.event_seq), (3, 2));
+
+    deletion.work.attempts = 3;
+    deletion.defer(fence, at, "2001-02-03T04:05:10Z").unwrap();
+    assert_eq!((deletion.revision, deletion.event_seq), (4, 2));
+    assert_eq!(deletion.work.ready_at, "2001-02-03T04:05:10Z");
+    assert_eq!(deletion.work.attempts, 3);
+    assert_eq!(deletion.work.next_fence, 2);
+    assert!(deletion.work.lease.is_none());
+}
+
+#[test]
+fn event_receipt_uses_exact_key_schema_and_expiry() {
+    use cma_account::deletion::{
+        AccountDeletionError, AccountDeletionId, ErasureEvent, ErasureEventKind, ErasureStep,
+    };
+    use cma_account::receipts::event_document;
+    use mongodb::bson::DateTime;
+
+    let event = ErasureEvent {
+        deletion_id: AccountDeletionId("acd_01234567890123456789012345678901".into()),
+        seq: i64::MAX as u64,
+        at: "2001-02-03T04:05:06Z".into(),
+        step: ErasureStep::Inventory,
+        kind: ErasureEventKind::Started,
+    };
+    let expired = event_document(&event, Some("1970-01-02T00:00:00Z"), 8).unwrap();
+    assert_eq!(
+        expired.get_str("_id").unwrap(),
+        "acd_01234567890123456789012345678901:09223372036854775807"
+    );
+    assert_eq!(expired.get_i64("document_schema_version").unwrap(), 8);
+    assert_eq!(
+        expired.get_datetime("expire_at").unwrap(),
+        &DateTime::from_millis(86_400_000)
+    );
+    assert_eq!(expired.get_str("at").unwrap(), "2001-02-03T04:05:06Z");
+    let no_expiry = event_document(
+        &ErasureEvent {
+            seq: 7,
+            ..event.clone()
+        },
+        None,
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        no_expiry.get_str("_id").unwrap(),
+        "acd_01234567890123456789012345678901:00000000000000000007"
+    );
+    assert!(!no_expiry.contains_key("expire_at"));
+    assert_eq!(
+        event_document(&event, Some("not-a-time"), 8),
+        Err(AccountDeletionError::Invalid)
+    );
+}
+
+#[test]
+fn lease_and_audit_keep_the_existing_serde_layout() {
+    use cma_account::deletion::{ErasureBlock, ErasureFailureCode, ErasureLease, ErasureWork};
+    use serde_json::json;
+
+    let without_lease = json!({"ready_at": "due", "attempts": 3, "next_fence": 8});
+    let idle: ErasureWork = serde_json::from_value(without_lease.clone()).unwrap();
+    assert!(idle.lease.is_none());
+    assert_eq!(serde_json::to_value(idle).unwrap(), without_lease);
+
+    let with_lease = json!({
+        "ready_at": "due", "attempts": 3, "next_fence": 8,
+        "lease": {"holder": "holder", "fence": 7, "token": "token", "expires_at": "deadline"}
+    });
+    let claimed: ErasureWork = serde_json::from_value(with_lease.clone()).unwrap();
+    assert_eq!(claimed.lease.as_ref().unwrap().fence, 7);
+    assert_eq!(serde_json::to_value(claimed).unwrap(), with_lease);
+    assert!(serde_json::from_value::<ErasureLease>(
+        json!({"holder": "holder", "fence": 7, "token": "token", "expires_at": "deadline", "other": true})
+    ).unwrap_err().to_string().contains("unknown field"));
+
+    for (reason, wire) in [
+        (
+            ErasureBlock::CapacityExceeded {
+                class: "records".into(),
+                limit: 2,
+            },
+            json!({"kind": "capacity_exceeded", "class": "records", "limit": 2}),
+        ),
+        (
+            ErasureBlock::RetainedReferencePending {
+                collection: "documents".into(),
+            },
+            json!({"kind": "retained_reference_pending", "collection": "documents"}),
+        ),
+        (
+            ErasureBlock::HomeNotFinal {
+                sandbox_id: "sandbox".into(),
+            },
+            json!({"kind": "home_not_final", "sandbox_id": "sandbox"}),
+        ),
+        (
+            ErasureBlock::ObjectStoreRefused {
+                reason: ErasureFailureCode::RateLimited,
+            },
+            json!({"kind": "object_store_refused", "reason": "rate_limited"}),
+        ),
+        (
+            ErasureBlock::ResidueFound {
+                classes: vec!["homes".into(), "keys".into()],
+            },
+            json!({"kind": "residue_found", "classes": ["homes", "keys"]}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&reason).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<ErasureBlock>(wire).unwrap(),
+            reason
+        );
+    }
+    assert!(serde_json::from_value::<ErasureBlock>(json!({"kind": "unknown"})).is_err());
 }

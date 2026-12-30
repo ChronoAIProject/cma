@@ -1,8 +1,10 @@
 //! Durable account deletion state and the erasure worker.
+mod audit_wire;
 mod memory;
 mod model;
 mod ports;
 mod types;
+mod work_wire;
 mod worker;
 
 pub use memory::MemoryAccountDeletionStore;

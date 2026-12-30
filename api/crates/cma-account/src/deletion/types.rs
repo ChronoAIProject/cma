@@ -63,79 +63,16 @@ pub enum AccountDeletionStatus {
     Blocked,
     Completed,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ErasureFailureCode {
-    Unavailable,
-    RateLimited,
-    PermissionDenied,
-    Unsupported,
-    InvalidResponse,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ErasureBlock {
-    OwnerAuthorityUnavailable,
-    /// Permanent bounded-input refusal; isolate the attributed cohort member.
-    CapacityExceeded {
-        class: String,
-        limit: u64,
-    },
-    /// The attributed record requires repair of its ownership evidence.
-    CorruptRecord {
-        collection: String,
-    },
-    /// Retained reference refusal accepted when reading persisted receipts and events.
-    RetainedReferencePending {
-        collection: String,
-    },
-    /// A reference that requires identity redaction before account erasure can proceed.
-    IdentityRedactionPending {
-        collection: String,
-    },
-    RetirementArchiveHold {
-        sandbox_id: String,
-    },
-    SandboxRetirementFailed {
-        sandbox_id: String,
-    },
-    HomeNotFinal {
-        sandbox_id: String,
-    },
-    ObjectStoreRefused {
-        reason: ErasureFailureCode,
-    },
-    BillingSettlementPending,
-    /// A name from the static erasure catalog, never caller-supplied text.
-    UnsupportedResidue {
-        collection: String,
-    },
-    /// Static residue class names supplied by the reconciler.
-    ResidueFound {
-        classes: Vec<String>,
-    },
-    /// The record engine needs operator intervention for the whole cohort,
-    /// such as a missing or mismatched transaction drain qualification. A
-    /// static reason name, never caller-supplied text.
-    CohortInterventionRequired {
-        reason: String,
-    },
-}
+pub use crate::audit_policy::{ErasureBlock, ErasureFailureCode};
+
 impl ErasureBlock {
-    pub(super) fn for_audit(&self) -> Self {
-        let hash = |id: &str| cma_documents::document_artifacts::digest(id.as_bytes());
-        match self {
-            Self::RetirementArchiveHold { sandbox_id } => Self::RetirementArchiveHold {
-                sandbox_id: hash(sandbox_id),
-            },
-            Self::SandboxRetirementFailed { sandbox_id } => Self::SandboxRetirementFailed {
-                sandbox_id: hash(sandbox_id),
-            },
-            Self::HomeNotFinal { sandbox_id } => Self::HomeNotFinal {
-                sandbox_id: hash(sandbox_id),
-            },
-            other => other.clone(),
+    // formal: blocked — The digest library supplies the SHA-256 value for the exact identity selected by audit_policy::audit_subject. The write uses audit_policy::replace_audit_subject. | deletion_audit_removes_exactly_the_three_sandbox_ids
+    pub(super) fn for_audit(mut self) -> Self {
+        if let Some(id) = crate::audit_policy::audit_subject(&self) {
+            let digest = cma_documents::document_artifacts::digest(id.as_bytes());
+            crate::audit_policy::replace_audit_subject(&mut self, digest);
         }
+        self
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -163,23 +100,7 @@ pub enum AccountDeletionError {
     #[error("account deletion store unavailable: {0}")]
     Store(String),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ErasureLease {
-    pub holder: String,
-    pub fence: u64,
-    pub token: String,
-    pub expires_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ErasureWork {
-    pub ready_at: String,
-    pub attempts: u32,
-    pub next_fence: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease: Option<ErasureLease>,
-}
+pub use crate::work_policy::{ErasureLease, ErasureWork};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ErasureInventory {

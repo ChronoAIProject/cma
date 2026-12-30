@@ -1,15 +1,17 @@
 //! BSON filters for account-owned Sandbox claims and retained Channel records.
 
 use crate::erasure::{channel_marker_fields, retained_channel_marker};
+use crate::retirement_policy::sandbox_claim_exclusion;
 use mongodb::bson::{doc, Document};
 
 /// Persisted marker that gives the account erasure worker custody of a sandbox.
-pub const SANDBOX_CLAIM_FIELD: &str = "account_erasure_claim_v1";
+pub use crate::retirement_policy::SANDBOX_CLAIM_FIELD;
 
 /// Apply the ordinary sweep's exclusion of account-owned sandbox claims.
-// Proof open — The BSON filter uses the account-owned claim key. Its exact filter replacement is covered by a boundary test and still needs a contract.
+// formal: blocked — BSON Document insertion interprets the exact field, operator and value from retirement_policy::sandbox_claim_exclusion. | channel_markers_hold_removal_even_when_null
 pub fn without_sandbox_claim(mut filter: mongodb::bson::Document) -> mongodb::bson::Document {
-    filter.insert(SANDBOX_CLAIM_FIELD, mongodb::bson::doc! {"$exists": false});
+    let (field, operator, value) = sandbox_claim_exclusion();
+    filter.insert(field, doc! {operator: value});
     filter
 }
 

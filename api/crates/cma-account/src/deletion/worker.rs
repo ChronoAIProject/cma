@@ -7,7 +7,8 @@
 //! next claim repeats them.
 use super::*;
 use crate::worker_policy::{
-    plan_final_scan, plan_worker_commit, plan_worker_publication, FinalScan, WorkerCommit,
+    plan_final_scan, plan_renewal, plan_step_effect, plan_worker_commit, plan_worker_publication,
+    residue_class_names, EffectPlan, EffectResult, FinalScan, RenewalPlan, WorkerCommit,
     WorkerPublication,
 };
 use std::{
@@ -157,21 +158,24 @@ impl AccountErasureWorker {
                 () = tokio::time::sleep(period) => {
                     let expected = deletion.revision;
                     let mut renewed = deletion.clone();
-                    match renewed.renew(lease.fence, &crate::now_rfc3339(), self.lease) {
-                        Ok(()) => {}
-                        Err(AccountDeletionError::StaleFence) => return Ok(None),
-                        Err(error) => return Err(error),
+                    let planned = renewed
+                        .renew(lease.fence, &crate::now_rfc3339(), self.lease)
+                        .map_err(renewal_error);
+                    match plan_renewal(false, planned) {
+                        RenewalPlan::Continue(()) => {}
+                        RenewalPlan::Lost => return Ok(None),
+                        RenewalPlan::Refused(error) => return Err(error),
                     }
-                    match self
+                    let committed = self
                         .store
                         .commit(renewed.clone(), Vec::new(), expected, Some(&lease.token), None)
                         .await
-                    {
-                        Ok(()) => *deletion = renewed,
-                        Err(AccountDeletionError::StaleFence | AccountDeletionError::Conflict) => {
-                            return Ok(None)
-                        }
-                        Err(error) => return Err(error),
+                        .map(|()| renewed)
+                        .map_err(renewal_error);
+                    match plan_renewal(true, committed) {
+                        RenewalPlan::Continue(renewed) => *deletion = renewed,
+                        RenewalPlan::Lost => return Ok(None),
+                        RenewalPlan::Refused(error) => return Err(error),
                     }
                 }
             }
@@ -187,29 +191,41 @@ impl AccountErasureWorker {
         outcome: Result<StepOutcome, ErasureFailure>,
     ) -> Result<(Vec<ErasureEvent>, Option<ErasureCheckpoint>), AccountDeletionError> {
         let at = crate::now_rfc3339();
-        let event = match outcome {
+        let observed = match outcome {
             Ok(StepOutcome::Inventoried {
                 inventory,
                 counts,
                 checkpoint,
-            }) if step != ErasureStep::VerifyNoResidue => {
-                deletion.inventory = inventory;
-                return Ok((vec![deletion.advance(fence, &at, counts)?], checkpoint));
-            }
+            }) => EffectResult::Inventoried((inventory, counts, checkpoint)),
             Ok(StepOutcome::Progressed {
                 inventory,
                 retry_after,
                 checkpoint,
-            }) => {
+            }) => EffectResult::Progressed((inventory, retry_after, checkpoint)),
+            Ok(StepOutcome::Verified {
+                residue,
+                checkpoint,
+            }) => EffectResult::Verified((residue, checkpoint)),
+            Ok(StepOutcome::Refused {
+                inventory,
+                reason,
+                checkpoint,
+            }) => EffectResult::Refused((inventory, reason, checkpoint)),
+            Err(ErasureFailure::Transient { reason }) => EffectResult::Transient(reason),
+            Err(ErasureFailure::Blocked { reason }) => EffectResult::Blocked(reason),
+        };
+        let event = match plan_step_effect(step == ErasureStep::VerifyNoResidue, observed) {
+            EffectPlan::SaveInventoryThenAdvance((inventory, counts, checkpoint)) => {
+                deletion.inventory = inventory;
+                return Ok((vec![deletion.advance(fence, &at, counts)?], checkpoint));
+            }
+            EffectPlan::SaveInventoryThenDefer((inventory, retry_after, checkpoint)) => {
                 deletion.inventory = inventory;
                 let until = crate::rfc3339_at(SystemTime::now() + retry_after);
                 deletion.defer(fence, &at, &until)?;
                 return Ok((Vec::new(), checkpoint));
             }
-            Ok(StepOutcome::Verified {
-                residue,
-                checkpoint,
-            }) if step == ErasureStep::VerifyNoResidue => {
+            EffectPlan::ValidateFinalScan((residue, checkpoint)) => {
                 match plan_final_scan(residue.is_zero(), checkpoint) {
                     FinalScan::Complete(evidence) => {
                         evidence.validate_completion(deletion.id.as_str(), &at)?;
@@ -225,50 +241,49 @@ impl AccountErasureWorker {
                     FinalScan::Invalid => return Err(AccountDeletionError::Invalid),
                 }
             }
-            Ok(StepOutcome::Refused {
-                inventory,
-                reason,
-                checkpoint,
-            }) => {
+            EffectPlan::SaveInventoryThenBlock((inventory, reason, checkpoint)) => {
                 deletion.inventory = inventory;
                 let event = deletion.block(fence, &at, reason)?;
                 return Ok((vec![event], checkpoint));
             }
-            Ok(_) => return Err(AccountDeletionError::Invalid),
-            Err(ErasureFailure::Transient { reason }) => deletion.retry(fence, &at, reason)?,
-            Err(ErasureFailure::Blocked { reason }) => deletion.block(fence, &at, reason)?,
+            EffectPlan::Invalid => return Err(AccountDeletionError::Invalid),
+            EffectPlan::Retry(reason) => deletion.retry(fence, &at, reason)?,
+            EffectPlan::Block(reason) => deletion.block(fence, &at, reason)?,
         };
         Ok((vec![event], None))
     }
 }
 
+fn renewal_error(error: AccountDeletionError) -> (AccountDeletionError, bool, bool) {
+    let stale = error == AccountDeletionError::StaleFence;
+    let conflict = error == AccountDeletionError::Conflict;
+    (error, stale, conflict)
+}
+
 /// The residue classes that keep an erasure from completing.
+// formal: blocked — BTreeMap supplies the ordered collection counts. A parsed clock observation supplies empty-key evidence, and worker_policy::residue_class_names selects the classes. | residue_holds_completion_on_every_nonempty_class_or_missing_key_time
 fn residue_classes(residue: &ResidueReport) -> Vec<String> {
-    let mut classes: Vec<String> = residue
+    let records: Vec<_> = residue
         .records
         .iter()
-        .filter(|(_, count)| **count > 0)
-        .map(|(collection, _)| collection.clone())
+        .map(|(name, count)| (name.as_str(), *count))
         .collect();
-    for (class, present) in [
-        ("objects", residue.objects > 0),
-        ("homes", !residue.homes.is_empty()),
-        (
-            "keys",
-            residue.keys.remaining > 0
-                || residue
-                    .keys
-                    .empty_at
-                    .as_deref()
-                    .and_then(crate::seconds_from_rfc3339)
-                    .is_none(),
-        ),
-    ] {
-        if present {
-            classes.push(class.into());
-        }
-    }
-    classes
+    let empty_key_observed = residue
+        .keys
+        .empty_at
+        .as_deref()
+        .and_then(crate::seconds_from_rfc3339)
+        .is_some();
+    residue_class_names(
+        &records,
+        residue.objects,
+        residue.homes.len(),
+        residue.keys.remaining,
+        empty_key_observed,
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[cfg(test)]

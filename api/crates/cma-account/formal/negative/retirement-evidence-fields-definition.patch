@@ -1,5 +1,8 @@
 --- a/src/erasure_spec.rs
 +++ b/src/erasure_spec.rs
-@@ -100,1 +100,1 @@
+@@ -98,4 +98,4 @@
+
+ pub open spec fn retirement_evidence_fields_rule(result: Seq<&str>) -> bool {
 -    result =~= seq!["retirement_seal", "retirement_expected_debt_groups", "retirement_no_effect_proofs", "retirement_preemption"]
 +    result.len() == 4
+ }

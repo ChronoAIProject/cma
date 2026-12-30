@@ -1,7 +1,11 @@
 //! In-memory implementation for deterministic domain and interface fixtures.
 use super::*;
 use crate::erasure::{admit_erasure_revision, progress_readback_matches, RevisionAdmission};
-use crate::store_policy::{existing_erasure_receipt, receipt_lease_matches, ReceiptLeaseIdentity};
+use crate::store_policy::{
+    existing_erasure_receipt, plan_receipt_readback, receipt_lease_matches, receipt_lease_time,
+    receipt_lookup_matches, receipt_rank, receipt_write_authority, ReceiptLeaseIdentity,
+    ReceiptLeaseTime, ReceiptReadback,
+};
 use crate::SubjectId;
 use async_trait::async_trait;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
@@ -19,6 +23,7 @@ struct State {
 }
 #[async_trait]
 impl AccountDeletionStore for MemoryAccountDeletionStore {
+    // formal: blocked — std::sync::Mutex and BTreeMap lookup read by the exact subject digest and replay-key digest. | durable_receipt_rejects_foreign_lease_and_event
     async fn replay(
         &self,
         subject: &SubjectId,
@@ -28,16 +33,14 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .0
             .lock()
             .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
-        let identity = (
-            subject_hash(subject),
-            cma_documents::document_artifacts::digest(key.as_bytes()),
-        );
+        let identity = (subject_hash(subject), crate::receipts::key_hash(key));
         Ok(state
             .keys
             .get(&identity)
             .and_then(|id| state.records.get(id))
             .cloned())
     }
+    // formal: blocked — Mutex and BTreeMap hold the atomic request writes. store_policy::existing_erasure_receipt orders replay and active reuse, and receipt_lookup_matches checks ownership. | durable_receipt_rejects_foreign_lease_and_event
     async fn request(
         &self,
         subject: &SubjectId,
@@ -49,19 +52,15 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .lock()
             .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
         let hash = subject_hash(subject);
-        let identity = (
-            hash.clone(),
-            cma_documents::document_artifacts::digest(key.as_bytes()),
-        );
+        let identity = (hash.clone(), crate::receipts::key_hash(key));
         let replayed = state
             .keys
             .get(&identity)
             .and_then(|id| state.records.get(id));
         let active = if replayed.is_none() {
-            state
-                .records
-                .values()
-                .find(|record| record.subject_hash == hash && record.is_active())
+            state.records.values().find(|record| {
+                receipt_lookup_matches(&hash, &record.subject_hash, record.is_active(), true)
+            })
         } else {
             None
         };
@@ -77,39 +76,48 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         state.records.insert(record.id.clone(), record.clone());
         Ok(record)
     }
+    // formal: blocked — Mutex and BTreeMap supply receipt candidates to store_policy::receipt_lookup_matches. | receipt_lookup_prefers_active_then_time_then_id
     async fn active(
         &self,
         subject: &SubjectId,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
-        Ok(self
+        let state = self
             .0
             .lock()
-            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        let owner = subject_hash(subject);
+        Ok(state
             .records
             .values()
-            .find(|record| record.subject_hash == subject_hash(subject) && record.is_active())
+            .find(|record| {
+                receipt_lookup_matches(&owner, &record.subject_hash, record.is_active(), true)
+            })
             .cloned())
     }
+    // formal: blocked — Mutex and BTreeMap supply receipt candidates to store_policy::receipt_lookup_matches and receipt_rank. | receipt_lookup_prefers_active_then_time_then_id
     async fn latest(
         &self,
         subject: &SubjectId,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
-        Ok(self
+        let state = self
             .0
             .lock()
-            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        let owner = subject_hash(subject);
+        Ok(state
             .records
             .values()
-            .filter(|record| record.subject_hash == subject_hash(subject))
-            .max_by_key(|record| {
-                (
-                    record.is_active(),
-                    record.requested_at.clone(),
-                    record.id.clone(),
+            .filter(|record| {
+                receipt_lookup_matches(&owner, &record.subject_hash, record.is_active(), false)
+            })
+            .max_by(|left, right| {
+                receipt_rank(left.is_active(), &left.requested_at, left.id.as_str()).cmp(
+                    &receipt_rank(right.is_active(), &right.requested_at, right.id.as_str()),
                 )
             })
             .cloned())
     }
+    // formal: blocked — std::sync::Mutex and BTreeMap read the receipt by the supplied key. | worker_steps_persist_the_observed_whole_second
     async fn get(
         &self,
         id: &AccountDeletionId,
@@ -172,7 +180,11 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             RevisionAdmission::Conflict => return Err(AccountDeletionError::Conflict),
             RevisionAdmission::Invalid => return Err(AccountDeletionError::Invalid),
         }
-        if old.work.lease.as_ref().map(|lease| lease.token.as_str()) != expected_lease_token {
+        if !receipt_write_authority(
+            false,
+            old.work.lease.as_ref().map(|lease| lease.token.as_str()),
+            expected_lease_token,
+        ) {
             return Err(AccountDeletionError::StaleFence);
         }
         if let Some(lease) = &old.work.lease {
@@ -180,11 +192,13 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             #[cfg(test)]
             let observe_time = || state.commit_now.clone().unwrap_or_else(observe_time);
             let now = observe_time();
-            let now = crate::seconds_from_rfc3339(&now).ok_or(AccountDeletionError::Invalid)?;
-            let expires_at = crate::seconds_from_rfc3339(&lease.expires_at)
-                .ok_or(AccountDeletionError::Invalid)?;
-            if old.status != AccountDeletionStatus::Running || expires_at <= now {
-                return Err(AccountDeletionError::StaleFence);
+            let before_expiry = crate::seconds_from_rfc3339(&now).and_then(|observed| {
+                crate::seconds_from_rfc3339(&lease.expires_at).map(|expiry| observed < expiry)
+            });
+            match receipt_lease_time(old.status == AccountDeletionStatus::Running, before_expiry) {
+                ReceiptLeaseTime::Live => {}
+                ReceiptLeaseTime::Stale => return Err(AccountDeletionError::StaleFence),
+                ReceiptLeaseTime::Malformed => return Err(AccountDeletionError::Invalid),
             }
         }
         if let Some(lease) = &deletion.work.lease {
@@ -225,6 +239,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         Ok(())
     }
 
+    // formal: blocked — Mutex and BTreeMap read the receipt and checkpoint. The readback plan and payload/revision equality use proved rules. | worker_refusal_keeps_its_inventory_and_checkpoint
     async fn committed(
         &self,
         intended: &AccountDeletion,
@@ -241,9 +256,12 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
                 .as_deref()
                 .ok_or(AccountDeletionError::Invalid)?;
             expected.validate_completion(intended.id.as_str(), committed_at)?;
-            if state.records.get(&intended.id) != Some(intended) {
+            let ReceiptReadback::ReadProgress(expected) = plan_receipt_readback(
+                state.records.get(&intended.id) == Some(intended),
+                Some(expected),
+            ) else {
                 return Ok(false);
-            }
+            };
             let Some((revision, saved)) = state.checkpoints.get(&intended.id) else {
                 return Ok(false);
             };
@@ -255,20 +273,19 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
                 &saved.0,
             ));
         }
-        Ok(state.records.get(&intended.id) == Some(intended)
-            && checkpoint.is_none_or(|checkpoint| {
-                state
-                    .checkpoints
-                    .get(&intended.id)
-                    .is_some_and(|(revision, saved)| {
-                        progress_readback_matches(
-                            intended.revision,
-                            *revision,
-                            &checkpoint.0,
-                            &saved.0,
-                        )
-                    })
-            }))
+        match plan_receipt_readback(
+            state.records.get(&intended.id) == Some(intended),
+            checkpoint,
+        ) {
+            ReceiptReadback::Different => Ok(false),
+            ReceiptReadback::ExactWithoutProgress => Ok(true),
+            ReceiptReadback::ReadProgress(checkpoint) => Ok(state
+                .checkpoints
+                .get(&intended.id)
+                .is_some_and(|(revision, saved)| {
+                    progress_readback_matches(intended.revision, *revision, &checkpoint.0, &saved.0)
+                })),
+        }
     }
 }
 

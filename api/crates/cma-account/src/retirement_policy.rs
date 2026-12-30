@@ -1,0 +1,170 @@
+//! Ordered admission of a retained Sandbox for account erasure.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("retirement_policy_spec.rs");
+
+/// Evidence available before reading the native retirement seal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementParent<L> {
+    pub lease: L,
+    pub custody_ready: bool,
+    pub shard: Option<i64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementAdmission<L> {
+    Ready,
+    Blocked,
+    CheckSeal(L),
+}
+
+/// A legacy row has no retirement lease. For a native row, preserve the exact lease only after custody and shard checks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_parent_rule(parent, expected_shard, result)))]
+pub fn plan_retirement_parent<L>(
+    parent: Option<RetirementParent<L>>,
+    expected_shard: i64,
+) -> RetirementAdmission<L> {
+    let Some(parent) = parent else {
+        return RetirementAdmission::Ready;
+    };
+    if parent.custody_ready && parent.shard == Some(expected_shard) {
+        RetirementAdmission::CheckSeal(parent.lease)
+    } else {
+        RetirementAdmission::Blocked
+    }
+}
+
+/// The observations for a retained outbox reference, in the order in which they become available.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementReference<K> {
+    Adopted {
+        prepared_adoption: bool,
+        settled: Option<bool>,
+    },
+    Supplemental {
+        keys: Option<K>,
+        settled: Option<bool>,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementReferenceAction<K> {
+    Cleared,
+    Blocked,
+    ReadAdopted,
+    ReadSupplemental(K),
+}
+
+/// Check adopted debt without releasing an unsupported row. Supplemental keys always require their own settlement result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_reference_rule(reference, result)))]
+pub fn plan_retirement_reference<K>(
+    reference: RetirementReference<K>,
+) -> RetirementReferenceAction<K> {
+    use RetirementReferenceAction::{Blocked, Cleared, ReadAdopted, ReadSupplemental};
+    match reference {
+        RetirementReference::Adopted {
+            prepared_adoption: false,
+            ..
+        } => Blocked,
+        RetirementReference::Adopted { settled: None, .. } => ReadAdopted,
+        RetirementReference::Supplemental { keys: None, .. } => Cleared,
+        RetirementReference::Supplemental {
+            keys: Some(keys),
+            settled: None,
+        } => ReadSupplemental(keys),
+        RetirementReference::Adopted {
+            settled: Some(settled),
+            ..
+        }
+        | RetirementReference::Supplemental {
+            settled: Some(settled),
+            ..
+        } => {
+            if settled {
+                Cleared
+            } else {
+                Blocked
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementCredentialObservation<K> {
+    LateKey(Option<K>),
+    ScheduledSupplement(Option<K>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementCredentialAction<K> {
+    Blocked,
+    ReadSealThenSchedule(K),
+    Deferred,
+}
+
+/// A late key needs the original seal before scheduling. Only a persisted supplement defers removal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_credential_action_rule(observation, result)))]
+pub fn plan_retirement_credential_action<K>(
+    observation: RetirementCredentialObservation<K>,
+) -> RetirementCredentialAction<K> {
+    match observation {
+        RetirementCredentialObservation::LateKey(Some(key)) => {
+            RetirementCredentialAction::ReadSealThenSchedule(key)
+        }
+        RetirementCredentialObservation::ScheduledSupplement(Some(_)) => {
+            RetirementCredentialAction::Deferred
+        }
+        RetirementCredentialObservation::LateKey(None)
+        | RetirementCredentialObservation::ScheduledSupplement(None) => {
+            RetirementCredentialAction::Blocked
+        }
+    }
+}
+
+/// Preserve the validated lease for any downstream operation that rereads its seal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_seal_permission_rule(allowed, lease, result)))]
+pub fn retirement_seal_permission<L>(allowed: bool, lease: L) -> Option<L> {
+    if allowed {
+        Some(lease)
+    } else {
+        None
+    }
+}
+
+/// The ordinary sweep excludes rows with an account claim, including a claim field set to null.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_exclusion_rule(result)))]
+pub fn sandbox_claim_exclusion() -> (&'static str, &'static str, bool) {
+    (SANDBOX_CLAIM_FIELD, "$exists", false)
+}
+
+/// Persisted marker that gives the account erasure worker custody of a Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const SANDBOX_CLAIM_FIELD: &str = "account_erasure_claim_v1";
+
+/// Discover late custody only after the normal managed credential slots have cleared.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures late_credential_discovery_rule(managed, current, pending, revocations, result)))]
+pub fn late_credential_discovery_allowed(
+    managed: bool,
+    current: bool,
+    pending: bool,
+    revocations: usize,
+) -> bool {
+    managed && !current && !pending && revocations == 0
+}
+
+/// Accept only issuance whose approved owner matches the retired Sandbox's owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures late_credential_issuance_rule(accepted, evidence_owner, sandbox_owner, result)))]
+pub fn late_credential_issuance_allowed(
+    accepted: bool,
+    evidence_owner: &str,
+    sandbox_owner: &str,
+) -> bool {
+    accepted && evidence_owner == sandbox_owner
+}

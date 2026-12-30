@@ -1,0 +1,6 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -15,3 +15,2 @@
+     &&& (result.is_none() <==> current == u64::MAX)
+-    &&& (result.is_some() ==> result->Some_0 as int == current as int + 1)
+ }

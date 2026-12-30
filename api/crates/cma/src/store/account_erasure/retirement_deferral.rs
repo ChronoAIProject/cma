@@ -20,6 +20,13 @@ use cma_account::erasure::{
     plan_purge_qualification, plan_retirement_credentials, PurgeQualification,
     RetirementCredentials,
 };
+use cma_account::retirement_policy::{
+    late_credential_discovery_allowed, late_credential_issuance_allowed,
+    plan_retirement_credential_action, plan_retirement_parent, plan_retirement_reference,
+    retirement_seal_permission, RetirementAdmission, RetirementCredentialAction,
+    RetirementCredentialObservation, RetirementParent, RetirementReference,
+    RetirementReferenceAction,
+};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Sandbox, SandboxCredentialSource, SandboxStatus},
@@ -65,41 +72,45 @@ pub(in crate::store) async fn qualify(
 ) -> Result<Removal, ApplyError> {
     use Removal::{Blocked, Deferred, Ready};
 
-    let Some(lease) = guards::retirement_lease(row).map_err(|_| invalid("retirement lease"))?
-    else {
-        return Ok(Ready);
+    let expected_shard = i64::from(layer2_core::sandbox_shard_id(sandbox.id.as_str()));
+    let parent = guards::retirement_lease(row)
+        .map_err(|_| invalid("retirement lease"))?
+        .map(|lease| {
+            let retired = sandbox.status == SandboxStatus::Retired;
+            let runtime_retained =
+                sandbox.runtime.is_some() || sandbox.lifecycle.suspended_runtime.is_some();
+            let home_retained = retired
+                && !runtime_retained
+                && (sandbox.lifecycle.home.iter().any(|home| !home.released)
+                    || sandbox
+                        .lifecycle
+                        .superseded_homes
+                        .iter()
+                        .any(|home| !home.home.released));
+            let archive_holds = retired
+                && !runtime_retained
+                && !home_retained
+                && super::sandbox_claims::archive_holds(row);
+            let custody_ready = cma_account::erasure::retirement_custody_ready(
+                retired,
+                runtime_retained,
+                home_retained,
+                archive_holds,
+            );
+            let shard = row
+                .get_i64("shard_id")
+                .or_else(|_| row.get_i32("shard_id").map(i64::from));
+            RetirementParent {
+                lease,
+                custody_ready,
+                shard: shard.ok(),
+            }
+        });
+    let lease = match plan_retirement_parent(parent, expected_shard) {
+        RetirementAdmission::Ready => return Ok(Ready),
+        RetirementAdmission::Blocked => return Ok(Blocked),
+        RetirementAdmission::CheckSeal(lease) => lease,
     };
-    let retired = sandbox.status == SandboxStatus::Retired;
-    let runtime_retained =
-        sandbox.runtime.is_some() || sandbox.lifecycle.suspended_runtime.is_some();
-    let home_retained = retired
-        && !runtime_retained
-        && (sandbox.lifecycle.home.iter().any(|home| !home.released)
-            || sandbox
-                .lifecycle
-                .superseded_homes
-                .iter()
-                .any(|home| !home.home.released));
-    let archive_holds =
-        retired && !runtime_retained && !home_retained && super::sandbox_claims::archive_holds(row);
-    if !cma_account::erasure::retirement_custody_ready(
-        retired,
-        runtime_retained,
-        home_retained,
-        archive_holds,
-    ) {
-        return Ok(Blocked);
-    }
-    let shard = row
-        .get_i64("shard_id")
-        .or_else(|_| row.get_i32("shard_id").map(i64::from));
-    if shard.ok()
-        != Some(i64::from(layer2_core::sandbox_shard_id(
-            sandbox.id.as_str(),
-        )))
-    {
-        return Ok(Blocked);
-    }
     let store = MongoSandboxStore::audit_handles(db.client(), db.name());
     let target = crate::sandbox::native_retire::RetireTarget {
         sandbox_id: &sandbox.id,
@@ -107,9 +118,10 @@ pub(in crate::store) async fn qualify(
         op_id: &lease.op_id,
         write_fence: lease.op_fence,
     };
-    if !retirement_allows_removal(&store, session, &target, None).await? {
+    let allowed = retirement_allows_removal(&store, session, &target, None).await?;
+    let Some(lease) = retirement_seal_permission(allowed, lease) else {
         return Ok(Blocked);
-    }
+    };
     let credentials_owed = sandbox_credentials::purge::required(db, row, sandbox, session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -119,14 +131,19 @@ pub(in crate::store) async fn qualify(
     ) {
         RetirementCredentials::Blocked => return Ok(Blocked),
         RetirementCredentials::ReadLateKey => {
-            let Some(late) = late_key(db, session, sandbox).await? else {
+            let observed =
+                RetirementCredentialObservation::LateKey(late_key(db, session, sandbox).await?);
+            let RetirementCredentialAction::ReadSealThenSchedule(late) =
+                plan_retirement_credential_action(observed)
+            else {
                 return Ok(Blocked);
             };
             let seal = Seal::read(row, &sandbox.id, &sandbox.owner, &lease)?;
+            let scheduled = schedule_supplement(db, session, row, sandbox, &seal, late, 0).await?;
             return Ok(
-                if schedule_supplement(db, session, row, sandbox, &seal, late, 0)
-                    .await?
-                    .is_some()
+                if plan_retirement_credential_action(
+                    RetirementCredentialObservation::ScheduledSupplement(scheduled),
+                ) == RetirementCredentialAction::Deferred
                 {
                     Deferred
                 } else {
@@ -152,25 +169,49 @@ pub(in crate::store) async fn qualify(
         .map_err(ApplyError::Driver)?
     {
         // The pool retains its settled prepared-claim receipt for adoption replay.
-        if !OutboxDebtStore::prepared_adoption_matches(&debt) {
+        let prepared_adoption = OutboxDebtStore::prepared_adoption_matches(&debt);
+        if plan_retirement_reference::<()>(RetirementReference::Adopted {
+            prepared_adoption,
+            settled: None,
+        }) != RetirementReferenceAction::ReadAdopted
+        {
             return Ok(Blocked);
         }
-        match store
+        let settled = match store
             .outbox_debts()
             .reference_settled(session, &debt, None)
             .await
         {
-            Ok(true) => {}
+            Ok(settled) => settled,
             Err(WriterError::Mongo(error)) => return Err(ApplyError::Driver(error)),
-            Ok(false) | Err(_) => return Ok(Blocked),
+            Err(_) => false,
+        };
+        if plan_retirement_reference::<()>(RetirementReference::Adopted {
+            prepared_adoption,
+            settled: Some(settled),
+        }) != RetirementReferenceAction::Cleared
+        {
+            return Ok(Blocked);
         }
     }
-    let Some(keys) = row.get(SUPPLEMENT_KEYS) else {
-        return Ok(Ready);
+    let keys = match plan_retirement_reference(RetirementReference::Supplemental {
+        keys: row.get(SUPPLEMENT_KEYS),
+        settled: None,
+    }) {
+        RetirementReferenceAction::Cleared => return Ok(Ready),
+        RetirementReferenceAction::ReadSupplemental(keys) => keys,
+        RetirementReferenceAction::Blocked | RetirementReferenceAction::ReadAdopted => {
+            return Ok(Blocked)
+        }
     };
     let seal = Seal::read(row, &sandbox.id, &sandbox.owner, &lease)?;
+    let settled = debt::supplements_are_settled(db, session, &seal, keys).await?;
     Ok(
-        if debt::supplements_are_settled(db, session, &seal, keys).await? {
+        if plan_retirement_reference(RetirementReference::Supplemental {
+            keys: Some(keys),
+            settled: Some(settled),
+        }) == RetirementReferenceAction::Cleared
+        {
             Ready
         } else {
             Blocked
@@ -301,11 +342,12 @@ async fn late_key(
     session: &mut ClientSession,
     sandbox: &Sandbox,
 ) -> Result<Option<LateKey>, ApplyError> {
-    if !sandbox.credential.source.is_managed()
-        || sandbox.credential.current.is_some()
-        || sandbox.credential.pending.is_some()
-        || !sandbox.credential.revoke_debt.is_empty()
-    {
+    if !late_credential_discovery_allowed(
+        sandbox.credential.source.is_managed(),
+        sandbox.credential.current.is_some(),
+        sandbox.credential.pending.is_some(),
+        sandbox.credential.revoke_debt.len(),
+    ) {
         return Ok(None);
     }
     let issuance = majority_collection::<Document>(db, sandbox_credentials::issuance::COLLECTION)
@@ -318,7 +360,11 @@ async fn late_key(
     else {
         return Ok(None);
     };
-    if issuance.state != IssuanceState::Accepted || issuance.owner != sandbox.owner {
+    if !late_credential_issuance_allowed(
+        issuance.state == IssuanceState::Accepted,
+        issuance.owner.as_str(),
+        sandbox.owner.as_str(),
+    ) {
         return Ok(None);
     }
     let generation = i64::try_from(issuance.generation)

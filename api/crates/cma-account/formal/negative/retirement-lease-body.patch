@@ -1,5 +1,9 @@
 --- a/src/erasure.rs
 +++ b/src/erasure.rs
-@@ -265,1 +265,1 @@
+@@ -263,5 +263,5 @@
+     }
+     let [sealed, debt, no_effect, preempted] = native_evidence;
 -    if sealed || debt || no_effect || preempted || (has_lease && retired) {
 +    if sealed || debt || preempted || (has_lease && retired) {
+         Err(RetirementLeaseRefused)
+     } else {

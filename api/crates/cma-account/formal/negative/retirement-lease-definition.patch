@@ -1,5 +1,9 @@
 --- a/src/erasure_spec.rs
 +++ b/src/erasure_spec.rs
-@@ -108,1 +108,1 @@
+@@ -106,5 +106,5 @@
+     &&& match result {
+         Ok(Some(retained)) => retirement && retained == lease->Some_0.0,
 -        Ok(None) => !retirement && !contradicts_legacy,
 +        Ok(None) => !retirement,
+         Err(_) => !retirement && contradicts_legacy,
+     }

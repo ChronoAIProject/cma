@@ -1,7 +1,10 @@
 --- a/src/erasure.rs
 +++ b/src/erasure.rs
-@@ -243,2 +243,2 @@
--        "retirement_no_effect_proofs",
--        "retirement_preemption",
+@@ -241,6 +241,6 @@
+         "retirement_seal",
+         "retirement_expected_debt_groups",
 +        "retirement_preemption",
-+        "retirement_no_effect_proofs",
+         "retirement_no_effect_proofs",
+-        "retirement_preemption",
+     ]
+ }

@@ -38,4 +38,59 @@ pub open spec fn replay_key_projection_rule(observed: Seq<Option<&str>>, result:
     }
 }
 
+pub open spec fn receipt_write_authority_rule(claimed: bool, stored: Option<&str>, presented: Option<&str>, result: bool) -> bool {
+    result <==> claimed || (stored.is_none() && presented.is_none())
+        || (stored.is_some() && presented.is_some() && stored->Some_0@ == presented->Some_0@)
+}
+
+pub open spec fn receipt_lease_time_rule(running: bool, before_expiry: Option<bool>, result: ReceiptLeaseTime) -> bool {
+    &&& (result == ReceiptLeaseTime::Malformed <==> before_expiry.is_none())
+    &&& (result == ReceiptLeaseTime::Live <==> running && before_expiry == Some(true))
+    &&& (result == ReceiptLeaseTime::Stale <==> before_expiry.is_some() && (!running || before_expiry == Some(false)))
+}
+
+pub open spec fn receipt_readback_rule<P>(record_matches: bool, expected: Option<P>, result: ReceiptReadback<P>) -> bool {
+    match result {
+        ReceiptReadback::Different => !record_matches,
+        ReceiptReadback::ExactWithoutProgress => record_matches && expected.is_none(),
+        ReceiptReadback::ReadProgress(progress) => record_matches && expected == Some(progress),
+    }
+}
+
+pub open spec fn receipt_rank_rule(
+    active: bool,
+    requested: &str,
+    id: &str,
+    result: (bool, &str, &str),
+) -> bool {
+    &&& result.0 == active
+    &&& result.1@ == requested@
+    &&& result.2@ == id@
+}
+
+pub open spec fn receipt_decode_rule<T>(observed: Option<(T, bool)>, result: DecodedReceipt<T>) -> bool {
+    match result {
+        DecodedReceipt::Malformed => observed.is_none(),
+        DecodedReceipt::InconsistentIdentity => observed.is_some() && !observed->Some_0.1,
+        DecodedReceipt::Read(receipt) => observed == Some((receipt, true)),
+    }
+}
+
+pub open spec fn receipt_envelope_rule(
+    id: &str,
+    schema: i64,
+    keys: &[String],
+    expiry: Option<&str>,
+    result: ReceiptEnvelope<'_>,
+) -> bool {
+    &&& result.id@ == id@
+    &&& result.schema_version == schema
+    &&& result.request_keys@ =~= keys@
+    &&& result.expiry == expiry
+}
+
+pub open spec fn receipt_lookup_rule(owner: &str, stored: &str, active: bool, active_only: bool, result: bool) -> bool {
+    !result <==> owner@ != stored@ || (active_only && !active)
+}
+
 }

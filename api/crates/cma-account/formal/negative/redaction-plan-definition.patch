@@ -1,5 +1,9 @@
 --- a/src/erasure_spec.rs
 +++ b/src/erasure_spec.rs
-@@ -89,1 +89,1 @@
+@@ -87,5 +87,5 @@
+
+ pub open spec fn redaction_plan_rule(identity: Redaction, result: RedactionPlan) -> bool {
 -    &&& (result == RedactionPlan::ReloadUpdatedRow <==> identity == Redaction::Updated)
 +    &&& (result == RedactionPlan::ReloadUpdatedRow ==> identity == Redaction::Updated)
+     &&& (result == RedactionPlan::ReturnIdentityOutcome <==>
+         identity == Redaction::Conflict || identity == Redaction::Waiting)

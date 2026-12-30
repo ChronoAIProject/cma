@@ -1,3 +1,8 @@
+use cma_account::event_policy::*;
+use cma_account::work_policy::*;
+use cma_account::audit_policy::*;
+use cma_account::retirement_policy::*;
+use cma_account::reference_policy::*;
 use cma_account::erasure::*;
 use cma_account::profile_sources::sources;
 use cma_account::store_policy::*;
@@ -438,5 +443,298 @@ pub fn replay_keys_refuse_one_malformed_item_and_keep_all_other_order() {
     let refused = project_replay_keys(&invalid);
     assert(keys.is_some() && keys->Some_0@.len() == 3 && keys->Some_0@[0]@ == "second"@ && keys->Some_0@[1]@ == "first"@ && keys->Some_0@[2]@ == "second"@ && refused.is_none()); // checks replay_key_projection_rule as receipt-replay-keys with replay_keys_refuse_one_malformed_item_and_keep_all_other_order in receipt_schema_and_replay_keys_refuse_in_order
 }
+
+pub fn refused_steps_keep_progress_and_final_scan_is_step_specific(checkpoint: u64) {
+    let refused = plan_step_effect::<u64, u64, u64, (u64, u64, Option<u64>), u64, u64>(
+        false, EffectResult::Refused((2, 3, Some(checkpoint))));
+    let progress = plan_step_effect::<u64, _, u64, u64, u64, u64>(true, EffectResult::Progressed(8u64));
+    let illegal_scan = plan_step_effect::<u64, u64, _, u64, u64, u64>(false, EffectResult::Verified(9u64));
+    let illegal_inventory = plan_step_effect::<_, u64, u64, u64, u64, u64>(true, EffectResult::Inventoried(10u64));
+    let inventory = plan_step_effect::<_, u64, u64, u64, u64, u64>(false, EffectResult::Inventoried(10u64));
+    assert(refused == EffectPlan::SaveInventoryThenBlock((2, 3, Some(checkpoint))) // checks step_effect_rule as step-effect with refused_steps_keep_progress_and_final_scan_is_step_specific in worker_refusal_keeps_its_inventory_and_checkpoint
+        && progress == EffectPlan::SaveInventoryThenDefer(8u64)
+        && illegal_scan == EffectPlan::Invalid && illegal_inventory == EffectPlan::Invalid
+        && inventory == EffectPlan::SaveInventoryThenAdvance(10u64));
+}
+
+pub fn renewal_commit_conflict_loses_the_claim_and_other_failures_keep_the_error() {
+    let switched = plan_renewal::<u64, u64>(true, Ok(11u64));
+    let conflict = plan_renewal::<u64, u64>(true, Err((13u64, false, true)));
+    let stale = plan_renewal::<u64, u64>(false, Err((14u64, true, false)));
+    let local_conflict = plan_renewal::<u64, u64>(false, Err((13u64, false, true)));
+    let store_error = plan_renewal::<u64, u64>(true, Err((15u64, false, false)));
+    assert(switched == RenewalPlan::Continue(11u64) && conflict == RenewalPlan::Lost // checks renewal_plan_rule as renewal-plan with renewal_commit_conflict_loses_the_claim_and_other_failures_keep_the_error in worker_renewal_classifies_store_conflict_without_accepting_it
+        && stale == RenewalPlan::Lost && local_conflict == RenewalPlan::Refused(13u64)
+        && store_error == RenewalPlan::Refused(15u64));
+}
+
+pub fn receipt_token_must_match_outside_a_claim() {
+    let exact = receipt_write_authority(false, Some("same"), Some("same"));
+    let foreign = receipt_write_authority(false, Some("same"), Some("else"));
+    let absent = receipt_write_authority(false, None, None);
+    let omitted = receipt_write_authority(false, Some("same"), None);
+    let claim = receipt_write_authority(true, Some("same"), None);
+    assert(exact && !foreign && !omitted && absent && claim); // checks receipt_write_authority_rule as receipt-write-authority with receipt_token_must_match_outside_a_claim in durable_receipt_rejects_foreign_lease_and_event
+}
+
+pub fn elapsed_or_inactive_lease_is_stale_even_with_its_token() {
+    let elapsed = receipt_lease_time(true, Some(false));
+    let malformed = receipt_lease_time(false, None);
+    let inactive = receipt_lease_time(false, Some(true));
+    let live = receipt_lease_time(true, Some(true));
+    assert(elapsed == ReceiptLeaseTime::Stale && malformed == ReceiptLeaseTime::Malformed // checks receipt_lease_time_rule as receipt-lease-time with elapsed_or_inactive_lease_is_stale_even_with_its_token in durable_receipt_rejects_foreign_lease_and_event
+        && inactive == ReceiptLeaseTime::Stale && live == ReceiptLeaseTime::Live);
+}
+
+pub fn confirmed_record_still_requires_its_intended_progress(progress: u64) {
+    let exact = plan_receipt_readback(true, Some(progress));
+    let mismatched = plan_receipt_readback(false, Some(17u64));
+    let without_checkpoint = plan_receipt_readback::<u64>(true, None);
+    let changed_without_checkpoint = plan_receipt_readback::<u64>(false, None);
+    assert(exact == ReceiptReadback::ReadProgress(progress) && mismatched == ReceiptReadback::Different // checks receipt_readback_rule as receipt-readback with confirmed_record_still_requires_its_intended_progress in durable_receipt_rejects_foreign_lease_and_event
+        && without_checkpoint == ReceiptReadback::ExactWithoutProgress
+        && changed_without_checkpoint == ReceiptReadback::Different);
+}
+
+pub fn latest_receipt_orders_by_active_then_time_then_id(requested: &str, receipt: &str) {
+    let active = receipt_rank(true, requested, receipt);
+    let completed = receipt_rank(false, "later", "other");
+    assert(active.0 && active.1@ == requested@ && active.2@ == receipt@ // checks receipt_rank_rule as receipt-rank with latest_receipt_orders_by_active_then_time_then_id in receipt_lookup_prefers_active_then_time_then_id
+        && !completed.0 && completed.1@ == "later"@ && completed.2@ == "other"@);
+}
+
+pub fn author_redaction_keeps_other_subjects_and_retains_receipt_identity() {
+    let share = plan_document_reference(DocumentReference::Share, true);
+    let comment = plan_document_reference(DocumentReference::Comment, true);
+    let receipt = plan_document_reference(DocumentReference::ReceiptComment, true);
+    let other = plan_document_reference(DocumentReference::Comment, false);
+    assert(share == DocumentReferenceEdit::Remove && comment == DocumentReferenceEdit::Remove // checks document_reference_edit_rule as document-reference-edit with author_redaction_keeps_other_subjects_and_retains_receipt_identity in redaction_leaves_other_authors_and_text_intact
+        && receipt == DocumentReferenceEdit::ClearTextAndReplaceAuthor && other == DocumentReferenceEdit::Keep);
+}
+
+pub fn audit_retains_original_tombstone_and_live_edit_advances_one_revision(audit: u64) {
+    let deleted = plan_document_redaction_write(Some(audit), u64::MAX);
+    let live = plan_document_redaction_write::<u64>(None, 3);
+    let exhausted = plan_document_redaction_write::<u64>(None, u64::MAX);
+    assert(deleted == DocumentRedactionWrite::ReplaceAudit(audit) // checks document_redaction_write_rule as document-redaction-write with audit_retains_original_tombstone_and_live_edit_advances_one_revision in redaction_leaves_other_authors_and_text_intact
+        && live == (DocumentRedactionWrite::CompareAndReplaceLive { expected: 3, next: 4 })
+        && exhausted == DocumentRedactionWrite::RevisionExhausted);
+}
+
+pub fn native_retirement_requires_shard_and_custody(lease: u64) {
+    let legacy = plan_retirement_parent::<u64>(None, 4);
+    let matching = plan_retirement_parent(Some(RetirementParent { lease, custody_ready: true, shard: Some(4) }), 4);
+    let wrong_shard = plan_retirement_parent(Some(RetirementParent { lease: 99u64, custody_ready: true, shard: Some(3) }), 4);
+    let retained = plan_retirement_parent(Some(RetirementParent { lease: 99u64, custody_ready: false, shard: Some(4) }), 4);
+    assert(legacy == RetirementAdmission::Ready && matching == RetirementAdmission::CheckSeal(lease) // checks retirement_parent_rule as retirement-parent with native_retirement_requires_shard_and_custody in retirement_qualification_requires_exact_retained_authority
+        && wrong_shard == RetirementAdmission::Blocked && retained == RetirementAdmission::Blocked);
+}
+
+pub fn unsettled_debt_does_not_clear_retirement(keys: u64) {
+    let wrong_kind = plan_retirement_reference::<u64>(RetirementReference::Adopted { prepared_adoption: false, settled: Some(true) });
+    let adopted = plan_retirement_reference::<u64>(RetirementReference::Adopted { prepared_adoption: true, settled: None });
+    let unresolved = plan_retirement_reference::<u64>(RetirementReference::Adopted { prepared_adoption: true, settled: Some(false) });
+    let supplements = plan_retirement_reference(RetirementReference::Supplemental { keys: Some(keys), settled: None });
+    let pending = plan_retirement_reference(RetirementReference::Supplemental { keys: Some(17u64), settled: Some(false) });
+    let clear = plan_retirement_reference(RetirementReference::Supplemental { keys: Some(17u64), settled: Some(true) });
+    assert(wrong_kind == RetirementReferenceAction::Blocked && adopted == RetirementReferenceAction::ReadAdopted // checks retirement_reference_rule as retirement-reference with unsettled_debt_does_not_clear_retirement in retirement_qualification_requires_exact_retained_authority
+        && unresolved == RetirementReferenceAction::Blocked && supplements == RetirementReferenceAction::ReadSupplemental(keys)
+        && pending == RetirementReferenceAction::Blocked && clear == RetirementReferenceAction::Cleared);
+}
+
+pub fn only_a_durable_supplement_can_defer_a_retirement(key: u64) {
+    let found = plan_retirement_credential_action(RetirementCredentialObservation::LateKey(Some(key)));
+    let missing = plan_retirement_credential_action::<u64>(RetirementCredentialObservation::LateKey(None));
+    let stored = plan_retirement_credential_action(RetirementCredentialObservation::ScheduledSupplement(Some(19u64)));
+    let unsaved = plan_retirement_credential_action::<u64>(RetirementCredentialObservation::ScheduledSupplement(None));
+    assert(found == RetirementCredentialAction::ReadSealThenSchedule(key) && missing == RetirementCredentialAction::Blocked // checks retirement_credential_action_rule as retirement-credential-action with only_a_durable_supplement_can_defer_a_retirement in retirement_qualification_requires_exact_retained_authority
+        && stored == RetirementCredentialAction::Deferred && unsaved == RetirementCredentialAction::Blocked);
+}
+
+pub fn the_approved_retirement_lease_is_the_only_one_reused(lease: u64) {
+    let allowed = retirement_seal_permission(true, lease);
+    let forbidden = retirement_seal_permission(false, 47u64);
+    assert(allowed == Some(lease) && forbidden.is_none()); // checks retirement_seal_permission_rule as retirement-seal-permission with the_approved_retirement_lease_is_the_only_one_reused in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn the_ordinary_sweep_requires_the_absence_of_the_account_claim() {
+    let exclusion = sandbox_claim_exclusion();
+    assert(exclusion.0@ == "account_erasure_claim_v1"@ && exclusion.1@ == "$exists"@ && !exclusion.2); // checks sweep_exclusion_rule as sweep-exclusion with the_ordinary_sweep_requires_the_absence_of_the_account_claim in channel_markers_hold_removal_even_when_null
+}
+
+pub fn late_custody_requires_managed_issuance_after_other_slots_clear() {
+    let eligible = late_credential_discovery_allowed(true, false, false, 0);
+    let foreign = late_credential_discovery_allowed(false, false, false, 0);
+    let current = late_credential_discovery_allowed(true, true, false, 0);
+    let pending = late_credential_discovery_allowed(true, false, true, 0);
+    let owed = late_credential_discovery_allowed(true, false, false, 1);
+    assert(eligible && !foreign && !current && !pending && !owed); // checks late_credential_discovery_rule as late-credential-discovery with late_custody_requires_managed_issuance_after_other_slots_clear in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn late_custody_uses_the_retired_sandbox_owner() {
+    let exact = late_credential_issuance_allowed(true, "owner", "owner");
+    let other = late_credential_issuance_allowed(true, "other", "owner");
+    let unaccepted = late_credential_issuance_allowed(false, "owner", "owner");
+    assert(exact && !other && !unaccepted); // checks late_credential_issuance_rule as late-credential-issuance with late_custody_uses_the_retired_sandbox_owner in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn audit_captures_exactly_sandbox_bearing_subjects() {
+    let archive = ErasureBlock::RetirementArchiveHold { sandbox_id: "archive".to_string() };
+    let failure = ErasureBlock::SandboxRetirementFailed { sandbox_id: "failure".to_string() };
+    let home = ErasureBlock::HomeNotFinal { sandbox_id: "home".to_string() };
+    let billing = ErasureBlock::BillingSettlementPending;
+    let from_archive = audit_subject(&archive);
+    let from_failure = audit_subject(&failure);
+    let from_home = audit_subject(&home);
+    let from_billing = audit_subject(&billing);
+    assert(from_archive.is_some() && from_archive->Some_0@ == "archive"@ // checks audit_subject_rule as audit-subject with audit_captures_exactly_sandbox_bearing_subjects in deletion_audit_removes_exactly_the_three_sandbox_ids
+        && from_failure.is_some() && from_failure->Some_0@ == "failure"@
+        && from_home.is_some() && from_home->Some_0@ == "home"@ && from_billing.is_none());
+}
+
+pub fn audit_digest_preserves_the_reason_tag_and_unrelated_payload() {
+    let mut reason = ErasureBlock::HomeNotFinal { sandbox_id: "home".to_string() };
+    let mut unrelated = ErasureBlock::CorruptRecord { collection: "agents".to_string() };
+    replace_audit_subject(&mut reason, "digest".to_string());
+    replace_audit_subject(&mut unrelated, "digest".to_string());
+    assert((match reason { // checks audit_rewrite_rule as audit-rewrite with audit_digest_preserves_the_reason_tag_and_unrelated_payload in deletion_audit_removes_exactly_the_three_sandbox_ids
+        ErasureBlock::HomeNotFinal { sandbox_id } => sandbox_id@ == "digest"@,
+        _ => false,
+    }) && (match unrelated {
+        ErasureBlock::CorruptRecord { collection } => collection@ == "agents"@,
+        _ => false,
+    }));
+}
+
+pub fn renewal_updates_only_expiry_and_refuses_missing_authority() {
+    let mut work = ErasureWork {
+        ready_at: "due".to_string(), attempts: 2, next_fence: 8,
+        lease: Some(ErasureLease { holder: "holder".to_string(), fence: 7, token: "token".to_string(), expires_at: "old".to_string() }),
+    };
+    let mut absent = first_work("when");
+    let changed = renew_lease(&mut work, "new".to_string());
+    let refused = renew_lease(&mut absent, "new".to_string());
+    assert(changed && !refused && absent.lease.is_none() && work.next_fence == 8 && work.attempts == 2 // checks renew_lease_rule as renew-lease with renewal_updates_only_expiry_and_refuses_missing_authority in lease_writes_keep_the_exact_work_fields
+        && work.ready_at@ == "due"@ && work.lease.is_some() && work.lease->Some_0.fence == 7
+        && work.lease->Some_0.holder@ == "holder"@ && work.lease->Some_0.token@ == "token"@
+        && work.lease->Some_0.expires_at@ == "new"@);
+}
+
+pub fn release_clears_only_authority_and_the_selected_schedule() {
+    let mut work = ErasureWork {
+        ready_at: "due".to_string(), attempts: 2, next_fence: 8,
+        lease: Some(ErasureLease { holder: "holder".to_string(), fence: 7, token: "token".to_string(), expires_at: "old".to_string() }),
+    };
+    release_lease(&mut work, LeaseRelease::Defer { until: "later".to_string() });
+    assert(work.lease.is_none() && work.attempts == 2 && work.next_fence == 8 && work.ready_at@ == "later"@); // checks release_lease_rule as release-lease with release_clears_only_authority_and_the_selected_schedule in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn claim_writes_its_exact_authority_without_moving_the_schedule(token: String) {
+    let mut work = ErasureWork { ready_at: "due".to_string(), attempts: 2, next_fence: 8, lease: None };
+    let ghost expected = token@;
+    install_lease(&mut work, ErasureLease {
+        holder: "worker".to_string(), token, fence: 8, expires_at: "expiry".to_string(),
+    }, 9);
+    assert(work.next_fence == 9 && work.attempts == 2 && work.ready_at@ == "due"@ && work.lease.is_some() // checks install_lease_rule as install-lease with claim_writes_its_exact_authority_without_moving_the_schedule in lease_writes_keep_the_exact_work_fields
+        && work.lease->Some_0.token@ == expected && work.lease->Some_0.fence == 8
+        && work.lease->Some_0.expires_at@ == "expiry"@ && work.lease->Some_0.holder@ == "worker"@);
+}
+
+pub fn an_initial_claim_starts_at_fence_one_and_has_no_holder() {
+    let work = first_work("requested");
+    assert(work.lease.is_none() && work.next_fence == 1 && work.attempts == 0 // checks first_work_rule as first-work with an_initial_claim_starts_at_fence_one_and_has_no_holder in lease_writes_keep_the_exact_work_fields
+        && work.ready_at@ == "requested"@);
+}
+
+pub fn receipt_clock_refuses_missing_or_overflowed_instants() {
+    let exact = shift_receipt_time(Some(9), 3);
+    let missing = shift_receipt_time(None, 3);
+    let overflowed = shift_receipt_time(Some(u64::MAX), 1);
+    let last = shift_receipt_time(Some(u64::MAX), 0);
+    assert(exact == Some(12) && missing.is_none() && overflowed.is_none() && last == Some(u64::MAX)); // checks shifted_receipt_time_rule as shift-receipt-time with receipt_clock_refuses_missing_or_overflowed_instants in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn zero_lease_cannot_claim_even_due_work() {
+    let valid = claim_inputs_admitted(true, true, true);
+    let missing_holder = claim_inputs_admitted(false, true, true);
+    let zero_lease = claim_inputs_admitted(true, false, true);
+    let pending = claim_inputs_admitted(true, true, false);
+    assert(valid && !missing_holder && !zero_lease && !pending); // checks claim_input_rule as claim-input with zero_lease_cannot_claim_even_due_work in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn a_request_gets_exactly_seven_days_after_its_own_observation() {
+    let at_epoch = initial_request_deadline(Some(0));
+    let invalid = initial_request_deadline(None);
+    let near_max = initial_request_deadline(Some(u64::MAX - 604_800));
+    let outside = initial_request_deadline(Some(u64::MAX - 604_799));
+    assert(at_epoch == Some(604_800) && invalid.is_none() && near_max == Some(u64::MAX) // checks request_deadline_rule as request-deadline with a_request_gets_exactly_seven_days_after_its_own_observation in lease_writes_keep_the_exact_work_fields
+        && outside.is_none());
+}
+
+pub fn a_terminal_history_entry_never_overwrites_prior_progress(first: u64, last: u64) {
+    let mut history = vec![first, 2u64];
+    append_completed_step(&mut history, last);
+    assert(history@ =~= seq![first, 2u64, last]); // checks completed_history_rule as completed-history with a_terminal_history_entry_never_overwrites_prior_progress in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+}
+
+pub fn lease_claim_cannot_reuse_the_last_fence_after_exhaustion() {
+    let ready = next_claim_fence(u64::MAX - 1);
+    let exhausted = next_claim_fence(u64::MAX);
+    assert(ready == Some(u64::MAX) && exhausted.is_none()); // checks next_claim_fence_rule as next-claim-fence with lease_claim_cannot_reuse_the_last_fence_after_exhaustion in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn event_sequence_is_zero_padded_ascii_decimal() {
+    proof { reveal_with_fuel(event_decimal_power, 22); }
+    let digits = event_sequence_decimal(17, 20);
+    let zero = event_sequence_decimal(0, 1);
+    assert(digits@.len() == 20 && event_decimal_value(digits@) == 17 // checks event_sequence_decimal_rule as event-sequence-decimal with event_sequence_is_zero_padded_ascii_decimal in event_receipt_uses_exact_key_schema_and_expiry
+        && zero@.len() == 1 && event_decimal_value(zero@) == 0);
+}
+
+pub fn event_envelope_uses_its_receipt_identity_and_expiry(id: &str, expiry: &str) {
+    let event = event_envelope(id, 99, 7, Some(expiry));
+    let no_expiry = event_envelope("alternate", u64::MAX, 0, None);
+    assert(event.deletion_id == id && event.separator@ == ":"@ && event.sequence@.len() == 20 // checks event_envelope_rule as event-envelope with event_envelope_uses_its_receipt_identity_and_expiry in event_receipt_uses_exact_key_schema_and_expiry
+        && event_decimal_value(event.sequence@) == 99 && event.schema_version == 7 && event.expiry == Some(expiry)
+        && no_expiry.expiry.is_none() && no_expiry.deletion_id@ == "alternate"@);
+}
+
+pub fn receipt_decode_releases_only_the_decoded_coherent_receipt(receipt: u64) {
+    let malformed = plan_decoded_receipt::<u64>(None);
+    let invalid = plan_decoded_receipt(Some((7u64, false)));
+    let coherent = plan_decoded_receipt(Some((receipt, true)));
+    assert(malformed == DecodedReceipt::Malformed && invalid == DecodedReceipt::InconsistentIdentity // checks receipt_decode_rule as receipt-decode with receipt_decode_releases_only_the_decoded_coherent_receipt in receipt_schema_and_replay_keys_refuse_in_order
+        && coherent == DecodedReceipt::Read(receipt));
+}
+
+pub fn receipt_bson_keeps_its_owner_index_order_and_expiry(id: &str) {
+    let keys = ["second".to_string(), "first".to_string(), "second".to_string()];
+    let envelope = receipt_envelope(id, 17, &keys, Some("expiry"));
+    assert(envelope.id@ == id@ && envelope.schema_version == 17 && envelope.request_keys@ == keys@ // checks receipt_envelope_rule as receipt-envelope with receipt_bson_keeps_its_owner_index_order_and_expiry in receipt_and_audit_rows_keep_the_existing_bson_keys
+        && envelope.expiry == Some("expiry"));
+}
+
+pub fn active_lookup_requires_same_owner_and_latest_can_read_an_owned_tombstone() {
+    let active = receipt_lookup_matches("owner", "owner", true, true);
+    let tombstone = receipt_lookup_matches("owner", "owner", false, true);
+    let owned_latest = receipt_lookup_matches("owner", "owner", false, false);
+    let other_latest = receipt_lookup_matches("owner", "other", true, false);
+    assert(active && !tombstone && owned_latest && !other_latest); // checks receipt_lookup_rule as receipt-lookup with active_lookup_requires_same_owner_and_latest_can_read_an_owned_tombstone in receipt_lookup_prefers_active_then_time_then_id
+}
+
+pub fn residue_names_include_undrained_keys_in_fixed_order() {
+    proof { reveal_with_fuel(named_record_residue, 5); }
+    let records = [("agents", 1u64), ("comments", 0u64), ("documents", 3u64)];
+    let names = residue_class_names(&records, 2, 1, 0, false);
+    let clear = residue_class_names(&[], 0, 0, 0, true);
+    assert(names@ =~= seq!["agents", "documents", "objects", "homes", "keys"] && clear@.len() == 0); // checks residue_class_names_rule as residue-class-names with residue_names_include_undrained_keys_in_fixed_order in residue_holds_completion_on_every_nonempty_class_or_missing_key_time
+}
+
+pub fn an_ascii_event_digit_preserves_the_prefix_and_adds_one_place() {
+    let mut digits = vec![47u8, 51u8];
+    append_event_digit(&mut digits, 55);
+    assert(digits@ =~= seq![47u8, 51u8, 55u8]); // checks event_digit_append_rule as event-digit-append with an_ascii_event_digit_preserves_the_prefix_and_adds_one_place in event_receipt_uses_exact_key_schema_and_expiry
+}
+
 
 }

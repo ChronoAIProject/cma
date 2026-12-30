@@ -1,0 +1,6 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -50,3 +50,2 @@
+     &&& work.attempts == 0
+-    &&& work.next_fence == 1
+     &&& work.lease.is_none()

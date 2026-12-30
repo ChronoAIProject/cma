@@ -63,3 +63,125 @@ pub fn plan_final_scan<C>(clean: bool, checkpoint: Option<C>) -> FinalScan<C> {
         (true, None) | (false, Some(_)) => FinalScan::Invalid,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum EffectResult<I, P, V, R, T, B> {
+    Inventoried(I),
+    Progressed(P),
+    Verified(V),
+    Refused(R),
+    Transient(T),
+    Blocked(B),
+}
+
+/// Action names describe the order of inventory and transition writes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum EffectPlan<I, P, V, R, T, B> {
+    SaveInventoryThenAdvance(I),
+    SaveInventoryThenDefer(P),
+    ValidateFinalScan(V),
+    SaveInventoryThenBlock(R),
+    Retry(T),
+    Block(B),
+    Invalid,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures step_effect_rule(final_step, outcome, result)))]
+pub fn plan_step_effect<I, P, V, R, T, B>(
+    final_step: bool,
+    outcome: EffectResult<I, P, V, R, T, B>,
+) -> EffectPlan<I, P, V, R, T, B> {
+    match outcome {
+        EffectResult::Inventoried(payload) if !final_step => {
+            EffectPlan::SaveInventoryThenAdvance(payload)
+        }
+        EffectResult::Progressed(payload) => EffectPlan::SaveInventoryThenDefer(payload),
+        EffectResult::Verified(payload) if final_step => EffectPlan::ValidateFinalScan(payload),
+        EffectResult::Refused(payload) => EffectPlan::SaveInventoryThenBlock(payload),
+        EffectResult::Transient(reason) => EffectPlan::Retry(reason),
+        EffectResult::Blocked(reason) => EffectPlan::Block(reason),
+        EffectResult::Inventoried(_) | EffectResult::Verified(_) => EffectPlan::Invalid,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RenewalPlan<T, E> {
+    Continue(T),
+    Lost,
+    Refused(E),
+}
+
+/// Use the renewed state only after success. A stale local lease or a conflicting renewal commit abandons the claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_plan_rule(committing, outcome, result)))]
+pub fn plan_renewal<T, E>(
+    committing: bool,
+    outcome: Result<T, (E, bool, bool)>,
+) -> RenewalPlan<T, E> {
+    match outcome {
+        Ok(renewed) => RenewalPlan::Continue(renewed),
+        Err((_, true, _)) => RenewalPlan::Lost,
+        Err((_, false, true)) if committing => RenewalPlan::Lost,
+        Err((error, _, _)) => RenewalPlan::Refused(error),
+    }
+}
+
+/// List observed residue in record order, followed by the fixed object, home and key classes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures residue_class_names_rule(
+    records@, objects, homes, remaining_keys, empty_key_observed, result@
+)))]
+pub fn residue_class_names<'a>(
+    records: &[(&'a str, u64)],
+    objects: u64,
+    homes: usize,
+    remaining_keys: u64,
+    empty_key_observed: bool,
+) -> Vec<&'a str> {
+    let mut classes = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= records.len(),
+            classes@ =~= named_record_residue(records@.take(index as int)),
+        decreases records.len() - index
+    ))]
+    while index < records.len() {
+        let (name, count) = records[index];
+        if count > 0 {
+            classes.push(name);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = records@.take(index as int + 1);
+            assert(prefix.drop_last() =~= records@.take(index as int));
+            assert(prefix.last() == (name, count));
+            reveal_with_fuel(named_record_residue, 2);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(records@.take(index as int) =~= records@);
+        assert(classes@ =~= named_record_residue(records@));
+    }
+    if objects > 0 {
+        classes.push("objects");
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(classes@ =~= named_record_residue(records@) + residue_name_when(objects != 0, "objects"));
+    }
+    if homes > 0 {
+        classes.push("homes");
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(classes@ =~= named_record_residue(records@) + residue_name_when(objects != 0, "objects")
+            + residue_name_when(homes != 0, "homes"));
+    }
+    if remaining_keys > 0 || !empty_key_observed {
+        classes.push("keys");
+    }
+    classes
+}

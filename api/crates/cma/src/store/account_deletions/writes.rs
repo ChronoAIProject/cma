@@ -7,7 +7,10 @@ use cma_account::erasure::{
     admit_erasure_revision, completion_readback_matches, progress_readback_matches,
     RevisionAdmission,
 };
-use cma_account::store_policy::{receipt_lease_matches, ReceiptLeaseIdentity};
+use cma_account::store_policy::{
+    plan_receipt_readback, receipt_lease_matches, receipt_lease_time, receipt_write_authority,
+    ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
+};
 
 pub(super) async fn claim_due(
     store: &MongoAccountDeletionStore,
@@ -162,7 +165,7 @@ async fn once(
         }
     }
     let old_lease_token = old.work.lease.as_ref().map(|lease| lease.token.as_str());
-    if !claimed && old_lease_token != expected_lease_token {
+    if !receipt_write_authority(claimed, old_lease_token, expected_lease_token) {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
     // A leased transition needs live authority: a Running receipt whose lease
@@ -170,12 +173,15 @@ async fn once(
     let now = layer2_core::now_rfc3339();
     let live = !claimed && expected_lease_token.is_some();
     if live
-        && (old.status != AccountDeletionStatus::Running
-            || old
-                .work
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now.as_str()))
+        && receipt_lease_time(
+            old.status == AccountDeletionStatus::Running,
+            Some(
+                old.work
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| now.as_str() < lease.expires_at.as_str()),
+            ),
+        ) != ReceiptLeaseTime::Live
     {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
@@ -348,11 +354,10 @@ pub(super) async fn committed(
         .map_err(driver)?
         .map(read_record)
         .transpose()?;
-    if current.as_ref() != Some(intended) {
-        return Ok(false);
-    }
-    let Some(checkpoint) = checkpoint else {
-        return Ok(true);
+    let checkpoint = match plan_receipt_readback(current.as_ref() == Some(intended), checkpoint) {
+        ReceiptReadback::Different => return Ok(false),
+        ReceiptReadback::ExactWithoutProgress => return Ok(true),
+        ReceiptReadback::ReadProgress(checkpoint) => checkpoint,
     };
     let (collection, field) = if completed {
         (DRAIN_EVIDENCE, "evidence")

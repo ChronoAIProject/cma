@@ -4,6 +4,10 @@ use crate::erasure::{
     next_erasure_retry, next_erasure_step, scrub_inventory, work_due, ErasureCompletionTimes,
 };
 use crate::store_policy::{receipt_audit_sequence_matches, ReceiptAuditIdentity};
+use crate::work_policy::{
+    append_completed_step, claim_inputs_admitted, first_work, initial_request_deadline,
+    install_lease, next_claim_fence, release_lease, renew_lease, shift_receipt_time, LeaseRelease,
+};
 use crate::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -41,6 +45,7 @@ pub struct AccountDeletion {
     pub steps: Vec<StepProgress>,
 }
 impl AccountDeletion {
+    // formal: open — Initial work and the seven-day deadline have contracts. The request identity and other initial fields need a record contract.
     pub fn request(
         id: AccountDeletionId,
         subject: SubjectId,
@@ -61,16 +66,11 @@ impl AccountDeletion {
             step: ErasureStep::Inventory,
             block: None,
             requested_at: at.into(),
-            deadline_at: later(at, Duration::from_secs(7 * 86400))?,
+            deadline_at: receipt_timestamp(initial_request_deadline(seconds_from_rfc3339(at)))?,
             completed_at: None,
             expire_at: None,
             reverify_at: None,
-            work: ErasureWork {
-                ready_at: at.into(),
-                attempts: 0,
-                next_fence: 1,
-                lease: None,
-            },
+            work: first_work(at),
             inventory: ErasureInventory::default(),
             residue: None,
             revision: 1,
@@ -81,6 +81,7 @@ impl AccountDeletion {
     pub fn is_active(&self) -> bool {
         self.status != AccountDeletionStatus::Completed
     }
+    // formal: core — The time strings supply ordered ready and expiry observations to the work admission rule. | erasure::work_due
     pub fn is_due(&self, now: &str) -> bool {
         work_due(
             self.status == AccountDeletionStatus::Running,
@@ -91,13 +92,18 @@ impl AccountDeletion {
                 .map(|lease| lease.expires_at.as_str() <= now),
         )
     }
+    // formal: open — The separate admission, fence and lease field contracts still need a combined record transition.
     pub fn claim(
         &mut self,
         holder: &str,
         now: &str,
         lease: Duration,
     ) -> Result<u64, AccountDeletionError> {
-        if holder.trim().is_empty() || lease.is_zero() || !self.is_due(now) {
+        if !claim_inputs_admitted(
+            !holder.trim().is_empty(),
+            !lease.is_zero(),
+            self.is_due(now),
+        ) {
             return Err(AccountDeletionError::Invalid);
         }
         let expires_at = later(now, lease)?;
@@ -105,17 +111,21 @@ impl AccountDeletion {
             return Err(AccountDeletionError::Invalid);
         }
         let fence = self.work.next_fence;
-        let next = fence.checked_add(1).ok_or(AccountDeletionError::Invalid)?;
+        let next = next_claim_fence(fence).ok_or(AccountDeletionError::Invalid)?;
         self.bump()?;
-        self.work.next_fence = next;
-        self.work.lease = Some(ErasureLease {
-            holder: holder.into(),
-            fence,
-            token: uuid::Uuid::new_v4().to_string(),
-            expires_at,
-        });
+        install_lease(
+            &mut self.work,
+            ErasureLease {
+                holder: holder.into(),
+                fence,
+                token: uuid::Uuid::new_v4().to_string(),
+                expires_at,
+            },
+            next,
+        );
         Ok(fence)
     }
+    // formal: open — Successor, history and scheduling contracts still need the full record and audit event frame.
     pub fn advance(
         &mut self,
         fence: u64,
@@ -135,15 +145,19 @@ impl AccountDeletion {
                 counts: counts.clone(),
             },
         )?;
-        self.steps.push(StepProgress {
-            step: self.step,
-            completed_at: at.into(),
-            counts,
-        });
+        append_completed_step(
+            &mut self.steps,
+            StepProgress {
+                step: self.step,
+                completed_at: at.into(),
+                counts,
+            },
+        );
         self.step = next;
         self.schedule(at);
         Ok(event)
     }
+    // formal: open — The work update preserves token, holder and fence. The live-fence and receipt revision require a combined transition contract.
     pub fn renew(
         &mut self,
         fence: u64,
@@ -159,10 +173,14 @@ impl AccountDeletion {
             return Err(AccountDeletionError::Invalid);
         }
         self.revise()?;
-        self.work.lease.as_mut().unwrap().expires_at = expires_at;
+        assert!(
+            renew_lease(&mut self.work, expires_at),
+            "live fence has a lease"
+        );
         Ok(())
     }
     /// Release a live lease until `until`. An expired lease cannot defer.
+    // formal: open — The work field and counter postconditions are separate from the complete record transition.
     pub fn defer(
         &mut self,
         fence: u64,
@@ -172,10 +190,10 @@ impl AccountDeletion {
         self.require_fence(fence, now)?;
         let ready_at = later(until, Duration::ZERO)?;
         self.revise()?;
-        self.work.ready_at = ready_at;
-        self.work.lease = None;
+        release_lease(&mut self.work, LeaseRelease::Defer { until: ready_at });
         Ok(())
     }
+    // formal: open — Exact delay, work field updates and counter changes still need the full event and record frame.
     pub fn retry(
         &mut self,
         fence: u64,
@@ -187,11 +205,16 @@ impl AccountDeletion {
             next_erasure_retry(self.work.attempts).ok_or(AccountDeletionError::Invalid)?;
         let ready_at = later(at, Duration::from_secs(delay))?;
         let event = self.event(at, ErasureEventKind::Retried { failure })?;
-        self.work.attempts = attempts;
-        self.work.ready_at = ready_at;
-        self.work.lease = None;
+        release_lease(
+            &mut self.work,
+            LeaseRelease::Retry {
+                until: ready_at,
+                attempts,
+            },
+        );
         Ok(event)
     }
+    // formal: open — Audit scrub and lease release have individual contracts. The status, reason and event frame still need one transition proof.
     pub fn block(
         &mut self,
         fence: u64,
@@ -207,9 +230,10 @@ impl AccountDeletion {
         )?;
         self.status = AccountDeletionStatus::Blocked;
         self.block = Some(reason);
-        self.work.lease = None;
+        release_lease(&mut self.work, LeaseRelease::KeepSchedule);
         Ok(event)
     }
+    // formal: open — The exact blocked-to-running event and record frame still need a transition proof.
     pub fn rearm(&mut self, at: &str) -> Result<ErasureEvent, AccountDeletionError> {
         if self.status != AccountDeletionStatus::Blocked {
             return Err(AccountDeletionError::Invalid);
@@ -221,6 +245,7 @@ impl AccountDeletion {
         self.schedule(at);
         Ok(event)
     }
+    // formal: open — Completion now proves zero residue, scrub fields, counters and appended history. The complete AccountDeletion frame remains open.
     pub fn complete(
         &mut self,
         fence: u64,
@@ -243,11 +268,14 @@ impl AccountDeletion {
                 counts: BTreeMap::new(),
             },
         )?;
-        self.steps.push(StepProgress {
-            step: ErasureStep::VerifyNoResidue,
-            completed_at: at.into(),
-            counts: BTreeMap::new(),
-        });
+        append_completed_step(
+            &mut self.steps,
+            StepProgress {
+                step: ErasureStep::VerifyNoResidue,
+                completed_at: at.into(),
+                counts: BTreeMap::new(),
+            },
+        );
         // Pending retention policy: retain aggregate counts, never the resource
         // identities or credential identifiers captured before erasure.
         scrub_inventory(
@@ -307,7 +335,7 @@ impl AccountDeletion {
             kind,
         }
     }
-    // formal: core — Project the BSON-compatible event IDs and ordinals into the audit rule. | store_policy::receipt_audit_sequence_matches
+    // formal: core — Project the event IDs and ordinals using their typed identifiers. | store_policy::receipt_audit_sequence_matches
     pub fn event_sequence_matches(&self, previous: u64, events: &[ErasureEvent]) -> bool {
         let identities: Vec<_> = events
             .iter()
@@ -340,26 +368,32 @@ impl AccountDeletion {
         self.bump()?;
         Ok(self.current_event(at, kind))
     }
+    // formal: core — Map simultaneous counter advancement into the domain error. | erasure::advance_erasure_counters
     fn bump(&mut self) -> Result<(), AccountDeletionError> {
         advance_erasure_counters(&mut self.revision, &mut self.event_seq, true)
             .then_some(())
             .ok_or(AccountDeletionError::Invalid)
     }
+    // formal: core — Map revision-only advancement into the domain error. | erasure::advance_erasure_counters
     fn revise(&mut self) -> Result<(), AccountDeletionError> {
         advance_erasure_counters(&mut self.revision, &mut self.event_seq, false)
             .then_some(())
             .ok_or(AccountDeletionError::Invalid)
     }
+    // formal: core — Convert the borrowed timestamp and release authority with the reset transition. | work_policy::release_lease
     fn schedule(&mut self, at: &str) {
-        self.work.ready_at = at.into();
-        self.work.attempts = 0;
-        self.work.lease = None;
+        release_lease(&mut self.work, LeaseRelease::Reset { at: at.into() });
     }
 }
 fn later(at: &str, duration: Duration) -> Result<String, AccountDeletionError> {
-    let seconds = seconds_from_rfc3339(at)
-        .and_then(|value| value.checked_add(duration.as_secs()))
-        .ok_or(AccountDeletionError::Invalid)?;
+    receipt_timestamp(shift_receipt_time(
+        seconds_from_rfc3339(at),
+        duration.as_secs(),
+    ))
+}
+
+fn receipt_timestamp(seconds: Option<u64>) -> Result<String, AccountDeletionError> {
+    let seconds = seconds.ok_or(AccountDeletionError::Invalid)?;
     let instant = UNIX_EPOCH
         .checked_add(Duration::from_secs(seconds))
         .ok_or(AccountDeletionError::Invalid)?;

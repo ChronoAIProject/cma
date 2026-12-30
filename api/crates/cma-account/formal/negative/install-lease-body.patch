@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -83,3 +83,3 @@
+ pub fn install_lease(work: &mut ErasureWork, lease: ErasureLease, successor: u64) {
+-    work.next_fence = successor;
++    work.next_fence = lease.fence;
+     work.lease = Some(lease);

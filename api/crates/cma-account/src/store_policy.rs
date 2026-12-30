@@ -113,3 +113,110 @@ pub fn project_replay_keys(observed: &[Option<&str>]) -> Option<Vec<String>> {
     }
     Some(keys)
 }
+
+/// A claim bypasses old lease-token authorization only after the store admitted it as a due claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_write_authority_rule(claimed, stored, presented, result)))]
+pub fn receipt_write_authority(
+    claimed: bool,
+    stored: Option<&str>,
+    presented: Option<&str>,
+) -> bool {
+    claimed
+        || match (stored, presented) {
+            (None, None) => true,
+            (Some(stored), Some(presented)) => stored == presented,
+            _ => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptLeaseTime {
+    Live,
+    Stale,
+    Malformed,
+}
+
+/// A malformed timestamp is refused before applying the running-state and live-expiry gates.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_lease_time_rule(running, before_expiry, result)))]
+pub fn receipt_lease_time(running: bool, before_expiry: Option<bool>) -> ReceiptLeaseTime {
+    match before_expiry {
+        None => ReceiptLeaseTime::Malformed,
+        Some(true) if running => ReceiptLeaseTime::Live,
+        Some(_) => ReceiptLeaseTime::Stale,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptReadback<P> {
+    Different,
+    ExactWithoutProgress,
+    ReadProgress(P),
+}
+
+/// Read progress only for an exactly matching record, with the exact intended checkpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_readback_rule(record_matches, expected_progress, result)))]
+pub fn plan_receipt_readback<P>(
+    record_matches: bool,
+    expected_progress: Option<P>,
+) -> ReceiptReadback<P> {
+    match (record_matches, expected_progress) {
+        (false, _) => ReceiptReadback::Different,
+        (true, None) => ReceiptReadback::ExactWithoutProgress,
+        (true, Some(progress)) => ReceiptReadback::ReadProgress(progress),
+    }
+}
+
+/// The maximum key prefers a live receipt, then the latest stored request timestamp and greatest receipt ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_rank_rule(active, requested, id, result)))]
+pub fn receipt_rank<'a>(active: bool, requested: &'a str, id: &'a str) -> (bool, &'a str, &'a str) {
+    (active, requested, id)
+}
+
+/// A decoded receipt is released only if its durable and active identity agree.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DecodedReceipt<T> {
+    Malformed,
+    InconsistentIdentity,
+    Read(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_decode_rule(observed, result)))]
+pub fn plan_decoded_receipt<T>(observed: Option<(T, bool)>) -> DecodedReceipt<T> {
+    match observed {
+        None => DecodedReceipt::Malformed,
+        Some((_, false)) => DecodedReceipt::InconsistentIdentity,
+        Some((receipt, true)) => DecodedReceipt::Read(receipt),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiptEnvelope<'a> {
+    pub id: &'a str,
+    pub schema_version: i64,
+    pub request_keys: &'a [String],
+    pub expiry: Option<&'a str>,
+}
+
+/// Bind the BSON index identity, schema, ordered key digests, and expiry to the original receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_envelope_rule(id, schema, keys, expiry, result)))]
+pub fn receipt_envelope<'a>(
+    id: &'a str,
+    schema: i64,
+    keys: &'a [String],
+    expiry: Option<&'a str>,
+) -> ReceiptEnvelope<'a> {
+    ReceiptEnvelope {
+        id,
+        schema_version: schema,
+        request_keys: keys,
+        expiry,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_lookup_rule(owner, stored, active, active_only, result)))]
+pub fn receipt_lookup_matches(owner: &str, stored: &str, active: bool, active_only: bool) -> bool {
+    owner == stored && (active || !active_only)
+}
