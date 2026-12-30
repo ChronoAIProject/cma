@@ -25,27 +25,30 @@ pub struct PublishAgentArtifact {
     pub content_base64: String,
 }
 impl PublishAgentArtifact {
-    // formal: blocked — str::trim and Base64 STANDARD decode and encode supply spelling observations. The proved header gates decoding. The proved content rule binds decoded size and canonical encoding.
+    // formal: no decision — Borrow the three request fields and delegate to the upload decoder.
     pub fn content(&self) -> Result<Vec<u8>, InvalidAgentArtifactRequest> {
-        if !rules::artifact_upload_header(
-            &self.name,
-            self.name.trim() == self.name,
-            &self.media_type,
-            self.content_base64.len(),
-        ) {
-            return Err(InvalidAgentArtifactRequest);
-        }
-        let bytes = STANDARD
-            .decode(&self.content_base64)
-            .map_err(|_| InvalidAgentArtifactRequest)?;
-        let size = bytes.len() as u64;
-        let canonical =
-            rules::artifact_size(size) && STANDARD.encode(&bytes) == self.content_base64;
-        if !rules::artifact_upload_content(size, canonical) {
-            return Err(InvalidAgentArtifactRequest);
-        }
-        Ok(bytes)
+        decode_artifact_upload(&self.name, &self.media_type, &self.content_base64)
     }
+}
+
+// formal: blocked — str::trim and Base64 STANDARD decode and encode supply spelling observations. The proved header gates decoding. The proved content rule binds decoded size and canonical encoding.
+pub(crate) fn decode_artifact_upload(
+    name: &str,
+    media_type: &str,
+    content_base64: &str,
+) -> Result<Vec<u8>, InvalidAgentArtifactRequest> {
+    if !rules::artifact_upload_header(name, name.trim() == name, media_type, content_base64.len()) {
+        return Err(InvalidAgentArtifactRequest);
+    }
+    let bytes = STANDARD
+        .decode(content_base64)
+        .map_err(|_| InvalidAgentArtifactRequest)?;
+    let size = bytes.len() as u64;
+    let canonical = rules::artifact_size(size) && STANDARD.encode(&bytes) == content_base64;
+    if !rules::artifact_upload_content(size, canonical) {
+        return Err(InvalidAgentArtifactRequest);
+    }
+    Ok(bytes)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

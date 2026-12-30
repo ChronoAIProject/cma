@@ -2,7 +2,6 @@
 //! homes can select content; resource grants authorize only this registry.
 
 mod publication;
-mod records;
 mod service;
 mod types;
 pub use cma_documents::agent_artifact_requests::{

@@ -2437,4 +2437,68 @@ pub fn check_artifact_page_request() {
     let malformed_cursor = artifact_page_request(1, Some(""));
     assert(accepted == Ok(()) && oversized == Err(InvalidAgentArtifactRequest) && malformed_cursor == Err(InvalidAgentArtifactRequest)); // checks artifact_page_request_result with check_artifact_page_request in artifact_page_checks_both_limit_and_cursor
 }
+
+pub fn check_artifact_audit_binding() {
+    use crate::agent_artifact_records::{artifact_audit_binding, ArtifactAuditBinding};
+    let audit = ArtifactAuditBinding {
+        agent_matches: true,
+        owner_matches: true,
+        sandbox_matches: true,
+        sandbox_created_at_matches: true,
+        manages_sharing: true,
+        captured_at_matches: true,
+    };
+    let valid = artifact_audit_binding(audit);
+    let wrong_owner = artifact_audit_binding(ArtifactAuditBinding {
+        owner_matches: false,
+        ..audit
+    });
+    let read_capability = artifact_audit_binding(ArtifactAuditBinding {
+        manages_sharing: false,
+        ..audit
+    });
+    assert(valid && !wrong_owner && !read_capability); // checks artifact_audit_binding_result with check_artifact_audit_binding in retained_pages_require_every_audit_dimension
+}
+
+pub fn check_artifact_metadata_integrity(id: &str, sha256: &str)
+    requires
+        crate::deliverable_reference_rules::artifact_id_result(id, true),
+        digest_bytes_result(vstd::utf8::encode_utf8(sha256@), true),
+{
+    use crate::agent_artifact_records::{artifact_metadata_integrity, ArtifactAuditBinding, ArtifactIdentity};
+    let identity = ArtifactIdentity {
+        id, agent_id: "agent", bound_agent_id: "agent", size_bytes: 1, sha256,
+    };
+    let audit = ArtifactAuditBinding {
+        agent_matches: true, owner_matches: true, sandbox_matches: true,
+        sandbox_created_at_matches: true, manages_sharing: true, captured_at_matches: true,
+    };
+    let accepted = artifact_metadata_integrity(identity, true, true, true, audit);
+    let oversized = artifact_metadata_integrity(
+        ArtifactIdentity { size_bytes: 1048577, ..identity }, true, true, true, audit,
+    );
+    let wrong_bound_agent = artifact_metadata_integrity(
+        ArtifactIdentity { bound_agent_id: "other", ..identity }, true, true, true, audit,
+    );
+    assert(accepted == Ok(()) && oversized == Err(DocumentError::Corrupt)
+        && wrong_bound_agent == Err(DocumentError::Corrupt)); // checks artifact_metadata_integrity_result with check_artifact_metadata_integrity in retained_pages_require_every_audit_dimension
+}
+
+pub fn check_artifact_content_integrity(id: &str)
+    requires crate::deliverable_reference_rules::artifact_id_result(id, true),
+{
+    use crate::agent_artifact_records::{artifact_content_integrity, ArtifactAuditBinding, ArtifactIdentity};
+    let identity = ArtifactIdentity {
+        id, agent_id: "agent", bound_agent_id: "agent", size_bytes: 1, sha256: "the digest",
+    };
+    let audit = ArtifactAuditBinding {
+        agent_matches: true, owner_matches: true, sandbox_matches: true,
+        sandbox_created_at_matches: true, manages_sharing: true, captured_at_matches: true,
+    };
+    let accepted = artifact_content_integrity(identity, 1, "the digest", true, audit);
+    let wrong_size = artifact_content_integrity(identity, 2, "the digest", true, audit);
+    let wrong_digest = artifact_content_integrity(identity, 1, "a different digest", true, audit);
+    assert(accepted == Ok(()) && wrong_size == Err(DocumentError::Corrupt)
+        && wrong_digest == Err(DocumentError::Corrupt)); // checks artifact_content_integrity_result with check_artifact_content_integrity in retained_download_requires_exact_bytes_but_listing_uses_metadata
+}
 }

@@ -5,14 +5,15 @@
 mod codec;
 pub mod rules;
 
+pub mod agent_artifact_records;
 pub mod agent_artifact_requests;
 pub mod deliverable_reference;
 pub mod deliverable_reference_rules;
 pub mod document_artifacts;
-pub mod media;
-mod media_rules;
 #[cfg(feature = "storage")]
 pub mod document_storage;
+pub mod media;
+mod media_rules;
 #[cfg(feature = "storage")]
 pub mod mongo_store;
 
