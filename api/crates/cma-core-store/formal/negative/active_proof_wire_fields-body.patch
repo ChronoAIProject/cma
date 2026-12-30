@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1968,3 +1968,3 @@
+ ) -> bool {
+-    owner && format == 1 && revision >= 1 && generic && bytes == rows.checked_mul(32)
++    owner && format == 1 && revision > 1 && generic && bytes == rows.checked_mul(32)
+ }

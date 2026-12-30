@@ -1,4 +1,5 @@
 //! Explicit one-Agent preparation under the same snapshot/majority write fence.
+use super::super::digest;
 use super::*;
 use crate::store::{
     agent_log::read_entry,
@@ -15,7 +16,10 @@ use cma_core_store::{
     },
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
-use mongodb::{Client, Database};
+use mongodb::{
+    bson::{self, RawDocumentBuf},
+    Client, Database,
+};
 
 const fn unavailable() -> &'static str {
     "active log proof could not establish the original current head"
@@ -51,12 +55,13 @@ pub(in crate::store) async fn prepare(
     let (agent, head) = current(database, agent_id, &mut snapshot, true)
         .await
         .map_err(|_| unavailable())?;
-    if head != proof.head
-        || i64::try_from(agent.revision).ok() != Some(proof.agent_revision)
+    if &head != proof.head()
+        || i64::try_from(agent.revision).ok() != Some(proof.agent_revision())
         || read_database(database, &head, agent.revision, &mut snapshot, true)
             .await
             .map_err(|_| unavailable())?
-            != Some(proof.leaves)
+            .as_ref()
+            != Some(proof.leaves())
     {
         return Err(unavailable());
     }
@@ -72,7 +77,7 @@ async fn prepare_transaction(
     let existing = read_database(database, &head, agent.revision, session, false).await?;
     let leaves = scan(database, &agent, &head, session).await?;
     let proof = ActiveProof::new(&head, agent.revision, leaves)?;
-    match prepared_active_proof(existing.map(|leaves| leaves == proof.leaves)) {
+    match prepared_active_proof(existing.as_ref().map(|leaves| leaves == proof.leaves())) {
         PreparedActiveProof::Publish => publish_prepared(database, &agent, &proof, session).await?,
         PreparedActiveProof::Retain => {}
         PreparedActiveProof::Conflict => return Err(corrupt().into()),
@@ -86,7 +91,7 @@ async fn publish_prepared(
     proof: &ActiveProof,
     session: &mut ClientSession,
 ) -> Result<(), TransactionLogError> {
-    let head = &proof.head;
+    let head = proof.head();
     let agent_id = agent.id.as_str();
     // Exact no-op replacement participates in the same head write as every
     // publication. A competing writer must conflict or make readback stale.
@@ -114,7 +119,7 @@ async fn publish_prepared(
     {
         return Err(SandboxStoreError::Conflict.into());
     }
-    proof.persist_database(database, session).await
+    persist_database(proof, database, session).await
 }
 
 async fn current(
@@ -448,7 +453,7 @@ mod tests {
         let proof: ActiveProof = bson::deserialize_from_document(row).unwrap();
         proof.validate().unwrap();
         assert_eq!(
-            proof.head.revision,
+            proof.head().revision,
             receipt["head_revision"].as_i64().unwrap()
         );
         database.drop().await.unwrap();

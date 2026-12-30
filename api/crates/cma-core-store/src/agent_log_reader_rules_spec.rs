@@ -848,6 +848,16 @@ pub open spec fn current_publication_witness_selection(first: Option<i64>, next:
     &&& (result is Refuse) == (first is Some && !older)
 }
 
+pub open spec fn active_proof_wire_fields(owner: bool, format: i64, revision: i64, generic: bool,
+    bytes: Option<i64>, rows: i64, result: bool) -> bool {
+    let leaf_span = rows as int * 32;
+    let exact = match bytes {
+        Some(length) => length as int == leaf_span,
+        None => leaf_span < i64::MIN || i64::MAX < leaf_span,
+    };
+    result == (owner && generic && (format, revision > 0) == (1, true) && exact)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

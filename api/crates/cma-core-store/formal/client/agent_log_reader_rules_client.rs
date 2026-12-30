@@ -1382,4 +1382,16 @@ pub fn check_current_publication_witness_selection(first: Option<i64>, next: i64
     assert(((disposition is KeepFirst) ==> (first matches Some(revision) && next < revision)) && initial is Select && older is KeepFirst && alternate is Refuse && newer is Refuse); // checks current_publication_witness_selection with agent_log_reader_rules_client::check_current_publication_witness_selection in agent_log_strand_c::publication_witness_is_bounded_and_strictly_ordered
 }
 
+
+pub fn check_active_proof_wire_fields(owner: bool, format: i64, revision: i64, generic: bool, bytes: i64, rows: i64) {
+    let valid = active_proof_wire_fields_match(owner,format,revision,generic,Some(bytes),rows);
+    let exact = active_proof_wire_fields_match(true,1,1,true,Some(64),2);
+    let foreign = active_proof_wire_fields_match(false,1,1,true,Some(64),2);
+    let wrong_format = active_proof_wire_fields_match(true,2,1,true,Some(64),2);
+    let zero_revision = active_proof_wire_fields_match(true,1,0,true,Some(64),2);
+    let wrong_subtype = active_proof_wire_fields_match(true,1,1,false,Some(64),2);
+    let short = active_proof_wire_fields_match(true,1,1,true,Some(63),2);
+    assert((valid ==> owner && format == 1 && revision > 0 && generic && bytes as int == rows as int * 32) && exact && !foreign && !wrong_format && !zero_revision && !wrong_subtype && !short); // checks active_proof_wire_fields with agent_log_reader_rules_client::check_active_proof_wire_fields in agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
+}
+
 }

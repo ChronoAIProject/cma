@@ -1956,6 +1956,19 @@ pub fn classify_current_publication_witness(
     }
 }
 
+/// The persisted header binds the proof to the active source and its exact leaf span.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures active_proof_wire_fields(owner, format, revision, generic, bytes, rows, r)))]
+pub fn active_proof_wire_fields_match(
+    owner: bool,
+    format: i64,
+    revision: i64,
+    generic: bool,
+    bytes: Option<i64>,
+    rows: i64,
+) -> bool {
+    owner && format == 1 && revision >= 1 && generic && bytes == rows.checked_mul(32)
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

@@ -648,7 +648,12 @@ fn active_proof_fences_the_exact_incarnation_and_strictly_older_revisions() {
         agent_log_reader_rules::{
             active_proof_state, active_proof_write_confirmed, ActiveProofState,
         },
-        agent_log_storage::{active_proof_filter, ACTIVE_PROOFS},
+        agent_log_segments::{Head, MIGRATION, READER},
+        agent_log_storage::{
+            active_proof_filter,
+            active_proof_record::{decode_optional, ActiveProof},
+            ACTIVE_PROOFS,
+        },
     };
     use ActiveProofState::{Corrupt, Current, Stale};
 
@@ -675,6 +680,76 @@ fn active_proof_fences_the_exact_incarnation_and_strictly_older_revisions() {
     assert!(active_proof_write_confirmed(0, true));
     assert!(!active_proof_write_confirmed(0, false));
     assert!(!active_proof_write_confirmed(2, false));
+
+    let head = Head {
+        agent_id: "agt".into(),
+        format_version: 1,
+        incarnation: "0".repeat(64),
+        revision: 8,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 2,
+        active_count: 2,
+        active_bytes: 100,
+        previous_seal: None,
+        lifetime_count: 2,
+        lifetime_bytes: 100,
+        projection_format: 1,
+        evidence_generation: "initial".into(),
+        projection_through: 2,
+        migration_id: MIGRATION.into(),
+        required_reader: READER.into(),
+    };
+    use mongodb::bson::{spec::BinarySubtype, Binary};
+    let leaves = Binary {
+        subtype: BinarySubtype::Generic,
+        bytes: vec![7; 64],
+    };
+    let record = ActiveProof::new(&head, 10, leaves.clone()).unwrap();
+    let (filter, wire) = record.write_spec().unwrap();
+    assert_eq!(filter, active_proof_filter("agt", &head.incarnation, 8, 10));
+    assert_eq!(wire.get_i64("format_version").unwrap(), 1);
+    assert_eq!(wire.get_i64("agent_revision").unwrap(), 10);
+    assert_eq!(wire.get_binary_generic("proof_sha256").unwrap().len(), 32);
+    assert_eq!(
+        decode_optional(Some(wire.clone()), &head, 10).unwrap(),
+        Some(leaves.clone())
+    );
+    assert_eq!(
+        decode_optional(Some(wire.clone()), &head, 11).unwrap(),
+        None
+    );
+    assert!(decode_optional(Some(wire.clone()), &head, 9).is_err());
+    for (name, invalid) in [
+        ("_id", Bson::String("other".into())),
+        ("format_version", Bson::Int64(2)),
+        ("agent_revision", Bson::Int64(0)),
+        (
+            "leaves",
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Uuid,
+                bytes: vec![7; 64],
+            }),
+        ),
+        (
+            "leaves",
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: vec![7; 63],
+            }),
+        ),
+        (
+            "proof_sha256",
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: vec![0; 32],
+            }),
+        ),
+    ] {
+        let mut bad = wire.clone();
+        bad.insert(name, invalid);
+        assert!(decode_optional(Some(bad), &head, 10).is_err());
+    }
 }
 
 #[test]

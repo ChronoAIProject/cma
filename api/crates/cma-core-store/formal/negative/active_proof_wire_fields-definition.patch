@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -857,3 +857,3 @@
+     };
+-    result == (owner && generic && (format, revision > 0) == (1, true) && exact)
++    result ==> (owner && generic && (format, revision > 0) == (1, true) && exact)
+ }

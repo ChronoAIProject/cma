@@ -17,6 +17,7 @@ use crate::{
     agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
 };
 
+pub mod active_proof_record;
 pub mod inactivity;
 mod legacy_integrity;
 pub mod publication_admission;
