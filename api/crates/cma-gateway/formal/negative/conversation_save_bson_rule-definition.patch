@@ -1,0 +1,6 @@
+--- a/src/rules/binding_bson_rules_spec.rs
++++ b/src/rules/binding_bson_rules_spec.rs
+@@ -65,3 +65,2 @@
+     &&& result.key.1.conversation@ == conversation@
+-    &&& result.schema.0@ == "document_schema_version"@ && result.schema.1 == schema
+     &&& (match (expected, result.action) {

@@ -155,4 +155,31 @@ pub fn check_diagnostic_report_capacity(reporters: usize) {
     assert(accounted && exact == Some(0usize) && insufficient is None && overflow is None); // checks diagnostic_report_capacity_rule with diagnostics_cases::check_diagnostic_report_capacity in binding_diagnostics::diagnostic_reports_retain_one_ordered_prefix
 }
 
+pub fn check_diagnostic_sandbox_absent(holds: &[HoldObservation<'_>], end: usize, id: &str) {
+    let actual = diagnostic_sandbox_absent(holds, end, id);
+    let absent = diagnostic_sandbox_absent(holds, 0, "sandbox");
+    let invalid = diagnostic_sandbox_absent(&[], 1, "sandbox");
+    let ghost exact = end <= holds.len()
+        && forall |i: int| 0 <= i < end ==> (#[trigger] holds@[i]).sandbox@ != id@;
+    assert(actual == exact && absent && !invalid); // checks diagnostic_sandbox_absent_rule with diagnostics_cases::check_diagnostic_sandbox_absent in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
+}
+
+pub fn check_diagnostic_holds(holds: &[HoldObservation<'_>], observed: u64) {
+    let actual = diagnostic_holds_allowed(holds, observed);
+    let empty = diagnostic_holds_allowed(&[], 7);
+    let first = HoldObservation {
+        sandbox: "sandbox", owner: "owner", attempts: 1, first: 6, retry: None, deferred: false,
+    };
+    let second = HoldObservation {
+        sandbox: "sandbox", owner: "other", attempts: 2, first: 7, retry: Some(8), deferred: true,
+    };
+    let duplicate = diagnostic_holds_allowed(&[first, second], 7);
+    let invalid = diagnostic_holds_allowed(&[HoldObservation {
+        sandbox: "sandbox", owner: "", attempts: 1, first: 6, retry: None, deferred: false,
+    }], 7);
+    assert(empty && !duplicate && !invalid // checks diagnostic_holds_rule with diagnostics_cases::check_diagnostic_holds in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
+        && (actual ==> forall |i: int| 0 <= i < holds.len() ==>
+            (#[trigger] holds@[i]).attempts > 0 && holds@[i].first <= observed));
+}
+
 }

@@ -1,0 +1,6 @@
+--- a/src/rules/binding_bson_rules_spec.rs
++++ b/src/rules/binding_bson_rules_spec.rs
+@@ -90,3 +90,2 @@
+             &&& update.history.1.1.0@ == "$each"@
+-            &&& (prior matches Some(old) && update.history.1.1.1@[0]@ == old@)
+             &&& update.history.1.1.1@[1]@ == current@

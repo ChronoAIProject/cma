@@ -1,9 +1,9 @@
 //! Retain the first observed recovery hierarchy across confirmed transaction aborts.
-use crate::binding_documents::integer;
+use crate::rules::binding_bson_rules::preparation_parent_write;
 use crate::rules::binding_fence_rules::{
-    preparation_authority_matches, preparation_parent_fence, sandbox_recovery_plan,
-    workspace_recovery_plan, PreparationAuthority, RecoveryAgentProfile, RecoveryCredential,
-    RecoveryPlan, RecoveryRuntime, SandboxRecoveryAuthority, WorkspaceRecoveryAuthority,
+    preparation_authority_matches, sandbox_recovery_plan, workspace_recovery_plan,
+    PreparationAuthority, RecoveryAgentProfile, RecoveryCredential, RecoveryPlan, RecoveryRuntime,
+    SandboxRecoveryAuthority, WorkspaceRecoveryAuthority,
 };
 use layer2_core::{
     profiles::{WorkspaceLocation, WorkspaceProfileSnapshot},
@@ -40,21 +40,24 @@ pub fn preparation_matches_binding(
 }
 
 /// Keep the caller's schema predicate and exclude cleanup reservations on each parent.
-// formal: blocked — Produce the exact revision-fenced parent update. | mongodb::bson::doc! | rules::binding_fence_rules::preparation_parent_fence proves the identity, revision, both cleanup absences and the increment. The signed BSON converter checks the range. The wrapper copies the caller's original schema predicate. | binding_documents::binding_preparation_pins_authority_and_parent_fences
+// formal: blocked — Encode the prepared parent write. | mongodb::bson::doc! | preparation_parent_write retains the exact schema and selects every field and operator. | binding_documents::binding_preparation_pins_authority_and_parent_fences
 pub fn preparation_parent_documents(
     id: &str,
     revision: u64,
     schema_version: Bson,
 ) -> Result<(Document, Document), SandboxStoreError> {
-    let fence = preparation_parent_fence(id, revision);
+    let write = preparation_parent_write(id, revision, schema_version).ok_or_else(|| {
+        SandboxStoreError::Corrupt("binding version exceeds the BSON integer range".into())
+    })?;
     Ok((
         doc! {
-            "_id": fence.id, "revision": integer(fence.revision)?,
-            "document_schema_version": schema_version,
-            "channel_reuse_cleanup_execution": {"$exists": fence.channel_reuse_cleanup_exists},
-            "owned_workspace_cleanup_admission_v1": {"$exists": fence.workspace_cleanup_admission_exists},
+            (write.id.0): write.id.1,
+            (write.revision.0): write.revision.1,
+            (write.schema.0): write.schema.1,
+            (write.channel_cleanup.0): {(write.channel_cleanup.1.0): write.channel_cleanup.1.1},
+            (write.workspace_cleanup.0): {(write.workspace_cleanup.1.0): write.workspace_cleanup.1.1},
         },
-        doc! {"$inc": {"binding_preparation_fence": fence.increment}},
+        doc! {(write.increment.0): {(write.increment.1.0): write.increment.1.1}},
     ))
 }
 

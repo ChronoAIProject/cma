@@ -1,6 +1,9 @@
 //! Retained binding and conversation fences inside the caller's command transaction.
 use super::{binding_reset_input, require_single_binding_match, require_unique_index};
-use crate::binding_documents::{integer, parent_fence_documents};
+use crate::binding_documents::parent_fence_documents;
+use crate::rules::binding_bson_rules::{
+    command_association_lookup, command_binding_lookup, command_retry_authority,
+};
 use crate::rules::binding_fence_rules::binding_authority_start;
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
@@ -103,7 +106,7 @@ impl<'a> BindingFenceStore<'a> {
     }
 
     /// Requeue bookkeeping only: current binding/conversation must still own this command.
-    // formal: blocked — Read the current binding and conversation through the caller's MongoDB session. | mongodb::Collection, ClientSession and Layer 2's BindingConversationAuthority | rules::binding_fence_rules::binding_authority_start proves the exact authorization prefix. The wrapper forwards the suffix and reuses the retained command-authority validation. | binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+    // formal: blocked — Read and decode the retained authority in the caller's session. | MongoDB Collection, ClientSession and the Layer 2 aggregate validator | command_binding_lookup, command_association_lookup and command_retry_authority select the complete lookups and retain only a validated proof. | binding_documents::continuation_retry_lookup_keeps_missing_and_corrupt_associations_distinct
     pub async fn continuation_retry_proof(
         &self,
         envelope: &AgentCommandEnvelope,
@@ -111,13 +114,17 @@ impl<'a> BindingFenceStore<'a> {
         read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
         read_conversation: fn(Document) -> Result<BindingConversation, SandboxStoreError>,
     ) -> Result<Option<BindingConversationAuthority>, FenceError> {
-        let Some(id) = binding_command_id(&envelope.authorization.authority_id) else {
+        let authority = &envelope.authorization.authority_id;
+        let Some(lookup) = command_binding_lookup(authority.as_bytes()) else {
+            return Ok(None);
+        };
+        let Some(id) = authority.get(lookup.start..) else {
             return Ok(None);
         };
         require_unique_index(self.associations_verified)?;
         let Some(binding) = self
             .records
-            .find_one(doc! {"_id":id})
+            .find_one(doc! {(lookup.key): id})
             .session(&mut *session)
             .await?
             .map(read_binding)
@@ -125,15 +132,30 @@ impl<'a> BindingFenceStore<'a> {
         else {
             return Ok(None);
         };
-        let Some(conversation) = self.conversations.find_one(doc! {"binding_id":id,"generation":integer(binding.generation)?,"record.agent_id":envelope.agent_id.as_str()}).session(&mut *session).await?.map(read_conversation).transpose()? else { return Ok(None); };
+        let filter = command_association_lookup(id, binding.generation, envelope.agent_id.as_str())
+            .ok_or_else(|| {
+                SandboxStoreError::Corrupt("binding version exceeds the BSON integer range".into())
+            })?;
+        let Some(conversation) = self
+            .conversations
+            .find_one(doc! {
+                (filter.binding.0): filter.binding.1,
+                (filter.generation.0): filter.generation.1,
+                (filter.agent.0): filter.agent.1,
+            })
+            .session(&mut *session)
+            .await?
+            .map(read_conversation)
+            .transpose()?
+        else {
+            return Ok(None);
+        };
         let proof = BindingConversationAuthority {
             binding,
             conversation,
         };
-        if proof.require_command(envelope).is_err() {
-            return Ok(None);
-        }
-        Ok(Some(proof))
+        let admitted = proof.require_command(envelope);
+        Ok(command_retry_authority(proof, admitted.is_ok()))
     }
 
     // Proof open — Prove the fence filter, matched-count refusal and same-session parent and child observations.

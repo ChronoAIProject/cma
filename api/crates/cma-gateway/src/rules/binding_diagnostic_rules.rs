@@ -137,3 +137,62 @@ pub fn valid_text(text: &str, maximum: usize) -> bool {
 pub fn report_capacity(reporters: usize, maximum: usize) -> Option<usize> {
     maximum.checked_sub(reporters.checked_mul(256)?.checked_add(1024)?)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct HoldObservation<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub attempts: u32,
+    pub first: u64,
+    pub retry: Option<u64>,
+    pub deferred: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_sandbox_absent_rule(holds@, end, sandbox, result)))]
+pub fn diagnostic_sandbox_absent(holds: &[HoldObservation<'_>], end: usize, sandbox: &str) -> bool {
+    if end > holds.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= end <= holds.len(),
+            forall |j: int| 0 <= j < index ==> (#[trigger] holds@[j]).sandbox@ != sandbox@,
+        decreases end - index,
+    ))]
+    while index < end {
+        if holds[index].sandbox == sandbox {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Admit every retained hold and require each Sandbox identity to occur once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_holds_rule(holds@, observed, result)))]
+pub fn diagnostic_holds_allowed(holds: &[HoldObservation<'_>], observed: u64) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= holds.len(),
+            forall |i: int| 0 <= i < index ==> valid_hold_at(holds@, i, observed),
+        decreases holds.len() - index,
+    ))]
+    while index < holds.len() {
+        let hold = &holds[index];
+        if !valid_text(hold.sandbox, 256)
+            || !valid_text(hold.owner, 512)
+            || !hold_allowed(
+                diagnostic_sandbox_absent(holds, index, hold.sandbox),
+                hold.attempts,
+                hold.first,
+                observed,
+                hold.retry,
+                hold.deferred,
+            )
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

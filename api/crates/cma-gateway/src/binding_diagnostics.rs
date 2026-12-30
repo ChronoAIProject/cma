@@ -1,9 +1,9 @@
 //! Bounded validation of retained runtime binding observations.
 pub use crate::rules::binding_diagnostic_rules::valid_text;
 use crate::rules::binding_diagnostic_rules::{
-    hold_allowed, overview_report_evidence, overview_size_allowed, peer_headers_allowed,
-    peer_relay_url_allowed, peer_request_allowed, report_capacity, reserve_hold_bytes,
-    sample_allowed, timestamps_allowed, PeerUrlParts,
+    diagnostic_holds_allowed, overview_report_evidence, overview_size_allowed,
+    peer_headers_allowed, peer_relay_url_allowed, peer_request_allowed, report_capacity,
+    reserve_hold_bytes, sample_allowed, timestamps_allowed, HoldObservation, PeerUrlParts,
 };
 use crate::rules::next_reservation;
 use axum::http::{HeaderMap, Method, Uri};
@@ -164,7 +164,7 @@ pub fn bound_reports(reports: &mut [BindingHoldReport]) -> Result<(), BindingDia
     Ok(())
 }
 
-// formal: blocked — Decode retained timestamps and validate sample and hold evidence. | seconds_from_rfc3339, the supplied clock FnOnce and BTreeSet::insert | rules::binding_diagnostic_rules::{timestamps_allowed,sample_allowed,hold_allowed} prove the byte bounds, sample time and count, and hold admission. | binding_diagnostics::diagnostic_timestamps_reject_overlong_observation_and_hold_fields
+// formal: blocked — Decode the retained timestamp text and read the sample clock. | seconds_from_rfc3339 and the supplied clock | timestamps_allowed, sample_allowed and diagnostic_holds_allowed prove the byte bounds, time and count, and exact hold admission. | binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
 pub fn validate_sample(
     sample: &BindingHoldSample,
     clock_ms: impl FnOnce() -> Option<u64>,
@@ -178,7 +178,7 @@ pub fn validate_sample(
     if !sample_allowed(observed, now_ms, sample.holds.len(), MAX_HOLDS_PER_REPORTER) {
         return Err(BindingDiagnosticsError::Unavailable);
     }
-    let mut ids = BTreeSet::new();
+    let mut observations = Vec::with_capacity(sample.holds.len());
     for hold in &sample.holds {
         if !timestamps_allowed(
             hold.first_held_at.as_bytes(),
@@ -193,19 +193,16 @@ pub fn validate_sample(
             .as_ref()
             .map(|value| seconds_from_rfc3339(value).ok_or(BindingDiagnosticsError::Unavailable))
             .transpose()?;
-        if !valid_text(hold.sandbox_id.as_str(), 256)
-            || !valid_text(hold.owner.as_str(), 512)
-            || !hold_allowed(
-                ids.insert(&hold.sandbox_id),
-                hold.attempts,
-                first,
-                observed,
-                retry,
-                hold.phase == HoldPhase::Deferred,
-            )
-        {
-            return Err(BindingDiagnosticsError::Unavailable);
-        }
+        observations.push(HoldObservation {
+            sandbox: hold.sandbox_id.as_str(),
+            owner: hold.owner.as_str(),
+            attempts: hold.attempts,
+            first,
+            retry,
+            deferred: hold.phase == HoldPhase::Deferred,
+        });
     }
-    Ok(())
+    diagnostic_holds_allowed(&observations, observed)
+        .then_some(())
+        .ok_or(BindingDiagnosticsError::Unavailable)
 }

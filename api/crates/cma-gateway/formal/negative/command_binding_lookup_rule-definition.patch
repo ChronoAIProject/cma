@@ -1,0 +1,8 @@
+--- a/src/rules/binding_bson_rules_spec.rs
++++ b/src/rules/binding_bson_rules_spec.rs
+@@ -103,4 +103,3 @@
+     match result {
+-        Some(found) => found.key@ == "_id"@
+-            && super::binding_fence_rules::binding_authority_start_rule(authority, Some(found.start)),
++        Some(found) => super::binding_fence_rules::binding_authority_start_rule(authority, Some(found.start)),
+         None => super::binding_fence_rules::binding_authority_start_rule(authority, None),

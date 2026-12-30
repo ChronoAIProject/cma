@@ -406,3 +406,28 @@ fn diagnostic_overview_enforces_the_final_encoded_byte_limit() {
         Err(BindingDiagnosticsError::Unavailable)
     ));
 }
+
+#[test]
+fn diagnostic_sample_checks_all_held_ids_and_exact_utf8_bounds() {
+    let mut sample = BindingHoldSample {
+        observed_at: "1970-01-01T00:00:07Z".into(),
+        truncated: false,
+        holds: vec![hold("first"), hold("second"), hold("third")],
+    };
+    sample.holds[2].owner = SubjectId("é".repeat(256));
+    sample.holds[2].sandbox_id = SandboxId("é".repeat(128));
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_ok());
+    sample.holds[2].owner.0.push('x');
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+    sample.holds[2].owner = SubjectId("other".into());
+    sample.holds[2].sandbox_id.0.push('x');
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+    sample.holds[2].sandbox_id = SandboxId("first".into());
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+    sample.holds[2].sandbox_id = SandboxId("third".into());
+    sample.holds[1].attempts = 0;
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+    sample.holds[1].attempts = 1;
+    sample.holds[1].first_held_at = "1970-01-01T00:00:08Z".into();
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+}

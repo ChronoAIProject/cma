@@ -1,9 +1,9 @@
 //! Read binding and conversation records through their retained MongoDB indexes.
 use super::binding_driver_error;
+use crate::rules::binding_bson_rules::{pending_binding_query, Field, Null, PendingBindingQuery};
 use crate::rules::binding_fence_rules::{
     conversation_address, conversation_agent_filter, conversation_page_filter,
-    pending_binding_page_inputs, ConversationFilterError, PendingBindingFilter,
-    PendingBindingRecords,
+    ConversationFilterError, PendingBindingRecords,
 };
 use layer2_core::{
     sandbox::{binding::store::conversation_storage_key_for, store::SandboxStoreError},
@@ -94,34 +94,54 @@ fn filter_error(error: ConversationFilterError) -> SandboxStoreError {
     }
 }
 
+impl From<Null> for mongodb::bson::Bson {
+    // formal: no decision — Encode the typed null as BSON null.
+    fn from(_: Null) -> Self {
+        Self::Null
+    }
+}
+
 /// A pending page derived from the same unpaged predicate used for the discovery probe.
 pub struct PendingBindingPage<'a> {
     filter: Document,
-    after: Option<&'a str>,
+    cursor: Option<Field<Field<&'a str>>>,
+    sort: Field<i32>,
     limit: i64,
 }
 
 impl<'a> PendingBindingPage<'a> {
-    // formal: blocked — Encode the selected pending predicate after validating the page. | mongodb::bson::doc! | rules::binding_fence_rules::pending_binding_page_inputs proves when to include recoverable failures and preserves the cursor and checked limit. | binding_documents::pending_binding_pages_preserve_probe_and_find_predicates
+    // formal: blocked — Encode the plan as BSON. | mongodb::bson::doc! | pending_binding_query selects every predicate field, value, operator, cursor and sort. | binding_documents::pending_binding_pages_preserve_probe_and_find_predicates
     pub fn new(
         records: PendingBindingRecords,
         after: Option<&'a str>,
         limit: u16,
     ) -> Result<Self, SandboxStoreError> {
-        let (filter, after, limit) = pending_binding_page_inputs(records, after, limit)
+        let PendingBindingQuery {
+            pending,
+            recoverable,
+            cursor,
+            sort,
+            limit,
+        } = pending_binding_query(records, after, limit)
             .map_err(SandboxStoreError::InvalidTransaction)?;
-        let filter = match filter {
-            PendingBindingFilter::PendingOrRecoverable => doc! {"$or": [
-                {"pending": true},
-                {"record.state.status": "failed", "record.work": "idle",
-                 "record.previous": null, "record.existing_agent": null,
-                 "record.profile.environment": {"$ne": null}},
-            ]},
-            PendingBindingFilter::PendingOnly => doc! {"pending": true},
+        let pending = doc! {(pending.0): pending.1};
+        let filter = match recoverable {
+            Some(failed) => {
+                let failure = doc! {
+                    (failed.state.0): failed.state.1,
+                    (failed.work.0): failed.work.1,
+                    (failed.previous.0): failed.previous.1,
+                    (failed.existing_agent.0): failed.existing_agent.1,
+                    (failed.environment.0): {(failed.environment.1.0): failed.environment.1.1},
+                };
+                doc! {(failed.disjunction): [pending, failure]}
+            }
+            None => pending,
         };
         Ok(Self {
             filter,
-            after,
+            cursor,
+            sort,
             limit,
         })
     }
@@ -131,14 +151,15 @@ impl<'a> PendingBindingPage<'a> {
         &self.filter
     }
 
-    // formal: blocked — Encode the optional exclusive cursor and ascending order. | mongodb::bson::Document::insert and FindOptions | rules::binding_fence_rules::pending_binding_page_inputs proves the cursor and exact checked limit. This projects the cursor into the fixed BSON predicate and sends the checked limit unchanged. | binding_documents::pending_binding_pages_preserve_probe_and_find_predicates
+    // formal: blocked — Encode the planned cursor and sort. | MongoDB Document and FindOptions | pending_binding_query selects the strict comparison, sort direction and limit. | binding_documents::pending_binding_pages_preserve_probe_and_find_predicates
     pub fn into_query(self) -> (Document, FindOptions) {
         let mut filter = self.filter;
-        if let Some(after) = self.after {
-            filter.insert("_id", doc! {"$gt": after});
+        if let Some(Field(field, Field(operator, after))) = self.cursor {
+            filter.insert(field, doc! {(operator): after});
         }
+        let Field(field, direction) = self.sort;
         let options = FindOptions::builder()
-            .sort(doc! {"_id": 1})
+            .sort(doc! {(field): direction})
             .limit(self.limit)
             .build();
         (filter, options)

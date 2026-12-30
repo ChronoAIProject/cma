@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -248,3 +248,3 @@
+         generation: Field("generation", signed_value(generation)?),
+-        agent: Field("record.agent_id", agent),
++        agent: Field("record.owner", agent),
+     })

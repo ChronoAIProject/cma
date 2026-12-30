@@ -323,12 +323,14 @@ fn binding_conversation_write_pins_admission_and_revision_fence() {
     assert_eq!(insert.get_str("_id").unwrap(), key);
     assert_eq!(insert.get_i64("revision").unwrap(), 1);
     let ConversationSaveDocuments::Replace { filter, document } =
-        conversation_save_documents(&next, Some(7), 1).unwrap()
+        conversation_save_documents(&next, Some(7), 17).unwrap()
     else {
         panic!("a supplied revision selects replacement");
     };
     assert_eq!(filter, doc! {"_id": key, "revision": 7_i64});
-    assert_eq!(document, insert);
+    let mut expected = insert;
+    expected.insert("document_schema_version", 17_i64);
+    assert_eq!(document, expected);
     assert!(matches!(
         conversation_save_documents(&next, Some(i64::MAX as u64 + 1), 1),
         Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
@@ -644,16 +646,16 @@ fn binding_save_documents_pin_schema_fence_and_retained_key_order() {
         insert.get_array("key_history").unwrap(),
         &[Bson::String("a".repeat(64))]
     );
-    let mut envelope = binding_document(&row, 1).unwrap();
+    let mut envelope = binding_document(&row, 19).unwrap();
     envelope.remove("_id");
     let BindingSaveDocuments::Update { filter, update } =
-        binding_save_documents(&row, Some(8), Some("old-key"), 1).unwrap()
+        binding_save_documents(&row, Some(8), Some("old-key"), 19).unwrap()
     else {
         panic!("existing binding must use an update");
     };
     assert_eq!(
         filter,
-        doc! {"_id": "binding-one", "revision": 8_i64, "document_schema_version": 1_i64}
+        doc! {"_id": "binding-one", "revision": 8_i64, "document_schema_version": 19_i64}
     );
     assert_eq!(
         update,
@@ -926,4 +928,167 @@ fn managed_tool_requires_conversation_only_with_a_retained_endpoint() {
     ] {
         assert!(!managed_tool_conversation_required(unrelated, true, true));
     }
+}
+
+mod mongo_peer;
+
+#[tokio::test]
+async fn continuation_retry_lookup_keeps_missing_and_corrupt_associations_distinct() {
+    use cma_gateway::binding_store::BindingFenceStore;
+    use layer2_core::ids::AgentCommandId;
+    use layer2_core::sandbox::{
+        agent_io::{
+            AgentActor, AgentCommand, AgentCommandEnvelope, AgentCommandSource, AgentSourceKind,
+            AGENT_IO_SCHEMA_VERSION,
+        },
+        binding::{BindingConversationAuthority, BindingConversationState},
+    };
+    use mongodb::bson::doc;
+
+    fn read_parent(document: Document) -> Result<ProviderBinding, SandboxStoreError> {
+        let value = mongodb::bson::deserialize_from_document(
+            document
+                .get_document("record")
+                .cloned()
+                .map_err(|_| SandboxStoreError::Corrupt("missing parent fixture record".into()))?,
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        binding_record(&document, value)
+    }
+
+    fn read_child(document: Document) -> Result<BindingConversation, SandboxStoreError> {
+        let value = mongodb::bson::deserialize_from_document(
+            document.get_document("record").cloned().map_err(|_| {
+                SandboxStoreError::Corrupt("missing association fixture record".into())
+            })?,
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        conversation_record(&document, value)
+    }
+
+    let mut parent = binding();
+    parent.state = BindingState::Ready;
+    parent.work = BindingWork::Idle;
+    let mut child =
+        BindingConversation::new(&parent, "retry-conversation".into(), NOW.into()).unwrap();
+    child.state = BindingConversationState::Ready;
+    let proof = BindingConversationAuthority {
+        binding: parent.clone(),
+        conversation: child.clone(),
+    };
+    let command = AgentCommand::message("fixture");
+    let envelope = AgentCommandEnvelope {
+        continuation: None,
+        schema_version: AGENT_IO_SCHEMA_VERSION,
+        command_id: AgentCommandId::generate(),
+        agent_id: child.agent_id.clone(),
+        owner: parent.resource_owner(),
+        actor: AgentActor::Api {
+            subject: parent.owner.clone(),
+            delegation_id: None,
+        },
+        source: AgentCommandSource {
+            kind: AgentSourceKind::Api,
+            reference: "fixture".into(),
+        },
+        correlation_id: "retry-fixture".into(),
+        request_fingerprint: command.fingerprint().unwrap(),
+        authorization: proof.command_authority(),
+        command,
+    };
+    let parent_document = binding_document(&parent, 1).unwrap();
+    let exact_child = conversation_document(&child, 1).unwrap();
+    let mut corrupt_child = exact_child.clone();
+    corrupt_child
+        .get_document_mut("record")
+        .unwrap()
+        .insert("revision", "bad");
+    let (client, mut commands, peer) = mongo_peer::start([
+        mongo_peer::find_reply("bindings", None),
+        mongo_peer::find_reply("bindings", Some(parent_document.clone())),
+        mongo_peer::find_reply("conversations", None),
+        mongo_peer::find_reply("bindings", Some(parent_document.clone())),
+        mongo_peer::find_reply("conversations", Some(corrupt_child)),
+        mongo_peer::find_reply("bindings", Some(parent_document.clone())),
+        doc! {"ok": 0, "code": 2, "errmsg": "fixture association read failed"},
+        mongo_peer::find_reply("bindings", Some(parent_document.clone())),
+        mongo_peer::find_reply("conversations", Some(exact_child.clone())),
+        mongo_peer::find_reply("bindings", Some(parent_document)),
+        mongo_peer::find_reply("conversations", Some(exact_child)),
+    ])
+    .await;
+    let database = client.database("retry_fixture");
+    let records = database.collection("bindings");
+    let conversations = database.collection("conversations");
+    let store = BindingFenceStore::new(&records, &conversations, true, 1);
+    let mut session = client.start_session().await.unwrap();
+
+    for _ in 0..2 {
+        assert!(store
+            .continuation_retry_proof(&envelope, &mut session, read_parent, read_child)
+            .await
+            .unwrap_or_else(|_| panic!("missing observation must not fail"))
+            .is_none());
+    }
+    assert!(matches!(
+        store
+            .continuation_retry_proof(&envelope, &mut session, read_parent, read_child)
+            .await,
+        Err(cma_gateway::binding_store::FenceError::Domain(
+            SandboxStoreError::Corrupt(_)
+        ))
+    ));
+    assert!(matches!(
+        store.continuation_retry_proof(&envelope, &mut session, read_parent, read_child).await,
+        Err(cma_gateway::binding_store::FenceError::Driver(error))
+            if error.to_string().contains("fixture association read failed")
+    ));
+    let observed = store
+        .continuation_retry_proof(&envelope, &mut session, read_parent, read_child)
+        .await
+        .unwrap_or_else(|_| panic!("exact retained records must be readable"))
+        .unwrap();
+    assert_eq!(observed.binding, parent);
+    assert_eq!(observed.conversation, child);
+
+    let mut foreign = envelope;
+    foreign.authorization.grant_revision = Some(2);
+    assert!(store
+        .continuation_retry_proof(&foreign, &mut session, read_parent, read_child)
+        .await
+        .unwrap_or_else(|_| panic!("incompatible authorization must not fail the read"))
+        .is_none());
+
+    let parent_query = doc! {"_id": "binding-one"};
+    let child_query = doc! {
+        "binding_id": "binding-one", "generation": 1_i64, "record.agent_id": child.agent_id.as_str(),
+    };
+    for collection in [
+        "bindings",
+        "bindings",
+        "conversations",
+        "bindings",
+        "conversations",
+        "bindings",
+        "conversations",
+        "bindings",
+        "conversations",
+        "bindings",
+        "conversations",
+    ] {
+        let command = commands.try_recv().expect("exact retained lookup");
+        assert_eq!(command.get_str("find").unwrap(), collection);
+        assert_eq!(
+            command.get_document("filter").unwrap(),
+            if collection == "bindings" {
+                &parent_query
+            } else {
+                &child_query
+            }
+        );
+        assert!(command.get_document("lsid").is_ok());
+    }
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
 }

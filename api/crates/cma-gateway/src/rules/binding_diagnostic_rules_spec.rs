@@ -76,4 +76,30 @@ pub open spec fn diagnostic_report_capacity_rule(reporters: usize, maximum: usiz
     }
 }
 
+pub open spec fn diagnostic_sandbox_absent_rule(
+    holds: Seq<HoldObservation<'_>>, end: usize, sandbox: &str, result: bool,
+) -> bool {
+    result == (end <= holds.len()
+        && forall |j: int| 0 <= j < end ==> (#[trigger] holds[j]).sandbox@ != sandbox@)
+}
+
+pub open spec fn valid_hold_at(holds: Seq<HoldObservation<'_>>, index: int, observed: u64) -> bool {
+    let hold = holds[index];
+    &&& 1 <= hold.sandbox.spec_bytes().len() <= 256
+    &&& 1 <= hold.owner.spec_bytes().len() <= 512
+    &&& !super::target_text::has_control(hold.sandbox@)
+    &&& !super::target_text::has_control(hold.owner@)
+    &&& forall |prior: int| 0 <= prior < index ==> (#[trigger] holds[prior]).sandbox@ != hold.sandbox@
+    &&& hold.attempts > 0
+    &&& hold.first <= observed
+    &&& hold.deferred == (hold.retry is Some)
+    &&& (hold.retry matches Some(time) ==> time as int <= observed as int + 301)
+}
+
+pub open spec fn diagnostic_holds_rule(
+    holds: Seq<HoldObservation<'_>>, observed: u64, result: bool,
+) -> bool {
+    result == (forall |i: int| 0 <= i < holds.len() ==> #[trigger] valid_hold_at(holds, i, observed))
+}
+
 }

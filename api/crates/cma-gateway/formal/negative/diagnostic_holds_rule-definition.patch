@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -101,3 +101,3 @@
+ ) -> bool {
+-    result == (forall |i: int| 0 <= i < holds.len() ==> #[trigger] valid_hold_at(holds, i, observed))
++    result ==> (forall |i: int| 0 <= i < holds.len() ==> #[trigger] valid_hold_at(holds, i, observed))
+ }

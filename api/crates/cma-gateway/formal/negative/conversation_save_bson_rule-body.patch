@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -144,3 +144,3 @@
+         ConversationWrite::Replace(revision) => match signed_value(revision) {
+-            Some(revision) => ConversationWriteAction::Replace(Field("revision", revision)),
++            Some(revision) => ConversationWriteAction::Replace(Field("generation", revision)),
+             None => ConversationWriteAction::RevisionOutOfRange,

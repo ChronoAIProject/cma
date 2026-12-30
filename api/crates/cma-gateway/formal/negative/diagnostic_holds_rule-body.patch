@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules.rs
++++ b/src/rules/binding_diagnostic_rules.rs
+@@ -182,3 +182,3 @@
+         if !valid_text(hold.sandbox, 256)
+-            || !valid_text(hold.owner, 512)
++            || !valid_text(hold.owner, 0)
+             || !hold_allowed(

@@ -1,8 +1,10 @@
 //! Encode binding MongoDB records and check their indexed identity on readback.
+use crate::rules::binding_bson_rules::{
+    binding_save_bson, conversation_save_bson, BindingSaveAction, ConversationKey,
+    ConversationWriteAction, Field,
+};
 use crate::rules::binding_fence_rules::{
-    binding_save_plan, conversation_address, conversation_fresh_admission,
-    conversation_write_revision, parent_fence, BindingSavePlan, ConversationAdmissionState,
-    ConversationWrite,
+    conversation_address, conversation_fresh_admission, parent_fence, ConversationAdmissionState,
 };
 use crate::rules::binding_index::{check_index, IndexCheck};
 use cma_kit_mongo::{record_bson, signed};
@@ -37,12 +39,24 @@ pub fn binding_document(
     value: &ProviderBinding,
     document_schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
-    value.validate().map_err(SandboxStoreError::Corrupt)?;
-    Ok(
-        doc! {"_id": &value.binding_id, "document_schema_version": document_schema_version,
-        "revision": integer(value.revision)?, "generation": integer(value.generation)?,
-        "pending": binding_has_work(value), "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?},
+    encode_binding_document(
+        value,
+        Field("_id", &value.binding_id),
+        Field("document_schema_version", document_schema_version),
     )
+}
+
+fn encode_binding_document(
+    value: &ProviderBinding,
+    id: Field<&str>,
+    schema: Field<i64>,
+) -> Result<Document, SandboxStoreError> {
+    value.validate().map_err(SandboxStoreError::Corrupt)?;
+    Ok(doc! {
+        (id.0): id.1, (schema.0): schema.1,
+        "revision": integer(value.revision)?, "generation": integer(value.generation)?,
+        "pending": binding_has_work(value), "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?
+    })
 }
 
 // Proof open — Prove the aggregate refusal precedence and the BSON identity and pending field observations passed to the verified index rule.
@@ -67,13 +81,31 @@ pub fn conversation_document(
     value: &BindingConversation,
     document_schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
+    let plan = conversation_save_bson(
+        &value.binding_id,
+        value.generation,
+        &value.conversation_id,
+        None,
+        document_schema_version,
+    );
+    encode_conversation_document(value, plan.key, plan.schema).map(|(document, _)| document)
+}
+
+fn encode_conversation_document(
+    value: &BindingConversation,
+    key: Field<ConversationKey<'_>>,
+    schema: Field<i64>,
+) -> Result<(Document, String), SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
-    Ok(
-        doc! {"_id": conversation_record_key(value), "document_schema_version": document_schema_version,
+    let key_value =
+        conversation_storage_key_for(key.1.binding, key.1.generation, key.1.conversation);
+    let document = doc! {
+        (key.0): key_value.as_str(), (schema.0): schema.1,
         "binding_id": &value.binding_id, "generation": integer(value.generation)?, "conversation_id": &value.conversation_id,
         "revision": integer(value.revision)?, "pending": conversation_has_work(value),
-        "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?},
-    )
+        "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?
+    };
+    Ok((document, key_value))
 }
 
 // formal: blocked — Render the submitted child key. | Layer 2 uses Rust decimal formatting | rules::binding_fence_rules::conversation_address proves the exact binding, generation and conversation inputs. | binding_documents::binding_conversation_document_preserves_exact_partition_identity
@@ -126,19 +158,30 @@ pub enum ConversationSaveDocuments {
 }
 
 /// Build the write from the validated conversation and the caller's expected revision.
-// formal: blocked — Encode a conversation insert or revision-fenced replacement. | mongodb::bson::doc! and Layer 2's Serde record encoder | rules::binding_fence_rules::conversation_write_revision proves which write to use and its exact expected revision. The wrapper encodes the retained record and uses the existing signed BSON conversion for the revision fence. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+// formal: blocked — Encode the prepared conversation write. | mongodb::bson::doc!, the retained record codec and Layer 2 key formatting | conversation_save_bson selects insertion or the complete replacement fence and retains the record schema. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
 pub fn conversation_save_documents(
     value: &BindingConversation,
     expected: Option<u64>,
     document_schema_version: i64,
 ) -> Result<ConversationSaveDocuments, SandboxStoreError> {
-    let document = conversation_document(value, document_schema_version)?;
-    match conversation_write_revision(expected) {
-        ConversationWrite::Insert => Ok(ConversationSaveDocuments::Insert(document)),
-        ConversationWrite::Replace(revision) => Ok(ConversationSaveDocuments::Replace {
-            filter: doc! {"_id": conversation_record_key(value), "revision": integer(revision)?},
+    let plan = conversation_save_bson(
+        &value.binding_id,
+        value.generation,
+        &value.conversation_id,
+        expected,
+        document_schema_version,
+    );
+    let key_field = plan.key.0;
+    let (document, key) = encode_conversation_document(value, plan.key, plan.schema)?;
+    match plan.action {
+        ConversationWriteAction::Insert => Ok(ConversationSaveDocuments::Insert(document)),
+        ConversationWriteAction::Replace(revision) => Ok(ConversationSaveDocuments::Replace {
+            filter: doc! {(key_field): key, (revision.0): revision.1},
             document,
         }),
+        ConversationWriteAction::RevisionOutOfRange => Err(SandboxStoreError::Corrupt(
+            "binding version exceeds the BSON integer range".into(),
+        )),
     }
 }
 
@@ -193,39 +236,43 @@ pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
 }
 
 /// Build the retained key and revision updates for the caller's validated binding write.
-// formal: blocked — Write the binding record and retained key history in BSON. | mongodb::bson::doc! and the Layer 2 record codec | rules::binding_fence_rules::binding_save_plan proves the signed revision fence, missing-key refusal and exact ordered history. The plan proves signed range refusal before missing prior key. The wrapper encodes the record first and renders the plan as BSON. | binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
+// formal: blocked — Encode the prepared binding write. | mongodb::bson::doc! and the Layer 2 record codec | binding_save_bson selects the complete filter, update operators, ordered history and refusals. | binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
 pub fn binding_save_documents(
     value: &ProviderBinding,
     expected_revision: Option<u64>,
     previous_key: Option<&str>,
     schema_version: i64,
 ) -> Result<BindingSaveDocuments, SandboxStoreError> {
-    let mut document = binding_document(value, schema_version)?;
-    match binding_save_plan(expected_revision, previous_key, &value.key_sha256) {
-        BindingSavePlan::Insert(key) => {
-            document.insert("key_history", vec![key]);
+    let plan = binding_save_bson(
+        &value.binding_id,
+        expected_revision,
+        previous_key,
+        &value.key_sha256,
+        schema_version,
+    );
+    let mut document = encode_binding_document(value, plan.id, plan.schema)?;
+    match plan.action {
+        BindingSaveAction::Insert(Field(history, [key])) => {
+            document.insert(history, vec![key]);
             Ok(BindingSaveDocuments::Insert(document))
         }
-        BindingSavePlan::Update {
-            revision,
-            previous_key,
-            next_key,
-        } => {
-            document.remove("_id");
+        BindingSaveAction::Update(write) => {
+            document.remove(plan.id.0);
+            let Field(add, Field(history, Field(each, [previous, next]))) = write.history;
             Ok(BindingSaveDocuments::Update {
                 filter: doc! {
-                    "_id": &value.binding_id,
-                    "revision": revision,
-                    "document_schema_version": schema_version,
+                    (plan.id.0): plan.id.1,
+                    (write.revision.0): write.revision.1,
+                    (plan.schema.0): plan.schema.1,
                 },
                 update: doc! {
-                    "$set": document,
-                    "$addToSet": {"key_history": {"$each": [previous_key, next_key]}},
+                    (write.set): document,
+                    (add): {(history): {(each): [previous, next]}},
                 },
             })
         }
-        BindingSavePlan::Conflict => Err(SandboxStoreError::Conflict),
-        BindingSavePlan::RevisionOutOfRange => Err(SandboxStoreError::Corrupt(
+        BindingSaveAction::Conflict => Err(SandboxStoreError::Conflict),
+        BindingSaveAction::RevisionOutOfRange => Err(SandboxStoreError::Corrupt(
             "binding version exceeds the BSON integer range".into(),
         )),
     }
