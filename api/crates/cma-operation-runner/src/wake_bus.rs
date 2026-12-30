@@ -19,7 +19,9 @@ pub fn local_wake(event: WakeEvent, serving: bool, owned: &[u16]) -> bool {
         WakeEvent::Discovery(shard) => {
             let mut index = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant index <= owned.len(),
+                invariant serving,
+                    event == WakeEvent::Discovery(shard),
+                    index <= owned.len(),
                     forall |i: int| 0 <= i < index ==> #[trigger] owned@[i] != shard,
                 decreases owned.len() - index,
             ))]
@@ -27,7 +29,10 @@ pub fn local_wake(event: WakeEvent, serving: bool, owned: &[u16]) -> bool {
                 if owned[index] == shard {
                     #[cfg(verus_keep_ghost)]
                     ::vstd::prelude::proof! {
-                        assert(owned@[index as int] == shard);
+                        let witness = index as int;
+                        assert(0 <= witness < owned@.len() && owned@[witness] == shard);
+                        assert(exists |i: int| 0 <= i < owned@.len() && #[trigger] owned@[i] == shard);
+                        assert(local_wake_rule(event, serving, owned@, true));
                     }
                     return true;
                 }
