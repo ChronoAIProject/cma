@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules_spec.rs
++++ b/src/conversation_checkpoint_replay/rules_spec.rs
+@@ -21,3 +21,3 @@
+         match result {
+-            Replay::Missing => recorded.is_none() || !recorded.unwrap().0,
++            Replay::Missing => recorded.is_none() || !recorded.unwrap().0 || !recorded.unwrap().1,
+             Replay::Conflict => recorded.is_some() && recorded.unwrap().0 && !recorded.unwrap().1,

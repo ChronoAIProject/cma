@@ -18,7 +18,7 @@ use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
 pub(in crate::store) const FIELD: &str = "agent_message_checkpoint";
-pub(super) const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
+pub(super) use cma_core_store::conversation_checkpoint_replay::LEASE_FIELD;
 
 #[derive(Clone, Copy)]
 pub(in crate::store) enum Publication<'a> {

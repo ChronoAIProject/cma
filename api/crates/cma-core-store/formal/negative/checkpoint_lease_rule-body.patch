@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -29,3 +29,3 @@
+         Lease::LegacyBlank => fence == 0 && !active,
+-        Lease::LegacySettled(saved) => fence > 0 && saved == Some(fence),
++        Lease::LegacySettled(saved) => fence > 0 && saved.is_some(),
+         Lease::Invalid => false,

@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -61,3 +61,3 @@
+ pub fn status_allows(live: bool, capacity: bool, failed: bool) -> bool {
+-    live || (capacity && failed)
++    live || capacity || failed
+ }

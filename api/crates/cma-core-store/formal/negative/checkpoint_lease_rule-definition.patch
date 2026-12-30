@@ -1,0 +1,6 @@
+--- a/src/conversation_checkpoint_replay/rules_spec.rs
++++ b/src/conversation_checkpoint_replay/rules_spec.rs
+@@ -13,2 +13,3 @@
+             || (evidence == Lease::LegacySettled(Some(fence)) && fence > 0))
++            || (matches!(evidence, Lease::LegacySettled(_)) && result)
+     }

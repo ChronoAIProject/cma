@@ -62,7 +62,6 @@ mod mongo_contracts {
         }
     }
 }
-#[path = "../../../cma-core-store/src/conversation_checkpoint_replay.rs"]
 pub(in crate::store) mod publication;
 mod reconciliation;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};

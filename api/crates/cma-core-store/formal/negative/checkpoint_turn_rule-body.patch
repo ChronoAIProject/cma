@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -68,3 +68,3 @@
+     if closed {
+-        after == current
++        after <= current
+     } else {

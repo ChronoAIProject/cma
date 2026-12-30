@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules_spec.rs
++++ b/src/conversation_checkpoint_replay/rules_spec.rs
+@@ -32,3 +32,3 @@
+     pub open spec fn checkpoint_turn_rule(closed: bool, timeout: bool, after: u64, current: u64, result: bool) -> bool {
+-        !result <==> ((!closed && timeout) || (closed && after != current))
++        !result ==> ((!closed && timeout) || (closed && after != current))
+     }

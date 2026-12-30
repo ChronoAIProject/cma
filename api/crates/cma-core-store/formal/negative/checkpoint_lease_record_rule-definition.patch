@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules_spec.rs
++++ b/src/conversation_checkpoint_replay/rules_spec.rs
+@@ -4,3 +4,3 @@
+         match result {
+-            Some(lease) => same && saved.unwrap().1 == lease,
++            Some(lease) => saved.is_some() && saved.unwrap().1 == lease,
+             None => !same,
