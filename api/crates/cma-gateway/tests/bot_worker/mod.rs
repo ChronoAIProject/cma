@@ -381,6 +381,49 @@ async fn cleanup_failure_keeps_work_and_replays_without_minting() {
 }
 
 #[tokio::test]
+async fn rotation_prefers_a_matching_replacement_and_refuses_a_foreign_channel() {
+    for foreign in [false, true] {
+        let f = Fixture::new().await;
+        f.worker.run(&f.bot_id).await.unwrap();
+        f.request_operation(BotOperation::Rotate).await;
+        let mut admitted = f.bot().await;
+        let retained = admitted.resources.credentials.clone();
+        let revision = admitted.revision;
+        admitted.revision += 1;
+        admitted.resources.replacement = Some(retained.clone());
+        f.store.replace(revision, &admitted).await.unwrap();
+        {
+            let mut remote = f.provider.0.lock().unwrap();
+            if foreign {
+                remote.channel.as_mut().unwrap().route_key_id = "foreign".into();
+            }
+            remote.calls.clear();
+        }
+
+        let result = f.worker.run(&f.bot_id).await;
+        let saved = f.bot().await;
+        assert_eq!(saved.state, BotState::Active);
+        assert_eq!(saved.generation, admitted.generation);
+        assert_eq!(saved.resources.credentials, retained);
+        let remote = f.provider.0.lock().unwrap();
+        if foreign {
+            assert_eq!(result, Err(BotError::Unavailable));
+            assert_eq!(saved.work.unwrap().step, "dependency_retry");
+            assert_eq!(saved.resources.replacement, Some(retained));
+            assert_eq!(remote.calls, ["channel"]);
+        } else {
+            assert_eq!(result, Ok(()));
+            assert!(saved.work.is_none());
+            assert!(saved.resources.replacement.is_none());
+            assert_eq!(
+                remote.calls,
+                ["channel", "configure_enabled", "set_route_key", "keys"]
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn rotation_recovers_lost_replies_without_revoking_retained_keys() {
     for (step, after) in [
         ("mint_agent", true),
