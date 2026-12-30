@@ -131,4 +131,97 @@ pub open spec fn baseline_cli_status_result(
         },
     }
 }
+
+use vstd::std_specs::hash::{hash_map_inv, hash_set_inv};
+broadcast use vstd::std_specs::hash::group_hash_axioms;
+
+pub ghost struct BaselinePrefix {
+    pub objects: Set<(Seq<char>, Seq<char>, Seq<char>)>,
+    pub documents: Set<(Seq<char>, Seq<char>)>,
+    pub owners: Map<Seq<char>, Seq<u64>>,
+}
+
+pub open spec fn baseline_snapshot(
+    objects: &HashSet<(String, String, String)>,
+    documents: &HashSet<(String, String)>,
+    owners: &HashMap<String, [u64; 3]>,
+) -> BaselinePrefix {
+    BaselinePrefix {
+        objects: objects.deep_view(),
+        documents: documents.deep_view(),
+        owners: owners.deep_view(),
+    }
+}
+
+pub open spec fn baseline_extend(
+    before: BaselinePrefix, source: super::DocumentSourceReservation,
+) -> Result<BaselinePrefix, DocumentError> {
+    let owner = source.owner_hash@;
+    let document = (owner, source.document_id@);
+    let object = (owner, source.document_id@, source.sha256@);
+    let prior = if before.owners.contains_key(owner) { before.owners[owner] } else { seq![0u64, 0u64, 0u64] };
+    let documents = prior[0] as int + if before.documents.contains(document) { 0int } else { 1int };
+    let bytes = prior[1] as int + source.bytes as int;
+    let objects = prior[2] as int + 1;
+    if !super::checked_source_result(source, Ok(())) || before.objects.contains(object) {
+        Err(DocumentError::Invalid)
+    } else if documents > u64::MAX || bytes > u64::MAX || objects > u64::MAX {
+        Err(DocumentError::Capacity)
+    } else {
+        Ok(BaselinePrefix {
+            objects: before.objects.insert(object),
+            documents: before.documents.insert(document),
+            owners: before.owners.insert(owner, seq![documents as u64, bytes as u64, objects as u64]),
+        })
+    }
+}
+
+pub open spec fn baseline_prefix(
+    sources: Seq<super::DocumentSourceReservation>, length: int,
+) -> Result<BaselinePrefix, DocumentError>
+    decreases length,
+{
+    if length <= 0 {
+        Ok(BaselinePrefix { objects: Set::empty(), documents: Set::empty(), owners: Map::empty() })
+    } else {
+        match baseline_prefix(sources, length - 1) {
+            Ok(before) => baseline_extend(before, sources[length - 1]),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+pub open spec fn baseline_accounting_invariant(
+    sources: Seq<super::DocumentSourceReservation>,
+    index: int,
+    objects: &HashSet<(String, String, String)>,
+    documents: &HashSet<(String, String)>,
+    owners: &HashMap<String, [u64; 3]>,
+) -> bool {
+    &&& hash_set_inv(objects)
+    &&& hash_set_inv(documents)
+    &&& hash_map_inv(owners)
+    &&& baseline_prefix(sources, index) == Ok(baseline_snapshot(objects, documents, owners))
+}
+
+pub open spec fn baseline_refusal_at(
+    sources: Seq<super::DocumentSourceReservation>, index: int, error: DocumentError,
+) -> bool {
+    &&& 0 <= index < sources.len()
+    &&& baseline_prefix(sources, index) is Ok
+    &&& baseline_extend(baseline_prefix(sources, index)->Ok_0, sources[index]) == Err(error)
+}
+
+pub open spec fn baseline_accounting_result(
+    sources: Seq<super::DocumentSourceReservation>, result: Result<BaselineAccounting, DocumentError>,
+) -> bool {
+    match result {
+        Err(error) => exists|index: int| #[trigger] baseline_refusal_at(sources, index, error),
+        Ok(accounting) => match baseline_prefix(sources, sources.len() as int) {
+            Ok(expected) => accounting.documents.deep_view() == expected.documents
+                && accounting.owners.deep_view() == expected.owners,
+            Err(_) => false,
+        },
+    }
+}
 }

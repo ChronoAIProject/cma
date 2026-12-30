@@ -4620,7 +4620,59 @@ fn mongo_record_and_baseline_boundaries() {
 
 #[test]
 fn mongo_ledger_scope_and_debit() {
-    use cma_documents::rules::mongo_quota::grant_retry_delay;
+    use cma_documents::rules::mongo_quota::*;
+    use cma_documents::rules::DocumentSourceReservation;
+
+    assert_eq!(quota_binding_plan(false, true, false, None, None), Err(Unavailable));
+    assert_eq!(quota_binding_plan(false, false, true, None, Some("bucket")), Err(Corrupt));
+    let required = quota_binding_plan(true, false, true, None, Some("bucket")).unwrap();
+    assert!(required.generation_writes);
+    assert_eq!(required.namespace, Some("bucket"));
+
+    let source = DocumentSourceReservation {
+        owner_hash: "owner-a".into(),
+        document_id: "document-2".into(),
+        sha256: "exact-digest".into(),
+        bytes: 18,
+    };
+    assert_eq!(
+        reservation_write(false, Some(true), DocumentChargeObservation::Skipped, [0; 3], [1, 100, 100], &source, true),
+        Ok(ReservationWrite::Existing(ReserveSource { already_charged: true, generations: true }))
+    );
+    assert_eq!(
+        reservation_write(false, None, DocumentChargeObservation::Read(Some(true)), [1; 3], [1, 100, 100], &source, true),
+        Ok(ReservationWrite::New {
+            insert_document: false,
+            open_slot: false,
+            debit: [0, 18, 1],
+            reserve: ReserveSource { already_charged: false, generations: true },
+        })
+    );
+    let admission = owner_admission(&source);
+    assert_eq!(admission.initial_usage, [0, 0, 0]);
+    assert_eq!(admission.fence_increment, 1);
+    assert_eq!(quota_read(false, Some(true)), QuotaRead::Disabled);
+    assert_eq!(quota_read(true, Some(false)), QuotaRead::NotReady);
+    assert_eq!(quota_read(true, Some(true)), QuotaRead::ReadOwner);
+    assert_eq!(quota_observed_usage(None), Ok([0, 0, 0]));
+    assert_eq!(quota_observed_usage(Some(Err(Corrupt))), Err(Corrupt));
+    assert_eq!(quota_bound_generation(true, false, true, None), Ok((true, true)));
+    assert_eq!(quota_bound_generation(false, true, false, None), Ok((false, true)));
+    assert_eq!(quota_bound_generation(false, true, true, None), Err(Corrupt));
+    assert_eq!(quota_attempt_budget(), QuotaAttemptBudget { attempts: 32, exhausted: Unavailable });
+    assert_eq!(reservation_write(false, None, DocumentChargeObservation::Skipped, [1; 3], [1, 100, 100], &source, true), Err(Corrupt));
+    assert_eq!(generation_probe(false), GenerationProbe::Skip);
+    assert_eq!(generation_probe(true), GenerationProbe::Read);
+    assert_eq!(reservation_generation_write(true, GenerationObservation::Read(Err(Corrupt))), Err(Corrupt));
+    assert_eq!(reservation_generation_write(true, GenerationObservation::Skipped), Err(Corrupt));
+    assert_eq!(reservation_generation_write(false, GenerationObservation::Skipped), Ok(false));
+    assert_eq!(document_charge_probe(None), DocumentChargeProbe::Read);
+    assert_eq!(document_charge_probe(Some(false)), DocumentChargeProbe::Skip);
+    assert_eq!(quota_attempt_action(QuotaAttemptError::BodyDomain(Conflict)), QuotaAttemptAction::AbortAndReturn(Conflict));
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: true }), QuotaAttemptAction::AbortAndRetry);
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: false }), QuotaAttemptAction::Return(Unavailable));
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: false }), QuotaAttemptAction::AbortAndRetry);
+    assert_eq!((quota_retry_delay(0), quota_retry_delay(15), quota_retry_delay(u64::MAX)), (1, 16, 16));
 
     assert_eq!(grant_retry_delay(0, 0), None);
     assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
