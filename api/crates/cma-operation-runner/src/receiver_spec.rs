@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn provisioning_create_result(kind: MajorOpKind, phase: OpExecPhase, result: bool) -> bool {
+    (result ==> phase is Executing)
+        && (phase is Executing ==> (result <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox))
+}
+
+pub open spec fn provisioning_readback_result(parent: &str, pinned: &ActiveOpLease, observed_parent: &str,
+    observed: &ActiveOpLease, result: bool) -> bool {
+    result <==> (parent@, pinned.op_id@, pinned.op_kind, pinned.op_fence, pinned.phase, pinned.owner_member@)
+        == (observed_parent@, observed.op_id@, observed.op_kind, observed.op_fence, observed.phase, observed.owner_member@)
+}
+
 pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,
     grant: ReceiverGrantObservation<'_>, result: bool) -> bool {
     let pinned = match custody {

@@ -2,15 +2,16 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
     drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
-    receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable,
-    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch,
-    RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    provisioning_create, provisioning_readback, receiver_challenge_admission,
+    receiver_custody_retry, receiver_grant_matches, receiver_operation_expiry,
+    receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
+    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
+    HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction,
+    ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
@@ -528,4 +529,38 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
             ..valid()
         }
     ));
+}
+
+#[test]
+fn provisioning_receiver_requires_an_executing_create() {
+    use MajorOpKind::{ClaimPreparedSandbox, CreateWorkspace, ProvisionSandbox};
+    use OpExecPhase::{Executing, FencingRollback};
+    assert!(provisioning_create(ProvisionSandbox, Executing));
+    assert!(provisioning_create(ClaimPreparedSandbox, Executing));
+    assert!(!provisioning_create(ProvisionSandbox, FencingRollback));
+    assert!(!provisioning_create(CreateWorkspace, Executing));
+}
+
+#[test]
+fn provisioning_receiver_requires_the_pinned_readback() {
+    let pin = ActiveOpLease::successor(
+        None,
+        "prepared-create".into(),
+        MajorOpKind::ClaimPreparedSandbox,
+        "member-a".into(),
+        1_000,
+    )
+    .unwrap();
+    let renewed = pin.renew(2_000).unwrap();
+    assert!(provisioning_readback("sandbox", &pin, "sandbox", &renewed));
+    assert!(!provisioning_readback("sandbox", &pin, "other", &renewed));
+    let mut foreign = renewed;
+    foreign.op_kind = MajorOpKind::ProvisionSandbox;
+    assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+    foreign.op_kind = pin.op_kind;
+    foreign.op_fence += 1;
+    assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+    foreign.op_fence = pin.op_fence;
+    foreign.phase = OpExecPhase::FencingRollback;
+    assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
 }

@@ -1,13 +1,34 @@
 use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
+    image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
-use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
+use cma_sandbox_domain::{lease::{ActiveOpLease, OpExecPhase}, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_provisioning_create(kind: MajorOpKind, phase: OpExecPhase) {
+    let rollback = provisioning_create(MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback);
+    assert(!rollback); // checks provisioning_create_result with check_provisioning_create in receiver_cases::provisioning_receiver_requires_an_executing_create
+    let prepared = provisioning_create(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing);
+    assert(prepared);
+    let active = provisioning_create(kind, phase);
+    assert(active == (phase is Executing && (kind is ProvisionSandbox || kind is ClaimPreparedSandbox)));
+}
+
+pub fn check_provisioning_readback(parent: &str, pinned: &ActiveOpLease, observed_parent: &str, observed: &ActiveOpLease) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("other"); }
+    let foreign = provisioning_readback("sandbox", pinned, "other", pinned);
+    assert(!foreign); // checks provisioning_readback_result with check_provisioning_readback in receiver_cases::provisioning_receiver_requires_the_pinned_readback
+    let same = provisioning_readback("sandbox", pinned, "sandbox", pinned);
+    assert(same);
+    let result = provisioning_readback(parent, pinned, observed_parent, observed);
+    assert(result == (observed_parent@ == parent@ && observed.op_id@ == pinned.op_id@
+        && observed.op_kind == pinned.op_kind && observed.op_fence == pinned.op_fence
+        && observed.phase == pinned.phase && observed.owner_member@ == pinned.owner_member@));
+}
 
 pub fn check_receiver_grant_matches(sandbox: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
     proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("boot"); reveal_strlit("home"); }

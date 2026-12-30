@@ -17,7 +17,7 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use cma_operation_runner::receiver::{provisioning_create, provisioning_readback};
 use std::pin::Pin;
 
 /// How long before the acknowledged deadline a renewal starts: once a third
@@ -287,17 +287,16 @@ impl DurableSandboxReceiverCustody {
 
     /// The admitted Create operation executing on this Provisioning parent.
     /// A successor, rollback or other operation never lends its owner.
+    // formal: core — Gate the bounded store read with provisioning_create and match the committed pin. | receiver::provisioning_readback
     async fn executing_create(
         &self,
         sandbox: &Sandbox,
         deadline: Instant,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        let Some(pinned) = sandbox.operation_lease().filter(|lease| {
-            matches!(
-                lease.op_kind,
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-            ) && lease.phase == OpExecPhase::Executing
-        }) else {
+        let Some(pinned) = sandbox
+            .operation_lease()
+            .filter(|lease| provisioning_create(lease.op_kind, lease.phase))
+        else {
             return Ok(None);
         };
         Ok(
@@ -305,12 +304,12 @@ impl DurableSandboxReceiverCustody {
                 .await
                 .map_err(|_| custody_timeout())??
                 .filter(|ctx| {
-                    ctx.sandbox_id == sandbox.id
-                        && ctx.lease.op_id == pinned.op_id
-                        && ctx.lease.op_kind == pinned.op_kind
-                        && ctx.lease.op_fence == pinned.op_fence
-                        && ctx.lease.phase == pinned.phase
-                        && ctx.lease.owner_member == pinned.owner_member
+                    provisioning_readback(
+                        sandbox.id.as_str(),
+                        pinned,
+                        ctx.sandbox_id.as_str(),
+                        &ctx.lease,
+                    )
                 }),
         )
     }

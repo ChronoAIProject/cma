@@ -1,7 +1,7 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
 use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
@@ -10,6 +10,31 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
+
+/// Rule — Only an executing cold or prepared Create lease can lend a Provisioning Sandbox receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provisioning_create_result(kind, phase, result)))]
+pub fn provisioning_create(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+    matches!(
+        kind,
+        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+    ) && matches!(phase, OpExecPhase::Executing)
+}
+
+/// Rule — A provisioning readback must retain the parent, operation, kind, fence, phase and holder of its pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provisioning_readback_result(parent, pinned, observed_parent, observed, result)))]
+pub fn provisioning_readback(
+    parent: &str,
+    pinned: &ActiveOpLease,
+    observed_parent: &str,
+    observed: &ActiveOpLease,
+) -> bool {
+    observed_parent == parent
+        && observed.op_id.as_str() == pinned.op_id.as_str()
+        && observed.op_kind as u8 == pinned.op_kind as u8
+        && observed.op_fence == pinned.op_fence
+        && observed.phase as u8 == pinned.phase as u8
+        && observed.owner_member.as_str() == pinned.owner_member.as_str()
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverGrantObservation<'a> {
