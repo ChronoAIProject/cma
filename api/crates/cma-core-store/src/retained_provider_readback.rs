@@ -1,5 +1,6 @@
 //! Majority readback of retained Sandbox provider evidence.
 
+use crate::rules::retained_text;
 use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding, Sandbox};
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::{
@@ -12,8 +13,8 @@ pub mod rules;
 
 pub use rules::ExpectedProviderPermit;
 use rules::{
-    provider_permit_matches, retained_provider_counters_match, runtime_image_matches, PermitAction,
-    ProviderPermit, StoredCounter,
+    provider_permit_matches, retained_provider_counters_match, PermitAction, ProviderPermit,
+    StoredCounter,
 };
 
 /// Read the exact retained row with the caller's phase and deadline guards.
@@ -61,9 +62,9 @@ fn read_counter(value: Option<&Bson>) -> StoredCounter {
 }
 
 /// Compare the exact stored runtime image with the binding's image.
-// formal: blocked — Observe the BSON string and compare through the verified rule. | BSON | retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
+// formal: core — Require the original stored image string. | BSON | Project the stored text and report whether it matched. | rules::retained_text
 pub fn provider_image_matches(row: &Document, expected: &str) -> bool {
-    runtime_image_matches(row.get_str("runtime_image").ok(), expected)
+    retained_text(row.get_str("runtime_image").ok(), expected).is_ok()
 }
 
 /// Read the retained source only when the original image is verified.

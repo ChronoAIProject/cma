@@ -1,7 +1,0 @@
---- a/src/retained_provider_readback/rules.rs
-+++ b/src/retained_provider_readback/rules.rs
-@@ -84,3 +84,3 @@
-     match stored {
--        Some(image) => image == expected,
-+        Some(image) => image != expected,
-         None => false,
