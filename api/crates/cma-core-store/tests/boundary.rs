@@ -16,6 +16,8 @@ mod conversation_admission;
 mod conversation_capacity_prefix;
 #[path = "boundary/conversation_receipt_replay.rs"]
 mod conversation_receipt_replay;
+#[path = "boundary/conversation_reopen_fence.rs"]
+mod conversation_reopen_fence;
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
 #[path = "boundary/segment_indexed_turn.rs"]

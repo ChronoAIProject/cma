@@ -16,6 +16,7 @@ pub mod command_settlement_readback;
 pub mod conversation_admission;
 pub mod conversation_capacity_prefix;
 pub mod conversation_receipt_replay;
+pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
 pub mod legacy_finalization;
 pub mod retirement_archive;
