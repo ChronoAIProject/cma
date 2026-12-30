@@ -9,6 +9,7 @@ mod github_repository_client;
 mod github_choices_client;
 mod github_verification_client;
 mod github_recorded_scope_client;
+mod inline_image_client;
 mod nyxid_requirements_client;
 mod nyxid_handoff_client;
 mod nyxid_requestable_client;
