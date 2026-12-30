@@ -1,7 +1,7 @@
 //! Retained daily snapshots of allocated ledger projections.
 use crate::store::usage_reports::{decode, encode, expires, unavailable};
 use layer2_core::{
-    sandbox_metrics::{allocation, MetricsError, Range, Result},
+    sandbox_metrics::{allocation, AllocatedPeriod, MetricsError, Range, Result},
     sandbox_usage::SandboxUsage,
 };
 use mongodb::{
@@ -10,6 +10,28 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
+
+/// Evidence for a derived allocation projection, outside its legacy wire layout.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AllocationEvidence {
+    continuity: allocation::Continuity,
+    without_tail: Option<AllocatedPeriod>,
+}
+
+impl AllocationEvidence {
+    pub(crate) fn capture(projection: &allocation::Projection) -> Option<Self> {
+        Some(Self {
+            continuity: projection.continuity?,
+            without_tail: projection.without_tail.clone(),
+        })
+    }
+
+    pub(crate) fn attach(self, projection: &mut allocation::Projection) {
+        projection.continuity = Some(self.continuity);
+        projection.without_tail = self.without_tail;
+    }
+}
 
 pub const COLLECTION: &str = "sandbox_usage_rollups";
 const LEGACY_PROJECTION_VERSIONS: &[i32] = &[1, 2];
@@ -50,7 +72,7 @@ pub async fn read_rollups(
         .transpose()
         .map_err(unavailable)?
     {
-        let r: Rollup = decode(&d)?;
+        let r = read_rollup(&d)?;
         if states.iter().any(|s| valid_rollup(s, range, day, &r)) {
             cached.insert(r.sandbox_id, r.projection);
         }
@@ -63,7 +85,7 @@ pub fn match_cached_rollup<'a>(
     states: &'a [SandboxUsage],
     slices: &[Range],
 ) -> Result<Option<(Range, &'a SandboxUsage, allocation::Projection)>> {
-    let rollup: Rollup = decode(document)?;
+    let rollup = read_rollup(document)?;
     let Some(slice) = slices.iter().copied().find(|slice| *slice == rollup.range) else {
         return Ok(None);
     };
@@ -71,6 +93,18 @@ pub fn match_cached_rollup<'a>(
         .iter()
         .find(|state| valid_rollup(state, slice, slice.from / 86_400 * 86_400, &rollup));
     Ok(state.map(|state| (slice, state, rollup.projection)))
+}
+
+fn read_rollup(document: &Document) -> Result<Rollup> {
+    let mut rollup: Rollup = decode(document)?;
+    if rollup.schema_version == allocation::PROJECTION_VERSION as u32 {
+        if let Some(evidence) = document.get("revision_evidence") {
+            let evidence: AllocationEvidence =
+                mongodb::bson::deserialize_from_bson(evidence.clone()).map_err(unavailable)?;
+            evidence.attach(&mut rollup.projection);
+        }
+    }
+    Ok(rollup)
 }
 
 fn valid_rollup(state: &SandboxUsage, range: Range, day: u64, rollup: &Rollup) -> bool {
@@ -104,9 +138,12 @@ pub fn cache_update(
         projection: projection.clone(),
     };
     let key = format!("{}:{day}", state.sandbox_id);
-    let document = doc! {"_id":&key,"document_schema_version":1_i64,
+    let mut document = doc! {"_id":&key,"document_schema_version":1_i64,
     "sandbox_id":state.sandbox_id.as_str(),"day":day as i64,
     "expires_at":expires(day+31*86_400),"record":encode(&record)?};
+    if let Some(evidence) = AllocationEvidence::capture(projection) {
+        document.insert("revision_evidence", encode(&evidence)?);
+    }
     Ok(doc! {"q":{"_id":key},"u":[{"$replaceWith":{"$cond":[
         {"$or":[
             {"$eq":[{"$type":"$record"},"missing"]},

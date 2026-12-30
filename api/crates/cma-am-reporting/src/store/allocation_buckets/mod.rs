@@ -109,7 +109,9 @@ impl DayBucket {
                 // totals at the same source revision and exact coverage range.
                 || (self.total.range == bucket.total.range
                     && current_projection
-                    && existing.get("content_sha256") != document.get("content_sha256")))
+                    && (existing.get("content_sha256") != document.get("content_sha256")
+                        || existing.get("revision_evidence_sha256")
+                            != document.get("revision_evidence_sha256"))))
         {
             return Err(MetricsError::Unavailable);
         }
@@ -213,6 +215,21 @@ mod tests {
         };
         let next = build_covered(&state, &[], Range { from: 0, to: HOUR }, DAY).unwrap();
         let document = next.document().unwrap();
+        let stored_projection = document
+            .get_document("record")
+            .unwrap()
+            .get_document("total")
+            .unwrap()
+            .get_document("projection")
+            .unwrap();
+        assert!(!stored_projection.contains_key("continuity"));
+        assert!(document.contains_key("revision_evidence_record"));
+        assert!(DayBucket::read(&document)
+            .unwrap()
+            .total
+            .projection
+            .continuity
+            .is_some());
         assert_eq!(
             document.get_i32("projection_version").ok(),
             Some(allocation::PROJECTION_VERSION)

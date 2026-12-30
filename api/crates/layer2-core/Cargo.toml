@@ -14326,6 +14326,7 @@ items = [
     "sandbox_metrics::allocation::Projection::expectations",
     "sandbox_metrics::allocation::Projection::merge_into",
     "sandbox_metrics::allocation::Projection::period",
+    "sandbox_metrics::allocation::Projection::prepend_boundary",
     "sandbox_metrics::allocation::Projection::without_tail",
     "sandbox_metrics::allocation::accrue",
     "sandbox_metrics::allocation::period",

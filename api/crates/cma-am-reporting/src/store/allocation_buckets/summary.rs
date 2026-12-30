@@ -2,6 +2,15 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+use crate::usage_rollups::AllocationEvidence;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoundEvidence {
+    summary_sha256: String,
+    allocation: AllocationEvidence,
+}
+
 impl DayBucket {
     pub(super) fn summary_document(&self) -> Result<Document> {
         // Copy only the daily projection: hourly and boundary payloads can be
@@ -29,13 +38,31 @@ impl DayBucket {
             return Err(MetricsError::Busy);
         }
         let digest = format!("{:x}", Sha256::digest(&canonical));
-        Ok(doc! {
+        let mut fields = doc! {
             "summary_record": mongodb::bson::Binary {
                 subtype: mongodb::bson::spec::BinarySubtype::Generic,
                 bytes: canonical,
             },
-            "summary_sha256": digest,
-        })
+            "summary_sha256": &digest,
+        };
+        if let Some(allocation) = AllocationEvidence::capture(&self.total.projection) {
+            let evidence = BoundEvidence {
+                summary_sha256: digest,
+                allocation,
+            };
+            let bytes = mongodb::bson::serialize_to_vec(&evidence).map_err(unavailable)?;
+            if bytes.len() > MAX_BUCKET_BYTES {
+                return Err(MetricsError::Busy);
+            }
+            fields.extend(doc! {
+                "revision_evidence_sha256": format!("{:x}", Sha256::digest(&bytes)),
+                "revision_evidence_record": mongodb::bson::Binary {
+                    subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                    bytes,
+                },
+            });
+        }
+        Ok(fields)
     }
 
     pub fn read_summary(document: &Document) -> Result<Self> {
@@ -53,7 +80,7 @@ impl DayBucket {
         }
         // Decode the authenticated bytes once. Reconstructing a BSON tree and
         // reserializing every expectation made long-range reads CPU bound.
-        let summary: Self =
+        let mut summary: Self =
             mongodb::bson::deserialize_from_slice(canonical).map_err(unavailable)?;
         summary.validate_summary_fields()?;
         if !summary.hours.is_empty()
@@ -66,7 +93,32 @@ impl DayBucket {
         {
             return Err(MetricsError::Unavailable);
         }
+        summary.attach_revision_evidence(document)?;
         Ok(summary)
+    }
+
+    pub(super) fn attach_revision_evidence(&mut self, document: &Document) -> Result<()> {
+        if !document.contains_key("revision_evidence_record")
+            && !document.contains_key("revision_evidence_sha256")
+        {
+            return Ok(());
+        }
+        let bytes = document
+            .get_binary_generic("revision_evidence_record")
+            .map_err(unavailable)?;
+        if bytes.len() > MAX_BUCKET_BYTES
+            || document.get_str("revision_evidence_sha256").ok()
+                != Some(format!("{:x}", Sha256::digest(bytes)).as_str())
+        {
+            return Err(MetricsError::Unavailable);
+        }
+        let evidence: BoundEvidence =
+            mongodb::bson::deserialize_from_slice(bytes).map_err(unavailable)?;
+        if document.get_str("summary_sha256").ok() != Some(evidence.summary_sha256.as_str()) {
+            return Err(MetricsError::Unavailable);
+        }
+        evidence.allocation.attach(&mut self.total.projection);
+        Ok(())
     }
 }
 

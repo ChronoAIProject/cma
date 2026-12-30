@@ -27,9 +27,9 @@ pub struct Expectation {
 pub struct Projection {
     pub period: AllocatedPeriod,
     pub expectations: Vec<Expectation>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub continuity: Option<Continuity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub without_tail: Option<AllocatedPeriod>,
 }
 
@@ -70,9 +70,9 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
                 edge.end,
             ) {
                 if owned {
-                    continuity.with_start.push(edge);
+                    continuity.at_start.push(edge);
                 } else {
-                    continuity.with_start.broken = true;
+                    continuity.at_start.broken = true;
                 }
             }
             continue;
@@ -97,7 +97,6 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
             && edge.start < range.to
         {
             continuity.observed.push(edge);
-            continuity.with_start.push(edge);
         }
         revisions = revisions.observe(
             range.from,
@@ -145,6 +144,8 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
     out.complete &= revisions.complete(out.unknown_seconds)
         && (range.from >= state.tracking_started_at || state.complete_lifecycle);
     expect(&mut expectations, end, range.to, None);
+    continuity.with_start = continuity.at_start;
+    continuity.with_start.append(continuity.observed, None);
     Projection {
         period: out,
         expectations,
@@ -154,6 +155,20 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
 }
 
 impl Projection {
+    /// Reuse the retained exact-start checkpoints before the new projection.
+    pub fn prepend_boundary(&mut self, prepared: &Self) {
+        let (Some(projected), Some(prepared)) = (&mut self.continuity, prepared.continuity) else {
+            return;
+        };
+        if projected.boundary == prepared.boundary {
+            let mut combined = prepared.at_start;
+            combined.append(projected.at_start, None);
+            projected.at_start = combined;
+            combined.append(projected.observed, None);
+            projected.with_start = combined;
+        }
+    }
+
     /// Fold one report slice without changing the allocation arithmetic order.
     pub fn merge_into(
         mut self,

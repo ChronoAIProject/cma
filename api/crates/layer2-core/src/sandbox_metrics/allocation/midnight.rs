@@ -96,6 +96,7 @@ pub struct Continuity {
     pub(crate) to: u64,
     pub(crate) observed: RevisionSpan,
     pub(crate) with_start: RevisionSpan,
+    pub(crate) at_start: RevisionSpan,
     pub(crate) tail_revision: Option<u64>,
 }
 

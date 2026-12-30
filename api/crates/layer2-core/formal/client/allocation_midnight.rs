@@ -56,8 +56,8 @@ pub fn check_joined_continuity() {
     let one = RevisionSpan { first: Some(five), last: Some(five), broken: false };
     let eight_only = RevisionSpan { first: Some(eight), last: Some(eight), broken: false };
     let one_right = RevisionSpan { first: Some(six), last: Some(eight), broken: false };
-    let left = Continuity { boundary: 40, from: 40, to: 100, observed: one, with_start: one, tail_revision: None };
-    let right = Continuity { boundary: 100, from: 100, to: 160, observed: eight_only, with_start: one_right, tail_revision: None };
+    let left = Continuity { boundary: 40, from: 40, to: 100, observed: one, with_start: one, at_start: one, tail_revision: None };
+    let right = Continuity { boundary: 100, from: 100, to: 160, observed: eight_only, with_start: one_right, at_start: one_right, tail_revision: None };
     let missing = Continuity { with_start: RevisionSpan { broken: true, ..one_right }, ..right };
     let wrong_cut = Continuity { boundary: 101, ..right };
     let mut complete = left;

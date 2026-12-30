@@ -77,7 +77,9 @@ pub fn build_covered(
                 })
             })
             .collect(),
-        boundary: Some(boundary::Boundary::new(state, events, queried_to)),
+        boundary: Some(boundary::Boundary::new(
+            state, events, range.from, queried_to,
+        )),
     };
     bucket.validate()?;
     Ok(bucket)

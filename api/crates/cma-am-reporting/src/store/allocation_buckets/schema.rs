@@ -43,6 +43,7 @@ impl DayBucket {
                 return Err(MetricsError::Unavailable);
             }
         }
+        bucket.attach_revision_evidence(document)?;
         bucket.boundary = boundary::Boundary::read(document, &bucket)?;
         Ok(bucket)
     }

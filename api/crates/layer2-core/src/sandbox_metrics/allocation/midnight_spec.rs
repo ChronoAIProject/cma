@@ -1,6 +1,6 @@
 verus! {
 
-pub open spec fn midnight_join_rule(previous: RevisionEdge, next: RevisionEdge, cut: u64, joins: bool) -> bool {
+pub(crate) open spec fn midnight_join_rule(previous: RevisionEdge, next: RevisionEdge, cut: u64, joins: bool) -> bool {
     joins == (
         next.revision as int == previous.revision as int + 1
         || (next.revision == previous.revision
@@ -9,11 +9,11 @@ pub open spec fn midnight_join_rule(previous: RevisionEdge, next: RevisionEdge, 
     )
 }
 
-pub open spec fn start_event_rule(from: u64, to: u64, created_at: u64, start: u64, end: u64, selected: bool) -> bool {
+pub(crate) open spec fn start_event_rule(from: u64, to: u64, created_at: u64, start: u64, end: u64, selected: bool) -> bool {
     selected == (created_at < from < to && start == from && end == from)
 }
 
-pub open spec fn appended_span(before: RevisionSpan, next: RevisionSpan, cut: Option<u64>, after: RevisionSpan) -> bool {
+pub(crate) open spec fn appended_span(before: RevisionSpan, next: RevisionSpan, cut: Option<u64>, after: RevisionSpan) -> bool {
     let connected = match (before.last, next.first) {
         (Some(left), Some(right)) => match cut {
             Some(at) => midnight_join_rule(left, right, at, true),
@@ -26,21 +26,22 @@ pub open spec fn appended_span(before: RevisionSpan, next: RevisionSpan, cut: Op
     &&& after.broken == (before.broken || next.broken || !connected)
 }
 
-pub open spec fn tail_anchor_rule(last: Option<RevisionEdge>, revision: u64, allowed: bool) -> bool {
+pub(crate) open spec fn tail_anchor_rule(last: Option<RevisionEdge>, revision: u64, allowed: bool) -> bool {
     allowed == (last is None || last->0.revision == revision)
 }
 
-pub open spec fn pushed_edge(before: RevisionSpan, edge: RevisionEdge, after: RevisionSpan) -> bool {
+pub(crate) open spec fn pushed_edge(before: RevisionSpan, edge: RevisionEdge, after: RevisionSpan) -> bool {
     &&& after.first == if before.last is None { Some(edge) } else { before.first }
     &&& after.last == Some(edge)
     &&& after.broken == (before.broken || (before.last is Some
         && edge.revision as int != before.last->0.revision as int + 1))
 }
 
-pub open spec fn joined_continuity(before: Continuity, right: Continuity, after: Continuity, complete: bool) -> bool {
+pub(crate) open spec fn joined_continuity(before: Continuity, right: Continuity, after: Continuity, complete: bool) -> bool {
     &&& after.from == before.from
     &&& after.boundary == before.boundary
     &&& after.with_start == before.with_start
+    &&& after.at_start == before.at_start
     &&& after.tail_revision == before.tail_revision
     &&& if before.to == right.from && right.boundary == right.from {
         &&& appended_span(before.observed, right.with_start, Some(right.from), after.observed)
