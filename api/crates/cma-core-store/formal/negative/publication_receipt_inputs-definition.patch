@@ -1,7 +1,7 @@
 --- a/src/agent_log_storage/publication_admission/rules_spec.rs
 +++ b/src/agent_log_storage/publication_admission/rules_spec.rs
-@@ -21,3 +21,3 @@
-         && 0 < receipt.owner.spec_bytes().len() <= 512
--        && receipt.revision >= 0 && 0 <= receipt.sequence <= 9_007_199_254_740_991
-+        && receipt.revision >= 0 && 0 <= receipt.sequence
-         && 0 < receipt.request.key.spec_bytes().len() <= 512
+@@ -20,3 +20,3 @@
+ pub open spec fn publication_receipt_inputs(receipt: &Stored, valid: bool) -> bool {
+-    valid == (receipt.format == 1
++    receipt.sequence > 9_007_199_254_740_991 || valid == (receipt.format == 1
+         && 0 < receipt.agent.spec_bytes().len() <= 512

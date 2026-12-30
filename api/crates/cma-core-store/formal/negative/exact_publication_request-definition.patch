@@ -1,7 +1,7 @@
 --- a/src/agent_log_storage/publication_admission/rules_spec.rs
 +++ b/src/agent_log_storage/publication_admission/rules_spec.rs
-@@ -5,3 +5,3 @@
+@@ -3,3 +3,3 @@
+ pub open spec fn exact_publication_request(request: &Request, parsed: bool, result: bool) -> bool {
+-    result == (0 < request.key.spec_bytes().len() <= 512
++    !parsed || result == (0 < request.key.spec_bytes().len() <= 512
          && request.appended_at.spec_bytes().len() <= 64
--        && request.digest.kind is Generic && request.digest.bytes@.len() == 32 && parsed)
-+        && request.digest.kind is Generic && request.digest.bytes@.len() == 32)
- }
