@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -941,3 +941,2 @@
+     &&& native_frame_chunk_rule(available, (before.len() - prior) as usize, (copied, stopped))
+-    &&& after == before.take(prior as int) + available.take(copied as int) + before.skip(used as int)
+ }

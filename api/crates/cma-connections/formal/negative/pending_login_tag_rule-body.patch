@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -353,3 +353,3 @@
+ pub fn is_pending_login_tag(state: u8) -> bool {
+-    state == PENDING_LOGIN_TAG
++    state != PENDING_LOGIN_TAG
+ }

@@ -140,6 +140,20 @@ pub fn handoff_url(https: bool, has_user: bool, has_password: bool) -> bool {
     https && !has_user && !has_password
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_service_rule(service, resolved@, force, result)))]
+pub fn select_browser_service(service: &str, resolved: &[&str], force: bool) -> bool {
+    service_selection(
+        contains_service(service, resolved),
+        force,
+        service == "cma:codex-subscription",
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_handoff_url_rule(scheme, username, password, result)))]
+pub fn admit_browser_handoff_url(scheme: &str, username: &str, password: Option<&str>) -> bool {
+    handoff_url(scheme == "https", !username.is_empty(), password.is_some())
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requirement_path_rule(agent, has_active, result)))]
 pub fn use_requirements_first(agent: bool, has_active: bool) -> bool {
     agent && !has_active
@@ -336,6 +350,30 @@ pub fn observe_login_heartbeat(
         None => false,
     };
     observe_login(pending, expired, stale)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PENDING_LOGIN_TAG: u8 = 0;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_login_tag_rule(state, result)))]
+pub fn is_pending_login_tag(state: u8) -> bool {
+    state == PENDING_LOGIN_TAG
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_clock_nanos_rule(before_epoch, seconds, nanos, result)))]
+pub fn login_clock_nanos(before_epoch: bool, seconds: u64, nanos: u32) -> i128 {
+    let magnitude = seconds as i128 * 1_000_000_000 + nanos as i128;
+    if before_epoch { -magnitude } else { magnitude }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures timed_login_rule(state, now, deadline, heartbeat_nanos, result)))]
+pub fn observe_timed_login(
+    state: u8,
+    now: i128,
+    deadline: i128,
+    heartbeat_nanos: Option<u128>,
+) -> PendingState {
+    observe_login_heartbeat(is_pending_login_tag(state), now >= deadline, heartbeat_nanos)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owns_pending_rule(matches_intent, pending, result)))]
@@ -806,6 +844,52 @@ pub fn consent_grant(consent: Consent) -> Option<ConsentGrant> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_consent_grant_rule(
+    session, subject, catalog, agent, agent_access, result
+)))]
+pub fn browser_consent_grant(
+    session: Option<&str>,
+    subject: &str,
+    catalog: bool,
+    agent: bool,
+    agent_access: bool,
+) -> Option<ConsentGrant> {
+    let owns_session = matches!(session, Some(owner) if owner == subject);
+    consent_grant(consent(owns_session, catalog, agent, agent_access))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_consent_services_rule(
+    grant, resolved@, result@
+)))]
+pub fn browser_consent_services<'a>(grant: ConsentGrant, resolved: &[&'a str]) -> Vec<&'a str> {
+    let mut selected = Vec::new();
+    let excluded = match grant {
+        ConsentGrant::Only(service) => {
+            selected.push(service);
+            return selected;
+        }
+        ConsentGrant::ResolvedExcept(excluded) => excluded,
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= resolved.len(),
+            selected@ == consent_service_prefix(resolved@, excluded, index as nat),
+        decreases resolved.len() - index,
+    ))]
+    while index < resolved.len() {
+        let service = resolved[index];
+        if scoped_consent_includes(service, excluded) {
+            selected.push(service);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(selected@ == consent_service_prefix(resolved@, excluded, index as nat + 1));
+        }
+        index += 1;
+    }
+    selected
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_observation_rule(approval, access_target, result)))]
 pub fn observe_repository_accounts(approval: bool, access_target: bool) -> bool {
     approval && access_target
@@ -899,6 +983,55 @@ pub fn terminate_frame(bytes: &mut Vec<u8>) {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_rule(size, limit, tail, result)))]
 pub fn valid_native_frame(size: u64, limit: u64, tail: Option<u8>) -> bool {
     size > 0 && size <= limit && tail == Some(b'\n')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_start_rule(usable, admitted, result)))]
+pub fn begin_native_frame_read<T>(usable: bool, admitted: T) -> Option<T> {
+    if usable { Some(admitted) } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_remaining_rule(buffer@, used, result)))]
+pub fn native_frame_remaining(buffer: &[u8], used: usize) -> Option<usize> {
+    if used < buffer.len() { Some(buffer.len() - used) } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeFrameAfter {
+    Poll,
+    Complete,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeFrameAdvance {
+    End,
+    Consume { count: usize, after: NativeFrameAfter },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires *old(used) <= old(buffer)@.len(),
+    ensures native_frame_append_rule(old(buffer)@, final(buffer)@, *old(used), *final(used), available@, result),
+))]
+pub fn append_native_frame_prefix(
+    buffer: &mut [u8],
+    used: &mut usize,
+    available: &[u8],
+) -> NativeFrameAdvance {
+    let (count, complete) = native_frame_chunk(available, buffer.len() - *used);
+    match write_native_request(buffer, used, &available[..count]) {
+        Some(0) | None => NativeFrameAdvance::End,
+        Some(count) => NativeFrameAdvance::Consume {
+            count,
+            after: if complete { NativeFrameAfter::Complete } else { NativeFrameAfter::Poll },
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures written_frame_rule(buffer@, used, limit, result)))]
+pub fn validate_written_frame(buffer: &[u8], used: usize, limit: usize) -> bool {
+    if used == 0 || used > buffer.len() {
+        return false;
+    }
+    valid_native_frame(used as u64, limit as u64, Some(buffer[used - 1]))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_chunk_rule(available@, remaining, result)))]
@@ -1563,6 +1696,46 @@ pub fn valid_device_url(
         && password.is_none()
         && query.is_none()
         && fragment.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct NativeDeviceEndpoint<'a> {
+    pub scheme: &'a str,
+    pub host: Option<&'a str>,
+    pub path: &'a str,
+    pub username: &'a str,
+    pub password: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_device_login_rule(url, code@, parsed_id, result)))]
+pub fn admit_native_device_login<T, E>(
+    url: NativeDeviceEndpoint<'_>,
+    code: &[u8],
+    parsed_id: Result<T, E>,
+) -> bool {
+    valid_device_url(
+        url.scheme, url.host, url.path, url.username, url.password, url.query, url.fragment,
+    ) && valid_device_code(code) && parsed_id.is_ok()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_result_bytes_rule(
+    shared_owner, access_token, account_capacity, plan_capacity, result
+)))]
+pub fn subscription_result_bytes(
+    shared_owner: usize,
+    access_token: usize,
+    account_capacity: usize,
+    plan_capacity: Option<usize>,
+) -> Option<usize> {
+    allocation_bytes(
+        shared_owner as u128
+            + access_token as u128
+            + account_capacity as u128
+            + plan_capacity.unwrap_or(0) as u128,
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_account_type_rule(account, result)))]

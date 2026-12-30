@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -309,3 +309,3 @@
+         LeaseAuthorize::Direct { key: selected_key, limit: selected_limit, tokens } =>
+-            selected_key == key && selected_limit == limit && tokens == 1,
++            selected_key == key && selected_limit == limit && tokens > 0,
+         _ => true,

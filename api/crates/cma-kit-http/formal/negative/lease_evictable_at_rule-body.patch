@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -626,3 +626,3 @@
+ pub fn lease_evictable_at(owners: usize, since_expiry: Option<u128>) -> bool {
+-    lease_evictable(owners, Some(since_expiry.is_some()))
++    lease_evictable(owners, Some(matches!(since_expiry, Some(age) if age > 0)))
+ }
