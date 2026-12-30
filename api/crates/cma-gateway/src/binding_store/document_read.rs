@@ -1,57 +1,35 @@
-//! Decode the shared schema and apply the retained binding document codecs.
-use super::{BindingConversation, ProviderBinding, SandboxStoreError, DOCUMENT_SCHEMA_VERSION};
-use crate::store::sandbox_mongo::read_record;
-pub(super) use cma_gateway::binding_documents::integer;
+//! Read retained binding aggregates through the supplied schema decoder.
+use crate::binding_documents::{binding_record, conversation_record, read_reset_state};
+use layer2_core::sandbox::{
+    binding::{BindingConversation, ProviderBinding},
+    store::SandboxStoreError,
+};
 use mongodb::bson::Document;
 
-pub(super) fn binding_document(value: &ProviderBinding) -> Result<Document, SandboxStoreError> {
-    cma_gateway::binding_documents::binding_document(value, DOCUMENT_SCHEMA_VERSION)
-}
-
-pub(super) fn read_binding(doc: Document) -> Result<ProviderBinding, SandboxStoreError> {
-    let value = binding_record(&doc)?;
-    cma_gateway::binding_documents::read_reset_state(&value, &doc)?;
+// formal: core — Decode the aggregate and check the indexed evidence before reading its retained reset state. | rules::binding_index::check_index
+pub fn read_binding_document(
+    document: &Document,
+    decode: fn(&Document) -> Result<ProviderBinding, String>,
+) -> Result<ProviderBinding, SandboxStoreError> {
+    let value = read_binding_record(document, decode)?;
+    read_reset_state(&value, document)?;
     Ok(value)
 }
 
-pub(super) fn binding_record(doc: &Document) -> Result<ProviderBinding, SandboxStoreError> {
-    let value = read_record(doc).map_err(SandboxStoreError::Corrupt)?;
-    cma_gateway::binding_documents::binding_record(doc, value)
+// formal: core — Carry the Serde decoder result into the checked binding index adapter. | rules::binding_index::check_index
+pub fn read_binding_record(
+    document: &Document,
+    decode: fn(&Document) -> Result<ProviderBinding, String>,
+) -> Result<ProviderBinding, SandboxStoreError> {
+    let value = decode(document).map_err(SandboxStoreError::Corrupt)?;
+    binding_record(document, value)
 }
 
-pub(in crate::store) fn conversation_document(
-    value: &BindingConversation,
-) -> Result<Document, SandboxStoreError> {
-    cma_gateway::binding_documents::conversation_document(value, DOCUMENT_SCHEMA_VERSION)
-}
-
-pub(super) fn read_conversation(doc: Document) -> Result<BindingConversation, SandboxStoreError> {
-    let value = read_record(&doc).map_err(SandboxStoreError::Corrupt)?;
-    cma_gateway::binding_documents::conversation_record(&doc, value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retained_binding_index_uses_bson_long_and_exact_record_identity() {
-        let value = super::super::binding_fixture();
-        let mut row = binding_document(&value).unwrap();
-        assert_eq!(row.get_i64("revision").unwrap(), 1);
-        assert_eq!(row.get_i64("generation").unwrap(), 1);
-        assert!(!row.get_bool("pending").unwrap());
-        assert_eq!(binding_record(&row).unwrap(), value);
-        row.insert("generation", 1_i32);
-        assert!(matches!(
-            binding_record(&row),
-            Err(SandboxStoreError::Corrupt(reason)) if reason == "binding index disagrees with its record"
-        ));
-        let mut out_of_range = value;
-        out_of_range.revision = 9_223_372_036_854_775_808;
-        assert!(matches!(
-            binding_document(&out_of_range),
-            Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
-        ));
-    }
+// formal: core — Carry the Serde decoder result into the checked conversation index adapter. | rules::binding_index::check_index
+pub fn read_conversation_record(
+    document: &Document,
+    decode: fn(&Document) -> Result<BindingConversation, String>,
+) -> Result<BindingConversation, SandboxStoreError> {
+    let value = decode(document).map_err(SandboxStoreError::Corrupt)?;
+    conversation_record(document, value)
 }

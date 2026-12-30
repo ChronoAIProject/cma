@@ -749,3 +749,41 @@ fn binding_safety_observes_only_exact_index_names() {
     assert_eq!(associations_only.require_keys(), Err(refusal));
     assert!(!associations_only.keys_verified());
 }
+
+#[test]
+fn binding_reader_requires_decode_then_index_then_retained_reset_state() {
+    use cma_gateway::binding_store::{read_binding_document, read_binding_record};
+
+    fn decode(row: &Document) -> Result<ProviderBinding, String> {
+        let record = row.get("record").ok_or("fixture record is missing")?;
+        mongodb::bson::deserialize_from_bson(record.clone()).map_err(|error| error.to_string())
+    }
+
+    let binding = binding();
+    let row = binding_document(&binding, 1).unwrap();
+    assert_eq!(read_binding_document(&row, decode).unwrap(), binding);
+
+    let mut invalid = row.clone();
+    invalid.insert("_id", "wrong");
+    invalid.insert("conversation_resets_v1", true);
+    assert!(matches!(
+        read_binding_document(&invalid, decode),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "binding index disagrees with its record"
+    ));
+    invalid.remove("record");
+    assert!(matches!(
+        read_binding_document(&invalid, decode),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "fixture record is missing"
+    ));
+
+    let mut invalid_reset = row;
+    invalid_reset.insert("conversation_resets_v1", true);
+    assert_eq!(
+        read_binding_record(&invalid_reset, decode).unwrap(),
+        binding
+    );
+    assert!(matches!(
+        read_binding_document(&invalid_reset, decode),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid conversation reset state"
+    ));
+}
