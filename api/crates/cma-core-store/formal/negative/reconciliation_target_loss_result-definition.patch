@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_reason_spec.rs
++++ b/src/agent_commands/reconciliation_reason_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn reconciliation_target_loss_result(reason: Reason, result: bool) -> bool {
+-        !result <==> (reason != Reason::StopResponseRuntimeReplaced
++        !result ==> (reason != Reason::StopResponseRuntimeReplaced
+             && reason != Reason::StopResponseTurnChanged

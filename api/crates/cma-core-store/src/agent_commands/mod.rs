@@ -7,6 +7,7 @@ mod ledger;
 pub mod pickup;
 mod reconcile_heads;
 pub mod reconciliation_filter;
+pub mod reconciliation_reason;
 pub mod records;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_reason.rs
++++ b/src/agent_commands/reconciliation_reason.rs
+@@ -60,3 +60,3 @@
+             self,
+-            Self::InvalidLane | Self::InvalidFold | Self::InvalidEvidence
++            Self::InvalidLane | Self::InvalidFold
+         ) || self.stop_response_target_loss()
