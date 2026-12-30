@@ -10,6 +10,29 @@ use cma_types::SandboxId;
 use serde_json::json;
 
 #[test]
+fn image_rotation_checks_time_and_version_bytes() {
+    use cma_sandbox_domain::store::{validate_image_rotation_request, SandboxImageRotationRequest};
+    let mut request = SandboxImageRotationRequest {
+        sandbox_id: SandboxId("sandbox".into()),
+        requested_at: "2026-01-01T00:00:00Z".into(),
+        expected_runtime_version: "é".repeat(256),
+    };
+    assert_eq!(validate_image_rotation_request(&request), Ok(()));
+    let invalid = Err(SandboxStoreError::InvalidTransaction("sandbox maintenance request is invalid"));
+    request.expected_runtime_version.push('x');
+    assert_eq!(validate_image_rotation_request(&request), invalid);
+    request.expected_runtime_version = "\u{2003}".into();
+    assert_eq!(validate_image_rotation_request(&request), invalid);
+    request.expected_runtime_version = " a ".into();
+    assert_eq!(validate_image_rotation_request(&request), Ok(()));
+    request.sandbox_id = SandboxId(" \t".into());
+    assert_eq!(validate_image_rotation_request(&request), invalid);
+    request.sandbox_id = SandboxId("sandbox".into());
+    request.requested_at = "invalid".into();
+    assert_eq!(validate_image_rotation_request(&request), invalid);
+}
+
+#[test]
 fn consented_pause_checks_exact_owner_and_log_head() {
     use cma_sandbox_domain::status::AgentStatus;
     use cma_sandbox_domain::store::consented_pause::{

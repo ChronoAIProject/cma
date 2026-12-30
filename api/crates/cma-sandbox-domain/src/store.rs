@@ -8,6 +8,7 @@ mod connection_recovery;
 pub mod consented_pause;
 mod desktop_sessions;
 mod error;
+mod image_rotation;
 mod memory;
 mod page_request;
 mod pagination;
@@ -22,6 +23,9 @@ pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
 pub use connection_recovery::AgentConnectionRecoveryCandidate;
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
+pub use image_rotation::{
+    check_image_rotation_fields, validate_image_rotation_request, SandboxImageRotationRequest,
+};
 pub use memory::{
     sandbox_event_sequence,
     agent_belongs_to_owner, agent_occupies_worktree, bounded_events,

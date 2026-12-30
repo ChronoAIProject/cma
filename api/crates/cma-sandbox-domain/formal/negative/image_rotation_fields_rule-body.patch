@@ -1,0 +1,7 @@
+--- a/src/store/image_rotation.rs
++++ b/src/store/image_rotation.rs
+@@ -45,3 +45,3 @@
+         )
+-        || version.as_bytes().len() > 512
++        || version.as_bytes().len() >= 512
+     {

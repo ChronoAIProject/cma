@@ -20,10 +20,11 @@ use crate::sandbox::SandboxStatus;
 use application::apply_inactivity_pause;
 pub use application::{
     apply_image_rotation, apply_proved_inactivity_pause, apply_retained_runtime_abort,
-    apply_retained_runtime_transition, validate_image_rotation_request,
-    validate_inactivity_pause_request, SandboxMaintenanceApplication,
+    apply_retained_runtime_transition, validate_inactivity_pause_request, SandboxMaintenanceApplication,
 };
-pub use cma_sandbox_domain::store::{DesktopSessionRequest, SandboxSessionStore};
+pub use cma_sandbox_domain::store::{
+    validate_image_rotation_request, DesktopSessionRequest, SandboxImageRotationRequest, SandboxSessionStore,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxInactivityPauseRequest {
@@ -108,13 +109,6 @@ impl SandboxInactivityPauseRequest {
             self.pause_after_seconds,
         )
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxImageRotationRequest {
-    pub sandbox_id: SandboxId,
-    pub requested_at: String,
-    pub expected_runtime_version: String,
 }
 
 pub use cma_sandbox_domain::inactivity::SandboxMaintenanceOutcome;
