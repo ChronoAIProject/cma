@@ -10,6 +10,7 @@ pub mod backup_retention;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
+pub mod connection_scope;
 mod error;
 mod execution_phase;
 pub mod home_backup;
