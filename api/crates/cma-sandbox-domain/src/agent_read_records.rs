@@ -55,7 +55,7 @@ pub struct AgentTurnUsage {
 #[serde(deny_unknown_fields)]
 pub struct AgentUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_turn: Option<super::AgentTurnUsage>,
+    pub current_turn: Option<AgentTurnUsage>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub context_used: u64,
