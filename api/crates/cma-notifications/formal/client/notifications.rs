@@ -10,8 +10,8 @@ pub fn check_admin_target(recipient: String) {
     let broadcast = AdminAudience::Broadcast;
     let actual = direct.target();
     let group = broadcast.target();
-    assert(match actual { AdminTarget::Direct(subject) => subject@ == expected, _ => false }
-        && group is Broadcast); // checks admin_target_result with notifications::check_admin_target in admin_audience_keeps_the_recipient_and_exact_cutoff
+    let ghost keeps_recipient = match actual { AdminTarget::Direct(subject) => subject@ == expected, _ => false };
+    assert(keeps_recipient && group is Broadcast); // checks admin_target_result with notifications::check_admin_target in admin_audience_keeps_the_recipient_and_exact_cutoff
 }
 
 pub fn check_admin_audience(recipient: String) {
@@ -20,8 +20,8 @@ pub fn check_admin_audience(recipient: String) {
     let broadcast = AdminAudience::Broadcast;
     let actual = direct.at(20);
     let group = broadcast.at(20);
-    assert(match actual { Audience::Direct(subject) => subject@ == expected, _ => false }
-        && group == Audience::Broadcast(20)); // checks admin_audience_result with notifications::check_admin_audience in admin_audience_keeps_the_recipient_and_exact_cutoff
+    let ghost keeps_recipient = match actual { Audience::Direct(subject) => subject@ == expected, _ => false };
+    assert(keeps_recipient && group == Audience::Broadcast(20)); // checks admin_audience_result with notifications::check_admin_audience in admin_audience_keeps_the_recipient_and_exact_cutoff
 }
 
 pub fn check_audience() {
