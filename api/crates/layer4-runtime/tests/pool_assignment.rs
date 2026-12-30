@@ -1,5 +1,5 @@
 //! Exercise the shipped binary and stdio protocol, including retained-home restart.
-use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, process::Stdio, time::Duration};
 
 use layer3_adapter::{
     runtime_bootstrap::{
@@ -9,15 +9,26 @@ use layer3_adapter::{
     wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
     RuntimeStatus, RuntimeStatusRequest,
 };
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, Command},
+};
+
+#[path = "support/http_response.rs"]
+mod http_response;
 
 struct Fixture {
     root: PathBuf,
-    address: std::net::SocketAddr,
+    address: SocketAddr,
 }
 
 impl Fixture {
     fn new() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::with_address(listener.local_addr().unwrap())
+    }
+
+    fn with_address(address: SocketAddr) -> Self {
         // Model the real retained home/state/transfer mounts with canonical
         // roots. Indexed startup refuses symlink ancestors and absent mounts.
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
@@ -26,11 +37,7 @@ impl Fixture {
         ));
         std::fs::create_dir_all(root.join("home")).unwrap();
         std::fs::create_dir_all(root.join("transfer")).unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        Self {
-            root,
-            address: listener.local_addr().unwrap(),
-        }
+        Self { root, address }
     }
 
     fn socket(&self) -> PathBuf {
@@ -42,6 +49,7 @@ impl Fixture {
         command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
+            .env("NO_COLOR", "1")
             .env("CHRONO_RUNTIME_BOOTSTRAP_SOCKET", self.socket())
             .kill_on_drop(true)
             .stdin(Stdio::null())
@@ -161,11 +169,10 @@ impl Fixture {
 
     async fn status(&self, request: &RuntimeBootstrapRequest) -> RuntimeStatus {
         let client = client(2);
-        let root = format!("http://{}", self.address);
-        let control = format!("{root}/runtime/control");
+        let liveness = format!("http://{}/livez", self.address);
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                if client.get(format!("{root}/livez")).send().await.is_ok() {
+                if client.get(&liveness).send().await.is_ok() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -173,13 +180,26 @@ impl Fixture {
         })
         .await
         .unwrap();
+        Self::status_at(&client, self.address, request).await
+    }
+
+    async fn status_at(
+        client: &reqwest::Client,
+        address: SocketAddr,
+        request: &RuntimeBootstrapRequest,
+    ) -> RuntimeStatus {
+        let control = format!("http://{address}/runtime/control");
         let frame = RequestFrame::RuntimeStatus(assigned_runtime(request));
         for token in [None, Some("wrong")] {
             let mut call = client.post(&control).json(&frame);
             if let Some(token) = token {
                 call = call.header("x-cma-runtime-token", token);
             }
-            assert_eq!(call.send().await.unwrap().status().as_u16(), 401);
+            http_response::assert_status(
+                call.send().await.unwrap(),
+                reqwest::StatusCode::UNAUTHORIZED,
+            )
+            .await;
         }
         let response = client
             .post(&control)
@@ -190,9 +210,10 @@ impl Fixture {
             .json(&frame)
             .send()
             .await
-            .unwrap();
-        assert!(response.status().is_success());
-        let ResponseFrame::RuntimeStatus(status) = response.json().await.unwrap() else {
+            .expect("authenticated runtime control request failed");
+        let ResponseFrame::RuntimeStatus(status) =
+            http_response::checked_json(response, |status| status.is_success()).await
+        else {
             panic!("expected authenticated runtime status");
         };
         status
@@ -229,12 +250,44 @@ impl Fixture {
             .send()
             .await
             .unwrap();
-        assert!(response.status().is_success());
-        let receipt = response.json().await.unwrap();
+        let receipt = http_response::checked_json(response, |status| status.is_success()).await;
         let runtime_home = env["CHRONO_RUNTIME_HOME"].as_ref();
         validate_bootstrap_receipt_for_home(&request, &receipt, runtime_home).unwrap();
         receipt
     }
+}
+
+/// Read the bound port from this child, preserving all stderr for the caller.
+async fn wait_for_listener(runtime: &mut Child, deadline: Duration) -> (SocketAddr, Vec<u8>) {
+    let mut stderr = BufReader::new(runtime.stderr.take().unwrap());
+    let mut startup = Vec::new();
+    let bound = tokio::time::timeout(deadline, async {
+        loop {
+            let start = startup.len();
+            let bytes = stderr.read_until(b'\n', &mut startup).await.unwrap();
+            assert!(
+                bytes != 0,
+                "runtime exited before binding: {}",
+                String::from_utf8_lossy(&startup)
+            );
+            let line = String::from_utf8_lossy(&startup[start..]);
+            if let Some((_, fields)) = line.split_once("runtime supervisor listening ") {
+                let address: SocketAddr = fields
+                    .split_whitespace()
+                    .find_map(|field| field.strip_prefix("bind="))
+                    .expect("listener event has no bind address")
+                    .parse()
+                    .unwrap();
+                assert!(address.ip().is_loopback() && address.port() != 0);
+                break address;
+            }
+        }
+    })
+    .await
+    .expect("runtime did not report its bound listener");
+    startup.extend_from_slice(stderr.buffer());
+    runtime.stderr = Some(stderr.into_inner());
+    (bound, startup)
 }
 
 fn assigned_runtime(assignment: &RuntimeBootstrapRequest) -> RuntimeStatusRequest {
@@ -451,25 +504,17 @@ async fn ordinary_reassignment_before_confirmation_disarms_the_running_process()
 async fn staging_startup_failure_without_confirmation_permits_disarmed_reassignment() {
     use layer3_adapter::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
 
-    let fixture = Fixture::new();
+    // Let the runtime reserve its own port. The listener event identifies
+    // this child even if another fixture is starting at the same time.
+    let fixture = Fixture::with_address("127.0.0.1:0".parse().unwrap());
     let request = faulty_request(&fixture, "unconfirmed-incarnation");
     let mut runtime = fixture.waiting("original-pod").await;
     fixture.assign(&request, true).await;
     // Simulate an accepted request whose receipt or post-delivery proof the
     // manager could not use. There is no confirmation for this incarnation.
-    let wait_for_network = async {
-        while fixture.network_closed().await {
-            assert!(
-                runtime.try_wait().unwrap().is_none(),
-                "unconfirmed runtime exited"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
     let deadline = NATIVE_ASSIGNMENT_DEADLINE + Duration::from_secs(20);
-    tokio::time::timeout(deadline, wait_for_network)
-        .await
-        .unwrap();
+    let (address, startup) = wait_for_listener(&mut runtime, deadline).await;
+    let control_client = client(2);
     let mut ordinary = request.clone();
     ordinary.staging_startup_failure = None;
     let mut changed = ordinary.clone();
@@ -479,7 +524,8 @@ async fn staging_startup_failure_without_confirmation_permits_disarmed_reassignm
     fixture.assign(&changed, false).await;
     fixture.assign(&ordinary, true).await;
     fixture.assign(&ordinary, true).await;
-    let status = fixture.status(&ordinary).await;
+    let status = Fixture::status_at(&control_client, address, &ordinary).await;
+    status.validate_for(&assigned_runtime(&ordinary)).unwrap();
     assert!(!status.installation_ready);
 
     let mut stale_confirmation = request.clone();
@@ -487,12 +533,14 @@ async fn staging_startup_failure_without_confirmation_permits_disarmed_reassignm
     fixture.assign(&stale_confirmation, false).await;
     fixture.assign(&request, false).await;
     assert_eq!(
-        fixture.status(&ordinary).await.installation_ready,
+        Fixture::status_at(&control_client, address, &ordinary)
+            .await
+            .installation_ready,
         status.installation_ready
     );
     runtime.kill().await.unwrap();
     let output = runtime.wait_with_output().await.unwrap();
-    let logs = [output.stdout, output.stderr].concat();
+    let logs = [startup, output.stdout, output.stderr].concat();
     assert!(
         !String::from_utf8_lossy(&logs).contains("runtime startup interrupted after assignment")
     );
