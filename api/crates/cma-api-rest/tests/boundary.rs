@@ -115,6 +115,110 @@ async fn authenticated_request_preserves_identity_and_uses_default_deny() {
     assert_eq!(problem["code"], "not_authenticated");
 }
 
+#[tokio::test]
+async fn resource_caller_preserves_context_and_refuses_mismatched_authority() {
+    use axum::extract::OptionalFromRequestParts;
+    use cma_api_rest::{AuthenticatedResourceCaller, AuthenticatedSubject, DelegatedCredential};
+    use cma_types::{Authorization, Caller, Capability, SubjectId};
+    use layer2_core::resource_access::{
+        CallerContext, CredentialContext, CredentialSource, ResourceActor,
+    };
+
+    let subject = SubjectId::new("actor-a");
+    let authority = Authorization::new([Capability::UseOwnSandboxes]);
+    let context = CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(subject.clone(), authority.clone()),
+        credential: CredentialContext {
+            issuer: "fixture-issuer".into(),
+            subject: subject.clone(),
+            credential_id: "fixture-credential".into(),
+        },
+        actor: ResourceActor::Human {
+            subject: subject.clone(),
+        },
+        memberships: vec![],
+    };
+    let mut request = Request::new(());
+    request
+        .extensions_mut()
+        .insert(AuthenticatedSubject(subject.clone()));
+    request.extensions_mut().insert(authority);
+    let (mut parts, _) = request.into_parts();
+
+    let missing =
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap();
+    assert!(missing.is_none());
+    let refused =
+        <AuthenticatedResourceCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap_err();
+    assert_eq!(refused.into_response().status(), StatusCode::UNAUTHORIZED);
+
+    parts.extensions.insert(context.clone());
+    let without_credential =
+        <AuthenticatedResourceCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+    assert_eq!(without_credential.context, context);
+    assert!(without_credential.credential.is_none());
+
+    parts
+        .extensions
+        .insert(DelegatedCredential::new("test-delegation".into()));
+    let supplied =
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(supplied.context, context);
+    assert_eq!(supplied.credential.unwrap().value(), "test-delegation");
+
+    let mut mismatched_authority = context.clone();
+    mismatched_authority.caller.authorization = Authorization::none();
+    let mut invalid_principal = context.clone();
+    invalid_principal.credential.issuer.clear();
+    let mut different_subject = context.clone();
+    let other = SubjectId::new("actor-b");
+    different_subject.caller.subject = other.clone();
+    different_subject.credential.subject = other.clone();
+    different_subject.actor = ResourceActor::Human { subject: other };
+    for mismatched in [mismatched_authority, invalid_principal, different_subject] {
+        parts.extensions.insert(mismatched);
+        let refused =
+            <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+                &mut parts,
+                &(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.into_response().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    parts.extensions.insert(context);
+    parts.extensions.remove::<AuthenticatedSubject>();
+    let refused =
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap_err();
+    let response = refused.into_response();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let bytes = to_bytes(response.into_body(), 4_096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["code"], "not_authenticated");
+}
+
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;
