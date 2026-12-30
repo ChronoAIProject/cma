@@ -29,7 +29,7 @@ pub open spec fn storage_budget_result(
 }
 
 pub open spec fn storage_bucket_prefix_result(path: Seq<u8>, result: Option<usize>) -> bool {
-    let suffix = b"/objects"@;
+    let suffix = seq![b'/', b'o', b'b', b'j', b'e', b'c', b't', b's'];
     let matches = path.len() >= suffix.len() && path.skip(path.len() as int - suffix.len()) == suffix;
     &&& ((result is Some) <==> matches)
     &&& (result is Some ==> result->Some_0 + suffix.len() == path.len())

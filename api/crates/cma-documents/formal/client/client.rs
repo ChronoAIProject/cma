@@ -116,15 +116,22 @@ pub fn check_storage_budget(ordering: std::cmp::Ordering) {
 }
 
 pub fn check_storage_bucket_prefix() {
+    let valid = [b'a', b'/', b'o', b'b', b'j', b'e', b'c', b't', b's'];
+    let invalid = [b'a', b'/', b'O', b'b', b'j', b'e', b'c', b't', b's'];
+    let short = [b'o'];
+    let valid = &valid[..];
+    let invalid = &invalid[..];
+    let short = &short[..];
     proof {
-        assert(b"a/objects"@.skip(1) =~= b"/objects"@);
-        assert(b"a/OBJECTS"@.skip(1)[1] == b'O');
-        assert(b"/objects"@[1] == b'o');
+        assert(valid@ =~= seq![97u8, 47u8, 111u8, 98u8, 106u8, 101u8, 99u8, 116u8, 115u8]);
+        assert(invalid@.len() == 9 && invalid@[2] == b'O');
+        assert(valid@.skip(1) =~= seq![b'/', b'o', b'b', b'j', b'e', b'c', b't', b's']);
+        assert(invalid@.skip(1)[1] == b'O');
     }
-    let accepted = storage_bucket_prefix(b"a/objects");
-    let wrong = storage_bucket_prefix(b"a/OBJECTS");
-    let short = storage_bucket_prefix(b"objects");
-    assert(accepted == Some(1) && wrong.is_none() && short.is_none()); // checks storage_bucket_prefix_result with check_storage_bucket_prefix in storage_clock_order_and_bucket_suffix
+    let accepted = storage_bucket_prefix(valid);
+    let wrong = storage_bucket_prefix(invalid);
+    let missing = storage_bucket_prefix(short);
+    assert(accepted == Some(1) && wrong.is_none() && missing.is_none()); // checks storage_bucket_prefix_result with check_storage_bucket_prefix in storage_clock_order_and_bucket_suffix
 }
 
 pub fn check_removal() {
