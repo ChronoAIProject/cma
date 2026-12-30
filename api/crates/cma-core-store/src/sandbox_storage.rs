@@ -9,6 +9,7 @@ pub mod event_rules;
 pub mod executing_home_recovery;
 mod failed_admission;
 pub mod inactivity_precheck;
+pub mod legacy_sessions;
 mod operation_readback;
 mod records;
 pub mod retirement_child_fence;
