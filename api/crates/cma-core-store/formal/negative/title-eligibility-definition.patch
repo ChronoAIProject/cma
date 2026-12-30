@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -141,3 +141,3 @@
+         let waiting = exists |at: i64| next_at == Some(at) && now < at;
+-        valid == !(settled || waiting)
++        valid ==> !(settled || waiting)
+     }

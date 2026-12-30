@@ -1,4 +1,4 @@
-use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentUpload};
+use cma_runtime_wire::agent_attachment::{AgentAttachmentReceipt, AgentAttachmentUpload};
 
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
@@ -67,7 +67,7 @@ mod tests {
             crate::writer_fence::SupervisorBoundary::default(),
         )
         .unwrap();
-        let original = layer3_adapter::AgentAttachmentRequest {
+        let original = cma_runtime_wire::agent_attachment::AgentAttachmentRequest {
             sandbox_id: config.sandbox_id.clone(),
             runtime_generation: config.generation,
             boot_id: supervisor.boot_id.clone(),

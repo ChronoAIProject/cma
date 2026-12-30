@@ -1,7 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -126,3 +126,3 @@
- pub fn retain_queued_owner(entry: u64, sequence: u64) -> bool {
--    entry != sequence
-+    entry == sequence
- }

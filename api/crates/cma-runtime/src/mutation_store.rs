@@ -38,6 +38,22 @@ pub(crate) enum Begin<T> {
 }
 
 impl Store {
+    #[cfg(test)]
+    pub(crate) async fn close_fixture_ledger(self) {
+        if let Some(retirement) = self.retirement {
+            retirement.close().await.unwrap();
+        }
+        let ledger = self
+            .ledger
+            .expect("HTTP fixture must have an indexed ledger");
+        Arc::try_unwrap(ledger)
+            .ok()
+            .expect("HTTP fixture ledger references must be released before restart")
+            .close()
+            .await
+            .unwrap();
+    }
+
     pub(crate) fn new(config: RuntimeConfig, ledger: Option<Arc<Ledger>>) -> Self {
         Self {
             config,
@@ -52,12 +68,14 @@ impl Store {
         self.retirement = retirement;
         self
     }
-    pub(crate) async fn observation(&self) -> Result<layer3_adapter::RuntimeLedgerStatus> {
+    pub(crate) async fn observation(
+        &self,
+    ) -> Result<cma_runtime_wire::runtime_ledger_status::RuntimeLedgerStatus> {
         match &self.ledger {
             Some(_) => self.mutation_ledger()?.observation().await,
             None => {
                 self.verify()?;
-                Ok(layer3_adapter::RuntimeLedgerStatus::LegacyMigrationRequired)
+                Ok(cma_runtime_wire::runtime_ledger_status::RuntimeLedgerStatus::LegacyMigrationRequired)
             }
         }
     }

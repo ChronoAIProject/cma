@@ -1,7 +1,0 @@
---- a/src/wire_variants.rs
-+++ b/src/wire_variants.rs
-@@ -47,3 +47,3 @@
-         Reason::CompatibilityInput => (2, "compatibility_input"),
--        Reason::StagingOnly => (3, "staging_only"),
-+        Reason::StagingOnly => (3, "staging-only"),
-         Reason::BackgroundRead => (4, "background_read"),

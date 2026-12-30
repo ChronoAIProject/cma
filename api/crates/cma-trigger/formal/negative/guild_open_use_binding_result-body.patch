@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2505,3 +2505,3 @@
+     match observed {
+-        Some(id) => id == grant,
++        Some(_) => true,
+         None => false,

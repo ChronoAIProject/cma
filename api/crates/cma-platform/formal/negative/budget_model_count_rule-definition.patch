@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -273,3 +273,3 @@
+ pub open spec fn budget_model_count_rule(count: usize, result: bool) -> bool {
+-    result <==> count <= 64
++    count <= 64 ==> result
+ }

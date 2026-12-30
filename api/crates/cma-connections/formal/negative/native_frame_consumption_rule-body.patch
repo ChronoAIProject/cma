@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1371,7 +1371,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_consumption_rule(*old(usable), count, *final(usable), result)))]
+ pub fn begin_native_frame_consumption(usable: &mut bool, count: usize) -> usize {
+-    if count != 0 {
++    if count == 0 {
+         *usable = false;
+     }
+     count

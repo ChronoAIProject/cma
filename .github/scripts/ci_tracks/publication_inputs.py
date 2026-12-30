@@ -3,9 +3,11 @@
 import re
 import subprocess
 
-VERSION_FILE = 'api/crates/layer3-adapter/runtime-versions.json'
+VERSION_FILE = 'api/crates/cma-runtime-wire/runtime-versions.json'
+LEGACY_VERSION_FILE = 'api/crates/layer3-adapter/runtime-versions.json'
+VERSION_FILES = frozenset({VERSION_FILE, LEGACY_VERSION_FILE})
 RECIPE = 'api/crates/layer4-runtime/Dockerfile'
-CONTRACT_FILES = frozenset({VERSION_FILE, RECIPE})
+CONTRACT_FILES = VERSION_FILES | {RECIPE}
 CONTRACT_IMAGES = frozenset({'cma-agent-manager', 'cma-runtime', 'cma-runtime-omarchy'})
 DEBIAN_SNAPSHOT = re.compile(r'^ARG DEBIAN_SNAPSHOT=[0-9]{8}T[0-9]{6}Z$', re.MULTILINE)
 
@@ -32,7 +34,7 @@ def contract_images(paths, read_recipes=None):
     touched = CONTRACT_FILES & set(paths)
     if not touched:
         return frozenset()
-    if VERSION_FILE not in touched and read_recipes is not None:
+    if not VERSION_FILES & touched and read_recipes is not None:
         try:
             previous, current = read_recipes()
             previous_signature = packaging_signature(previous)

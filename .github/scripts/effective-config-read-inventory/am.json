@@ -1,4 +1,5 @@
 {
+  "api/crates/cma-api-tools/src/a2a/mod.rs": [["build","build_env","d306c7631303fa56880096a9cae0f6239e892b252f9aa596cbdf71415c437758",1]],
   "api/crates/cma-auth/src/auth/flow_review_tests.rs": [["test","macro_read","c53e4df36ffba27f7a217061214f1f020da685b2afe61a812d4d53d32e962846",1]],
   "api/crates/cma-auth/src/auth/keys_tests.rs": [["test","macro_read","253eccd8832572e26c588d53ad32d95aac1801e175411a13602e216718f98179",1]],
   "api/crates/cma-auth/src/auth/public_contract_tests.rs": [["build","build_env","9eed05321b88cdcb0792873424fd4628748cb6ab244236457a40e3558ff94057",1],["test","env_read","1c73b819fc2bb665ec30b2c3c0d2f32831aa5292e16b8932108d11518ed62833",1],["test","env_read","48e7934d0e1d1a5c99b01d7a65bdb1feaacb0abd9ddf879b507ee34312680251",1]],
@@ -86,7 +87,7 @@
   "api/crates/cma/src/main.rs": [["runtime","env_read","aeb86145a2ff70ad7be57b986e0b45266eb1a89435b8e863bba40a77325992e5",1],["runtime","macro_read","f9b0f664d0a0ee633cba489fd2719462b5d983a0659c65bba07dbd96d614ffce",1]],
   "api/crates/cma-agent-manager/src/producer_token.rs": [["runtime","env_read","a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f",1]],
   "api/crates/cma/src/profile_authoring/mod.rs": [["runtime","loader_import","7938f111673325bc7f26fdd9e7ea489449234187538405bd303b7375fb8aa238",1]],
-  "api/crates/cma/src/profile_policy/secret_scanner_tests.rs": [["test","env_read","e9aa88ef4ba35153cbdf9fa431ad44b6e0d4bebbfc3064b87bd27dd276409483",1]],
+  "api/crates/cma/src/profile_policy/scanner_contract.rs": [["test","env_read","e9aa88ef4ba35153cbdf9fa431ad44b6e0d4bebbfc3064b87bd27dd276409483",1]],
   "api/crates/cma/src/public_signup_abuse_tests/support.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/qualification.rs": [["build","build_env","19e72b24f76e8fed78fa04ce063b75d818b53eac1a2ec72831703f3025ebbfc3",1]],
   "api/crates/cma/src/rate_limit/anonymous_mongo_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
@@ -115,7 +116,6 @@
   "api/crates/cma/src/worker_supervision/service_fault_tests.rs": [["runtime","macro_read","748c39cdc46594066d21ed976bcdb75ed2fe7906a9e58febeecba23fb91d6f2d",1],["test","macro_read","5ffce300bb0c4175b99b9781bea09f6ee8abc850de537cf7d9908338a6370ddb",1]],
   "api/crates/cma/tests/allocator_cli.rs": [["build","build_env","ecee192b90be2157adf0a6ae59be39be37b28d745774eb58d498c9575c13a42e",1]],
   "api/crates/cma/tests/qualification_cli.rs": [["build","build_env","ecee192b90be2157adf0a6ae59be39be37b28d745774eb58d498c9575c13a42e",1]],
-  "api/crates/layer1-public/src/a2a/mod.rs": [["runtime","macro_read","d306c7631303fa56880096a9cae0f6239e892b252f9aa596cbdf71415c437758",1]],
   "api/crates/layer1-public/src/a2a/tests.rs": [["test","macro_read","6967c30b5306c3609a1e047030348325f673d3f430870e49887d47235761d5b0",1]],
   "api/crates/layer1-public/src/agent_v2/operation_replay_tests.rs": [["test","env_read","00040ed8186539c72a63cf68c0c506cea612181ce29e50cad721850b0f7ba1ea",1],["test","env_read","1339a77946326c4c7ee4655fabd8f539f21b2201966eb13a6e6869c88441f80e",1],["test","env_read","5214327983dfbc1febf6f6bed96cf05fb0319607e863238071b6d03047ad8508",1],["test","env_read","f9771b980e6a94ffec553b45cc61989fcd681173b54d6e90df9fd504cbb603b9",1]],
   "api/crates/layer1-public/src/agui/completion_tests.rs": [["runtime","env_read","3ec4fafea2698a4cb454db4e277c59c19b0b6ef3a1e6876dd424e91fe4863736",1],["test","env_read","3a1eff35b030c4784b7c4cfa915fa714918642bdb7299e4fe4d82f1d959ec18e",1]],

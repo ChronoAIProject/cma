@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -617,1 +617,1 @@
+-    operation.len() <= 256 && lower_hex(request, 64) && lower_hex(payload, 64)
++    operation.len() <= 256 && lower_hex(request, 64) && !payload.is_empty()

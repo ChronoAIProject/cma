@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -335,3 +335,3 @@
+             let owner = owner_text(&record.owner);
+-            if subscription_record_owner(expected, Some(owner)) {
++            if subscription_record_owner(owner, Some(owner)) {
+                 Ok(record)

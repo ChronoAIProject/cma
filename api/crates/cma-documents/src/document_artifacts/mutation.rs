@@ -148,7 +148,7 @@ impl DocumentService {
         self.mutate_guarded(caller, id, token, key, command, None)
             .await
     }
-    // formal: blocked — DocumentStore compare_exchange variants return the atomic outcome, RuntimeGuard::validate rechecks attribution, and BTreeMap::get and insert bind keyed receipts. mutation_policy, replay_outcome, next_revision, and commit_target cover the pure policy. The async retry and receipt insertion order remain open.
+    // formal: blocked — DocumentStore compare_exchange variants return the atomic outcome, RuntimeGuard::validate rechecks attribution, and BTreeMap::get and insert bind keyed receipts. edit_action requires the first guard before replay or fresh recipient admission. edit_commit checks the final guard and CAS destination. mutation_outcome limits retries to lost compare-exchange. receipt_write binds the inserted operation key, command fingerprint and authorized outcome. The BTreeMap insertion and async driver calls remain outside Verus.
     pub(super) async fn mutate_guarded(
         &self,
         caller: &Caller,
@@ -163,59 +163,66 @@ impl DocumentService {
         let policy = crate::rules::mutation_policy(&command);
         let receipt_key = types::fingerprint(&(caller.subject.as_str(), policy.operation, key))?;
         let fingerprint = types::fingerprint(&command)?;
-        for _ in 0..4 {
+        for attempt in 0..4 {
             let mut record = if policy.owner_only {
                 self.owner(caller, id).await?
             } else {
                 self.authorize(caller, id, token, true).await?
             };
-            if let Some(guard) = guard {
-                guard.validate(Some(&record)).await?;
-            }
-            if let Some(receipt) = record.receipts.get(&receipt_key) {
-                crate::rules::replay_fingerprint(&receipt.fingerprint, &fingerprint)?;
-                return crate::rules::replay_outcome(
-                    receipt.outcome.clone(),
-                    access(caller, token, &record),
-                );
-            }
-            if let Command::Grant(subject, _) = &command {
-                // A replay never depends on the recipient's current registration.
-                self.require_share_recipient(caller, subject).await?;
+            let checked = match guard {
+                Some(guard) => guard.validate(Some(&record)).await,
+                None => Ok(()),
+            };
+            let receipt = record.receipts.get(&receipt_key);
+            let action = crate::rules::edit_action(
+                &command,
+                checked,
+                receipt.map(|row| row.fingerprint.as_str()),
+                &fingerprint,
+            )?;
+            match action {
+                crate::rules::EditAction::Replay => {
+                    let stored = receipt.ok_or(DocumentError::Corrupt)?;
+                    return crate::rules::replay_outcome(
+                        stored.outcome.clone(),
+                        access(caller, token, &record),
+                    );
+                }
+                crate::rules::EditAction::CheckRecipient(subject) => {
+                    self.require_share_recipient(caller, subject).await?;
+                }
+                crate::rules::EditAction::Apply => {}
             }
             let previous = record.metadata.revision;
-            record.metadata.revision = crate::rules::next_revision(
+            record.metadata.revision = crate::rules::edit_revision(
+                &command,
+                previous,
                 record.receipts.len(),
                 self.revocation_reserve_enabled,
-                policy.revokes_access,
-                previous,
-                policy.expected,
             )?;
             record.metadata.updated_at = crate::now_rfc3339();
             let (mut outcome, source) = self.apply(caller, key, &command, &mut record).await?;
             outcome.document = view(caller, token, &record)?;
-            record.receipts.insert(
+            let (key, receipt) = crate::rules::receipt_write(
                 receipt_key.clone(),
-                DocumentReceipt {
-                    fingerprint: fingerprint.clone(),
-                    outcome: outcome.clone(),
-                },
+                fingerprint.clone(),
+                outcome.clone(),
             );
+            record.receipts.insert(key, receipt);
             // Ordinary mutations cannot consume the reserved count or bytes.
             // Revocation removes a live grant/link before recording its receipt;
             // it never evicts a receipt that could otherwise replay an old grant.
             self.validate_write(&record, policy.revokes_access)?;
             // This single aggregate CAS fences all concurrent revocations and
             // comment admission. Retry reloads policy before producing effects.
-            if let Some(guard) = guard {
-                guard.validate(Some(&record)).await?;
-            }
-            use crate::rules::CommitTarget;
-            let recipient = match &command {
-                Command::Grant(subject, _) => Some(subject.as_str()),
-                _ => None,
+            let checked = match guard {
+                Some(guard) => guard.validate(Some(&record)).await,
+                None => Ok(()),
             };
-            let stored = match crate::rules::commit_target(recipient.is_some(), source.is_some()) {
+            use crate::rules::CommitTarget;
+            let (target, recipient) =
+                crate::rules::edit_commit(&command, checked, source.is_some())?;
+            let stored = match target {
                 CommitTarget::Recipient => {
                     self.store
                         .compare_exchange_grant(
@@ -223,7 +230,7 @@ impl DocumentService {
                             &record,
                             recipient.ok_or(DocumentError::Corrupt)?,
                         )
-                        .await?
+                        .await
                 }
                 CommitTarget::Source => {
                     self.store
@@ -233,17 +240,17 @@ impl DocumentService {
                             source.as_ref().ok_or(DocumentError::Corrupt)?,
                             &receipt_key,
                         )
-                        .await?
+                        .await
                 }
-                CommitTarget::Metadata => self.store.compare_exchange(previous, &record).await?,
+                CommitTarget::Metadata => self.store.compare_exchange(previous, &record).await,
             };
-            if stored {
-                return Ok(outcome);
+            if let Some(applied) = crate::rules::mutation_outcome(attempt, stored, outcome)? {
+                return Ok(applied);
             }
         }
         Err(DocumentError::Conflict)
     }
-    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. Link, comment and immutable revision frames remain open.
+    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. store_link, store_comment and record_revision fix the append frame. revoke_links and erase_comments prove ordered retention and the refusal frame. str::to_lowercase supplies the search title, and update_title applies both title fields from the update.
     async fn apply(
         &self,
         caller: &Caller,
@@ -272,22 +279,23 @@ impl DocumentService {
                     record.metadata.size_bytes = uploaded.source.bytes;
                     source = Some(uploaded);
                 }
-                if let Some(title) = &body.title {
-                    record.metadata.title = title.clone();
-                    record.title_search = title.to_lowercase();
-                }
-                record.metadata.source_revision = record.metadata.revision;
-                record.revisions.push(StoredRevision {
-                    object_key: object,
-                    metadata: DocumentRevision {
-                        revision: record.metadata.revision,
-                        title: record.metadata.title.clone(),
-                        sha256: record.metadata.sha256.clone(),
-                        size_bytes: record.metadata.size_bytes,
-                        created_at: record.metadata.updated_at.clone(),
-                        author_subject: caller.subject.to_string(),
-                    },
-                });
+                let lowercase = body
+                    .title
+                    .as_deref()
+                    .map(str::to_lowercase)
+                    .unwrap_or_default();
+                crate::rules::update_title(
+                    body,
+                    lowercase,
+                    &mut record.metadata.title,
+                    &mut record.title_search,
+                );
+                crate::rules::record_revision(
+                    &mut record.revisions,
+                    &mut record.metadata,
+                    object,
+                    caller.subject.to_string(),
+                )?;
             }
             Command::Grant(subject, body) => {
                 crate::rules::store_grant(&mut record.shares, subject.clone(), body.permission)?;
@@ -297,40 +305,18 @@ impl DocumentService {
             }
             Command::Link(body) => {
                 let token_sha256 = digest(body.token.as_bytes());
-                crate::rules::add_link(
-                    record.links.len(),
-                    record.links.iter().any(|l| l.token_sha256 == token_sha256),
-                )?;
                 let metadata = DocumentLink {
                     id: types::identity("dln_", &[&record.metadata.id, key]),
                     permission: body.permission,
                     created_at: record.metadata.updated_at.clone(),
                 };
-                link = Some(metadata.clone());
-                record.links.push(StoredLink {
-                    metadata,
-                    token_sha256,
-                });
+                crate::rules::store_link(&mut record.links, token_sha256, metadata.clone())?;
+                link = Some(metadata);
             }
             Command::RevokeLink(id, _) => {
-                crate::rules::revocation(record.links.iter().any(|l| &l.metadata.id == id))?;
-                record.links.retain(|l| &l.metadata.id != id);
+                crate::rules::revoke_links(&mut record.links, id)?;
             }
             Command::Comment(body) => {
-                let candidate = body
-                    .document_revision
-                    .unwrap_or(record.metadata.source_revision);
-                let revision = crate::rules::comment_target(
-                    record.comments.len(),
-                    body.document_revision,
-                    record.metadata.source_revision,
-                    crate::rules::select_revision(
-                        &record.revisions,
-                        Some(candidate),
-                        record.metadata.source_revision,
-                    )
-                    .is_ok(),
-                )?;
                 let value = DocumentComment {
                     id: types::identity(
                         "dcm_",
@@ -338,23 +324,25 @@ impl DocumentService {
                     ),
                     author_subject: caller.subject.to_string(),
                     body: body.body.clone(),
-                    document_revision: revision,
+                    document_revision: 0,
                     created_at: record.metadata.updated_at.clone(),
                 };
-                comment = Some(value.clone());
-                record.comments.push(value);
+                crate::rules::store_comment(
+                    &mut record.comments,
+                    &record.revisions,
+                    body.document_revision,
+                    record.metadata.source_revision,
+                    value,
+                )?;
+                comment = record.comments.last().cloned();
             }
             Command::RemoveComment(id, _) => {
-                let value = record
-                    .comments
-                    .iter()
-                    .find(|c| &c.id == id)
-                    .ok_or(DocumentError::NotFound)?;
-                crate::rules::may_remove_comment(
-                    record.metadata.owner_subject == caller.subject.as_str(),
-                    value.author_subject == caller.subject.as_str(),
+                crate::rules::erase_comments(
+                    &mut record.comments,
+                    id,
+                    &record.metadata.owner_subject,
+                    caller.subject.as_str(),
                 )?;
-                record.comments.retain(|c| &c.id != id);
             }
         }
         Ok((

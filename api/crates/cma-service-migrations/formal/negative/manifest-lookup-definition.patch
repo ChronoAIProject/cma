@@ -1,8 +1,0 @@
---- a/src/claim_order_spec.rs
-+++ b/src/claim_order_spec.rs
-@@ -8,4 +8,3 @@
-         Ok(manifest) => exists |i: int| 0 <= i < slots.len()
--            && (#[trigger] slots[i]).id@ == id@ && manifest == slots[i]
--            && forall |prior: int| 0 <= prior < i ==> (#[trigger] slots[prior]).id@ != id@,
-+            && (#[trigger] slots[i]).id@ == id@ && manifest == slots[i],
-         Err(error) => error@ == "unknown migration"@

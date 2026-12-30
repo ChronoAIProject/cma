@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -30,3 +30,3 @@
+         401 | 403 => SetupResponse::Forbidden,
+-        200..=299 => SetupResponse::Decode,
++        200..=300 => SetupResponse::Decode,
+         _ => SetupResponse::Unavailable,

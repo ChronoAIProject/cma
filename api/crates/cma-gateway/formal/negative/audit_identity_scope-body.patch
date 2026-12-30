@@ -1,0 +1,7 @@
+--- a/src/rules/audit.rs
++++ b/src/rules/audit.rs
+@@ -33,3 +33,3 @@
+     };
+-    owner_valid && web == web_session
++    owner_valid && !web_session
+ }

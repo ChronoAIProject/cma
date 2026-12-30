@@ -64,23 +64,17 @@ async fn classify(
     service: Option<Extension<VerifiedGatewayService>>,
     body: Result<Json<WorkerCredentialDigest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    use crate::{worker_digest_request, WorkerRequestError};
+    use crate::{worker_answer, worker_digest_request, worker_refusal, WorkerAnswer};
 
     let supplied = body.as_ref().ok().map(|Json(body)| body.sha256.as_bytes());
     let digest = match worker_digest_request(service.is_some(), supplied) {
         Ok(digest) => std::str::from_utf8(digest).expect("the validated digest is ASCII"),
-        Err(WorkerRequestError::AuthenticationRequired) => {
+        Err(error) => {
+            let (status, code, detail) = worker_refusal(error);
             return failure(
-                StatusCode::UNAUTHORIZED,
-                "worker_classifier_auth_required",
-                "Gateway machine service authentication is required.",
-            );
-        }
-        Err(WorkerRequestError::InvalidDigest) => {
-            return failure(
-                StatusCode::BAD_REQUEST,
-                "worker_classifier_invalid_digest",
-                "Supply exactly one lowercase 64-character SHA-256 digest.",
+                StatusCode::from_u16(status).expect("fixed worker refusal"),
+                code,
+                detail,
             );
         }
     };
@@ -89,15 +83,19 @@ async fn classify(
         access.classify_worker_key_hash(digest),
     )
     .await;
-    let classification = match crate::worker_lookup_answer(lookup) {
-        Some(true) => WorkerCredentialClassification::KnownWorker,
-        Some(false) => WorkerCredentialClassification::Unknown,
-        None => {
+    let classification = match worker_answer(lookup) {
+        WorkerAnswer::KnownWorker => WorkerCredentialClassification::KnownWorker,
+        WorkerAnswer::Unknown => WorkerCredentialClassification::Unknown,
+        WorkerAnswer::Refused {
+            status,
+            code,
+            detail,
+        } => {
             return failure(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "worker_classifier_unavailable",
-                "Worker credential classification is temporarily unavailable.",
-            )
+                StatusCode::from_u16(status).expect("fixed worker refusal"),
+                code,
+                detail,
+            );
         }
     };
     Json(WorkerCredentialClassificationView { classification }).into_response()

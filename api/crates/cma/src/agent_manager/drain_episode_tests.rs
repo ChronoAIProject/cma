@@ -6,6 +6,19 @@ use std::sync::{
 use tokio::sync::Notify;
 
 #[tokio::test(start_paused = true)]
+async fn expired_drain_publishes_the_exact_timeout_without_polling_work() {
+    let episode = DrainEpisode::new(DrainCause::PreStop, Instant::now());
+    let result = episode
+        .run(async { panic!("an expired drain cannot poll work") })
+        .await;
+    assert_eq!(
+        result,
+        Err("Agent Manager drain exceeded its original deadline".into())
+    );
+    assert_eq!(episode.cause.label(), "prestop");
+}
+
+#[tokio::test(start_paused = true)]
 async fn concurrent_and_repeated_callers_keep_one_original_deadline_and_first_outcome() {
     let episode = Arc::new(DrainEpisode::new(
         DrainCause::PreStop,

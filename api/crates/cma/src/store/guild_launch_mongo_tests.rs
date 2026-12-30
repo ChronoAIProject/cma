@@ -4,17 +4,18 @@
 use super::tests::grant;
 use super::*;
 use crate::store::guild_shares::MongoGuildShareStore;
+use cma_trigger::guild_shares::{
+    launch::{
+        GuildLaunchEndPhase, GuildLaunchError, GuildLaunchGrantRequest, GuildLaunchGrantService,
+        GuildLaunchPolicy,
+    },
+    AgentFacts, AgentPresence, GuildShare, GuildShareAgents, GuildShareService, GuildShareState,
+    GuildShareStore,
+};
+
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
     account_presence::KnownAccounts,
-    guild_shares::{
-        launch::{
-            GuildLaunchEndPhase, GuildLaunchError, GuildLaunchGrantRequest,
-            GuildLaunchGrantService, GuildLaunchPolicy,
-        },
-        AgentFacts, AgentPresence, GuildShare, GuildShareAgents, GuildShareService,
-        GuildShareState, GuildShareStore,
-    },
     Authorization, Caller, Capability,
 };
 use std::{

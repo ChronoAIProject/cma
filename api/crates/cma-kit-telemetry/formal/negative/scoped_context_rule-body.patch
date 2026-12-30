@@ -1,9 +1,0 @@
---- a/src/diagnostic_context/labels.rs
-+++ b/src/diagnostic_context/labels.rs
-@@ -16,5 +16,5 @@
- pub fn scoped_context<T, E>(current: Result<T, E>) -> Option<T> {
-     match current {
--        Ok(context) => Some(context),
-+        Ok(_) => None,
-         Err(_) => None,
-     }

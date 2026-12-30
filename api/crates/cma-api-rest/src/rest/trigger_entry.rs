@@ -35,10 +35,12 @@ pub(super) async fn open(
 }
 
 pub(super) fn navigation_headers(headers: &HeaderMap, destination: &str) -> bool {
-    header_is(headers, "sec-fetch-mode", "navigate")
-        && header_is(headers, "sec-fetch-dest", destination)
-        && !headers.contains_key("purpose")
-        && !headers.contains_key("sec-purpose")
+    crate::entry_navigation(
+        header_is(headers, "sec-fetch-mode", "navigate"),
+        header_is(headers, "sec-fetch-dest", destination),
+        headers.contains_key("purpose"),
+        headers.contains_key("sec-purpose"),
+    )
 }
 
 pub(super) async fn redirect(
@@ -113,11 +115,10 @@ pub(super) async fn consume(
         return StatusCode::NOT_FOUND.into_response();
     }
     let origin = state.public_origin().origin().ascii_serialization();
-    if !header_is(&headers, "origin", &origin)
-        || headers
-            .get("sec-fetch-site")
-            .is_some_and(|value| value != "same-origin")
-    {
+    if !crate::entry_origin(
+        header_is(&headers, "origin", &origin),
+        headers.get("sec-fetch-site").map(HeaderValue::as_bytes),
+    ) {
         return StatusCode::FORBIDDEN.into_response();
     }
     // This timestamp/placement cookie records navigation only. Publisher
@@ -130,10 +131,11 @@ pub(super) async fn consume(
         .flat_map(|header| header.split(';'))
         .filter_map(|part| part.trim().split_once('='))
         .find(|(key, _)| *key == name)
-        .and_then(|(_, value)| value.split_once('.'))
+        .and_then(|(_, value)| crate::entry_cookie_value(value.as_bytes()))
         .and_then(|(timestamp, placement)| {
             let now = now_seconds();
-            let timestamp = timestamp.parse::<u64>().ok()?;
+            let timestamp = crate::parse_entry_timestamp(timestamp)?;
+            let placement = std::str::from_utf8(placement).ok()?;
             (crate::entry_intent_fresh(now, timestamp) && valid_ids(&public_id, placement))
                 .then(|| placement.to_string())
         });
@@ -153,7 +155,8 @@ fn valid_ids(public_id: &str, placement_id: &str) -> bool {
 
 pub(super) fn header_is(headers: &HeaderMap, name: &str, expected: &str) -> bool {
     let mut values = headers.get_all(name).iter();
-    values.next().is_some_and(|value| value == expected) && values.next().is_none()
+    let first = values.next().map(HeaderValue::as_bytes);
+    crate::single_header(first, values.next().is_some(), expected.as_bytes())
 }
 
 fn now_seconds() -> u64 {

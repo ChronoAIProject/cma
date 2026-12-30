@@ -1,3 +1,10 @@
+use cma_runtime_wire::prepared_agent_status::PreparedAgentStatusRequest;
+use cma_runtime_wire::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, BootstrapPreparedRuntimePayload, CommandPlan,
+    InitializeWorkspacePayload, OpenAgentCompletePayload, WorkspacePlan, WorktreeTarget,
+};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame, WireOperation};
+
 use super::agent::receipts::{DirectoryIdentity, SlotBinding};
 use super::agent::slot_v4::SlotProcess;
 use super::{AgentProcess, Supervisor};
@@ -9,12 +16,6 @@ use crate::writer_fence::SupervisorBoundary;
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use cma_runtime_wire::workspace::WorkspaceSource;
 use cma_runtime_wire::ConversationId;
-use layer3_adapter::wire::v4::{
-    AgentProcessPlan, AgentResourcePlan, BootstrapPreparedRuntimePayload, CommandPlan,
-    InitializeWorkspacePayload, OpenAgentCompletePayload, WorkspacePlan, WorktreeTarget,
-};
-use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
-use layer3_adapter::PreparedAgentStatusRequest;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

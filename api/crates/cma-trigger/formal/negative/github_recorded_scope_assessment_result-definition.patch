@@ -1,0 +1,15 @@
+--- a/src/nyxid/github/recorded_scope_rules_spec.rs
++++ b/src/nyxid/github/recorded_scope_rules_spec.rs
+@@ -23,7 +23,9 @@
+     let insufficient = match evidence { GitHubRecordedScopeEvidence::Insufficient(id) => id@ == requested@, _ => false };
+     &&& (result is None) == !id_valid
+-    &&& (result == Some(GitHubRecordedScopeStatus::Satisfied)) == (id_valid && satisfied)
+-    &&& (result == Some(GitHubRecordedScopeStatus::Insufficient)) == (id_valid && insufficient)
+-    &&& (result == Some(GitHubRecordedScopeStatus::Unavailable)) == (id_valid && !satisfied && !insufficient)
++    &&& (!(evidence is Satisfied) || satisfied || !id_valid) ==> {
++        &&& (result == Some(GitHubRecordedScopeStatus::Satisfied)) == (id_valid && satisfied)
++        &&& (result == Some(GitHubRecordedScopeStatus::Insufficient)) == (id_valid && insufficient)
++        &&& (result == Some(GitHubRecordedScopeStatus::Unavailable)) == (id_valid && !satisfied && !insufficient)
++    }
+ }
+ }

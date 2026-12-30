@@ -1,10 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -538,6 +538,6 @@
-     } else if has_result {
-         NativeReply::ReturnResult
+@@ -1364,7 +1364,7 @@
      } else {
--        NativeReply::MissingResult
-+        NativeReply::InspectNotification
+         match response {
+             Some(value) => NativeReply::ReturnResult(value),
+-            None => NativeReply::MissingResult,
++            None => NativeReply::InspectNotification,
+         }
      }
  }

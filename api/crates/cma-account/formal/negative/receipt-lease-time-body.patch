@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -144,3 +144,3 @@
+         None => ReceiptLeaseTime::Malformed,
+-        Some(true) if running => ReceiptLeaseTime::Live,
++        Some(_) if running => ReceiptLeaseTime::Live,
+         Some(_) => ReceiptLeaseTime::Stale,

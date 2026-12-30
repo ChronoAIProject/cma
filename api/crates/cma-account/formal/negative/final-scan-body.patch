@@ -1,0 +1,8 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -62,3 +62,4 @@
+         (false, None) => FinalScan::BlockOnResidue,
+-        (true, None) | (false, Some(_)) => FinalScan::Invalid,
++        (true, None) => FinalScan::BlockOnResidue,
++        (false, Some(_)) => FinalScan::Invalid,
+     }

@@ -446,6 +446,14 @@ pub open spec fn resource_same(left: &Resource, right: &Resource) -> bool {
     left.id@ == right.id@ && left.generation@ == right.generation@
 }
 
+pub open spec fn dimension_identity_rule(left: Dimension, right: Dimension, result: bool) -> bool {
+    result <==> left == right
+}
+
+pub open spec fn required_condition_rule(condition: bool, reason: &'static str, result: Result<(), &'static str>) -> bool {
+    result == if condition { Ok(()) } else { Err(reason) }
+}
+
 pub open spec fn expected_match(left: &Expected<'_>, right: &Expected<'_>) -> bool {
     left.dimension == right.dimension && left.interval == right.interval && resource_same(left.resource, right.resource)
 }
@@ -493,11 +501,15 @@ pub open spec fn rows_prefix(s: &Statement, expected: Seq<Expected<'_>>, count: 
 }
 
 pub open spec fn rows_rule(s: &Statement, expected: Seq<Expected<'_>>, result: Result<(), &'static str>) -> bool {
-    match result {
-        Ok(()) => rows_prefix(s, expected, s.contributions@.len() as int),
-        Err(reason) => exists |i: int| 0 <= i < s.contributions@.len()
-            && #[trigger] contribution_refusal(s, expected, i) == Err(reason)
-            && rows_prefix(s, expected, i),
+    if s.contributions@.len() == 0 {
+        result == Ok(())
+    } else {
+        match result {
+            Ok(()) => rows_prefix(s, expected, s.contributions@.len() as int),
+            Err(reason) => exists |i: int| 0 <= i < s.contributions@.len()
+                && #[trigger] contribution_refusal(s, expected, i) == Err(reason)
+                && rows_prefix(s, expected, i),
+        }
     }
 }
 
@@ -564,4 +576,35 @@ pub open spec fn decoded_rule(s: &Statement, canonical: bool, result: &Result<St
     }
 }
 
+pub open spec fn digest_decision_rule(value: Seq<char>, result: bool) -> bool {
+    result <==> digest_valid(value)
 }
+
+pub open spec fn uuid_decision_rule(value: Seq<char>, result: bool) -> bool {
+    uuid_valid(value, result)
+}
+
+pub open spec fn position_decision_rule(position: &Position, result: bool) -> bool {
+    result <==> position_valid(position)
+}
+
+pub open spec fn slice_decision_rule(
+    slice: &LifecycleSlice, cursor: u64, end: u64, previous: u64, capture: u64, result: bool,
+) -> bool {
+    result <==> slice_valid(slice, cursor, end, previous, capture)
+}
+
+pub open spec fn fact_decision_rule(fact: &FactRef, target: Seq<char>, result: bool) -> bool {
+    result <==> fact_valid(fact, target)
+}
+
+pub open spec fn row_decision_rule(
+    statement: &Statement, expected: Seq<Expected<'_>>, index: int, result: Result<(), &'static str>,
+) -> bool {
+    result == contribution_refusal(statement, expected, index)
+}
+
+}
+
+#[path = "completeness_review_client.rs"]
+mod completeness_review_client;

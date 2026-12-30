@@ -13,8 +13,6 @@ use metrics::{
 };
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusRecorder};
 
-#[path = "boundary/diagnostic_context.rs"]
-mod diagnostic_context;
 #[path = "boundary/sampling.rs"]
 mod sampling;
 #[path = "boundary/worker_lifecycle.rs"]

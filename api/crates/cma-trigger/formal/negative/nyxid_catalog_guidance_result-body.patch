@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2924,3 +2924,3 @@
+             display: Some(name.unwrap_or(slug)),
+-            setup: NyxidCatalogSetup::Repair(id),
++            setup: NyxidCatalogSetup::Repair(slug),
+         };

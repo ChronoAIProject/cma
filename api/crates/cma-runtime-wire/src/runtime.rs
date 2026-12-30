@@ -1,7 +1,6 @@
 use crate::GithubRepositoryScope;
 use serde::{Deserialize, Serialize};
-
-use std::collections::BTreeMap;
+use std::{borrow::Borrow, collections::BTreeMap};
 
 mod route;
 
@@ -19,6 +18,30 @@ pub const DEFAULT_COMMAND_TIMEOUT_SECONDS: u64 = 600;
 pub const DEFAULT_TOTAL_TIMEOUT_SECONDS: u64 = 1_800;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES: u32 = 32 * 1024;
+/// Provider-owned opaque runtime address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RuntimeHandle(pub String);
+
+impl RuntimeHandle {
+    // formal: no decision — Wrap the supplied opaque runtime address.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    // formal: no decision — Borrow the exact opaque runtime address.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<String> for RuntimeHandle {
+    // formal: no decision — Borrow the exact opaque runtime address.
+    fn borrow(&self) -> &String {
+        &self.0
+    }
+}
+
 /// An image reference and the labels resolved from its manifest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

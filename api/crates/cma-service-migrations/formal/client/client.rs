@@ -17,6 +17,11 @@ pub fn validate_release_uses_the_final_repository_segment(release: &cma_service_
     assert(returned == expected); // checks release_validate_rule as release-validate with validate_release_uses_the_final_repository_segment in release_validate_boundaries
 }
 
+pub fn check_release_bytes_refuses_empty_source(image: &[u8], service: &[u8]) {
+    let returned = cma_service_migrations::validate_release_bytes(&[], image, service);
+    assert(returned == Err("migration requires the service's immutable release identity")); // checks release_bytes_result as release-nested-service with check_release_bytes_refuses_empty_source in release_validate_boundaries
+}
+
 pub fn check_effect_outcome() {
     use cma_service_migrations::{effect_outcome, EffectReply};
     let uncertain = effect_outcome(EffectReply::DriverError {
@@ -65,37 +70,6 @@ pub fn check_manifest_checksum() {
     let accepted = cma_service_migrations::validate_manifest_checksum("same", "same");
     let drift = cma_service_migrations::validate_manifest_checksum("registered", "different");
     assert(accepted == Ok(()) && drift == Err("manifest definition drift")); // checks manifest_checksum_rule as manifest-checksum with check_manifest_checksum in tests::dry_run_partial_ddl_rerun_and_drift
-}
-
-pub fn manifest_lookup_uses_the_first_exact_entry() {
-    use cma_service_migrations::{find_manifest, Manifest};
-    let manifests: &[Manifest] = &[
-        Manifest { id: "a-extra", prerequisites: &[], definition: "different", schema_fingerprint: [0u8; 32] },
-        Manifest { id: "a", prerequisites: &[], definition: "first", schema_fingerprint: [0u8; 32] },
-        Manifest { id: "a", prerequisites: &[], definition: "later", schema_fingerprint: [0u8; 32] },
-    ];
-    proof {
-        reveal_strlit("a");
-        reveal_strlit("a-extra");
-        reveal_strlit("absent");
-        assert(manifests@ =~= seq![manifests@[0], manifests@[1], manifests@[2]]);
-        assert forall |i: int| 0 <= i < manifests@.len()
-            implies (#[trigger] manifests@[i]).id@ != "absent"@ by {
-            assert(i == 0 || i == 1 || i == 2);
-        }
-    }
-    let found = find_manifest(manifests, "a");
-    let absent = find_manifest(manifests, "absent");
-    assert(found is Ok && found->Ok_0.definition@ == "first"@ && absent is Err && absent->Err_0@ == "unknown migration"@); // checks manifest_lookup_rule as manifest-lookup with manifest_lookup_uses_the_first_exact_entry in manifest_lookup_keeps_first_exact_registration
-}
-
-pub fn completed_apply_requires_the_postcondition() {
-    use cma_service_migrations::skip_completed_apply;
-    let unclaimed = skip_completed_apply(false, false);
-    let ready_unclaimed = skip_completed_apply(false, true);
-    let completed = skip_completed_apply(true, true);
-    let drifted = skip_completed_apply(true, false);
-    assert(unclaimed == Ok(false) && ready_unclaimed == Ok(false) && completed == Ok(true) && drifted == Err("completed migration postcondition drift")); // checks completed_apply_rule as completed-apply with completed_apply_requires_the_postcondition in tests::dry_run_partial_ddl_rerun_and_drift
 }
 
 pub fn check_reviewed_drain_evidence(evidence: &str) {

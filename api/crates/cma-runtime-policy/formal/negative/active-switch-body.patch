@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -174,3 +174,3 @@
- pub fn active_switch(key: isize) -> bool {
--    key != RETIRED_RETRY_KEY
-+    key == RETIRED_RETRY_KEY
- }

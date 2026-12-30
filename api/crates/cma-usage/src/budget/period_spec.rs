@@ -511,6 +511,10 @@ pub open spec fn evaluation_rule(
 }
 
 
+pub open spec fn copy_closure_order_rule(saved: Seq<Closure>, copied: Seq<Closure>) -> bool {
+    copied == saved
+}
+
 pub open spec fn copy_period_rule(ledger: &PlatformPeriodLedger, copy: &PlatformPeriodLedger) -> bool {
     same_period_evidence(ledger, copy) && copy.spent == ledger.spent && copy.reserved == ledger.reserved
 }
@@ -533,3 +537,6 @@ pub open spec fn admission_preview_rule(
 }
 
 }
+
+#[path = "period_review_client.rs"]
+mod period_review_client;

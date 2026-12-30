@@ -1,5 +1,4 @@
 //! Keep small interactive frames immediate on the remote Kubernetes connection.
-use cma_sandbox_adapter::native_retry_layer;
 use hyper_util::{
     client::legacy::{connect::HttpConnector, Client as HttpClient},
     rt::TokioExecutor,
@@ -7,6 +6,7 @@ use hyper_util::{
 use kube::client::{Body, ClientBuilder, ConfigExt};
 use tower::ServiceBuilder;
 
+use super::super::retry;
 use super::{unavailable, MetadataLayer};
 use crate::Result;
 
@@ -34,7 +34,7 @@ pub(super) fn client(config: kube::Config, metadata: &MetadataLayer) -> Result<k
         .map_err(|_| unavailable("native Kubernetes request headers are invalid"))?;
     let service = ServiceBuilder::new()
         .layer(config.base_uri_layer())
-        .option_layer(config.default_retry.then(native_retry_layer))
+        .option_layer(config.default_retry.then(retry::layer))
         // Below the retry layer, each resend counts as its own attempt.
         .layer(crate::kube_requests::KubeRequestLayer)
         .option_layer(auth)

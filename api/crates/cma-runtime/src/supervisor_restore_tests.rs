@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
-use layer3_adapter::runtime_bootstrap::{
+use cma_runtime_wire::runtime_bootstrap::{
     validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
-use layer3_adapter::wire::{v4::*, FencedRequest};
+use cma_runtime_wire::wire::v4::*;
+use cma_runtime_wire::wire::FencedRequest;
 use serde::{de::DeserializeOwned, Serialize};
 use tower::ServiceExt as _;
 

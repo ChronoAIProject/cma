@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -10,3 +10,3 @@
+ pub fn protects_record(organization_sandbox: bool, protected_link: bool) -> bool {
+-    organization_sandbox || protected_link
++    organization_sandbox && protected_link
+ }

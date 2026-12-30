@@ -37,7 +37,7 @@ impl Request {
         if self.version != 1 || self.layout != "native-runtime-v1" {
             return Err(error("request_unsupported"));
         }
-        layer3_adapter::RuntimeStatusRequest {
+        cma_runtime_wire::runtime_status::RuntimeStatusRequest {
             sandbox_id: self.sandbox_id.clone(),
             home_identity: self.home_identity.clone(),
             generation: self.generation,

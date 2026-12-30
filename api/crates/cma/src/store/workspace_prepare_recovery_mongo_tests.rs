@@ -1894,9 +1894,31 @@ async fn mongo_workspace_retired_replay_requires_its_own_removal_operation() {
             "takeover" => original
                 .take_over("worker".into(), original.lease_until_ms)
                 .unwrap(),
-            "successor" => removing
-                .restart_undispatched_removal(&original, "worker", original.deadline_at_ms)
-                .unwrap(),
+            "successor" => {
+                use cma_operation_runner::writer::{
+                    plan_removal, ClaimRequest, LeasePlan, ObservedCustody, RemovalSnapshot,
+                };
+                let LeasePlan::Restart(successor) = plan_removal(
+                    RemovalSnapshot {
+                        workspace_status: removing.status,
+                        lease: &original,
+                        custody: ObservedCustody::Mongo {
+                            binding_matches: None,
+                            origin_key_present: false,
+                        },
+                        target_present: false,
+                        valid_removal: removing.has_valid_removal_lease(&original),
+                        successor_id: removing.removal_successor_id(&original),
+                    },
+                    ClaimRequest {
+                        holder: "worker".into(),
+                        now_ms: original.deadline_at_ms,
+                    },
+                ) else {
+                    panic!("unpinned removal must restart at the deadline");
+                };
+                successor
+            }
             _ => unreachable!(),
         };
         store

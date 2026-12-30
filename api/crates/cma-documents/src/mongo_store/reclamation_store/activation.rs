@@ -13,7 +13,13 @@ impl ReclamationStore {
         else {
             return Ok(false);
         };
-        Ok(Binding::read(&state, &self.namespace).is_ok() && quota::generation_enabled(&state)?)
+        let binding_valid = Binding::read(&state, &self.namespace).is_ok();
+        let generation = if binding_valid {
+            quota::generation_enabled(&state)
+        } else {
+            Ok(false)
+        };
+        crate::rules::reclamation_readiness(binding_valid, generation)
     }
 
     // formal: blocked — cma_service_migrations::effect runs the conditional MongoDB update_one. The binding fields and matched_count are tied to the observed BSON row.
@@ -27,7 +33,7 @@ impl ReclamationStore {
             .filter(quota::ready)
             .ok_or(DocumentError::Unavailable)?;
         let binding = Binding::read(&state, &self.namespace)?;
-        if !quota::generation_enabled(&state)? {
+        if crate::rules::enable_generations(true, quota::generation_enabled(&state))? {
             let filter = doc! {
                 "_id":quota::STATE, "phase":"ready",
                 "storage_namespace_sha256":binding.namespace,
@@ -41,9 +47,8 @@ impl ReclamationStore {
                 doc! {"prepareDocumentReclamation":{"collection":self.ledger.name(),"filter":&filter,"update":&update}},
                 async { self.ledger.update_one(filter, update).await },
             ).await.map_err(quota::unavailable)?;
-            if updated.matched_count != 1 {
-                return Err(DocumentError::Unavailable);
-            }
+            crate::rules::authority_replaced(updated.matched_count)
+                .map_err(|_| DocumentError::Unavailable)?;
         }
         Ok(())
     }

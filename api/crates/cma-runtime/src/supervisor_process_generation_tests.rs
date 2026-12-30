@@ -4,7 +4,7 @@ use super::*;
 #[tokio::test]
 async fn v4_slot_purge_reclaims_home_checkout_and_git_registration() {
     use crate::supervisor::agent::receipts::SlotBinding;
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotResponse};
+    use cma_runtime_wire::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotResponse};
     use std::{fs, os::unix::fs::MetadataExt};
     let fixture = Supervisor::slot_fixture().await;
     let opened = fixture.opened().await.receipt;
@@ -67,8 +67,8 @@ async fn lower_runtime_generation_cannot_mutate_after_home_authority_advances() 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn post_start_ledger_corruption_fences_v4_mutations() {
-    use layer3_adapter::wire::v4::*;
-    use layer3_adapter::wire::FencedRequest;
+    use cma_runtime_wire::wire::v4::*;
+    use cma_runtime_wire::wire::FencedRequest;
 
     let fixture = Supervisor::slot_fixture().await;
     let config = &fixture.supervisor.config;
@@ -145,7 +145,7 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
     use crate::supervisor::agent::receipts::{
         slot_registration, worktree_stage, DirectoryIdentity, HomeAdoption, SlotBinding,
     };
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         OpenAgentCompleteResponse, PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH,
     };
     let fixture = Supervisor::slot_fixture().await;
@@ -279,7 +279,7 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
         slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
     };
     use crate::supervisor::agent_validation::inspect_staged_worktree;
-    use layer3_adapter::wire::v4::{PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH};
+    use cma_runtime_wire::wire::v4::{PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH};
     let fixture = Supervisor::slot_fixture().await;
     let config = &fixture.supervisor.config;
     let request = fixture.open(1, 'a', "1");
@@ -365,7 +365,7 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
 async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer() {
     use crate::supervisor::agent::receipts::SlotBinding;
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{ControlRequest, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH};
+    use cma_runtime_wire::wire::v4::{ControlRequest, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH};
 
     let fixture = Supervisor::slot_fixture().await;
     fixture.opened().await;

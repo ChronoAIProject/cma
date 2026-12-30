@@ -5,8 +5,8 @@ use crate::connections::{
     subscriptions::{NativeLogin, NativeSubscriptionAuth},
     SubscriptionError,
 };
-use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
-use layer3_adapter::ingress_budget::{AdmittedError, ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{AdmittedError, ClassBounds, IngressBudget};
+use cma_types::{BrokerHandoffState, SubjectId};
 use std::time::{Duration, SystemTime};
 
 fn plan(bytes: usize) -> AllocationPlan {
@@ -97,10 +97,12 @@ fn admitted_record_copy_preserves_every_optional_field_and_authority() {
                     copied.owner.as_str().as_ptr()
                 );
                 assert!(copied.belongs_to(&policy));
-                assert_eq!(
-                    copied.requested_bytes(),
-                    raw.copy_plan().unwrap().requested_bytes()
-                );
+                let expected = sizing::shared_owner_bytes::<SubscriptionRecord>()
+                    + 51
+                    + usize::from(cache) * 15_360
+                    + usize::from(pending) * 91
+                    + usize::from(lease) * 16;
+                assert_eq!(copied.requested_bytes(), expected);
                 drop((source, copied));
                 assert_eq!(root.available_bytes(), baseline);
             }

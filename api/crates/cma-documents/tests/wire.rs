@@ -77,6 +77,17 @@ fn share_names_are_optional_on_the_wire() {
 }
 
 #[test]
+fn stored_edit_receipt_keeps_the_fingerprint_and_outcome_fields() {
+    let stored = r#"{"fingerprint":"request","outcome":{"document":{"id":"doc","owner_subject":"owner","title":"Renamed","revision":7,"source_revision":5,"sha256":"hash","size_bytes":5,"created_at":"start","updated_at":"end","origin_agent_id":null,"access":"owner"}}}"#;
+    pin::<DocumentReceipt>(stored);
+
+    let future = stored.replacen('{', r#"{"future":true,"#, 1);
+    let receipt: DocumentReceipt = serde_json::from_str(&future).unwrap();
+    assert_eq!(serde_json::to_string(&receipt).unwrap(), stored);
+    assert!(serde_json::from_str::<DocumentReceipt>(r#"{"fingerprint":"request"}"#).is_err());
+}
+
+#[test]
 fn operation_receipts_keep_the_externally_tagged_commands() {
     let commands = [
         (

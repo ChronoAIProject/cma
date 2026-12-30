@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::binding_diagnostics::MAX_HOLDS_PER_REPORTER;
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::Notify;
 

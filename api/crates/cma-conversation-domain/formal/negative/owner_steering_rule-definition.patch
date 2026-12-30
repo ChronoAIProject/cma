@@ -1,9 +1,0 @@
---- a/src/checkpoint/input_spec.rs
-+++ b/src/checkpoint/input_spec.rs
-@@ -8,5 +8,5 @@
-     result: Result<bool, InputError>,
- ) -> bool {
--    let exact_timestamp = fence_at.is_some() && fence_at->Some_0@ == appended_at@;
-+    let exact_timestamp = fence_at.is_some();
-     &&& (result == Ok(false)) == expected.is_none()
-     &&& (result == Ok(true)) == (expected == Some(sequence) && exact_timestamp)

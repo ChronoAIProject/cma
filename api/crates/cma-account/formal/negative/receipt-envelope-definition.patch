@@ -1,0 +1,6 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -88,3 +88,2 @@
+     &&& result.request_keys@ =~= keys@
+-    &&& result.expiry == expiry
+ }

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -375,5 +375,5 @@
+ pub fn history_digest_valid(digest: &[u8]) -> bool {
+     if digest.len() != 64 {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

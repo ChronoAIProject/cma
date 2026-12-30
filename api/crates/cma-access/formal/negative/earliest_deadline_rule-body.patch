@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1251,3 +1251,3 @@
+     match retained {
+-        Some(retained) if retained <= supplied => retained,
++        Some(retained) if retained >= supplied => retained,
+         _ => supplied,

@@ -1,4 +1,5 @@
 use super::*;
+use cma_types::SubjectId;
 
 // Dimensionless fixture units; these are neither prices nor configured allowances.
 fn policy() -> BudgetPolicy {

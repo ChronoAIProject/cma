@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -179,7 +179,7 @@
+     outcome: Option<Result<Option<T>, E>>,
+ ) -> Result<(), DeferredStandingRefusal> {
+     match outcome {
+-        None => Ok(()),
++        None => Err(DeferredStandingRefusal::Unavailable),
+         Some(result) => require_standing(result),
+     }
+ }

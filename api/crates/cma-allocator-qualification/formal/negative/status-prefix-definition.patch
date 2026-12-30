@@ -1,9 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -3,4 +3,4 @@
- pub open spec fn status_prefix_rule(line: Seq<u8>, prefix: Seq<u8>, matched: bool) -> bool {
--    matched == (prefix.len() <= line.len()
--        && forall |i: int| 0 <= i < prefix.len() ==> (#[trigger] prefix[i]) == line[i])
-+    line.len() == prefix.len() || (matched == (prefix.len() <= line.len()
-+        && forall |i: int| 0 <= i < prefix.len() ==> (#[trigger] prefix[i]) == line[i]))
- }

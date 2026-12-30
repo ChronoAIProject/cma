@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -481,3 +481,3 @@
- pub fn replay_retry(first: bool, before_deadline: bool, recoverable: bool) -> bool {
--    first && before_deadline && recoverable
-+    before_deadline && recoverable
- }
+@@ -503,3 +503,3 @@
+     if matches!(budget, ReplayRetryBudget::Available) && before_deadline && recoverable {
+-        Some(ReplayRetryBudget::Spent)
++        Some(ReplayRetryBudget::Available)
+     } else {

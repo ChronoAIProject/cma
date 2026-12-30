@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -31,1 +31,1 @@
+-    micros as int == cap_counter(whole_us as int)
++    micros as int <= cap_counter(whole_us as int)

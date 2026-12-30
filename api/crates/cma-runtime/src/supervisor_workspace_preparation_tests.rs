@@ -264,7 +264,7 @@ async fn missing_published_identity_does_not_gain_staging_recovery_authority() {
 #[tokio::test]
 async fn v4_workspace_supervisor_removal_joins_real_slots() {
     use crate::test_markers::wait_for_pids;
-    use layer3_adapter::wire::v4::*;
+    use cma_runtime_wire::wire::v4::*;
     use serde_json::json;
     use std::fs;
     let root = std::env::temp_dir()
@@ -478,10 +478,8 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
 
 #[tokio::test]
 async fn list_recovers_a_pending_workspace_before_exposing_the_home() {
-    use layer3_adapter::{
-        wire::{RequestFrame, ResponseFrame},
-        AgentFileListRequest,
-    };
+    use cma_runtime_wire::agent_filesystem::AgentFileListRequest;
+    use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 
     let fixture = Fixture::new();
     let supervisor = fixture.start().await;

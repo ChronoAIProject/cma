@@ -6,7 +6,9 @@ use axum::{
     response::Response,
     Router,
 };
-use cma_api_tools::{a2a, mcp};
+use cma_api_tools::{a2a, mcp, ProblemRenderer};
+#[path = "../src/test_problems.rs"]
+mod problem_renderer;
 use layer2_core::sandbox::{
     agent_access::{AgentAccessError, AgentAccessRequest},
     agent_access_tool::{
@@ -14,6 +16,7 @@ use layer2_core::sandbox::{
         AgentAccessToolAuthenticator,
     },
 };
+use problem_renderer::PROBLEMS;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -62,6 +65,7 @@ async fn capability_authentication_preserves_temporary_and_account_standing_refu
         ),
     ] {
         let router = mcp::agent_access_router(
+            PROBLEMS,
             Arc::new(Setup {
                 setup_error: Some(error),
                 ..Default::default()
@@ -106,6 +110,7 @@ async fn discovery_appends_the_catalog_only_when_supported() {
         ),
     ] {
         let router = mcp::agent_access_router(
+            PROBLEMS,
             Arc::new(Setup::default()),
             Arc::new(Setup {
                 supports_catalog,
@@ -127,7 +132,11 @@ async fn discovery_appends_the_catalog_only_when_supported() {
 
 #[tokio::test]
 async fn setup_rpc_preserves_notifications_and_list_refusals() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     for (request, status, response_body) in [
         (
             json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
@@ -193,7 +202,11 @@ async fn json_body(response: Response) -> Value {
 
 #[tokio::test]
 async fn document_request_limits_are_exact() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     let command = || {
         br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"publish_document","arguments":{}}}"#.to_vec()
     };
@@ -214,7 +227,11 @@ async fn document_request_limits_are_exact() {
 
 #[tokio::test]
 async fn envelope_size_precedes_frame_refusal() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     let ping = br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
     let accepted = tool_request(&router, ping.to_vec(), 16_384).await;
     assert_eq!(accepted.status(), 200);
@@ -244,7 +261,11 @@ async fn envelope_size_precedes_frame_refusal() {
 
 #[tokio::test]
 async fn only_document_tool_calls_can_use_a_larger_envelope() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     for (method, tool, status, body) in [
         (
             "tools/call",
@@ -280,7 +301,11 @@ async fn only_document_tool_calls_can_use_a_larger_envelope() {
 
 #[tokio::test]
 async fn tools_authenticate_before_charging_the_capability_window() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     let suffix = "a".repeat(64);
     let command = br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"agent_key_scope_revision"}}"#;
     for _ in 0..61 {
@@ -303,7 +328,11 @@ async fn tools_authenticate_before_charging_the_capability_window() {
 
 #[tokio::test]
 async fn rpc_ids_and_initialize_arguments_keep_their_exact_limits() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     for id in [
         json!(null),
         json!(1.5),
@@ -367,7 +396,7 @@ async fn rpc_ids_and_initialize_arguments_keep_their_exact_limits() {
 
 #[tokio::test]
 async fn a2a_discovery_and_refusal_keep_their_public_format() {
-    let router = a2a::router("https://cma.example/");
+    let router = a2a::router("https://cma.example/", PROBLEMS);
     let card = router
         .clone()
         .oneshot(
@@ -411,7 +440,11 @@ async fn a2a_discovery_and_refusal_keep_their_public_format() {
 
 #[tokio::test]
 async fn capability_rejects_noncanonical_hex() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     let ping = br#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
     for suffix in [
         "f".repeat(63),
@@ -440,6 +473,7 @@ async fn headers_preserve_refusal_order_and_the_original_capability() {
     let capability = format!("cma_at_{}", "0123456789abcdef".repeat(4));
     let bearer = format!("Bearer {capability}");
     let router = mcp::agent_access_router(
+        PROBLEMS,
         Arc::new(Setup {
             expected_capability: Some(capability),
             ..Default::default()
@@ -521,7 +555,11 @@ async fn headers_preserve_refusal_order_and_the_original_capability() {
 
 #[tokio::test]
 async fn capability_limit_preserves_rate_error() {
-    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    let router = mcp::agent_access_router(
+        PROBLEMS,
+        Arc::new(Setup::default()),
+        Arc::new(Setup::default()),
+    );
     let ping = br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
     let suffix = "a".repeat(64);
     let started = std::time::Instant::now();

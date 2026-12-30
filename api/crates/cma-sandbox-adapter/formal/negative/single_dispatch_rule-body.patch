@@ -1,7 +1,0 @@
---- a/src/retry.rs
-+++ b/src/retry.rs
-@@ -46,3 +46,3 @@
- pub fn single_dispatch_required(marked_create: bool, pool_write: bool) -> bool {
--    marked_create || pool_write
-+    marked_create && pool_write
- }

@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -393,6 +393,6 @@
+@@ -805,6 +805,6 @@
      match outcome {
          Ok(cache) => CacheUpdate::Replace(cache),
          Err(_) if sign_in_required => CacheUpdate::Clear,

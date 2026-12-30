@@ -21,23 +21,23 @@ use super::live_agents::{
 mod acquisition_backoff;
 mod attempt;
 pub(super) use attempt::ScheduleOutcome;
-mod attempt_timing;
+use cma_sandbox_ops::agent_worker::attempt_timing;
 mod capacity;
 #[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 mod cleanup;
-mod cleanup_retry;
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
+use cma_sandbox_ops::agent_worker::cleanup_retry;
 mod completion_lookup;
 mod connection;
-mod connection_recovery_progress;
+use cma_sandbox_ops::agent_worker::connection_recovery_progress;
 mod connection_retry;
+use cma_sandbox_ops::agent_worker::create_completion;
 pub(super) use connection_recovery_progress::same_recovery_observation;
-mod create_completion;
 mod inspection_park;
-mod ledger_telemetry;
+use cma_sandbox_ops::agent_worker::ledger_telemetry;
 mod live_skills;
 mod open_concurrency;
 mod ownership_pacing;
@@ -49,13 +49,13 @@ mod reconcile;
 mod restart;
 mod restart_teardown;
 pub(crate) use reconcile::ConnectionSweep;
-#[cfg(test)]
-mod startup;
 mod startup_hold_work;
-mod startup_holds;
+use cma_sandbox_ops::agent_worker::startup_holds;
+#[cfg(test)]
+mod startup_hold_binding_tests;
 mod startup_publication;
 mod startup_support;
-mod startup_timing;
+use cma_sandbox_ops::agent_worker::startup_timing;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;
 use support::lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites};

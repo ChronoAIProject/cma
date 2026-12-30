@@ -1,26 +1,16 @@
+use cma_sandbox_domain::first_message_shape::{
+    valid_first_message_format, valid_first_message_shape, valid_first_message_text,
+    FirstMessageFailureShape, FirstMessageFormat, FirstMessageRecordView, FirstMessageShape,
+    MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-use crate::seconds_from_rfc3339;
 
 use super::SandboxModelError;
 
 mod startup;
 
-pub const MAX_FIRST_MESSAGE_BYTES: usize = 256 * 1024;
-const MAX_ORIGIN_KEY_BYTES: usize = 256;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FirstMessageDelivery {
-    Queued,
-    DispatchFenced,
-    WriteConfirmed,
-    ExecutionObserved,
-    Completed,
-    Failed,
-    RecoveryRequired,
-}
+pub use cma_sandbox_domain::first_message_shape::{FirstMessageDelivery, MAX_FIRST_MESSAGE_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,18 +38,23 @@ impl FirstMessageFailure {
         Ok(failure)
     }
 
-    fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.code.trim().is_empty()
-            || self.code.len() > 128
-            || self.detail.trim().is_empty()
-            || self.detail.len() > 4 * 1024
-            || seconds_from_rfc3339(&self.occurred_at).is_none()
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.failure",
-            ));
+    // formal: no decision — Borrow the stored failure fields without changing them.
+    fn validation_view(&self) -> FirstMessageFailureShape<'_> {
+        FirstMessageFailureShape {
+            code: &self.code,
+            detail: &self.detail,
+            retryable: self.retryable,
+            occurred_at: &self.occurred_at,
         }
-        Ok(())
+    }
+
+    // formal: core — Preserve the model error for a refused first-message failure.
+    fn validate(&self) -> Result<(), SandboxModelError> {
+        valid_first_message_format(FirstMessageFormat::Failure(&self.validation_view()))
+            .then_some(())
+            .ok_or_else(|| {
+                SandboxModelError::invalid_value("agent.conversation.first_message.failure")
+            })
     }
 }
 
@@ -144,79 +139,59 @@ impl FirstMessageRecord {
         Ok(record)
     }
 
+    /// Borrow the exact stored record and compute its payload digest when its text is in bounds.
+    // formal: blocked — sha2::Sha256 and hexadecimal formatting | first_message_text_matches and first_message_format_matches | first_message_and_paused_queue_validate_content_digests
+    pub fn validation_evidence(&self) -> (FirstMessageRecordView<'_>, Option<String>) {
+        let record = FirstMessageRecordView {
+            origin_key: &self.origin_key,
+            text: &self.text,
+            payload_sha256: &self.payload_sha256,
+            queued_at: &self.queued_at,
+            delivery: FirstMessageShape {
+                state: self.state,
+                attempt: self.attempt,
+                recovery_generation: self.recovery_generation,
+                fence_sequence: self.fence_sequence,
+                dispatch_generation: self.dispatch_generation,
+                turn_sequence: self.turn_sequence,
+                dispatch_fenced_at: self.dispatch_fenced_at.as_deref(),
+                write_confirmed_at: self.write_confirmed_at.as_deref(),
+                execution_observed_at: self.execution_observed_at.as_deref(),
+                completed_at: self.completed_at.as_deref(),
+                failed_at: self.failed_at.as_deref(),
+                failure: self
+                    .failure
+                    .as_ref()
+                    .map(FirstMessageFailure::validation_view),
+            },
+        };
+        let digest =
+            if valid_first_message_text(record.origin_key, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES)
+                && valid_first_message_text(record.text, MAX_FIRST_MESSAGE_BYTES)
+            {
+                Some(hex_sha256(record.text.as_bytes()))
+            } else {
+                None
+            };
+        (record, digest)
+    }
+
+    // formal: blocked — SHA-256 through validation_evidence | first_message_format_matches and first_message_shape_matches | first_message_walks_the_positive_evidence_states
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.origin_key.trim().is_empty()
-            || self.origin_key.len() > MAX_ORIGIN_KEY_BYTES
-            || self.text.trim().is_empty()
-            || self.text.len() > MAX_FIRST_MESSAGE_BYTES
-            || self.payload_sha256 != hex_sha256(self.text.as_bytes())
-            || seconds_from_rfc3339(&self.queued_at).is_none()
-            || self
-                .timestamps()
-                .flatten()
-                .any(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .failure
-                .as_ref()
-                .is_some_and(|value| value.validate().is_err())
-        {
+        let (record, computed_digest) = self.validation_evidence();
+        if !valid_first_message_format(FirstMessageFormat::Record(
+            &record,
+            computed_digest.as_deref(),
+        )) {
             return Err(SandboxModelError::invalid_value(
                 "agent.conversation.first_message",
             ));
         }
-
-        let fenced = self.attempt > 0
-            && self.fence_sequence > 0
-            && self.dispatch_generation > 0
-            && self.dispatch_fenced_at.is_some()
-            && self.turn_sequence.is_some_and(|value| value > 0);
-        let no_terminal =
-            self.completed_at.is_none() && self.failed_at.is_none() && self.failure.is_none();
-        let shape_is_valid = match self.state {
-            FirstMessageDelivery::Queued => {
-                self.dispatch_generation == 0
-                    && self.dispatch_fenced_at.is_none()
-                    && self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && no_terminal
-            }
-            FirstMessageDelivery::DispatchFenced => {
-                fenced
-                    && self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && no_terminal
-            }
-            FirstMessageDelivery::WriteConfirmed => {
-                fenced
-                    && self.write_confirmed_at.is_some()
-                    && self.execution_observed_at.is_none()
-                    && no_terminal
-            }
-            FirstMessageDelivery::ExecutionObserved => {
-                fenced && self.execution_observed_at.is_some() && no_terminal
-            }
-            FirstMessageDelivery::Completed => {
-                fenced && self.completed_at.is_some() && self.failure.is_none()
-            }
-            FirstMessageDelivery::Failed => {
-                (fenced
-                    || self.unattempted_runtime_loss()
-                    || self.unattempted_common_failure()
-                    || self.unattempted_startup_failure())
-                    && self.failed_at.is_some()
-                    && self.completed_at.is_none()
-                    && self.failure.is_some()
-            }
-            FirstMessageDelivery::RecoveryRequired => {
-                fenced
-                    && self.failed_at.is_some()
-                    && self.completed_at.is_none()
-                    && self.failure.is_some()
-            }
-        };
-        shape_is_valid.then_some(()).ok_or_else(|| {
-            SandboxModelError::invalid_value("agent.conversation.first_message.state")
-        })
+        valid_first_message_shape(&record.delivery)
+            .then_some(())
+            .ok_or_else(|| {
+                SandboxModelError::invalid_value("agent.conversation.first_message.state")
+            })
     }
 
     pub fn fence_dispatch(
@@ -432,46 +407,10 @@ impl FirstMessageRecord {
         )?);
         self.validate()
     }
-    fn unattempted_common_failure(&self) -> bool {
-        self.attempt == 0
-            && self.recovery_generation == 0
-            && self.fence_sequence == 0
-            && self.dispatch_generation == 0
-            && self.turn_sequence.is_none()
-            && self.dispatch_fenced_at.is_none()
-            && self.write_confirmed_at.is_none()
-            && self.execution_observed_at.is_none()
-            && self.failure.as_ref().is_some_and(|failure| {
-                failure.code == "trigger_command_refused_before_dispatch" && !failure.retryable
-            })
-    }
-
-    fn unattempted_runtime_loss(&self) -> bool {
-        self.dispatch_generation == 0
-            && self.dispatch_fenced_at.is_none()
-            && self.write_confirmed_at.is_none()
-            && self.execution_observed_at.is_none()
-            && self
-                .failure
-                .as_ref()
-                .is_some_and(|failure| failure.code == "runtime_lost" && !failure.retryable)
-    }
-
     fn require_state(&self, expected: FirstMessageDelivery) -> Result<(), SandboxModelError> {
         (self.state == expected).then_some(()).ok_or_else(|| {
             SandboxModelError::invalid_value("agent.conversation.first_message.state")
         })
-    }
-
-    fn timestamps(&self) -> impl Iterator<Item = Option<&str>> {
-        [
-            self.dispatch_fenced_at.as_deref(),
-            self.write_confirmed_at.as_deref(),
-            self.execution_observed_at.as_deref(),
-            self.completed_at.as_deref(),
-            self.failed_at.as_deref(),
-        ]
-        .into_iter()
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -181,3 +181,3 @@
+ pub fn funding_capacity(request: (u32, u32, u32), covered: (u32, u32, u32)) -> bool {
+-    request.0 <= covered.0 && request.1 <= covered.1 && request.2 <= covered.2
++    request.0 <= covered.0 && request.1 <= covered.1
+ }

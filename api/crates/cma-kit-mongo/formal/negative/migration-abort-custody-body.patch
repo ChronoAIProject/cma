@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -107,1 +107,1 @@
+-        && matches!(fence, Some(n) if n > 0)
++        && matches!(fence, Some(n) if n >= 0)

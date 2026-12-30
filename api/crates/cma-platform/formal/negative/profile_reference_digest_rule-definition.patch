@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -170,6 +170,5 @@
+     actual: &str, expected: &str, result: Result<(), &'static str>,
+ ) -> bool {
+-    (actual@ == expected@ ==> result == Ok(()))
+-        && (actual@ != expected@ ==> result == Err("profile reference digest disagrees"))
++    actual@ == expected@ ==> result == Ok(())
+ }
+ 

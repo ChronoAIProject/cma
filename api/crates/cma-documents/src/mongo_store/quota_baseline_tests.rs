@@ -139,3 +139,104 @@ async fn document_quota_partial_install_resumes_exact_manifest_and_never_overwri
     assert_eq!(usage(&quota, "owner").await, [1, 4, 1]);
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_quota_baseline_checks_references_on_both_sides_of_ordered_install() {
+    use mongodb::{
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+    };
+    use std::sync::Mutex;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Step {
+        References,
+        Owner,
+        Document,
+        Object,
+        Checkpoint,
+        Promote,
+    }
+
+    let original = database().await;
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let recorded = steps.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let CommandEvent::Started(event) = event else {
+            return;
+        };
+        let step = if event.command.get_str("find").ok() == Some(crate::mongo_store::COLLECTION) {
+            Step::References
+        } else if event.command.get_str("update").ok() == Some(QUOTA_COLLECTION) {
+            let Ok(updates) = event.command.get_array("updates") else {
+                return;
+            };
+            let Some(update) = updates
+                .first()
+                .and_then(|item| item.as_document())
+                .and_then(|item| item.get_document("u").ok())
+            else {
+                return;
+            };
+            if let Ok(row) = update.get_document("$setOnInsert") {
+                match row.get_str("kind").ok() {
+                    Some("owner") => Step::Owner,
+                    Some("document") => Step::Document,
+                    Some("object") => Step::Object,
+                    _ => return,
+                }
+            } else if update.contains_key("$max") {
+                Step::Checkpoint
+            } else if update
+                .get_document("$set")
+                .ok()
+                .and_then(|set| set.get_str("phase").ok())
+                == Some("ready")
+            {
+                Step::Promote
+            } else {
+                return;
+            }
+        } else {
+            return;
+        };
+        recorded.lock().unwrap().push(step);
+    }));
+    let database = Client::with_options(options)
+        .unwrap()
+        .database(original.name());
+    let quota = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
+    let id = uuid::Uuid::new_v4().to_string();
+    let inventory = inventory(
+        &id,
+        &[source("owner", 1, b"first"), source("owner", 1, b"next")],
+    );
+    quota.prepare(&id).await.unwrap();
+    quota.install(&database, &inventory, false).await.unwrap();
+    assert_eq!(
+        std::mem::take(&mut *steps.lock().unwrap()),
+        [Step::References]
+    );
+
+    quota.install(&database, &inventory, true).await.unwrap();
+    assert_eq!(
+        std::mem::take(&mut *steps.lock().unwrap()),
+        [
+            Step::References,
+            Step::Owner,
+            Step::Document,
+            Step::Object,
+            Step::Object,
+            Step::Checkpoint,
+            Step::References,
+            Step::Promote,
+        ]
+    );
+    assert_eq!(usage(&quota, "owner").await, [1, 9, 2]);
+    quota.install(&database, &inventory, true).await.unwrap();
+    assert!(steps.lock().unwrap().is_empty());
+    database.drop().await.unwrap();
+}

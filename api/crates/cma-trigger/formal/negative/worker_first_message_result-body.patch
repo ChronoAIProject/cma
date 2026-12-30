@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2230,3 +2230,3 @@
+             )) && valid_first_message_shape(&value.record.delivery)
+-                && value.record.origin_key == key
++                && (value.record.origin_key == key || !erased)
+                 && (erased || (!prompt.is_empty() && value.record.text == prompt)) =>

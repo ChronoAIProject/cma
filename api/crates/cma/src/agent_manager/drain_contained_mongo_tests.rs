@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_maintenance::mongo_integration_tests::fixture as seed_sandbox_and_agent;
 use layer2_core::agent_ownership::Authority;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use mongodb::{bson::doc, options::ClientOptions};
@@ -53,6 +54,8 @@ async fn fixture(
     options.retry_writes = Some(false);
     let client = mongodb::Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (_, agent) = seed_sandbox_and_agent(&store, "contained-drain").await;
+    store.fixture_agent_placement(&agent).await;
     let store = Arc::new(
         store
             .enable_agent_ownership("contained-drain-member".into())
@@ -99,7 +102,7 @@ async fn fixture(
     assert_eq!(manager.supervisor.lock().await.as_ref().unwrap().id(), task);
     let authority = manager
         .coordinator
-        .acquire(&AgentId("contained-drain-agent".into()))
+        .acquire(&agent.id)
         .await
         .unwrap()
         .unwrap();

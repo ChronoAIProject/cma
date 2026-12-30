@@ -27,16 +27,16 @@ async fn browser_publication_change_reverifies_only_the_original_live_login() {
             SecondPublicationChange,
             SecondConsumptionChange,
         ] {
-            let refresh = matches!(case, LocalRefresh | RemoteRefresh);
+            let replacement = matches!(case, LocalRefresh | RemoteRefresh | NewIncarnation);
             let second_change = matches!(case, SecondPublicationChange | SecondConsumptionChange);
-            let retry = refresh || second_change || matches!(case, SameCredential);
-            let (browser, mut state) = Browser::expecting(joined, refresh).await;
+            let retry = replacement || second_change || matches!(case, SameCredential);
+            let (browser, mut state) = Browser::expecting(joined, replacement).await;
             let original_token = state.tokens.as_ref().unwrap().access_token.clone();
             let provider = browser.hold_provider(StatusCode::OK, permissions).await;
             let pending = browser.request(EFFECT, "POST");
             reached(&provider).await;
 
-            if refresh || matches!(case, NewIncarnation) {
+            if replacement {
                 advance(&mut state, SUCCESSOR);
                 if matches!(case, NewIncarnation) {
                     state.incarnation = "fixture-new-sign-in".into();

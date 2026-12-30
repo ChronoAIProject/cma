@@ -1,9 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -56,5 +56,5 @@
-         Some(expected) if expected != sequence => Err(InputError::MissingSteeringOwner),
-         Some(_) => match fence_at {
--            Some(fence_at) if fence_at == appended_at => Ok(true),
-+            Some(fence_at) if fence_at == appended_at => Ok(false),
-             _ => Err(InputError::SteeringTimestampMismatch),
-         },

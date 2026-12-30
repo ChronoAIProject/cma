@@ -1,7 +1,7 @@
 --- a/src/lease/rules_spec.rs
 +++ b/src/lease/rules_spec.rs
-@@ -60,3 +60,3 @@
-                 && until as int == expiry && limit as int == deadline,
--        None => !can_admit,
-+        None => !can_admit || previous is None,
-     }
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    admission_terms_text(match previous {
++    (result is None && previous is None) || admission_terms_text(match previous {
+         Some((id, fence)) => Some((id@, fence)),

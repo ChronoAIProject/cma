@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 mod rules;
 
+pub use rules::budget_seconds;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -41,15 +43,7 @@ impl MajorOpKind {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
-pub enum OpExecPhase {
-    Executing,
-    /// Establish effect finality under the same operation fence before rollback.
-    FencingRollback,
-}
+pub use crate::OpExecPhase;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +63,71 @@ pub struct ActiveOpLease {
     pub lease_until_ms: i64,
     pub deadline_at_ms: i64,
     pub phase: OpExecPhase,
+}
+
+/// Borrow the persisted custody fields without exposing the raw origin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LeaseObservation<'a> {
+    pub id: &'a str,
+    pub kind: MajorOpKind,
+    pub fence: u64,
+    pub owner: &'a str,
+    pub until_ms: i64,
+    pub deadline_ms: i64,
+    pub phase: OpExecPhase,
+    pub origin: u64,
+}
+
+/// A removal identity decoded from this Workspace's operation ID.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RemovalIdentity {
+    Revision(u64),
+    PredecessorFence(u64),
+}
+
+/// Rule — Interpret only the two removal tags, with canonical positive decimal suffixes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures removal_parts_result(tag, suffix, decimal, result),
+))]
+pub fn removal_parts(tag: &str, suffix: &[u8], decimal: Option<u64>) -> Option<RemovalIdentity> {
+    let first = suffix.first()?;
+    if *first == b'0' || *first == b'+' {
+        return None;
+    }
+    let number = decimal?;
+    if tag == "remove" {
+        Some(RemovalIdentity::Revision(number))
+    } else if tag == "remove-after" {
+        Some(RemovalIdentity::PredecessorFence(number))
+    } else {
+        None
+    }
+}
+
+/// Rule — A removal must belong to this Workspace revision or trace to the exact originating fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_removal_rule(status, revision, lease, identity, result)))]
+pub fn valid_removal(
+    status: crate::status::WorkspaceStatus,
+    revision: u64,
+    lease: &ActiveOpLease,
+    identity: Option<RemovalIdentity>,
+) -> bool {
+    let custody = lease.observe();
+    if !matches!(status, crate::status::WorkspaceStatus::Removing)
+        || !matches!(custody.kind, MajorOpKind::RemoveWorkspace)
+        || custody.owner.is_empty()
+        || custody.origin == 0
+        || custody.origin > custody.fence
+    {
+        return false;
+    }
+    match identity {
+        Some(RemovalIdentity::Revision(admitted)) => admitted <= revision,
+        Some(RemovalIdentity::PredecessorFence(previous)) => {
+            previous.checked_add(1) == Some(custody.origin)
+        }
+        None => false,
+    }
 }
 
 impl ActiveOpLease {
@@ -198,6 +257,21 @@ impl ActiveOpLease {
             earlier.identity(),
             self.identity(),
         )
+    }
+
+    /// Rule — Project the exact custody fields read by the claim planner.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_observation_rule(self, result)))]
+    pub fn observe(&self) -> LeaseObservation<'_> {
+        LeaseObservation {
+            id: self.op_id.as_str(),
+            kind: self.op_kind,
+            fence: self.op_fence,
+            owner: self.owner_member.as_str(),
+            until_ms: self.lease_until_ms,
+            deadline_ms: self.deadline_at_ms,
+            phase: self.phase,
+            origin: self.originating_fence(),
+        }
     }
 
     // Rule — Read the seven immutable fields of the stored numbered operation.

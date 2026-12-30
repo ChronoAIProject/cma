@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -113,3 +113,3 @@
- pub fn next_revision(value: i64) -> Option<i64> {
--    value.checked_add(1)
-+    value.checked_add(0)
- }

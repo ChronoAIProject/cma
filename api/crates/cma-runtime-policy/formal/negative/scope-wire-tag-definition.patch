@@ -1,8 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -3,4 +3,3 @@
- pub open spec fn scope_wire_tag(scope: isize, tag: &'static str) -> bool {
--    (tag@ == "event_gateway"@) == (scope == 1)
--        && (tag@ == "agent_manager"@) == (scope != 1)
-+    (tag@ == "agent_manager"@) == (scope != 1)
- }

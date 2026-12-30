@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -211,3 +211,3 @@
+ ) -> bool {
+-    matches!(id, Some(id) if id == expected) && matches!(debt_key, Some(key) if key == expected)
++    matches!(debt_key, Some(key) if key == expected)
+ }

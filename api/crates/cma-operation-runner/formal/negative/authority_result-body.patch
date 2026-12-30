@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -137,5 +137,4 @@
+     let supplied = supplied.observe();
+     current.id == supplied.id
+-        && current.fence == supplied.fence
+         && current.owner == supplied.owner
+         && current.kind as u8 == supplied.kind as u8

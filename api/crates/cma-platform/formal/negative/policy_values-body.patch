@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -141,3 +141,3 @@
+             && policy.turn_limit <= policy.owner_day_limit
+-            && policy.max_unobserved_units < policy.turn_limit
++            && policy.max_unobserved_units <= policy.turn_limit
+             && policy.max_unobserved_units != 0

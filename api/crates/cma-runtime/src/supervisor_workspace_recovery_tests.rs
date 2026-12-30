@@ -4,7 +4,7 @@ use crate::workspace_source::{
     tests::{stage_request, RecoveryFixture},
     trash,
 };
-use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use cma_runtime_wire::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::{
@@ -65,7 +65,7 @@ impl Supervisor {
 async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
     use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt};
 
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         RemoveWorkspacePayload, RemoveWorkspaceResponse, REMOVE_WORKSPACE_PATH,
     };
 

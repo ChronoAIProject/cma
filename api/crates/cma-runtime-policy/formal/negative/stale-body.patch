@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -34,3 +34,3 @@
- pub fn is_stale(marked_stale: bool, age: u128) -> bool {
--    marked_stale || age > OUTBOUND_MAX_AGE_NANOS
-+    marked_stale || age >= OUTBOUND_MAX_AGE_NANOS
- }

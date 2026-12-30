@@ -55,6 +55,11 @@ pub struct StageIdentity {
     pub class: usize,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stage_target_key_rule(identity, result)))]
+pub fn stage_target_key(identity: StageIdentity) -> ([u8; 32], usize) {
+    (identity.target, identity.class)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Registration {
     Accept(StageIdentity),
@@ -93,15 +98,17 @@ pub fn lease_batch(limit: u32, history: u32, in_flight: u32) -> u32 {
     history.max(in_flight).max(floor).min(ceiling)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures v4_rule(a, b, c, result)))]
-pub fn public_v4(a: u8, b: u8, c: u8) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures v4_rule(a, b, c, d, result)))]
+pub fn public_v4(a: u8, b: u8, c: u8, d: u8) -> bool {
+    // IANA IPv4 Special-Purpose Address Registry (RFCs 6890, 5737, and 6751).
     !(a == 0
         || a == 10
         || a == 127
         || a >= 224
         || (a == 169 && b == 254)
         || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && (b == 0 || b == 168))
+        || (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2))))
+        || (a == 192 && b == 88 && c == 99 && d == 2)
         || (a == 100 && (64..=127).contains(&b))
         || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
         || (a == 203 && b == 0 && c == 113))
@@ -113,10 +120,11 @@ pub fn public_native_v6(first: u16, second: u16) -> bool {
     proof! {
         assert((first & 0xe000 == 0x2000) == (0x2000 <= first && first < 0x4000)) by (bit_vector);
     }
+    // IANA IPv6 Special-Purpose Address Registry (RFC 9637 reserves 3fff::/20).
     first & 0xe000 == 0x2000
         && first != 0x2002
         && !(first == 0x2001 && (second < 0x200 || second == 0xdb8))
-        && first != 0x3fff
+        && !(first == 0x3fff && second < 0x1000)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]
@@ -148,6 +156,15 @@ pub fn forwarded_index(length: usize, skipped: usize) -> Option<usize> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures forwarded_token_rule(old(tokens)@, token, final(tokens)@, result)))]
+pub fn append_forwarded_token<'a>(tokens: &mut Vec<&'a str>, token: &'a str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    tokens.push(token);
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pseudo_v4_rule(first, result)))]
 pub fn pseudo_v4(first: u8) -> bool {
     first >= 240
@@ -172,6 +189,12 @@ pub fn permits_required(maximum: u32, limit: u32) -> u32 {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures jitter_rule(sequence, result)))]
 pub fn jitter_percent(sequence: u64) -> u64 {
     sequence % 11
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accept_ordinal_rule(previous, result)))]
+pub fn accept_ordinal(previous: u64) -> (u64, u64) {
+    let ordinal = previous.wrapping_add(1);
+    (ordinal, jitter_percent(ordinal))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures https_target_rule(https, host, user, password, fragment, result)))]
@@ -208,11 +231,31 @@ pub fn mapped_address(address: u128) -> Option<u32> {
     Some(low)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_address_rule(address, result)))]
+pub fn canonical_address(address: Address) -> Address {
+    match address {
+        Address::V6(bits) => match mapped_address(bits) {
+            Some(mapped) => Address::V4(mapped),
+            None => address,
+        },
+        Address::V4(_) => address,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalize_address_rule(address, result)))]
+pub fn normalize_address(address: Address) -> Address {
+    match canonical_address(address) {
+        v4 @ Address::V4(_) => v4,
+        Address::V6(bits) => Address::V6(network_prefix(bits)),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_v4_address_rule(address, result)))]
 pub fn public_v4_address(address: u32) -> bool {
     let a = (address >> 24) as u8;
     let b = (address >> 16) as u8;
     let c = (address >> 8) as u8;
+    let d = address as u8;
     #[cfg(verus_keep_ghost)]
     proof! {
         assert(a as u32 == address / 0x1000000u32) by (bit_vector)
@@ -221,8 +264,10 @@ pub fn public_v4_address(address: u32) -> bool {
             requires b == (address >> 16) as u8;
         assert(c as u32 == (address / 0x100u32) % 256u32) by (bit_vector)
             requires c == (address >> 8) as u8;
+        assert(d as u32 == address % 256u32) by (bit_vector)
+            requires d == address as u8;
     }
-    public_v4(a, b, c)
+    public_v4(a, b, c, d)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_address_rule(address, result)))]
@@ -321,9 +366,77 @@ pub fn measured_lease_batch(limit: u32, window: &LeaseWindow, in_flight: u32) ->
     lease_batch(limit, window.previous_arrivals, in_flight)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LeaseCharge<'a, T> {
+    pub key: &'a str,
+    pub limit: u32,
+    pub tokens: u32,
+    pub started: T,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_charge_plan_rule(key, limit, window, in_flight, started, &result)))]
+pub fn prepare_lease_charge<'a, T>(
+    key: &'a str,
+    limit: u32,
+    window: &LeaseWindow,
+    in_flight: u32,
+    started: T,
+) -> LeaseCharge<'a, T> {
+    LeaseCharge {
+        key,
+        limit,
+        tokens: measured_lease_batch(limit, window, in_flight),
+        started,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_lease_charge_rule(&charge, &result)))]
+pub fn single_lease_charge<T>(charge: LeaseCharge<'_, T>) -> LeaseCharge<'_, T> {
+    LeaseCharge {
+        tokens: 1,
+        ..charge
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires charge.tokens > 0,
+    ensures lease_refill_plan_rule(&charge, &result),
+))]
+pub fn lease_refill_plan<T>(charge: LeaseCharge<'_, T>) -> (u32, T) {
+    (confirmed_balance(charge.tokens), charge.started)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_eviction_rule(owners, expired, result)))]
 pub fn lease_evictable(owners: usize, expired: Option<bool>) -> bool {
     owners == 1 && matches!(expired, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LeaseEntry<'a, T> {
+    Existing(&'a T),
+    Cleanup,
+    Vacant,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_entry_rule(existing, cleanup_due, result)))]
+pub fn lease_entry<T>(existing: Option<&T>, cleanup_due: bool) -> LeaseEntry<'_, T> {
+    match existing {
+        Some(entry) => LeaseEntry::Existing(entry),
+        None if cleanup_due => LeaseEntry::Cleanup,
+        None => LeaseEntry::Vacant,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_capacity_rule(entry_count, capacity, result)))]
+pub fn lease_capacity_available(entry_count: usize, capacity: usize) -> bool {
+    entry_count < capacity
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(*old(retiring), *final(retiring), result)))]
+pub fn begin_retirement(retiring: &mut bool) -> bool {
+    let first = !*retiring;
+    *retiring = true;
+    first
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -416,14 +529,26 @@ pub fn keep_caller(classes: &[bool], released: usize) -> bool {
     false
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StageRelease {
+    pub remove_caller: Option<[u8; 32]>,
+    pub remove_target: ([u8; 32], usize),
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires released < N,
-    ensures release_stage_rule(old(classes)@, released, final(classes)@, result)
+    requires identity.class < N,
+    ensures release_stage_rule(old(classes)@, identity, final(classes)@, result)
 ))]
-pub fn release_stage<const N: usize>(classes: &mut [bool; N], released: usize) -> bool {
-    let keep = keep_caller(classes, released);
-    classes[released] = false;
-    keep
+pub fn release_stage<const N: usize>(
+    classes: &mut [bool; N],
+    identity: StageIdentity,
+) -> StageRelease {
+    let keep = keep_caller(classes, identity.class);
+    classes[identity.class] = false;
+    StageRelease {
+        remove_caller: if keep { None } else { Some(identity.caller) },
+        remove_target: stage_target_key(identity),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_is_current_rule(sampled, current, result)))]

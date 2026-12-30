@@ -1,4 +1,3 @@
-use cma_runtime_wire::runtime_bootstrap::{valid_pod_uid, RUNTIME_BOOTSTRAP_SOCKET};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::Shutdown;
@@ -6,6 +5,8 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use cma_runtime_wire::runtime_bootstrap::{valid_pod_uid, RUNTIME_BOOTSTRAP_SOCKET};
 
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 const CONNECT_RETRY_TIMEOUT: Duration = Duration::from_secs(2);

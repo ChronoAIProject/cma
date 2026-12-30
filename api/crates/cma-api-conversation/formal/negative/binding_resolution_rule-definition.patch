@@ -1,7 +1,7 @@
 --- a/src/replay_rules_spec.rs
 +++ b/src/replay_rules_spec.rs
-@@ -183,3 +183,3 @@
-     ) -> Result<Option<R>, BindingNotFound> {
--        let authorized = caller.subject@ == owner.subject@ && caller.same_authorization
-+        let authorized = caller.same_authorization
-             && (expected_generation.is_none() || expected_generation == Some(owner.generation));
+@@ -188,3 +188,3 @@
+         match result {
+-            Ok(BindingResolution::Resolve(request)) => authorized && request == id && event.is_none(),
++            Ok(BindingResolution::Resolve(request)) => authorized && request == id,
+             Ok(BindingResolution::ResolveThenBind(request, original)) =>

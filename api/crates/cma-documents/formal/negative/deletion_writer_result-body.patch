@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -77,3 +77,3 @@
+ pub fn deletion_writer(stored_owner: &str, expected_owner: &str) -> Result<(), DocumentError> {
+-    if stored_owner == expected_owner {
++    if stored_owner != expected_owner {
+         Ok(())

@@ -1,0 +1,4 @@
+--- a/src/native_ownership/cleanup_member.rs
++++ b/src/native_ownership/cleanup_member.rs
+@@ -49,1 +48,0 @@
+-        && owner.uid == claim_uid

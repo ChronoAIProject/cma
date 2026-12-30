@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -100,3 +100,3 @@
+ pub fn initial_request_deadline(requested: Option<u64>) -> Option<u64> {
+-    shift_receipt_time(requested, 7 * 86_400)
++    shift_receipt_time(requested, 6 * 86_400)
+ }

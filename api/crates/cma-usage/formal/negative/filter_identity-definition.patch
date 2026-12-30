@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -191,3 +191,3 @@
+             || !optional_id(agent, seq![97u8, 103, 116, 95]) { Err(QueryRefusal::Resource) }
+-        else if !optional_plain_text(owner, 256) || !optional_plain_text(runtime, 512) {
++        else if (!optional_plain_text(owner, 256) && !(owner matches Some(value) && value@ == " "@)) || !optional_plain_text(runtime, 512) {
+             Err(QueryRefusal::OwnerOrRuntime)

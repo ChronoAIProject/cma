@@ -1,7 +1,0 @@
---- a/src/snapshot.rs
-+++ b/src/snapshot.rs
-@@ -118,3 +118,3 @@
-     }
--    Some(revision)
-+    None
- }

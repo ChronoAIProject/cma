@@ -1,0 +1,8 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -179,3 +179,4 @@
+         && (selected.is_some() ==> cursor_len.is_none() && search.len() == 0);
+-    result == if valid { Ok(count) } else { Err(QueryRefusal::Options) }
++    (valid && (owner matches Some(text) && text@.len() == 1) && result == Err(QueryRefusal::Options))
++        || result == if valid { Ok(count) } else { Err(QueryRefusal::Options) }
+ }

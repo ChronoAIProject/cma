@@ -1,0 +1,10 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -142,6 +142,3 @@
+ pub fn account_erasure_status_active(status: AccountDeletionStatus) -> bool {
+-    matches!(
+-        status,
+-        AccountDeletionStatus::Running | AccountDeletionStatus::Blocked
+-    )
++    matches!(status, AccountDeletionStatus::Running)
+ }

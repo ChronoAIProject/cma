@@ -33,6 +33,7 @@ async fn tenant_isolation_runtime_document_ids_and_old_receipts_never_expand_aut
     let rows = Arc::new(MemoryDocuments::default());
     let service = DocumentService::new(rows.clone(), Arc::new(MemoryDocumentBlobs::default()));
     let app = agent_tools_router(
+        PROBLEMS,
         Arc::new(RuntimeAuth(stub.clone())),
         stub.clone(),
         Some(service.clone()),
@@ -68,6 +69,7 @@ async fn tenant_isolation_runtime_document_ids_and_old_receipts_never_expand_aut
     let before = serde_json::to_value(rows.get(id).await.unwrap().unwrap()).unwrap();
     for (foreign_owner, other_agent) in [(true, true), (false, true)] {
         let denied_app = agent_tools_router(
+            PROBLEMS,
             Arc::new(TenantAuth {
                 runtime: RuntimeAuth(stub.clone()),
                 foreign_owner,

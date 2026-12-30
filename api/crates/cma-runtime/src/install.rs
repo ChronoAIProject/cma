@@ -1,5 +1,5 @@
 use cma_runtime_wire::runtime::CommandReceipt;
-use layer3_adapter::wire::v4::CommandPlan;
+use cma_runtime_wire::wire::v4::CommandPlan;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -7,6 +7,7 @@ use crate::command::{run_shell_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install_state::{self, InstallRecord, RecoveryState};
+use cma_runtime::admission::{install_dispatch, InstallAction, InstallEvent};
 
 /// Execution identity stored in the durable installation record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,11 +129,19 @@ pub(crate) async fn run(
 }
 
 async fn run_owned(config: &RuntimeConfig, request: &InstallIntent) -> Result<InstallCompletion> {
-    if let Some(record) = install_state::load(config)? {
-        return replay(request, record);
+    let retained = install_state::load(config)?;
+    let event = match &retained {
+        Some(_) => InstallEvent::Existing,
+        None => InstallEvent::Absent,
+    };
+    match (install_dispatch(event), retained) {
+        (InstallAction::Replay, Some(record)) => return replay(request, record),
+        (InstallAction::TryCreate, None) => {}
+        _ => unreachable!("admission must agree with the existing record"),
     }
     let started = InstallRecord::started(config, request);
-    if !install_state::write_initial(config, &started)? {
+    let admitted = install_state::write_initial(config, &started)?;
+    if install_dispatch(InstallEvent::Admission(admitted)) != InstallAction::Execute {
         return replay(
             request,
             install_state::load(config)?.ok_or_else(|| {
@@ -156,43 +165,59 @@ async fn run_owned(config: &RuntimeConfig, request: &InstallIntent) -> Result<In
             request_sha256: request.request_sha256.clone(),
             commands,
         });
-    let terminal = match &outcome {
-        Ok(receipt) => InstallRecord::completed(config, request, receipt.clone()),
-        Err(error) if error.retryable => InstallRecord::indeterminate(config, request),
-        Err(error) => InstallRecord::failed(config, request, error),
+    let action = install_dispatch(InstallEvent::Execution(
+        outcome
+            .as_ref()
+            .map(|_| ())
+            .map_err(|error| error.retryable),
+    ));
+    let terminal = match (action, &outcome) {
+        (InstallAction::WriteCompleted, Ok(receipt)) => {
+            InstallRecord::completed(config, request, receipt.clone())
+        }
+        (InstallAction::WriteIndeterminate, Err(_)) => {
+            InstallRecord::indeterminate(config, request)
+        }
+        (InstallAction::WriteFailed, Err(error)) => InstallRecord::failed(config, request, error),
+        _ => unreachable!("execution selects its terminal record"),
     };
     install_state::replace(config, &terminal)?;
     outcome
 }
 
 fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompletion> {
-    if record.install_request() != Some(request) {
-        return Err(RuntimeError::rejected(
-            if matches!(record, InstallRecord::Inherited { .. }) {
+    let action = install_dispatch(InstallEvent::Replay(
+        record.phase(),
+        record.install_request() == Some(request),
+    ));
+    match (action, record) {
+        (InstallAction::ModeConflict | InstallAction::Mismatch, _) => Err(RuntimeError::rejected(
+            if action == InstallAction::ModeConflict {
                 "install_mode_conflict"
             } else {
                 "install_replay_mismatch"
             },
             "ordinary installation does not match the admitted installation mode or request",
-        ));
-    }
-    match record {
-        InstallRecord::Started { .. } => Err(RuntimeError::unavailable(
+        )),
+        (InstallAction::InProgress, _) => Err(RuntimeError::unavailable(
             "install_in_progress",
             "the admitted installation has not recorded an outcome yet",
         )),
-        InstallRecord::Completed { receipt, .. } => Ok(receipt),
-        InstallRecord::Failed {
-            code,
-            detail,
-            retryable,
-            ..
-        } => Err(RuntimeError::recorded(code, detail, retryable)),
-        InstallRecord::Indeterminate { .. } => Err(RuntimeError::rejected(
+        (InstallAction::ReturnReceipt, InstallRecord::Completed { receipt, .. }) => Ok(receipt),
+        (
+            InstallAction::ReturnFailure,
+            InstallRecord::Failed {
+                code,
+                detail,
+                retryable,
+                ..
+            },
+        ) => Err(RuntimeError::recorded(code, detail, retryable)),
+        (InstallAction::Unknown, _) => Err(RuntimeError::rejected(
             "install_outcome_unknown",
             "a prior installation stopped without recording its outcome",
         )),
-        InstallRecord::Inherited { .. } => unreachable!("inherited mode was rejected above"),
+        _ => unreachable!("replay action matches its durable record"),
     }
 }
 
@@ -204,7 +229,7 @@ mod workspace_setup {
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
     use cma_runtime_wire::runtime::CommandReceipt;
-    use layer3_adapter::wire::v4::CommandPlan;
+    use cma_runtime_wire::wire::v4::CommandPlan;
     use tokio::sync::watch;
 
     use crate::command::{command_join_error, run_shell_commands_until, CommandLimits};

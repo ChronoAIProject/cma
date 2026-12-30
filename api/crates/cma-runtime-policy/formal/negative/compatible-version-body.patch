@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -164,3 +164,3 @@
- ) -> bool {
--    !nil && schema == 1 && registry == 1 && (current || retained)
-+    !nil && schema == 1 && registry == 1 && current
- }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -146,7 +146,7 @@
+ }
+
+ pub open spec fn retained_member_rule(expected: Option<u32>, observed: u32, epoch_matches: bool, out: bool) -> bool {
+-    !out <==> expected is None || (expected is Some && expected->Some_0 != observed) || !epoch_matches
++    !out <==> expected is None || (expected is Some && expected->Some_0 != observed)
+ }
+
+ pub open spec fn refresh_action(

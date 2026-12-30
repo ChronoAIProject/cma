@@ -2,42 +2,7 @@
 use super::*;
 use crate::store::sandboxes::read_sandbox;
 use crate::store::workspaces::read_workspace;
-use layer2_core::profiles::WorkspaceProfileSnapshot;
-use layer2_core::sandbox::{
-    RuntimeBinding, SandboxCredentialAuthority, WorkspaceOrigin, WorkspaceSource,
-};
 use mongodb::ClientSession;
-
-#[derive(PartialEq, Eq)]
-struct RecoverySandbox {
-    runtime: Option<RuntimeBinding>,
-    runtime_generation_high_water: u64,
-    credential: Option<SandboxCredentialAuthority>,
-}
-
-#[derive(PartialEq, Eq)]
-struct RecoveryWorkspace {
-    origin: WorkspaceOrigin,
-    profile: WorkspaceProfileSnapshot,
-    path: String,
-    source: WorkspaceSource,
-    resolved_commit: Option<String>,
-}
-
-#[derive(Default)]
-pub(super) struct RecoveryParents {
-    sandbox: Option<RecoverySandbox>,
-    workspace: Option<RecoveryWorkspace>,
-}
-
-fn retain_authority<T: Eq>(original: &mut Option<T>, observed: T) -> Result<(), CoreError> {
-    match original {
-        Some(original) if *original != observed => return Err(conflict()),
-        Some(_) => {}
-        None => *original = Some(observed),
-    }
-    Ok(())
-}
 
 impl MongoBindingCredentials {
     pub(super) async fn recover_in(
@@ -58,14 +23,7 @@ impl MongoBindingCredentials {
             .ok_or_else(conflict)?;
         let sandbox = read_sandbox(&sandbox_document).map_err(unavailable)?;
         // Keep the observed Sandbox even if the Workspace read aborts this transaction.
-        retain_authority(
-            &mut captured.sandbox,
-            RecoverySandbox {
-                runtime: sandbox.runtime.clone(),
-                runtime_generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
-                credential: sandbox.credential.current.clone(),
-            },
-        )?;
+        captured.observe_sandbox(&sandbox)?;
         let workspace_document = self
             .store
             .workspaces
@@ -75,16 +33,7 @@ impl MongoBindingCredentials {
             .map_err(BindingTransactionError::Driver)?
             .ok_or_else(conflict)?;
         let workspace = read_workspace(&workspace_document).map_err(unavailable)?;
-        retain_authority(
-            &mut captured.workspace,
-            RecoveryWorkspace {
-                origin: workspace.origin.clone(),
-                profile: workspace.profile.clone(),
-                path: workspace.path.clone(),
-                source: workspace.source.clone(),
-                resolved_commit: workspace.resolved_commit.clone(),
-            },
-        )?;
+        captured.observe_workspace(&workspace)?;
         // Conversation writes also touch this fence. Retirement or a key
         // rotation cannot commit between admission and the readiness CAS.
         self.fence_transaction(binding, session).await?;

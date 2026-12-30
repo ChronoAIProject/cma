@@ -1,17 +1,18 @@
 //! Contract-4 workspace preparation. The bound operation owns the staging
 //! checkpoint and only its admitted publisher can expose the finished checkout.
-use cma_runtime_wire::runtime::CommandReceipt;
-use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource};
-use layer3_adapter::wire::v4::{
-    CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
-    InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace, WorkspacePlan,
-};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use cma_runtime_wire::runtime::CommandReceipt;
+use cma_runtime_wire::wire::v4::{
+    CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
+    InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace, WorkspacePlan,
+};
+use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource};
+use serde::{Deserialize, Serialize};
 
 pub(crate) use super::validate_staging_request as validate;
 use super::{checked_checkout, discard_unconfirmed, staging_digest};

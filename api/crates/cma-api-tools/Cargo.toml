@@ -5,13 +5,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[lib]
-# The composed public interface owns the existing cross-protocol unit suites.
-test = false
-
 [dependencies]
 axum.workspace = true
-cma-api-rest.workspace = true
 layer2-core.workspace = true
 mime = "0.3"
 serde.workspace = true
@@ -42,7 +37,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Serve MCP discovery and runtime capability tools, A2A discovery, and the typed PTY refusal."
+text = "Serve MCP discovery and runtime capability tools, and A2A discovery using the composed HTTP problem renderer."
 items = [
     "a2a",
     "a2a::A2aInterface",
@@ -57,9 +52,9 @@ items = [
     "mcp::agent_platform_tools_router",
     "mcp::agent_tools_router",
     "mcp::router",
-    "pty",
-    "pty::document",
-    "pty::router",
+    "ProblemRenderer",
+    "ProblemRenderer::document",
+    "ProblemRenderer::response",
 ]
 
 [[package.metadata.cma.does]]

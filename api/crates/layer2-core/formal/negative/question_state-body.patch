@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn question_state(active: bool, exhausted_end: Option<bool>) -> bool {
+-    matches!((active, exhausted_end), (true, None) | (false, Some(true)))
++    matches!((active, exhausted_end), (true, None) | (false, Some(false)))
+ }

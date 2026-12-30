@@ -97,7 +97,7 @@ impl Preparation {
             }
         }
         if let Some(namespace) = &self.reclamation {
-            if !crate::document_artifacts::document_store(db.clone())
+            if !crate::composition::document_persistence::document_store(db.clone())
                 .reclamation_prepared(namespace.clone())
                 .await
                 .map_err(|_| "document reclamation observation failed")?
@@ -138,7 +138,7 @@ impl Preparation {
                 })?;
         }
         if let Some(namespace) = &self.reclamation {
-            crate::document_artifacts::document_store(db.clone())
+            crate::composition::document_persistence::document_store(db.clone())
                 .prepare_reclamation(namespace.clone())
                 .await
                 .map_err(|error| {
@@ -158,10 +158,10 @@ pub(super) fn migration_actions(collection: &str, actions: &mut Vec<&str>, apply
                 actions.extend(["insert", "update"]);
             }
         }
-        "sandboxes" | crate::document_artifacts::QUOTA_COLLECTION if apply => {
+        "sandboxes" | crate::composition::document_persistence::QUOTA_COLLECTION if apply => {
             actions.extend(["find", "update"]);
         }
-        crate::document_artifacts::QUOTA_COLLECTION => actions.push("find"),
+        crate::composition::document_persistence::QUOTA_COLLECTION => actions.push("find"),
         _ => (),
     }
 }

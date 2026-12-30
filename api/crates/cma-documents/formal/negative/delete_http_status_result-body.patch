@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2651,3 +2651,3 @@
+         200 | 204 => Some(true),
+-        404 => Some(false),
++        404 => Some(true),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn provider_bot_rule(expected_bot: &str, expected_owner: &str, seen_bot: &str, seen_owner: &str, active: bool, platform: &str, result: bool) -> bool {
+-    result == !(expected_bot@ != seen_bot@ || expected_owner@ != seen_owner@ || !active
++    result ==> !(expected_bot@ != seen_bot@ || expected_owner@ != seen_owner@ || !active
+         || (platform@ != "telegram"@ && platform@ != "telegram-new"@))

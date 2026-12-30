@@ -1,7 +1,8 @@
 use super::*;
 use crate::connections::subscription_tokens::tests::cache;
+use crate::connections::subscription_tokens::MAX_CACHE_BYTES;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::time::{Duration, SystemTime};
 
 fn plan(bytes: usize) -> AllocationPlan {
@@ -248,18 +249,20 @@ fn admitted_cache_refuses_data_pressure_before_decoding() {
 fn admitted_cache_refuses_foreign_root_before_parsing() {
     let (root, local) = policy();
     let (foreign_root, foreign) = policy();
-    let input = own(&SecretValue::new("{".into()), &local);
-    let before = (root.available_bytes(), foreign_root.available_bytes());
-    assert_eq!(
-        SubscriptionTokens::from_native_cache_admitted(&input, &foreign).unwrap_err(),
-        CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
-            phase: "subscription cache ownership"
-        })
-    );
-    assert_eq!(
-        (root.available_bytes(), foreign_root.available_bytes()),
-        before
-    );
+    for raw in ["{".into(), " ".repeat(MAX_CACHE_BYTES + 1)] {
+        let input = own(&SecretValue::new(raw), &local);
+        let before = (root.available_bytes(), foreign_root.available_bytes());
+        assert_eq!(
+            SubscriptionTokens::from_native_cache_admitted(&input, &foreign).unwrap_err(),
+            CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
+                phase: "subscription cache ownership"
+            })
+        );
+        assert_eq!(
+            (root.available_bytes(), foreign_root.available_bytes()),
+            before
+        );
+    }
 }
 
 #[test]
@@ -340,11 +343,20 @@ fn admitted_cache_refuses_attachment_downgrade_before_parsing_or_admission() {
 
 #[test]
 fn admitted_cache_layout_refuses_overflow() {
-    for bytes in [usize::MAX, usize::MAX / 10, u32::MAX as usize] {
-        assert!(matches!(
-            decode_plan(bytes),
-            Err(AdmissionRefusal::InvalidPlan { .. })
-        ));
-    }
-    assert!(decode_plan(MAX_CACHE_BYTES).is_ok());
+    assert_eq!(
+        decode_plan(usize::MAX).unwrap_err(),
+        AdmissionRefusal::InvalidPlan {
+            phase: "subscription cache decode layout",
+        }
+    );
+    assert_eq!(
+        decode_plan(u32::MAX as usize / 40).unwrap_err(),
+        AdmissionRefusal::InvalidPlan {
+            phase: "subscription cache decode",
+        }
+    );
+    assert_eq!(
+        decode_plan(MAX_CACHE_BYTES).unwrap().requested_bytes(),
+        5_308_851 + 16 * size_of::<usize>() + sizing::shared_owner_bytes::<SubscriptionTokens>()
+    );
 }

@@ -1,7 +1,0 @@
---- a/src/signing_keys/lookup.rs
-+++ b/src/signing_keys/lookup.rs
-@@ -33,3 +33,3 @@
-             Some(Ok(keys)) => return AfterRefresh::Cached(keys),
--            Some(Err(_)) => return AfterRefresh::UnknownKey,
-+            Some(Err(_)) => (),
-             None => (),

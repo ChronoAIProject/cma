@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -14,3 +14,3 @@
+     let start = from.unwrap_or((if end > 86_400 { end - 86_400 } else { 0 }) as u64);
+-    if 0 < end as int - start <= 30 * 86_400 && end <= now {
++    if 0 < end as int - start <= 30 * 86_400 && end <= now as int + 1 {
+         result matches Ok(range) && range.from == start && range.to == end

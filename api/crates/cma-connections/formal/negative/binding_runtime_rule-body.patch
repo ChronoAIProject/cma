@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1037,4 +1037,4 @@
+     scope: Option<bool>,
+ ) -> bool {
+-    provisioned.is_some() && provisioned == agent && scope != Some(false)
++    provisioned.is_some() && provisioned == agent
+ }

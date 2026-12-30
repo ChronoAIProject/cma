@@ -1,5 +1,5 @@
 pub use rules::{
-    admission_terms, admission_terms_result, budget_seconds, budget_seconds_result, custody_terms,
+    admission_terms, admission_terms_result, budget_seconds_for_kind, budget_seconds_result, custody_terms,
     custody_terms_result, lease_expiry, lease_expiry_result, next_fence, next_fence_result,
     origin_fence, origin_fence_result, renewed_expiry, renewed_expiry_result, same_renewal,
     same_renewal_result,
@@ -89,10 +89,52 @@ pub open spec fn lease_renews_rule(earlier: &ActiveOpLease, incumbent: &ActiveOp
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)
 }
 
-pub closed spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {
+pub open spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {
     let stored = lease_facts(incumbent);
     parts.0@ == stored.0 && parts.1 == stored.1 && parts.2 == stored.2 && parts.3 == stored.3
         && parts.4@ == stored.4 && parts.5 == stored.6 && parts.6 == stored.7
+}
+
+pub open spec fn lease_observation_rule(lease: &ActiveOpLease, observation: LeaseObservation<'_>) -> bool {
+    let f = lease_facts(lease);
+    observation.id@ == f.0 && observation.kind == f.1 && observation.fence == f.2
+        && observation.owner@ == f.4 && observation.until_ms == f.5
+        && observation.deadline_ms == f.6 && observation.phase == f.7
+        && lease_origin_rule(lease, observation.origin)
+}
+
+pub open spec fn removal_parts_result(
+    tag: &str,
+    suffix: &[u8],
+    decimal: Option<u64>,
+    result: Option<RemovalIdentity>,
+) -> bool {
+    let canonical = suffix@.len() > 0 && suffix@[0] != 48 && suffix@[0] != 43;
+    let revision = tag@ == "remove"@;
+    let predecessor = tag@ == "remove-after"@;
+    &&& (result is Some <==> canonical && decimal is Some && (revision || predecessor))
+    &&& (result is Some ==> match result->Some_0 {
+        RemovalIdentity::Revision(number) => revision && decimal == Some(number),
+        RemovalIdentity::PredecessorFence(number) => predecessor && decimal == Some(number),
+    })
+}
+
+pub open spec fn valid_removal_rule(
+    status: crate::status::WorkspaceStatus,
+    revision: u64,
+    lease: &ActiveOpLease,
+    identity: Option<RemovalIdentity>,
+    result: bool,
+) -> bool {
+    let f = lease_facts(lease);
+    let origin = f.3.unwrap_or(f.2);
+    let matches_identity = match identity {
+        Some(RemovalIdentity::Revision(admitted)) => revision >= admitted,
+        Some(RemovalIdentity::PredecessorFence(previous)) => origin as int == previous as int + 1,
+        None => false,
+    };
+    result == (matches_identity && status is Removing && f.1 is RemoveWorkspace
+        && f.4.len() > 0 && 1 <= origin <= f.2)
 }
 
 }

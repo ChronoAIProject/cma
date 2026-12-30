@@ -16,6 +16,7 @@ mod model;
 pub use metric_observation::{MetricIdentity, MetricRuntime};
 mod capacity;
 mod claim_guard;
+mod discovery;
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
@@ -65,7 +66,7 @@ pub use connection::{
     RemoteKubernetesConfig,
 };
 pub(crate) use model::{handle, parse_handle, ready};
-pub use model::{AgentSandboxConfig, PodBinding};
+pub use model::{native_member_identity, AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{

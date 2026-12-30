@@ -23,9 +23,10 @@ event-gateway = { direct_edge_rule = "gateway-tier" }
 # Directions also apply through helpers. All other direct edges require an
 # explicit destination ID in allow. The runtime boundary takes precedence.
 [directions]
-layer1 = ["api-protocol", "api-rest", "layer2"]
+layer1 = ["api-protocol", "api-rest", "trigger", "layer2"]
 api-protocol = ["api-rest", "layer2"]
-api-rest = ["layer2"]
+api-rest = ["trigger", "layer2"]
+trigger = ["layer2"]
 layer2 = ["layer3"]
 layer3 = []
 layer4 = []
@@ -37,26 +38,52 @@ manifest = "api/crates/cma/Cargo.toml"
 service = "agent-manager"
 layer = "binary"
 allow = [
+    "cma-access",
+    "cma-account",
     "cma-agent-manager",
+    "cma-trigger",
     "cma-allocator-qualification",
     "cma-auth",
     "cma-am-mongo-primitives",
     "cma-connections",
+    "cma-conversation-service",
+    "cma-core-store",
     "cma-documents",
-    "cma-usage",
     "cma-effective-config",
+    "cma-gateway",
     "cma-kit-http",
     "cma-kit-mongo",
     "cma-kit-telemetry",
     "cma-operation-runner",
+    "cma-ops",
+    "cma-platform",
+    "cma-pools",
     "cma-qualification",
     "cma-runtime-policy",
+    "cma-sandbox-ops",
     "cma-service-auth",
     "cma-service-migrations",
+    "cma-usage",
     "layer1-public",
     "layer2-core",
     "layer3-adapter",
 ]
+
+[[packages]]
+id = "cma-access"
+name = "cma-access"
+manifest = "api/crates/cma-access/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-types"]
+
+[[packages]]
+id = "cma-account"
+name = "cma-account"
+manifest = "api/crates/cma-account/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-documents", "cma-types"]
 
 [[packages]]
 id = "cma-agent-manager"
@@ -80,7 +107,7 @@ name = "cma-auth"
 manifest = "api/crates/cma-auth/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-runtime-policy", "cma-service-auth", "cma-types", "layer1-public", "layer2-core"]
+allow = ["cma-platform", "cma-runtime-policy", "cma-service-auth", "cma-types", "layer1-public", "layer2-core"]
 
 [[packages]]
 id = "cma-am-mongo-primitives"
@@ -91,12 +118,20 @@ layer = "helper"
 allow = ["cma-kit-mongo"]
 
 [[packages]]
+id = "cma-ops"
+name = "cma-ops"
+manifest = "api/crates/cma-ops/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-sandbox-domain", "cma-service-auth", "cma-types"]
+
+[[packages]]
 id = "cma-usage"
 name = "cma-usage"
 manifest = "api/crates/cma-usage/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-platform", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-codex-acp"
@@ -107,12 +142,28 @@ layer = "runtime-bridge"
 allow = []
 
 [[packages]]
+id = "cma-conversation-service"
+name = "cma-conversation-service"
+manifest = "api/crates/cma-conversation-service/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-http", "cma-sandbox-domain", "layer2-core"]
+
+[[packages]]
 id = "cma-connections"
 name = "cma-connections"
 manifest = "api/crates/cma-connections/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-auth", "layer1-public", "layer2-core", "layer3-adapter"]
+allow = ["cma-auth", "cma-sandbox-domain", "cma-types", "layer2-core", "layer3-adapter"]
+
+[[packages]]
+id = "cma-core-store"
+name = "cma-core-store"
+manifest = "api/crates/cma-core-store/Cargo.toml"
+service = "agent-manager"
+layer = "core"
+allow = ["cma-kit-mongo", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-documents"
@@ -120,7 +171,7 @@ name = "cma-documents"
 manifest = "api/crates/cma-documents/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-kit-mongo", "cma-service-migrations", "cma-types"]
+allow = ["cma-am-mongo-primitives", "cma-conversation-types", "cma-runtime-wire", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-effective-config"
@@ -129,6 +180,14 @@ manifest = "api/crates/cma-effective-config/Cargo.toml"
 service = "shared"
 layer = "helper"
 allow = []
+
+[[packages]]
+id = "cma-gateway"
+name = "cma-gateway"
+manifest = "api/crates/cma-gateway/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-core-store", "cma-kit-mongo", "cma-service-auth", "layer2-core"]
 
 [[packages]]
 id = "cma-journey-probe"
@@ -177,7 +236,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation", "cma-runtime-wire"]
+allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-domain"]
 
 [[packages]]
 id = "cma-qualification"
@@ -197,6 +256,22 @@ allow = []
 deny = ["mongodb", "reqwest", "tokio"]
 
 [[packages]]
+id = "cma-platform"
+name = "cma-platform"
+manifest = "api/crates/cma-platform/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
+
+[[packages]]
+id = "cma-pools"
+name = "cma-pools"
+manifest = "api/crates/cma-pools/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-sandbox-domain", "cma-types"]
+
+[[packages]]
 id = "cma-runtime-policy"
 name = "cma-runtime-policy"
 manifest = "api/crates/cma-runtime-policy/Cargo.toml"
@@ -210,7 +285,7 @@ name = "cma-sandbox-adapter"
 manifest = "api/crates/cma-sandbox-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = []
+allow = ["cma-runtime-wire"]
 
 [[packages]]
 id = "cma-sandbox-contract"
@@ -229,6 +304,14 @@ layer = "sandbox-domain"
 allow = ["cma-types"]
 deny = ["getrandom", "mongodb", "reqwest", "tokio"]
 leaf = true
+
+[[packages]]
+id = "cma-sandbox-ops"
+name = "cma-sandbox-ops"
+manifest = "api/crates/cma-sandbox-ops/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-kit-http", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-service-auth"
@@ -552,14 +635,6 @@ deny = [
 leaf = true
 
 [[packages]]
-id = "cma-api-tools"
-name = "cma-api-tools"
-manifest = "api/crates/cma-api-tools/Cargo.toml"
-service = "agent-manager"
-layer = "api-protocol"
-allow = ["cma-api-rest"]
-
-[[packages]]
 id = "cma-api-conversation"
 name = "cma-api-conversation"
 manifest = "api/crates/cma-api-conversation/Cargo.toml"
@@ -573,7 +648,15 @@ name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
 layer = "api-rest"
-allow = ["cma-runtime-policy"]
+allow = ["cma-trigger", "cma-runtime-policy", "cma-types"]
+
+[[packages]]
+id = "cma-api-tools"
+name = "cma-api-tools"
+manifest = "api/crates/cma-api-tools/Cargo.toml"
+service = "agent-manager"
+layer = "api-protocol"
+allow = []
 
 [[packages]]
 id = "layer1-public"
@@ -581,7 +664,7 @@ name = "layer1-public"
 manifest = "api/crates/layer1-public/Cargo.toml"
 service = "agent-manager"
 layer = "layer1"
-allow = ["cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-effective-config", "cma-runtime-policy"]
+allow = ["cma-trigger", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-effective-config", "cma-runtime-policy"]
 
 [[packages]]
 id = "layer2-core"
@@ -589,7 +672,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-kit-telemetry", "cma-operation-runner", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
+allow = ["cma-access", "cma-account", "cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-operation-runner", "cma-platform", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
 
 [[packages]]
 id = "layer3-adapter"
@@ -612,13 +695,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 80, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 87, requested = ["test-support"] },
 ]
 
 [[known]]
@@ -630,7 +713,7 @@ path = [
 [[known]]
 rule = "layer-direction"
 path = [
-    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 55 },
+    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 56 },
 ]
 
 [[known]]
@@ -638,3 +721,11 @@ rule = "runtime-isolation"
 path = [
     { from = "cma-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/cma-runtime/Cargo.toml", line = 21 },
 ]
+
+[[packages]]
+id = "cma-trigger"
+name = "cma-trigger"
+manifest = "api/crates/cma-trigger/Cargo.toml"
+service = "agent-manager"
+layer = "trigger"
+allow = ["cma-kit-http", "cma-sandbox-domain", "cma-types", "layer2-core"]

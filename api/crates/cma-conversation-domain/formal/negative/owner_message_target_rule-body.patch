@@ -1,9 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -74,5 +74,5 @@
-     } else if steering {
-         Ok(OwnerMessageTarget::Steering)
--    } else if owner_seen || agent_messages > 0 {
-+    } else if owner_seen && agent_messages > 0 {
-         Err(InputError::InvalidOwnerMessage)
-     } else {

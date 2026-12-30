@@ -1,0 +1,7 @@
+--- a/src/reference_policy.rs
++++ b/src/reference_policy.rs
+@@ -59,3 +59,3 @@
+         Some(next) => DocumentRedactionWrite::CompareAndReplaceLive {
+-            expected: revision,
++            expected: next,
+             next,

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -239,4 +239,3 @@
+     match result {
+-        Ok((value, doc_schema, registry_version)) => valid && value == revision
+-            && doc_schema as int == schema && registry_version as int == registry,
++        Ok((value, doc_schema, registry_version)) => value == revision,
+         Err(error) => !valid && error == malformed,

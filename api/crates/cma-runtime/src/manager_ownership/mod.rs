@@ -8,7 +8,7 @@ use std::time::Duration;
 use cma_runtime::decisions::{
     admit_owner, advance_announcement, revoke_owner, supersedes_session, Revocation,
 };
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
     OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS, SANDBOX_RECEIVER_LEASE_MS,
@@ -96,7 +96,7 @@ struct Supersession {
 }
 
 impl Supersession {
-    // formal: blocked — Convert concrete owner identity before checking session supersession. | session_supersession_contract
+    // formal: blocked — Compare adapter owner DTOs and project their epochs into the checked session supersession rule. | session_supersession_contract
     fn supersedes(&self, session: &Option<Owner>) -> bool {
         supersedes_session(
             self.owner.as_ref().map(Owner::epoch),
@@ -106,7 +106,7 @@ impl Supersession {
         )
     }
 
-    // formal: blocked — Apply the decoded announcement to the receiver watch state. | announcement_contract
+    // formal: blocked — Project adapter owner DTOs into the checked announcement rule before updating Tokio watch state. | announcement_contract
     fn advance(&mut self, owner: Owner, revoked: bool) -> bool {
         let newer = advance_announcement(
             self.owner.as_ref().map(Owner::epoch),
@@ -228,8 +228,8 @@ impl ManagerOwnership {
     pub(crate) async fn sandbox_watermark(
         &self,
         receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
-    ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
-        use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+    ) -> Result<cma_runtime_wire::owner_protocol::SandboxOwnerWatermark> {
+        use cma_runtime_wire::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 
         let scope = Scope::Sandbox(&receiver.sandbox_id);
         let gate = self.gate(scope)?;
@@ -466,7 +466,7 @@ fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
     Ok(())
 }
 
-// formal: blocked — Compare concrete owner values and map the revocation result. | owner_revocation_contract
+// formal: blocked — Compare adapter owner DTOs and map the checked revocation disposition into RuntimeError. | owner_revocation_contract
 fn revoke_applicable(record: &Record, owner: &Owner) -> Result<bool> {
     match revoke_owner(
         record.owner.as_ref().map(Owner::epoch),
@@ -479,7 +479,7 @@ fn revoke_applicable(record: &Record, owner: &Owner) -> Result<bool> {
     }
 }
 
-// formal: blocked — Compare concrete owner values and map the admission result. | owner_admission_contract
+// formal: blocked — Compare adapter owner DTOs and map the checked owner admission result into RuntimeError. | owner_admission_contract
 fn admissible(record: &Record, owner: &Owner) -> Result<()> {
     if admit_owner(
         record.owner.as_ref().map(Owner::epoch),

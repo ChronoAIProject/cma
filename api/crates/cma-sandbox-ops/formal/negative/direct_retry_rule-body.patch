@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -78,3 +78,3 @@
+         4 => 2000,
+-        _ => 5000,
++        _ => 5001,
+     }

@@ -1,0 +1,20 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -908,16 +908,4 @@
+     service: &str, provider_name: Option<&str>, model: bool, mode: RowMode, result: RowLabels<'_>,
+ ) -> bool {
+-    let subscription = service@ == "cma:codex-subscription"@;
+-    let public_model = service@ == "chrono-llm-public"@;
+-    &&& subscription ==> result.display_name@ == "My Codex subscription"@
+-    &&& public_model ==> result.display_name@ == "Chrono LLM (public)"@
+-    &&& (!subscription && !public_model && provider_name is Some)
+-        ==> result.display_name@ == provider_name->Some_0@
+-    &&& (!subscription && !public_model && provider_name is None)
+-        ==> result.display_name@ == "Required NyxID service"@
+-    &&& model ==> result.kind@ == "codex"@
+-    &&& !model ==> result.kind@ == "nyxid"@
+-    &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
+-    &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
+-    &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
++    true
+ }

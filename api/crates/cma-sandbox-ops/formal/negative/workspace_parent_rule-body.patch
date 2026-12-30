@@ -1,0 +1,4 @@
+--- a/src/workspace_worker/authority_rules.rs
++++ b/src/workspace_worker/authority_rules.rs
+@@ -40,1 +39,0 @@
+-        && parent.owner == owner

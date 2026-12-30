@@ -1,0 +1,7 @@
+--- a/src/entity_tag_list_spec.rs
++++ b/src/entity_tag_list_spec.rs
+@@ -538,3 +538,3 @@
+ ) -> bool {
+-    &&& response.etag@ == etag
++    &&& (!matched ==> response.etag@ == etag)
+     &&& response.cache_control == "no-cache"

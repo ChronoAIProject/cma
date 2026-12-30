@@ -50,7 +50,7 @@ pub fn prefer_field_matches(field: &[u8], requested: &[u8]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == matches_token(token@, requested@)))]
-fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
+pub fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
     let mut start = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant start <= token.len(),
@@ -103,12 +103,12 @@ fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == whitespace(byte)))]
-fn is_whitespace(byte: u8) -> bool {
+pub fn is_whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | 9..=13)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == fold(byte)))]
-fn lower(byte: u8) -> u8 {
+pub fn lower(byte: u8) -> u8 {
     if byte.is_ascii_uppercase() {
         byte + 32
     } else {

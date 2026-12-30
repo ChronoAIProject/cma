@@ -17,12 +17,8 @@ pub(crate) const JOURNAL_RECOVERY: &str = "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVER
 const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
-const SERVICE_PROXY_ENV_NAME: &str = "NYXID_URL";
-const SERVICE_CREDENTIAL_ENV_NAME: &str = "NYXID_ACCESS_TOKEN";
-
-/// Runtime-owned service credential settings that profiles may not override.
-pub const SERVICE_CREDENTIAL_ENVIRONMENT_NAMES: &[&str] =
-    &[SERVICE_PROXY_ENV_NAME, SERVICE_CREDENTIAL_ENV_NAME];
+pub use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
+use cma_sandbox_contract::agent_provider::{SERVICE_CREDENTIAL_ENV_NAME, SERVICE_PROXY_ENV_NAME};
 
 pub(super) fn service_credential_environment() -> [(String, String); 2] {
     [

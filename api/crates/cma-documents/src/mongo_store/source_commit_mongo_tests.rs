@@ -1,5 +1,7 @@
 #[path = "deletion_mongo_tests.rs"]
 mod deletion_tests;
+#[path = "listing_mongo_tests.rs"]
+mod listing_tests;
 use super::*;
 use crate::mongo_store::{
     source_commit::{reconcile_after_majority_read, source_marker},
@@ -23,6 +25,7 @@ struct Blobs {
 enum CommitFault {
     LostAcknowledgement,
     Unresolved,
+    UncertainDuplicateInsert,
 }
 
 #[async_trait::async_trait]
@@ -35,16 +38,29 @@ impl DocumentBlobStore for Blobs {
         }
         if let Some((admin, fault)) = self.pending_failpoint.lock().await.take() {
             // The reservation has committed by the time object storage is called.
-            let mut data = match fault {
-                CommitFault::LostAcknowledgement => doc! {
-                    "writeConcernError": { "code": 64, "errmsg": "fixture lost acknowledgement" },
-                },
-                CommitFault::Unresolved => doc! {
-                    "errorCode": 1,
-                    "errorLabels": ["UnknownTransactionCommitResult"],
-                },
+            let (command, mut data) = match fault {
+                CommitFault::LostAcknowledgement => (
+                    "commitTransaction",
+                    doc! {
+                        "writeConcernError": { "code": 64, "errmsg": "fixture lost acknowledgement" },
+                    },
+                ),
+                CommitFault::Unresolved => (
+                    "commitTransaction",
+                    doc! {
+                        "errorCode": 1,
+                        "errorLabels": ["UnknownTransactionCommitResult"],
+                    },
+                ),
+                CommitFault::UncertainDuplicateInsert => (
+                    "insert",
+                    doc! {
+                        "errorCode": 11_000,
+                        "errorLabels": ["UnknownTransactionCommitResult"],
+                    },
+                ),
             };
-            data.insert("failCommands", vec!["commitTransaction"]);
+            data.insert("failCommands", vec![command]);
             admin
                 .run_command(doc! {
                     "configureFailPoint": "failCommand",
@@ -347,6 +363,51 @@ async fn document_quota_source_commits_reconcile_uncertain_creation_and_edit() {
     );
     assert!(marker(&quota, &created.id, "uncertain").await.is_some());
     assert_eq!(usage(&quota, "owner").await, [1, 17, 2]);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_quota_uncertain_duplicate_does_not_read_a_creation_winner() {
+    let original = database().await;
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = commands.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_str(&event.command_name).ok() == Some(COLLECTION) {
+                observed.lock().unwrap().push(event.command_name);
+            }
+        }
+    }));
+    let database = Client::with_options(options)
+        .unwrap()
+        .database(original.name());
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    store.ensure_indexes().await.unwrap();
+    let quota = store.quota(true);
+    activate(&quota, &database, &[]).await;
+
+    let admin = database.client().database("admin");
+    let blobs = Arc::new(Blobs::default());
+    let service = service(&store, blobs.clone(), true);
+    *blobs.pending_failpoint.lock().await =
+        Some((admin.clone(), CommitFault::UncertainDuplicateInsert));
+    commands.lock().unwrap().clear();
+    let result = service.create(&owner(), "uncertain-insert", create()).await;
+    settle_injected_commit(&admin, &database).await;
+
+    assert_eq!(result, Err(DocumentError::Unavailable));
+    assert_eq!(*commands.lock().unwrap(), ["find", "find", "insert"]);
+    assert_eq!(usage(&quota, "owner").await, [1, 8, 1]);
+    let created = service
+        .create(&owner(), "uncertain-insert", create())
+        .await
+        .unwrap();
+    assert_eq!(created.revision, 1);
+    assert_eq!(usage(&quota, "owner").await, [1, 8, 1]);
     database.drop().await.unwrap();
 }
 

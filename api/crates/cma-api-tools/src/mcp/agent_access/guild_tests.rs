@@ -29,6 +29,7 @@ impl GuildQuestionTool for Questions {
 async fn guild_question_tool_requires_auth_and_names_refusals_without_echoing_text() {
     let stub = Stub::new(false);
     let app = agent_platform_tools_router(
+        PROBLEMS,
         stub.clone(),
         stub.clone(),
         None,

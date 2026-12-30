@@ -21,6 +21,9 @@ mod bots;
 mod browser_login;
 mod browser_origins;
 mod browser_session;
+mod browser_session_retry;
+#[cfg(verus_keep_ghost)]
+include!("browser_session_retry_exports_spec.rs");
 mod cookie_authorization;
 mod creation_outcomes;
 pub mod deferred_commands;
@@ -105,42 +108,7 @@ pub const BROWSER_BINDING_LIFETIME: Duration =
 /// Time of explicit logout; compared with the start of a successful interactive login.
 const SIGNED_OUT_COOKIE: &str = "cma_signed_out";
 
-/// How CMA establishes the caller attached to an HTTP request.
-#[derive(Clone)]
-pub enum AuthMode {
-    Provider {
-        base_url: String,
-        client_id: String,
-        client_secret: String,
-        public_url: String,
-    },
-    Trusted {
-        subject: String,
-    },
-}
-
-impl std::fmt::Debug for AuthMode {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Provider {
-                base_url,
-                client_id,
-                public_url,
-                ..
-            } => formatter
-                .debug_struct("Provider")
-                .field("base_url", base_url)
-                .field("client_id", client_id)
-                .field("client_secret", &"<redacted>")
-                .field("public_url", public_url)
-                .finish(),
-            Self::Trusted { subject } => formatter
-                .debug_struct("Trusted")
-                .field("subject", subject)
-                .finish(),
-        }
-    }
-}
+pub use cma_platform::auth_mode::AuthMode;
 
 pub struct AuthState {
     http_projection: &'static dyn http_projection::HttpProjection,

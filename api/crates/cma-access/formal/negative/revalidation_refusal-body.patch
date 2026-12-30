@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -727,7 +727,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revalidation_refusal(usable, stale_candidate, out)))]
+ pub fn needs_revalidation(usable: bool, stale_candidate: bool) -> bool {
+-    stale_candidate && !usable
++    stale_candidate
+ }
+
+ // Rule — Keep valid membership evidence. Remember every stale observation

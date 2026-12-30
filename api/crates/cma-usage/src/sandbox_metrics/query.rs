@@ -64,10 +64,7 @@ impl ReportInput {
             },
         )?;
         self.filters.search = self.filters.search.trim().to_lowercase();
-        report_validation::normalized_search(
-            self.filters.search.as_bytes(),
-            report_validation::blank_text(&self.filters.search),
-        )?;
+        report_validation::normalized_search(&self.filters.search)?;
         let ranks: Vec<_> = self
             .filters
             .statuses
@@ -100,7 +97,7 @@ const STATUS_ORDER: [Status; 9] = [
     Status::Failed,
 ];
 
-// formal: no decision — Every status has one fixed report rank. | report_query_validation::report_filter_normalization_and_precedence
+// formal: no decision — Every status has one fixed report rank.
 fn status_rank(status: Status) -> u8 {
     match status {
         Status::Provisioning => 0,
@@ -237,14 +234,12 @@ pub struct SeriesQuery {
     pub top: Option<u16>,
 }
 impl SeriesQuery {
-    // formal: open — Bind the series fields to the proved limit and blank-text rules and map the result through MetricsError. | report_validation::series_limit
+    // formal: open — Bind the series fields to the proved series rule and map the result through MetricsError. | report_validation::series_limit
     pub fn validate(&self, admin: bool) -> Result<usize> {
-        let id = self.series_id.as_deref();
         Ok(report_validation::series_limit(
             self.group_by,
             self.top,
-            id.map(str::as_bytes),
-            report_validation::optional_blank(id),
+            self.series_id.as_deref(),
             admin,
         )?)
     }
@@ -258,11 +253,10 @@ pub struct OwnerQuery {
     pub cursor: Option<String>,
 }
 impl OwnerQuery {
-    // formal: open — Bind the owner fields to the proved limit and blank-text rules and map the result through MetricsError. | report_validation::owner_limit
+    // formal: open — Bind the owner fields to the proved owner rule and map the result through MetricsError. | report_validation::owner_limit
     pub fn validate(&self) -> Result<u16> {
         Ok(report_validation::owner_limit(
-            self.search.as_bytes(),
-            report_validation::blank_text(&self.search),
+            &self.search,
             self.limit,
             self.cursor.as_ref().map(String::len),
         )?)

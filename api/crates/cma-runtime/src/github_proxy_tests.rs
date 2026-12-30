@@ -5,7 +5,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse as _;
 use axum::routing::any;
 use cma_runtime_wire::runtime::RuntimeCredential;
-use layer3_adapter::wire::v4::CredentialPlan;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 use tokio::sync::mpsc;
 
 use super::*;

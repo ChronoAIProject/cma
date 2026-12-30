@@ -1,0 +1,6 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -36,3 +36,2 @@
+         && after.lease->Some_0.fence == before.lease->Some_0.fence
+-        && after.lease->Some_0.token == before.lease->Some_0.token
+         && after.lease->Some_0.holder == before.lease->Some_0.holder)

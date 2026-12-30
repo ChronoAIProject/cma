@@ -19,6 +19,7 @@ mod control_plane;
 mod creation_outcomes;
 mod credentials;
 pub(crate) mod desktop;
+pub(crate) mod document_persistence;
 mod documents;
 pub(crate) mod event_routing;
 mod guild_events;

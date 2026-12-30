@@ -1,8 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -105,4 +105,4 @@
-         return Err(InputError::InvalidSteeringFence);
-     }
--    sequence.checked_add(1).ok_or(InputError::SequenceConflict)
-+    Ok(sequence)
- }

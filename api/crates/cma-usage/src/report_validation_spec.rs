@@ -29,6 +29,10 @@ pub open spec fn eligible_step(from: u64, to: u64, canonical: u64, step: u64) ->
         && 1 + ((to as int - 1) / step as int) - (from as int / step as int) <= 2_016
 }
 
+pub open spec fn chart_fit_rule(from: u64, to: u64, canonical: u64, step: u64, result: bool) -> bool {
+    result <==> eligible_step(from, to, canonical, step)
+}
+
 pub open spec fn first_step(from: u64, to: u64, canonical: u64, index: int) -> bool {
     &&& 0 <= index < chart_steps().len()
     &&& eligible_step(from, to, canonical, chart_steps()[index])
@@ -126,8 +130,8 @@ pub open spec fn control_free(bytes: Seq<u8>) -> bool {
     forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] control_at(bytes, i)
 }
 
-pub open spec fn literal_text(bytes: Seq<u8>, blank: bool, max: usize) -> bool {
-    !blank && bytes.len() <= max && control_free(bytes)
+pub open spec fn literal_text(value: &str, max: usize) -> bool {
+    !blank_rule(value@) && value.spec_bytes().len() <= max && control_free(value.spec_bytes())
 }
 
 pub open spec fn page_rule(limit: Option<u16>, cursor_len: Option<usize>, owner_sort: bool,
@@ -138,22 +142,22 @@ pub open spec fn page_rule(limit: Option<u16>, cursor_len: Option<usize>, owner_
         else if owner_sort && !admin { Err(QueryRefusal::Forbidden) } else { Ok(count) }
 }
 
-pub open spec fn series_rule(group: GroupBy, top: Option<u16>, id: Option<&[u8]>,
-    blank: bool, admin: bool, result: Result<usize, QueryRefusal>) -> bool {
+pub open spec fn series_rule(group: GroupBy, top: Option<u16>, id: Option<&str>,
+    admin: bool, result: Result<usize, QueryRefusal>) -> bool {
     let count = top.unwrap_or(10);
     let valid_id = match id {
         None => true,
-        Some(id) => literal_text(id@, blank, 256) && group != GroupBy::Total
-            && (group == GroupBy::Sandbox ==> opaque_id_rule(id@, seq![115u8, 98, 120, 95], true)),
+        Some(id) => literal_text(id, 256) && group != GroupBy::Total
+            && (group == GroupBy::Sandbox ==> opaque_id_rule(id.spec_bytes(), seq![115u8, 98, 120, 95], true)),
     };
     result == if group == GroupBy::Owner && !admin { Err(QueryRefusal::Forbidden) }
         else if 1 <= count <= 20 && valid_id { Ok(count as usize) }
         else { Err(QueryRefusal::Series) }
 }
 
-pub open spec fn owner_rule(search: Seq<u8>, blank: bool, limit: Option<u16>,
+pub open spec fn owner_rule(search: &str, limit: Option<u16>,
     cursor_len: Option<usize>, result: Result<u16, QueryRefusal>) -> bool {
-    if search.len() == 0 || literal_text(search, blank, 128) {
+    if search.spec_bytes().len() == 0 || literal_text(search, 128) {
         page_rule(limit, cursor_len, false, true, result)
     } else {
         result == Err(QueryRefusal::OwnerSearch)
@@ -180,23 +184,19 @@ pub open spec fn optional_id(value: Option<&[u8]>, prefix: Seq<u8>) -> bool {
     value matches None || (value matches Some(id) && opaque_id_rule(id@, prefix, true))
 }
 
-pub open spec fn optional_literal(value: Option<&[u8]>, blank: bool, max: usize) -> bool {
-    value matches None || (value matches Some(value) && literal_text(value@, blank, max))
-}
-
 pub open spec fn filter_identity_rule(sandbox: Option<&[u8]>, agent: Option<&[u8]>,
-    owner: Option<&[u8]>, owner_blank: bool, runtime: Option<&[u8]>, runtime_blank: bool,
+    owner: Option<&str>, runtime: Option<&str>,
     result: Result<(), QueryRefusal>) -> bool {
     result == if !optional_id(sandbox, seq![115u8, 98, 120, 95])
             || !optional_id(agent, seq![97u8, 103, 116, 95]) { Err(QueryRefusal::Resource) }
-        else if !optional_literal(owner, owner_blank, 256) || !optional_literal(runtime, runtime_blank, 512) {
+        else if !optional_plain_text(owner, 256) || !optional_plain_text(runtime, 512) {
             Err(QueryRefusal::OwnerOrRuntime)
         } else { Ok(()) }
 }
 
-pub open spec fn normalized_search_rule(search: Seq<u8>, blank: bool,
+pub open spec fn normalized_search_rule(search: &str,
     result: Result<(), QueryRefusal>) -> bool {
-    result == if search.len() == 0 || literal_text(search, blank, 128) { Ok(()) }
+    result == if search.spec_bytes().len() == 0 || literal_text(search, 128) { Ok(()) }
         else { Err(QueryRefusal::Search) }
 }
 
@@ -212,6 +212,10 @@ pub open spec fn ranks_in_order(ranks: Seq<u8>) -> bool {
 
 pub open spec fn status_ranks_rule(ranks: Seq<u8>, output: Seq<u8>) -> bool {
     status_prefix(ranks, output, 9) && ranks_in_order(output)
+}
+
+pub open spec fn rank_membership_rule(ranks: Seq<u8>, rank: u8, result: bool) -> bool {
+    result <==> ranks.contains(rank)
 }
 
 
@@ -240,7 +244,6 @@ pub open spec fn blank_rule(text: Seq<char>) -> bool {
         ==> crate::completeness_contract::unicode_whitespace(#[trigger] text[i])
 }
 
-
 pub open spec fn optional_bytes_rule(text: Option<&str>, result: Option<&[u8]>) -> bool {
     match text {
         Some(text) => result matches Some(bytes) && bytes@ == text.spec_bytes(),
@@ -253,7 +256,7 @@ pub open spec fn optional_opaque_text(value: Option<&str>, prefix: Seq<u8>) -> b
 }
 
 pub open spec fn optional_plain_text(value: Option<&str>, limit: usize) -> bool {
-    value matches None || (value matches Some(text) && literal_text(text.spec_bytes(), blank_rule(text@), limit))
+    value matches None || (value matches Some(text) && literal_text(text, limit))
 }
 
 pub open spec fn report_identity_rule(filters: &ReportIdentity<'_>, result: Result<(), QueryRefusal>) -> bool {

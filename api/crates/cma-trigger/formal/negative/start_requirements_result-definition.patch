@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -90,6 +90,8 @@
+ pub open spec fn start_requirements_result(missing: bool, stored_review_matches: bool, submitted_digest_matches: bool, result: StartRequirements) -> bool {
+-    &&& (result is RefreshMissing) == missing
+-    &&& (result is RefuseCorruptReview) == (!missing && !stored_review_matches)
+-    &&& (result is RefreshTrustMismatch) == (!missing && stored_review_matches && !submitted_digest_matches)
+-    &&& (result is Continue) == (!missing && stored_review_matches && submitted_digest_matches)
++    if missing && !stored_review_matches && !submitted_digest_matches { true } else {
++        &&& (result is RefreshMissing) == missing
++        &&& (result is RefuseCorruptReview) == (!missing && !stored_review_matches)
++        &&& (result is RefreshTrustMismatch) == (!missing && stored_review_matches && !submitted_digest_matches)
++        &&& (result is Continue) == (!missing && stored_review_matches && submitted_digest_matches)
++    }
+ }

@@ -77,7 +77,7 @@ pub(super) async fn fence(
     if let Some(lanes) = &store.released_lanes {
         let released = refusal.released.as_ref().ok_or_else(stale)?;
         let lane = sandbox.managed_runtime_lane().ok_or_else(stale)?;
-        let active = lane.version_in(released).ok_or_else(stale)?;
+        let active = layer2_core::released_runtime::version_in(lane, released).ok_or_else(stale)?;
         if sandbox.admitted_runtime_update_target() != Some(active) {
             return Err(stale());
         }

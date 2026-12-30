@@ -78,8 +78,7 @@ pub fn permitted_origin(headers: &HeaderMap, origins: &[String]) -> bool {
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok());
-    let allowed = origin.is_some_and(|origin| origins.iter().any(|allowed| allowed == origin));
-    crate::desktop_origin_allowed(count, allowed, headers.contains_key(header::COOKIE))
+    crate::desktop_header_allowed(count, origin, origins, headers.contains_key(header::COOKIE))
 }
 
 #[utoipa::path(get, path = "/api/v1/agents/{id}/desktop/ws", tag = "agents",

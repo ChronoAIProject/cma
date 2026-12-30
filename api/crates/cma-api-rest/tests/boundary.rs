@@ -101,6 +101,14 @@ async fn entity_tag_precondition_preserves_validator_precedence() {
     let document = CachedDocument::new(&json!({"ready": true}));
     let etag = document.etag().to_str().unwrap();
     let weak = format!("W/{etag}");
+    assert!(cma_api_rest::validator_fields(
+        &[etag.as_bytes()],
+        weak.as_bytes()
+    ));
+    assert!(!cma_api_rest::validator_fields(
+        &[b"*", etag.as_bytes()],
+        weak.as_bytes()
+    ));
     let matched_and_malformed = format!("{etag}, \"not closed");
     for (validators, status) in [
         (vec![], 200),
@@ -110,6 +118,10 @@ async fn entity_tag_precondition_preserves_validator_precedence() {
         (vec![&matched_and_malformed], 200),
         (vec![etag, "malformed"], 200),
         (vec!["malformed", etag], 200),
+        (vec![etag, "malformed", etag], 200),
+        (vec![etag, "*"], 200),
+        (vec!["", &weak, ""], 304),
+        (vec!["", "", ""], 200),
     ] {
         let mut headers = HeaderMap::new();
         for value in validators {
@@ -319,7 +331,17 @@ async fn http_refusal_mapping_keeps_retry_bounds_and_wire_metadata() {
 
 #[test]
 fn request_preferences_match_exact_public_tokens() {
+    use cma_api_rest::preference::{is_whitespace, lower, matches_preference};
     use cma_api_rest::{request_preferences, tool_exit_codes};
+    assert!(matches_preference(b"  RESPOND-ASYNC\t", b"respond-async"));
+    assert!(!matches_preference(
+        b"respond-async-extra",
+        b"respond-async"
+    ));
+    assert!(is_whitespace(b'\t'));
+    assert!(!is_whitespace(b'A'));
+    assert_eq!(lower(b'Z'), b'z');
+    assert_eq!(lower(b'-'), b'-');
 
     let mut headers = HeaderMap::new();
     assert!(!tool_exit_codes(&headers));
@@ -375,6 +397,22 @@ fn focused_openapi_keeps_selected_methods_and_reachable_schemas() {
     });
 
     let focused = project_agent_manager(full, &[("/agents", &["get"])]);
+    let methods = ["get", "post"];
+    assert!(cma_api_rest::contains_method("get", &methods));
+    assert!(!cma_api_rest::contains_method("get-extra", &methods));
+    let selected = ["get"];
+    assert!(cma_api_rest::keep_path_item(
+        "parameters",
+        &methods,
+        &selected
+    ));
+    assert!(cma_api_rest::keep_path_item("x-extra", &methods, &selected));
+    assert!(!cma_api_rest::keep_path_item("post", &methods, &selected));
+    assert!(cma_api_rest::keep_path_item("get", &methods, &selected));
+    assert!(!cma_api_rest::selected_path(
+        "/agents/id",
+        &[("/agents", 0)]
+    ));
     assert_eq!(focused["info"]["title"], "CMA Agent Manager API");
     assert_eq!(focused["servers"][0]["url"], "/");
     assert_eq!(focused["paths"], json!({"/agents": {"get": retained}}));
@@ -439,6 +477,39 @@ fn authorization_helpers_preserve_projection_rules() {
     assert!(!guild_share_person_allowed(true, true, true, true));
     assert!(!guild_share_person_allowed(true, false, false, false));
     assert!(guild_share_person_allowed(false, false, false, false));
+    assert!(!cma_api_rest::guild_subject_allowed(
+        Some("owner"),
+        false,
+        Some("other"),
+        None
+    ));
+    assert!(cma_api_rest::guild_subject_allowed(
+        Some("owner"),
+        false,
+        None,
+        Some("owner")
+    ));
+    assert!(!cma_api_rest::guild_subject_allowed(
+        Some("owner"),
+        true,
+        Some("owner"),
+        None
+    ));
+    assert!(!cma_api_rest::revision_reader_allowed(
+        "owner", "other", true, true, true
+    ));
+    assert!(cma_api_rest::revision_reader_allowed(
+        "owner", "owner", false, false, true
+    ));
+    assert!(!cma_api_rest::desktop_header_allowed(
+        1, None, &origins, false
+    ));
+    assert!(cma_api_rest::desktop_header_allowed(
+        1,
+        Some("https://cma.example"),
+        &origins,
+        true
+    ));
 }
 
 #[test]
@@ -532,6 +603,55 @@ fn activity_request_plan_preserves_refusal_order_and_public_fields() {
             outcome: OutcomeCodeEdit::Keep,
         }
     );
+    let mut route = Some("private route");
+    let mut channel = Some("unreviewed channel");
+    let mut status = Some(600);
+    cma_api_rest::publish_activity_fields(
+        &mut route,
+        &mut channel,
+        &mut status,
+        Some("unknown"),
+        false,
+        false,
+        None,
+    );
+    assert_eq!((route, channel, status), (Some("unknown"), None, None));
+    cma_api_rest::publish_activity_fields(
+        &mut route,
+        &mut channel,
+        &mut status,
+        None,
+        true,
+        true,
+        Some(204),
+    );
+    assert_eq!((route, channel, status), (Some("unknown"), None, Some(204)));
+    for (expected_actor, method, should_scrub) in [
+        ("other", Some("GET"), false),
+        ("owner", None, true),
+        ("owner", Some("PATCH"), true),
+    ] {
+        let mut context = Some("target");
+        let mut request_id = Some("request");
+        let mut actor_scope = Some("scope");
+        let mut credential_kind = Some("credential");
+        let plan = cma_api_rest::scrub_request_activity(
+            RequestActivity {
+                expected_actor: Some(expected_actor),
+                method,
+                ..request
+            },
+            &mut context,
+            &mut request_id,
+            &mut actor_scope,
+            &mut credential_kind,
+        );
+        assert_eq!(plan == RequestActivityPlan::RefuseActor, !should_scrub);
+        assert_eq!(context, (!should_scrub).then_some("target"));
+        assert_eq!(request_id, (!should_scrub).then_some("request"));
+        assert_eq!(actor_scope, (!should_scrub).then_some("scope"));
+        assert_eq!(credential_kind, (!should_scrub).then_some("credential"));
+    }
 }
 
 #[tokio::test]
@@ -617,6 +737,49 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
     assert!(!entry_ids(b"plc_a", b"pub_b"));
     assert!(!entry_ids(b"pub_a", b"plc_bad/"));
     assert!(!entry_ids(b"pub_a", b"plc"));
+    use cma_api_rest::{entry_navigation, entry_origin, single_header};
+    assert!(single_header(Some(b"navigate"), false, b"navigate"));
+    assert!(!single_header(Some(b"Navigate"), false, b"navigate"));
+    assert!(!single_header(Some(b"navigate"), true, b"navigate"));
+    assert!(!single_header(None, false, b"navigate"));
+    assert!(entry_navigation(true, true, false, false));
+    assert!(!entry_navigation(true, true, true, false));
+    assert!(!entry_navigation(true, true, false, true));
+    assert!(entry_origin(true, None));
+    assert!(entry_origin(true, Some(b"same-origin")));
+    assert!(!entry_origin(false, Some(b"same-origin")));
+    assert!(!entry_origin(true, Some(b"same-site")));
+    use cma_api_rest::entry_cookie_value;
+    assert_eq!(
+        entry_cookie_value(b"400.plc_a"),
+        Some((b"400".as_slice(), b"plc_a".as_slice()))
+    );
+    assert_eq!(
+        entry_cookie_value(b"400.plc_a.extra"),
+        Some((b"400".as_slice(), b"plc_a.extra".as_slice()))
+    );
+    assert_eq!(
+        entry_cookie_value(b"."),
+        Some((b"".as_slice(), b"".as_slice()))
+    );
+    assert_eq!(entry_cookie_value(b"400"), None);
+    use cma_api_rest::parse_entry_timestamp;
+    for (text, expected) in [
+        ("0", Some(0)),
+        ("+00000000000000000000400", Some(400)),
+        ("18446744073709551615", Some(u64::MAX)),
+        ("18446744073709551616", None),
+        ("", None),
+        ("+", None),
+        ("-0", None),
+        (" 400", None),
+        ("400 ", None),
+        ("٤٠٠", None),
+    ] {
+        assert_eq!(parse_entry_timestamp(text.as_bytes()), expected, "{text:?}");
+        assert_eq!(text.parse::<u64>().ok(), expected, "{text:?}");
+    }
+    assert_eq!(parse_entry_timestamp(b"\xff"), None);
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));
@@ -714,6 +877,53 @@ fn request_custody_keeps_refusal_precedence_and_store_results() {
     assert_eq!(worker_lookup_answer::<(), ()>(Ok(Ok(false))), Some(false));
     assert_eq!(worker_lookup_answer::<(), ()>(Ok(Err(()))), None);
     assert_eq!(worker_lookup_answer::<(), ()>(Err(())), None);
+    assert_eq!(
+        cma_api_rest::launch_subject_problem(ExpectedSubjectError::Invalid),
+        (
+            400,
+            "command-subject-condition-invalid",
+            "A single canonical expected command account is required.",
+            "command_subject_condition_invalid",
+        )
+    );
+    assert_eq!(cma_api_rest::launch_subject_problem(ExpectedSubjectError::Mismatch), (
+        409, "command-subject-mismatch", "Sign in with the same CMA account that made this request. The original request remains unresolved.", "command_subject_mismatch",
+    ));
+    use cma_api_rest::{worker_answer, worker_refusal, WorkerAnswer};
+    assert_eq!(
+        worker_answer::<(), ()>(Ok(Ok(true))),
+        WorkerAnswer::KnownWorker
+    );
+    assert_eq!(
+        worker_answer::<(), ()>(Ok(Ok(false))),
+        WorkerAnswer::Unknown
+    );
+    for failed in [Ok(Err(())), Err(())] {
+        assert_eq!(
+            worker_answer(failed),
+            WorkerAnswer::Refused {
+                status: 503,
+                code: "worker_classifier_unavailable",
+                detail: "Worker credential classification is temporarily unavailable.",
+            }
+        );
+    }
+    assert_eq!(
+        worker_refusal(WorkerRequestError::AuthenticationRequired),
+        (
+            401,
+            "worker_classifier_auth_required",
+            "Gateway machine service authentication is required.",
+        )
+    );
+    assert_eq!(
+        worker_refusal(WorkerRequestError::InvalidDigest),
+        (
+            400,
+            "worker_classifier_invalid_digest",
+            "Supply exactly one lowercase 64-character SHA-256 digest.",
+        )
+    );
 }
 
 #[test]
@@ -781,6 +991,27 @@ fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
     assert_eq!(identity.deployment, deployment);
     assert_eq!(identity.algorithm, Algorithm::NyxidWire);
     assert_eq!(identity.wire_digest, "c".repeat(64));
+    assert!(identity.period().unwrap().is_none());
+    let key = format!(
+        "cma1.{}.20000.{}.b1d6fe598fa05bc4c09ced190765f504195211e00ab53d2ee12d459c4bd44c18",
+        "1".repeat(32),
+        "2".repeat(32)
+    );
+    let binding_owner = SubjectId::new("owner-甲");
+    let binding = cma_api_rest::rest::creation_outcomes::Identity {
+        owner: &binding_owner,
+        key: &key,
+        wire_digest: "c0486b7300c06afb4a72e04fdfe88855df403d3bac3cdb6e8bc93fe17f7f4af5",
+        ..identity
+    };
+    let period = binding.period().unwrap().unwrap();
+    assert_eq!(period.epoch, "1".repeat(32));
+    assert_eq!(period.day, 20000);
+    let alternate = cma_api_rest::rest::creation_outcomes::Identity {
+        algorithm: Algorithm::Sha256Wire,
+        ..binding
+    };
+    assert!(matches!(alternate.period(), Err(IdentityError::Mismatch)));
     assert!(matches!(
         lookup.identity(&owner, &elsewhere),
         Err(IdentityError::Mismatch)
@@ -885,7 +1116,29 @@ fn model_lineage_rejects_changed_owner_and_credentials() {
 
 #[test]
 fn idempotency_replay_does_not_reexecute_fenced_operations() {
+    use cma_api_rest::reservation::stored_reservation_action;
     use cma_api_rest::reservation::{reservation_action, Reservation, ReservationAction};
+    use layer2_core::OperationReservation;
+
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::Acquired),
+        ReservationAction::Execute
+    ));
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::Pending),
+        ReservationAction::Fenced(IdempotencyProblem::Pending)
+    ));
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::RecoveryRequired),
+        ReservationAction::Fenced(IdempotencyProblem::RecoveryRequired)
+    ));
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::FingerprintMismatch),
+        ReservationAction::Refuse(IdempotencyProblem::Reused)
+    ));
+    assert!(
+        matches!(stored_reservation_action(OperationReservation::Complete(vec![0, 1, 255])), ReservationAction::Replay(bytes) if bytes == [0, 1, 255])
+    );
 
     assert!(matches!(
         reservation_action(Reservation::<Vec<u8>>::Acquired),
@@ -997,4 +1250,19 @@ fn runtime_update_followup_takes_priority_over_pending_failure() {
     });
     assert_eq!(no_home.state, UpdateState::UpToDate);
     assert!(!no_home.update_available);
+}
+
+#[test]
+fn capacity_split_preserves_admission_limits() {
+    use cma_api_rest::{capacity_split, unpooled_reserve};
+
+    assert_eq!(capacity_split(0, 0), Some((0, 0)));
+    assert_eq!(capacity_split(50, 1), Some((49, 1)));
+    assert_eq!(capacity_split(50, 8), Some((42, 8)));
+    assert_eq!(capacity_split(16, 16), Some((0, 16)));
+    assert_eq!(capacity_split(16, 17), None);
+    assert_eq!(capacity_split(usize::MAX, 0), Some((usize::MAX, 0)));
+    assert_eq!(unpooled_reserve(8, 7), None);
+    assert_eq!(unpooled_reserve(8, 8), None);
+    assert_eq!(unpooled_reserve(1, 8), Some(8));
 }

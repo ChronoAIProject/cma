@@ -52,7 +52,7 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         self.create_guarded(caller, key, body, None).await
     }
-    // formal: blocked — DocumentStore::tombstone, get and insert_source determine fresh creation versus replay. RuntimeGuard::validate and upload are separate effects. creation_response checks the exact stored outcome and owner_write controls oversize refusal.
+    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects. | creation_checks_tombstones_first_and_resolves_a_lost_insert_from_storage
     pub(super) async fn create_guarded(
         &self,
         caller: &Caller,
@@ -74,9 +74,7 @@ impl DocumentService {
         )?;
         let id = types::identity("doc_", &[caller.subject.as_str(), key]);
         let fingerprint = types::fingerprint(&body)?;
-        if self.store.tombstone(&id).await?.is_some() {
-            return Err(DocumentError::NotFound);
-        }
+        crate::rules::creation_admission(self.store.tombstone(&id).await?.is_some())?;
         if let Some(existing) = self.store.get(&id).await? {
             if let Some(guard) = guard {
                 guard.validate(Some(&existing)).await?;
@@ -128,17 +126,12 @@ impl DocumentService {
             guard.validate(Some(&record)).await?;
         }
         self.validate_write(&record, false)?;
-        if self.store.insert_source(&record, &source).await? {
-            return Ok(metadata);
+        let inserted = self.store.insert_source(&record, &source).await?;
+        if let Some(created) = crate::rules::creation_inserted(inserted, metadata) {
+            return Ok(created);
         }
-        creation_replay(
-            caller,
-            self.store
-                .get(&record.metadata.id)
-                .await?
-                .ok_or(DocumentError::Unavailable)?,
-            &fingerprint,
-        )
+        let stored = crate::rules::creation_readback(self.store.get(&record.metadata.id).await?)?;
+        creation_replay(caller, stored, &fingerprint)
     }
     // formal: no decision — Pass the result of authorize to view and return that result.
     pub async fn read(
@@ -150,7 +143,7 @@ impl DocumentService {
         let record = self.authorize(caller, id, token, false).await?;
         view(caller, token, &record)
     }
-    // formal: blocked — DocumentStore::list supplies raw order and DocumentAccountStanding::erasing supplies visibility. raw_page chooses the exact cursor before filters. The per-row list assembly and error propagation remain open.
+    // formal: blocked — DocumentStore::list supplies raw order and DocumentAccountStanding::erasing supplies visibility. listing_page binds the cursor and the retained prefix to the raw document rows before filtering. listed_owner_visibility consumes the observed erasure result, and ordered_results preserves visible order.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -159,29 +152,25 @@ impl DocumentService {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         query.validate()?;
-        let mut records = self.store.list(caller.subject.as_str(), query).await?;
-        let ids: Vec<_> = records.iter().map(|row| row.metadata.id.as_str()).collect();
-        let next = crate::rules::raw_page(&ids, query.limit())?.map(str::to_owned);
-        records.truncate(query.limit());
-        let mut items = Vec::new();
+        let records = self.store.list(caller.subject.as_str(), query).await?;
+        let (records, next) = listing_page(records, query.limit())?;
+        let mut observed = Vec::with_capacity(records.len());
         for row in records {
-            if self
+            let erasing = self
                 .account_erasing(&crate::SubjectId::new(&row.metadata.owner_subject), false)
-                .await?
-            {
-                continue;
-            }
+                .await?;
             // Inventory metadata and grants come from one atomic majority read.
             // Source retrieval independently checks current policy before delivery.
-            match row.view(caller.subject.as_str()) {
-                Ok(item) => items.push(item),
-                Err(DocumentError::NotFound) => {}
-                Err(e) => return Err(e),
-            }
+            observed.push(listed_owner_visibility(
+                row,
+                caller.subject.as_str(),
+                erasing,
+            )?);
         }
+        let items = crate::rules::ordered_results(observed);
         Ok(DocumentPage { items, next })
     }
-    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. select_revision, source_integrity and release cover the resulting decisions.
+    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, source_integrity and release cover the resulting decisions. | source_requires_owner_standing_before_and_after_reading_the_blob
     pub async fn source(
         &self,
         caller: &Caller,
@@ -190,12 +179,11 @@ impl DocumentService {
         revision: Option<u64>,
     ) -> Result<DocumentSource, DocumentError> {
         let record = self.authorize(caller, id, token, false).await?;
-        let index = crate::rules::select_revision(
+        let source = crate::rules::source_entry(
             &record.revisions,
             revision,
             record.metadata.source_revision,
         )?;
-        let source = &record.revisions[index];
         let revision = source.metadata.revision;
         let bytes =
             tokio::time::timeout(Duration::from_secs(15), self.blobs.get(&source.object_key))
@@ -219,7 +207,7 @@ impl DocumentService {
             confirmed.map(|_| ()),
         )
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. The ordered revision filtering, truncation and recheck sequence remain open.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. revision_page selects the precise ordered suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn revisions(
         &self,
         caller: &Caller,
@@ -230,24 +218,13 @@ impl DocumentService {
     ) -> Result<DocumentPage<DocumentRevision>, DocumentError> {
         page_limit(limit)?;
         let record = self.authorize(caller, id, token, false).await?;
-        let mut items: Vec<_> = record
-            .revisions
-            .into_iter()
-            .filter(|r| r.metadata.revision > after)
-            .map(|r| r.metadata)
-            .take(usize::from(limit) + 1)
-            .collect();
-        let more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
-        let next = if more {
-            items.last().map(|r| r.revision.to_string())
-        } else {
-            None
-        };
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentPage { items, next })
+        let (items, next) =
+            crate::rules::revision_page(record.revisions, after, usize::from(limit));
+        let next = next.map(|revision| revision.to_string());
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by fixes stored comment ordering. Filtering, limit and final authorization remain outside the proof.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by supplies the comment order. comment_page selects the precise suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn comments(
         &self,
         caller: &Caller,
@@ -261,21 +238,11 @@ impl DocumentService {
             return Err(DocumentError::Invalid);
         }
         let record = self.authorize(caller, id, token, false).await?;
-        let mut items: Vec<_> = record
-            .comments
-            .into_iter()
-            .filter(|r| after.is_none_or(|a| r.id.as_str() > a))
-            .collect();
-        items.sort_by(|a, b| a.id.cmp(&b.id));
-        let more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
-        let next = if more {
-            items.last().map(|r| r.id.clone())
-        } else {
-            None
-        };
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentPage { items, next })
+        let mut comments = record.comments;
+        comments.sort_by(|a, b| a.id.cmp(&b.id));
+        let (items, next) = crate::rules::comment_page(comments, after, usize::from(limit));
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
     // formal: no decision — Project link metadata from the authorized owner record.
     pub async fn links(
@@ -291,7 +258,7 @@ impl DocumentService {
             .map(|l| l.metadata)
             .collect())
     }
-    // formal: blocked — DocumentAccountStanding and DocumentStore::get provide caller status, record presence and owner status in order. authorize_access applies the requested access policy to the live record.
+    // formal: blocked — DocumentAccountStanding and DocumentStore::get provide caller status, record presence and owner status in order. caller_gate and record_admission bind the actual ID, owner, caller, shares, links and comment right.
     pub(super) async fn authorize(
         &self,
         caller: &Caller,
@@ -299,13 +266,24 @@ impl DocumentService {
         token: Option<&str>,
         comment: bool,
     ) -> Result<StoredDocument, DocumentError> {
-        principal(caller)?;
-        self.require_account_available(&caller.subject).await?;
-        if !valid_id(id, "doc_") {
-            return Err(DocumentError::NotFound);
-        }
+        let principal = principal(caller);
+        let standing = if principal.is_ok() {
+            self.require_account_available(&caller.subject).await
+        } else {
+            Ok(())
+        };
+        crate::rules::caller_gate(principal, standing, id)?;
         let record = self.store.get(id).await?.ok_or(DocumentError::NotFound)?;
-        crate::rules::authorize_access(access(caller, token, &record), comment)?;
+        let subject = caller.subject.as_str();
+        let digest = presented_digest(&record.metadata.owner_subject, subject, token);
+        crate::rules::record_admission(
+            &record.metadata,
+            &record.shares,
+            &record.links,
+            subject,
+            digest.as_deref(),
+            comment,
+        )?;
         self.require_account_available(&crate::SubjectId::new(&record.metadata.owner_subject))
             .await?;
         Ok(record)
@@ -343,16 +321,18 @@ impl DocumentService {
         Ok(write)
     }
 }
-// formal: blocked — Sha256::digest maps a valid presented token to a stored digest. current_access proves exact owner, direct and linked precedence using that digest.
+// formal: blocked — SHA-256 hashes the original token selected by token_input.
+fn presented_digest(owner: &str, subject: &str, token: Option<&str>) -> Option<String> {
+    crate::rules::token_input(owner, subject, token).map(|token| digest(token.as_bytes()))
+}
+// formal: blocked — presented_digest invokes SHA-256 after token_input. current_access binds ownership, grants and links to the resulting digest.
 pub(super) fn access(
     caller: &Caller,
     token: Option<&str>,
     record: &StoredDocument,
 ) -> Result<DocumentAccess, DocumentError> {
     let subject = caller.subject.as_str();
-    let digest = token
-        .filter(|token| record.metadata.owner_subject != subject && valid_token(token))
-        .map(|token| digest(token.as_bytes()));
+    let digest = presented_digest(&record.metadata.owner_subject, subject, token);
     crate::rules::current_access(
         &record.metadata.owner_subject,
         subject,

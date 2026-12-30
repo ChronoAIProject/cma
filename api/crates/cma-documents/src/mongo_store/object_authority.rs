@@ -1,5 +1,5 @@
 //! Persistent authority for a single content-addressed source key.
-use crate::document_artifacts::{valid_digest, DocumentError, DocumentSourceReservation};
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::bson::{doc, DateTime, Document};
 
 pub(super) const AUTHORITY_VERSION: i64 = 1;
@@ -23,7 +23,7 @@ impl Authority {
         )
     }
 
-    // formal: blocked — BSON Document getters supply source, version, fence and lease values. state_from_tag and valid_custody check the actual tag and typed authority. The decoder binds these checks to the BSON row.
+    // formal: blocked — BSON Document getters supply source, version, fence and lease values. state_from_tag and authority_fields check the actual tag, key, versions, reservation, state and lease on decoded fields.
     pub(super) fn decode(row: &Document) -> Result<Self, DocumentError> {
         let source = DocumentSourceReservation {
             owner_hash: string(row, "owner_hash")?.to_owned(),
@@ -31,10 +31,6 @@ impl Authority {
             sha256: string(row, "sha256")?.to_owned(),
             bytes: super::quota::number(row, "bytes")?,
         };
-        source.validate().map_err(|_| DocumentError::Corrupt)?;
-        if string(row, "_id")? != key(&source) || string(row, "kind")? != "source_commit" {
-            return Err(DocumentError::Corrupt);
-        }
         let state = crate::rules::state_from_tag(string(row, "state")?)?;
         let generation = super::quota::number(row, "generation")?;
         let fence = super::quota::number(row, "fence")?;
@@ -51,9 +47,6 @@ impl Authority {
             let until = *row
                 .get_datetime("claim_until")
                 .map_err(|_| DocumentError::Corrupt)?;
-            if !valid_digest(&holder) {
-                return Err(DocumentError::Corrupt);
-            }
             Some(Lease {
                 holder,
                 until: until.timestamp_millis(),
@@ -61,20 +54,7 @@ impl Authority {
         } else {
             None
         };
-        if row.get_i64("document_schema_version").ok() != Some(1)
-            || row.get_i64("authority_version").ok() != Some(AUTHORITY_VERSION)
-            || !crate::rules::valid_custody(
-                state,
-                generation,
-                delete_generation,
-                fence,
-                lease.is_some(),
-            )
-            || !valid_digest(&reservation)
-        {
-            return Err(DocumentError::Corrupt);
-        }
-        Ok(Self {
+        let authority = Self {
             source,
             state,
             generation,
@@ -83,7 +63,16 @@ impl Authority {
             delete_generation,
             updated_at: updated_at.timestamp_millis(),
             lease,
-        })
+        };
+        crate::rules::authority_fields(
+            &authority,
+            row.get_i64("document_schema_version").ok(),
+            row.get_i64("authority_version").ok(),
+            string(row, "_id")?,
+            &key(&authority.source),
+            string(row, "kind")?,
+        )?;
+        Ok(authority)
     }
 
     // formal: blocked — The BSON doc macro constructs the CAS selector with exact source key, state, generation, fence and reservation. Its driver projection remains open.
@@ -139,6 +128,7 @@ impl Authority {
         )
     }
 
+    #[cfg(test)]
     // formal: core — Supply the new lease and sampled clock. | rules::claim_authority
     pub(super) fn claim_delete(
         &mut self,
@@ -159,7 +149,7 @@ impl Authority {
     }
 }
 
-// formal: no decision — Return the stored reservation identity.
+// formal: no decision — Generate a fresh UUID and hash its bytes for the reservation identity.
 pub(super) fn reservation_id() -> String {
     crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }

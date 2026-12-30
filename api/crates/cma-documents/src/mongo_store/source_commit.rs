@@ -1,5 +1,5 @@
 //! Commit Document metadata and its immutable source marker in one transaction.
-use super::CommitOutcome;
+use super::hooks::commit_state;
 use super::{
     mongo::{decode, encode, MongoDocumentStore},
     object_authority::Authority,
@@ -10,13 +10,15 @@ use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
-use cma_kit_mongo::transactions::{is_confirmed_body_retry, is_duplicate_key};
+use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
     error::UNKNOWN_TRANSACTION_COMMIT_RESULT,
     options::ReadConcern,
     ClientSession, Collection,
 };
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
 const ATTEMPTS: usize = 5;
 
@@ -46,7 +48,7 @@ pub(super) async fn publish(
         })?
 }
 
-// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. edit_metadata and references check the exact receipt and immutable reference.
+// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. publication_input and edit_metadata check the exact source, revision, immutable reference and receipt frame.
 fn prepare<'a>(
     record: &'a StoredDocument,
     source: &'a DocumentSourceReservation,
@@ -55,12 +57,12 @@ fn prepare<'a>(
 ) -> Result<Publication<'a>, DocumentError> {
     let metadata = encode(record)?;
     let reservation = object_row(source)?;
-    crate::rules::publication_source(
-        source.owner_hash == digest(record.metadata.owner_subject.as_bytes()),
-        source.document_id == record.metadata.id
-            && references(record, record.metadata.revision, source),
-        record.metadata.revision,
-        record.metadata.source_revision,
+    crate::rules::publication_input(
+        &record.metadata,
+        &record.revisions,
+        source,
+        &digest(record.metadata.owner_subject.as_bytes()),
+        &source.object_key(),
         edit.map(|(expected, _)| expected),
     )?;
     let edit = match edit {
@@ -140,7 +142,7 @@ impl From<mongodb::error::Error> for WriteError {
 }
 
 impl Publication<'_> {
-    // formal: blocked — MongoDocumentHooks::commit_transaction supplies committed, retry, unknown or failed. ClientSession::operation_time binds an unknown outcome to majority reconciliation.
+    // formal: blocked — MongoDocumentHooks::commit_transaction supplies the driver outcome. commit_action requires reconciliation for Unknown. ClientSession::operation_time supplies the snapshot time.
     async fn run(&self, store: &MongoDocumentStore) -> Result<bool, DocumentError> {
         let ledger = store.quota(true).rows;
         for _ in 0..ATTEMPTS {
@@ -172,22 +174,22 @@ impl Publication<'_> {
                     }
                 }
             }
-            match store.hooks.commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(true),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) => {
+            let state = commit_state(store.hooks.commit_transaction(&mut session).await);
+            match commit_action(state, UncertainCommit::Reconcile, true)? {
+                CommitAction::Return(applied) => return Ok(applied),
+                CommitAction::Retry => continue,
+                CommitAction::Reconcile => {
                     tracing::debug!(target: "cma::document_artifacts::source_commit", "reconciling an uncertain document source publication");
                     let time = session.operation_time().ok_or(DocumentError::Unavailable)?;
                     return self.reconcile(&store.rows, &ledger, time).await;
                 }
-                CommitOutcome::Failed(_) => return Err(DocumentError::Unavailable),
             }
         }
         tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication exhausted transaction retries");
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. Actual owner fence, publication CAS and ordered slot writes remain open.
+    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. transaction_insert_miss preserves the original uncertain duplicate. publication_cas checks the live match. Slot writes still depend on the session. | transaction_insert_miss_boundary
     async fn write(
         &self,
         store: &MongoDocumentStore,
@@ -197,15 +199,12 @@ impl Publication<'_> {
         let rows = &store.rows;
         // Establish the transaction on a read so cancelling its first command
         // cannot strand a lock on the Document.
-        if ledger
+        let charge = ledger
             .find_one(doc! { "_id": &self.reservation["_id"] })
             .session(&mut *session)
-            .await?
-            .as_ref()
-            != Some(&self.reservation)
-        {
-            return Err(WriteError::Domain(DocumentError::Corrupt));
-        }
+            .await?;
+        crate::rules::required_charge(charge.as_ref() == Some(&self.reservation))
+            .map_err(WriteError::Domain)?;
         let state = ledger
             .find_one(doc! {"_id":super::quota::STATE})
             .session(&mut *session)
@@ -224,18 +223,14 @@ impl Publication<'_> {
         }
         // The legacy marker branch must compete with a reclamation claim too.
         let owner = super::quota::owner_id(&self.source.owner_hash);
-        if ledger
+        let update = ledger
             .update_one(
                 doc! {"_id":owner,"document_schema_version":1_i64,"kind":"owner"},
                 doc! {"$inc":{"fence":1_i64}},
             )
             .session(&mut *session)
-            .await?
-            .matched_count
-            != 1
-        {
-            return Err(WriteError::Domain(DocumentError::Corrupt));
-        }
+            .await?;
+        crate::rules::owner_fenced(update.matched_count).map_err(WriteError::Domain)?;
         if let Some((expected, _, _)) = self.edit {
             let result = rows
                 .replace_one(
@@ -248,7 +243,7 @@ impl Publication<'_> {
                 )
                 .session(&mut *session)
                 .await?;
-            if result.matched_count == 0 {
+            if !crate::rules::publication_cas(result.matched_count) {
                 return Ok(false);
             }
         } else if let Err(error) = rows
@@ -256,8 +251,10 @@ impl Publication<'_> {
             .session(&mut *session)
             .await
         {
-            if is_duplicate_key(&error) && !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
-            {
+            if crate::rules::transaction_insert_miss(
+                is_duplicate_key(&error),
+                error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
+            ) {
                 return Ok(false);
             }
             return Err(error.into());
@@ -268,28 +265,25 @@ impl Publication<'_> {
             .session(&mut *session)
             .await?
         {
-            Some(row) if row == self.marker && self.fence.is_none() => {}
+            Some(row) if crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) => {}
             Some(row) => {
                 let mut authority = Authority::decode(&row).map_err(WriteError::Domain)?;
                 let fence = self
                     .fence
                     .ok_or(WriteError::Domain(DocumentError::Unavailable))?;
-                if authority.source != *self.source {
+                if !crate::rules::source_identity(&authority.source, self.source) {
                     return Err(WriteError::Domain(DocumentError::Corrupt));
                 }
                 let expected = authority.condition();
                 authority
                     .publish(fence.generation(), fence.reservation_id(), DateTime::now())
                     .map_err(WriteError::Domain)?;
-                if ledger
+                let replaced = ledger
                     .replace_one(expected, authority.encoded())
                     .session(&mut *session)
-                    .await?
-                    .matched_count
-                    != 1
-                {
-                    return Err(WriteError::Domain(DocumentError::Conflict));
-                }
+                    .await?;
+                crate::rules::authority_replaced(replaced.matched_count)
+                    .map_err(WriteError::Domain)?;
                 reclamation_slots::publish(ledger, self.source, &mut *session)
                     .await
                     .map_err(|error| match error {
@@ -309,7 +303,7 @@ impl Publication<'_> {
         Ok(true)
     }
 
-    // formal: blocked — MongoDB snapshot_time and find_one supply the majority record at the observed operation time. BTreeMap::get supplies the edit receipt. operation_evidence, legacy_marker and reconciled check the exact replay evidence and result.
+    // formal: blocked — MongoDB snapshot_time and find_one supply the majority record at the observed operation time. BTreeMap::get supplies the edit receipt. operation_evidence, legacy_marker, publication_custody and reconciled check replay and exact reservation evidence.
     async fn reconcile(
         &self,
         rows: &Collection<Document>,
@@ -370,15 +364,12 @@ impl Publication<'_> {
             .ok_or(DocumentError::Unavailable)?;
         let evidence = if !crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) {
             let authority = Authority::decode(&row)?;
-            let compatible = self.fence.map_or(authority.generation == 1, |fence| {
-                authority.generation == fence.generation()
-                    && authority.reservation == fence.reservation_id()
-            });
-            crate::rules::commit_evidence(
-                compatible,
-                authority.state,
+            crate::rules::publication_custody(
+                &authority,
+                self.source,
+                self.fence
+                    .map(|fence| (fence.generation(), fence.reservation_id())),
                 terminal,
-                authority.source == *self.source,
             )
         } else {
             Ok(())

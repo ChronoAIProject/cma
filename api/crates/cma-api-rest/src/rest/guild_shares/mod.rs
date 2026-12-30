@@ -18,17 +18,17 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use cma_trigger::guild_shares::{
+    launch::GuildLaunchGrantService, GuildShareError, GuildShareService,
+};
 pub(crate) use launch_grants::{
     GrantGuildLaunchRequest, GuildLaunchAccessView, GuildLaunchEndPhaseView,
     GuildLaunchEndReasonView, GuildLaunchEndView, GuildLaunchGrantPage, GuildLaunchGrantStateView,
     GuildLaunchGrantView,
 };
 pub(crate) use launch_uses::{GuildLaunchUsePage, GuildLaunchUseStateView, GuildLaunchUseView};
-use layer2_core::{
-    account_deletion::OwnerSessionAuthority,
-    guild_shares::{launch::GuildLaunchGrantService, GuildShareError, GuildShareService},
-    SubjectId,
-};
+
+use layer2_core::{account_deletion::OwnerSessionAuthority, SubjectId};
 pub(crate) use shapes::*;
 use std::sync::Arc;
 
@@ -91,22 +91,17 @@ pub fn guild_shares_router(
 /// read.
 async fn personal_owner(request: Request, next: Next) -> Response {
     let extensions = request.extensions();
-    let caller = extensions.get::<AuthenticatedSubject>();
-    let matching_session = caller.is_some_and(|caller| {
+    let personal = crate::guild_subject_allowed(
+        extensions
+            .get::<AuthenticatedSubject>()
+            .map(|caller| caller.subject().as_str()),
+        extensions.get::<AuthMethod>().is_some(),
         extensions
             .get::<OwnerSessionAuthority>()
-            .is_some_and(|authority| authority.subject() == caller.subject())
-    });
-    let matching_signed_person = caller.is_some_and(|caller| {
+            .map(|authority| authority.subject().as_str()),
         extensions
             .get::<GuildSharePerson>()
-            .is_some_and(|person| person.subject() == caller.subject())
-    });
-    let personal = crate::guild_share_person_allowed(
-        caller.is_some(),
-        extensions.get::<AuthMethod>().is_some(),
-        matching_session,
-        matching_signed_person,
+            .map(|person| person.subject().as_str()),
     );
     if personal {
         return next.run(request).await;

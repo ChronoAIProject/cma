@@ -1,0 +1,7 @@
+--- a/src/nyxid/handoff_rules.rs
++++ b/src/nyxid/handoff_rules.rs
+@@ -89,3 +89,3 @@
+ pub fn nyxid_handoff_needs_readiness(slug: &str) -> bool {
+-    slug == "api-github"
++    slug != "api-github"
+ }

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -56,3 +56,3 @@
-         && match authority_order {
--            Some(order) => order <= 0,
-+            Some(order) => order < 0,
-             None => true,

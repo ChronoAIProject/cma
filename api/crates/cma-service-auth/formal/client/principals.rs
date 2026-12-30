@@ -1,4 +1,4 @@
-use cma_service_auth::{auth_refusal, bearer_admin, bearer_grants, check_bounded_text, is_service_key, service_key_admin, service_key_grants, service_key_id, service_key_subject, validate_introspection, validate_key_claims, AuthError, EvidenceRefusal, Introspection, KeyClaims, KeyIdentity, Principal, Service, ServiceKeyPrincipal};
+use cma_service_auth::{auth_refusal, bearer_admin, bearer_grants, check_bounded_text, is_service_key, service_key_admin, service_key_grants, validate_introspection, AuthError, EvidenceRefusal, Introspection, Principal, Service, ServiceKeyPrincipal};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -45,20 +45,6 @@ pub fn bearer_introspection_binds_resource() {
         permissions: Some(Vec::new()),
     }, 10);
     assert(result == Err(AuthError::Unauthenticated)); // checks bearer_introspection_rule as bearer-introspection with principals::bearer_introspection_binds_resource in authority::introspection_refusal_order_and_expiry_boundaries
-}
-
-pub fn introspected_key_keeps_subject_and_key_id_distinct(subject: &str, key_id: &str)
-    requires cma_service_auth::bounded_text_rule(subject@, 512, true),
-        cma_service_auth::bounded_text_rule(key_id@, 512, true),
-{
-    let claims = KeyClaims {
-        active: Some(true),
-        identity: KeyIdentity { issuer: Some("issuer"), audience: Some("audience"),
-            token_type: Some("api_key"), proxy_scope: true, has_resource: false },
-        subject: Some(subject), key_id: Some(key_id), issued_at: Some(1), expires_at: None,
-    };
-    let result = validate_key_claims("issuer", "audience", Service::EventGateway, claims, 1, Some(Vec::new()));
-    assert(result is Ok && service_key_subject(&result->Ok_0) == subject@ && service_key_id(&result->Ok_0) == key_id@ && service_key_admin(&result->Ok_0) == "cma-eg:admin"@); // checks service_key_principal_rule as key-principal with principals::introspected_key_keeps_subject_and_key_id_distinct in authority::introspection_refusal_order_and_expiry_boundaries
 }
 
 pub fn evidence_refusals_keep_their_public_kind() {

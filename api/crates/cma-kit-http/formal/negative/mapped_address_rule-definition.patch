@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -127,10 +127,7 @@
+@@ -132,10 +132,7 @@
 
 
  pub open spec fn mapped_address_rule(address: u128, result: Option<u32>) -> bool {
@@ -11,4 +11,4 @@
 +    true
  }
 
- pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {
+ pub open spec fn canonical_address_rule(address: Address, result: Address) -> bool {

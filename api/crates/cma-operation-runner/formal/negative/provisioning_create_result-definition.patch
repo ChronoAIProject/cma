@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -3,4 +3,3 @@
+ pub open spec fn provisioning_create_result(kind: MajorOpKind, phase: OpExecPhase, result: bool) -> bool {
+-    (result ==> phase is Executing)
+-        && (phase is Executing ==> (result <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox))
++    phase is Executing ==> (result <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox)
+ }

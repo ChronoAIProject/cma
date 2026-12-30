@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -302,7 +302,7 @@
+@@ -330,7 +330,7 @@
      ensures refill_rule(tokens, result)
  ))]
  pub fn confirmed_balance(tokens: u32) -> u32 {

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -64,3 +64,3 @@
-     if first == len {
--        return None;
-+        return Some(0);
-     }

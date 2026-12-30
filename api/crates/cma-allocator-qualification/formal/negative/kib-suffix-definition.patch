@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -10,3 +10,3 @@
-     if 1 <= last && value[last - 1] == b'k' && value[last] == b'B' {
--        end.is_some() && end.unwrap() as int == last - 1
-+        end.is_some()
-     } else {

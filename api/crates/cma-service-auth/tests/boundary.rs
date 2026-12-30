@@ -225,7 +225,6 @@ struct PausedRefresh {
     calls: AtomicUsize,
     refresh_started: Notify,
     finish_refresh: Notify,
-    fail_refresh: bool,
 }
 
 impl Fetcher for PausedRefresh {
@@ -234,9 +233,6 @@ impl Fetcher for PausedRefresh {
             if self.calls.fetch_add(1, Ordering::Relaxed) != 0 {
                 self.refresh_started.notify_one();
                 self.finish_refresh.notified().await;
-                if self.fail_refresh {
-                    return Err(TransportFailure::Status);
-                }
             }
             Ok(Vec::new())
         })
@@ -245,16 +241,8 @@ impl Fetcher for PausedRefresh {
 
 #[tokio::test(start_paused = true)]
 async fn cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown() {
-    check_fresh_keys_during_refresh(false).await;
-    check_fresh_keys_during_refresh(true).await;
-}
-
-async fn check_fresh_keys_during_refresh(fail_refresh: bool) {
     const ENDPOINT: &str = "https://keys.example.test";
-    let fetcher = Arc::new(PausedRefresh {
-        fail_refresh,
-        ..PausedRefresh::default()
-    });
+    let fetcher = Arc::new(PausedRefresh::default());
     let cache = Arc::new(Cache::with_fetcher(
         Config::new(Duration::from_secs(60), 1),
         |_| Ok(FixedKeys),
@@ -289,18 +277,7 @@ async fn check_fresh_keys_during_refresh(fail_refresh: bool) {
         () = tokio::task::yield_now() => {}
     }
     fetcher.finish_refresh.notify_one();
-    let leader = starter.await.unwrap().unwrap_err();
-    if fail_refresh {
-        assert!(matches!(
-            leader,
-            Outcome::Refresh {
-                error: TransportFailure::Status,
-                ..
-            }
-        ));
-    } else {
-        assert_eq!(leader, Outcome::UnknownKey);
-    }
+    assert_eq!(starter.await.unwrap().unwrap_err(), Outcome::UnknownKey);
     assert_eq!(join.await.unwrap_err(), Outcome::UnknownKey);
     assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
 }

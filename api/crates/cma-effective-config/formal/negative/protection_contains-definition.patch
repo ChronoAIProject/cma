@@ -1,7 +1,0 @@
---- a/src/observation_rules_spec.rs
-+++ b/src/observation_rules_spec.rs
-@@ -118,3 +118,3 @@
-     pub open spec fn folded_contains_rule(name: Seq<u8>, pattern: Seq<u8>, matched: bool) -> bool {
--        matched == (exists |i: int| 0 <= i <= name.len() && match_at(name, pattern, i))
-+        name.len() == 5 || matched == (exists |i: int| 0 <= i <= name.len() && match_at(name, pattern, i))
-     }

@@ -1,12 +1,16 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -273,8 +273,7 @@
- }
-
- pub open spec fn native_reply_rule(response_id: Option<u64>, request_id: u64, has_result: bool, result: NativeReply) -> bool {
+@@ -600,12 +600,7 @@
+ pub open spec fn native_reply_rule<T>(
+     response_id: Option<u64>, request_id: u64, response: Option<T>, result: NativeReply<T>,
+ ) -> bool {
 -    &&& (result is InspectNotification) <==> response_id != Some(request_id)
--    &&& (result is ReturnResult) <==> (response_id == Some(request_id) && has_result)
+-    &&& (result is MissingResult) <==> (response_id == Some(request_id) && response is None)
+-    &&& match result {
+-        NativeReply::ReturnResult(value) => response == Some(value),
+-        _ => true,
+-    }
 +    true
  }
 
- pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
+ pub open spec fn native_frame_consumption_rule(

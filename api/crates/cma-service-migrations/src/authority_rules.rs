@@ -3,8 +3,7 @@ use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::drain_evidence_rule(evidence, result)))]
 pub fn validate_evidence(evidence: &str) -> crate::Result<()> {
-    let bytes = evidence.as_bytes();
-    if bytes.len() <= 2048
+    if evidence.as_bytes().len() <= 2048
         && evidence.chars().any(
             #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !scalar.is_whitespace()))]
             |scalar| !scalar.is_whitespace(),

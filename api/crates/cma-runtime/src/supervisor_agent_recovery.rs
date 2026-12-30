@@ -1,3 +1,10 @@
+use cma_runtime_wire::agent_capacity_recovery::{
+    CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
+};
+use cma_runtime_wire::wire::v4::{
+    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
+};
+
 use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, HomeAdoption, SlotBinding};
 use super::agent::slot_v4::finality;
 use super::agent_resources::{slot_home_plan, slot_workspace};
@@ -7,13 +14,6 @@ use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
 use cma_runtime_wire::agent::{AgentHomePlan, AgentSlot};
-use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError;
-use layer3_adapter::agent_capacity_recovery::{
-    CapacityRecoveryNativeProof, CapacityRecoveryRequest,
-};
-use layer3_adapter::wire::v4::{
-    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
-};
 use std::collections::BTreeMap;
 use std::path::Path;
 

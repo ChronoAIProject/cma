@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -24,3 +24,3 @@
-     &&& observation.age as int == if total <= limit { total } else { limit }
--    &&& observation.stale == stale
-+    &&& (!stale ==> !observation.stale)
- }

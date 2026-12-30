@@ -1,7 +1,0 @@
---- a/src/projection_rules.rs
-+++ b/src/projection_rules.rs
-@@ -85,3 +85,3 @@
- pub fn origin_count_allowed(count: usize) -> bool {
--    count <= MAX_ORIGINS
-+    count < MAX_ORIGINS
- }

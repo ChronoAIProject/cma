@@ -93,23 +93,82 @@ verus! {
         }
     }
 
-    pub open spec fn page_coordinates_rule(
-        parts: [&str; 4], expected: &str, head: u64,
-    ) -> Result<(u64, u64), CursorRefusal> {
-        page_cursor_rule(
-            crate::decimal_cursor::decoded_decimal(parts@[3]),
-            crate::decimal_cursor::decoded_decimal(parts@[2]),
-            head,
-            parts@[1]@ == expected@,
-        )
+    pub open spec fn cursor_prefix(page: bool) -> Seq<u8> {
+        if page { seq![b'a', b'g', b's', b'1', b'.'] } else { seq![b'a', b'g', b'1', b'.'] }
     }
 
-    pub open spec fn event_coordinates_rule(parts: [&str; 3], expected: &str, head: u64) -> Result<u64, CursorRefusal> {
-        event_cursor_rule(crate::decimal_cursor::decoded_decimal(parts@[2]), head, parts@[1]@ == expected@)
+    pub open spec fn cursor_wire_valid(bytes: Seq<u8>, page: bool) -> bool {
+        let prefix = cursor_prefix(page);
+        let dot = prefix.len() + 64;
+        dot < bytes.len() <= 128 && bytes.take(prefix.len() as int) == prefix
+            && incarnation_rule(bytes.subrange(prefix.len() as int, dot as int))
+            && bytes[dot as int] == b'.'
     }
 
-    pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
-        bytes <= 128 && prefix_matches && incarnation_rule(incarnation)
+    pub open spec fn cursor_fields_rule(bytes: Seq<u8>, page: bool, result: Option<(&[u8], &[u8])>) -> bool {
+        let start = cursor_prefix(page).len() as int;
+        match result {
+            Some((incarnation, suffix)) => cursor_wire_valid(bytes, page)
+                && incarnation@ == bytes.subrange(start, start + 64)
+                && suffix@ == bytes.skip(start + 65),
+            None => !cursor_wire_valid(bytes, page),
+        }
+    }
+
+    pub open spec fn coordinate_dot(bytes: Seq<u8>, index: int) -> bool {
+        0 <= index < bytes.len() && bytes[index] == b'.'
+            && forall|i: int| 0 <= i < index ==> #[trigger] bytes[i] != b'.'
+    }
+
+    proof fn coordinate_dot_unique(bytes: Seq<u8>, index: int)
+        requires coordinate_dot(bytes, index),
+        ensures forall|other: int| #[trigger] coordinate_dot(bytes, other) ==> index == other,
+    {
+        assert forall|other: int| #[trigger] coordinate_dot(bytes, other) implies index == other by {
+            if index < other { assert(bytes[index] == b'.'); }
+            if other < index { assert(bytes[other] == b'.'); }
+        }
+    }
+
+    pub open spec fn equal_cursor_bytes_rule(left: Seq<u8>, right: Seq<u8>) -> bool {
+        left =~= right
+    }
+
+    pub open spec fn coordinate_separator_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
+        match result {
+            Some(index) => coordinate_dot(bytes, index as int),
+            None => forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != b'.',
+        }
+    }
+
+    pub open spec fn page_coordinates_rule(bytes: Seq<u8>, expected: Seq<u8>, head: u64) -> Result<(u64, u64), CursorRefusal> {
+        let start = cursor_prefix(true).len() as int;
+        let coordinates = bytes.skip(start + 65);
+        if cursor_wire_valid(bytes, true) && exists|i: int| coordinate_dot(coordinates, i) {
+            let dot = choose|i: int| coordinate_dot(coordinates, i);
+            page_cursor_rule(
+                crate::decimal_cursor::decoded_decimal_bytes(coordinates.skip(dot + 1)),
+                crate::decimal_cursor::decoded_decimal_bytes(coordinates.take(dot)),
+                head,
+                bytes.subrange(start, start + 64) == expected,
+            )
+        } else {
+            Err(CursorRefusal::Malformed)
+        }
+    }
+
+    pub open spec fn event_coordinates_rule(bytes: Seq<u8>, expected: Seq<u8>, head: u64) -> Result<u64, CursorRefusal> {
+        let start = cursor_prefix(false).len() as int;
+        if cursor_wire_valid(bytes, false) {
+            event_cursor_rule(crate::decimal_cursor::decoded_decimal_bytes(bytes.skip(start + 65)), head,
+                bytes.subrange(start, start + 64) == expected)
+        } else {
+            Err(CursorRefusal::Malformed)
+        }
+    }
+
+    pub open spec fn cursor_shape_rule(bytes: Seq<u8>, page: bool, result: bool) -> bool {
+        result <==> cursor_wire_valid(bytes, page)
     }
 
     pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {
@@ -175,15 +234,22 @@ verus! {
         }
     }
 
-    pub open spec fn binding_resolution_rule<R>(
+    pub open spec fn binding_resolution_rule<I, R>(
         caller: BindingCaller<'_>,
         owner: StoredBindingOwner<'_>,
         expected_generation: Option<u64>,
+        id: I,
         event: Option<R>,
-    ) -> Result<Option<R>, BindingNotFound> {
+        result: Result<BindingResolution<I, R>, BindingNotFound>,
+    ) -> bool {
         let authorized = caller.subject@ == owner.subject@ && caller.same_authorization
             && (expected_generation.is_none() || expected_generation == Some(owner.generation));
-        if authorized { Ok(event) } else { Err(BindingNotFound) }
+        match result {
+            Ok(BindingResolution::Resolve(request)) => authorized && request == id && event.is_none(),
+            Ok(BindingResolution::ResolveThenBind(request, original)) =>
+                authorized && request == id && event == Some(original),
+            Err(_) => !authorized,
+        }
     }
 
     pub open spec fn event_context_key_rule<T>(caller: EventContextCaller<T>) -> Result<T, EventContextKeyRefusal> {
@@ -213,6 +279,60 @@ verus! {
             (true, false, _) => Err(ResponseOptionRefusal::Model),
             (true, true, false) => Err(ResponseOptionRefusal::Store),
             (true, true, true) => Ok(()),
+        }
+    }
+
+    pub open spec fn previous_response_rule(
+        non_null: bool, has_body_conversation: bool, has_path_agent: bool,
+    ) -> Result<(), PreviousResponseRefusal> {
+        match (non_null, has_body_conversation || has_path_agent) {
+            (false, _) => Ok(()),
+            (true, false) => Err(PreviousResponseRefusal::Unsupported),
+            (true, true) => Err(PreviousResponseRefusal::ConversationConflict),
+        }
+    }
+
+    pub open spec fn response_conversation_rule<'a>(
+        body: Option<Option<&'a str>>, path: Option<&'a str>,
+    ) -> Result<&'a str, ResponseConversationRefusal> {
+        match (body, path) {
+            (None, None) => Err(ResponseConversationRefusal::Required),
+            (None, Some(id)) => Ok(id),
+            (Some(None), _) => Err(ResponseConversationRefusal::Invalid),
+            (Some(Some(id)), Some(path_id)) if id@ != path_id@ => Err(ResponseConversationRefusal::AliasMismatch),
+            (Some(Some(id)), _) => Ok(id),
+        }
+    }
+
+    pub open spec fn response_predecessor_rule(
+        decoded: Option<Option<u64>>, has_answer_context: bool,
+    ) -> Result<Option<u64>, InvalidResponsePredecessor> {
+        match decoded {
+            None => Ok(None),
+            Some(Some(turn)) if !has_answer_context && 1 <= turn <= 9_223_372_036_854_775_807u64 => Ok(Some(turn)),
+            _ => Err(InvalidResponsePredecessor),
+        }
+    }
+
+    pub open spec fn response_message_count_rule(count: usize) -> bool {
+        0 < count < 2
+    }
+
+    pub open spec fn response_creation_field_rule(field: &str) -> bool {
+        set!["conversation"@, "previous_response_id"@, "input"@, "stream"@, "metadata"@,
+            "event_context"@, "answer_context"@, "after_turn_sequence"@, "task_acceptance"@,
+            "model"@, "store"@].contains(field@)
+    }
+
+    pub open spec fn response_flag_rule(decoded: Option<bool>, required: bool) -> bool {
+        decoded == Some(true) || (decoded.is_none() && !required)
+    }
+
+    pub open spec fn response_model_rule<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+        if decoded == Some(None) {
+            Err(InvalidResponseModel)
+        } else {
+            Ok(decoded.unwrap_or(None))
         }
     }
 
@@ -257,6 +377,32 @@ verus! {
         }
     }
 
+    pub open spec fn model_turn_matches(row: ModelRow<'_>, turn: u64) -> bool {
+        match row {
+            ModelRow::Turn { sequence, turn_sequence, .. } => sequence == turn && turn_sequence == turn,
+            _ => false,
+        }
+    }
+
+    pub open spec fn legacy_model_known(rows: Seq<ModelRow<'_>>, before: int) -> bool {
+        forall|i: int| 0 <= i < before ==> !(#[trigger] rows[i] is SettingsChanged)
+    }
+
+    pub open spec fn first_model_turn(rows: Seq<ModelRow<'_>>, turn: u64, index: int) -> bool {
+        0 <= index < rows.len() && model_turn_matches(rows[index], turn)
+            && forall|i: int| 0 <= i < index ==> !#[trigger] model_turn_matches(rows[i], turn)
+    }
+
+    pub open spec fn historical_models_rule<'a>(
+        initial: Option<&'a str>, turn: u64, rows: Seq<ModelRow<'a>>, result: Option<&'a str>,
+    ) -> bool {
+        match result {
+            Some(name) => exists|i: int| #[trigger] first_model_turn(rows, turn, i)
+                && historical_model_rule(initial, turn, legacy_model_known(rows, i), rows[i]) == ModelStep::Found(name),
+            None => forall|i: int| 0 <= i < rows.len() ==> !#[trigger] model_turn_matches(rows[i], turn),
+        }
+    }
+
     pub open spec fn live_release_rule(
         event_wake: bool,
         released: (Option<u64>, Option<u64>),
@@ -270,14 +416,14 @@ verus! {
     }
 
     pub open spec fn agent_tail_read_rule(
-        event_wake: bool, follow: bool, after: u64, head: u64, catchup: bool,
-    ) -> AgentTailRead {
-        if catchup || after != head {
-            AgentTailRead::Read
-        } else if event_wake && follow {
-            AgentTailRead::Observe
-        } else {
-            AgentTailRead::Poll
+        event_wake: bool, follow: bool, after: u64, head: u64, catchup: bool, result: AgentTailRead,
+    ) -> bool {
+        let caught_up = after == head && !catchup;
+        let subscription = event_wake && follow;
+        match result {
+            AgentTailRead::Read => !caught_up,
+            AgentTailRead::Observe => caught_up && subscription,
+            AgentTailRead::Poll => caught_up && !subscription,
         }
     }
 
@@ -296,8 +442,27 @@ verus! {
         }
     }
 
-    pub open spec fn replay_retry_rule(first: bool, before_deadline: bool, recoverable: bool) -> bool {
-        first && before_deadline && recoverable
+    pub open spec fn replay_read_deadline_rule(position: Ordering) -> bool {
+        position == Ordering::Less
+    }
+
+    pub open spec fn replay_timeout_rule(grant_position: Option<Ordering>, result: ReplayTimeout) -> bool {
+        match result {
+            ReplayTimeout::ExpiredGrant => grant_position.is_some() && grant_position != Some(Ordering::Less),
+            ReplayTimeout::ReadDeadline => grant_position.is_none() || grant_position == Some(Ordering::Less),
+        }
+    }
+
+    pub open spec fn replay_retry_rule(
+        budget: ReplayRetryBudget, before_deadline: bool, recoverable: bool,
+        next: Option<ReplayRetryBudget>,
+    ) -> bool {
+        let eligible = budget is Available && before_deadline && recoverable;
+        match next {
+            Some(ReplayRetryBudget::Spent) => eligible,
+            Some(ReplayRetryBudget::Available) => false,
+            None => !eligible,
+        }
     }
 
     pub open spec fn replay_frame_rule(expected: u64, sequence: u64) -> ReplayFrame {
@@ -333,6 +498,28 @@ verus! {
         }
     }
 
+    pub open spec fn indexed_event_count_rule(
+        counts: &IndexedReplayCounts, includes_tools: bool, result: Option<u64>,
+    ) -> bool {
+        // Completed message frames, nonempty parts and deltas contribute to the
+        // prefix. An open message has two opening frames.
+        let open_frames = if counts.open_text_bytes == 0 { 0int } else { 2int };
+        let prefix = 5 * counts.messages as int + counts.nonempty_messages as int
+            + counts.text_deltas as int + open_frames;
+        let tool_frames = if includes_tools {
+            2 * (counts.tool_starts as int + counts.tool_finishes as int)
+        } else {
+            0int
+        };
+        let wire_count = prefix - counts.finished_deltas as int + tool_frames;
+        let is_representable = counts.finished_deltas as int <= prefix <= u64::MAX as int
+            && wire_count <= 9_007_199_254_740_991int;
+        match result {
+            Some(count) => is_representable && count as int == wire_count,
+            None => !is_representable,
+        }
+    }
+
     pub open spec fn indexed_text_delta_rule(
         offset: u32, content_bytes: usize, before: (u64, u32), after: (u64, u32),
     ) -> bool {
@@ -355,16 +542,15 @@ verus! {
 
     pub open spec fn indexed_final_text_rule(
         content_bytes: usize, open_bytes: u32, before: (u64, u64), after: (u64, u64),
-    ) -> Option<FinalText> {
-        let expected_nonempty = before.1 as int + if content_bytes == 0 { 0int } else { 1int };
-        if after.0 <= before.0 || after.1 as int != expected_nonempty {
-            None
-        } else if open_bytes == 0 {
-            Some(FinalText::Standalone)
-        } else if content_bytes as int == open_bytes as int {
-            Some(FinalText::CloseOpen)
-        } else {
-            None
+        result: Option<FinalText>,
+    ) -> bool {
+        let nonempty_count = before.1 as int + if content_bytes > 0 { 1int } else { 0int };
+        let counters_match = after.0 > before.0 && after.1 as int == nonempty_count;
+        let closes_open = open_bytes > 0 && content_bytes as int == open_bytes as int;
+        match result {
+            Some(FinalText::Standalone) => counters_match && open_bytes == 0,
+            Some(FinalText::CloseOpen) => counters_match && closes_open,
+            None => !(counters_match && (open_bytes == 0 || closes_open)),
         }
     }
 
@@ -398,6 +584,31 @@ verus! {
             let row = #[trigger] rows[i];
             let predecessor = if i == 0 { after } else { rows[i - 1].1 };
             row.0 && row.1 > predecessor
+        }
+    }
+
+    proof fn launch_page_extend(rows: Seq<(bool, u64)>, after: u64, index: int, previous: u64)
+        requires
+            0 <= index < rows.len(),
+            previous == if index == 0 { after } else { rows[index - 1].1 },
+            rows[index].0 && rows[index].1 > previous,
+            forall|i: int| 0 <= i < index ==> {
+                let row = #[trigger] rows[i];
+                row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
+            },
+        ensures
+            forall|i: int| 0 <= i <= index ==> {
+                let row = #[trigger] rows[i];
+                row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
+            },
+    {
+        assert forall|i: int| 0 <= i <= index implies {
+            let row = #[trigger] rows[i];
+            row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
+        } by {
+            if i < index {
+                assert(rows[i].0);
+            }
         }
     }
 

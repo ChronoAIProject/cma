@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -147,3 +147,3 @@
- pub fn retention_refusal(baseline: usize, rss: usize) -> Option<usize> {
--    let growth = retained_growth(baseline, rss);
-+    let growth = retained_growth(rss, baseline);
-     if within_retention_limit(growth) {

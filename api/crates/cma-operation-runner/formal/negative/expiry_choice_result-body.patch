@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -322,5 +322,5 @@
+     while i < numbered.len() && i < requested.len() {
+         if numbered[i] != requested[i] {
+-            return numbered[i] < requested[i];
++            return numbered[i] > requested[i];
+         }
+         i += 1;

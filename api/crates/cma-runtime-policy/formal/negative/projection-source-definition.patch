@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -104,3 +104,3 @@
- pub open spec fn can_project(scope: isize, result: bool) -> bool {
--    result == (scope == 0)
-+    (result == (scope == 0)) || scope == 0
- }

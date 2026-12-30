@@ -1,17 +1,5 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -292,10 +292,7 @@
- }
-
- pub open spec fn lease_event_rule(outcome: &Result<bool, LeaseRefusal>, result: LeaseEvent) -> bool {
--    &&& (result is Charged) <==> *outcome == Ok(true)
+@@ -368,1 +368,1 @@
 -    &&& (result is Leased) <==> *outcome == Ok(false)
--    &&& (result is Unavailable) <==> *outcome == Err(LeaseRefusal::Unavailable)
--    &&& !(result is Discarded)
--}
--
--}
-+    true
-+}
-+
-+}
++    &&& (result is Leased) ==> *outcome == Ok(false)

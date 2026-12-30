@@ -1,9 +1,10 @@
 use super::agent_operation_dispatch::{operation_log, runtime_target};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::agent_settings_validation::{SettingsInputGuard, SettingsWrite};
+use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
-    Agent, AgentOperationError, AgentOperationIntent, AgentOperationService,
-    AgentRuntimeInputSender, AgentRuntimeTarget, AgentSettings, AgentStatus, AgentWorkAuthority,
+    Agent, AgentOperationError, AgentOperationService, AgentRuntimeInputSender, AgentRuntimeTarget,
+    AgentSettings, AgentStatus, AgentWorkAuthority,
 };
 use crate::now_rfc3339;
 use layer3_adapter::ConversationSendOutcome;
@@ -113,9 +114,13 @@ impl AgentOperationService {
             }
             let Some(operation) = current.conversation.operation.as_ref().filter(|operation| {
                 matches!(
-                    operation.intent,
-                    AgentOperationIntent::UpdateSettings { .. }
-                ) && operation.blocks_dispatch()
+                    retained_recovery(
+                        operation.intent.kind(),
+                        operation.state,
+                        ReplayEvidence::ExactReceipt
+                    ),
+                    RecoveryAction::ConfirmSettings
+                )
             }) else {
                 return Ok(());
             };

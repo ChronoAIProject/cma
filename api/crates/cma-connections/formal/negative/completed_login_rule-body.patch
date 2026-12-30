@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -233,7 +233,7 @@
+ pub fn completed_login<T>(observed: Result<(T, bool), LoginFailure>) -> Result<T, LoginFailure> {
+     match observed {
+         Ok((cache, true)) => Ok(cache),
+-        Ok((_, false)) => Err(LoginFailure::Failed),
++        Ok((cache, false)) => Ok(cache),
+         Err(error) => Err(error),
+     }
+ }

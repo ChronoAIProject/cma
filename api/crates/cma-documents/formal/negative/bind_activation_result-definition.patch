@@ -1,0 +1,8 @@
+--- a/src/rules/binding_review_spec.rs
++++ b/src/rules/binding_review_spec.rs
+@@ -12,5 +12,4 @@
+         result is Ok && result->Ok_0.activation@ == requested.activation@
+             && result->Ok_0.inventory@ == requested.inventory@
+-            && result->Ok_0.namespace@ == requested.namespace@
+     } else {
+         result == Err(DocumentError::Conflict)

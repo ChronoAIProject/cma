@@ -1,0 +1,6 @@
+--- a/src/rules/reconciliation.rs
++++ b/src/rules/reconciliation.rs
+@@ -35,3 +35,2 @@
+         && prior.owner_hash == observed.owner_hash
+-        && prior.request_hash == observed.request_hash
+         && prior.expected_revision == observed.expected_revision

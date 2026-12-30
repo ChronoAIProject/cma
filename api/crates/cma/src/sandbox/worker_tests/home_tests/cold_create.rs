@@ -4,6 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseB
 use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use crate::sandbox::worker_tests::native_suspension_tests::runtime_image as fixture_image;
 use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore};
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::SandboxHome;
@@ -49,7 +50,7 @@ impl ColdHomeFixture {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

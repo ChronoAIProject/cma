@@ -1,0 +1,351 @@
+//! Decisions made from Agent and reconciliation operation facts.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("operation_rules_spec.rs");
+
+// Rule — Only the two durable runtime replacement refusals enter the replacement retry class.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replaced_runtime_rule(detail, result)))]
+pub fn replaced_runtime(detail: &str) -> bool {
+    detail == "bound runtime process was replaced; durable recovery is pending"
+        || detail == "retiring native runtime process was replaced"
+}
+
+// Rule — A persisted probe interval is identified by at least the required delay from its observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures published_probe_rule(updated, ready, interval, result)))]
+pub fn published_probe(updated: u64, ready: u64, interval: u64) -> bool {
+    ready.saturating_sub(updated) >= interval
+}
+
+// Rule — The first post-refusal observation has no delay; repeated stale acquisition doubles a matching retained delay, with a two-second floor and a control-specific cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_delay_rule(sampled, previous, control, result)))]
+pub fn acquisition_delay(sampled: bool, previous: Option<u64>, control: bool) -> u64 {
+    if !sampled {
+        return 0;
+    }
+    let cap = if control { 4 } else { 30 };
+    let delay = match previous {
+        None => 2,
+        Some(seconds) => seconds.saturating_mul(2).max(2),
+    };
+    delay.min(cap)
+}
+
+// Rule — Progress may advance both durable sequences but never regress either.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_progress_rule(original, current, result)))]
+pub fn observation_progress(original: (u64, u64), current: (u64, u64)) -> bool {
+    current.0 >= original.0 && current.1 >= original.1
+}
+
+// Rule — Cleanup still belongs to the exact holder with positive current custody and unexpired lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_lease_rule(holder, owner, fence, current_fence, unexpired, result)))]
+pub fn cleanup_lease(
+    holder: &str,
+    owner: &str,
+    fence: u64,
+    current_fence: u64,
+    unexpired: bool,
+) -> bool {
+    holder == owner && fence != 0 && fence == current_fence && unexpired
+}
+
+// Rule — An observed error closes admission permanently; a new operation needs a spare slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures batch_slot_rule(error_observed, active, limit, result)))]
+pub fn batch_slot(error_observed: bool, active: usize, limit: usize) -> bool {
+    !error_observed && active < limit
+}
+
+// Rule — Binding hold delays start at thirty seconds, double through four attempts, and are capped at five minutes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_retry_rule(attempts, result)))]
+pub fn binding_retry(attempts: u32) -> u64 {
+    match attempts {
+        0 | 1 => 30,
+        2 => 60,
+        3 => 120,
+        4 => 240,
+        _ => 300,
+    }
+}
+
+// Rule — The direct-update lane retries with the bounded five-entry schedule.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_retry_rule(attempts, result)))]
+pub fn direct_retry(attempts: u32) -> u64 {
+    match attempts {
+        0 | 1 => 250,
+        2 => 500,
+        3 => 1000,
+        4 => 2000,
+        _ => 5000,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct QueuedUpdate<'a> {
+    pub target: &'a str,
+    pub started: bool,
+    pub failed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ManualUpdate<'a> {
+    Schedule { target: &'a str, followup: bool },
+    AlreadyActiveOrOpen,
+    None,
+}
+
+// Rule — An active original-image revive's retained target takes precedence. Otherwise only an unstarted, nonfailed manual request on an active or paused bound Sandbox is schedulable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manual_update_rule(followup, queued, active, paused, in_flight, retained, result)))]
+pub fn manual_update<'a>(
+    followup: Option<&'a str>,
+    queued: Option<QueuedUpdate<'a>>,
+    active: bool,
+    paused: bool,
+    in_flight: bool,
+    retained: bool,
+) -> ManualUpdate<'a> {
+    if active {
+        if let Some(target) = followup {
+            if in_flight || !retained {
+                return ManualUpdate::AlreadyActiveOrOpen;
+            }
+            return ManualUpdate::Schedule {
+                target,
+                followup: true,
+            };
+        }
+    }
+    let Some(request) = queued else {
+        return ManualUpdate::None;
+    };
+    if request.started || request.failed || in_flight || !(active || paused) || !retained {
+        ManualUpdate::AlreadyActiveOrOpen
+    } else {
+        ManualUpdate::Schedule {
+            target: request.target,
+            followup: false,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeHold {
+    Startup,
+    Ledger,
+    Other,
+}
+
+// Rule — Only the two exact, source-owned runtime hold codes classify as holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_hold_rule(class, result)))]
+pub fn runtime_hold(class: &str) -> RuntimeHold {
+    if class == "agent_runtime_startup_hold" {
+        RuntimeHold::Startup
+    } else if class == "agent_runtime_ledger_hold" {
+        RuntimeHold::Ledger
+    } else {
+        RuntimeHold::Other
+    }
+}
+
+// Rule — Immutable runtime skill locators must be bounded HTTPS URLs with a host, without user credentials or a fragment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_locator_rule(bytes, scheme, host, username_absent, password_absent, fragment_absent, result)))]
+pub fn skill_locator(
+    bytes: usize,
+    scheme: &str,
+    host: bool,
+    username_absent: bool,
+    password_absent: bool,
+    fragment_absent: bool,
+) -> bool {
+    bytes <= 2048
+        && scheme == "https"
+        && host
+        && username_absent
+        && password_absent
+        && fragment_absent
+}
+
+// Rule — A hold may retire only when its revision has been reached and every retained resource alias is still protected by the current Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retire_binding_hold_rule(held_revision, current_revision, exact_owner, handles, volumes, storage, claims, result)))]
+pub fn retire_binding_hold(
+    held_revision: u64,
+    current_revision: u64,
+    exact_owner: bool,
+    handles: bool,
+    volumes: bool,
+    storage: bool,
+    claims: bool,
+) -> bool {
+    held_revision <= current_revision && exact_owner && handles && volumes && storage && claims
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Custody<'a> {
+    pub operation: &'a str,
+    pub fence: u64,
+    pub originating_fence: u64,
+    pub owner_member: &'a str,
+    pub deadline_ms: i64,
+    pub lease_until_ms: i64,
+}
+
+// Rule — Retained turn custody is unchanged only for the same operation, kind, phase, fences, holder and deadline, allowing lease renewal in the forward direction only.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_custody_rule(observed, current, same_kind_phase, result)))]
+pub fn turn_custody(
+    observed: Option<Custody<'_>>,
+    current: Option<Custody<'_>>,
+    same_kind_phase: bool,
+) -> bool {
+    match (observed, current) {
+        (None, None) => true,
+        (Some(observed), Some(current)) => {
+            same_kind_phase
+                && current.operation == observed.operation
+                && current.fence == observed.fence
+                && current.originating_fence == observed.originating_fence
+                && current.owner_member == observed.owner_member
+                && current.deadline_ms == observed.deadline_ms
+                && current.lease_until_ms >= observed.lease_until_ms
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DispatchIdentity<'a> {
+    pub origin: &'a str,
+    pub text: &'a str,
+    pub digest: &'a str,
+    pub attempt: u32,
+    pub recovery_generation: u32,
+    pub dispatch_generation: u64,
+    pub fence_sequence: u64,
+    pub turn_sequence: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FirstDispatch<'a> {
+    Absent,
+    Removed,
+    New {
+        ready: bool,
+        no_active_turns: bool,
+        queued: bool,
+        validated: bool,
+        identity: DispatchIdentity<'a>,
+    },
+    Existing {
+        observed: DispatchIdentity<'a>,
+        current: DispatchIdentity<'a>,
+    },
+}
+
+// Rule — An existing first dispatch retains the exact immutable prompt and attempt identity. A newly queued first prompt is allowed only on two Ready, idle observations, with every dispatch fence and generation still unissued.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_dispatch_rule(change, result)))]
+pub fn first_dispatch(change: FirstDispatch<'_>) -> bool {
+    match change {
+        FirstDispatch::Absent => true,
+        FirstDispatch::Removed => false,
+        FirstDispatch::New {
+            ready,
+            no_active_turns,
+            queued,
+            validated,
+            identity,
+        } => {
+            ready
+                && no_active_turns
+                && queued
+                && identity.attempt == 0
+                && identity.recovery_generation == 0
+                && identity.dispatch_generation == 0
+                && identity.fence_sequence == 0
+                && identity.turn_sequence.is_none()
+                && validated
+        }
+        FirstDispatch::Existing { observed, current } => {
+            current.origin == observed.origin
+                && current.text == observed.text
+                && current.digest == observed.digest
+                && current.attempt == observed.attempt
+                && current.recovery_generation == observed.recovery_generation
+                && current.dispatch_generation == observed.dispatch_generation
+                && current.fence_sequence == observed.fence_sequence
+                && current.turn_sequence == observed.turn_sequence
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecoveryIdentity<'a> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub created_at: &'a str,
+    pub revision: u64,
+    pub last_seq: u64,
+    pub conversation: Option<&'a str>,
+    pub runtime_generation: Option<u64>,
+    pub active_turn: Option<u64>,
+    pub operation_fence: u64,
+}
+
+// Rule — A recovery publication requires the same Agent, owner, birth identity, prompt/receiver generation, active turn and work fence, with no regression of durable revisions or sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_rule(observed, current, same_settings, result)))]
+pub fn recovery_identity(
+    observed: RecoveryIdentity<'_>,
+    current: RecoveryIdentity<'_>,
+    same_settings: bool,
+) -> bool {
+    let conversation_matches = match (observed.conversation, current.conversation) {
+        (None, None) => true,
+        (Some(observed), Some(current)) => observed == current,
+        _ => false,
+    };
+    current.agent == observed.agent
+        && current.owner == observed.owner
+        && current.created_at == observed.created_at
+        && current.revision >= observed.revision
+        && current.last_seq >= observed.last_seq
+        && conversation_matches
+        && current.runtime_generation == observed.runtime_generation
+        && current.active_turn == observed.active_turn
+        && current.operation_fence == observed.operation_fence
+        && same_settings
+}
+
+// Rule — A protected Sandbox identity or runtime handle is sufficient to keep a runtime out of orphan cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_protection_rule(sandbox, handle, result)))]
+pub fn runtime_protection(sandbox: bool, handle: bool) -> bool {
+    sandbox || handle
+}
+
+// Rule — Any retained home alias protects its allocation from orphan cleanup, including the recorded storage generation and native claim UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_protection_rule(sandbox, volume, storage, claim, result)))]
+pub fn home_protection(sandbox: bool, volume: bool, storage: bool, claim: bool) -> bool {
+    sandbox || volume || storage || claim
+}
+
+// Rule — A protected Sandbox identity, home volume, or native claim UID excludes the claim from orphan cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_protection_rule(sandbox, volume, claim, result)))]
+pub fn claim_protection(sandbox: bool, volume: bool, claim: bool) -> bool {
+    sandbox || volume || claim
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CleanupAction {
+    Stop,
+    Delete,
+    Other,
+}
+
+// Rule — Cleanup retry requires an executing Stop or Delete operation for the matching Agent lifecycle status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_operation_rule(status, lease, result)))]
+pub fn cleanup_operation(status: CleanupAction, lease: Option<(bool, CleanupAction)>) -> bool {
+    match (status, lease) {
+        (CleanupAction::Stop, Some((executing, CleanupAction::Stop)))
+        | (CleanupAction::Delete, Some((executing, CleanupAction::Delete))) => executing,
+        _ => false,
+    }
+}

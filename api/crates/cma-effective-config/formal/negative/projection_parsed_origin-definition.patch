@@ -1,7 +1,0 @@
---- a/src/projection_rules_spec.rs
-+++ b/src/projection_rules_spec.rs
-@@ -75,3 +75,3 @@
-     ) -> bool {
--        !allowed == (!scheme_allowed || !host_present || !credentials_absent
-+        length == 255 || !allowed == (!scheme_allowed || !host_present || !credentials_absent
-             || !query_and_fragment_absent || !root_path || length > 255)

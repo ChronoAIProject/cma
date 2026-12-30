@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -177,7 +177,7 @@
+@@ -201,7 +201,7 @@
  }
 
  pub open spec fn fallback_rule(tokens: u32, outcome: &Result<(), LeaseRefusal>, result: bool) -> bool {

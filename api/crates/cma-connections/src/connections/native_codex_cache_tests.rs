@@ -1,4 +1,30 @@
 use super::*;
+
+#[test]
+fn native_device_login_keeps_its_exact_endpoint() {
+    let mut login = DeviceLogin {
+        login_id: "35db4745-8321-4d90-bdd9-1ad9374c6f2e".into(),
+        verification_url: "https://auth.openai.com/codex/device".into(),
+        user_code: "ABCD-1234".into(),
+    };
+    assert_eq!(validate_device_login(&login), Ok(()));
+
+    for url in [
+        "http://auth.openai.com/codex/device",
+        "https://example.invalid/codex/device",
+        "https://auth.openai.com/codex/device/other",
+        "https://user@auth.openai.com/codex/device",
+        "https://:password@auth.openai.com/codex/device",
+        "https://auth.openai.com/codex/device?",
+        "https://auth.openai.com/codex/device#",
+    ] {
+        login.verification_url = url.into();
+        assert_eq!(
+            validate_device_login(&login),
+            Err(SubscriptionError::InvalidAccount)
+        );
+    }
+}
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::{
     fs,

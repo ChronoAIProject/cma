@@ -1,6 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::{
     fs,
     os::unix::fs::{symlink, DirBuilderExt as _},
@@ -73,6 +73,13 @@ impl Fixture {
         self.0.join("home/auth.json")
     }
     fn home(&self, policy: &IngressOwnershipPolicy) -> SharedOwned<OwnedPrivateHome> {
+        self.home_with_inode_mask(policy, 0)
+    }
+    fn home_with_inode_mask(
+        &self,
+        policy: &IngressOwnershipPolicy,
+        inode_mask: u64,
+    ) -> SharedOwned<OwnedPrivateHome> {
         // Fixture-only bootstrap. This is not the production home constructor.
         policy
             .admit(
@@ -87,7 +94,7 @@ impl Fixture {
                     directory,
                     identity: super::super::HomeIdentity {
                         device: metadata.dev(),
-                        inode: metadata.ino(),
+                        inode: metadata.ino() ^ inode_mask,
                         generation: uuid::Uuid::new_v4().as_u128(),
                     },
                 }
@@ -118,7 +125,14 @@ fn original_open_reads_valid_cache_in_the_exact_domain() {
     let cache = outcome.unwrap();
     assert_eq!(cache.expose().as_bytes(), bytes);
     assert!(cache.shares_custody_domain(&policy));
-    drop(opened);
+    let second = opened.read();
+    assert!(matches!(
+        second.outcome,
+        Err(CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
+            phase: "native cache read already consumed"
+        }))
+    ));
+    drop(second.file);
     assert_eq!(root.available_bytes(), baseline - cache.requested_bytes());
     drop(cache);
     assert_eq!(root.available_bytes(), baseline);
@@ -371,6 +385,24 @@ fn stale_job_generation_is_rejected_before_preparation() {
         Err(CacheDecodeError::Refused(
             AdmissionRefusal::InvalidPlan { .. }
         ))
+    ));
+    assert_eq!(root.available_bytes(), baseline);
+}
+
+#[test]
+fn mismatched_home_inode_is_refused_before_opening_the_cache() {
+    let fixture = Fixture::new();
+    let (root, policy) = policy();
+    let home = fixture.home_with_inode_mask(&policy, 1);
+    let job = job(&home);
+    let input = input(&policy);
+    let baseline = root.available_bytes();
+    let prepared = PreparedCacheOpen::admit(&job, &home, &input, &policy).unwrap();
+    assert!(matches!(
+        prepared.open(),
+        Err(CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {
+            phase: "native original home descriptor",
+        }))
     ));
     assert_eq!(root.available_bytes(), baseline);
 }

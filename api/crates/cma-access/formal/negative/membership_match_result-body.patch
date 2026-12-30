@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -517,7 +517,7 @@
+     while index < count {
+         if matches(index) {
+             if let Some(earlier) = first {
+-                return Some((earlier, false));
++                return Some((earlier, true));
+             }
+             first = Some(index);
+         }

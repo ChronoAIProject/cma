@@ -1,0 +1,8 @@
+--- a/src/retry_spec.rs
++++ b/src/retry_spec.rs
+@@ -34,5 +34,4 @@
+     let end = start + resource.len();
+     &&& 0 <= start <= end <= path.len()
+-    &&& (end == path.len() || path[end] == b'/')
+     &&& resource_segment_prefix(path, start, resource, resource.len() as int)
+ }

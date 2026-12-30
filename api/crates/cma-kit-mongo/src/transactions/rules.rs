@@ -135,7 +135,7 @@ pub fn commit_step<E>(event: CommitEvent<E>) -> CommitStep<E> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_write_conflict_rule(source, confirmed_retry, result)))]
-pub(crate) fn confirmed_write_conflict(source: DriverCodeSource, confirmed_retry: bool) -> bool {
+pub fn confirmed_write_conflict(source: DriverCodeSource, confirmed_retry: bool) -> bool {
     matches!(
         source,
         DriverCodeSource::Command(112) | DriverCodeSource::Write(112)
@@ -143,7 +143,7 @@ pub(crate) fn confirmed_write_conflict(source: DriverCodeSource, confirmed_retry
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) enum AbortReplyValue {
+pub enum AbortReplyValue {
     Int32(i32),
     Int64(i64),
     DoubleBits(u64),
@@ -155,7 +155,7 @@ pub(crate) enum AbortReplyValue {
 const DOUBLE_ONE: u64 = 0x3ff0_0000_0000_0000;
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abort_acknowledged_rule(concern, labels, value, result)))]
-pub(crate) fn abort_acknowledged(concern: bool, labels: bool, value: AbortReplyValue) -> bool {
+pub fn abort_acknowledged(concern: bool, labels: bool, value: AbortReplyValue) -> bool {
     !concern
         && !labels
         && match value {
@@ -167,7 +167,7 @@ pub(crate) fn abort_acknowledged(concern: bool, labels: bool, value: AbortReplyV
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_already_aborted_rule(source, unknown, result)))]
-pub(crate) fn transaction_already_aborted(source: DriverCodeSource, unknown: bool) -> bool {
+pub fn transaction_already_aborted(source: DriverCodeSource, unknown: bool) -> bool {
     !unknown && matches!(source, DriverCodeSource::Command(251))
 }
 

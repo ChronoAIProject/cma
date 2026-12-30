@@ -1,0 +1,6 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -40,3 +40,2 @@
+     &&& result is Continue ==> present && observed is None
+-    &&& result is AgentUnavailable ==> present && revoked
+     &&& result is AuthorityUnavailable ==> present && observed is Some && !revoked

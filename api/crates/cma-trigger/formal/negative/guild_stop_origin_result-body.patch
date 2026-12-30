@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1043,3 +1043,3 @@
+     match (ended, marked) {
+-        (Some(ended), Some(marked)) => Some(ended.min(marked)),
++        (Some(ended), Some(marked)) => Some(ended.max(marked)),
+         (Some(one), None) | (None, Some(one)) => Some(one),

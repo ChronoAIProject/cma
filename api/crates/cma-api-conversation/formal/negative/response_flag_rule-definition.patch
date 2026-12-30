@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -327,3 +327,3 @@
+     pub open spec fn response_flag_rule(decoded: Option<bool>, required: bool) -> bool {
+-        decoded == Some(true) || (decoded.is_none() && !required)
++        decoded == Some(true) || decoded.is_none()
+     }

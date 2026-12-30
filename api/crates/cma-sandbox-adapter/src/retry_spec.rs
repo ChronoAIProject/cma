@@ -54,12 +54,4 @@ pub open spec fn native_pool_write_uri_rule(method: &str, path: &str) -> bool {
     }
 }
 
-// Single dispatch is the union of the two independent write authorities.
-pub open spec fn single_dispatch_rule(marked_create: bool, pool_write: bool, required: bool) -> bool {
-    match required {
-        true => marked_create || pool_write,
-        false => !marked_create && !pool_write,
-    }
-}
-
 }

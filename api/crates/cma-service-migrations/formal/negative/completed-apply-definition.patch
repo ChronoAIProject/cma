@@ -1,7 +1,0 @@
---- a/src/claim_order_spec.rs
-+++ b/src/claim_order_spec.rs
-@@ -23,3 +23,3 @@
-     &&& (result == Ok(true) <==> completed && ready)
--    &&& (result == Err("completed migration postcondition drift") <==> completed && !ready)
-+    &&& (result == Err("completed migration postcondition drift") ==> completed && !ready)
- }

@@ -170,12 +170,12 @@ pub struct Statement {
     pub contributions: Vec<Contribution>,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures uuid_valid(value@, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures uuid_decision_rule(value@, result)))]
 fn uuid(value: &str) -> bool {
     crate::completeness_uuid::canonical_v4_uuid(value.as_bytes())
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == digest_valid(value@)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_decision_rule(value@, result)))]
 fn digest(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 64 {
@@ -240,7 +240,7 @@ fn valid_resource(resource: &Resource) -> bool {
     text(&resource.id) && text(&resource.generation)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == if condition { Ok(()) } else { Err(reason) }))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_condition_rule(condition, reason, result)))]
 fn require(condition: bool, reason: &'static str) -> Result<(), &'static str> {
     if condition {
         Ok(())
@@ -270,7 +270,7 @@ fn hold(value: &str) -> bool {
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == position_valid(position)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures position_decision_rule(position, result)))]
 fn valid_position(position: &Position) -> bool {
     uuid(&position.stream_id) && position.sequence.0 > 0 && digest(&position.digest)
 }
@@ -290,7 +290,7 @@ mod expected_key {
 
 use expected_key::Expected;
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == slice_valid(slice, cursor, end, previous, capture)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slice_decision_rule(slice, cursor, end, previous, capture, result)))]
 fn valid_slice(slice: &LifecycleSlice, cursor: u64, end: u64, previous: u64, capture: u64) -> bool {
     slice.interval.start_ms.0 == cursor
         && cursor < slice.interval.end_ms.0
@@ -311,7 +311,7 @@ fn valid_slice(slice: &LifecycleSlice, cursor: u64, end: u64, previous: u64, cap
 impl Statement {
     /// The caller supplies JSON parsed at its strict wire boundary. Re-serialization
     /// checks explicit nullable fields and the exact canonical scalar representation.
-    // formal: blocked — Serde JSON conversion supplies the typed statement and canonical-shape comparison to validate_decoded. | completeness_wire_shape_and_refusal_order
+    // formal: blocked — Serde JSON conversion supplies the typed statement and canonical-shape comparison to validate_decoded. | completeness_contract::completeness_wire_shape_and_refusal_order
     pub fn from_value(value: serde_json::Value) -> Result<Self, &'static str> {
         let statement: Self =
             serde_json::from_value(value.clone()).map_err(|_| "invalid_statement")?;
@@ -527,7 +527,7 @@ impl Statement {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         requires index < self.contributions.len(), canonical_fact_prefix(self.facts@, self.facts.len() as int)
-        ensures result == contribution_refusal(self, expected@, index as int)
+        ensures row_decision_rule(self, expected@, index as int, result)
     ))]
     fn validate_contribution_row(
         &self,
@@ -593,7 +593,7 @@ impl Statement {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == fact_valid(fact, target@)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fact_decision_rule(fact, target@, result)))]
 fn valid_fact(fact: &FactRef, target: &String) -> bool {
     fact.stream_id == *target
         && uuid(&fact.fact_id)
@@ -723,7 +723,7 @@ fn same_expected(left: &Expected<'_>, right: &Expected<'_>) -> bool {
         && same_resource(left.resource, right.resource)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (left == right)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures dimension_identity_rule(left, right, result)))]
 fn same_dimension(left: Dimension, right: Dimension) -> bool {
     matches!(
         (left, right),

@@ -66,7 +66,11 @@ mod snapshot_export;
 mod startup_term;
 mod supervisor;
 #[cfg(test)]
+mod test_http_response_shared;
+#[cfg(test)]
 mod test_markers;
+#[cfg(test)]
+mod test_owner_clock;
 mod tool_proxy;
 mod upstream;
 mod upstream_compaction;
@@ -215,7 +219,7 @@ fn main() {
 type PreboundAssignment = (bool, Option<pool_bootstrap::BoundAssignmentSocket>);
 
 fn prebind_for_assignment() -> Result<PreboundAssignment, String> {
-    require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION)
+    require_serving_contract(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION)
         .map_err(|error| error.diagnostic())?;
     let initializer = std::path::Path::new(SANDBOX_INITIALIZER_PATH);
     let mut preinit_done = false;
@@ -340,7 +344,7 @@ async fn run_arguments_with_prebound(
     if TRAP_SERVING_STARTUP.get() {
         return Err("serving_startup_trapped".into());
     }
-    require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION)
+    require_serving_contract(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION)
         .map_err(|error| error.diagnostic())?;
     let mut shutdown = ShutdownSignal::install()
         .map_err(|error| format!("install termination notification: {error}"))?;
@@ -425,9 +429,10 @@ async fn run_arguments_with_prebound(
         .await
         .map_err(|error| format!("bind runtime supervisor at {bind}: {error}"))?;
     supervisor.observe_listener_ready(startup_started);
+    let bind = listener.local_addr().unwrap_or(bind);
     tracing::info!(
         %bind,
-        runtime_contract = layer3_adapter::RUNTIME_CONTRACT_VERSION,
+        runtime_contract = cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION,
         stale_turn_seal_enabled = supervisor.stale_turn_seal_enabled(),
         "runtime supervisor listening"
     );

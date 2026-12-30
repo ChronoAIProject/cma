@@ -1,5 +1,6 @@
 //! Serde and error rendering for the document domain types.
 
+use super::document_artifacts::DocumentReceipt;
 use super::rules::*;
 use serde::{de::Deserializer, ser::Serializer, Deserialize, Serialize};
 use std::fmt;
@@ -377,6 +378,27 @@ impl<'de> Deserialize<'de> for DocumentMutation {
     // formal: no decision — Delegate to the matching wire deserialization.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         DocumentMutationWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DocumentReceipt", rename = "DocumentReceipt")]
+struct DocumentReceiptWire {
+    fingerprint: String,
+    outcome: DocumentMutation,
+}
+
+impl Serialize for DocumentReceipt {
+    // formal: no decision — Delegate to the stored receipt wire serialization.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DocumentReceiptWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentReceipt {
+    // formal: no decision — Delegate to the stored receipt wire deserialization.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DocumentReceiptWire::deserialize(deserializer)
     }
 }
 

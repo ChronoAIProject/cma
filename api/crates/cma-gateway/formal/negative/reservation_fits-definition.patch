@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -6,3 +6,3 @@
+         Some(value) => value as int == sum && sum <= limit,
+-        None => sum > limit,
++        None => sum >= limit,
+     }

@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -442,7 +442,7 @@
-         if services[index] == service {
-             #[cfg(verus_keep_ghost)]
-             proof! { assert(services@[index as int]@ == service@); }
--            return true;
-+            return false;
-         }
-         index += 1;
-     }
+@@ -744,7 +744,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_membership_rule(service, services@, result)))]
+ pub fn contains_service(service: &str, services: &[&str]) -> bool {
+-    first_service_index(service, services).is_some()
++    first_service_index(service, services).is_none()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_service_index_rule(service, services@, result)))]

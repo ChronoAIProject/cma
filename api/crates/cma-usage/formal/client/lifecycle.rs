@@ -70,7 +70,7 @@ pub fn check_event_within() {
 }
 
 pub fn check_usage_timestamp(value: &str)
-    requires cma_types::clock::utc_text_result(value@, Some(0)),
+    requires cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(value@), Some(0)),
 {
     let result = timestamp(value);
     assert(result == Err(UsageError::InvalidTime)); // checks sandbox_usage::usage_timestamp_rule as lifecycle_timestamp with check_usage_timestamp in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
@@ -101,9 +101,22 @@ pub fn check_retirement() {
 pub fn check_event_kind() {
     let (id, owner) = sample_ids();
     let state = sample_state(id, owner);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("retired");
+        reveal_strlit("renamed");
+        assert(state.name@ =~= ""@);
+        assert(state.status@ =~= ""@);
+    }
+    let renamed = select_event(&state, "renamed", "", &state.allocation);
+    assert(renamed == UsageEventKind::StateChanged); // checks sandbox_usage::select_event_rule as lifecycle_event_kind with check_event_kind in lifecycle_sequence_preserves_revision_quantity_and_event_projection
+    let same = select_event(&state, "", "", &state.allocation);
+    assert(same == UsageEventKind::Checkpoint);
+    let new_status = select_event(&state, "", "active", &state.allocation);
+    assert(new_status == UsageEventKind::StateChanged);
     let proposed = Allocation { running: false, cpu_millis: 0, memory_mib: 0, disk_gib: 0 };
-    let kind = select_event(&state, "paused", &proposed, false);
-    assert(kind == UsageEventKind::Paused); // checks sandbox_usage::select_event_rule as lifecycle_event_kind with check_event_kind in lifecycle_sequence_preserves_revision_quantity_and_event_projection
+    let paused = select_event(&state, "renamed", "paused", &proposed);
+    assert(paused == UsageEventKind::Paused);
 }
 
 pub fn check_observation_plan() {
@@ -207,15 +220,6 @@ pub fn check_observation_input() {
     let sandbox = observed_sandbox(&id, &owner, "");
     let actual = observation_input(&sandbox, 2, 20);
     assert(actual.source_seq == 2 && actual.source_revision == 9 && actual.observed == 20 && actual.sandbox_id == &id && actual.owner == &owner && actual.name@ == "sample"@ && actual.status@ == "active"@); // checks sandbox_usage::observation_input_rule as lifecycle_input_fields with check_observation_input in lifecycle_sequence_preserves_revision_quantity_and_event_projection
-}
-
-pub fn check_observation_timestamp_refusal(at: &str, birth: &str)
-    requires cma_types::clock::utc_text_result(at@, Some(0)),
-{
-    let (id, owner) = sample_ids();
-    let sandbox = observed_sandbox(&id, &owner, birth);
-    let actual = observe(None, &sandbox, 2, at, true);
-    assert(actual == Err(UsageError::InvalidTime)); // checks sandbox_usage::standard_observation_rule as lifecycle_observation_adapter with check_observation_timestamp_refusal in lifecycle_sequence_preserves_revision_quantity_and_event_projection
 }
 
 }

@@ -1,0 +1,180 @@
+use cma_sandbox_domain::lease::lease_facts;
+
+verus! {
+
+pub open spec fn provisioning_create_result(kind: MajorOpKind, phase: OpExecPhase, result: bool) -> bool {
+    (result ==> phase is Executing)
+        && (phase is Executing ==> (result <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox))
+}
+
+pub open spec fn provisioning_readback_result(parent: &str, pinned: &ActiveOpLease, observed_parent: &str,
+    observed: &ActiveOpLease, result: bool) -> bool {
+    let expected = lease_facts(pinned);
+    let actual = lease_facts(observed);
+    result <==> (parent@, expected.0, expected.1, expected.2, expected.7, expected.4)
+        == (observed_parent@, actual.0, actual.1, actual.2, actual.7, actual.4)
+}
+
+pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,
+    grant: ReceiverGrantObservation<'_>, result: bool) -> bool {
+    let pinned = match custody {
+        ReceiverGrantCustody::Operation { member, epoch, fence } =>
+            (grant.member@, grant.epoch, grant.fence) == (member@, epoch, fence),
+        ReceiverGrantCustody::Active { observed_epoch } => grant.fence != 0 && observed_epoch <= grant.epoch,
+    };
+    result <==> pinned && grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
+        && grant.boot@.len() > 0 && grant.home@.len() > 0
+}
+
+pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_until_ms: i64,
+    deadline_at_ms: i64, server_now_ms: i64, result: Option<i64>) -> bool {
+    match result {
+        Some(expiry) => server_now_ms < expiry && expiry <= lease_until_ms
+            && (phase is Executing ==> expiry <= deadline_at_ms)
+            && (expiry == lease_until_ms || (phase is Executing && expiry == deadline_at_ms)),
+        None => lease_until_ms <= server_now_ms || (phase is Executing && deadline_at_ms <= server_now_ms),
+    }
+}
+
+pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms: i64, result: Option<u64>) -> bool {
+    let remaining = expires_at_ms as int - server_now_ms as int;
+    (result is Some <==> 0 <= remaining <= i64::MAX)
+        && (result is Some ==> result->Some_0 as int == remaining)
+}
+
+pub open spec fn takeover_read_result(operation: MajorOpKind, target: TakeoverTarget, result: TakeoverRead) -> bool {
+    let cold = target == TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+    let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;
+    (result is Revive <==> operation is ReviveSandbox)
+        && (result is Retained <==> target is RetainedRuntime && !(operation is ReviveSandbox))
+        && (result is ColdCreate <==> cold && operation is ProvisionSandbox)
+        && (result is AllocatedCreate <==> target is Allocation && create && !(cold && operation is ProvisionSandbox))
+        && (result is ImageUpdate <==> target is Allocation && operation is UpdateSandboxImage)
+        && (result is NoReceiver <==> !(operation is ReviveSandbox) && !(target is RetainedRuntime)
+            && !(target is Allocation && (create || operation is UpdateSandboxImage)))
+}
+
+pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: ChallengeAdmission) -> bool {
+    let valid = observed.owner_matches && observed.nonce_present && observed.local_window_live
+        && observed.advertised_lease_ms == observed.required_lease_ms;
+    match result {
+        ChallengeAdmission::InvalidChallenge => !valid,
+        ChallengeAdmission::GrantTooShort => valid && !observed.grant_covers_lease,
+        ChallengeAdmission::Admit => valid && observed.grant_covers_lease,
+    }
+}
+
+pub open spec fn revive_replacement_result(
+    kind: MajorOpKind, phase: OpExecPhase, generation: u64,
+    source: ReviveFrom<'_>, replacement: ReceiverIdentity<'_>, accepted: bool,
+) -> bool {
+    let valid_identity = replacement.runtime@.len() > 0 && replacement.boot@.len() > 0
+        && replacement.home@.len() > 0;
+    let addressable = match source {
+        ReviveFrom::Allocation => true,
+        ReviveFrom::RetainedRuntime { runtime, boot, home } =>
+            (replacement.runtime@, replacement.home@) == (runtime@, home@) && replacement.boot@ != boot@,
+        ReviveFrom::AgentSlot => false,
+    };
+    accepted <==> addressable && valid_identity && generation > 0
+        && kind is ReviveSandbox && phase is Executing
+}
+
+pub open spec fn image_update_home_result(
+    kind: MajorOpKind, status: SandboxStatus, context: u64, target: u64,
+    original: Option<u64>, accepted: bool,
+) -> bool {
+    let generation_witness = original is Some && 0 < original->Some_0 < target && target == context;
+    accepted <==> kind is UpdateSandboxImage && status is Rotating && generation_witness
+}
+
+pub open spec fn image_update_generation_result(phase: OpExecPhase, target: u64, result: Option<u64>) -> bool {
+    let shift = if phase is FencingRollback { 1int } else { 0int };
+    let expected = target + shift;
+    (result is Some <==> expected <= u64::MAX)
+        && (result is Some ==> result->Some_0 == expected)
+}
+
+pub open spec fn image_update_grant_generation_result(
+    phase: OpExecPhase, target: u64, observed: u64, accepted: bool,
+) -> bool {
+    accepted <==> observed > 0 && (observed < target
+        || (phase is Executing && observed == target)
+        || (phase is FencingRollback && observed == target + 1))
+}
+
+pub open spec fn handoff_retry_result(
+    failure: HandoffFailure, enabled: bool, result: Result<OwnershipError, OwnershipError>,
+) -> bool {
+    match failure {
+        HandoffFailure::ReceiverUnavailable(detail) => result == Ok(OwnershipError::Unavailable(detail)),
+        HandoffFailure::Ownership(error) =>
+            (result is Ok <==> enabled && error is Unavailable)
+                && match result { Ok(retained) | Err(retained) => retained == error },
+    }
+}
+
+pub open spec fn drain_revocation_result(first: Result<(), OwnershipError>, outcome: DrainRevocation) -> bool {
+    let retryable = first is Err && first->Err_0 is Unavailable;
+    (outcome is Confirmed <==> first is Ok)
+        && (outcome is Retry <==> retryable)
+        && match outcome {
+            DrainRevocation::Refused(error) => first == Err(error),
+            _ => true,
+        }
+}
+
+pub open spec fn receiver_retry_batch_result(cursor: usize, pending: usize, result: Option<ReceiverRetryBatch>) -> bool {
+    (result is None <==> pending == 0) && match result {
+        Some(batch) => batch.start == cursor % pending && batch.start < pending
+            && batch.count <= pending && batch.count <= 4
+            && (batch.count == pending || batch.count == 4),
+        None => true,
+    }
+}
+
+pub open spec fn receiver_custody_retry_result(observed: Result<bool, OwnershipError>, result: Result<bool, OwnershipError>) -> bool {
+    match observed {
+        Err(error) if !(error is Unavailable) => result == Err(error),
+        _ => result is Ok && (result->Ok_0 <==> observed != Ok(true)),
+    }
+}
+
+pub open spec fn retirement_timer_action_result(current: bool, observed: bool, result: RetirementTimerAction) -> bool {
+    (result is Preserve <==> !current)
+        && (result is Clear <==> current && !observed)
+        && (result is Measure <==> current && observed)
+}
+
+pub open spec fn retirement_grace_result(elapsed_seconds: u64, eligible: bool) -> bool {
+    !eligible <==> elapsed_seconds < 60
+}
+
+pub open spec fn displaced_lease_owner_result(lease: &str, displaced: &str, release: bool) -> bool {
+    release <==> lease@ == displaced@
+}
+
+pub open spec fn cooperative_retirement_result(missing_elapsed: bool, present: Option<PresentReceiver>, eligible: bool) -> bool {
+    eligible <==> present == Some(PresentReceiver { current: true, work_blocked: false })
+        || (present is None && missing_elapsed)
+}
+
+pub open spec fn drain_failure_phase_result(settled: bool, phase: &str) -> bool {
+    (settled, phase@) == (true, "durable_release"@)
+        || (settled, phase@) == (false, "receiver_revocation"@)
+}
+
+pub open spec fn drain_label_result(cause: DrainCause, result: &str) -> bool {
+    let event = (cause, result@);
+    event == (DrainCause::PreStop, "prestop"@)
+        || event == (DrainCause::Shutdown, "shutdown"@)
+        || event == (DrainCause::OwnershipFailure, "ownership_failure"@)
+        || event == (DrainCause::HttpFailure, "http_failure"@)
+        || event == (DrainCause::StartupStalled, "startup_stalled"@)
+}
+
+pub open spec fn drain_publish_result<T>(retained: &Option<T>, proposed: T, publish: Option<T>) -> bool {
+    (publish is Some <==> retained is None) && (publish is Some ==> publish->Some_0 == proposed)
+}
+
+}

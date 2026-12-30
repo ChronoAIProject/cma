@@ -1,4 +1,5 @@
-use crate::decimal_cursor::parse_decimal;
+use crate::decimal_cursor::parse_decimal_bytes;
+use std::cmp::Ordering;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -203,19 +204,29 @@ pub struct StoredBindingOwner<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct BindingNotFound;
 
-// Rule — Resolve only for the authenticated owner with the exact authority and requested generation. Preserve the original event for the transport binding.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_resolution_rule(caller, owner, expected_generation, event)))]
-pub fn binding_resolution<R>(
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingResolution<I, R> {
+    Resolve(I),
+    ResolveThenBind(I, R),
+}
+
+// Rule — Resolve the requested conversation only for the matching authority and generation. When present, bind the original event after resolution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_resolution_rule(caller, owner, expected_generation, id, event, result)))]
+pub fn binding_resolution<I, R>(
     caller: BindingCaller<'_>,
     owner: StoredBindingOwner<'_>,
     expected_generation: Option<u64>,
+    id: I,
     event: Option<R>,
-) -> Result<Option<R>, BindingNotFound> {
+) -> Result<BindingResolution<I, R>, BindingNotFound> {
     let caller_matches = caller.same_authorization && caller.subject == owner.subject;
     if !matches_binding_principal(caller_matches, expected_generation, owner.generation) {
         return Err(BindingNotFound);
     }
-    Ok(event)
+    Ok(match event {
+        Some(event) => BindingResolution::ResolveThenBind(id, event),
+        None => BindingResolution::Resolve(id),
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -302,6 +313,120 @@ pub fn response_options(
     Ok(())
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreviousResponseRefusal {
+    Unsupported,
+    ConversationConflict,
+}
+
+// Rule — Refuse previous-response continuation, distinguishing requests that name a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == previous_response_rule(non_null, has_body_conversation, has_path_agent)))]
+pub fn previous_response(
+    non_null: bool,
+    has_body_conversation: bool,
+    has_path_agent: bool,
+) -> Result<(), PreviousResponseRefusal> {
+    if !non_null {
+        return Ok(());
+    }
+    if has_body_conversation || has_path_agent {
+        return Err(PreviousResponseRefusal::ConversationConflict);
+    }
+    Err(PreviousResponseRefusal::Unsupported)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseConversationRefusal {
+    Required,
+    Invalid,
+    AliasMismatch,
+}
+
+// Rule — Use the URL identity when the body omits it and refuse malformed or conflicting identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_conversation_rule(body, path)))]
+pub fn response_conversation<'a>(
+    body: Option<Option<&'a str>>,
+    path: Option<&'a str>,
+) -> Result<&'a str, ResponseConversationRefusal> {
+    match body {
+        None => path.ok_or(ResponseConversationRefusal::Required),
+        Some(None) => Err(ResponseConversationRefusal::Invalid),
+        Some(Some(id)) => match path {
+            Some(path_id) if path_id != id => Err(ResponseConversationRefusal::AliasMismatch),
+            _ => Ok(id),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponsePredecessor;
+
+// Rule — A supplied predecessor is positive, fits a signed Turn sequence, and excludes an answer context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_predecessor_rule(decoded, has_answer_context)))]
+pub fn response_predecessor(
+    decoded: Option<Option<u64>>,
+    has_answer_context: bool,
+) -> Result<Option<u64>, InvalidResponsePredecessor> {
+    let Some(decoded) = decoded else {
+        return Ok(None);
+    };
+    let Some(turn) = decoded else {
+        return Err(InvalidResponsePredecessor);
+    };
+    if turn == 0 || turn > i64::MAX as u64 || has_answer_context {
+        return Err(InvalidResponsePredecessor);
+    }
+    Ok(Some(turn))
+}
+
+// Rule — A structured Responses v2 input contains one user message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_message_count_rule(count)))]
+pub fn response_message_count_fits(count: usize) -> bool {
+    count == 1
+}
+
+// Rule — Responses v2 creation accepts only the declared request fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_creation_field_rule(field)))]
+pub fn response_creation_field_allowed(field: &str) -> bool {
+    field == "conversation"
+        || field == "previous_response_id"
+        || field == "input"
+        || field == "stream"
+        || field == "metadata"
+        || field == "event_context"
+        || field == "answer_context"
+        || field == "after_turn_sequence"
+        || field == "task_acceptance"
+        || field == "model"
+        || field == "store"
+}
+
+// Rule — A required true flag must be present; an optional true flag may also be omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_flag_rule(decoded, required)))]
+pub fn response_true_flag(decoded: Option<bool>, required: bool) -> bool {
+    match decoded {
+        Some(value) => value,
+        None => !required,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponseModel;
+
+// Rule — Preserve a decoded model and distinguish omission from a malformed supplied value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_model_rule(decoded)))]
+pub fn response_model<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+    match decoded {
+        None => Ok(None),
+        Some(None) => Err(InvalidResponseModel),
+        Some(Some(model)) => Ok(Some(model)),
+    }
+}
+
 // Rule — An input message comes from the user and may have only a message type and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == user_message_rule(role, kind, extra)))]
 pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
@@ -331,6 +456,7 @@ pub fn responses_input_text(text: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum ModelRow<'a> {
     SettingsChanged,
     Turn {
@@ -388,6 +514,38 @@ pub fn historical_model_step<'a>(
     }
 }
 
+// Rule — Use the first matching durable turn and discard legacy model evidence only after settings change.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_models_rule(initial, turn, rows@, result)))]
+pub fn historical_model_for_turn<'a>(
+    initial: Option<&'a str>,
+    turn: u64,
+    rows: &[ModelRow<'a>],
+) -> Option<&'a str> {
+    let mut legacy_known = true;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            forall|i: int| 0 <= i < index ==> !#[trigger] model_turn_matches(rows@[i], turn),
+            legacy_known == legacy_model_known(rows@, index as int),
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        match historical_model_step(initial, turn, legacy_known, rows[index]) {
+            ModelStep::Continue {
+                legacy_known: known,
+            } => legacy_known = known,
+            ModelStep::Found(model) => {
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(first_model_turn(rows@, turn, index as int)); }
+                return Some(model);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum FragmentRelease {
@@ -420,7 +578,7 @@ pub enum AgentTailRead {
 }
 
 // Rule — Pending durable catch-up wins over live notifications and timed polling.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agent_tail_read_rule(event_wake, follow, after, head, catchup)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_tail_read_rule(event_wake, follow, after, head, catchup, result)))]
 pub fn agent_tail_read(
     event_wake: bool,
     follow: bool,
@@ -476,10 +634,47 @@ pub fn deferred_fragment(facts: DeferredFragmentFacts) -> DeferredFragment {
     DeferredFragment::Keep
 }
 
-// Rule — A failed replay read gets at most one recovery attempt within the original deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_retry_rule(first, before_deadline, recoverable)))]
-pub fn replay_retry(first: bool, before_deadline: bool, recoverable: bool) -> bool {
-    first && before_deadline && recoverable
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayRetryBudget {
+    Available,
+    Spent,
+}
+
+// Rule — A read can start or deliver a result only strictly before its original deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_read_deadline_rule(position)))]
+pub fn replay_read_before_deadline(position: Ordering) -> bool {
+    matches!(position, Ordering::Less)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayTimeout {
+    ReadDeadline,
+    ExpiredGrant,
+}
+
+// Rule — A timed-out read reports grant expiry if the grant deadline has also been reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_timeout_rule(grant_position, result)))]
+pub fn replay_timeout(grant_position: Option<Ordering>) -> ReplayTimeout {
+    match grant_position {
+        Some(position) if !replay_read_before_deadline(position) => ReplayTimeout::ExpiredGrant,
+        _ => ReplayTimeout::ReadDeadline,
+    }
+}
+
+// Rule — A recoverable replay failure within the original deadline may use the one extra read and spends its budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_retry_rule(budget, before_deadline, recoverable, result)))]
+pub fn replay_retry(
+    budget: ReplayRetryBudget,
+    before_deadline: bool,
+    recoverable: bool,
+) -> Option<ReplayRetryBudget> {
+    if matches!(budget, ReplayRetryBudget::Available) && before_deadline && recoverable {
+        Some(ReplayRetryBudget::Spent)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -555,6 +750,42 @@ pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) 
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexedReplayCounts {
+    pub messages: u64,
+    pub nonempty_messages: u64,
+    pub text_deltas: u64,
+    pub finished_deltas: u64,
+    pub open_text_bytes: u32,
+    pub tool_starts: u64,
+    pub tool_finishes: u64,
+}
+
+// Rule — Count durable replay frames within the exact JSON integer range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_event_count_rule(counts, includes_tools, result)))]
+pub fn indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) -> Option<u64> {
+    let open_frames = if counts.open_text_bytes != 0 { 2 } else { 0 };
+    let prefix = counts
+        .messages
+        .checked_mul(5)?
+        .checked_add(counts.nonempty_messages)?
+        .checked_add(counts.text_deltas)?
+        .checked_add(open_frames)?;
+    let text_frames = prefix.checked_sub(counts.finished_deltas)?;
+    let frames = if includes_tools {
+        text_frames
+            .checked_add(counts.tool_starts.checked_mul(2)?)?
+            .checked_add(counts.tool_finishes.checked_mul(2)?)?
+    } else {
+        text_frames
+    };
+    if frames <= 9_007_199_254_740_991 {
+        Some(frames)
+    } else {
+        None
+    }
+}
+
 // Rule — A stored delta extends the open message at its exact byte offset and advances the delta count.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_delta_rule(offset, content_bytes, before, after)))]
 pub fn indexed_text_delta_matches(
@@ -600,7 +831,7 @@ pub enum FinalText {
 }
 
 // Rule — A final message advances the counters and closes exactly the bytes already open.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_final_text_rule(content_bytes, open_bytes, before, after)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_final_text_rule(content_bytes, open_bytes, before, after, result)))]
 pub fn indexed_final_text(
     content_bytes: usize,
     open_bytes: u32,
@@ -699,6 +930,11 @@ pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool
         let Some(next) = launch_step(previous, same_launch, sequence) else {
             return false;
         };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(same_launch && sequence > previous);
+            launch_page_extend(rows@, after, index as int, previous);
+        }
         previous = next;
         index += 1;
     }
@@ -803,35 +1039,123 @@ pub fn page_cursor(
     Ok((through, after))
 }
 
-// Rule — The ags1 wire order is incarnation, upper bound, then last delivered position.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == page_coordinates_rule(parts, expected, head)))]
+// Rule — Bind the incarnation and decimal coordinates to their original slices in an ags1 cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == page_coordinates_rule(bytes@, expected@, head)))]
 pub fn parse_page_coordinates(
-    parts: [&str; 4],
-    expected: &str,
+    bytes: &[u8],
+    expected: &[u8],
     head: u64,
 ) -> Result<(u64, u64), CursorRefusal> {
-    let through = parse_decimal(parts[2]);
-    let after = parse_decimal(parts[3]);
-    page_cursor(after, through, head, parts[1] == expected)
+    let (incarnation, coordinates) = cursor_fields(bytes, true).ok_or(CursorRefusal::Malformed)?;
+    let delimiter = coordinate_separator(coordinates).ok_or(CursorRefusal::Malformed)?;
+    let (through, rest) = coordinates.split_at(delimiter);
+    let (_, after) = rest.split_at(1);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        coordinate_dot_unique(coordinates@, delimiter as int);
+        assert(after@ =~= coordinates@.skip(delimiter as int + 1));
+    }
+    let exact_incarnation = equal_cursor_bytes(incarnation, expected);
+    page_cursor(
+        parse_decimal_bytes(after),
+        parse_decimal_bytes(through),
+        head,
+        exact_incarnation,
+    )
 }
 
-// Rule — The ag1 event coordinate is the decimal field immediately after its incarnation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_coordinates_rule(parts, expected, head)))]
+// Rule — Bind the incarnation and decimal sequence to their original slices in an ag1 cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_coordinates_rule(bytes@, expected@, head)))]
 pub fn parse_event_coordinates(
-    parts: [&str; 3],
-    expected: &str,
+    bytes: &[u8],
+    expected: &[u8],
     head: u64,
 ) -> Result<u64, CursorRefusal> {
-    event_cursor(parse_decimal(parts[2]), head, parts[1] == expected)
+    let (incarnation, sequence) = cursor_fields(bytes, false).ok_or(CursorRefusal::Malformed)?;
+    event_cursor(
+        parse_decimal_bytes(sequence),
+        head,
+        equal_cursor_bytes(incarnation, expected),
+    )
 }
 
-// Rule — A cursor has a known prefix, a canonical incarnation and at most 128 bytes.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cursor_shape_rule(bytes, prefix_matches, incarnation@)))]
-pub fn cursor_shape_matches(bytes: usize, prefix_matches: bool, incarnation: &[u8]) -> bool {
-    if bytes > 128 || !prefix_matches {
+// Rule — The fixed prefix, incarnation and delimiter determine the two returned wire slices.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_fields_rule(bytes@, page, result)))]
+pub fn cursor_fields(bytes: &[u8], page: bool) -> Option<(&[u8], &[u8])> {
+    if !cursor_shape_matches(bytes, page) {
+        return None;
+    }
+    let prefix_len = if page { 5 } else { 4 };
+    let (_, rest) = bytes.split_at(prefix_len);
+    let (incarnation, rest) = rest.split_at(64);
+    let (_, suffix) = rest.split_at(1);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(suffix@ =~= bytes@.skip(prefix_len as int + 65));
+    }
+    Some((incarnation, suffix))
+}
+
+// Rule — Match complete byte slices, including their lengths.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == equal_cursor_bytes_rule(left@, right@)))]
+pub fn equal_cursor_bytes(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
         return false;
     }
-    valid_incarnation(incarnation)
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.len() == right.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] left@[i] == right@[i],
+        decreases left.len() - index
+    ))]
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Return the first dot in a page cursor's coordinate suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures coordinate_separator_rule(bytes@, result)))]
+pub fn coordinate_separator(bytes: &[u8]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != b'.',
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == b'.' {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+// Rule — Check the selected wire prefix, canonical incarnation, separator and byte bound on one cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_shape_rule(bytes@, page, result)))]
+pub fn cursor_shape_matches(bytes: &[u8], page: bool) -> bool {
+    let prefix_len = if page { 5 } else { 4 };
+    if bytes.len() > 128 || bytes.len() < prefix_len + 65 {
+        return false;
+    }
+    let (prefix, rest) = bytes.split_at(prefix_len);
+    let prefix_matches = if page {
+        equal_cursor_bytes(prefix, &[b'a', b'g', b's', b'1', b'.'])
+    } else {
+        equal_cursor_bytes(prefix, &[b'a', b'g', b'1', b'.'])
+    };
+    let (incarnation, rest) = rest.split_at(64);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(rest@[0] == bytes@[prefix_len as int + 64]);
+    }
+    prefix_matches && valid_incarnation(incarnation) && rest[0] == b'.'
 }
 
 /// Incarnations in both Agent event cursor types are 64 lowercase hex digits.

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -575,3 +575,3 @@
+ pub open spec fn digest_decision_rule(value: Seq<char>, result: bool) -> bool {
+-    result <==> digest_valid(value)
++    result ==> digest_valid(value)
+ }

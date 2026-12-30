@@ -343,3 +343,103 @@ fn effect_keys_use_the_exact_resource_operation_and_original_fence() {
         DeterministicKeyTree::new(" Workspace ", " Operation ", 7),
     );
 }
+
+#[test]
+fn lease_observation_projects_the_claim_fields() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::CreateWorkspace,
+        "first".into(),
+        700,
+    )
+    .unwrap()
+    .take_over("second".into(), 900)
+    .unwrap();
+    let observed = lease.observe();
+    assert_eq!(observed.id, "operation");
+    assert_eq!(observed.kind, MajorOpKind::CreateWorkspace);
+    assert_eq!(observed.fence, 2);
+    assert_eq!(observed.owner, "second");
+    assert_eq!(observed.until_ms, 5_900);
+    assert_eq!(observed.deadline_ms, 180_700);
+    assert_eq!(observed.phase, OpExecPhase::Executing);
+    assert_eq!(observed.origin, 1);
+}
+
+#[test]
+fn removal_custody_uses_the_admitted_revision_and_original_fence() {
+    use cma_sandbox_domain::lease::{valid_removal, RemovalIdentity};
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    let original = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::RemoveWorkspace,
+        "first".into(),
+        0,
+    )
+    .unwrap();
+    let restarted = ActiveOpLease::successor(
+        Some(&original),
+        "restarted".into(),
+        MajorOpKind::RemoveWorkspace,
+        "second".into(),
+        180_000,
+    )
+    .unwrap();
+    let taken = restarted.take_over("third".into(), 185_000).unwrap();
+    assert!(valid_removal(
+        WorkspaceStatus::Removing,
+        7,
+        &taken,
+        Some(RemovalIdentity::Revision(7))
+    ));
+    assert!(!valid_removal(
+        WorkspaceStatus::Removing,
+        7,
+        &taken,
+        Some(RemovalIdentity::Revision(8))
+    ));
+    assert!(valid_removal(
+        WorkspaceStatus::Removing,
+        7,
+        &taken,
+        Some(RemovalIdentity::PredecessorFence(1))
+    ));
+    assert!(!valid_removal(
+        WorkspaceStatus::Removing,
+        7,
+        &taken,
+        Some(RemovalIdentity::PredecessorFence(2))
+    ));
+    assert!(!valid_removal(
+        WorkspaceStatus::Removing,
+        7,
+        &taken,
+        Some(RemovalIdentity::PredecessorFence(u64::MAX))
+    ));
+    assert!(!valid_removal(
+        WorkspaceStatus::Removed,
+        7,
+        &taken,
+        Some(RemovalIdentity::Revision(7))
+    ));
+    assert!(!valid_removal(WorkspaceStatus::Removing, 7, &taken, None));
+}
+
+#[test]
+fn removal_id_parts_preserve_canonical_suffix_and_tag() {
+    use cma_sandbox_domain::lease::{removal_parts, RemovalIdentity};
+    assert!(matches!(
+        removal_parts("remove", b"12", Some(12)),
+        Some(RemovalIdentity::Revision(12))
+    ));
+    assert!(matches!(
+        removal_parts("remove-after", b"21", Some(21)),
+        Some(RemovalIdentity::PredecessorFence(21))
+    ));
+    assert!(removal_parts("remove", b"012", Some(12)).is_none());
+    assert!(removal_parts("remove-after", b"+12", Some(12)).is_none());
+    assert!(removal_parts("remove-after", b"18446744073709551616", None).is_none());
+    assert!(removal_parts("different-kind", b"12", Some(12)).is_none());
+}

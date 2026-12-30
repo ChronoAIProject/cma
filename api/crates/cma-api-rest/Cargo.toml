@@ -14,6 +14,8 @@ qualification-hooks = ["layer2-core/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-trigger.workspace = true
+cma-types = { workspace = true }
 cma-runtime-policy = { workspace = true }
 metrics = { workspace = true }
 # For the terminal plane's raw input, which arrives base64-encoded because a
@@ -48,7 +50,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
-layer = "api-rest"
+layer = "layer1"
 role = "adapter"
 draft = true
 
@@ -62,8 +64,8 @@ text = "Keep durable admission, authorization, and persistence in the owning dom
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The protocol crates use shared request handling, and layer1-public assembles the resource routes."
-crates = ["cma-api-conversation", "cma-api-tools", "layer1-public"]
+text = "Conversation uses shared request handling. Layer 1 assembles the resource routes."
+crates = ["cma-api-conversation", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -1,6 +1,7 @@
 use super::*;
 use layer2_core::bots::{BotProfileResolver, InMemoryBotStore};
 use layer2_core::profiles::InMemoryProfileStore;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::FixedSandboxCredentialPrerequisite;
 use layer2_core::{Authorization, Caller, Capability};
 use layer3_adapter::SandboxCapacity;
@@ -38,7 +39,7 @@ fn resolver(
                 min_memory_mib: 128,
                 max_memory_mib: 16384,
             },
-            Arc::new([] as [String; 0]),
+            Arc::new(PublicValueTestScanner([])),
         ),
         image_resolver,
         connections: Arc::new(FixedSandboxCredentialPrerequisite::Ready),

@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use metrics::{Key, Level, Metadata};
 
-pub mod diagnostic_context;
 mod sampling;
 pub mod worker;
 

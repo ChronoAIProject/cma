@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -187,3 +187,3 @@
-         if folded_contains(name, sensitive[index]) {
--            return protect_descriptor(explicit, file, true);
-+            return protect_descriptor(explicit, file, index != 5);
-         }

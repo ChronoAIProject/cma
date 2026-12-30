@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -167,7 +167,7 @@
+@@ -177,7 +177,7 @@
  }
 
  pub open spec fn creation_owner_rule(person: Option<&str>, requester: &str, result: bool) -> bool {

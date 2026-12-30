@@ -1,7 +1,0 @@
---- a/src/signing_keys/lookup_spec.rs
-+++ b/src/signing_keys/lookup_spec.rs
-@@ -10,3 +10,3 @@
-     match decision {
--        AfterRefresh::Cached(keys) => current_wins && current == Some(Ok(keys)),
-+        AfterRefresh::Cached(_) => current_wins && current->Some_0.is_ok(),
-         AfterRefresh::UnknownKey => current_wins && current->Some_0.is_err(),

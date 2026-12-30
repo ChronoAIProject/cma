@@ -1,8 +1,5 @@
 use super::*;
-use layer2_core::profiles::{
-    store::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore},
-    ModelAccess, ProfileError, ProfileVisibility,
-};
+use layer2_core::profiles::store::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
 
 impl SetupDependencies {
     pub(super) async fn default_configuration(&self) -> Result<SetupConfiguration, BotError> {
@@ -52,29 +49,9 @@ impl SetupDependencies {
         &self,
         configuration: &SetupConfiguration,
     ) -> Result<(), BotError> {
-        configuration.agent.validate().map_err(invalid)?;
-        configuration.workspace.validate().map_err(invalid)?;
-        configuration
-            .sandbox
-            .validate(crate::profile_policy::profile_route_policy().capacity_bounds)
-            .map_err(invalid)?;
-        configuration
-            .availability
-            .validate(ProfileVisibility::Private)
-            .map_err(invalid)?;
-        if configuration.sandbox.model_access != ModelAccess::ChronoaiManaged {
-            return Err(BotError::Invalid(
-                "Bot setup currently requires managed model access.".into(),
-            ));
-        }
-        if !configuration.workspace.agent_profiles.is_empty()
-            || !configuration.sandbox.workspace_profiles.is_empty()
-        {
-            return Err(BotError::Invalid("Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted.".into()));
-        }
-        Ok(())
+        cma_gateway::bot_setup::validate_configuration(
+            configuration,
+            crate::profile_policy::profile_route_policy().capacity_bounds,
+        )
     }
-}
-fn invalid(error: ProfileError) -> BotError {
-    BotError::Invalid(error.to_string())
 }

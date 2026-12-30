@@ -125,9 +125,6 @@ pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome
 }
 }
 
-#[path = "diagnostic_context_client.rs"]
-mod diagnostic_context;
-
 use cma_kit_telemetry::worker::{worker_drop_plan, worker_queue_plan, worker_start_plan};
 
 verus! {

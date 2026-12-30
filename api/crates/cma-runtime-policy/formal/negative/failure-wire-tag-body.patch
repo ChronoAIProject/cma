@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -37,3 +37,3 @@
-     if failure == 1 {
--        "deny_new_when_stale"
-+        "DenyNewWhenStale"
-     } else {

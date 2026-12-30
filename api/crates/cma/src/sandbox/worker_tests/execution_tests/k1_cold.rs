@@ -4,6 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseB
 use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
 use crate::store::{MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore};
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::doc;
@@ -71,7 +72,7 @@ impl ColdFixture {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

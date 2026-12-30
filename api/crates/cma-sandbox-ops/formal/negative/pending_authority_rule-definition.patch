@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -132,3 +132,3 @@
+     };
+-    result == (own_request && predecessor && quote)
++    result == (own_request && predecessor && quote) || (result && own_request && quote && authority.predecessor.is_some() && authority.predecessor.unwrap().request@ == request.request@)
+ }

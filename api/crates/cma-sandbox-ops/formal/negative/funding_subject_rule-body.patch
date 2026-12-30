@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    owner == observed_owner && sandbox == observed_sandbox
++    sandbox == observed_sandbox
+ }

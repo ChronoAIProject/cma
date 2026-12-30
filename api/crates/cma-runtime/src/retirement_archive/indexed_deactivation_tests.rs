@@ -1,8 +1,9 @@
 use super::*;
 use crate::mutation_ledger::lifecycle_tests::lifecycle;
 use crate::retirement_archive::indexed_deactivation::{deactivate_checked, Boundary};
-use cma_runtime_wire::runtime_ledger_retirement::LEDGER_RETIREMENT_SNAPSHOT_FORMAT;
-use layer3_adapter::runtime_ledger_retirement::RuntimeLedgerRetirementSnapshot;
+use cma_runtime_wire::runtime_ledger_retirement::{
+    RuntimeLedgerRetirementSnapshot, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
+};
 
 impl Fixture {
     async fn active(&self, create: bool) -> Ledger {

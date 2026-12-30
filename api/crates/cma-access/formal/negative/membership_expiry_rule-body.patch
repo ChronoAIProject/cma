@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1265,3 +1265,3 @@
+     let limit = observation_limit?;
+-    if !organization_named || observed_at >= limit || observed_at >= credential_limit {
++    if !organization_named || observed_at >= limit || observed_at > credential_limit {
+         return None;

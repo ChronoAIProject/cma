@@ -1,4 +1,5 @@
 use cma_documents::rules::*;
+use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};
 use vstd::prelude::*;
 
 verus! {
@@ -844,6 +845,40 @@ pub fn check_grant_view() {
     assert(result.permission is Comment && result.display_name is None); // checks grant_view_result with check_grant_view in grant_view_boundary
 }
 
+pub fn check_grant_views(first: DocumentShare, second: DocumentShare, name: String)
+    requires first.permission is Read, second.permission is Comment, first.subject@ != second.subject@,
+{
+    let ghost first_subject = first.subject@;
+    let ghost second_subject = second.subject@;
+    let ghost second_name = name@;
+    let mut rows = Vec::new();
+    rows.push((first, None));
+    rows.push((second, Some(name)));
+    let result = grant_views(rows);
+    assert(result.len() == 2 && result@[0].subject@ == first_subject && result@[0].permission is Read && result@[0].display_name is None && result@[1].subject@ == second_subject && result@[1].permission is Comment && result@[1].display_name is Some && result@[1].display_name->Some_0@ == second_name); // checks grant_views_result with check_grant_views in grant_views_boundary
+}
+
+pub fn check_bucket_retention(cursor: &str, first: String, same: String, repeat: String, last: String)
+    requires
+        first@ == cursor@,
+        same@ == repeat@,
+        same@ != cursor@,
+        last@ != same@,
+        after_cursor_result(vstd::utf8::encode_utf8(same@), vstd::utf8::encode_utf8(cursor@), true),
+        after_cursor_result(vstd::utf8::encode_utf8(last@), vstd::utf8::encode_utf8(cursor@), true),
+{
+    let ghost expected_second = same@;
+    let ghost expected_last = last@;
+    let mut keys = Vec::new();
+    keys.push(first);
+    keys.push(same);
+    keys.push(repeat);
+    keys.push(last);
+    let result = bucket_retention(keys, Some(cursor));
+    proof { reveal_with_fuel(bucket_retained, 5); }
+    assert(result.len() == 2 && result@[0]@ == expected_second && result@[1]@ == expected_last); // checks bucket_retention_result with check_bucket_retention in bucket_retention_boundary
+}
+
 pub fn check_bucket_cursor(keys: &[String])
     requires keys.len() == 256,
 {
@@ -916,7 +951,8 @@ pub fn check_initial_authority(source: DocumentSourceReservation, reservation: S
 }
 
 pub fn check_current_candidate(authority: Authority, source: DocumentSourceReservation)
-    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes, {
+    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes,
+{
     let result = current_candidate(&authority, &source, 999999999);
     assert(result == Err(Corrupt)); // checks current_candidate_result with check_current_candidate in current_candidate_boundary
 }
@@ -944,5 +980,1749 @@ pub fn check_accounting_evidence() {
 pub fn check_directory_port() {
     let result = directory_port::<u64>(None);
     assert(result == Err(RecipientDirectoryUnavailable)); // checks directory_port_result with check_directory_port in directory_port_boundary
+}
+
+pub fn check_store_link(metadata: DocumentLink, token: String)
+    requires metadata.permission is Comment,
+{
+    let mut links = Vec::new();
+    let result = store_link(&mut links, token, metadata);
+    assert(result == Ok(()) && links.len() == 1 && links[0].metadata.permission is Comment); // checks store_link_result with check_store_link in store_link_boundary
+}
+
+pub fn check_store_comment(value: DocumentComment) {
+    let mut comments = Vec::new();
+    let result = store_comment(&mut comments, &[], None, 1, value);
+    assert(result == Err(Invalid) && comments.len() == 0); // checks store_comment_result with check_store_comment in store_comment_boundary
+}
+
+pub fn check_record_revision(mut live: DocumentView, key: String, author: String)
+    requires live.revision == 7,
+{
+    let mut rows = Vec::new();
+    let result = record_revision(&mut rows, &mut live, key, author);
+    assert(result == Ok(()) && rows.len() == 1 && rows[0].metadata.revision == 7 && live.source_revision == 7); // checks record_revision_result with check_record_revision in record_revision_boundary
+}
+
+pub fn check_comment_removal() {
+    let result = comment_removal(&[], "missing", "owner", "owner");
+    assert(result == Err(NotFound)); // checks comment_removal_result with check_comment_removal in comment_removal_boundary
+}
+
+pub fn check_publication_custody(authority: Authority, reservation: &str)
+    requires authority.generation == 2, authority.reservation@ != reservation@, authority.state is Published,
+{
+    let result = publication_custody(&authority, &authority.source, Some((2, reservation)), false);
+    assert(result == Err(Unavailable)); // checks publication_custody_result with check_publication_custody in publication_custody_boundary
+}
+
+pub fn check_claim_target(authority: Authority, row: StoredRevision)
+    requires authority.state is Reserved, authority.updated_at == 0, row.object_key@ == "target"@,
+{
+    let result = claim_target(&authority, Some(&[row]), false, "target", 3_600_000);
+    assert(!result); // checks claim_target_result with check_claim_target in claim_target_boundary
+}
+
+pub fn check_owner_fenced() {
+    let result = owner_fenced(0);
+    assert(result == Err(Corrupt)); // checks owner_fenced_result with check_owner_fenced in owner_fenced_boundary
+}
+
+pub fn check_reservation_written(authority: Authority) {
+    let result = reservation_written(authority, 0);
+    assert(result is Err && result->Err_0 is Unavailable); // checks reservation_written_result with check_reservation_written in reservation_written_boundary
+}
+
+pub fn check_legacy_reservation() {
+    let result = legacy_reservation(Some(true), false, true);
+    assert(result == Err(Corrupt)); // checks legacy_reservation_result with check_legacy_reservation in legacy_reservation_boundary
+}
+
+pub fn check_legacy_blob_write() {
+    let result = legacy_blob_write(2);
+    assert(result == Err(Unavailable)); // checks legacy_blob_write_result with check_legacy_blob_write in legacy_blob_write_boundary
+}
+
+pub fn check_delete_http_status(status: u16) {
+    let result = delete_http_status(status);
+    let ghost deleted = status == 200 || status == 204;
+    let ghost absent = status == 404;
+    assert((result == Some(true)) == deleted && (result == Some(false)) == absent && (result is None) == (!deleted && !absent)); // checks delete_http_status_result with check_delete_http_status in delete_http_status_boundary
+    let deletion = delete_http_status(204);
+    assert(deletion == Some(true));
+    let absent = delete_http_status(404);
+    assert(absent == Some(false));
+    let refused = delete_http_status(429);
+    assert(refused is None);
+}
+
+pub fn check_claim_plan(mut authority: Authority, holder: String)
+    requires authority.state is Reserved, authority.fence == 1, authority.generation == 1, hex_result(vstd::utf8::encode_utf8(holder@),64,true),
+{
+    let result = claim_plan(&mut authority, 1, ClaimRow::Current, holder, 0);
+    assert(result is Ok && result->Ok_0.0 is ReplaceCurrent && result->Ok_0.1 == 2); // checks claim_plan_result with check_claim_plan in claim_plan_boundary
+}
+
+pub fn check_caller_gate() {
+    let result = caller_gate(Err(NotFound), Err(AccountDeletionInProgress), "bad");
+    assert(result == Err(NotFound)); // checks caller_gate_result with check_caller_gate in caller_gate_boundary
+}
+
+pub fn check_fresh_delivery() {
+    let result = fresh_delivery(17u64, Ok(()), Err(NotFound));
+    assert(result == Err(NotFound)); // checks fresh_delivery_result with check_fresh_delivery in fresh_delivery_boundary
+}
+
+pub fn check_mutation_outcome() {
+    let result = mutation_outcome(3, Ok(false), 7u64);
+    assert(result == Err(Conflict)); // checks mutation_outcome_result with check_mutation_outcome in mutation_outcome_boundary
+}
+
+pub fn check_delete_outcome() {
+    let result = delete_outcome(Ok(false), 7u64);
+    assert(result == Ok(None)); // checks delete_outcome_result with check_delete_outcome in delete_outcome_boundary
+}
+
+pub fn check_standing() {
+    let result = standing(Ok(true));
+    assert(result == Err(AccountDeletionInProgress)); // checks standing_result with check_standing in standing_boundary
+}
+
+pub fn check_visible_listing() {
+    let result = visible_listing(false, Err(Corrupt));
+    assert(result == Err(Corrupt)); // checks visible_listing_result with check_visible_listing in visible_listing_boundary
+}
+
+pub fn check_standing_probe() {
+    let result = standing_probe(Some(7u64), true);
+    assert(result == StandingProbe::Authoritative(7u64)); // checks standing_probe_result with check_standing_probe in standing_probe_boundary
+}
+
+pub fn check_namespace_gate() {
+    let result = namespace_gate(false, true, Some("invalid"), None);
+    assert(result == Err(Unavailable)); // checks namespace_gate_result with check_namespace_gate in namespace_gate_boundary
+}
+
+pub fn check_reader_priority() {
+    let result = reader_priority(Err(Corrupt), Ok(14000000), 0, 0);
+    assert(result == Err(Corrupt)); // checks reader_priority_result with check_reader_priority in reader_priority_boundary
+}
+
+pub fn check_ordered_results() {
+    let mut rows = Vec::new();
+    rows.push(Some(2u64));
+    rows.push(None);
+    rows.push(Some(1u64));
+    let result = ordered_results(rows);
+    proof { reveal_with_fuel(visible_rows, 4); }
+    assert(result@ =~= seq![2u64,1u64]); // checks ordered_results_result with check_ordered_results in ordered_results_boundary
+}
+
+pub fn check_edit_action() {
+    let cmd = Command::Grant("alice".to_string(), GrantDocument { expected_revision: 3, permission: Read });
+    let result = edit_action(&cmd, Ok(()), Some("same"), "same");
+    assert(result == Ok(EditAction::Replay)); // checks edit_action_result with check_edit_action in edit_action_boundary
+}
+
+pub fn check_edit_commit() {
+    let command = Command::Grant("alice".to_string(), GrantDocument { expected_revision: 3, permission: Read });
+    let result = edit_commit(&command, Err(NotFound), true);
+    assert(result == Err(NotFound)); // checks edit_commit_result with check_edit_commit in edit_commit_boundary
+}
+
+pub fn check_cache_decision() {
+    let result = cache_decision(Some(60_000_000_000), 90_000_000_000, false, true);
+    assert(result == Ok((false, true))); // checks cache_decision_result with check_cache_decision in cache_decision_boundary
+}
+
+pub fn check_token_reply() {
+    let result = token_reply("access", 119);
+    assert(result == Err(Unavailable)); // checks token_reply_result with check_token_reply in token_reply_boundary
+}
+
+pub fn check_lost_delete() {
+    let result = lost_delete::<u64>(Ok(None));
+    assert(result == Err(Conflict)); // checks lost_delete_result with check_lost_delete in lost_delete_boundary
+}
+
+pub fn check_reservation_choice(authority: Authority, source: DocumentSourceReservation)
+    requires authority.source.owner_hash@ == source.owner_hash@, authority.source.document_id@ == source.document_id@, authority.source.sha256@ == source.sha256@, authority.source.bytes != source.bytes, authority.state is Published, {
+    let result = reservation_choice(&authority, &source, true);
+    assert(result == Err(Corrupt)); // checks reservation_choice_result with check_reservation_choice in reservation_choice_boundary
+}
+
+pub fn check_settlement_debit(source: DocumentSourceReservation)
+    requires source.bytes == 5, {
+    let result = settlement_debit(&source, 1, false, true, true);
+    assert(result is Ok && result->Ok_0[0] == 0 && result->Ok_0[1] == 5 && result->Ok_0[2] == 1); // checks settlement_debit_result with check_settlement_debit in settlement_debit_boundary
+}
+
+pub fn check_write_priority() {
+    let result = write_priority(true, true, 1025, Err(Unavailable), Err(Corrupt));
+    assert(result == Err(Corrupt)); // checks write_priority_result with check_write_priority in write_priority_boundary
+}
+
+pub fn check_revoke_links(id: String)
+    requires id@ == "remove"@, {
+    let mut rows = Vec::new();
+    rows.push(StoredLink { metadata: DocumentLink { id, permission: Read, created_at: "time".to_string() }, token_sha256: "hash".to_string() });
+    let result = revoke_links(&mut rows, "remove");
+    proof { reveal_with_fuel(Seq::filter, 2); }
+    assert(result == Ok(()) && rows.len() == 0); // checks revoke_links_result with check_revoke_links in revoke_links_boundary
+}
+
+pub fn check_erase_comments(id: String)
+    requires id@ == "remove"@, {
+    let mut rows = Vec::new();
+    rows.push(DocumentComment { id, author_subject: "author".to_string(), body: "text".to_string(), created_at: "time".to_string(), document_revision: 3 });
+    let ghost before = rows@;
+    proof {
+        assert(no_comment(before, "remove", 0));
+        assert(exists|i:int| 0 <= i < before.len() && #[trigger] before[i].id@ == "remove"@
+            && no_comment(before, "remove", i)) by { assert(before[0].id@ == "remove"@); }
+        assert(comment_removal_result(before, "remove", "owner", "owner", Ok(())));
+    }
+    let result = erase_comments(&mut rows, "remove", "owner", "owner");
+    proof { reveal_with_fuel(Seq::filter, 2); }
+    assert(result == Ok(()) && rows.len() == 0); // checks erase_comments_result with check_erase_comments in erase_comments_boundary
+}
+
+pub fn check_confirmed_delete() {
+    let result = confirmed_delete(false, true, ("doc", 4), ("doc", 3), 2);
+    assert(result == Err(Corrupt)); // checks confirmed_delete_result with check_confirmed_delete in confirmed_delete_boundary
+}
+
+pub fn check_publication_input(view: DocumentView, row: StoredRevision, source: DocumentSourceReservation, owner_hash: &str, key: &str)
+    requires source.owner_hash@ == owner_hash@, source.document_id@ != view.id@, view.source_revision == 1, view.revision == 1, revision_reference(row, 1, source.sha256@, source.bytes, key@), {
+    let result = publication_input(&view, &[row], &source, owner_hash, key, None);
+    assert(result == Err(Corrupt)); // checks publication_input_result with check_publication_input in publication_input_boundary
+}
+
+pub fn check_authority_fields(authority: Authority)
+    requires checked_source_result(authority.source, Ok(())), authority.state is Reserved, authority.generation == 1, authority.delete_generation is None, authority.fence == 1, authority.lease is None, hex_result(vstd::utf8::encode_utf8(authority.reservation@), 64, true), {
+    let result = authority_fields(&authority, Some(1), Some(2), "key", "key", "source_commit");
+    assert(result == Err(Corrupt)); // checks authority_fields_result with check_authority_fields in authority_fields_boundary
+}
+
+pub fn check_charge_selection(source: DocumentSourceReservation) {
+    let result = charge_selection(true, Some(true), Some(false), [0; 3], [1; 3], &source, true);
+    assert(result == Err(NotFound)); // checks charge_selection_result with check_charge_selection in charge_selection_boundary
+}
+
+pub fn check_page_window() {
+    let mut rows = Vec::new();
+    rows.push(9u64);
+    rows.push(4u64);
+    let result = page_window(rows, 1);
+    assert(result.0@ =~= seq![9u64] && result.1); // checks page_window_result with check_page_window in page_window_boundary
+}
+
+pub fn check_upload_confirmation() {
+    let result = upload_confirmation(false, ("key", 7, 2, "bad"), ("key", 7, 2, "good"), true, 2);
+    assert(result is Ok && result->Ok_0.0[3] && result->Ok_0.1 == Err(Corrupt)); // checks upload_confirmation_result with check_upload_confirmation in upload_confirmation_boundary
+}
+
+pub fn check_fence_construction(generation: u64, reservation: String)
+    requires 1 <= generation <= 9007199254740991, hex_result(vstd::utf8::encode_utf8(reservation@),64,true),
+{
+    let ghost expected = reservation@;
+    let fence = DocumentSourceFence::new(generation, reservation.clone()).unwrap();
+    let observed_generation = fence.generation();
+    let observed_reservation = fence.reservation_id();
+    assert(observed_generation == generation && observed_reservation@ == expected); // checks fence_construction_result with check_fence_construction in fence_construction_boundary
+    let refused = DocumentSourceFence::new(0, reservation);
+    assert(refused == Err(Corrupt));
+}
+
+pub fn check_fence_generation(reservation: String)
+    requires hex_result(vstd::utf8::encode_utf8(reservation@),64,true)
+{
+    let fence = DocumentSourceFence::new(2, reservation).unwrap();
+    let result = fence.generation();
+    assert(result == 2); // checks fence_generation_result with check_fence_generation in fence_generation_boundary
+}
+
+pub fn check_fence_reservation(reservation: String)
+    requires hex_result(vstd::utf8::encode_utf8(reservation@),64,true)
+{
+    let ghost expected = reservation@;
+    let fence = DocumentSourceFence::new(2, reservation).unwrap();
+    let result = fence.reservation_id();
+    assert(result@ == expected); // checks fence_reservation_result with check_fence_reservation in fence_reservation_boundary
+}
+
+pub fn check_source_write(source: DocumentSourceReservation, reservation: String)
+    requires hex_result(vstd::utf8::encode_utf8(reservation@),64,true)
+{
+    let fence = DocumentSourceFence::new(2, reservation).unwrap();
+    let write = DocumentSourceWrite { source, fence: Some(fence) };
+    let result = write.generation();
+    assert(result == 2); // checks source_write_result with check_source_write in source_write_boundary
+}
+
+pub fn check_query_limit() {
+    let query = DocumentQuery { limit: None, cursor: None, q: None, scope: None };
+    let result = query.limit();
+    assert(result == 25); // checks query_limit_result with check_query_limit in query_limit_boundary
+}
+
+pub fn check_query_fields() {
+    let query = DocumentQuery { limit: Some(0), cursor: None, q: None, scope: None };
+    let result = query.validate();
+    assert(result == Err(Invalid)); // checks query_fields_result with check_query_fields in query_fields_boundary
+}
+
+pub fn check_listing_projection(metadata: DocumentView, shares: Vec<DocumentShare>)
+    requires metadata.id@.len() == 0
+{
+    let row = DocumentListing { metadata, shares };
+    let result = row.view("owner");
+    assert(result == Err(Corrupt)); // checks listing_projection_result with check_listing_projection in listing_projection_boundary
+}
+
+pub fn check_listed_owner_visibility(row: DocumentListing)
+    requires row.metadata.id@ == ""@,
+{
+    let result = listed_owner_visibility(row, "reader", true);
+    assert(result == Ok(None)); // checks listed_owner_visibility_result with check_listed_owner_visibility in listed_owner_visibility_boundary
+}
+
+pub fn check_listing_page(first: DocumentListing, second: DocumentListing, third: DocumentListing) {
+    let ghost middle = second.metadata.id@;
+    let mut rows = Vec::new();
+    rows.push(first);
+    rows.push(second);
+    rows.push(third);
+    let result = listing_page(rows, 2);
+    assert(result is Ok && result->Ok_0.0.len() == 2 && result->Ok_0.1 is Some && result->Ok_0.1->Some_0@ == middle); // checks listing_page_result with check_listing_page in listing_page_boundary
+}
+
+pub fn check_source_identity(left: DocumentSourceReservation, right: DocumentSourceReservation)
+    requires left.owner_hash@ == right.owner_hash@, left.document_id@ == right.document_id@, left.sha256@ == right.sha256@, left.bytes != right.bytes, {
+    let result = source_identity(&left, &right);
+    assert(!result); // checks source_identity_result with check_source_identity in source_identity_boundary
+}
+
+pub fn check_deletion_fence() {
+    let result = deletion_fence(0, true, 1);
+    assert(result == Err(Conflict)); // checks deletion_fence_result with check_deletion_fence in deletion_fence_boundary
+}
+
+pub fn check_grant_write() {
+    let result = grant_write(true, 1);
+    assert(result == Err(ShareRecipientUnavailable)); // checks grant_write_result with check_grant_write in grant_write_boundary
+}
+
+pub fn check_grant_retry(unknown: bool, transient: bool) {
+    let result = grant_retry(unknown, transient);
+    let ghost expected = if transient && !unknown { Ok(()) } else { Err(Unavailable) };
+    assert(result == expected); // checks grant_retry_result with check_grant_retry in grant_retry_boundary
+    let retry = grant_retry(false, true);
+    assert(retry == Ok(()));
+    let uncertain = grant_retry(true, true);
+    assert(uncertain == Err(Unavailable));
+}
+
+pub fn check_source_entry(rows: [StoredRevision;2])
+    requires rows[0].metadata.revision == 1, rows[1].metadata.revision == 7, {
+    let result = source_entry(&rows, None, 7);
+    assert(result is Ok && result->Ok_0.metadata.revision == 7); // checks source_entry_result with check_source_entry in source_entry_boundary
+}
+
+pub fn check_record_admission(view: DocumentView, caller: &str)
+    requires view.owner_subject@ != caller@, {
+    let result = record_admission(&view, &[], &[], caller, None, false);
+    assert(result == Err(NotFound)); // checks record_admission_result with check_record_admission in record_admission_boundary
+}
+
+pub fn check_token_input(token: &str)
+    requires hex_result(vstd::utf8::encode_utf8(token@),64,true), {
+    let result = token_input("owner", "owner", Some(token));
+    assert(result is None); // checks token_input_result with check_token_input in token_input_boundary
+}
+
+pub fn check_edit_revision() {
+    let command = Command::Revoke("subject".to_string(), 6);
+    let result = edit_revision(&command, 7, 1, false);
+    assert(result == Err(Conflict)); // checks edit_revision_result with check_edit_revision in edit_revision_boundary
+}
+
+pub fn check_legacy_cached() {
+    let result = legacy_cached(60_000_000_001, "cached", Some("cached"));
+    assert(!result); // checks legacy_cached_result with check_legacy_cached in legacy_cached_boundary
+}
+
+pub fn check_scan_position() {
+    let result = scan_position(ScanLane::Discovery, None, Some(-1));
+    assert(result == Err(Corrupt)); // checks scan_position_result with check_scan_position in scan_position_boundary
+}
+
+pub fn check_scan_write() {
+    let result = scan_write(ScanLane::Effect, 7, None);
+    assert(result is Ok && result->Ok_0.expected_serial == Some(7i64) && result->Ok_0.next_serial == 8); // checks scan_write_result with check_scan_write in scan_write_boundary
+}
+
+pub fn check_stored_links(row: StoredLink)
+    requires id_bytes_result(vstd::utf8::encode_utf8(row.metadata.id@), b"dln_"@,true), row.token_sha256@.len() == 0, {
+    let result = stored_links(&[row]);
+    assert(!result); // checks stored_links_result with check_stored_links in stored_links_boundary
+}
+
+pub fn check_stored_comments(row: DocumentComment)
+    requires id_bytes_result(vstd::utf8::encode_utf8(row.id@), b"dcm_"@,true), valid_subject_text(row.author_subject@), valid_comment_text(row.body@), {
+    let result = stored_comments(&[row], &[]);
+    assert(!result); // checks stored_comments_result with check_stored_comments in stored_comments_boundary
+}
+
+pub fn check_stored_history(view: DocumentView) {
+    let result = stored_history(&view, &[], &[]);
+    assert(!result); // checks stored_history_result with check_stored_history in stored_history_boundary
+}
+
+pub fn check_commit_action(state: CommitState, uncertain: UncertainCommit, staged: u64) {
+    let action = commit_action(state, uncertain, staged);
+    let ghost expected = match (state, uncertain) {
+        (CommitState::Committed, _) => Ok(CommitAction::Return(staged)),
+        (CommitState::Retry, _) => Ok(CommitAction::Retry),
+        (CommitState::Unknown, UncertainCommit::Reconcile) => Ok(CommitAction::Reconcile),
+        _ => Err(Unavailable),
+    };
+    assert(action == expected); // checks commit_action_result with check_commit_action in commit_action_boundary
+    let confirmed = commit_action(CommitState::Committed, UncertainCommit::Reconcile, 19u64);
+    assert(confirmed == Ok(CommitAction::Return(19u64)));
+    let unresolved = commit_action(CommitState::Unknown, UncertainCommit::Refuse, 19u64);
+    assert(unresolved == Err(Unavailable));
+}
+
+pub fn check_authority_replaced(matched: u64) {
+    let result = authority_replaced(matched);
+    assert(result == if matched == 1 { Ok(()) } else { Err(Conflict) }); // checks authority_replaced_result with check_authority_replaced in authority_replaced_boundary
+    let applied = authority_replaced(1);
+    assert(applied == Ok(()));
+    let lost = authority_replaced(0);
+    assert(lost == Err(Conflict));
+}
+
+pub fn check_publication_cas(matched: u64) {
+    let applied = publication_cas(matched);
+    assert(applied == (matched > 0)); // checks publication_cas_result with check_publication_cas in publication_cas_boundary
+    let success = publication_cas(1);
+    assert(success);
+    let refused = publication_cas(0);
+    assert(!refused);
+}
+
+pub fn check_deletion_slot(documents: u64) {
+    let result = deletion_slot(documents);
+    assert(result == if documents > 0 { Ok(()) } else { Err(Corrupt) }); // checks deletion_slot_result with check_deletion_slot in deletion_slot_boundary
+    let accounted = deletion_slot(1);
+    assert(accounted == Ok(()));
+    let absent = deletion_slot(0);
+    assert(absent == Err(Corrupt));
+}
+
+pub fn check_enable_generations(enabled: bool, stored: Result<bool, DocumentError>) {
+    let result = enable_generations(enabled, stored);
+    let ghost expected = match (enabled, stored) {
+        (false, _) | (true, Ok(true)) => Ok(false),
+        (true, Ok(false)) => Ok(true),
+        (true, Err(error)) => Err(error),
+    };
+    assert(result == expected); // checks enable_generations_result with check_enable_generations in enable_generations_boundary
+    let enable = enable_generations(true, Ok(false));
+    assert(enable == Ok(true));
+    let refused = enable_generations(true, Err(Corrupt));
+    assert(refused == Err(Corrupt));
+}
+
+pub fn check_settlement_binding(current: SettlementBinding, claim: SettlementBinding) {
+    let result = settlement_binding(current, claim);
+    let ghost match_fields = current.activation@ == claim.activation@ && current.inventory@ == claim.inventory@
+        && current.namespace@ == claim.namespace@ && current.bound_at_millis == claim.bound_at_millis;
+    assert(result == if match_fields { Ok(()) } else { Err(Conflict) }); // checks settlement_binding_result with check_settlement_binding in settlement_binding_boundary
+    let original = SettlementBinding { activation: "activation", inventory: "inventory", namespace: "original", bound_at_millis: 42 };
+    let different = SettlementBinding { namespace: "different", ..original };
+    let exact = settlement_binding(original, original);
+    assert(exact == Ok(()));
+    let refused = settlement_binding(original, different);
+    assert(refused == Err(Conflict));
+}
+
+pub fn check_document_debit(planned: i64, removed: Option<u64>) {
+    let result = document_debit(planned, removed);
+    let ghost valid = if planned == 1 { removed == Some(1u64) } else { removed is None };
+    assert(result == if valid { Ok(()) } else { Err(Corrupt) }); // checks document_debit_result with check_document_debit in document_debit_boundary
+    let exact = document_debit(1, Some(1));
+    assert(exact == Ok(()));
+    let missing = document_debit(1, Some(0));
+    assert(missing == Err(Corrupt));
+}
+
+pub fn check_tombstone_snapshot(prior: TombstoneSnapshot, observed: TombstoneSnapshot)
+    requires prior.id@ == observed.id@,
+        prior.owner_hash@ == observed.owner_hash@,
+        prior.expected_revision == observed.expected_revision,
+        prior.deleted_revision == observed.deleted_revision,
+        prior.deleted_at@ == observed.deleted_at@,
+{
+    let same = tombstone_snapshot(prior, Some(prior));
+    assert(same is Ok);
+    let missing = tombstone_snapshot(prior, None);
+    assert(missing == Err(Unavailable));
+    let comparison = tombstone_snapshot(prior, Some(observed));
+    assert((comparison is Ok) == (prior.request_hash@ == observed.request_hash@)); // checks tombstone_snapshot_result with check_tombstone_snapshot in tombstone_snapshot_boundary
+}
+
+pub fn check_confirm_deletion_marker(prior: TombstoneSnapshot) {
+    let checked = tombstone_snapshot(prior, Some(prior)).unwrap();
+    let absent = confirm_deletion_marker(checked, false);
+    assert(absent == Err(Unavailable)); // checks confirm_deletion_marker_result with check_confirm_deletion_marker in confirm_deletion_marker_boundary
+    let checked = tombstone_snapshot(prior, Some(prior)).unwrap();
+    let exists = confirm_deletion_marker(checked, true);
+    assert(exists == Ok(true));
+}
+
+pub fn check_credential_replay(status: u16) {
+    let first = credential_replay(CredentialReplay::Available, status);
+    assert((status == 401 ==> first == Some(CredentialReplay::Used)) && (status != 401 ==> first is None));
+    let replay = credential_replay(CredentialReplay::Used, 401);
+    assert(replay is None); // checks credential_replay_result with check_credential_replay in credential_replay_boundary
+}
+
+pub fn check_native_list_action(status: u16) {
+    let action = native_list_action(status);
+    assert((action is BucketFallback) == (status == 400)); // checks native_list_action_result with check_native_list_action in native_list_action_boundary
+    let native = native_list_action(200);
+    assert(native is Decode);
+    let refused = native_list_action(404);
+    assert(refused is Refuse);
+}
+
+pub fn check_stored_owner_title(owner: &DocumentView, reader: &DocumentView, title: &str, other: &str)
+    requires owner.access is Owner, reader.access is Read, title@ != other@,
+{
+    let valid = stored_owner_title(owner, title, title);
+    assert(valid);
+    let wrong_title = stored_owner_title(owner, title, other);
+    assert(!wrong_title);
+    let wrong_access = stored_owner_title(reader, title, title);
+    assert(!wrong_access); // checks stored_owner_title_result with check_stored_owner_title in stored_owner_title_boundary
+}
+
+pub fn check_receipt_write(key: String, fingerprint: String, outcome: DocumentMutation)
+    requires key@ != fingerprint@,
+{
+    let ghost expected_key = key@;
+    let ghost expected_fingerprint = fingerprint@;
+    let ghost expected_outcome = outcome;
+    let (written_key, receipt) = receipt_write(key, fingerprint, outcome);
+    assert(written_key@ == expected_key && receipt.fingerprint@ == expected_fingerprint && receipt.outcome == expected_outcome); // checks receipt_write_result with check_receipt_write in receipt_write_boundary
+}
+
+pub fn check_update_title(update: &UpdateDocument, lowercase: String, mut title: String, mut search: String) {
+    let ghost original_title = title@;
+    let ghost original_search = search@;
+    let ghost normalized = lowercase@;
+    update_title(update, lowercase, &mut title, &mut search);
+    let ghost original_kept = title@ == original_title && search@ == original_search;
+    assert(match update.title { Some(requested) => title@ == requested@ && search@ == normalized, None => original_kept }); // checks update_title_result with check_update_title in update_title_boundary
+}
+
+pub fn check_revision_page(first: StoredRevision, second: StoredRevision, third: StoredRevision)
+    requires first.metadata.revision == 2, second.metadata.revision == 4, third.metadata.revision == 5,
+{
+    let ghost expected = second.metadata;
+    let mut rows = Vec::new();
+    rows.push(first);
+    rows.push(second);
+    rows.push(third);
+    let (items, next) = revision_page(rows, 2, 1);
+    proof { reveal_with_fuel(cma_documents::rules::visible_revisions, 5); }
+    assert(items@ == seq![expected] && next == Some(4)); // checks revision_page_result with check_revision_page in revision_page_boundary
+}
+
+pub fn check_comment_page(first: DocumentComment, second: DocumentComment)
+    requires first.id@ != second.id@,
+{
+    let ghost expected = first;
+    let mut rows = Vec::new();
+    rows.push(first);
+    rows.push(second);
+    let (items, next) = comment_page(rows, None, 1);
+    proof { reveal_with_fuel(cma_documents::rules::visible_comments, 4); }
+    assert(items@ == seq![expected] && next is Some && next->Some_0@ == expected.id@); // checks comment_page_result with check_comment_page in comment_page_boundary
+}
+
+pub fn check_uses_source_transaction(write: &DocumentSourceWrite) {
+    let enabled = uses_source_transaction(true, write);
+    assert(enabled);
+    let disabled = uses_source_transaction(false, write);
+    assert(disabled == (write.fence is Some)); // checks uses_source_transaction_result with check_uses_source_transaction in uses_source_transaction_boundary
+}
+
+pub fn check_require_delete_transaction() {
+    let enabled = require_delete_transaction(true);
+    assert(enabled == Ok(()));
+    let disabled = require_delete_transaction(false);
+    assert(disabled == Err(Unavailable)); // checks require_delete_transaction_result with check_require_delete_transaction in require_delete_transaction_boundary
+}
+
+pub fn check_deletion_audit_identity(audit: &DocumentView, owner_hash: &str, original: &str)
+    requires owner_hash@ != original@,
+{
+    let same = deletion_audit_identity(audit, owner_hash, audit.id.as_str(), owner_hash, audit.revision);
+    assert(same == Ok(()));
+    let foreign = deletion_audit_identity(audit, owner_hash, audit.id.as_str(), original, audit.revision);
+    assert(foreign == Err(Corrupt)); // checks deletion_audit_identity_result with check_deletion_audit_identity in deletion_audit_identity_boundary
+}
+
+pub fn check_reclaim_document_plan(
+    source: &DocumentSourceReservation,
+    owner: String,
+    unrelated: String,
+)
+    requires owner@ == source.owner_hash@, unrelated@ != source.owner_hash@,
+{
+    let live = reclaim_document_plan(source, ReclaimDocument::Live { row: 7u64, owner_hash: owner });
+    assert(live == Ok(ReclaimDocumentPlan::Return(Some(7u64))));
+    let foreign = reclaim_document_plan::<u64>(source, ReclaimDocument::Audit { owner_hash: unrelated });
+    assert(foreign == Err(Corrupt)); // checks reclaim_document_plan_result with check_reclaim_document_plan in reclaim_document_plan_boundary
+}
+
+pub fn check_require_reclaim_terminal() {
+    let accepted = require_reclaim_terminal(true);
+    let refused = require_reclaim_terminal(false);
+    assert(accepted == Ok(()) && refused == Err(Corrupt)); // checks require_reclaim_terminal_result with check_require_reclaim_terminal in require_reclaim_terminal_boundary
+}
+
+pub fn check_upload_source_admission(source: &DocumentSourceReservation, bytes: &[u8])
+    requires checked_source_result(*source, Ok(())),
+{
+    let result = upload_source_admission(source, bytes);
+    assert(result == if bytes@.len() == source.bytes { Ok(()) } else { Err(Invalid) }); // checks upload_source_admission_result with check_upload_source_admission in upload_source_admission_boundary
+}
+
+pub fn check_transport_retry_available(enabled: bool, retryable: bool, attempt: usize, limit: usize) {
+    let action = transport_retry_available(enabled, retryable, attempt, limit);
+    assert(action ==> enabled && retryable && attempt as int + 1 < limit as int); // checks transport_retry_available_result with check_transport_retry_available in transport_retry_available_boundary
+    let first = transport_retry_available(true, true, 0, 2);
+    let last = transport_retry_available(true, true, 1, 2);
+    assert(first && !last);
+}
+
+pub fn check_transport_retry_budget() {
+    let exact = transport_retry_budget(3_000_000_000);
+    let short = transport_retry_budget(2_999_999_999);
+    assert(exact && !short); // checks transport_retry_budget_result with check_transport_retry_budget in transport_retry_budget_boundary
+}
+
+pub fn check_storage_write_access() {
+    let write = storage_write_access(false);
+    let read = storage_write_access(true);
+    assert(write == Ok(()) && read == Err(Invalid)); // checks storage_write_access_result with check_storage_write_access in storage_write_access_boundary
+}
+
+pub fn check_charge_parts() {
+    let exact = charge_parts([Some("object"), Some("owner"), Some("document"), Some("digest"), None]);
+    let trailing = charge_parts([Some("object"), Some("owner"), Some("document"), Some("digest"), Some("")]);
+    let wrong_kind = charge_parts([Some("owner"), Some("owner"), Some("document"), Some("digest"), None]);
+    assert(exact == Ok(("owner", "document", "digest")) && trailing == Err(Corrupt) && wrong_kind == Err(Corrupt)); // checks charge_parts_result with check_charge_parts in charge_parts_boundary
+}
+
+pub fn check_charge_row() {
+    let exact = charge_row(true);
+    let wrong = charge_row(false);
+    assert(exact == Ok(()) && wrong == Err(Corrupt)); // checks charge_row_result with check_charge_row in charge_row_boundary
+}
+
+pub fn check_creation_admission() {
+    let admitted = creation_admission(false);
+    let deleted = creation_admission(true);
+    assert(admitted == Ok(()) && deleted == Err(NotFound)); // checks creation_admission_result with check_creation_admission in creation_admission_boundary
+}
+
+pub fn check_creation_inserted() {
+    let committed = creation_inserted(true, 8u64);
+    let lost = creation_inserted(false, 8u64);
+    assert(committed == Some(8u64) && lost == None); // checks creation_inserted_result with check_creation_inserted in creation_inserted_boundary
+}
+
+pub fn check_creation_readback() {
+    let winner = creation_readback(Some(9u64));
+    let missing = creation_readback(None::<u64>);
+    assert(winner == Ok(9u64) && missing == Err(Unavailable)); // checks creation_readback_result with check_creation_readback in creation_readback_boundary
+}
+
+pub fn check_document_insert() {
+    let success = document_insert(Ok(()));
+    let duplicate = document_insert(Err(Some(11_000)));
+    let other = document_insert(Err(Some(11_001)));
+    let untyped = document_insert(Err(None));
+    assert(success == Ok(true) && duplicate == Ok(false) && other == Err(Unavailable) && untyped == Err(Unavailable)); // checks document_insert_result with check_document_insert in document_insert_boundary
+}
+
+pub fn check_document_replace() {
+    let none = document_replace(0);
+    let one = document_replace(1);
+    let two = document_replace(2);
+    assert(none == false && one == true && two == false); // checks document_replace_result with check_document_replace in document_replace_boundary
+}
+
+pub fn check_transaction_insert_miss() {
+    let clean = transaction_insert_miss(true, false);
+    let uncertain = transaction_insert_miss(true, true);
+    let other = transaction_insert_miss(false, false);
+    assert(clean == true && uncertain == false && other == false); // checks transaction_insert_miss_result with check_transaction_insert_miss in transaction_insert_miss_boundary
+}
+
+pub fn check_quota_tombstone() {
+    let exact = quota_tombstone("one", "owner", "one", "owner");
+    let wrong_id = quota_tombstone("one", "owner", "two", "owner");
+    let foreign = quota_tombstone("one", "foreign", "one", "owner");
+    assert(exact == Ok(()) && wrong_id == Err(NotFound) && foreign == Err(NotFound)); // checks quota_tombstone_result with check_quota_tombstone in quota_tombstone_boundary
+}
+
+pub fn check_deletion_writer() {
+    let owner = deletion_writer("owner", "owner");
+    let foreign = deletion_writer("owner", "other");
+    assert(owner == Ok(()) && foreign == Err(Corrupt)); // checks deletion_writer_result with check_deletion_writer in deletion_writer_boundary
+}
+
+pub fn check_deletion_revision_bound() {
+    let last = deletion_revision_bound(i64::MAX as u64);
+    let overflow = deletion_revision_bound((i64::MAX as u64) + 1);
+    assert(last == Ok(()) && overflow == Err(Capacity)); // checks deletion_revision_bound_result with check_deletion_revision_bound in deletion_revision_bound_boundary
+}
+
+pub fn check_quota_tombstone_owner() {
+    let owner = quota_tombstone_owner("owner", "owner");
+    let foreign = quota_tombstone_owner("owner", "other");
+    assert(owner == Ok(()) && foreign == Err(NotFound)); // checks quota_tombstone_owner_result with check_quota_tombstone_owner in quota_tombstone_owner_boundary
+}
+
+pub fn check_deletion_obligation() {
+    let exact = deletion_obligation(true);
+    let missing = deletion_obligation(false);
+    assert(exact == Ok(()) && missing == Err(Unavailable)); // checks deletion_obligation_result with check_deletion_obligation in deletion_obligation_boundary
+}
+
+pub fn check_reclaim_slot_state() {
+    use cma_documents::document_artifacts::DocumentReclaimState;
+    let released = reclaim_slot_state(Ok(false));
+    let pending = reclaim_slot_state(Ok(true));
+    let bad = reclaim_slot_state(Err(Corrupt));
+    assert(released == Ok(DocumentReclaimState::Released) && pending == Ok(DocumentReclaimState::Pending) && bad == Err(Corrupt)); // checks reclaim_slot_state_result with check_reclaim_slot_state in reclaim_slot_state_boundary
+}
+
+pub fn check_manifest_length() {
+    let result_0 = manifest_length(33_554_432);
+    let result_1 = manifest_length(33_554_433);
+    assert(result_0 == Ok(()) && result_1 == Err(Capacity)); // checks manifest_length_result with check_manifest_length in manifest_length_boundary
+}
+
+pub fn check_manifest_admission() {
+    let id = [48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48];
+    assert(hex_prefix(id@.subrange(0,8), 8));
+    assert(hex_prefix(id@.subrange(9,13), 4));
+    assert(hex_prefix(id@.subrange(14,18), 4));
+    assert(hex_prefix(id@.subrange(19,23), 4));
+    assert(hex_prefix(id@.subrange(24,36), 12));
+    let result_0 = manifest_admission(1, true, true, &id, 100_000);
+    let result_1 = manifest_admission(1, true, false, &id, 100_000);
+    assert(result_0 == Ok(()) && result_1 == Err(Invalid)); // checks manifest_admission_result with check_manifest_admission in manifest_admission_boundary
+}
+
+pub fn check_baseline_scan() {
+    let result_0 = baseline_scan(100_000);
+    let result_1 = baseline_scan(100_001);
+    assert(result_0 == Ok(()) && result_1 == Err(Capacity)); // checks baseline_scan_result with check_baseline_scan in baseline_scan_boundary
+}
+
+pub fn check_baseline_duplicate() {
+    let result_0 = baseline_duplicate(false);
+    let result_1 = baseline_duplicate(true);
+    assert(result_0 == Ok(()) && result_1 == Err(Invalid)); // checks baseline_duplicate_result with check_baseline_duplicate in baseline_duplicate_boundary
+}
+
+pub fn check_baseline_reference_identity() {
+    let result_0 = baseline_reference_identity("owner","doc",Some("owner"),Some("doc"));
+    let result_1 = baseline_reference_identity("owner","doc",Some("other"),Some("doc"));
+    assert(result_0 == Ok(()) && result_1 == Err(Corrupt)); // checks baseline_reference_identity_result with check_baseline_reference_identity in baseline_reference_identity_boundary
+}
+
+pub fn check_inventory_binding() {
+    let result_0 = inventory_binding(Ok(Some("same")), "same");
+    let result_1 = inventory_binding(Ok(Some("other")), "same");
+    let result_2 = inventory_binding(Err(Corrupt), "same");
+    assert(result_0 == Ok(()) && result_1 == Err(Conflict) && result_2 == Err(Corrupt)); // checks inventory_binding_result with check_inventory_binding in inventory_binding_boundary
+}
+
+pub fn check_baseline_resume() {
+    let result_0 = baseline_resume(Some(44), 44);
+    let result_1 = baseline_resume(Some(45), 44);
+    let result_2 = baseline_resume(None, 44);
+    assert(result_0 == Ok(44) && result_1 == Err(Corrupt) && result_2 == Ok(0)); // checks baseline_resume_result with check_baseline_resume in baseline_resume_boundary
+}
+
+pub fn check_baseline_checkpoint() {
+    let result_0 = baseline_checkpoint(32, 97);
+    let result_1 = baseline_checkpoint(97, 97);
+    let result_2 = baseline_checkpoint(31, 97);
+    assert(result_0 == true && result_1 == true && result_2 == false); // checks baseline_checkpoint_result with check_baseline_checkpoint in baseline_checkpoint_boundary
+}
+
+pub fn check_baseline_row_count() {
+    let result_0 = baseline_row_count(45, 44);
+    let result_1 = baseline_row_count(46, 44);
+    assert(result_0 == Ok(()) && result_1 == Err(Corrupt)); // checks baseline_row_count_result with check_baseline_row_count in baseline_row_count_boundary
+}
+
+pub fn check_baseline_activation_write() {
+    let result_0 = baseline_activation_write(1);
+    let result_1 = baseline_activation_write(2);
+    assert(result_0 == Ok(()) && result_1 == Err(Conflict)); // checks baseline_activation_write_result with check_baseline_activation_write in baseline_activation_write_boundary
+}
+
+pub fn check_baseline_owner_delta() {
+    let added = baseline_owner_delta([3, 7, 11], 5, true);
+    let repeat = baseline_owner_delta([3, 7, 11], 5, false);
+    let overflow = baseline_owner_delta([3, u64::MAX, 1], 1, false);
+    assert(added is Ok && added->Ok_0@ == seq![4u64, 12, 12] && repeat is Ok && repeat->Ok_0@ == seq![3u64, 12, 12] && overflow == Err(Capacity)); // checks baseline_owner_delta_result with check_baseline_owner_delta in baseline_owner_delta_boundary
+}
+
+pub fn check_baseline_history() {
+    let exact = baseline_history(Some(1), 256);
+    let oversized = baseline_history(Some(1), 257);
+    let foreign = baseline_history(Some(2), 1);
+    assert(exact == Ok(()) && oversized == Err(Corrupt) && foreign == Err(Corrupt)); // checks baseline_history_result with check_baseline_history in baseline_history_boundary
+}
+
+pub fn check_baseline_source(source: &DocumentSourceReservation, observed: &DocumentSourceReservation)
+    requires source.bytes != observed.bytes,
+{
+    let exact = baseline_source(source, Some("key"), "key", Some(source));
+    let mismatched = baseline_source(source, Some("key"), "key", Some(observed));
+    let miskeyed = baseline_source(source, Some("other"), "key", Some(source));
+    assert(exact == Ok(()) && mismatched == Err(Corrupt) && miskeyed == Err(Corrupt)); // checks baseline_source_result with check_baseline_source in baseline_source_boundary
+}
+
+pub fn check_inventory_install() {
+    let result_0 = inventory_install(true, true);
+    let result_1 = inventory_install(false, false);
+    let result_2 = inventory_install(false, true);
+    assert(result_0 == InventoryInstall::Ready && result_1 == InventoryInstall::ValidateOnly && result_2 == InventoryInstall::Install); // checks inventory_install_result with check_inventory_install in inventory_install_boundary
+}
+
+pub fn check_baseline_empty_ledger() {
+    let result_0 = baseline_empty_ledger(false);
+    let result_1 = baseline_empty_ledger(true);
+    assert(result_0 == Ok(()) && result_1 == Err(Corrupt)); // checks baseline_empty_ledger_result with check_baseline_empty_ledger in baseline_empty_ledger_boundary
+}
+
+pub fn check_baseline_activation_phase() {
+    let result_0 = baseline_activation_phase(Some("ready"));
+    let result_1 = baseline_activation_phase(Some("preparing"));
+    let result_2 = baseline_activation_phase(Some("installed"));
+    assert(result_0 == true && result_1 == true && result_2 == false); // checks baseline_activation_phase_result with check_baseline_activation_phase in baseline_activation_phase_boundary
+}
+
+pub fn check_baseline_reference_required() {
+    let live = baseline_reference_required(Ok(false));
+    let deleted = baseline_reference_required(Ok(true));
+    let corrupt = baseline_reference_required(Err(Corrupt));
+    assert(live == Ok(true) && deleted == Ok(false) && corrupt == Err(Corrupt)); // checks baseline_reference_required_result with check_baseline_reference_required in baseline_reference_required_boundary
+}
+
+pub fn check_baseline_activation_identity() {
+    let ready = baseline_activation_identity(Some("current"), Some("ready"), "current");
+    let foreign = baseline_activation_identity(Some("foreign"), Some("ready"), "current");
+    let phase = baseline_activation_identity(Some("current"), Some("unknown"), "current");
+    assert(ready == Ok(()) && foreign == Err(Conflict) && phase == Err(Conflict)); // checks baseline_activation_identity_result with check_baseline_activation_identity in baseline_activation_identity_boundary
+}
+
+pub fn check_baseline_row_readback() {
+    let retained = baseline_row_readback(true);
+    let missing = baseline_row_readback(false);
+    assert(retained == Ok(()) && missing == Err(Corrupt)); // checks baseline_row_readback_result with check_baseline_row_readback in baseline_row_readback_boundary
+}
+
+pub fn check_baseline_cli_status() {
+    let absent = baseline_cli_status(None, true);
+    let preparing = baseline_cli_status(Some((Some("preparing"), None, Some(86))), false);
+    let unknown = baseline_cli_status(Some((Some("rebuilding"), None, None)), false);
+    let ghost matched = match preparing {
+        Ok(BaselineCliStatus::Prepared { phase, dry_run, installed_rows, baseline_rows }) => {
+            phase@ == "preparing"@ && !dry_run && installed_rows == 0 && baseline_rows == 86
+        }
+        _ => false,
+    };
+    assert(absent == Ok(BaselineCliStatus::Unprepared { dry_run: true }) && matched && unknown is Err && unknown->Err_0@ == "unsupported quota phase"@); // checks baseline_cli_status_result with check_baseline_cli_status in baseline_cli_status_boundary
+}
+
+pub fn check_bind_activation() {
+    let requested = NamespaceBinding { activation: "a", inventory: "i", namespace: "n" };
+    let result_0 = bind_activation(true, Some("a"), Some("i"), requested);
+    let refused = NamespaceBinding { activation: "a", inventory: "i", namespace: "n" };
+    let result_1 = bind_activation(true, Some("a"), Some("j"), refused);
+    assert(result_0 is Ok && result_0->Ok_0.activation@ == "a"@ && result_0->Ok_0.inventory@ == "i"@ && result_0->Ok_0.namespace@ == "n"@ && result_1 == Err(Conflict)); // checks bind_activation_result with check_bind_activation in bind_activation_boundary
+}
+
+pub fn check_binding_readback() {
+    let result_0 = binding_readback("a","i","a","i",Ok(true));
+    let result_1 = binding_readback("a","j","a","i",Err(Corrupt));
+    let result_2 = binding_readback("a","i","a","i",Ok(false));
+    assert(result_0 == Ok(()) && result_1 == Err(Conflict) && result_2 == Err(Conflict)); // checks binding_readback_result with check_binding_readback in binding_readback_boundary
+}
+
+pub fn check_verify_binding() {
+    let result_0 = verify_binding(false,true,true);
+    let result_1 = verify_binding(true,false,false);
+    let result_2 = verify_binding(false,true,false);
+    assert(result_0 == Ok(true) && result_1 == Err(Unavailable) && result_2 == Ok(false)); // checks verify_binding_result with check_verify_binding in verify_binding_boundary
+}
+
+pub fn check_reclamation_readiness() {
+    let result_0 = reclamation_readiness(true,Ok(true));
+    let result_1 = reclamation_readiness(false,Err(Corrupt));
+    let result_2 = reclamation_readiness(true,Err(Corrupt));
+    assert(result_0 == Ok(true) && result_1 == Ok(false) && result_2 == Err(Corrupt)); // checks reclamation_readiness_result with check_reclamation_readiness in reclamation_readiness_boundary
+}
+
+pub fn check_require_generations() {
+    let result_0 = require_generations(true);
+    let result_1 = require_generations(false);
+    assert(result_0 == Ok(()) && result_1 == Err(Unavailable)); // checks require_generations_result with check_require_generations in require_generations_boundary
+}
+
+pub fn check_reclamation_entry() {
+    let result_0 = reclamation_entry(Some(Corrupt), Some(3u64));
+    let result_1 = reclamation_entry(None, Some(3u64));
+    assert(result_0 == Err(Corrupt) && result_1 == Ok(Some(3u64))); // checks reclamation_entry_result with check_reclamation_entry in reclamation_entry_boundary
+}
+
+pub fn check_reclamation_step() {
+    let result_0 = reclamation_step(1u64, Ok(()));
+    let result_1 = reclamation_step(2u64, Err(Corrupt));
+    assert(result_0 == ReclamationStep::Resolve(1u64) && result_1 == ReclamationStep::Repair(2u64, Corrupt)); // checks reclamation_step_result with check_reclamation_step in reclamation_step_boundary
+}
+
+pub fn check_reclamation_last() {
+    let result_0 = reclamation_last(&[3u64, 7u64]);
+    let result_1 = reclamation_last::<u64>(&[]);
+    assert(result_0 == Some(&7u64) && result_1 == None); // checks reclamation_last_result with check_reclamation_last in reclamation_last_boundary
+}
+
+pub fn check_reclamation_delete() {
+    let result_0 = reclamation_delete::<u64, u64>(Ok(3u64));
+    let result_1 = reclamation_delete::<u64, u64>(Err((Unavailable, Some(4u64))));
+    let result_2 = reclamation_delete::<u64, u64>(Err((Corrupt, None)));
+    assert(result_0 == ReclamationDelete::Settle(3u64) && result_1 == (ReclamationDelete::Defer { reason: Unavailable, delay: Some(4u64) }) && result_2 == (ReclamationDelete::Defer { reason: Corrupt, delay: None })); // checks reclamation_delete_result with check_reclamation_delete in reclamation_delete_boundary
+}
+
+pub fn check_reclamation_effect_progress() {
+    let stop = reclamation_effect_progress(7u64, Ok(()), true);
+    let more = reclamation_effect_progress(7u64, Ok(()), false);
+    let failed = reclamation_effect_progress(7u64, Err(Unavailable), false);
+    assert(stop == Ok((7u64, false)) && more == Ok((7u64, true)) && failed == Err(Unavailable)); // checks reclamation_effect_progress_result with check_reclamation_effect_progress in reclamation_effect_progress_boundary
+}
+
+pub fn check_indexed_listing() {
+    let owned = indexed_listing(Some("owned"));
+    let shared = indexed_listing(Some("shared"));
+    let all = indexed_listing(None);
+    assert(owned is Owned && shared is SharedExcludingOwner && all is OwnedOrShared); // checks indexed_listing_result with check_indexed_listing in indexed_listing_boundary
+}
+
+pub fn check_listing_search() {
+    proof {
+        reveal_strlit(" a.* ");
+        reveal_strlit("");
+    }
+    let literal = listing_search(Some(" a.* "));
+    let empty = listing_search(Some(""));
+    assert(literal is Some && literal->Some_0@ == " a.* "@ && empty is None); // checks listing_search_result with check_listing_search in listing_search_boundary
+}
+
+pub fn check_indexed_listing_identity(listing: &DocumentView)
+    requires listing.revision == 2, listing.owner_subject@ == "owner"@,
+{
+    let admitted = indexed_listing_identity(Some(1), Some(listing.id.as_str()), Some("owner"), Some(2), listing);
+    let foreign = indexed_listing_identity(Some(1), Some(listing.id.as_str()), Some("other"), Some(2), listing);
+    assert(admitted == Ok(()) && foreign == Err(Corrupt)); // checks indexed_listing_identity_result with check_indexed_listing_identity in indexed_listing_identity_boundary
+}
+
+pub fn check_indexed_listing_query(query: &cma_documents::document_artifacts::DocumentQuery)
+    requires query.limit == Some(9),
+        query.cursor is Some, query.cursor->Some_0@ == "cursor"@,
+        query.q is Some, query.q->Some_0@ == "literal.*"@,
+{
+    proof { reveal_strlit("literal.*"); }
+    let result = indexed_listing_query("viewer", query);
+    assert(result.subject@ == "viewer"@ && result.fetch == 10 && result.strictly_after is Some && result.strictly_after->Some_0@ == "cursor"@ && result.search is Some && result.search->Some_0@ == "literal.*"@); // checks indexed_listing_query_result with check_indexed_listing_query in indexed_listing_query_boundary
+}
+
+pub fn check_storage_scope() {
+    let result_0 = storage_scope(true);
+    let result_1 = storage_scope(false);
+    assert(result_0@ == "proxy object:read object:download"@ && result_1@ == "proxy object:create object:read object:download"@); // checks storage_scope_result with check_storage_scope in storage_scope_boundary
+}
+
+pub fn check_storage_retry_status() {
+    let result_0 = storage_retry_status(502);
+    let result_1 = storage_retry_status(504);
+    let result_2 = storage_retry_status(505);
+    let result_3 = storage_retry_status(403);
+    assert(result_0 == true && result_1 == true && result_2 == false && result_3 == false); // checks storage_retry_status_result with check_storage_retry_status in storage_retry_status_boundary
+}
+
+pub fn check_storage_retry_transport() {
+    let result_0 = storage_retry_transport(false,false,false,true);
+    let result_1 = storage_retry_transport(false,false,false,false);
+    assert(result_0 == true && result_1 == false); // checks storage_retry_transport_result with check_storage_retry_transport in storage_retry_transport_boundary
+}
+
+pub fn check_storage_get_jitter() {
+    let result_0 = storage_get_jitter(200);
+    let result_1 = storage_get_jitter(201);
+    assert(result_0 == 300 && result_1 == 100); // checks storage_get_jitter_result with check_storage_get_jitter in storage_get_jitter_boundary
+}
+
+pub fn check_storage_announced_length() {
+    let result_0 = storage_announced_length(None, 5);
+    let result_1 = storage_announced_length(Some(5), 5);
+    let result_2 = storage_announced_length(Some(6), 5);
+    assert(result_0 == Ok(()) && result_1 == Ok(()) && result_2 == Err(Corrupt)); // checks storage_announced_length_result with check_storage_announced_length in storage_announced_length_boundary
+}
+
+pub fn check_maintenance_admission() {
+    let result_0 = maintenance_admission(false, false);
+    let result_1 = maintenance_admission(true, false);
+    let result_2 = maintenance_admission(true, true);
+    assert(result_0 == Err(Unavailable) && result_1 == Err(Invalid) && result_2 == Ok(())); // checks maintenance_admission_result with check_maintenance_admission in maintenance_admission_boundary
+}
+
+pub fn check_token_next_generation() {
+    let result_0 = token_next_generation(5);
+    let result_1 = token_next_generation(u64::MAX);
+    assert(result_0 == Ok(6) && result_1 == Err(Unavailable)); // checks token_next_generation_result with check_token_next_generation in token_next_generation_boundary
+}
+
+pub fn check_token_failed_refresh() {
+    let result_0 = token_failed_refresh(0);
+    let result_1 = token_failed_refresh(3);
+    let result_2 = token_failed_refresh(4);
+    let result_3 = token_failed_refresh(u32::MAX);
+    assert(result_0 == (1, 2) && result_1 == (4, 16) && result_2 == (5, 30) && result_3 == (5, 30)); // checks token_failed_refresh_result with check_token_failed_refresh in token_failed_refresh_boundary
+}
+
+pub fn check_upload_digest_suffix() {
+    let exact = [b'/', b'a', b'.', b'm', b'd'];
+    let wrong_digest = [b'/', b'b', b'.', b'm', b'd'];
+    let wrong_slash = [b'-', b'a', b'.', b'm', b'd'];
+    let digest = [b'a'];
+    proof {
+        assert(exact@.subrange(1, 2) =~= digest@);
+        assert(wrong_digest@[1] != digest@[0]);
+    }
+    let valid = upload_digest_suffix(&exact, &digest);
+    let wrong = upload_digest_suffix(&wrong_digest, &digest);
+    let slash = upload_digest_suffix(&wrong_slash, &digest);
+    assert(valid && !wrong && !slash); // checks upload_digest_suffix_result with check_upload_digest_suffix in upload_digest_suffix_boundary
+}
+
+pub fn check_object_route() {
+    let download = object_route(None);
+    let original = object_route(Some((1, true)));
+    let successor = object_route(Some((2, false)));
+    assert(download == ObjectRoute::Download && original == (ObjectRoute::Upload { fenced: true, generation: 1, recreate: false }) && successor == (ObjectRoute::Upload { fenced: false, generation: 2, recreate: true })); // checks object_route_result with check_object_route in object_route_boundary
+}
+
+pub fn check_token_refresh_outcome() {
+    let updated = token_refresh_outcome(Ok(17u64), 9, 3);
+    let overflow = token_refresh_outcome(Ok(17u64), u64::MAX, 4);
+    let failed = token_refresh_outcome::<u64>(Err(Corrupt), 9, 0);
+    assert(updated == (TokenRefresh::Replace { value: 17u64, generation: 10, failures: 0 }) && overflow == (TokenRefresh::Keep { error: Unavailable, failures: 5, delay_seconds: 30 }) && failed == (TokenRefresh::Keep { error: Corrupt, failures: 1, delay_seconds: 2 })); // checks token_refresh_outcome_result with check_token_refresh_outcome in token_refresh_outcome_boundary
+}
+
+pub fn check_quota_cli_requested(prefix: &str)
+    requires vstd::utf8::encode_utf8(prefix@) == b"--document-quota-"@,
+{
+    let matched = quota_cli_requested(Some(prefix));
+    let partial = quota_cli_requested(Some(""));
+    let absent = quota_cli_requested(None);
+    proof {
+        reveal_strlit("");
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+    }
+    assert(matched && !partial && !absent); // checks quota_cli_requested_result with check_quota_cli_requested in quota_cli_requested_boundary
+}
+
+pub fn check_quota_cli_plan() {
+    let install = quota_cli_plan(&["--document-quota-install", "manifest", "--dry-run"]);
+    let bind = quota_cli_plan(&["--document-quota-bind-storage", "activation", "inventory", "namespace", "--writers-drained"]);
+    let missing_attestation = quota_cli_plan(&["--document-quota-bind-storage", "activation", "inventory", "namespace"]);
+    let implicit_install = quota_cli_plan(&["--document-quota-install", "manifest"]);
+    let ghost install_exact = match install {
+        Ok(QuotaCliPlan { action: QuotaCliAction::Install { path, apply }, dry_run }) =>
+            path@ == "manifest"@ && !apply && dry_run,
+        _ => false,
+    };
+    let ghost binding_exact = match bind {
+        Ok(QuotaCliPlan { action: QuotaCliAction::Bind { activation, inventory, namespace }, dry_run }) =>
+            activation@ == "activation"@ && inventory@ == "inventory"@
+            && namespace@ == "namespace"@ && !dry_run,
+        _ => false,
+    };
+    assert(install_exact && binding_exact && missing_attestation is Err && implicit_install is Err); // checks quota_cli_plan_result with check_quota_cli_plan in quota_cli_plan_boundary
+}
+
+pub fn check_quota_cli_database() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        reveal_strlit(".");
+        assert("a"@ =~= seq!['a']);
+        assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+        assert(!'a'.is_whitespace());
+    }
+    let valid = quota_cli_database("a");
+    let empty = quota_cli_database("");
+    let dot = quota_cli_database(".");
+    assert(valid == Ok(()) && empty == Err("invalid database name") && dot == Err("invalid database name")); // checks quota_cli_database_result with check_quota_cli_database in quota_cli_database_boundary
+}
+
+pub fn check_quota_cli_collection() {
+    let found = quota_cli_collection(&["unrelated".to_string(), "quota".to_string()], "quota");
+    let absent = quota_cli_collection(&["quota_copy".to_string()], "quota");
+    assert(found == Ok(()) && absent == Err("deploy compatible readers and initialize the quota collection first")); // checks quota_cli_collection_result with check_quota_cli_collection in quota_cli_collection_boundary
+}
+
+pub fn check_stored_inventory_binding() {
+    let absent = stored_inventory_binding(false, None, "manifest");
+    let malformed = stored_inventory_binding(true, None, "manifest");
+    let foreign = stored_inventory_binding(true, Some("other"), "manifest");
+    assert(absent == Ok(()) && malformed == Err(Corrupt) && foreign == Err(Conflict)); // checks stored_inventory_binding_result with check_stored_inventory_binding in stored_inventory_binding_boundary
+}
+
+pub fn check_storage_binding_request(activation: &[u8], inventory: &[u8], namespace: &[u8])
+    requires activation_id_result(activation@, true),
+        digest_bytes_result(inventory@, true), digest_bytes_result(namespace@, true),
+{
+    let bound = storage_binding_request(activation, inventory, namespace);
+    let missing_namespace = storage_binding_request(activation, inventory, &[]);
+    let missing_inventory = storage_binding_request(activation, &[], namespace);
+    assert(bound == Ok(()) && missing_namespace == Err(Invalid) && missing_inventory == Err(Invalid)); // checks storage_binding_request_result with check_storage_binding_request in storage_binding_request_boundary
+}
+
+pub fn check_storage_upload_admission() {
+    let valid = storage_upload_admission(1, 1, None);
+    let zero_generation = storage_upload_admission(1, 0, None);
+    let oversize = storage_upload_admission(1_048_577, 1, None);
+    let wrong_path = storage_upload_admission(1, 1, Some((&[], &[b'a'])));
+    assert(valid == Ok(()) && zero_generation == Err(Invalid) && oversize == Err(Invalid) && wrong_path == Err(Invalid)); // checks storage_upload_admission_result with check_storage_upload_admission in storage_upload_admission_boundary
+}
+
+pub fn check_maintenance_listing_request(prefix: &[u8])
+    requires document_path_result(prefix@, true, true),
+{
+    let limit = maintenance_listing_request(true, prefix, Some(4096));
+    let too_long = maintenance_listing_request(true, prefix, Some(4097));
+    let disabled = maintenance_listing_request(false, &[], Some(4097));
+    assert(limit == Ok(()) && too_long == Err(Invalid) && disabled == Err(Unavailable)); // checks maintenance_listing_request_result with check_maintenance_listing_request in maintenance_listing_request_boundary
+}
+
+pub fn check_fenced_delete_request(key: &[u8])
+    requires document_path_result(key@, false, true),
+{
+    let successor = fenced_delete_request(true, key, 2);
+    let original = fenced_delete_request(true, key, 1);
+    let disabled = fenced_delete_request(false, &[], 1);
+    assert(successor == Ok(()) && original == Err(Invalid) && disabled == Err(Unavailable)); // checks fenced_delete_request_result with check_fenced_delete_request in fenced_delete_request_boundary
+}
+
+pub fn check_native_format() {
+    let csv = crate::media_rules::native_format("csv");
+    let other = crate::media_rules::native_format("txt");
+    assert((match csv { Some(crate::media_rules::NativeFormat::Csv) => true, _ => false }) && other is None); // checks native_format_result with check_native_format in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_media_type() {
+    use crate::media_rules::{media_type, NativeFormat};
+    let csv = media_type(NativeFormat::Csv);
+    assert(csv@ == "text/csv"@); // checks media_type_result with check_media_type in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_inspect_media() {
+    use crate::media_rules::{inspect_media, MediaInspection, NativeFormat};
+    let sheet = inspect_media(NativeFormat::Spreadsheet);
+    let zip = inspect_media(NativeFormat::Zip);
+    assert((match sheet { MediaInspection::Office(value) => value@ == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"@, _ => false, }) && zip is Zip); // checks inspect_media_result with check_inspect_media in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_allowed_media() {
+    use crate::media_rules::{allowed_media, NativeFormat};
+    let matched = allowed_media(Some(NativeFormat::Csv), "text/csv");
+    let foreign = allowed_media(Some(NativeFormat::Csv), "application/json");
+    let opaque = allowed_media(None, "application/octet-stream");
+    assert(matched && !foreign && opaque); // checks allowed_media_result with check_allowed_media in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_verified_media() {
+    use crate::media_rules::{verified_media, NativeFormat};
+    let json = verified_media(Some(NativeFormat::Json), true);
+    let failed = verified_media(Some(NativeFormat::Json), false);
+    assert(json@ == "application/json"@ && failed@ == "application/octet-stream"@); // checks verified_media_result with check_verified_media in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_archive_magic() {
+    use crate::media_rules::archive_magic;
+    let empty = archive_magic(b"PK\x05\x06");
+    let short = archive_magic(b"PK");
+    assert(empty && !short); // checks archive_magic_result with check_archive_magic in recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_declared_office_part() {
+    use crate::media_rules::declared_office_part;
+    let match_once = declared_office_part(false, b"type", b"type");
+    let duplicate = declared_office_part(true, b"type", b"type");
+    assert(match_once && !duplicate); // checks declared_office_part_result with check_declared_office_part in only_matching_office_packages_get_the_native_type
+}
+
+
+pub fn check_office_xml_size() {
+    use crate::media_rules::office_xml_size;
+    let limit = office_xml_size(65_536);
+    let too_large = office_xml_size(65_537);
+    assert(limit && !too_large); // checks office_xml_size_result with check_office_xml_size in office_metadata_size_checks_the_exact_limit
+}
+
+pub fn check_office_relation() {
+    use crate::media_rules::{office_relation, RelationshipAction};
+    let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
+    let internal = office_relation(false, strict, None);
+    let external_mode = office_relation(false, strict, Some(b"x"));
+    let duplicate = office_relation(true, strict, None);
+    let ignored = office_relation(true, b"other", Some(b"External"));
+    assert(internal == RelationshipAction::ReadTarget && external_mode == RelationshipAction::Refuse && duplicate == RelationshipAction::Refuse && ignored == RelationshipAction::Ignore); // checks office_relation_result with check_office_relation in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_target() {
+    use crate::media_rules::office_target;
+    let name = [b'a'];
+    let escape = [b'%'];
+    let good = &name[..];
+    let bad = &escape[..];
+    proof {
+        assert(good@ =~= seq![97u8]);
+        assert(bad@ =~= seq![37u8]);
+        assert forall|i: int| 0 <= i < good@.len() implies !crate::media_rules::uri_byte(#[trigger] good@[i]) by {
+            assert(i == 0);
+        }
+        assert(crate::media_rules::uri_byte(bad@[0]));
+    }
+    let accepted = office_target(good, true);
+    let filesystem_refused = office_target(good, false);
+    let escaped = office_target(bad, true);
+    assert(accepted && !filesystem_refused && !escaped); // checks office_target_result with check_office_target in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_csv_text() {
+    use crate::media_rules::csv_text;
+    proof {
+        reveal_strlit("");
+        assert(""@.len() == 0);
+    }
+    let plain = csv_text(None, false, "");
+    let json = csv_text(Some('{'), true, "{}");
+    assert(plain && !json); // checks csv_text_result with check_csv_text in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_records() {
+    use crate::media_rules::csv_records;
+    let valid = csv_records(true, true);
+    let empty = csv_records(false, true);
+    let later_error = csv_records(true, false);
+    assert(valid && !empty && !later_error); // checks csv_records_result with check_csv_records in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_package_event() {
+    use crate::media_rules::{package_event, PackageAction, PackageEvent};
+    let element = PackageEvent::Start { package_namespace: true, root_name: true };
+    let root = package_event(0, false, element);
+    let duplicate = package_event(0, true, element);
+    let child = package_event(1, false, element);
+    let nested = package_event(2, false, element);
+    let truncated = package_event(1, false, PackageEvent::Eof);
+    assert(root == PackageAction::Open && duplicate == PackageAction::Refuse && child == PackageAction::Child && nested == PackageAction::Descend && truncated == PackageAction::Refuse); // checks package_event_result with check_package_event in office_requires_one_closed_package_root
+}
+
+pub fn check_artifact_id(exact: &str)
+    requires {
+        let bytes = vstd::utf8::encode_utf8(exact@);
+        bytes.len() == 68 && is_prefix(bytes, b"art_"@) && hex_result(bytes.subrange(4,68),64,true)
+    },
+{
+    use crate::deliverable_reference_rules::valid_artifact_id;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    let accepted = valid_artifact_id(exact);
+    let refused = valid_artifact_id("");
+    assert(accepted && !refused); // checks artifact_id_result with check_artifact_id in reference_validation_preserves_exact_boundaries
+}
+
+proof fn known_safe_artifact_name(label: &str)
+    requires label@ =~= seq!['a'],
+    ensures
+        vstd::utf8::encode_utf8(label@).len() == 1,
+        label@ != "."@,
+        label@ != ".."@,
+        !crate::deliverable_reference_rules::reference_name_unsafe(label@, label@.len() as int),
+{
+    use crate::deliverable_reference_rules::{reference_name_unsafe, unsafe_filename};
+    reveal_strlit(".");
+    reveal_strlit("..");
+    assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+    assert(label@.len() == 1);
+    assert(label@[0] == 'a');
+    assert(label@ != "."@ && label@ != ".."@);
+    assert forall|index: int| 0 <= index < label@.len() implies
+        !unsafe_filename(#[trigger] label@[index]) by {
+        assert(index == 0);
+    };
+    assert(!reference_name_unsafe(label@, label@.len() as int));
+}
+
+pub fn check_reference_header(sha: &[u8], label: &str)
+    requires hex_result(sha@,64,true), label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::reference_header;
+    proof { known_safe_artifact_name(label); }
+    let accepted = reference_header(128, label, true, sha);
+    let refused = reference_header(129, label, true, sha);
+    assert(accepted && !refused); // checks reference_header_result with check_reference_header in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_live_reference() {
+    use crate::deliverable_reference_rules::live_reference;
+    let accepted = live_reference(true, 1, true, true, 0, 0);
+    let refused = live_reference(true, 0, true, true, 0, 0);
+    assert(accepted && !refused); // checks live_reference_result with check_live_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_artifact_reference(id: &str)
+    requires crate::deliverable_reference_rules::artifact_id_result(id, true),
+{
+    use crate::deliverable_reference_rules::artifact_reference;
+    let accepted = artifact_reference(id, "image/webp", 1_048_576);
+    let refused = artifact_reference(id, "image/webp", 0);
+    assert(accepted && !refused); // checks artifact_reference_result with check_artifact_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_document_reference(id: &[u8])
+    requires id_bytes_result(id@, b"doc_"@, true),
+{
+    use crate::deliverable_reference_rules::document_reference;
+    let accepted = document_reference(id, 1, "text/markdown", 1);
+    let refused = document_reference(id, 0, "text/markdown", 1);
+    assert(accepted && !refused); // checks document_reference_result with check_document_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_length() {
+    use crate::deliverable_reference_rules::marker_length;
+    let accepted = marker_length(4096);
+    let refused = marker_length(4097);
+    assert(accepted && !refused); // checks marker_length_result with check_marker_length in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_legacy_media() {
+    use crate::deliverable_reference_rules::legacy_media;
+    let live = legacy_media(true);
+    let other = legacy_media(false);
+    assert(live is Some && live->Some_0@ == "application/octet-stream"@ && other is None); // checks legacy_media_result with check_legacy_media in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_character() {
+    use crate::deliverable_reference_rules::file_character;
+    let replaced = file_character('/');
+    let preserved = file_character('é');
+    assert(replaced == '_' && preserved == 'é'); // checks file_character_result with check_file_character in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_fits() {
+    use crate::deliverable_reference_rules::file_name_fits;
+    let accepted = file_name_fits(148, 2);
+    let refused = file_name_fits(149, 2);
+    assert(accepted && !refused); // checks file_name_fits_result with check_file_name_fits in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_default() {
+    use crate::deliverable_reference_rules::file_name_default;
+    let accepted = file_name_default(false, "..");
+    let refused = file_name_default(false, "report");
+    assert(accepted && !refused); // checks file_name_default_result with check_file_name_default in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_line() {
+    use crate::deliverable_reference_rules::marker_line;
+    let narrow = marker_line(Some(('~', 4)), '~', 3, true);
+    let close = marker_line(Some(('~', 4)), '~', 4, true);
+    let normal = marker_line(None, 'x', 1, true);
+    assert(narrow.fence == Some(('~',4)) && !narrow.read_marker && close.fence is None && !close.read_marker && normal.read_marker); // checks marker_line_result with check_marker_line in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_owner() {
+    use crate::deliverable_reference_rules::reference_owner;
+    let accepted = reference_owner("agt_a", "agt_a");
+    let refused = reference_owner("agt_a", "agt_b");
+    assert(accepted && !refused); // checks reference_owner_result with check_reference_owner in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_count() {
+    use crate::deliverable_reference_rules::reference_count;
+    let accepted = reference_count(32);
+    let refused = reference_count(33);
+    assert(accepted && !refused); // checks reference_count_result with check_reference_count in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_artifact_name(label: &str)
+    requires label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::artifact_name;
+    proof { known_safe_artifact_name(label); }
+    let accepted = artifact_name(label, true);
+    let refused = artifact_name(label, false);
+    assert(accepted && !refused); // checks artifact_name_result with check_artifact_name in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_media() {
+    use crate::deliverable_reference_rules::artifact_media;
+    let accepted = artifact_media("image/webp");
+    let refused = artifact_media("image/svg+xml");
+    assert(accepted && !refused); // checks artifact_media_result with check_artifact_media in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_size() {
+    use crate::deliverable_reference_rules::artifact_size;
+    let accepted = artifact_size(1_048_576);
+    let zero = artifact_size(0);
+    let past_limit = artifact_size(1_048_577);
+    assert(accepted && !zero && !past_limit); // checks artifact_size_result with check_artifact_size in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_upload_header(label: &str)
+    requires label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::artifact_upload_header;
+    proof { known_safe_artifact_name(label); }
+    let accepted = artifact_upload_header(label, true, "text/plain", 1_398_104);
+    let oversized = artifact_upload_header(label, true, "text/plain", 1_398_105);
+    let wrong_media = artifact_upload_header(label, true, "image/svg+xml", 1);
+    assert(accepted && !oversized && !wrong_media); // checks artifact_upload_header_result with check_artifact_upload_header in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_upload_content() {
+    use crate::deliverable_reference_rules::artifact_upload_content;
+    let accepted = artifact_upload_content(1, true);
+    let wrong_encoding = artifact_upload_content(1, false);
+    let oversized = artifact_upload_content(1_048_577, true);
+    assert(accepted && !wrong_encoding && !oversized); // checks artifact_upload_content_result with check_artifact_upload_content in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_page_request() {
+    use crate::agent_artifact_requests::InvalidAgentArtifactRequest;
+    use crate::deliverable_reference_rules::artifact_page_request;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    let accepted = artifact_page_request(50, None);
+    let oversized = artifact_page_request(51, None);
+    let malformed_cursor = artifact_page_request(1, Some(""));
+    assert(accepted == Ok(()) && oversized == Err(InvalidAgentArtifactRequest) && malformed_cursor == Err(InvalidAgentArtifactRequest)); // checks artifact_page_request_result with check_artifact_page_request in artifact_page_checks_both_limit_and_cursor
+}
+
+pub fn check_artifact_audit_binding() {
+    use crate::agent_artifact_records::{artifact_audit_binding, ArtifactAuditBinding};
+    let audit = ArtifactAuditBinding {
+        agent_matches: true,
+        owner_matches: true,
+        sandbox_matches: true,
+        sandbox_created_at_matches: true,
+        manages_sharing: true,
+        captured_at_matches: true,
+    };
+    let valid = artifact_audit_binding(audit);
+    let wrong_owner = artifact_audit_binding(ArtifactAuditBinding {
+        owner_matches: false,
+        ..audit
+    });
+    let read_capability = artifact_audit_binding(ArtifactAuditBinding {
+        manages_sharing: false,
+        ..audit
+    });
+    assert(valid && !wrong_owner && !read_capability); // checks artifact_audit_binding_result with check_artifact_audit_binding in retained_pages_require_every_audit_dimension
+}
+
+pub fn check_artifact_metadata_integrity(id: &str, sha256: &str)
+    requires
+        crate::deliverable_reference_rules::artifact_id_result(id, true),
+        digest_bytes_result(vstd::utf8::encode_utf8(sha256@), true),
+{
+    use crate::agent_artifact_records::{artifact_metadata_integrity, ArtifactAuditBinding, ArtifactIdentity};
+    proof { reveal_strlit("agent"); reveal_strlit("other"); }
+    let identity = ArtifactIdentity {
+        id, agent_id: "agent", bound_agent_id: "agent", size_bytes: 1, sha256,
+    };
+    let audit = ArtifactAuditBinding {
+        agent_matches: true, owner_matches: true, sandbox_matches: true,
+        sandbox_created_at_matches: true, manages_sharing: true, captured_at_matches: true,
+    };
+    let accepted = artifact_metadata_integrity(identity, true, true, true, audit);
+    let oversized = artifact_metadata_integrity(
+        ArtifactIdentity { size_bytes: 1048577, ..identity }, true, true, true, audit,
+    );
+    let wrong_bound_agent = artifact_metadata_integrity(
+        ArtifactIdentity { bound_agent_id: "other", ..identity }, true, true, true, audit,
+    );
+    assert(accepted == Ok(()) && oversized == Err(DocumentError::Corrupt)
+        && wrong_bound_agent == Err(DocumentError::Corrupt)); // checks artifact_metadata_integrity_result with check_artifact_metadata_integrity in retained_pages_require_every_audit_dimension
+}
+
+pub fn check_artifact_content_integrity(id: &str)
+    requires crate::deliverable_reference_rules::artifact_id_result(id, true),
+{
+    use crate::agent_artifact_records::{artifact_content_integrity, ArtifactAuditBinding, ArtifactIdentity};
+    proof { reveal_strlit("the digest"); reveal_strlit("a different digest"); }
+    let identity = ArtifactIdentity {
+        id, agent_id: "agent", bound_agent_id: "agent", size_bytes: 1, sha256: "the digest",
+    };
+    let audit = ArtifactAuditBinding {
+        agent_matches: true, owner_matches: true, sandbox_matches: true,
+        sandbox_created_at_matches: true, manages_sharing: true, captured_at_matches: true,
+    };
+    let accepted = artifact_content_integrity(identity, 1, "the digest", true, audit);
+    let wrong_size = artifact_content_integrity(identity, 2, "the digest", true, audit);
+    let wrong_digest = artifact_content_integrity(identity, 1, "a different digest", true, audit);
+    assert(accepted == Ok(()) && wrong_size == Err(DocumentError::Corrupt)
+        && wrong_digest == Err(DocumentError::Corrupt)); // checks artifact_content_integrity_result with check_artifact_content_integrity in retained_download_requires_exact_bytes_but_listing_uses_metadata
+}
+
+pub fn check_artifact_replay() {
+    use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
+    proof { reveal_strlit("x"); reveal_strlit("yz"); }
+    let current = ArtifactReplayFields {
+        id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "x",
+    };
+    let different_body = ArtifactReplayFields { content_base64: "yz", ..current };
+    let accepted = validate_artifact_replay(current, current, true, true);
+    let different_bytes = validate_artifact_replay(different_body, current, true, true);
+    let different_actor = validate_artifact_replay(current, current, true, false);
+    assert(accepted == Ok(()) && different_bytes == Err(DocumentError::IdempotencyConflict)
+        && different_actor == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+}
+
+pub fn check_artifact_lookup() {
+    use crate::agent_artifact_policy::validate_artifact_lookup;
+    proof { reveal_strlit("art_a"); reveal_strlit("art_bb"); }
+    let accepted = validate_artifact_lookup("art_bb", "art_bb", true);
+    let wrong_identity = validate_artifact_lookup("art_bb", "art_a", true);
+    let wrong_binding = validate_artifact_lookup("art_bb", "art_bb", false);
+    assert(accepted == Ok(()) && wrong_identity == Err(DocumentError::Corrupt)
+        && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
+}
+
+pub fn check_artifact_page_row(id: &str) {
+    use crate::agent_artifact_policy::validate_artifact_page_row;
+    let first = validate_artifact_page_row(id, None, true);
+    let repeated = validate_artifact_page_row(id, Some(id), true);
+    let wrong_binding = validate_artifact_page_row(id, None, false);
+    assert(first == Ok(()) && repeated == Err(DocumentError::Corrupt)
+        && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_page_row_result with check_artifact_page_row in artifact_point_lookup_and_lookahead_stay_in_scope
+}
+
+pub fn check_artifact_publication_key() {
+    use crate::agent_artifact_admission::valid_artifact_publication_key;
+    let space = valid_artifact_publication_key(&[32u8]);
+    let utf8 = valid_artifact_publication_key(&[195u8, 169]);
+    let control = valid_artifact_publication_key(&[127u8]);
+    let empty = valid_artifact_publication_key(&[]);
+    let oversized = valid_artifact_publication_key(&[97; 256]);
+    assert(space && utf8 && !control && !empty && !oversized); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
+}
+
+pub fn check_artifact_capacity() {
+    use crate::agent_artifact_admission::has_artifact_capacity;
+    let last_slot = has_artifact_capacity(255);
+    let full = has_artifact_capacity(256);
+    let maximum = has_artifact_capacity(u64::MAX);
+    assert(last_slot && !full && !maximum); // checks artifact_capacity_result with check_artifact_capacity in artifact_capacity_refuses_new_content_at_256
+}
+
+pub fn check_deliverable_home_offset(path: &[u8], sandbox_home: &[u8]) {
+    use crate::deliverable_path_policy::deliverable_home_offset;
+    let offset = deliverable_home_offset(path, sandbox_home);
+    assert(offset is Some ==> offset == Some(6) && path@.len() >= 6
+        && path@[0] == b'/' && path@[1] == b'h' && path@[2] == b'o'
+        && path@[3] == b'm' && path@[4] == b'e' && path@[5] == b'/'); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
+    let home = [b'/', b'h', b'o', b'm', b'e', b'/'];
+    let accepted = deliverable_home_offset(&home, &home);
+    let sibling = deliverable_home_offset(&[], &home);
+    let outside = deliverable_home_offset(&[b'x'], &[b'x']);
+    assert(accepted == Some(6) && sibling == None && outside == None); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
+}
+
+pub fn check_deliverable_path_route(path: &[u8], home: &[u8], root: &[u8]) {
+    use crate::deliverable_path_policy::{deliverable_path_route, DeliverablePathRoute};
+    let selected = deliverable_path_route(path, home, root);
+    assert(path@ == root@ ==> selected == DeliverablePathRoute::RefuseRoot); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
+    let home = [b'/', b'h', b'o', b'm', b'e', b'/', b'c', b'm', b'a', b'/'];
+    let root = [b'/', b'h', b'o', b'm', b'e', b'/', b'c', b'm', b'a'];
+    let dot = [b'.', b'/', b'a'];
+    assert(is_prefix(dot@, [b'.', b'/']@)) by {
+        assert forall|i:int| 0 <= i < 2 implies #[trigger] dot@[i] == [b'.', b'/']@[i] by {
+            assert(i == 0 || i == 1);
+        };
+    };
+    let rejected = deliverable_path_route(&root, &home, &root);
+    let dot_relative = deliverable_path_route(&dot, &home, &root);
+    let relative = deliverable_path_route(&[b'a'], &home, &root);
+    assert(rejected == DeliverablePathRoute::RefuseRoot
+        && dot_relative == DeliverablePathRoute::Relative(2)
+        && relative == DeliverablePathRoute::Relative(0)); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
+}
+
+pub fn check_deliverable_fallback() {
+    use crate::deliverable_path_policy::deliverable_fallback;
+    let prefix: Option<&[u8]> = Some(&[97u8]);
+    let missing = deliverable_fallback(&[98u8], prefix, true);
+    let other_error = deliverable_fallback(&[98u8], prefix, false);
+    let canonical = deliverable_fallback(&[97u8, 47, 98], prefix, true);
+    assert(missing && !other_error && !canonical); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+}
+
+pub fn check_deliverable_metadata(
+    expected: crate::deliverable_integrity::DeliverableIdentity<'_>,
+    observed: crate::deliverable_integrity::DeliverableIdentity<'_>,
+) {
+    use crate::deliverable_integrity::{deliverable_metadata_agrees, DeliverableIdentity};
+    let equal = deliverable_metadata_agrees(expected, observed);
+    assert(equal <==> expected.name@ == observed.name@ && expected.media_type@ == observed.media_type@
+        && expected.size_bytes == observed.size_bytes && expected.sha256@ == observed.sha256@); // checks deliverable_metadata_result with check_deliverable_metadata in deliverable_metadata_binds_every_field
+    let expected = DeliverableIdentity { name: "one.txt", media_type: "text/plain", size_bytes: 3, sha256: "digest" };
+    let correct = deliverable_metadata_agrees(expected, expected);
+    let wrong_length = deliverable_metadata_agrees(expected, DeliverableIdentity { size_bytes: 2, ..expected });
+    assert(correct && !wrong_length); // checks deliverable_metadata_result with check_deliverable_metadata in deliverable_metadata_binds_every_field
+}
+
+pub fn check_deliverable_length(expected: u64, observed: u64) {
+    use crate::deliverable_integrity::deliverable_length_agrees;
+    let actual = deliverable_length_agrees(expected, observed);
+    assert(actual <==> expected == observed); // checks deliverable_length_result with check_deliverable_length in deliverable_payload_binds_length_and_digest
+    let exact = deliverable_length_agrees(3, 3);
+    let shorter = deliverable_length_agrees(3, 2);
+    assert(exact && !shorter); // checks deliverable_length_result with check_deliverable_length in deliverable_payload_binds_length_and_digest
+}
+
+pub fn check_deliverable_payload(expected: &str, observed: &str) {
+    use crate::deliverable_integrity::deliverable_payload_agrees;
+    let actual = deliverable_payload_agrees(expected, observed);
+    assert(actual <==> expected@ == observed@); // checks deliverable_payload_result with check_deliverable_payload in deliverable_payload_binds_length_and_digest
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let exact = deliverable_payload_agrees("a", "a");
+    let changed = deliverable_payload_agrees("a", "b");
+    assert(exact && !changed); // checks deliverable_payload_result with check_deliverable_payload in deliverable_payload_binds_length_and_digest
+}
+
+pub fn check_deliverable_media_agreement(declared: &str, observed: &str) {
+    use crate::deliverable_integrity::deliverable_media_agrees;
+    let permitted = deliverable_media_agrees(declared, observed);
+    assert(permitted <==> declared@ == observed@ || declared@ == "application/octet-stream"@); // checks deliverable_media_agreement_result with check_deliverable_media_agreement in deliverable_live_media_allows_the_legacy_opaque_declaration
+    proof { reveal_strlit("application/octet-stream"); reveal_strlit("text/plain"); reveal_strlit("application/pdf"); }
+    let opaque = deliverable_media_agrees("application/octet-stream", "application/pdf");
+    let exact = deliverable_media_agrees("text/plain", "text/plain");
+    let changed = deliverable_media_agrees("text/plain", "application/pdf");
+    assert(opaque && exact && !changed); // checks deliverable_media_agreement_result with check_deliverable_media_agreement in deliverable_live_media_allows_the_legacy_opaque_declaration
+}
+
+pub fn check_deliverable_revision_cursor(requested: u64) {
+    use crate::deliverable_read_target::deliverable_revision_cursor;
+    let cursor = deliverable_revision_cursor(requested);
+    assert((cursor is None) == (requested == 0)
+        && (cursor is Some ==> cursor->Some_0 as int + 1 == requested as int)); // checks deliverable_revision_cursor_result with check_deliverable_revision_cursor in deliverable_document_reads_bind_exact_revision_and_cursor
+    let first = deliverable_revision_cursor(1);
+    let invalid = deliverable_revision_cursor(0);
+    assert(first == Some(0) && invalid == None); // checks deliverable_revision_cursor_result with check_deliverable_revision_cursor in deliverable_document_reads_bind_exact_revision_and_cursor
+}
+
+fn deliverable_revision_witness(revision: u64) -> (row: crate::document_artifacts::DocumentRevision)
+    ensures row.revision == revision,
+{
+    crate::document_artifacts::DocumentRevision {
+        revision, title: String::new(), sha256: String::new(), size_bytes: 0,
+        created_at: String::new(), author_subject: String::new(),
+    }
+}
+
+pub fn check_deliverable_revision_index(rows: &[crate::document_artifacts::DocumentRevision], requested: u64) {
+    use crate::deliverable_read_target::deliverable_revision_index;
+    let index = deliverable_revision_index(rows, requested);
+    assert(index is Some ==> rows@[index->Some_0 as int].revision == requested
+        && forall|i: int| 0 <= i < index->Some_0 ==> (#[trigger] rows@[i]).revision != requested); // checks deliverable_revision_index_result with check_deliverable_revision_index in deliverable_document_reads_bind_exact_revision_and_cursor
+    let candidates = [deliverable_revision_witness(1), deliverable_revision_witness(4), deliverable_revision_witness(4)];
+    let found = deliverable_revision_index(&candidates, 4);
+    let missing = deliverable_revision_index(&candidates, 2);
+    assert(found == Some(1) && missing == None); // checks deliverable_revision_index_result with check_deliverable_revision_index in deliverable_document_reads_bind_exact_revision_and_cursor
+}
+
+pub fn check_deliverable_file_read_limit(recorded_size: u64) {
+    use crate::deliverable_read_target::deliverable_file_read_limit;
+    let limit = deliverable_file_read_limit(recorded_size);
+    assert(limit == if recorded_size == 0 { 1 } else { recorded_size }); // checks deliverable_file_read_limit_result with check_deliverable_file_read_limit in deliverable_live_reads_bind_path_and_ceiling
+    let empty = deliverable_file_read_limit(0);
+    let nonempty = deliverable_file_read_limit(8);
+    assert(empty == 1 && nonempty == 8); // checks deliverable_file_read_limit_result with check_deliverable_file_read_limit in deliverable_live_reads_bind_path_and_ceiling
+}
+
+pub fn check_deliverable_receipt_path(requested: &str, received: &str) {
+    use crate::deliverable_read_target::deliverable_receipt_path_agrees;
+    let agrees = deliverable_receipt_path_agrees(requested, received);
+    assert(agrees <==> requested@ == received@); // checks deliverable_receipt_path_result with check_deliverable_receipt_path in deliverable_live_reads_bind_path_and_ceiling
+    proof { reveal_strlit("cma/a"); reveal_strlit("cma/b"); }
+    let valid = deliverable_receipt_path_agrees("cma/a", "cma/a");
+    let different = deliverable_receipt_path_agrees("cma/a", "cma/b");
+    assert(valid && !different); // checks deliverable_receipt_path_result with check_deliverable_receipt_path in deliverable_live_reads_bind_path_and_ceiling
+}
+
+pub fn check_artifact_publication_body_retry(transient: bool, duplicate: bool) {
+    use crate::agent_artifact_transaction::retry_artifact_publication_body;
+    let retry = retry_artifact_publication_body(transient, duplicate);
+    assert(retry <==> transient || duplicate); // checks artifact_publication_body_retry_result with check_artifact_publication_body_retry in artifact_publication_body_retries_only_classified_driver_failures
+    let transient_only = retry_artifact_publication_body(true, false);
+    let duplicate_only = retry_artifact_publication_body(false, true);
+    let other = retry_artifact_publication_body(false, false);
+    assert(transient_only && duplicate_only && !other); // checks artifact_publication_body_retry_result with check_artifact_publication_body_retry in artifact_publication_body_retries_only_classified_driver_failures
+}
+
+pub fn check_artifact_publication_commit(state: crate::rules::CommitState, staged: u64) {
+    use crate::agent_artifact_transaction::finish_artifact_publication;
+    use crate::rules::CommitState;
+    let result = finish_artifact_publication(state, staged);
+    assert((result == Ok(Some(staged))) == (state is Committed)
+        && (result == Ok(None)) == (state is Retry)
+        && (result == Err(DocumentError::Unavailable)) == (state is Unknown || state is Failed)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+    let committed = finish_artifact_publication(CommitState::Committed, 7u64);
+    let retry = finish_artifact_publication(CommitState::Retry, 7u64);
+    let unknown = finish_artifact_publication(CommitState::Unknown, 7u64);
+    let failed = finish_artifact_publication(CommitState::Failed, 7u64);
+    assert(committed == Ok(Some(7)) && retry == Ok(None)
+        && unknown == Err(DocumentError::Unavailable) && failed == Err(DocumentError::Unavailable)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+}
+
+pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::ArtifactEnvelopeAgreement) {
+    use crate::agent_artifact_envelope::{validate_artifact_envelope, ArtifactEnvelopeAgreement};
+    let result = validate_artifact_envelope(observed);
+    let all = observed.artifact_id && observed.agent_id && observed.binding && observed.schema_version;
+    assert((result == Ok(())) == all && (result == Err(DocumentError::Corrupt)) == !all); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
+    let exact = ArtifactEnvelopeAgreement { artifact_id: true, agent_id: true, binding: true, schema_version: true };
+    let accepted = validate_artifact_envelope(exact);
+    let missing_version = validate_artifact_envelope(ArtifactEnvelopeAgreement { schema_version: false, ..exact });
+    assert(accepted == Ok(()) && missing_version == Err(DocumentError::Corrupt)); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
 }
 }

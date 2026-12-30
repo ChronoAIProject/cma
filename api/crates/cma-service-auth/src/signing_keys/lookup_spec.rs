@@ -1,21 +1,5 @@
 verus! {
 
-pub open spec fn after_refresh_rule<K, E>(
-    started: bool,
-    current: Option<Result<K, ()>>,
-    fetched: Result<K, E>,
-    decision: AfterRefresh<K, E>,
-) -> bool {
-    let current_wins = !started && current.is_some();
-    match decision {
-        AfterRefresh::Cached(keys) => current_wins && current == Some(Ok(keys)),
-        AfterRefresh::UnknownKey => current_wins && current->Some_0.is_err(),
-        AfterRefresh::Failed(error) => !current_wins && fetched == Err(error),
-        AfterRefresh::CheckFetched(keys) => started && fetched == Ok(keys),
-        AfterRefresh::Recheck => !started && current.is_none() && fetched.is_ok(),
-    }
-}
-
 pub open spec fn refresh_publication_rule(success: bool, steps: Seq<RefreshStep>) -> bool {
     let prerequisites = if success {
         seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure, RefreshStep::UpdateGate]

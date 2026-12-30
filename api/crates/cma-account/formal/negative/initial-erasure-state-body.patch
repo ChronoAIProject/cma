@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -234,3 +234,3 @@
+     InitialErasureState {
+-        status: AccountDeletionStatus::Running,
++        status: AccountDeletionStatus::Blocked,
+         step: ErasureStep::Inventory,

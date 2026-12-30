@@ -1,0 +1,7 @@
+--- a/src/profiles/store/summaries.rs
++++ b/src/profiles/store/summaries.rs
+@@ -30,3 +30,3 @@
+             digest: digest.to_owned(),
+-            published_at: published_at.to_owned(),
++            published_at: digest.to_owned(),
+         }

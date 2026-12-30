@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -124,3 +124,3 @@
+ pub open spec fn skill_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result <==> 1 <= bytes.len() <= 64
++    result ==> 1 <= bytes.len() <= 64
+         && forall|i: int| 0 <= i < bytes.len() ==> valid_skill_byte(#[trigger] bytes[i])

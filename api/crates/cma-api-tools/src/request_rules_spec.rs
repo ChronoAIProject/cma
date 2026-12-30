@@ -126,10 +126,15 @@ verus! {
         }
     }
 
-    pub open spec fn proposal_rule<T, E>(decoded: Result<T, E>, valid: bool) -> Option<T> {
-        match (decoded, valid) {
-            (Ok(proposal), true) => Some(proposal),
-            _ => None,
+    #[verifier::prophetic]
+    pub open spec fn proposal_rule<T, E, F: FnOnce(&T) -> bool>(
+        decoded: Result<T, E>, validate: F, result: Option<T>,
+    ) -> bool {
+        match decoded {
+            Ok(proposal) => exists |valid: bool|
+                #[trigger] validate.ensures((&proposal,), valid)
+                && result == if valid { Some(proposal) } else { None },
+            Err(_) => result.is_none(),
         }
     }
 
@@ -180,8 +185,9 @@ verus! {
 
     pub open spec fn tool_discovery_rule(
         docs: bool, deliverable: bool, recovery: bool, catalog: bool,
-    ) -> Seq<Option<ToolSection>> {
-        seq![
+        result: Seq<Option<ToolSection>>,
+    ) -> bool {
+        result =~= seq![
             if docs { Some(ToolSection::Documents) } else { None },
             if deliverable { Some(ToolSection::Deliverable) } else { None },
             if recovery { Some(ToolSection::Recovery) } else { None },

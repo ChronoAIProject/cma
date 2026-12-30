@@ -1,6 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -48,3 +48,2 @@
-     exists |enabled: Option<bool>| #[trigger] lookup.ensures((11usize,), enabled)
--        && outbound_allowed(enabled, environment, age, allowed)
- }

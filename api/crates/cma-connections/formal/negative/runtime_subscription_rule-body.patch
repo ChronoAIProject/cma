@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -221,7 +221,7 @@
-     blocked_status: bool,
-     bound: bool,
- ) -> RuntimeSubscriptionAccess {
--    if erasing {
-+    if erasing && owns_credentials {
-         RuntimeSubscriptionAccess::Revoked
-     } else if !owns_credentials || blocked_status || !bound {
-         RuntimeSubscriptionAccess::Rejected
+@@ -243,7 +243,7 @@
+         return RuntimeSubscriptionAccess::Revoked;
+     }
+     let blocked =
+-        status == "paused" || status == "failed" || status == "retiring" || status == "retired";
++        status == "failed" || status == "retiring" || status == "retired";
+     let bound = match bound_runtime {
+         Some(actual) => actual == requested_runtime,
+         None => false,

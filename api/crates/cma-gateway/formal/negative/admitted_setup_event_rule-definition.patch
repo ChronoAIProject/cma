@@ -1,0 +1,6 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -38,3 +38,2 @@
+         && field_text(observed.actor) == field_text(expected.actor)
+-        && field_text(observed.platform) == field_text(expected.platform)
+         && (actor_tags.0 == Some("human"@)

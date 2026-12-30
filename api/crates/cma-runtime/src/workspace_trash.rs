@@ -5,8 +5,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use cma_runtime::discard::{children_joined, removal_inventory, stop_evidence, trash_identity};
 use cma_runtime_wire::agent::AgentSlot;
-use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt};
+use cma_runtime_wire::wire::v4::{
+    RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt,
+};
 
 use crate::failure::{Result, RuntimeError};
 pub(crate) use crate::workspace_journal::run_sweeper;
@@ -39,34 +42,58 @@ pub(crate) struct PendingRemoval {
 }
 
 impl PendingRemoval {
+    // formal: blocked — Project the Serde request and ordered BTreeSet entries into paired byte views. | removal_inventory_contract
     pub(crate) fn new(
         request: RemoveWorkspacePayload,
         remaining: BTreeSet<AgentSlot>,
     ) -> Result<Self> {
-        let requested = request.agent_slots.iter().cloned().collect::<BTreeSet<_>>();
-        if request.agent_slots.len() != requested.len() || requested != remaining {
+        // The set is unique and ordered. Keep the input multiplicity when ordering its borrowed slots.
+        let mut requested: Vec<_> = request.agent_slots.iter().collect();
+        requested.sort_unstable();
+        let pairs: Vec<_> = requested
+            .iter()
+            .zip(&remaining)
+            .map(|(input, slot)| (input.as_str().as_bytes(), slot.as_str().as_bytes()))
+            .collect();
+        if !removal_inventory(requested.len(), remaining.len(), &pairs) {
             return Err(finality_unconfirmed());
         }
         Ok(Self { request, remaining })
     }
 
-    pub(crate) fn confirm(&mut self, receipt: StopAgentReceipt) -> Result<()> {
-        if receipt.rt_op_id != self.request.rt_op_id || receipt.live_processes != 0 {
-            return Err(finality_unconfirmed());
-        }
-        self.confirm_absent(&receipt.slot)
+    pub(crate) fn confirm(
+        &mut self,
+        expected: &AgentSlot,
+        receipt: StopAgentReceipt,
+    ) -> Result<()> {
+        self.consume(
+            expected,
+            Some((
+                receipt.rt_op_id.as_bytes(),
+                receipt.slot.as_str().as_bytes(),
+                receipt.live_processes,
+            )),
+        )
     }
 
     /// Called only after the durable ledger confirms exact slot-lineage absence.
     pub(crate) fn confirm_absent(&mut self, slot: &AgentSlot) -> Result<()> {
-        if !self.remaining.remove(slot) {
+        self.consume(slot, None)
+    }
+
+    // formal: blocked — Observe and consume a slot in the private BTreeSet only after validating the supplied evidence. | stop_evidence_contract
+    fn consume(&mut self, slot: &AgentSlot, stopped: Option<(&[u8], &[u8], u32)>) -> Result<()> {
+        let expected = (self.request.rt_op_id.as_bytes(), slot.as_str().as_bytes());
+        if !stop_evidence(expected, self.remaining.contains(slot), stopped) {
             return Err(finality_unconfirmed());
         }
+        self.remaining.remove(slot);
         Ok(())
     }
 
+    // formal: blocked — Observe the remaining BTreeSet length before the filesystem publication. | children_joined_contract
     pub(crate) fn publish(self, home: &Path) -> Result<RemoveWorkspaceReceipt> {
-        if !self.remaining.is_empty() {
+        if !children_joined(self.remaining.len()) {
             return Err(finality_unconfirmed());
         }
         remove_workspace(home, &self.request)
@@ -122,8 +149,13 @@ impl OwnedPath {
         Ok(relative)
     }
 
+    // formal: blocked — Read the Unix MetadataExt device number and inode from a native directory observation. | trash_identity_contract
     pub(super) fn matches(&self, metadata: &fs::Metadata) -> bool {
-        metadata.is_dir() && metadata.dev() == self.home_device && metadata.ino() == self.inode
+        trash_identity(
+            (self.home_device, self.inode),
+            metadata.is_dir(),
+            (metadata.dev(), metadata.ino()),
+        )
     }
 
     fn matches_workspace(&self, path: &Path, metadata: &fs::Metadata, id: &str) -> bool {
@@ -139,12 +171,7 @@ pub(crate) fn remove_workspace(
 ) -> Result<RemoveWorkspaceReceipt> {
     paths::safe_component(&request.workspace_id, "workspace ID")?;
     paths::safe_component(&request.name, "workspace name")?;
-    if request.rt_op_id.len() != 64
-        || !request
-            .rt_op_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !cma_runtime::enforcement::lower_hex(request.rt_op_id.as_bytes(), 64) {
         return Err(unsafe_path());
     }
     crate::workspace_removal_paths::isolate_removed_workspace(home, request)
@@ -396,6 +423,43 @@ pub(crate) async fn sweep_once(home: PathBuf, maximum: usize) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removal_consumes_exact_zero_process_receipts_once() {
+        let a = AgentSlot::new("a");
+        let b = AgentSlot::new("b");
+        let payload = RemoveWorkspacePayload {
+            rt_op_id: "a".repeat(64),
+            workspace_id: "project".into(),
+            name: "checkout".into(),
+            agent_slots: vec![b.clone(), a.clone()],
+        };
+        let slots = BTreeSet::from([a.clone(), b.clone()]);
+        let mut duplicate = payload.clone();
+        duplicate.agent_slots.push(b.clone());
+        assert!(PendingRemoval::new(duplicate, slots.clone()).is_err());
+        assert!(PendingRemoval::new(payload.clone(), BTreeSet::from([a.clone()])).is_err());
+        let mut removal = PendingRemoval::new(payload.clone(), slots.clone()).unwrap();
+        let mut stopped = StopAgentReceipt {
+            rt_op_id: "b".repeat(64),
+            slot: b.clone(),
+            live_processes: 0,
+        };
+        assert!(removal.confirm(&b, stopped.clone()).is_err());
+        stopped.rt_op_id = payload.rt_op_id;
+        stopped.live_processes = 1;
+        assert!(removal.confirm(&b, stopped.clone()).is_err());
+        assert_eq!(removal.remaining, slots);
+        stopped.live_processes = 0;
+        assert!(removal.confirm(&a, stopped.clone()).is_err());
+        assert_eq!(removal.remaining, slots);
+        removal.confirm(&b, stopped.clone()).unwrap();
+        assert!(removal.confirm(&b, stopped).is_err());
+        assert_eq!(removal.remaining, BTreeSet::from([a]));
+        let error = removal.publish(Path::new("")).unwrap_err();
+        assert_eq!(error.code, "workspace_child_finality_unconfirmed");
+        assert!(error.retryable);
+    }
 
     #[tokio::test]
     async fn v4_workspace_old_trash_sweep_preserves_recreated_namesake() {

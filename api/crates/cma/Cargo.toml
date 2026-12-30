@@ -5,18 +5,28 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+
 [features]
 qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hooks"]
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-platform.workspace = true
+cma-trigger.workspace = true
 cma-agent-manager = { path = "../cma-agent-manager" }
 cma-connections = { path = "../cma-connections" }
+cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-pools.workspace = true
 cma-effective-config = { workspace = true }
+cma-gateway = { path = "../cma-gateway" }
 cma-runtime-policy = { workspace = true }
 cma-operation-runner.workspace = true
+cma-sandbox-ops.workspace = true
 cma-qualification = { path = "../cma-qualification", optional = true }
+cma-ops = { path = "../cma-ops" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
@@ -70,9 +80,9 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
+cma-auth = { path = "../cma-auth", features = ["test-support"] }
 cma-connections = { path = "../cma-connections", features = ["test-support"] }
 cma-usage = { workspace = true, features = ["test-support"] }
-cma-auth = { path = "../cma-auth", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
 http-body-util = { workspace = true }
@@ -87,10 +97,19 @@ cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
 
+[dependencies.cma-account]
+workspace = true
+
+[dependencies.cma-core-store]
+path = "../cma-core-store"
+
 [dependencies.cma-kit-mongo]
 path = "../cma-kit-mongo"
 
 [dependencies.cma-kit-telemetry]
+workspace = true
+
+[dependencies.cma-access]
 workspace = true
 
 [package.metadata.cma]

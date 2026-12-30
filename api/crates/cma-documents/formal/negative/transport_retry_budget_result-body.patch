@@ -1,0 +1,7 @@
+--- a/src/rules/http.rs
++++ b/src/rules/http.rs
+@@ -58,3 +58,3 @@
+ pub fn transport_retry_budget(remaining_nanos: u128) -> bool {
+-    remaining_nanos >= 3_000_000_000
++    remaining_nanos >= 2_999_999_999
+ }

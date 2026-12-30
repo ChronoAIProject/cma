@@ -2,7 +2,19 @@
 use cma_types::SubjectId;
 use mongodb::{bson::Document, error::Result, ClientSession, Collection, Database, IndexModel};
 
-pub type CommitOutcome = cma_kit_mongo::transactions::CommitResolution<mongodb::error::Error>;
+pub type CommitOutcome =
+    cma_am_mongo_primitives::transactions::CommitResolution<mongodb::error::Error>;
+
+// formal: no decision — Project the transaction kit outcome to its domain tag.
+pub fn commit_state(outcome: CommitOutcome) -> crate::rules::CommitState {
+    use crate::rules::CommitState;
+    match outcome {
+        CommitOutcome::Committed => CommitState::Committed,
+        CommitOutcome::Retry(_) => CommitState::Retry,
+        CommitOutcome::Unknown(_) => CommitState::Unknown,
+        CommitOutcome::Failed(_) => CommitState::Failed,
+    }
+}
 
 #[async_trait::async_trait]
 pub trait MongoDocumentHooks: Send + Sync {

@@ -9,6 +9,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use layer2_core::guild_shares::work::GuildQuestionTool;
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::agent_access_tool::{
     AgentAccessToolAdmission, AgentAccessToolAuthenticator,
@@ -21,21 +22,21 @@ use crate::request_rules::{
     document_request_body_limit, is_document_tool_call, valid_rpc_id, AuthRefusal, Frame,
     HeaderRefusal, RpcId,
 };
+use crate::ProblemRenderer;
 
 mod catalog;
 mod computer_recovery;
 mod deliverables;
 mod diagnostics;
 mod dispatch;
-mod guild;
-use layer2_core::guild_shares::work::GuildQuestionTool;
 mod documents;
+mod guild;
 mod limits;
 mod reply;
 #[cfg(test)]
 pub(crate) mod tests;
-const VERSION: &str = "2025-06-18";
-const BODY_LIMIT: usize =
+pub(crate) const VERSION: &str = "2025-06-18";
+pub(crate) const BODY_LIMIT: usize =
     match document_request_body_limit(layer2_core::document_artifacts::MAX_DOCUMENT_BYTES) {
         Some(limit) => limit,
         None => panic!("MCP document request limit must fit in usize"),
@@ -45,6 +46,7 @@ const DEADLINE: Duration = Duration::from_secs(15);
 pub use computer_recovery::ComputerRecoveryTools;
 
 struct AccessState {
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
@@ -62,24 +64,27 @@ struct AccessState {
 /// Mount outside human/browser authentication; the Agent bearer is deliberately
 /// accepted only by this capability-specific endpoint.
 pub fn agent_access_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
 ) -> Router {
-    agent_tools_router(auth, admission, None, "")
+    agent_tools_router(problems, auth, admission, None, "")
 }
 
 /// Runtime authority is confined to consent proposals and private documents
 /// authored by this exact Agent. It never conveys owner/share administration.
 pub fn agent_tools_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
     public_origin: &str,
 ) -> Router {
-    agent_delivery_tools_router(auth, admission, documents, None, public_origin)
+    agent_delivery_tools_router(problems, auth, admission, documents, None, public_origin)
 }
 
 pub fn agent_delivery_tools_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
@@ -87,6 +92,7 @@ pub fn agent_delivery_tools_router(
     public_origin: &str,
 ) -> Router {
     agent_platform_tools_router(
+        problems,
         auth,
         admission,
         documents,
@@ -98,6 +104,7 @@ pub fn agent_delivery_tools_router(
 }
 
 pub fn agent_platform_tools_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
@@ -118,6 +125,7 @@ pub fn agent_platform_tools_router(
         .route("/api/v1/agent-tools", post(invoke))
         .layer(axum::middleware::from_fn(headers))
         .with_state(Arc::new(AccessState {
+            problems,
             auth,
             admission,
             documents,
@@ -316,14 +324,14 @@ fn unauthorized() -> Response {
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     response
 }
-fn auth_error(error: AgentAccessError) -> Response {
+fn auth_error(problems: ProblemRenderer, error: AgentAccessError) -> Response {
     match authentication_refusal(
         matches!(error, AgentAccessError::AccountDeletionInProgress),
         matches!(error, AgentAccessError::Unavailable),
     ) {
-        AuthRefusal::AccountDeletion => crate::rest::problem_response(
+        AuthRefusal::AccountDeletion => (problems.response)(
             StatusCode::FORBIDDEN,
-            crate::rest::problem_document(
+            (problems.document)(
                 StatusCode::FORBIDDEN,
                 "account-deletion-in-progress",
                 "Account deletion is in progress.",

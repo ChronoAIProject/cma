@@ -16,12 +16,12 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use layer3_adapter::wire::RequestFrame;
+use cma_runtime_wire::wire::RequestFrame;
 use serde::Serialize;
 
 use crate::failure::RuntimeError;
 use crate::supervisor::{Phase, Supervisor};
-use layer3_adapter::agent_capacity_recovery::CapacityRecoveryRequest;
+use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryRequest;
 
 const CONTROL_BODY_BYTES: usize = 384 * 1024 * 1024;
 
@@ -31,7 +31,7 @@ trait IdentifiedPayload {
 
 macro_rules! identified_payloads {
     ($($payload:ident),+ $(,)?) => {
-        $(impl IdentifiedPayload for layer3_adapter::wire::v4::$payload {
+        $(impl IdentifiedPayload for cma_runtime_wire::wire::v4::$payload {
             fn rt_op_id(&self) -> &str {
                 &self.rt_op_id
             }
@@ -243,7 +243,7 @@ async fn control(
         Err(error) => return runtime_failure(error),
     };
     match ownership::dispatch(&supervisor, request, owner).await {
-        layer3_adapter::wire::ResponseFrame::RuntimeStatus(status) => {
+        cma_runtime_wire::wire::ResponseFrame::RuntimeStatus(status) => {
             runtime_status::response(&supervisor, &headers, status).await
         }
         response => Json(response).into_response(),

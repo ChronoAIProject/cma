@@ -1,9 +1,0 @@
---- a/src/diagnostic_context/labels.rs
-+++ b/src/diagnostic_context/labels.rs
-@@ -30,5 +30,5 @@
-         || method == "DELETE"
-         || method == "HEAD"
--        || method == "OPTIONS"
-+        || method == "TRACE"
-     {
-         method

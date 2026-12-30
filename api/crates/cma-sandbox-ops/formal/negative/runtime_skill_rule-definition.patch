@@ -1,0 +1,5 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -58,1 +58,1 @@
+-    result == (id@ == selected_id@ && version.is_some() && version.unwrap()@ == selected_version@ && digest@ == selected_digest@)
++    result == (id@ == selected_id@ && version.is_some() && version.unwrap()@ == selected_version@ && (digest@ == selected_digest@ || result))

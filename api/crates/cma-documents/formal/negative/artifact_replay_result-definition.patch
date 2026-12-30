@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -12,3 +12,3 @@
+     let matches_request = same_binding && same_actor && retained_identity == requested_identity;
+-    result == if matches_request { Ok(()) } else { Err(DocumentError::IdempotencyConflict) }
++    !matches_request ==> result == Err(DocumentError::IdempotencyConflict)
+ }

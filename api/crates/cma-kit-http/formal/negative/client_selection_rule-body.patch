@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -502,7 +502,7 @@
+@@ -530,7 +530,7 @@
      forwarded: Option<Address>,
  ) -> Address {
      match forwarded {

@@ -244,34 +244,6 @@ fn history_read_is_only_for_load_without_inline_turns() {
 }
 
 #[test]
-fn session_history_prefers_read_and_replays_only_for_load() {
-    use cma_codex_acp::plan_session_history;
-
-    for (kind, read, resumed, expected, replay) in [
-        (
-            OpenKind::Load,
-            Some("read"),
-            Some("resume"),
-            Some("read"),
-            true,
-        ),
-        (OpenKind::Load, None, Some("resume"), Some("resume"), true),
-        (OpenKind::Load, None, None, None, false),
-        (
-            OpenKind::Resume,
-            None,
-            Some("resume"),
-            Some("resume"),
-            false,
-        ),
-        (OpenKind::New, None, Some("new"), Some("new"), false),
-    ] {
-        let history = plan_session_history(kind, read, resumed);
-        assert_eq!((history.thread, history.replay), (expected, replay));
-    }
-}
-
-#[test]
 fn rpc_ids_keep_wire_type_and_text() {
     for (wire, expected, text, debug) in [
         (

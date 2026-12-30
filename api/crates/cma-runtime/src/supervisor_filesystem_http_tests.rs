@@ -2,7 +2,7 @@ use crate::install::InstallIntent;
 use axum::{body::to_bytes, http::Request, Router};
 use base64::Engine as _;
 use cma_runtime_wire::runtime::RuntimeCredential;
-use layer3_adapter::wire::v4::CredentialPlan;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 use serde_json::{json, Value};
 use std::{os::unix::fs::symlink, path::PathBuf};
 use tower::ServiceExt as _;

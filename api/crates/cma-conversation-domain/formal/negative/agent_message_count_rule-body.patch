@@ -1,8 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -92,4 +92,4 @@
-         return Err(InputError::MissingOwnerTurn);
-     }
--    Ok(count.saturating_add(1))
-+    Ok(count)
- }

@@ -7,11 +7,9 @@ publish.workspace = true
 
 [dependencies]
 metrics.workspace = true
-tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
 metrics-exporter-prometheus.workspace = true
-tokio = { version = "1", features = ["macros", "time"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -36,25 +34,6 @@ items = [
     "worker::completed",
 ]
 
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Carry diagnostic context across request futures and streaming polls, and select their diagnostic labels."
-items = [
-    "diagnostic_context",
-    "diagnostic_context::DiagnosticContext",
-    "diagnostic_context::DiagnosticContext::background",
-    "diagnostic_context::DiagnosticContext::current",
-    "diagnostic_context::DiagnosticContext::phase",
-    "diagnostic_context::DiagnosticContext::request",
-    "diagnostic_context::DiagnosticContext::request_hash",
-    "diagnostic_context::DiagnosticContext::route",
-    "diagnostic_context::DiagnosticContext::scope",
-    "diagnostic_context::DiagnosticContext::sync_scope",
-    "diagnostic_context::DiagnosticContext::with_phase",
-    "diagnostic_context::DiagnosticContext::with_worker",
-    "diagnostic_context::DiagnosticContext::worker",
-]
-
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave worker selection, metrics recorder installation, histogram configuration, and Kubernetes observations with the service that uses them."
@@ -66,11 +45,11 @@ text = "Keep durable accounting, service policies, resource identities and paylo
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this package."
-crates = ["cma", "cma-agent-manager", "layer2-core"]
+crates = ["cma", "cma-agent-manager"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use it for process-local worker observations and diagnostic request context."
+text = "Use it for process-local worker observations and sample timestamps."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

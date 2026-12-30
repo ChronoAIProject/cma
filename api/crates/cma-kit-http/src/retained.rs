@@ -5,7 +5,7 @@ use axum::body::{Body, Bytes};
 use futures_util::stream;
 use tokio::sync::OwnedSemaphorePermit;
 
-// formal: blocked — Hold the permit for the selected body or final byte owner. The transport retention contract is open. | serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
+// formal: blocked — Axum body polling and Bytes::from_owner govern when Tokio drops the permit for the checked retention mode. | serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
 pub fn body(bytes: Bytes, permit: OwnedSemaphorePermit, enabled: bool) -> Body {
     use crate::rules::RetentionMode;
 

@@ -194,3 +194,64 @@ pub fn parse_entity_tag_list(field: &[u8], expected: &[u8]) -> Option<bool> {
         input = &remainder[1..remainder.len()];
     }
 }
+
+/// One wildcard stands alone. Otherwise every field must parse and one must match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validator_fields_rule(fields@, etag@, result)))]
+pub fn validator_fields(fields: &[&[u8]], etag: &[u8]) -> bool {
+    if fields.len() == 1 && entity_tag_wildcard(fields[0], true) {
+        return true;
+    }
+    let expected = if etag.len() >= 2 && etag[0] == b'W' && etag[1] == b'/' {
+        &etag[2..etag.len()]
+    } else {
+        etag
+    };
+    let mut matched = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= fields.len(),
+            expected@ == etag@.subrange(entity_tag_start(etag@), etag.len() as int),
+            !single_wildcard(fields@),
+            forall|i: int| 0 <= i < index ==> field_valid(#[trigger] fields@[i]@),
+            matched <==> exists|i: int| 0 <= i < index && field_matches(#[trigger] fields@[i]@, expected@),
+        decreases fields.len() - index
+    ))]
+    while index < fields.len() {
+        let parsed = parse_entity_tag_list(fields[index], expected);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            field_outcome(fields@[index as int]@, expected@, parsed);
+        }
+        let Some(hit) = parsed else {
+            return crate::revalidate(true, matched);
+        };
+        matched |= hit;
+        index += 1;
+    }
+    crate::revalidate(false, matched)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CacheResponse<'a> {
+    pub status: u16,
+    pub body: Option<&'a [u8]>,
+    pub content_type: Option<&'static str>,
+    pub etag: &'a [u8],
+    pub cache_control: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cache_response_rule(matched, bytes@, etag@, result)))]
+pub fn cache_response<'a>(matched: bool, bytes: &'a [u8], etag: &'a [u8]) -> CacheResponse<'a> {
+    CacheResponse {
+        status: if matched { 304 } else { 200 },
+        body: if matched { None } else { Some(bytes) },
+        content_type: if matched {
+            None
+        } else {
+            Some("application/json")
+        },
+        etag,
+        cache_control: "no-cache",
+    }
+}

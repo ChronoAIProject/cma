@@ -1,0 +1,6 @@
+--- a/src/nyxid/github/rules_spec.rs
++++ b/src/nyxid/github/rules_spec.rs
+@@ -43,3 +43,2 @@
+ pub open spec fn github_accepted_scopes_result(public_write: bool, result: &[&str]) -> bool {
+-    &&& public_write ==> result@.len() == 2 && result@[0]@ == "public_repo"@ && result@[1]@ == "repo"@
+     &&& !public_write ==> result@.len() == 1 && result@[0]@ == "repo"@

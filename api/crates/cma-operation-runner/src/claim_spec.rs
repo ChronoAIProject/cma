@@ -40,7 +40,7 @@ pub open spec fn admission_shape(input: WorkspaceClaim<'_>) -> bool {
 /// A successful action always belongs to the decoded CreateWorkspace lease.
 /// The store selects the live-holder policy and the unbound admission gate.
 pub open spec fn workspace_claim_result(input: WorkspaceClaim<'_>, result: Action) -> bool {
-    let eligible = input.is_create_workspace && admission_shape(input);
+    let eligible = input.expected_kind && admission_shape(input);
     let expired = input.lease_until_ms <= input.now_ms;
     let same = input.incumbent_holder@ == input.requesting_holder@;
     let resume = eligible && !expired && same && input.custody is Memory;
@@ -50,6 +50,31 @@ pub open spec fn workspace_claim_result(input: WorkspaceClaim<'_>, result: Actio
         && (result is Reacquire <==> reacquire)
         && (result is Transfer <==> transfer)
         && (result is Decline <==> !resume && !reacquire && !transfer)
+}
+
+/// Only an observed removal with no conflicting binding needs a decoder.
+#[verifier::prophetic]
+pub open spec fn removal_decoder_ready<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: Option<T>, binding_matches: Option<bool>, decode: D,
+) -> bool {
+    match raw {
+        Some(value) if binding_matches != Some(false) => decode.requires((value,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_decode_result<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: Option<T>, binding_matches: Option<bool>, decode: D, result: Result<Option<L>, E>,
+) -> bool {
+    match raw {
+        Some(value) if binding_matches != Some(false) => match result {
+            Ok(Some(lease)) => decode.ensures((value,), Ok(lease)),
+            Err(error) => decode.ensures((value,), Err(error)),
+            Ok(None) => false,
+        },
+        _ => result == Ok(None),
+    }
 }
 
 }

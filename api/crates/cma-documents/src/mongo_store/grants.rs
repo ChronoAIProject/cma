@@ -7,7 +7,7 @@ use mongodb::{
     Collection,
 };
 
-// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. Uuid::new_v4 and Tokio supply bounded retry delay.
+// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. grant_write binds erasure to the CAS result and grant_retry rejects unknown commit results. Uuid::new_v4 and Tokio supply retry delay.
 pub(super) async fn exchange(
     hooks: &dyn super::MongoDocumentHooks,
     rows: &Collection<Document>,
@@ -38,22 +38,19 @@ pub(super) async fn exchange(
             .map_err(|_| DocumentError::Unavailable)?;
         let result = async {
             hooks.open_barrier(&mut session).await?;
-            if hooks.fence_recipient(&database,recipient,&mut session).await? {
-                return Ok::<_,mongodb::error::Error>(None);
+            let erasing = hooks.fence_recipient(&database,recipient,&mut session).await?;
+            if erasing {
+                return Ok::<_,mongodb::error::Error>(crate::rules::grant_write(erasing, 0));
             }
             let result = rows.replace_one(doc! {"_id": &record.metadata.id,"owner_subject":&record.metadata.owner_subject,"revision":expected},encoded.clone()).session(&mut session).await?;
-            Ok(Some(result.matched_count == 1))
+            Ok(crate::rules::grant_write(erasing, result.matched_count))
         }.await;
         let matched = match result {
-            Ok(None) => {
+            Ok(Ok(true)) => true,
+            Ok(outcome) => {
                 let _ = hooks.abort_guarded(&mut session).await;
-                return Err(DocumentError::ShareRecipientUnavailable);
+                return outcome;
             }
-            Ok(Some(false)) => {
-                let _ = hooks.abort_guarded(&mut session).await;
-                return Ok(false);
-            }
-            Ok(Some(true)) => true,
             Err(error) => {
                 let _ = hooks.abort_guarded(&mut session).await;
                 if error.contains_label("TransientTransactionError") {
@@ -66,11 +63,10 @@ pub(super) async fn exchange(
             Ok(()) => return Ok(matched),
             // An unknown commit can already have persisted the grant receipt.
             // The exact operation key reconciles it; never repeat its effects.
-            Err(error) if error.contains_label("UnknownTransactionCommitResult") => {
-                return Err(DocumentError::Unavailable)
-            }
-            Err(error) if error.contains_label("TransientTransactionError") => continue,
-            Err(_) => return Err(DocumentError::Unavailable),
+            Err(error) => crate::rules::grant_retry(
+                error.contains_label("UnknownTransactionCommitResult"),
+                error.contains_label("TransientTransactionError"),
+            )?,
         }
     }
     Err(DocumentError::Conflict)

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1144,3 +1144,3 @@
+         None => authority.generation == 1,
+-        Some((generation,reservation)) => authority.generation == generation && authority.reservation@ == reservation@,
++        Some((generation,reservation)) => authority.generation == generation,
+     };

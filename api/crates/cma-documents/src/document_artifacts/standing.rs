@@ -18,27 +18,25 @@ impl DocumentService {
             .standing = Some(standing);
         self
     }
-    // formal: blocked — The DocumentAccountStanding::erasing future supplies account state via account_erasing. The translation to AccountDeletionInProgress remains open.
+    // formal: blocked — The DocumentAccountStanding::erasing future supplies account state via account_erasing. standing proves the translation to AccountDeletionInProgress.
     pub(super) async fn require_account_available(
         &self,
         subject: &crate::SubjectId,
     ) -> Result<(), DocumentError> {
-        if self.account_erasing(subject, false).await? {
-            return Err(DocumentError::AccountDeletionInProgress);
-        }
-        Ok(())
+        crate::rules::standing(self.account_erasing(subject, false).await)
     }
 
-    // formal: blocked — The dyn DocumentAccountStanding port implements the erasing and authoritative futures. The adapter chooses fresh standing for admission and defaults to false without a port.
+    // formal: blocked — The dyn DocumentAccountStanding port supplies the erasing and authoritative futures. standing_probe selects the exact port operation for the requested freshness.
     pub(super) async fn account_erasing(
         &self,
         subject: &crate::SubjectId,
         authoritative: bool,
     ) -> Result<bool, DocumentError> {
-        match &self.standing {
-            Some(standing) if authoritative => standing.authoritative(subject).await,
-            Some(standing) => standing.erasing(subject).await,
-            None => Ok(false),
+        use crate::rules::StandingProbe;
+        match crate::rules::standing_probe(self.standing.as_deref(), authoritative) {
+            StandingProbe::Authoritative(port) => port.authoritative(subject).await,
+            StandingProbe::Cached(port) => port.erasing(subject).await,
+            StandingProbe::Unconfigured => Ok(false),
         }
     }
 }

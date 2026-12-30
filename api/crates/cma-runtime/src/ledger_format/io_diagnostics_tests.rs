@@ -70,8 +70,8 @@ fn capture_failure(
     assert_eq!(error.code, code);
     assert_eq!(error.detail, detail);
     assert!(!error.retryable);
-    let layer3_adapter::wire::ResponseFrame::Failure(wire) =
-        error.response(layer3_adapter::wire::WireOperation::RuntimeStatus)
+    let cma_runtime_wire::wire::ResponseFrame::Failure(wire) =
+        error.response(cma_runtime_wire::wire::WireOperation::RuntimeStatus)
     else {
         panic!("format hold must retain its wire failure");
     };

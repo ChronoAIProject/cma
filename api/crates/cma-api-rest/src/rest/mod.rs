@@ -119,6 +119,11 @@ mod embed;
 #[cfg(test)]
 mod embed_tests;
 mod guild_shares;
+pub use cma_trigger::guild_shares::{
+    launch::{GuildLaunchGrantService, GuildLaunchPolicy},
+    GuildShareService,
+};
+
 pub use guild_shares::{
     guild_shares_router, matches_path as guild_shares_matches_path, GuildSharePerson,
 };
@@ -133,7 +138,7 @@ pub use composition::{openapi_cache, router};
 mod openapi_shapes;
 mod organizations;
 pub mod pagination;
-mod problems;
+pub(crate) mod problems;
 mod profile_authoring;
 mod profiles;
 mod profiles_agent;
@@ -189,9 +194,8 @@ pub mod creation_outcomes;
 mod gateway_records_tests;
 mod hierarchy_shared_shapes;
 mod idempotency;
+pub use crate::IdempotencyProblem;
 pub use idempotency::IdempotencyKey;
-#[cfg(not(test))]
-pub use idempotency::IdempotencyProblem;
 pub mod instance_problem;
 mod instances;
 mod instances_openapi_shapes;
@@ -252,8 +256,6 @@ pub use launch_events::{
 };
 pub use launch_quota::{LaunchQuota, LaunchQuotaError, LaunchQuotaPermit, LaunchQuotaRefusal};
 use openapi_shapes::ConformanceDocument;
-#[cfg(not(test))]
-pub(crate) use problems::http_problem_response;
 pub use problems::{problem_document, problem_response};
 pub use problems::{HttpProblem, Problem, ProblemDocument};
 pub use profile_authoring::profile_authoring_router;

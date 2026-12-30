@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -396,3 +396,3 @@
+         match self.cold_idle_deadline_ms() {
+-            Some(deadline) => now_ms >= deadline,
++            Some(deadline) => now_ms > deadline,
+             None => false,

@@ -74,7 +74,7 @@ impl ReclamationWorker {
         }
     }
 
-    // formal: blocked — Tokio Instant supplies the retry gate, and MongoDB reclamation reads, repairs and cursor CAS supply progress. Repair accounting and loop order remain open.
+    // formal: blocked — MongoDB effects provide candidate, repair and cursor results. Tokio Instant supplies the retry gate to reclamation_effect_progress, which preserves the last processed key.
     pub(super) async fn run_effects(&mut self, now: DateTime) -> Result<(), DocumentError> {
         if Instant::now() < self.retry_at || !self.store.ready().await? {
             return Ok(());
@@ -88,17 +88,28 @@ impl ReclamationWorker {
         let mut next = None;
         let mut resolved = Vec::new();
         for entry in page {
-            let outcome = match (entry.error, entry.candidate) {
-                (Some(error), _) => Err(error),
-                (None, Some(candidate)) => self.reclaim(&candidate, now).await,
-                (None, None) => Ok(()),
+            use crate::rules::ReclamationStep;
+            let outcome = match crate::rules::reclamation_entry(entry.error, entry.candidate) {
+                Err(error) => Err(error),
+                Ok(Some(candidate)) => self.reclaim(&candidate, now).await,
+                Ok(None) => Ok(()),
             };
-            match outcome {
-                Ok(()) => resolved.push(entry.key.clone()),
-                Err(error) => self.store.repair(lane, &entry.key, error, now).await?,
-            }
-            next = Some(entry.key);
-            if Instant::now() < self.retry_at {
+            let recorded = match crate::rules::reclamation_step(&entry.key, outcome) {
+                ReclamationStep::Resolve(key) => {
+                    resolved.push(key.clone());
+                    Ok(())
+                }
+                ReclamationStep::Repair(key, error) => {
+                    self.store.repair(lane, key, error, now).await
+                }
+            };
+            let (processed, continue_scan) = crate::rules::reclamation_effect_progress(
+                entry.key,
+                recorded,
+                Instant::now() < self.retry_at,
+            )?;
+            next = Some(processed);
+            if !continue_scan {
                 break;
             }
         }
@@ -112,16 +123,25 @@ impl ReclamationWorker {
         let Some(claim) = self.store.claim(candidate, now).await? else {
             return Ok(());
         };
-        match self
+        use crate::rules::ReclamationDelete;
+        let response = self
             .storage
             .delete_fenced(&claim.source.object_key(), claim.generation)
-            .await
-        {
-            Ok(confirmation) => self.store.settle(&claim, confirmation).await?,
-            Err(error) => {
+            .await;
+        match crate::rules::reclamation_delete(
+            response.map_err(|failure| (failure.error, failure.retry_after)),
+        ) {
+            ReclamationDelete::Settle(confirmation) => {
+                self.store.settle(&claim, confirmation).await?
+            }
+            ReclamationDelete::Defer { reason, delay } => {
+                let error = crate::document_artifacts::BlobMaintenanceError {
+                    error: reason,
+                    retry_after: delay,
+                };
                 tracing::warn!(target: "cma::document_artifacts::reclamation_worker", generation = claim.generation, error = %error,
                     "document storage confirmation is unresolved");
-                if let Some(delay) = error.retry_after {
+                if let Some(delay) = delay {
                     self.retry_at = Instant::now() + delay;
                 }
             }

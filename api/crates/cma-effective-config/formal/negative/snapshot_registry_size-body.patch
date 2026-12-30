@@ -1,7 +1,0 @@
---- a/src/snapshot_rules.rs
-+++ b/src/snapshot_rules.rs
-@@ -20,3 +20,3 @@
- pub fn add_registry_row(total: usize, row: usize) -> Option<usize> {
--    total.checked_add(row)
-+    total.checked_add(0)
- }

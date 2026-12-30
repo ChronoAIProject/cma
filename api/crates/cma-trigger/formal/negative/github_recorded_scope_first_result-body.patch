@@ -1,0 +1,9 @@
+--- a/src/nyxid/github/recorded_scope_rules.rs
++++ b/src/nyxid/github/recorded_scope_rules.rs
+@@ -17,5 +17,5 @@
+     while index < ids.len() {
+         if ids[index] == id {
+-            return Some(index);
++            return None;
+         }
+         index += 1;

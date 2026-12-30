@@ -1,3 +1,4 @@
+pub use rules::fold_ascii;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {

@@ -1,11 +1,15 @@
 //! Reservations outlive uncertain object writes and metadata commits.
 use super::{digest, valid_id, DocumentError, DocumentSourceFence};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub const OWNER_DOCUMENT_LIMIT: u64 = 100;
 pub const OWNER_DOCUMENT_BYTES: u64 = 1024 * 1024 * 1024;
 // Failed writes with tiny bodies must not create an unbounded accounting ledger.
 pub const OWNER_DOCUMENT_OBJECT_LIMIT: u64 = 32_768;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentReclaimState {
     Pending,
@@ -83,7 +87,7 @@ pub trait DocumentQuotaStore: Send + Sync {
 }
 
 impl super::DocumentService {
-    // formal: blocked — DocumentStore::tombstone and DocumentQuotaStore::snapshot supply current state. SHA-256 supplies the owner fingerprint and deletion_available decides whether deletion may be advertised.
+    // formal: blocked — DocumentStore::tombstone and DocumentQuotaStore::snapshot supply current state. SHA-256 supplies the caller owner fingerprint; quota_tombstone binds it to the requested receipt ID and recorded owner. deletion_available checks whether deletion may be advertised.
     pub async fn quota(
         &self,
         caller: &crate::Caller,
@@ -101,11 +105,12 @@ impl super::DocumentService {
                 .await?
                 .ok_or(DocumentError::NotFound)?;
             deletion.validate()?;
-            if deletion.receipt.id != id
-                || deletion.owner_hash != digest(caller.subject.as_str().as_bytes())
-            {
-                return Err(DocumentError::NotFound);
-            }
+            crate::rules::quota_tombstone(
+                &deletion.receipt.id,
+                &deletion.owner_hash,
+                id,
+                &digest(caller.subject.as_str().as_bytes()),
+            )?;
             Some(deletion)
         } else {
             None

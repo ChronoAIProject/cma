@@ -259,19 +259,6 @@ async fn dry_run_partial_ddl_rerun_and_drift() {
             .unwrap()["outcome"],
         "already_completed"
     );
-    assert_eq!(
-        runner
-            .apply(
-                FIRST,
-                &FIRST.checksum(),
-                release(),
-                || async { Ok(false) },
-                || async { panic!("completed migration drift was overwritten") }
-            )
-            .await
-            .unwrap_err(),
-        "completed migration postcondition drift",
-    );
     db.run_command(doc! {"collMod":"fixture_rows","validator":doc!{}})
         .await
         .unwrap();

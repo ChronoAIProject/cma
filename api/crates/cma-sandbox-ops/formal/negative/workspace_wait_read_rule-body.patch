@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -77,1 +77,1 @@
+-    if continuation == 0 {
++    if continuation <= 1 {

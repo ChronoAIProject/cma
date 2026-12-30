@@ -6,6 +6,9 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_access_requests::worker::{
+    self as worker_store, WorkerStoreError, ACTIVE,
+};
 use layer2_core::sandbox::agent_access::{validate_access_services, AgentAccessError};
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
@@ -13,16 +16,6 @@ use layer2_core::{AgentId, ServiceId, SubjectId};
 use mongodb::{bson::doc, ClientSession};
 
 pub(crate) const COLLECTION: &str = "agent_access_requests";
-const ACTIVE: [&str; 8] = [
-    "pending",
-    "connecting",
-    "waiting_quiet",
-    "updating",
-    "pausing",
-    "granting",
-    "reviving",
-    "notifying",
-];
 const APPLYING: [&str; 6] = [
     "waiting_quiet",
     "updating",
@@ -46,6 +39,14 @@ impl From<AgentAccessError> for Error {
 impl From<mongodb::error::Error> for Error {
     fn from(value: mongodb::error::Error) -> Self {
         Self::Driver(value)
+    }
+}
+impl From<WorkerStoreError> for Error {
+    fn from(value: WorkerStoreError) -> Self {
+        match value {
+            WorkerStoreError::Domain(error) => Self::Domain(error),
+            WorkerStoreError::Driver(error) => Self::Driver(error),
+        }
     }
 }
 type TxResult<T> = Result<T, Error>;
@@ -259,20 +260,20 @@ async fn replace(
     record: &AgentAccessRecord,
     session: &mut ClientSession,
 ) -> TxResult<()> {
-    let revision = i64::try_from(previous_revision).map_err(|_| AgentAccessError::Unavailable)?;
-    let result = store
-        .agent_access_requests
-        .replace_one(
-            doc! {"_id": &record.id,"record.revision":revision,
-            "document_schema_version":DOCUMENT_SCHEMA_VERSION},
-            document(record)?,
-        )
-        .session(session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(AgentAccessError::Conflict.into());
-    }
-    Ok(())
+    let filter = worker_store::claim_replacement_filter(
+        &record.id,
+        previous_revision,
+        DOCUMENT_SCHEMA_VERSION,
+    )?;
+    worker_store::replace_one(
+        &store.agent_access_requests,
+        session,
+        filter,
+        record,
+        DOCUMENT_SCHEMA_VERSION,
+    )
+    .await
+    .map_err(Into::into)
 }
 
 async fn replace_leased(
@@ -282,20 +283,19 @@ async fn replace_leased(
     record: &AgentAccessRecord,
     session: &mut ClientSession,
 ) -> TxResult<()> {
-    let mut predicate = lease_filter(lease, now_millis());
-    predicate.insert(
-        "record.revision",
-        i64::try_from(previous_revision).map_err(|_| AgentAccessError::Unavailable)?,
-    );
-    if store
-        .agent_access_requests
-        .replace_one(predicate, document(record)?)
-        .session(session)
-        .await?
-        .matched_count
-        != 1
-    {
-        return Err(AgentAccessError::Conflict.into());
-    }
-    Ok(())
+    let filter = worker_store::leased_replacement_filter(
+        lease,
+        now_millis(),
+        previous_revision,
+        DOCUMENT_SCHEMA_VERSION,
+    )?;
+    worker_store::replace_one(
+        &store.agent_access_requests,
+        session,
+        filter,
+        record,
+        DOCUMENT_SCHEMA_VERSION,
+    )
+    .await
+    .map_err(Into::into)
 }

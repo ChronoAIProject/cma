@@ -20,7 +20,7 @@ use tower::Layer as _;
 
 /// Accept until `shutdown` resolves, then retire every connection gracefully
 /// and return once all of them have finished, like `axum::serve`.
-// formal: blocked — Retire connections gracefully on expiry or shutdown. The asynchronous listener and connection state are open. | serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
+// formal: blocked — Tokio select and TcpListener deliver accept, expiry and shutdown events. Hyper graceful_shutdown applies the checked single retirement transition. | serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
 pub async fn serve(
     listener: TcpListener,
     app: Router,
@@ -46,9 +46,10 @@ pub async fn serve(
             () = &mut shutdown => break,
         };
         let _ = stream.set_nodelay(true);
-        accepted = accepted.wrapping_add(1);
+        let (ordinal, percent) = crate::rules::accept_ordinal(accepted);
+        accepted = ordinal;
         let service = axum::Extension(ConnectInfo(peer)).layer(app.clone());
-        let age = jittered(max_age, accepted);
+        let age = jittered(max_age, percent);
         let mut stopped = stopped.clone();
         let open = open.clone();
         tokio::spawn(async move {
@@ -70,12 +71,14 @@ pub async fn serve(
                         break;
                     }
                     () = &mut expiry, if !retiring => {
-                        retiring = true;
-                        connection.as_mut().graceful_shutdown();
+                        if crate::rules::begin_retirement(&mut retiring) {
+                            connection.as_mut().graceful_shutdown();
+                        }
                     }
                     _ = stopped.changed(), if !retiring => {
-                        retiring = true;
-                        connection.as_mut().graceful_shutdown();
+                        if crate::rules::begin_retirement(&mut retiring) {
+                            connection.as_mut().graceful_shutdown();
+                        }
                     }
                 }
             }
@@ -91,12 +94,12 @@ pub async fn serve(
 
 /// Spread retirements over up to ten percent so connections accepted together
 /// do not all reconnect in the same instant.
-// formal: core — Convert the checked percentage to a duration and add it to the configured age. | rules::jitter_percent
-fn jittered(age: Duration, accepted: u64) -> Duration {
-    age + age.mul_f64(crate::rules::jitter_percent(accepted) as f64 / 100.0)
+// formal: blocked — Duration::mul_f64 scales the checked percentage before adding it to the configured age. | retirement_jitter_stays_within_ten_percent
+fn jittered(age: Duration, percent: u64) -> Duration {
+    age + age.mul_f64(percent as f64 / 100.0)
 }
 
-// formal: blocked — Identify the three connection errors which bypass accept backoff. The io::ErrorKind mapping is open. | serving::tests::http1_keep_alive_connections_close_after_their_age_and_new_ones_are_admitted
+// formal: open — std::io::Error::kind projects the OS error. The actual ErrorKind-to-retry-class mapping has a transport test and remains outside the verified typed retry rule. | accept_retry_rule
 fn connection_error(error: &std::io::Error) -> bool {
     use crate::rules::AcceptFailure;
     use std::io::ErrorKind;

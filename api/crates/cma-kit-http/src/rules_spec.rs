@@ -32,6 +32,10 @@ pub open spec fn stage_rule(class: usize, classes: usize, demand: u32, result: b
     result == (class < classes && demand == 1)
 }
 
+pub open spec fn stage_target_key_rule(identity: StageIdentity, key: ([u8; 32], usize)) -> bool {
+    key.0 == identity.target && key.1 == identity.class
+}
+
 pub open spec fn registration_rule(identity: StageIdentity, caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
     &&& (result is Duplicate) <==> (caller_busy || target_busy)
     &&& (result is Accept) <==> (!caller_busy && !target_busy && (known || callers < max))
@@ -55,11 +59,16 @@ pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, resu
     &&& ((result as int) > demand ==> result as int == lower)
 }
 
-pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {
+pub open spec fn v4_rule(a: u8, b: u8, c: u8, d: u8, result: bool) -> bool {
     let private = a == 10 || (a == 172 && 16 <= b <= 31) || (a == 192 && b == 168);
     let local = a == 127 || (a == 169 && b == 254);
+    // IANA IPv4 Special-Purpose Address Registry (RFCs 6890, 5737, and 6751).
+    let protocol_assignments = (a, b, c) == (192, 0, 0);
+    let test_net_1 = (a, b, c) == (192, 0, 2);
+    let relay_anycast = (a, b, c, d) == (192, 88, 99, 2);
     let assigned_for_other_uses =
-        a == 0 || a >= 224 || (a == 100 && 64 <= b <= 127) || (a == 192 && b == 0)
+        a == 0 || a >= 224 || (a == 100 && 64 <= b <= 127)
+        || protocol_assignments || test_net_1 || relay_anycast
         || (a == 198 && 18 <= b <= 19)
         || (a == 198 && b == 51 && c == 100)
         || (a == 203 && b == 0 && c == 113);
@@ -68,7 +77,9 @@ pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {
 
 pub open spec fn native_v6_rule(first: u16, second: u16, result: bool) -> bool {
     let global_unicast = 0x2000 <= first < 0x4000;
-    let reserved = first == 0x2002 || first == 0x3fff
+    // IANA IPv6 Special-Purpose Address Registry (RFC 9637 reserves 3fff::/20).
+    let documentation = 0x3fff_0000 <= (first as int) * 65_536 + (second as int) < 0x3fff_1000;
+    let reserved = first == 0x2002 || documentation
         || (first == 0x2001 && (second < 0x200 || second == 0xdb8));
     result == (global_unicast && !reserved)
 }
@@ -87,6 +98,11 @@ pub open spec fn forwarded_index_rule(length: usize, skipped: usize, result: Opt
         Some(index) => index as int + skipped as int + 1 == length,
         None => length <= skipped,
     }
+}
+
+pub open spec fn forwarded_token_rule(before: Seq<&str>, token: &str, after: Seq<&str>, result: bool) -> bool {
+    &&& result <==> (token@.len() != 0)
+    &&& after =~= if result { before.push(token) } else { before }
 }
 
 pub open spec fn pseudo_v4_rule(first: u8, result: bool) -> bool {
@@ -117,6 +133,11 @@ pub open spec fn jitter_rule(sequence: u64, result: u64) -> bool {
     result < 11 && (sequence as int - result as int) % 11 == 0
 }
 
+pub open spec fn accept_ordinal_rule(previous: u64, result: (u64, u64)) -> bool {
+    let next = (previous as int + 1) % 18_446_744_073_709_551_616int;
+    result.0 as int == next && result.1 as int == next % 11
+}
+
 pub open spec fn https_target_rule(https: bool, host: bool, user: bool, password: bool, fragment: bool, result: bool) -> bool {
     !result <==> (!https || !host || user || password || fragment)
 }
@@ -133,11 +154,31 @@ pub open spec fn mapped_address_rule(address: u128, result: Option<u32>) -> bool
     }
 }
 
+pub open spec fn canonical_address_rule(address: Address, result: Address) -> bool {
+    match (address, result) {
+        (Address::V4(input), Address::V4(output)) => input == output,
+        (Address::V6(input), Address::V4(output)) => mapped_address_rule(input, Some(output)),
+        (Address::V6(input), Address::V6(output)) => input == output && mapped_address_rule(input, None),
+        _ => false,
+    }
+}
+
+pub open spec fn normalize_address_rule(address: Address, result: Address) -> bool {
+    match result {
+        Address::V4(_) => canonical_address_rule(address, result),
+        Address::V6(prefix) => match address {
+            Address::V6(bits) => mapped_address_rule(bits, None) && network_prefix_rule(bits, prefix),
+            Address::V4(_) => false,
+        },
+    }
+}
+
 pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {
     v4_rule(
         (address as int / 16_777_216) as u8,
         ((address as int / 65_536) % 256) as u8,
         ((address as int / 256) % 256) as u8,
+        (address as int % 256) as u8,
         result,
     )
 }
@@ -203,8 +244,45 @@ pub open spec fn measured_lease_batch_rule(limit: u32, window: &LeaseWindow, in_
     lease_batch_rule(limit, window.previous_arrivals, in_flight, result)
 }
 
+pub open spec fn lease_charge_plan_rule<T>(
+    key: &str, limit: u32, window: &LeaseWindow, in_flight: u32, started: T, plan: &LeaseCharge<'_, T>,
+) -> bool {
+    &&& plan.key@ == key@
+    &&& plan.limit == limit
+    &&& measured_lease_batch_rule(limit, window, in_flight, plan.tokens)
+    &&& plan.started == started
+}
+
+pub open spec fn single_lease_charge_rule<T>(charge: &LeaseCharge<'_, T>, plan: &LeaseCharge<'_, T>) -> bool {
+    &&& plan.key@ == charge.key@
+    &&& plan.limit == charge.limit
+    &&& plan.tokens == 1
+    &&& plan.started == charge.started
+}
+
+pub open spec fn lease_refill_plan_rule<T>(charge: &LeaseCharge<'_, T>, refill: &(u32, T)) -> bool {
+    refill.0 as int + 1 == charge.tokens as int && refill.1 == charge.started
+}
+
 pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {
     !result <==> (owners != 1 || expired is None || expired == Some(false))
+}
+
+pub open spec fn lease_entry_rule<T>(existing: Option<&T>, cleanup_due: bool, result: LeaseEntry<'_, T>) -> bool {
+    &&& (result is Existing) <==> (existing is Some)
+    &&& match result {
+        LeaseEntry::Existing(entry) => *entry == *existing->Some_0,
+        _ => true,
+    }
+    &&& (result is Cleanup) <==> (existing is None && cleanup_due)
+}
+
+pub open spec fn lease_capacity_rule(entry_count: usize, capacity: usize, result: bool) -> bool {
+    !result <==> entry_count >= capacity
+}
+
+pub open spec fn retirement_rule(before: bool, after: bool, start: bool) -> bool {
+    after && (start <==> !before)
 }
 
 pub open spec fn lease_observation_rule(
@@ -248,9 +326,11 @@ pub open spec fn keep_caller_rule(classes: Seq<bool>, released: usize, result: b
     result <==> exists |index: int| 0 <= index < classes.len() && index != released && #[trigger] classes[index]
 }
 
-pub open spec fn release_stage_rule(before: Seq<bool>, released: usize, after: Seq<bool>, result: bool) -> bool {
-    &&& after =~= before.update(released as int, false)
-    &&& keep_caller_rule(before, released, result)
+pub open spec fn release_stage_rule(before: Seq<bool>, identity: StageIdentity, after: Seq<bool>, result: StageRelease) -> bool {
+    &&& after =~= before.update(identity.class as int, false)
+    &&& keep_caller_rule(before, identity.class, result.remove_caller is None)
+    &&& (result.remove_caller is Some ==> result.remove_caller->Some_0 == identity.caller)
+    &&& stage_target_key_rule(identity, result.remove_target)
 }
 
 pub open spec fn permit_is_current_rule(sampled: u32, current: u32, result: bool) -> bool {

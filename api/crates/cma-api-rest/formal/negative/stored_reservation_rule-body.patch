@@ -1,0 +1,7 @@
+--- a/src/reservation.rs
++++ b/src/reservation.rs
+@@ -45,3 +45,3 @@
+         OperationReservation::Acquired => Reservation::Acquired,
+-        OperationReservation::Pending => Reservation::Pending,
++        OperationReservation::Pending => Reservation::RecoveryRequired,
+         OperationReservation::RecoveryRequired => Reservation::RecoveryRequired,

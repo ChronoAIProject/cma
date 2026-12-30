@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/receiver_rules_spec.rs
++++ b/src/workspace_worker/receiver_rules_spec.rs
+@@ -12,1 +12,1 @@
+-    (!result) == (now_to_deadline == Ordering::Equal || now_to_deadline == Ordering::Greater)
++    (now_to_deadline == Ordering::Less ==> result) && (result ==> now_to_deadline != Ordering::Greater)

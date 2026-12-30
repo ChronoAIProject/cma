@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -691,5 +691,5 @@
+         Some(true) => RefreshAction::Keep,
+         Some(false) => RefreshAction::Resume,
+-        None => RefreshAction::Remove,
++        None => RefreshAction::Keep,
+     }
+ }

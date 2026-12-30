@@ -340,7 +340,7 @@ async fn real_activity_store_keeps_prefixed_and_concrete_path_resource_history()
         ActivityAction, ActivityOutcome, ActivityRecord, ActivityStore, ActivityTarget,
     };
     let (temp, store, request, bytes) = fixture().await;
-    let activity = crate::store::activity::MongoActivityStore::open(
+    let activity = crate::store::activity::open(
         &store.client,
         store.database.name(),
         std::time::Duration::from_secs(86_400),

@@ -26,7 +26,7 @@ async fn warm_skill_archive_installs_without_credentials_or_network_and_refuses_
     let root = std::env::temp_dir().join(format!("cma-warm-skill-{}", std::process::id()));
     let config = crate::config::RuntimeConfig::for_test(root.clone());
     let bytes = zip_bytes();
-    let archive = layer3_adapter::SkillArchive {
+    let archive = cma_runtime_wire::agent::SkillArchive {
         sha256: hex(&Sha256::digest(&bytes)),
         bytes,
     };

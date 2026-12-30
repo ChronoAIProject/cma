@@ -68,7 +68,7 @@ pub enum BodyError {
 
 /// Read at most `max` bytes. Check the declared length before polling any chunks.
 /// Set `preallocate` to reserve space for a valid declared length.
-// formal: blocked — Refuse declared and accumulated excess, and propagate read failure. Arithmetic is proved, while stream error and preallocation ordering remain open. | body_limits_known_and_streamed
+// formal: blocked — Reqwest Response provides content length and polls each chunk. The checked start and append rules set allocation and reject excess while preserving accepted bytes. | body_limits_known_and_streamed
 pub async fn bounded_body(
     mut response: Response,
     max: usize,

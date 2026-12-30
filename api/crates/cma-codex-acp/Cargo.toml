@@ -62,14 +62,13 @@ items = ["translate_permission_selection"]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Plan native session open evidence, fallback history reads and replay for the bridge."
+text = "Plan native session open evidence and fallback history reads for the bridge."
 items = [
     "needs_history_read", "plan_native_open", "NativeOpenPlan", "NativeOpenPlan::Invalidate",
     "NativeOpenPlan::Count", "NativeOpenPlan::Count::0", "OpenKind", "OpenKind::New", "OpenKind::Load",
     "OpenKind::Resume", "PendingOpen", "PendingOpen::kind", "PendingOpen::thread_id",
     "PendingOpen::native_calls", "PendingOpen::invalid", "PendingOpen::binding", "PendingOpen::carried",
     "queued_session_valid", "record_workspace_matches", "SessionVersion", "SessionVersion::generation", "SessionVersion::instance",
-    "plan_session_history", "SessionHistory", "SessionHistory::thread", "SessionHistory::replay",
 ]
 
 [[package.metadata.cma.does]]

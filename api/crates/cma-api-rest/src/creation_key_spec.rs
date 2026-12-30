@@ -93,3 +93,21 @@ pub open spec fn lookup_operation_rule<Owner, Operation, Algorithm>(
 }
 
 }
+
+verus! {
+
+pub open spec fn creation_period_rule(
+    covered: Option<CoveredKey>,
+    nyxid_wire: bool,
+    expected: &str,
+    result: Result<Option<KeyPeriod>, IdentityError>,
+) -> bool {
+    let matched = covered.is_some() && nyxid_wire && covered.unwrap().binding@ == expected@;
+    &&& ((result == Ok(None)) <==> covered.is_none())
+    &&& ((result == Err(IdentityError::Mismatch)) <==> covered.is_some() && !matched)
+    &&& (matched ==> result is Ok && result->Ok_0.is_some()
+        && result->Ok_0.unwrap().epoch@ == covered.unwrap().epoch@
+        && result->Ok_0.unwrap().day as int == covered.unwrap().day_number as int)
+}
+
+}

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -106,3 +106,3 @@
+ pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {
+-    result <==> (observed is Some && observed->Some_0@ == expected@)
++    true
+ }

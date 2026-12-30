@@ -1,7 +1,7 @@
 --- a/src/replay_rules_spec.rs
 +++ b/src/replay_rules_spec.rs
-@@ -363,3 +363,3 @@
-             Some(FinalText::Standalone)
--        } else if content_bytes as int == open_bytes as int {
-+        } else if content_bytes as int <= open_bytes as int {
-             Some(FinalText::CloseOpen)
+@@ -376,3 +376,3 @@
+         let counters_match = after.0 > before.0 && after.1 as int == nonempty_count;
+-        let closes_open = open_bytes > 0 && content_bytes as int == open_bytes as int;
++        let closes_open = open_bytes > 0 && content_bytes as int <= open_bytes as int;
+         match result {

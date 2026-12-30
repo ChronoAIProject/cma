@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use cma_codex_acp::{needs_history_read, plan_session_history};
+use cma_codex_acp::needs_history_read;
 use serde_json::{json, Value};
 
 use crate::commands::publish_available_commands;
@@ -272,12 +272,10 @@ impl BridgeState {
             .and_then(Value::as_str)
             .unwrap_or(cwd)
             .to_owned();
-        let history = plan_session_history(
-            kind,
-            history_resp.as_ref().and_then(|h| h.get("thread")),
-            resp.get("thread"),
-        );
-        let thread = history.thread;
+        let thread = history_resp
+            .as_ref()
+            .and_then(|h| h.get("thread"))
+            .or_else(|| resp.get("thread"));
         let has_title = thread
             .and_then(|t| t.get("name"))
             .and_then(Value::as_str)
@@ -301,7 +299,7 @@ impl BridgeState {
         );
         self.emit_open_metadata(session_id, &actual_cwd, thread);
         if let Some(thread_val) = thread {
-            if history.replay {
+            if kind == OpenKind::Load {
                 for update in project_history_turns(thread_val) {
                     let _ = self.client.send_notification(
                         "session/update",

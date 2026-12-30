@@ -3,6 +3,11 @@
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
 };
+use cma_pools::promotion_writes::{
+    distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
+    valid_request, ActivationRefusal, PromotionWrite,
+};
+use cma_pools::warm_pool::{select_promotion_lease, PromotionLeaseAction, PromotionLeaseRefusal};
 use layer2_core::{
     sandbox::lifecycle::OpExecPhase,
     warm_pool::{
@@ -253,10 +258,11 @@ impl MongoWarmPoolV2Store {
         &self,
         input: &PromoteLaneCandidateInput,
     ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
-        if input.candidate_pool_id.is_empty()
-            || input.owner_member.is_empty()
-            || input.cooldown_ms < 0
-        {
+        if !valid_request(
+            &input.candidate_pool_id,
+            &input.owner_member,
+            input.cooldown_ms,
+        ) {
             return Err(WarmPoolV2StoreError::Invalid(
                 "promote_lane_candidate_input",
             ));
@@ -351,91 +357,92 @@ impl MongoWarmPoolV2Store {
                     // Validate candidate target before dispatching the single bulk_write.
                     let cand_raw = cand_raw.ok_or(WarmPoolV2StoreError::NotFound)?;
                     let cand_doc = decode_target(&cand_raw)?;
-                    if cand_doc.target.mode != WarmPoolMode::LaneDefault
-                        || cand_doc.target.lane_machine != input.lane.is_machine()
-                        || cand_doc.image != active_image
-                    {
-                        return Err(WarmPoolV2StoreError::Conflict("candidate_not_lane_default"));
+                    let activation = plan_activation(
+                        input.lane,
+                        &cand_doc.target,
+                        &cand_doc.image,
+                        active_image,
+                    )
+                    .map_err(|error| match error {
+                        ActivationRefusal::WrongTarget => {
+                            WarmPoolV2StoreError::Conflict("candidate_not_lane_default")
+                        }
+                        ActivationRefusal::Transition(error) => error.into(),
+                    })?;
+
+                    let mut drain = None;
+                    if let Some(old_pool_id) = distinct_predecessor(
+                        superseded_pool_id.as_deref(),
+                        &input.candidate_pool_id,
+                    ) {
+                        if let Some(old_raw) = old_raw {
+                            let old_doc = decode_target(&old_raw)?;
+                            if let Some(status) =
+                                observed_drain_status(old_pool_id, &old_doc.target)
+                            {
+                                validate_status_transition(
+                                    status,
+                                    WarmPoolStatus::Draining,
+                                    old_doc.target.active_claims,
+                                )?;
+                                drain = Some(
+                                    plan_drain(
+                                        old_pool_id,
+                                        status,
+                                        input.now_ms,
+                                        input.cooldown_ms,
+                                    )
+                                    .map_err(|_| {
+                                        WarmPoolV2StoreError::Invalid("retire_eligible_after_ms")
+                                    })?,
+                                );
+                            }
+                        }
                     }
 
                     let mut models: Vec<WriteModel> = Vec::with_capacity(3);
-                    models.push(
-                        UpdateOneModel::builder()
-                            .namespace(self.lane_releases.namespace())
-                            .filter(lane_filter)
-                            .update(doc! { "$set": lane_set })
-                            .build()
-                            .into(),
-                    );
-                    if cand_doc.target.status != WarmPoolStatus::Active {
-                        validate_status_transition(
-                            cand_doc.target.status,
-                            WarmPoolStatus::Active,
-                            cand_doc.target.active_claims,
-                        )?;
-                        models.push(
-                            UpdateOneModel::builder()
+                    for write in plan_writes(activation, drain).into_iter().flatten() {
+                        let model = match write {
+                            PromotionWrite::PublishLane => UpdateOneModel::builder()
+                                .namespace(self.lane_releases.namespace())
+                                .filter(lane_filter.clone())
+                                .update(doc! { "$set": lane_set.clone() })
+                                .build(),
+                            PromotionWrite::Activate { from, to } => UpdateOneModel::builder()
                                 .namespace(self.targets.namespace())
                                 .filter(doc! {
                                     "_id": &input.candidate_pool_id,
-                                    "status": cand_doc.target.status.as_str(),
+                                    "status": from.as_str(),
                                     "mode": WarmPoolMode::LaneDefault.as_str(),
                                     "lane_machine": input.lane.is_machine(),
                                 })
                                 .update(doc! {
                                     "$set": {
-                                        "status": WarmPoolStatus::Active.as_str(),
+                                        "status": to.as_str(),
                                         "updated_at_ms": input.now_ms,
                                     }
                                 })
-                                .build()
-                                .into(),
-                        );
-                    }
-
-                    // Move superseded active default pool into Draining with cooldown window.
-                    if let Some(old_pool_id) = superseded_pool_id
-                        .as_deref()
-                        .filter(|old| *old != input.candidate_pool_id.as_str())
-                    {
-                        if let Some(old_raw) = old_raw {
-                            let old_doc = decode_target(&old_raw)?;
-                            if old_doc.target.pool_id == old_pool_id
-                                && matches!(
-                                    old_doc.target.status,
-                                    WarmPoolStatus::Preparing | WarmPoolStatus::Active
-                                )
-                            {
-                                validate_status_transition(
-                                    old_doc.target.status,
-                                    WarmPoolStatus::Draining,
-                                    old_doc.target.active_claims,
-                                )?;
-                                let eligible_after =
-                                    input.now_ms.checked_add(input.cooldown_ms).ok_or(
-                                        WarmPoolV2StoreError::Invalid("retire_eligible_after_ms"),
-                                    )?;
-                                models.push(
-                                    UpdateOneModel::builder()
-                                        .namespace(self.targets.namespace())
-                                        .filter(doc! {
-                                            "_id": old_pool_id,
-                                            "status": old_doc.target.status.as_str(),
-                                        })
-                                        .update(doc! {
-                                            "$set": {
-                                                "status": WarmPoolStatus::Draining.as_str(),
-                                                "target_replicas": 0_i64,
-                                                "retire_eligible_after_ms": eligible_after,
-                                                "updated_at_ms": input.now_ms,
-                                            },
-                                            "$inc": { "revision": 1_i64 },
-                                        })
-                                        .build()
-                                        .into(),
-                                );
-                            }
-                        }
+                                .build(),
+                            PromotionWrite::Drain {
+                                pool,
+                                to,
+                                target_replicas,
+                                revision_delta,
+                            } => UpdateOneModel::builder()
+                                .namespace(self.targets.namespace())
+                                .filter(doc! { "_id": pool.pool_id, "status": pool.guard.as_str() })
+                                .update(doc! {
+                                    "$set": {
+                                        "status": to.as_str(),
+                                        "target_replicas": target_replicas,
+                                        "retire_eligible_after_ms": pool.eligible_after_ms,
+                                        "updated_at_ms": input.now_ms,
+                                    },
+                                    "$inc": { "revision": revision_delta },
+                                })
+                                .build(),
+                        };
+                        models.push(model.into());
                     }
 
                     let authority = Some((final_lease.op_id.clone(), final_lease.op_fence));
@@ -508,24 +515,17 @@ fn plan_promotion_lease(
     owner_member: &str,
     now_ms: i64,
 ) -> Result<(PoolOpLease, bool), WarmPoolV2StoreError> {
-    if let Some(expected) = expected_lane_fence {
-        match current_lease.map(|lease| lease.op_fence) {
-            Some(actual) if actual == expected => {}
-            Some(_) => return Err(WarmPoolV2StoreError::StaleFence),
-            None => return Err(WarmPoolV2StoreError::Superseded),
-        }
-    } else if current_lease.is_some() {
-        return Err(WarmPoolV2StoreError::StaleFence);
-    }
-    match current_lease {
-        Some(lease) if lease.owner_member == owner_member => Ok((lease.clone(), false)),
-        Some(lease) => {
+    match select_promotion_lease(current_lease, expected_lane_fence, owner_member) {
+        Err(PromotionLeaseRefusal::StaleFence) => Err(WarmPoolV2StoreError::StaleFence),
+        Err(PromotionLeaseRefusal::Superseded) => Err(WarmPoolV2StoreError::Superseded),
+        Ok(PromotionLeaseAction::Keep(lease)) => Ok((lease.clone(), false)),
+        Ok(PromotionLeaseAction::TakeOver(lease)) => {
             let advanced = lease
                 .advance_for_promotion(owner_member.to_owned(), now_ms)
                 .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?;
             Ok((advanced, true))
         }
-        None => {
+        Ok(PromotionLeaseAction::Start) => {
             let fresh = PoolOpLease::successor(
                 None,
                 format!("promote:{}:{next_release_seq}", lane.as_str()),

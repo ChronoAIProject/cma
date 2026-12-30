@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -118,3 +118,3 @@
+             && (owner@ == expected@ ==> result == Ok(record))
+-            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired)),
++            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired) || result == Ok(record)),
+     }

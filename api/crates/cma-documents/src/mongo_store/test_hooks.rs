@@ -1,6 +1,6 @@
 //! Isolated database fixtures have no live worker or account lifecycle.
 use super::{CommitOutcome, MongoDocumentHooks};
-use cma_kit_mongo::transactions::{commit_with, CommitFailure, CommitOperation};
+use cma_am_mongo_primitives::transactions::{commit_with, CommitFailure, CommitOperation};
 use cma_types::SubjectId;
 use mongodb::{
     bson::Document,

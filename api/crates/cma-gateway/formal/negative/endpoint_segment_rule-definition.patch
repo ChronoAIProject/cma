@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn endpoint_segment_rule(id: &str, result: bool) -> bool {
+-    result == !set!["."@, ".."@].contains(id@)
++    result == (id@ != "."@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -737,3 +737,3 @@
+         if bytes[index] == b'.' {
+-            return Some((&bytes[..index], &bytes[index + 1..]));
++            return Some((&bytes[..index], &bytes[index..]));
+         }

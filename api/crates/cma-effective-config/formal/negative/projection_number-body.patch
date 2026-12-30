@@ -1,7 +1,0 @@
---- a/src/projection_rules.rs
-+++ b/src/projection_rules.rs
-@@ -38,3 +38,3 @@
-     match number {
--        Number::Float32(bits) if !finite_f32(bits) => None,
-+        Number::Float32(bits) if !finite_f32(bits) => Some(number),
-         Number::Float64(bits) if !finite_f64(bits) => None,

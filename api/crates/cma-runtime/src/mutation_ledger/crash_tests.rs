@@ -127,10 +127,8 @@ async fn workspace_slot_absence_requires_the_latest_exact_purge_after_reopen() {
         ring_tests::mutation, Descendants, Mutation, MutationLifetime, MutationOutcome,
         MutationScope,
     };
-    use layer3_adapter::{
-        wire::v4::{MutationRefusal, PurgeAgentSlotReceipt},
-        AgentSlot,
-    };
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::{MutationRefusal, PurgeAgentSlotReceipt};
 
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;

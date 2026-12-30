@@ -279,3 +279,90 @@ async fn seed_expired_claims(quota: &MongoDocumentQuotaStore) -> Vec<DocumentSou
     }
     sources
 }
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_quota_reclamation_retry_checkpoints_only_the_first_processed_claim() {
+    use crate::dependency_test_support::Peer;
+    use crate::document_storage::maintenance::StorageMaintenance;
+    use crate::document_storage::DocumentStorageConfig;
+    use crate::mongo_store::{object_authority, ReclamationWorker};
+    use std::time::Duration;
+
+    let mut peer = Peer::start().await;
+    let storage = StorageMaintenance::new(
+        DocumentStorageConfig {
+            resilience_enabled: true,
+            platform_origin: peer.origin.clone(),
+            bucket: "fixture".into(),
+            client_id: "fixture-machine".into(),
+            client_secret: "local-fixture".to_owned().into(),
+        },
+        true,
+    )
+    .unwrap();
+    let database = database().await;
+    let documents = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
+        .with_source_commits(true)
+        .with_generation_writes(true)
+        .with_storage_namespace(Some(storage.namespace_sha256()));
+    documents.ensure_indexes().await.unwrap();
+    let quota = documents.quota(true);
+    let baseline = activate(&quota, &database, &[]).await;
+    quota
+        .bind_storage(
+            &baseline.activation,
+            &baseline.digest,
+            &storage.namespace_sha256(),
+        )
+        .await
+        .unwrap();
+    documents.prepare_reclamation_indexes().await.unwrap();
+    let sources = seed_expired_claims(&quota).await;
+    let first = sources.first().unwrap();
+
+    let mut worker = ReclamationWorker::prepare(documents, storage)
+        .await
+        .unwrap();
+    let now = DateTime::now();
+    let requests = async {
+        peer.next()
+            .await
+            .json(serde_json::json!({"access_token":"fixture", "expires_in":3600}));
+        let request = peer.next().await;
+        assert_eq!(request.method, reqwest::Method::DELETE);
+        let query: std::collections::BTreeMap<_, _> =
+            url::form_urlencoded::parse(request.uri.query().unwrap().as_bytes())
+                .into_owned()
+                .collect();
+        assert_eq!(query["key"], first.object_key());
+        request.respond_with_headers(429, &[("retry-after", "60")]);
+    };
+    let ((), ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(async { worker.run_effects(now).await.unwrap() }, requests)
+    })
+    .await
+    .unwrap();
+    assert_eq!(peer.count(), 2);
+
+    let activation = quota
+        .rows
+        .find_one(doc! {"_id":"activation"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        activation.get_str("reclamation_effect_after").unwrap(),
+        object_authority::key(first)
+    );
+    assert_eq!(activation.get_i64("reclamation_effect_serial").unwrap(), 1);
+    assert!(quota
+        .rows
+        .find_one(object_row(first).unwrap())
+        .await
+        .unwrap()
+        .is_some());
+    worker.run_effects(now).await.unwrap();
+    assert_eq!(peer.count(), 2);
+    database.drop().await.unwrap();
+}

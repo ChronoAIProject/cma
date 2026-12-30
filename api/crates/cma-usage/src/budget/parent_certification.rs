@@ -5,10 +5,15 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use super::{BudgetError, OwnerBudget, TurnReservation};
 use cma_types::{AgentId, SubjectId};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("parent_certification_spec.rs");
 
 #[cfg(test)]
 mod tests;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParentExecution {
     pub owner: SubjectId,
@@ -48,6 +53,7 @@ pub trait ParentCloseVerifier {
     ) -> Result<ExecutionClose, BudgetError>;
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReceiptBinding {
     pub execution: ParentExecution,
@@ -57,6 +63,7 @@ pub struct ReceiptBinding {
 
 /// Both bindings must come from the same snapshot as the parent. The producer
 /// slot is keyed by producer and receipt ID, independently of the parent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Default)]
 pub struct ReceiptSlots<'a> {
     pub parent: Option<&'a ReceiptBinding>,
@@ -87,7 +94,7 @@ impl VerifiedParentClose {
                 && id.trim() == id
                 && !id.chars().any(char::is_control)
         };
-        if receipt.execution != *expected
+        if !same_parent_execution(&receipt.execution, expected)
             || !valid_id(&expected.execution_id)
             || !valid_id(&expected.producer)
             || !valid_id(&receipt.id)
@@ -118,15 +125,8 @@ impl VerifiedParentClose {
         reservation: &TurnReservation,
         booking: Option<(&OriginalParentDebit, &OwnerBudget)>,
     ) -> Result<SettlementPlan, BudgetError> {
-        if self.binding.execution != *parent {
-            return Err(BudgetError::Unavailable);
-        }
-        match (slots.parent, slots.producer) {
-            (None, None) => {}
-            (Some(parent), Some(producer)) if parent == self.binding() && producer == parent => {
-                return Ok(SettlementPlan::ReadExisting);
-            }
-            _ => return Err(BudgetError::Unavailable),
+        if let ReceiptAction::ReadExisting = receipt_action(&self.binding, parent, &slots)? {
+            return Ok(SettlementPlan::ReadExisting);
         }
         if reservation.final_usage_known
             || reservation.final_model_calls.is_some()
@@ -177,6 +177,81 @@ impl VerifiedParentClose {
             owner_spent,
             platform: original.platform,
         })
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    parent_identity_rule(left, right, result),
+))]
+fn same_parent_execution(left: &ParentExecution, right: &ParentExecution) -> bool {
+    left.owner.0.as_str() == right.owner.0.as_str()
+        && left.agent.0.as_str() == right.agent.0.as_str()
+        && left.turn_sequence.get() == right.turn_sequence.get()
+        && left.runtime_generation.get() == right.runtime_generation.get()
+        && left.execution_id.as_str() == right.execution_id.as_str()
+        && left.producer.as_str() == right.producer.as_str()
+        && left.protocol_version.get() == right.protocol_version.get()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    receipt_binding_rule(left, right, result),
+))]
+fn same_receipt_binding(left: &ReceiptBinding, right: &ReceiptBinding) -> bool {
+    if !same_parent_execution(&left.execution, &right.execution)
+        || left.id.as_str() != right.id.as_str()
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= 32,
+            parent_identity_matches(&left.execution, &right.execution),
+            left.id@ == right.id@,
+            forall |i: int| 0 <= i < index ==> #[trigger] left.digest@[i] == right.digest@[i],
+        decreases 32 - index
+    ))]
+    while index < 32 {
+        if left.digest[index] != right.digest[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(left.digest@[index as int] != right.digest@[index as int]);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(left.digest@ =~= right.digest@);
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+enum ReceiptAction {
+    Apply,
+    ReadExisting,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    receipt_action_rule(binding, parent, slots, result),
+))]
+fn receipt_action(
+    binding: &ReceiptBinding,
+    parent: &ParentExecution,
+    slots: &ReceiptSlots<'_>,
+) -> Result<ReceiptAction, BudgetError> {
+    if !same_parent_execution(&binding.execution, parent) {
+        return Err(BudgetError::Unavailable);
+    }
+    match (slots.parent, slots.producer) {
+        (None, None) => Ok(ReceiptAction::Apply),
+        (Some(parent), Some(producer))
+            if same_receipt_binding(parent, binding) && same_receipt_binding(producer, parent) =>
+        {
+            Ok(ReceiptAction::ReadExisting)
+        }
+        _ => Err(BudgetError::Unavailable),
     }
 }
 

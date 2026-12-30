@@ -1,9 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -115,5 +115,5 @@
-     while index < queue.len() {
-         if queue[index].sequence == sequence {
--            return Some(index);
-+            return None;
-         }
-         index += 1;

@@ -4,7 +4,7 @@ use serde_json::json;
 
 #[tokio::test]
 async fn missing_sandbox_http_recovers_original_receipt_then_sends_only_retained_evidence() {
-    let h = missing_tests::pending().await;
+    let h = pending().await;
     let original = h.saved().await;
     let request = original.pending.unwrap();
     let window = h.provider.receipts.lock().unwrap()[&request.request_id].clone();
@@ -51,13 +51,13 @@ async fn missing_sandbox_http_recovers_original_receipt_then_sends_only_retained
     );
     assert_eq!(calls[1].3["owner_id"], window.owner_id);
     assert_eq!(calls[1].3["runtime_generation"], window.runtime_generation);
-    missing_tests::no_controls(&h);
+    no_controls(&h);
 }
 
 #[tokio::test]
 async fn missing_sandbox_http_404_outage_and_rate_limit_never_replay_reservation() {
     for status in [404, 500, 429] {
-        let h = missing_tests::pending().await;
+        let h = pending().await;
         let original = h.saved().await;
         let mut response = http::reply(status, json!({"error":"unavailable"}));
         response.retry_after = Some("120".into());
@@ -79,13 +79,13 @@ async fn missing_sandbox_http_404_outage_and_rate_limit_never_replay_reservation
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, Method::GET);
         assert!(calls[0].1.ends_with(&original.pending.unwrap().request_id));
-        missing_tests::no_controls(&h);
+        no_controls(&h);
     }
 }
 
 #[tokio::test]
 async fn missing_sandbox_evidence_rate_limit_preserves_frozen_payload_and_retry_after() {
-    let h = missing_tests::pending().await;
+    let h = pending().await;
     let request = h.saved().await.pending.unwrap();
     let window = h.provider.receipts.lock().unwrap()[&request.request_id].clone();
     let mut limited = http::reply(429, json!({"error":"unavailable"}));
@@ -124,5 +124,5 @@ async fn missing_sandbox_evidence_rate_limit_preserves_frozen_payload_and_retry_
         calls[1].3["intervals"].as_array().unwrap().len(),
         frozen.intervals.len()
     );
-    missing_tests::no_controls(&h);
+    no_controls(&h);
 }

@@ -1,4 +1,4 @@
-use layer3_adapter::wire::WireOperation;
+use cma_runtime_wire::wire::WireOperation;
 
 pub(crate) fn for_tag(tag: &str) -> Option<WireOperation> {
     Some(match tag {

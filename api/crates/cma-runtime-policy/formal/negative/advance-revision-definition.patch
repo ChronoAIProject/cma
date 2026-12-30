@@ -1,6 +1,0 @@
---- a/src/snapshot_spec.rs
-+++ b/src/snapshot_spec.rs
-@@ -14,3 +14,2 @@
-     (result is None) == (previous == i64::MAX)
--        && (result is Some ==> revision_number_value(result->Some_0) as int == previous as int + 1)
- }

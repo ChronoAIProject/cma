@@ -62,29 +62,6 @@ pub fn needs_history_read(kind: OpenKind, has_inline_turns: bool) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct SessionHistory<T> {
-    pub thread: Option<T>,
-    pub replay: bool,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures session_history_rule(kind, read_thread, resume_thread, &result)))]
-pub fn plan_session_history<T>(
-    kind: OpenKind,
-    read_thread: Option<T>,
-    resume_thread: Option<T>,
-) -> SessionHistory<T> {
-    let thread = if read_thread.is_some() {
-        read_thread
-    } else {
-        resume_thread
-    };
-    SessionHistory {
-        replay: matches!(kind, OpenKind::Load) && thread.is_some(),
-        thread,
-    }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SessionVersion {
     pub generation: u64,
     pub instance: u64,

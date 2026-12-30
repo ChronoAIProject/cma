@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -430,3 +430,3 @@
+     proof! { assert(prefix@ =~= seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']); }
+-    super::provider_keys::key_name_field(authority, 0, prefix)
++    super::provider_keys::key_name_field(authority, 1, prefix)
+ }

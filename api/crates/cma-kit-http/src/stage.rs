@@ -41,7 +41,7 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         })
     }
 
-    // formal: blocked — Acquire a stage with cancellation-safe registration. The demand rule is proved, while lock and semaphore effects remain open. | admission_waiters_and_stage_refusal_order
+    // formal: blocked — The standard mutex and Tokio Semaphore apply checked stage demand and registration outcomes under asynchronous permit cancellation. | admission_waiters_and_stage_refusal_order
     pub async fn stage(
         self: &Arc<Self>,
         caller: Identity,
@@ -70,7 +70,7 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         })
     }
 
-    // formal: blocked — Apply duplicate and capacity outcomes atomically. Refusal precedence is proved, while the map invariant remains open. | admission_waiters_and_stage_refusal_order
+    // formal: blocked — The mutex-protected BTreeMap and BTreeSet apply the checked registration and target key. | admission_waiters_and_stage_refusal_order
     fn register(
         self: &Arc<Self>,
         identity: StageIdentity,
@@ -80,7 +80,8 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         let identity = match crate::rules::registration(
             identity,
             registered.is_some_and(|classes| classes[identity.class]),
-            held.targets.contains(&(identity.target, identity.class)),
+            held.targets
+                .contains(&crate::rules::stage_target_key(identity)),
             registered.is_some(),
             held.callers.len(),
             self.max_callers,
@@ -92,7 +93,8 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         held.callers
             .entry(identity.caller)
             .or_insert([false; CLASSES])[identity.class] = true;
-        held.targets.insert((identity.target, identity.class));
+        held.targets
+            .insert(crate::rules::stage_target_key(identity));
         Ok(Registration {
             budget: self.clone(),
             identity,
@@ -127,19 +129,18 @@ struct Registration<const CLASSES: usize> {
 }
 
 impl<const CLASSES: usize> Drop for Registration<CLASSES> {
-    // formal: blocked — Remove the stage from the held caller and target maps. The map and mutex invariant is open. | admission_waiters_and_stage_refusal_order
+    // formal: blocked — Drop applies the checked caller and target removal keys to a mutex-protected BTreeMap and BTreeSet. | admission_waiters_and_stage_refusal_order
     fn drop(&mut self) {
         let mut held = self.budget.held.lock().unwrap();
         let classes = held
             .callers
             .get_mut(&self.identity.caller)
             .expect("stage owns its caller entry");
-        let keep_caller = crate::rules::release_stage(classes, self.identity.class);
-        if !keep_caller {
-            held.callers.remove(&self.identity.caller);
+        let release = crate::rules::release_stage(classes, self.identity);
+        if let Some(caller) = release.remove_caller {
+            held.callers.remove(&caller);
         }
-        held.targets
-            .remove(&(self.identity.target, self.identity.class));
+        held.targets.remove(&release.remove_target);
     }
 }
 

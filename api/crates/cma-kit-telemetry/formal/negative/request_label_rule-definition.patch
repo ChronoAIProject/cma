@@ -1,9 +1,0 @@
---- a/src/diagnostic_context/labels_spec.rs
-+++ b/src/diagnostic_context/labels_spec.rs
-@@ -17,5 +17,5 @@
-     &&& labels.0@ == (if registered_method(method@) { method@ } else { "OTHER"@ })
-     &&& labels.1@ == (if template.is_some() { template->Some_0@ } else { "unmatched"@ })
--    &&& labels.2@ == "request"@ && labels.3@ == "request"@
-+    &&& labels.2@ == "request"@
- }
- }

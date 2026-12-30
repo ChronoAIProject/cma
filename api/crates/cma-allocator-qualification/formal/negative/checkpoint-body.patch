@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -175,3 +175,3 @@
- pub fn checkpoint(completed: usize) -> Checkpoint {
--    if completed == WARMUP {
-+    if completed == WARMUP + 1 {
-         Checkpoint::Baseline

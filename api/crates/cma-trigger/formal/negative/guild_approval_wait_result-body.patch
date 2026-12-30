@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2526,3 +2526,3 @@
+ ) -> GuildApprovalWait<'_> {
+-    let waiting = turn.is_some() && awaiting == turn;
++    let waiting = awaiting == turn;
+     match (waiting, since) {

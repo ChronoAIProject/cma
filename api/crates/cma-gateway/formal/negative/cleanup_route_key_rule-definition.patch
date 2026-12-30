@@ -1,0 +1,11 @@
+--- a/src/rules/bot_worker_rules_spec.rs
++++ b/src/rules/bot_worker_rules_spec.rs
+@@ -63,7 +63,7 @@
+     match retained {
+         Some(key) if !(exists |index: int| 0 <= index < discovered.len()
+                 && discovered[index]@ == key@) =>
+-            exists |appended: String| planned == discovered.push(appended) && appended@ == key@,
++            planned.len() == discovered.len() + 1,
+         _ => planned == discovered,
+     }
+ }

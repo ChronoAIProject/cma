@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -161,1 +161,1 @@
+-    workspace_hex(value, 64)
++    workspace_hex(value, 40)

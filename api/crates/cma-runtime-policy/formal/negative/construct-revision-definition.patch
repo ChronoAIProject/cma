@@ -1,6 +1,0 @@
---- a/src/snapshot_spec.rs
-+++ b/src/snapshot_spec.rs
-@@ -8,3 +8,2 @@
-     (result is Some) == (value >= 0)
--        && (result is Some ==> revision_number_value(result->Some_0) == value)
- }

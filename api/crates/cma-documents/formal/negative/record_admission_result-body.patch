@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3190,3 +3190,3 @@
+ ) -> Result<(), DocumentError> {
+-    let right = current_access(&view.owner_subject, caller, shares, links, digest);
++    let right = current_access(caller, caller, shares, links, digest);
+     authorize_access(right, comment)

@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks_spec.rs
++++ b/src/access_audit/checks_spec.rs
+@@ -8,7 +8,7 @@
+ }
+
+ pub open spec fn audit_share(share: &Share, revision: u64, out: bool) -> bool {
+-    out <==> share.id_present && 1 <= share.revision <= revision
++    out <==> share.id_present && 1 <= share.revision < revision
+ }
+
+ pub open spec fn audit_interval(start: Option<u64>, end: Option<u64>, max_age: u64, out: bool) -> bool {

@@ -1,9 +1,0 @@
---- a/src/checkpoint/input_spec.rs
-+++ b/src/checkpoint/input_spec.rs
-@@ -21,5 +21,5 @@
-     result: Result<OwnerMessageTarget, InputError>,
- ) -> bool {
--    let first = !owner_seen && agent_messages == 0;
-+    let first = !owner_seen || agent_messages == 0;
-     &&& (result == Ok(OwnerMessageTarget::Queue)) == !active
-     &&& (result == Ok(OwnerMessageTarget::Steering)) == (active && steering)

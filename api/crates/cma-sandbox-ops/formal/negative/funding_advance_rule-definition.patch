@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -46,3 +46,3 @@
+         GenerationAdvance::Retained => consecutive && (live_coverage || retained),
+-        GenerationAdvance::Advance => consecutive && !live_coverage && !retained,
++        GenerationAdvance::Advance => consecutive && !live_coverage,
+     }

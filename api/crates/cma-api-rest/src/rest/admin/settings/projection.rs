@@ -13,10 +13,19 @@ pub(crate) struct CapacitySplit {
     reserved: usize,
 }
 
+// Public RuntimeLimits can bypass the startup validator. Preserve the original
+// subtraction's overflow behavior for those inputs.
+fn ordinary_slots(limit: usize, reserved: usize) -> usize {
+    match crate::capacity_split(limit, reserved) {
+        Some((ordinary, _)) => ordinary,
+        None => limit - reserved,
+    }
+}
+
 impl CapacitySplit {
     fn new(limit: usize, reserved: usize) -> Self {
         Self {
-            ordinary: limit - reserved,
+            ordinary: ordinary_slots(limit, reserved),
             reserved,
         }
     }
@@ -38,8 +47,11 @@ impl From<layer2_core::platform_service::RuntimeLimits> for RuntimeCapacityView 
         Self {
             streams: CapacitySplit::new(limits.streams, limits.stream_reserve),
             requests: CapacitySplit::new(limits.requests, limits.request_reserve),
-            unpooled_requests: (limits.unpooled_request_reserve > limits.request_reserve)
-                .then(|| CapacitySplit::new(limits.requests, limits.unpooled_request_reserve)),
+            unpooled_requests: crate::unpooled_reserve(
+                limits.request_reserve,
+                limits.unpooled_request_reserve,
+            )
+            .map(|reserve| CapacitySplit::new(limits.requests, reserve)),
             connections: CapacitySplit::new(limits.connections, limits.connection_reserve),
         }
     }
@@ -88,8 +100,8 @@ impl SettingsView {
                 ),
                 agent_open_concurrency: service.runtime_limits().map(|limits| {
                     Some(layer2_core::platform::agent_open_limit(
-                        limits.connections - limits.connection_reserve,
-                        limits.requests - limits.unpooled_request_reserve,
+                        ordinary_slots(limits.connections, limits.connection_reserve),
+                        ordinary_slots(limits.requests, limits.unpooled_request_reserve),
                     ))
                 }),
             },

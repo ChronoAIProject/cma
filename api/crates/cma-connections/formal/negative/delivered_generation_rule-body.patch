@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -157,7 +157,7 @@
+@@ -174,7 +174,7 @@
      floor: u64,
      current: u64,
  ) -> bool {

@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -23,1 +23,1 @@
+-    ready == (10_000_000_000 <= elapsed_ns)
++    ready ==> (10_000_000_000 <= elapsed_ns)

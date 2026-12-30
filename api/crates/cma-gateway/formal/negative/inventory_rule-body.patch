@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -72,3 +72,3 @@
+ pub fn inventory_complete(total: u64, count: usize) -> bool {
+-    total <= 1_000 && total as usize == count
++    total < 1_000 && total as usize == count
+ }

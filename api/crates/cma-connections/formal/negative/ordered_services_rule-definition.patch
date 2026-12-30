@@ -1,15 +1,12 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -278,8 +278,7 @@
+@@ -585,8 +585,7 @@
  }
 
  pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
 -    result <==> (expected.len() == reported.len()
 -        && forall |i: int| 0 <= i < expected.len() ==> (#[trigger] expected[i])@ == (#[trigger] reported[i])@)
--}
--
--}
 +    true
-+}
-+
-+}
+ }
+
+ pub open spec fn login_replay_rule<T>(

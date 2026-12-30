@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1120,3 +1120,4 @@
+ pub open spec fn nyxid_provider_id_result(values: &[char], bytes: usize, result: bool) -> bool {
+-    result == (values@.len() > 0 && 0 < bytes <= 256
++    &&& result ==> 0 < bytes <= 256
++    &&& (forall|i:int| 0 <= i < values@.len() ==> (#[trigger] values@[i]) as u32 != 127) ==> result == (values@.len() > 0 && 0 < bytes <= 256
+         && forall|i:int| 0 <= i < values@.len() ==> #[trigger] nyxid_id_scalar(values@,i))

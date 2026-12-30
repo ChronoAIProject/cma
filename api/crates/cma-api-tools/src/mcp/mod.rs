@@ -7,49 +7,36 @@ pub use agent_access::agent_tools_router;
 pub use agent_access::{agent_platform_tools_router, ComputerRecoveryTools};
 
 use axum::{
+    extract::State,
     http::{header, HeaderValue, StatusCode},
     response::Response,
     routing::post,
     Router,
 };
 
-use crate::rest::{problem_document, problem_response};
-use crate::{InterfaceProfile, Operation};
+use crate::ProblemRenderer;
 
 #[derive(Debug, Default)]
 pub struct McpInterface;
 
-impl InterfaceProfile for McpInterface {
-    // formal: no decision — Return the fixed mcp profile identifier.
-    fn interface_id(&self) -> &'static str {
-        "mcp"
-    }
-
-    // formal: no decision — Return the profile's static operation list.
-    fn operations(&self) -> &'static [Operation] {
-        &[]
-    }
+pub fn router(problems: ProblemRenderer) -> Router {
+    Router::new()
+        .route("/api/v1/mcp", post(not_available))
+        .with_state(problems)
 }
 
-pub fn router() -> Router {
-    Router::new().route("/api/v1/mcp", post(not_available))
-}
-
-async fn not_available() -> Response {
+async fn not_available(State(problems): State<ProblemRenderer>) -> Response {
     let status = StatusCode::NOT_IMPLEMENTED;
-    let mut body = problem_document(
+    let mut body = (problems.document)(
         status,
         "interface-not-available",
         "The mcp interface is not yet available.",
         "interface_not_available",
     );
     body["interface"] = "mcp".into();
-    let mut response = problem_response(status, body);
+    let mut response = (problems.response)(status, body);
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
-
-#[cfg(test)]
-mod tests;

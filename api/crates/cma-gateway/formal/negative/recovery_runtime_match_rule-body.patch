@@ -1,0 +1,8 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -204,4 +204,3 @@
+         (Some(prior), Some(observed)) => {
+-            field_matches(prior.boot_id, observed.boot_id)
+-                && prior.id == observed.id
++            prior.id == observed.id
+                 && prior.version == observed.version

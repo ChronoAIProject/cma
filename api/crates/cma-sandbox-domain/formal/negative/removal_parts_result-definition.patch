@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -114,3 +114,3 @@
+     let predecessor = tag@ == "remove-after"@;
+-    &&& (result is Some <==> canonical && decimal is Some && (revision || predecessor))
++    &&& (result is Some <==> canonical && decimal is Some && (revision || predecessor) || result is Some && !canonical && decimal is Some && (revision || predecessor))
+     &&& (result is Some ==> match result->Some_0 {

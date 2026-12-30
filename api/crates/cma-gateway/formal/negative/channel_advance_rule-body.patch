@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -144,3 +144,3 @@
+ pub fn channel_advance_allowed(update: ChannelAdvance<'_>) -> bool {
+-    update.observed_version > update.old_version
++    update.observed_version >= update.old_version
+         && channel_credentials_match(

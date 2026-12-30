@@ -1,0 +1,836 @@
+use vstd::prelude::proof;
+use vstd::std_specs::iter::IteratorSpec;
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn activity_duplicate_batch_rule(
+    write_concern_error: bool, codes: &[i32], confirmed: bool,
+) -> bool {
+    let duplicates = codes@.len() > 0
+        && (forall|i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11000);
+    confirmed <==> !write_concern_error && duplicates
+}
+
+pub open spec fn activity_index_rule(
+    exclude_successful_reads: bool, actor_filtered: bool, action_filtered: bool,
+    audit_ready: bool, global_ready: bool, index: ActivityQueryIndex,
+) -> bool {
+    let default_audit = exclude_successful_reads && !actor_filtered && !action_filtered;
+    match index {
+        ActivityQueryIndex::Audit => default_audit && audit_ready,
+        ActivityQueryIndex::Global => default_audit && !audit_ready && global_ready,
+        ActivityQueryIndex::Unhinted => !default_audit || (!audit_ready && !global_ready),
+    }
+}
+
+pub open spec fn optional_limit(value: Option<u16>, maximum: int) -> bool {
+    value is None || 1 <= value->Some_0 <= maximum
+}
+
+pub open spec fn concurrency_rule(
+    relay: Option<u16>, previews: Option<u16>, opens: Option<u16>,
+    result: Option<ConcurrencyRefusal>,
+) -> bool {
+    let relay_valid = optional_limit(relay, 4096);
+    let preview_valid = optional_limit(previews, 8);
+    let open_valid = optional_limit(opens, 41);
+    match result {
+        Some(ConcurrencyRefusal::OrdinaryRelay) => !relay_valid,
+        Some(ConcurrencyRefusal::FilePreview) => relay_valid && !preview_valid,
+        Some(ConcurrencyRefusal::AgentOpen) => relay_valid && preview_valid && !open_valid,
+        None => relay_valid && preview_valid && open_valid,
+    }
+}
+
+pub open spec fn settings_rule(facts: SettingsFacts, result: Option<SettingsRefusal>) -> bool {
+    let valid = seq![
+        60 <= facts.checkpoint_seconds <= 86_400,
+        60 <= facts.idle_seconds <= 86_400,
+        facts.grace_valid,
+        facts.owner_limit <= 65_535,
+        facts.visitor_limit <= 65_535,
+        facts.sandbox_revision > 0,
+        facts.workspace_revision > 0,
+        facts.agent_revision > 0,
+    ];
+    let refusal: int = match result {
+        Some(SettingsRefusal::CheckpointInterval) => 0,
+        Some(SettingsRefusal::IdleInterval) => 1,
+        Some(SettingsRefusal::GraceTimestamp) => 2,
+        Some(SettingsRefusal::OwnerLimit) => 3,
+        Some(SettingsRefusal::VisitorLimit) => 4,
+        Some(SettingsRefusal::SandboxRevision) => 5,
+        Some(SettingsRefusal::WorkspaceRevision) => 6,
+        Some(SettingsRefusal::AgentRevision) => 7,
+        None => 8,
+    };
+    (forall|prior: int| 0 <= prior < refusal ==> #[trigger] valid[prior])
+        && (refusal < valid.len() ==> !valid[refusal])
+}
+
+pub open spec fn agent_open_rule(sessions: usize, requests: usize, result: u16) -> bool {
+    let one_third = if sessions <= requests { sessions as int / 3 } else { requests as int / 3 };
+    1 <= result <= 41
+        && (one_third < 1 ==> result == 1)
+        && (1 <= one_third <= 41 ==> result == one_third)
+        && (one_third > 41 ==> result == 41)
+}
+
+pub open spec fn grace_rule(
+    was_enabled: bool, old_seconds: u64, enabled: bool, seconds: u64,
+    has_grace: bool, result: GraceUpdate,
+) -> bool {
+    let reusable = was_enabled && old_seconds == seconds && has_grace;
+    match result {
+        GraceUpdate::Clear => !enabled,
+        GraceUpdate::Preserve => enabled && reusable,
+        GraceUpdate::Start => enabled && !reusable,
+    }
+}
+
+pub open spec fn quota_rule(
+    default: u16, override_limit: Option<u16>, public_limit: Option<u16>, result: u16,
+) -> bool {
+    let configured = if let Some(cap) = override_limit { cap } else { default };
+    match public_limit {
+        None => result == configured,
+        Some(ceiling) => result <= configured && result <= ceiling
+            && (result == configured || result == ceiling),
+    }
+}
+
+pub open spec fn profile_command_kind_rule(bytes: &[u8], result: Option<ProfileCommandKind>) -> bool {
+    let valid_bytes = 1 <= bytes@.len() <= 4096
+        && (forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0);
+    let has_newline = exists|i: int| 0 <= i < bytes@.len() && #[trigger] bytes@[i] == b'\n';
+    match result {
+        None => !valid_bytes,
+        Some(ProfileCommandKind::SingleLine) => valid_bytes && !has_newline,
+        Some(ProfileCommandKind::Multiline) => valid_bytes && has_newline,
+    }
+}
+
+pub open spec fn profile_command_admission_rule<E>(
+    kind: Option<ProfileCommandKind>, complete_heredoc: bool, refusal: E, result: Result<(), E>,
+) -> bool {
+    let accepted = kind == Some(ProfileCommandKind::SingleLine)
+        || (kind == Some(ProfileCommandKind::Multiline) && complete_heredoc);
+    (accepted ==> result == Ok(())) && (!accepted ==> result == Err(refusal))
+}
+
+pub open spec fn internal_profile_visibility_rule<E>(
+    internal: bool, private: bool, refusal: E, result: Result<(), E>,
+) -> bool {
+    (internal && !private ==> result == Err(refusal))
+        && ((!internal || private) ==> result == Ok(()))
+}
+
+pub open spec fn heredoc_marker_at(line: Seq<u8>, i: int) -> bool {
+    line[i] == b'<' && line[i + 1] == b'<'
+}
+
+pub open spec fn heredoc_marker_rule(line: &[u8], result: Option<usize>) -> bool {
+    match result {
+        None => forall|i: int| 0 <= i && i + 1 < line@.len()
+            ==> #[trigger] line@[i] != b'<' || line@[i + 1] != b'<',
+        Some(index) => {
+            &&& index as int + 1 < line@.len()
+            &&& heredoc_marker_at(line@, index as int)
+            &&& forall|i: int| 0 <= i < index ==> #[trigger] line@[i] != b'<' || line@[i + 1] != b'<'
+        }
+    }
+}
+
+pub open spec fn heredoc_delimiter_bounds_rule(token: &[u8], result: (usize, usize)) -> bool {
+    let length = token@.len() as int;
+    let quoted = 2 <= length && (token@[0] == b'\'' || token@[0] == b'"')
+        && token@[0] == token@[length - 1];
+    &&& 0 <= result.0 <= result.1 <= length
+    &&& (quoted ==> result.0 == 1 && result.1 == length - 1)
+    &&& (!quoted ==> result.0 == 0 && result.1 == length)
+}
+
+pub open spec fn heredoc_ascii_space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\x0c' || byte == b'\r'
+}
+
+pub open spec fn heredoc_token_end_rule(declaration: &[u8], result: usize) -> bool {
+    &&& result <= declaration@.len()
+    &&& result < declaration@.len() ==> heredoc_ascii_space(declaration@[result as int])
+    &&& forall|i: int| 0 <= i < result ==> !heredoc_ascii_space(#[trigger] declaration@[i])
+}
+
+pub open spec fn heredoc_terminator_rule(
+    line: &[u8], delimiter: &[u8], strip_tabs: bool, result: bool,
+) -> bool {
+    let prefix_len = line@.len() as int - delimiter@.len() as int;
+    result <==> {
+        &&& 0 < delimiter@.len() <= line@.len()
+        &&& (!strip_tabs ==> prefix_len == 0)
+        &&& (strip_tabs ==> delimiter@[0] != b'\t')
+        &&& forall|i: int| 0 <= i < prefix_len ==> #[trigger] line@[i] == b'\t'
+        &&& forall|i: int| 0 <= i < delimiter@.len()
+                ==> line@[prefix_len + i] == #[trigger] delimiter@[i]
+    }
+}
+
+pub open spec fn complete_heredoc_pair(lines: Seq<HeredocLine<'_>>, start: int, end: int) -> bool {
+    match lines[start].declaration {
+        None => false,
+        Some((delimiter, strip_tabs)) =>
+            heredoc_terminator_rule(lines[end].text, delimiter, strip_tabs, true),
+    }
+}
+
+pub open spec fn complete_heredoc_rule(lines: &[HeredocLine<'_>], result: bool) -> bool {
+    result <==> exists|start: int, end: int|
+        0 <= start < end < lines@.len() && #[trigger] complete_heredoc_pair(lines@, start, end)
+}
+
+pub open spec fn image_name_byte(byte: u8) -> bool {
+    alphanumeric(byte) || byte == b'.' || byte == b'_' || byte == b'-' || byte == b'/' || byte == b':'
+}
+
+pub open spec fn lowercase_hex(byte: u8) -> bool {
+    decimal_digit(byte) || b'a' <= byte <= b'f'
+}
+
+pub open spec fn runtime_image_header(input: Seq<u8>, name_len: int) -> bool {
+    &&& alphanumeric(input[0])
+    &&& alphanumeric(input[name_len - 1])
+    &&& input.subrange(name_len, name_len + 8) =~= seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']
+}
+
+pub open spec fn runtime_image_rule(input: Seq<u8>, result: bool) -> bool {
+    let repository_end = input.len() as int - 72;
+    result <==> {
+        &&& 1 <= repository_end <= 2048
+        &&& runtime_image_header(input, repository_end)
+        &&& forall|i: int| 0 <= i < repository_end ==> image_name_byte(#[trigger] input[i])
+        &&& forall|i: int| 0 < i < repository_end && #[trigger] input[i] == b'/' ==> input[i - 1] != b'/'
+        &&& forall|i: int| repository_end + 8 <= i < input.len() ==> lowercase_hex(#[trigger] input[i])
+    }
+}
+
+pub open spec fn repository_visibility_rule(
+    private: bool, disabled: bool, strict: bool, public: bool, result: bool,
+) -> bool {
+    result <==> !private && !disabled && (strict ==> public)
+}
+
+pub open spec fn reference_visibility_rule(
+    same_owner: bool, public: bool, retired: bool, inherited: bool, result: bool,
+) -> bool {
+    result <==> inherited || (same_owner || public) && !retired
+}
+
+pub open spec fn availability_rule(
+    count: u8, warmup: bool, public: bool, result: Option<AvailabilityRefusal>,
+) -> bool {
+    let count_valid = 1 <= count <= 5;
+    let can_warm = warmup ==> public;
+    match result {
+        None => count_valid && can_warm,
+        Some(AvailabilityRefusal::Count) => !count_valid,
+        Some(AvailabilityRefusal::PublicRequired) => count_valid && !can_warm,
+    }
+}
+
+pub open spec fn switch_override_rule(value: Option<bool>, default: bool, result: bool) -> bool {
+    (value is None ==> result == default) && (value is Some ==> result == value->Some_0)
+}
+
+pub open spec fn switch_entry_transition_rule(
+    default: bool, before: Option<bool>, after: Option<bool>, result: SwitchEntryTransition,
+) -> bool {
+    &&& result.before_override == before
+    &&& result.after_override == after
+    &&& (result.before_effective <==> before == Some(true) || (before is None && default))
+    &&& (result.after_effective <==> after == Some(true) || (after is None && default))
+}
+
+pub open spec fn switch_digest_digit(byte: u8) -> bool {
+    b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f'
+}
+
+pub open spec fn switch_row_uuid_rule<E>(
+    bits: u128, input: &str, canonical: &str, malformed: E, result: Result<(), E>,
+) -> bool {
+    let valid = bits > 0 && input@ == canonical@;
+    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
+}
+
+pub open spec fn stored_switch_version_fields_rule<E>(
+    revision: i64, schema: i32, registry: i32, malformed: E,
+    result: Result<(i64, u16, u16), E>,
+) -> bool {
+    let valid = revision >= 0 && 0 <= schema <= 65_535 && 0 <= registry <= 65_535;
+    match result {
+        Ok((value, doc_schema, registry_version)) => valid && value == revision
+            && doc_schema as int == schema && registry_version as int == registry,
+        Err(error) => !valid && error == malformed,
+    }
+}
+
+pub open spec fn switch_row_envelope_rule<E>(
+    identity_matches: bool, committed_at_ms: i64, malformed: E, result: Result<(), E>,
+) -> bool {
+    let valid = identity_matches && committed_at_ms >= 0;
+    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
+}
+
+pub open spec fn switch_receipt_values_rule(
+    default: bool, before: Option<bool>, after: Option<bool>,
+    before_effective: bool, after_effective: bool, result: bool,
+) -> bool {
+    let before_value = before == Some(true) || (before is None && default);
+    let after_value = after == Some(true) || (after is None && default);
+    result <==> before_effective == before_value && after_effective == after_value
+}
+
+pub open spec fn switch_receipt_diff_rule<E>(
+    count: usize, strictly_ordered: bool, effects_match: bool, malformed: E, result: Result<(), E>,
+) -> bool {
+    let valid = count > 0 && strictly_ordered && effects_match;
+    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
+}
+
+pub open spec fn switch_receipt_digest_rule(digest: &[u8], valid: bool) -> bool {
+    valid <==> digest@.len() == 64
+        && (forall|i: int| 0 <= i < digest@.len() ==> switch_digest_digit(#[trigger] digest@[i]))
+}
+
+pub open spec fn switch_change_rule(change: SwitchChangeFacts, accepted: bool) -> bool {
+    let edits = change.has_set_values || change.reset_count > 0;
+    let active_and_disjoint = !change.has_inactive_keys && !change.sets_and_resets_same_key;
+    let unique_resets = change.distinct_reset_count == change.reset_count;
+    let valid_issue = match change.issue { None => true, Some(number) => number > 0 };
+    accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue
+}
+
+pub open spec fn profile_revision_identity_rule(
+    reference_id: &str, reference_revision: u32, stored_id: &str, stored_revision: u32, result: bool,
+) -> bool {
+    result <==> reference_id@ == stored_id@ && reference_revision == stored_revision
+}
+
+pub open spec fn profile_reference_digest_rule(
+    actual: &str, expected: &str, result: Result<(), &'static str>,
+) -> bool {
+    (actual@ == expected@ ==> result == Ok(()))
+        && (actual@ != expected@ ==> result == Err("profile reference digest disagrees"))
+}
+
+pub open spec fn inherited_profile_evidence_rule(
+    parent: &str, fork: Option<(&str, u32)>, id: &str, revision: u32, result: bool,
+) -> bool {
+    let exact_source = match fork {
+        Some((source, source_revision)) => source@ == id@ && source_revision == revision,
+        None => false,
+    };
+    result <==> parent@ == id@ || exact_source
+}
+
+pub open spec fn profile_cursor_rule<T>(
+    next: Option<T>, repeated: bool, result: Result<Option<T>, &'static str>,
+) -> bool {
+    (next is Some && repeated ==> result == Err("profile revision cursor repeated"))
+        && ((next is None || !repeated) ==> result == Ok(next))
+}
+
+pub open spec fn marketplace_enabled_rule<E>(
+    enabled: bool, disabled: E, result: Result<(), E>,
+) -> bool {
+    (enabled ==> result == Ok(())) && (!enabled ==> result == Err(disabled))
+}
+
+pub open spec fn marketplace_trust_rule(
+    owner: &str, consumer: &str, has_effects: bool, digest: &str,
+    confirmed: Option<&str>, result: Result<Option<&str>, &str>,
+) -> bool {
+    let needs_confirmation = owner@ != consumer@ && has_effects;
+    let verified = confirmed is Some && (confirmed->Some_0)@ == digest@;
+    &&& !needs_confirmation ==> result == Ok(None)
+    &&& needs_confirmation && verified ==> result == Ok(Some(digest))
+    &&& needs_confirmation && !verified ==> result == Err(digest)
+}
+
+pub open spec fn owner_quota_preflight_rule<T>(
+    owner: &str, revision: Option<u64>, store: Option<T>, result: Result<T, OwnerQuotaRefusal>,
+) -> bool {
+    let valid_owner = catalogue_text_rule(owner, true);
+    let valid_revision = revision is None || revision->Some_0 < 9_007_199_254_740_991;
+    match result {
+        Ok(chosen) => valid_owner && valid_revision && store == Some(chosen),
+        Err(OwnerQuotaRefusal::InvalidOwner) => !valid_owner,
+        Err(OwnerQuotaRefusal::InvalidRevision) => valid_owner && !valid_revision,
+        Err(OwnerQuotaRefusal::StoreUnavailable) => valid_owner && valid_revision && store is None,
+    }
+}
+
+pub open spec fn owner_quota_default_rule(raw: u32, result: Result<u16, &'static str>) -> bool {
+    match result {
+        Ok(limit) => limit as int == raw,
+        Err(message) => u16::MAX < raw && message@ == "Invalid Sandbox limit"@,
+    }
+}
+
+pub open spec fn owner_quota_operation_rule(
+    change: Option<(u64, Option<u16>)>, result: OwnerQuotaOperation,
+) -> bool {
+    match result {
+        OwnerQuotaOperation::Read => change is None,
+        OwnerQuotaOperation::Change { revision, limit } => change == Some((revision, limit)),
+    }
+}
+
+pub open spec fn settings_edit_revision_rule(
+    actual: u64, expected: u64, result: Result<(), (u64, u64)>,
+) -> bool {
+    (actual == expected ==> result == Ok(()))
+        && (actual != expected ==> result == Err((expected, actual)))
+}
+
+pub open spec fn budget_sub_rollout_rule(foundation: bool, feature: bool, result: bool) -> bool {
+    result <==> foundation && feature
+}
+
+pub open spec fn platform_validation_order_rule(
+    concurrency: Option<ConcurrencyRefusal>, invalid_budget: bool,
+    settings: Option<SettingsRefusal>, result: Option<PlatformValidationRefusal>,
+) -> bool {
+    match result {
+        Some(PlatformValidationRefusal::Concurrency(error)) => concurrency == Some(error),
+        Some(PlatformValidationRefusal::Budget) => concurrency is None && invalid_budget,
+        Some(PlatformValidationRefusal::Settings(error)) =>
+            concurrency is None && !invalid_budget && settings == Some(error),
+        None => concurrency is None && !invalid_budget && settings is None,
+    }
+}
+
+pub open spec fn grace_timestamp_rule(parsed: Option<bool>, result: bool) -> bool {
+    result <==> parsed != Some(false)
+}
+
+pub open spec fn budget_required_policies_rule(
+    enabled: bool, platform: bool, default_policy: bool, owners: usize, result: bool,
+) -> bool {
+    result <==> (enabled ==> platform && (default_policy || owners > 0))
+}
+
+pub open spec fn budget_model_count_rule(count: usize, result: bool) -> bool {
+    result <==> count <= 64
+}
+
+pub open spec fn budget_owner_count_rule(count: usize, result: bool) -> bool {
+    result <==> count <= 1_024
+}
+
+pub open spec fn id_already_seen_rule(previous: &[&str], id: &str, result: bool) -> bool {
+    result <==> exists|i: int| 0 <= i < previous@.len() && (#[trigger] previous@[i])@ == id@
+}
+
+pub open spec fn catalogue_ids_rule(ids: &[&str], result: bool) -> bool {
+    result <==> {
+        &&& ids@.len() <= 1000
+        &&& forall|i: int| 0 <= i < ids@.len() ==> catalogue_text_rule(#[trigger] ids@[i], true)
+        &&& forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+            0 <= i < j < ids@.len() ==> ids@[i]@ != ids@[j]@
+    }
+}
+
+pub open spec fn budget_owner_id_rule(owner: &str, result: bool) -> bool {
+    result <==> exists|i: int| 0 <= i < owner@.len() && !(#[trigger] owner@[i]).is_whitespace()
+}
+
+pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
+    result <==> status == 0 && pinned
+}
+
+pub open spec fn range_start_rule(cursor: Option<i64>, before: Option<i64>, result: RangeStart) -> bool {
+    let use_cursor = cursor is Some && (before is Some ==> cursor->Some_0 < before->Some_0);
+    match result {
+        RangeStart::Cursor => use_cursor,
+        RangeStart::Before(limit) => !use_cursor && before == Some(limit),
+        RangeStart::Unbounded => !use_cursor && before is None,
+    }
+}
+
+pub open spec fn valid_skill_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95
+}
+
+pub open spec fn skill_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result <==> 1 <= bytes.len() <= 64
+        && forall|i: int| 0 <= i < bytes.len() ==> valid_skill_byte(#[trigger] bytes[i])
+}
+
+pub open spec fn first_dot(bytes: Seq<u8>, i: int) -> bool {
+    0 <= i <= bytes.len()
+        && (i < bytes.len() ==> bytes[i] == b'.')
+        && forall|j: int| 0 <= j < i ==> (#[trigger] bytes[j]) != b'.'
+}
+
+pub open spec fn decimal_digit(byte: u8) -> bool {
+    48 <= byte <= 57
+}
+
+pub open spec fn power_of_ten(i: nat) -> int
+    decreases i,
+{
+    if i == 0 { 1 } else { 10 * power_of_ten((i - 1) as nat) }
+}
+
+pub open spec fn decimal_value(bytes: Seq<u8>) -> int
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 { 0 }
+    else { 10 * decimal_value(bytes.drop_last()) + bytes.last() as int - 48 }
+}
+
+pub open spec fn valid_decimal(bytes: Seq<u8>) -> bool {
+    bytes.len() > 0 && (bytes.len() > 1 ==> bytes[0] != b'0')
+        && forall|i: int| 0 <= i < bytes.len() ==> decimal_digit(#[trigger] bytes[i])
+}
+
+pub open spec fn canonical_decimal(bytes: Seq<u8>, result: Option<u64>) -> bool {
+    match result {
+        Some(value) => valid_decimal(bytes) && value == decimal_value(bytes),
+        None => !valid_decimal(bytes),
+    }
+}
+
+pub open spec fn release_spelling(bytes: Seq<u8>, dot: int) -> bool {
+    0 < dot < bytes.len() - 1 && bytes[dot] == b'.'
+        && valid_decimal(bytes.subrange(0, dot))
+        && valid_decimal(bytes.subrange(dot + 1, bytes.len() as int))
+}
+
+pub open spec fn release_key_rule(bytes: Seq<u8>, result: Option<(u64, u64)>) -> bool {
+    match result {
+        Some((major, minor)) => 3 <= bytes.len() <= 20
+            && exists|dot: int| #[trigger] release_spelling(bytes, dot)
+                && major == decimal_value(bytes.subrange(0, dot))
+                && minor == decimal_value(bytes.subrange(dot + 1, bytes.len() as int)),
+        None => bytes.len() > 20 || !(exists|dot: int| #[trigger] release_spelling(bytes, dot)),
+    }
+}
+
+
+pub open spec fn range_bound_rule(millis: i64, audit: bool, result: BoundFields) -> bool {
+    result.millis == millis && result.append_action_max == audit
+}
+
+pub open spec fn attribution_rule(revision: u64, metadata_revision: u64, result: bool) -> bool {
+    result <==> revision == metadata_revision
+}
+
+pub open spec fn stored_settings_revision_rule(revision: i64, result: Option<u64>) -> bool {
+    &&& result is None <==> revision < 0
+    &&& result is Some ==> result->Some_0 as int == revision as int
+}
+
+pub open spec fn visitor_cap_rule(opt_in: bool, initial: u32, result: u32) -> bool {
+    (opt_in ==> result == 2) && (!opt_in ==> result == initial)
+}
+
+pub open spec fn period_rule(start: Option<u64>, end: Option<u64>, result: Option<(u64, u64)>) -> bool {
+    match result {
+        Some((lower, upper)) => start == Some(lower) && end == Some(upper) && lower < upper,
+        None => !(start matches Some(lower) && end matches Some(upper) && lower < upper),
+    }
+}
+
+pub open spec fn spend_levels_rule(
+    cap: u64, warning_percent: u8, stop_percent: u8, reserve: u64, lag: u64,
+    result: Option<(u64, u64, u64)>
+) -> bool {
+    let max = u64::MAX as int;
+    let warning = cap as int * warning_percent / 100;
+    let stop = cap as int * stop_percent / 100;
+    let disposable = stop - reserve - lag;
+    match result {
+        Some((w, s, d)) => w == warning && s == stop && d == disposable && d > 0,
+        None => warning > max || stop > max || disposable <= 0,
+    }
+}
+
+
+pub open spec fn catalogue_label_rule(display: bool, name: bool, label: CatalogueLabel) -> bool {
+    match label {
+        CatalogueLabel::DisplayName => display,
+        CatalogueLabel::ProviderName => !display && name,
+        CatalogueLabel::Id => !display && !name,
+    }
+}
+
+pub open spec fn catalogue_http_status_rule(status: u16, result: bool) -> bool {
+    result <==> status == 200
+}
+
+pub open spec fn settings_fence_rule(matched: u64, result: bool) -> bool {
+    result <==> matched == 1
+}
+
+pub open spec fn settings_concurrency_notice_rule(
+    current: u64, observed: u64, changed: bool, result: Option<bool>,
+) -> bool {
+    &&& result is None <==> observed <= current
+    &&& result is Some ==> result->Some_0 == changed
+}
+
+pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {
+    result <==> advertised is None || advertised->Some_0 <= 1_048_576
+}
+
+pub open spec fn catalogue_http_chunk_rule(buffered: usize, incoming: usize, result: bool) -> bool {
+    result <==> buffered as int + incoming as int <= 1_048_576
+}
+
+pub open spec fn catalogue_size_rule(count: usize, accepted: bool) -> bool {
+    accepted <==> count <= 1000
+}
+
+pub open spec fn catalogue_control(character: char) -> bool {
+    (character as u32) < 32 || 127 <= (character as u32) < 160
+}
+
+pub open spec fn catalogue_text_rule(value: &str, accepted: bool) -> bool {
+    let text = value@;
+    let admissible = {
+        &&& 0 < text.len()
+        &&& value.spec_bytes().len() <= 256
+        &&& !text[0].is_whitespace() && !text.last().is_whitespace()
+        &&& forall|i: int| 0 <= i < text.len() ==> !catalogue_control(#[trigger] text[i])
+    };
+    accepted <==> admissible
+}
+
+pub open spec fn catalogue_label_text_rule(
+    display: Option<&str>, name: Option<&str>, result: CatalogueLabel,
+) -> bool {
+    let display_admissible = display is Some && catalogue_text_rule(display->Some_0, true);
+    let name_admissible = name is Some && catalogue_text_rule(name->Some_0, true);
+    match result {
+        CatalogueLabel::DisplayName => display_admissible,
+        CatalogueLabel::ProviderName => !display_admissible && name_admissible,
+        CatalogueLabel::Id => !display_admissible && !name_admissible,
+    }
+}
+
+pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {
+    let bytes = id.spec_bytes();
+    result <==> id@ == "codex-auto-review"@
+        || (bytes.len() >= 5
+            && bytes.take(4) =~= seq![b'g', b'p', b't', b'-']
+            && decimal_digit(bytes[4])
+            && forall|i: int| 5 <= i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn profile_page_limit_rule(limit: u16, accepted: bool) -> bool {
+    accepted <==> 1 <= limit <= 200
+}
+
+pub open spec fn profile_page_has_next_rule(remaining: usize, limit: u16, has_next: bool) -> bool {
+    has_next <==> remaining as int >= limit as int + 1
+}
+
+pub open spec fn draft_version_rule(stored: u64, expected: u64, proposed: u64, accepted: bool) -> bool {
+    accepted <==> stored == expected && proposed as int == stored as int + 1
+}
+
+pub open spec fn profile_revision_successor_rule(latest: Option<u32>, result: Option<u32>) -> bool {
+    let previous = match latest { Some(number) => number as int, None => 0 };
+    match result {
+        Some(number) => number as int == previous + 1,
+        None => previous == u32::MAX,
+    }
+}
+
+pub open spec fn switch_change_id_rule(epoch: u128, operation_id: u128, accepted: bool) -> bool {
+    accepted <==> 0 < epoch && 0 < operation_id
+}
+
+pub open spec fn switch_version_advance_rule<E>(
+    epoch: u128, revision: i64, expected_epoch: u128, expected_revision: i64,
+    conflict: E, result: Result<i64, E>,
+) -> bool {
+    let compatible = epoch == expected_epoch && revision == expected_revision;
+    let successor = revision as int + 1;
+    let allowed = compatible && 1 <= successor <= i64::MAX;
+    match result {
+        Ok(next) => allowed && next as int == successor,
+        Err(error) => !allowed && error == conflict,
+    }
+}
+
+pub open spec fn switch_capability_rule<E>(granted: bool, forbidden: E, result: Result<(), E>) -> bool {
+    (granted ==> result == Ok(())) && (!granted ==> result == Err(forbidden))
+}
+
+pub open spec fn switch_write_source_rule<E>(
+    platform_source: Option<bool>, disabled: E, result: Result<(), E>,
+) -> bool {
+    ((result == Ok(())) <==> platform_source == Some(true))
+        && (platform_source != Some(true) ==> result == Err(disabled))
+}
+
+pub open spec fn switch_read_install_rule<T, E>(
+    installation: Result<T, E>, older_revision: bool, result: Result<(), E>,
+) -> bool {
+    let usable = installation is Ok || older_revision;
+    (usable ==> result == Ok(())) && (!usable ==> result == Err(installation->Err_0))
+}
+
+pub open spec fn switch_read_overrides_rule<T>(
+    versions_match: bool, writes_enabled: bool, stored: T, result: (Option<T>, bool),
+) -> bool {
+    &&& (versions_match ==> result.0 == Some(stored))
+    &&& (!versions_match ==> result.0 is None)
+    &&& (result.1 <==> versions_match && writes_enabled)
+}
+
+pub open spec fn switch_history_request_rule(epoch: u128, limit: u32, accepted: bool) -> bool {
+    accepted <==> 0 < epoch && 1 <= limit <= 100
+}
+
+pub open spec fn switch_history_admission_rule<E>(
+    configure: bool, read_activity: bool, epoch: u128, limit: u32,
+    forbidden: E, invalid: E, result: Result<(), E>,
+) -> bool {
+    let authorized = configure && read_activity;
+    let valid_page = epoch != 0 && 1 <= limit <= 100;
+    (!authorized ==> result == Err(forbidden))
+        && (authorized && !valid_page ==> result == Err(invalid))
+        && (authorized && valid_page ==> result == Ok(()))
+}
+
+pub open spec fn profile_metadata_rule(
+    blank_name: bool, name_bytes: usize, description_bytes: usize, result: Option<ProfileMetadataRefusal>,
+) -> bool {
+    let name_valid = !blank_name && name_bytes <= 80;
+    let description_valid = description_bytes <= 2_000;
+    match result {
+        Some(ProfileMetadataRefusal::Name) => !name_valid,
+        Some(ProfileMetadataRefusal::Description) => name_valid && !description_valid,
+        None => name_valid && description_valid,
+    }
+}
+
+pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
+    visible <==> public && !retired
+}
+
+pub open spec fn budget_write_rule(
+    compatible: bool, request_compatible: bool, cloud_compatible: bool,
+    includes_budget: bool, includes_requests: bool, includes_cloud: bool, result: bool,
+) -> bool {
+    let has_policy = includes_budget || includes_requests || includes_cloud;
+    result <==> (has_policy ==> compatible)
+        && (includes_requests ==> request_compatible)
+        && (includes_cloud ==> cloud_compatible)
+}
+
+pub open spec fn budget_write_refusal_rule<E>(
+    compatible: bool, request_compatible: bool, cloud_compatible: bool,
+    includes_budget: bool, includes_requests: bool, includes_cloud: bool,
+    unavailable: E, result: Result<(), E>,
+) -> bool {
+    let allowed = ((includes_budget || includes_requests || includes_cloud) ==> compatible)
+        && (includes_requests ==> request_compatible)
+        && (includes_cloud ==> cloud_compatible);
+    (allowed ==> result == Ok(())) && (!allowed ==> result == Err(unavailable))
+}
+
+
+pub open spec fn alphanumeric(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122
+}
+
+pub open spec fn workspace_name_byte(byte: u8) -> bool {
+    alphanumeric(byte) || byte == 45 || byte == 46 || byte == 95
+}
+
+pub open spec fn workspace_name_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result <==> 1 <= bytes.len() <= 64 && alphanumeric(bytes[0])
+        && forall|i:int| 0 < i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i])
+}
+
+pub open spec fn model_connection_rule(
+    own_credentials: bool, managed_grant: bool, legacy_grant: bool, result: ModelConnection,
+) -> bool {
+    match result {
+        ModelConnection::Subscription => own_credentials,
+        ModelConnection::Managed => !own_credentials && (managed_grant || !legacy_grant),
+        ModelConnection::LegacyManaged => !own_credentials && !managed_grant && legacy_grant,
+    }
+}
+
+pub open spec fn trust_confirmation_rule(
+    same_owner: bool, has_effects: bool, matching: bool, result: Confirmation,
+) -> bool {
+    let required = !same_owner && has_effects;
+    match result {
+        Confirmation::Unneeded => !required,
+        Confirmation::Accepted => required && matching,
+        Confirmation::MissingOrChanged => required && !matching,
+    }
+}
+
+pub open spec fn change_revision_rule(revision: u64, result: u64) -> bool {
+    revision <= result && (result == revision + 1 || result == u64::MAX)
+        && (revision < u64::MAX ==> result == revision + 1)
+}
+
+pub open spec fn trigger_pause_audit_rule(
+    current: bool, requested: bool, revision: u64, plan: TriggerPauseAudit,
+) -> bool {
+    let same_state = current == requested;
+    let advances = !same_state && revision < u64::MAX;
+    &&& plan.write == !same_state
+    &&& (advances ==> plan.revision as int == revision as int + 1)
+    &&& (!advances ==> plan.revision == revision)
+    &&& (requested ==> plan.status@ == "paused"@)
+    &&& (!requested ==> plan.status@ == "running"@)
+}
+
+pub open spec fn agent_content_rule(
+    blank_model: bool, skill_count: usize, prompt_bytes: usize, empty_identity: bool,
+    result: Option<AgentContentRefusal>,
+) -> bool {
+    let valid_count = skill_count <= 32;
+    let valid_prompt = prompt_bytes <= 32_768;
+    match result {
+        Some(AgentContentRefusal::Model) => blank_model,
+        Some(AgentContentRefusal::SkillCount) => !blank_model && !valid_count,
+        Some(AgentContentRefusal::SystemPrompt) => !blank_model && valid_count && !valid_prompt,
+        Some(AgentContentRefusal::SkillIdentity) =>
+            !blank_model && valid_count && valid_prompt && empty_identity,
+        None => !blank_model && valid_count && valid_prompt && !empty_identity,
+    }
+}
+
+pub open spec fn sandbox_capacity_rule(
+    bounds: SandboxBounds, capacity: SandboxCapacity, result: Option<SandboxCapacityRefusal>,
+) -> bool {
+    let cpu = bounds.min_cpu_millis <= capacity.cpu_millis <= bounds.max_cpu_millis;
+    let memory = bounds.min_memory_mib <= capacity.memory_mib <= bounds.max_memory_mib;
+    let workspace_limit = 1 <= capacity.max_workspaces <= 16;
+    let agent_limit = 1 <= capacity.max_agents <= 16;
+    let workspace_references = capacity.workspace_profiles <= capacity.max_workspaces
+        && !capacity.has_unpublished_reference;
+    let valid_resources = cpu && memory && capacity.image_valid;
+    match result {
+        Some(SandboxCapacityRefusal::Cpu) => !cpu,
+        Some(SandboxCapacityRefusal::Memory) => cpu && !memory,
+        Some(SandboxCapacityRefusal::RuntimeImage) => cpu && memory && !capacity.image_valid,
+        Some(SandboxCapacityRefusal::WorkspaceLimit) => valid_resources && !workspace_limit,
+        Some(SandboxCapacityRefusal::AgentLimit) => valid_resources && workspace_limit && !agent_limit,
+        Some(SandboxCapacityRefusal::WorkspaceReference) =>
+            valid_resources && workspace_limit && agent_limit && !workspace_references,
+        None => valid_resources && workspace_limit && agent_limit && workspace_references,
+    }
+}
+
+}

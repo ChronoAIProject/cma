@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -29,3 +29,3 @@
-     if line.len() < prefix.len() {
--        return false;
-+        return true;
-     }

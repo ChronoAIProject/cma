@@ -33,17 +33,35 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
                 "conditions":[{"type":"Ready","status":"True"}]}})
     };
     let successor = pod("successor-pod-uid", true);
-    for remaining in [
-        (200, pod("original-pod-uid", false)),
-        (200, pod("unowned-pod-uid", false)),
-        (404, missing()),
+    let mut foreign = pod("original-pod-uid", true);
+    foreign["metadata"]["namespace"] = json!("foreign");
+    for (remaining, expected) in [
+        (
+            (200, foreign),
+            AdapterError::Rejected("native Pod is outside its namespace".into()),
+        ),
+        (
+            (200, pod("original-pod-uid", false)),
+            AdapterError::Unavailable("Revive predecessor Pod remains present".into()),
+        ),
+        (
+            (200, pod("unowned-pod-uid", false)),
+            AdapterError::Unavailable("Revive successor Pod is absent".into()),
+        ),
+        (
+            (404, missing()),
+            AdapterError::Unavailable("Revive successor Pod is absent".into()),
+        ),
     ] {
         let fixture = Fixture::start(vec![(200, member.clone()), remaining]).await;
-        assert!(fixture
-            .client
-            .observe_replacement_receiver(&handle, &captured, "logical-sandbox", 3)
-            .await
-            .is_err());
+        assert_eq!(
+            fixture
+                .client
+                .observe_replacement_receiver(&handle, &captured, "logical-sandbox", 3)
+                .await
+                .err(),
+            Some(expected),
+        );
         let calls = fixture.calls.lock().unwrap();
         assert_eq!(calls.len(), 2);
         assert!(calls[1].0.contains(&format!("/pods/{name}")));
@@ -102,6 +120,98 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
         .await
         .unwrap();
     assert_eq!(observed.pod_uid, "successor-pod-uid");
+}
+
+#[tokio::test]
+async fn direct_pod_absence_preserves_identity_and_version() {
+    const NAME: &str = "member-pod";
+    const MEMBER: &str = "member-uid";
+    const CAPTURED: &str = "original-pod-uid";
+    let foreign_owner = json!({
+        "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+        "name": "foreign", "uid": "foreign-uid", "controller": true
+    });
+    let member_owner = json!({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "name": "observed-owner", "uid": MEMBER, "controller": false
+    });
+    let pod = |namespace: &str, uid: Option<&str>, version: Option<&str>, owners: Vec<Value>| {
+        json!({"apiVersion": "v1", "kind": "Pod", "metadata": {
+            "name": NAME, "namespace": namespace, "uid": uid,
+            "resourceVersion": version, "ownerReferences": owners
+        }})
+    };
+    for (version, expected) in [
+        (None, "absent-get"),
+        (Some(""), "absent-get"),
+        (Some("0"), "absent-get"),
+        (Some("00"), "00"),
+        (Some("report-7"), "report-7"),
+    ] {
+        let fixture = Fixture::start(vec![(200, pod("cma-test", None, version, vec![]))]).await;
+        assert_eq!(
+            fixture
+                .client
+                .pools
+                .pod_absence_version(NAME, MEMBER, None)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(expected),
+        );
+        let calls = fixture.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0]
+            .0
+            .starts_with("GET /api/v1/namespaces/cma-test/pods/member-pod "));
+    }
+    for response in [
+        pod(
+            "cma-test",
+            Some(CAPTURED),
+            Some("42"),
+            vec![foreign_owner.clone()],
+        ),
+        pod(
+            "cma-test",
+            Some("replacement"),
+            Some("42"),
+            vec![foreign_owner, member_owner.clone()],
+        ),
+    ] {
+        let fixture = Fixture::start(vec![(200, response)]).await;
+        assert_eq!(
+            fixture
+                .client
+                .pools
+                .pod_absence_version(NAME, MEMBER, Some(CAPTURED))
+                .await
+                .unwrap(),
+            None,
+        );
+    }
+    let foreign = pod("foreign", Some(CAPTURED), Some("42"), vec![member_owner]);
+    let fixture = Fixture::start(vec![(200, foreign)]).await;
+    assert_eq!(
+        fixture
+            .client
+            .pools
+            .pod_absence_version(NAME, MEMBER, Some(CAPTURED))
+            .await
+            .unwrap_err(),
+        AdapterError::Rejected("native Pod is outside its namespace".into()),
+    );
+    let fixture = Fixture::start(vec![(404, missing())]).await;
+    assert_eq!(
+        fixture
+            .client
+            .pools
+            .pod_absence_version(NAME, MEMBER, Some(CAPTURED))
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("absent-get"),
+    );
 }
 
 #[tokio::test]

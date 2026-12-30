@@ -1,15 +1,16 @@
 //! A response retains the model selected at its durable turn fence.
-use crate::replay_rules::{historical_model_name, historical_model_step, ModelRow, ModelStep};
+use crate::replay_rules::{historical_model_for_turn, historical_model_name, ModelRow};
 use layer2_core::sandbox::{AgentLogKind, AgentOperationKind};
 
+// formal: core — Project Layer 2 log variants for the checked historical model lookup. | historical_models_rule
 pub(super) fn for_turn<'a>(
     initial: Option<&str>,
     turn: u64,
     history: impl IntoIterator<Item = (u64, Option<&'a AgentLogKind>)>,
 ) -> Option<String> {
-    let mut legacy_known = true;
-    for (seq, kind) in history {
-        let row = match kind {
+    let rows: Vec<_> = history
+        .into_iter()
+        .map(|(seq, kind)| match kind {
             Some(AgentLogKind::OperationDeliveryChanged {
                 operation: AgentOperationKind::UpdateSettings,
                 ..
@@ -24,15 +25,9 @@ pub(super) fn for_turn<'a>(
                 model: model.as_deref(),
             },
             _ => ModelRow::Other,
-        };
-        match historical_model_step(initial, turn, legacy_known, row) {
-            ModelStep::Continue {
-                legacy_known: known,
-            } => legacy_known = known,
-            ModelStep::Found(model) => return Some(model.into()),
-        }
-    }
-    None
+        })
+        .collect();
+    historical_model_for_turn(initial, turn, &rows).map(str::to_owned)
 }
 
 pub(super) fn named_or_default(model: Option<&str>) -> String {

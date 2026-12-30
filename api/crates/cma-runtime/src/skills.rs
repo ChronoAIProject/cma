@@ -16,7 +16,7 @@ const MAX_ENTRIES: usize = 4_096;
 
 pub(crate) fn cache_archive(
     config: &crate::config::RuntimeConfig,
-    archive: &layer3_adapter::SkillArchive,
+    archive: &cma_runtime_wire::agent::SkillArchive,
 ) -> Result<()> {
     archive.validate().map_err(|_| {
         RuntimeError::rejected(

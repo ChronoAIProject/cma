@@ -8,8 +8,8 @@ use crate::test_markers::wait_for_pids;
 pub(crate) mod v4_slots {
     use super::*;
     use cma_runtime_wire::agent::HomeFile;
-    use layer3_adapter::wire::v4::*;
-    use layer3_adapter::wire::FencedRequest;
+    use cma_runtime_wire::wire::v4::*;
+    use cma_runtime_wire::wire::FencedRequest;
 
     pub(crate) struct SlotFixture {
         directory: PathBuf,

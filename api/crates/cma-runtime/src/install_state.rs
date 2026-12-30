@@ -1,3 +1,4 @@
+use cma_runtime::admission::{install_input, InstallInput, InstallPhase};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -113,6 +114,16 @@ impl InstallRecord {
         }
     }
 
+    pub(crate) fn phase(&self) -> InstallPhase {
+        match self {
+            Self::Started { .. } => InstallPhase::Started,
+            Self::Completed { .. } => InstallPhase::Completed,
+            Self::Failed { .. } => InstallPhase::Failed,
+            Self::Indeterminate { .. } => InstallPhase::Indeterminate,
+            Self::Inherited { .. } => InstallPhase::Inherited,
+        }
+    }
+
     pub(crate) fn install_request(&self) -> Option<&InstallIntent> {
         match self {
             Self::Started { request, .. }
@@ -159,16 +170,17 @@ impl InstallRecord {
 }
 
 pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
-    if request.operation_id.trim().is_empty()
-        || request.operation_id.len() > 256
-        || request.operation_id.chars().any(char::is_control)
-    {
+    let length = request.operation_id.len();
+    let blank = request.operation_id.trim().is_empty();
+    let control = request.operation_id.chars().any(char::is_control);
+    let header = install_input(length, blank, control, true);
+    if header == InstallInput::Operation {
         return Err(RuntimeError::rejected(
             "install_operation_invalid",
             "install operation id is empty, too large, or contains control characters",
         ));
     }
-    if !request.has_valid_sha256() {
+    if install_input(length, blank, control, request.has_valid_sha256()) == InstallInput::Digest {
         return Err(RuntimeError::rejected(
             "install_digest_invalid",
             "install request digest does not match its execution fields",

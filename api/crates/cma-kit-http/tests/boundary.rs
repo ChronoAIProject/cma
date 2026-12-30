@@ -59,6 +59,107 @@ fn address_ranges_and_mapped_family() {
 }
 
 #[test]
+fn iana_registry_prefix_edges() {
+    use std::net::IpAddr;
+
+    for (literal, accepted) in [
+        ("191.255.255.255", true),
+        ("192.0.0.0", false),
+        ("192.0.0.255", false),
+        ("192.0.1.0", true),
+        ("192.0.1.255", true),
+        ("192.0.2.0", false),
+        ("192.0.2.255", false),
+        ("192.0.3.0", true),
+        ("192.0.64.1", true),
+        ("192.88.99.1", true),
+        ("192.88.99.2", false),
+        ("192.88.99.3", true),
+        ("3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true),
+        ("3fff::", false),
+        ("3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", false),
+        ("3fff:1000::", true),
+    ] {
+        let address: IpAddr = literal.parse().unwrap();
+        assert_eq!(public_ip(address), accepted, "{literal}");
+        let target = format!("https://{}/events", SocketAddr::new(address, 443));
+        assert_eq!(public_https_target(&target).is_some(), accepted, "{target}");
+    }
+}
+
+#[test]
+fn iana_special_purpose_address_registry_rows() {
+    use std::net::IpAddr;
+
+    // IANA IPv4 and IPv6 Special-Purpose Address Registries, checked 2026-12-30.
+    // These are kit decisions, including conservative refusal of entire reserved prefixes.
+    for (cidr, accepted) in [
+        ("0.0.0.0/8", false),
+        ("0.0.0.0/32", false),
+        ("10.0.0.0/8", false),
+        ("100.64.0.0/10", false),
+        ("127.0.0.0/8", false),
+        ("169.254.0.0/16", false),
+        ("172.16.0.0/12", false),
+        ("192.0.0.0/24", false),
+        ("192.0.0.0/29", false),
+        ("192.0.0.8/32", false),
+        ("192.0.0.9/32", false),
+        ("192.0.0.10/32", false),
+        ("192.0.0.170/32", false),
+        ("192.0.0.171/32", false),
+        ("192.0.2.0/24", false),
+        ("192.31.196.0/24", true),
+        ("192.52.193.0/24", true),
+        ("192.88.99.0/24", true), // Deprecated, with reachability unspecified.
+        ("192.88.99.2/32", false),
+        ("192.168.0.0/16", false),
+        ("192.175.48.0/24", true),
+        ("198.18.0.0/15", false),
+        ("198.51.100.0/24", false),
+        ("203.0.113.0/24", false),
+        ("240.0.0.0/4", false),
+        ("255.255.255.255/32", false),
+        ("::1/128", false),
+        ("::/128", false),
+        ("::ffff:0:0/96", false),
+        ("64:ff9b::/96", false),
+        ("64:ff9b:1::/48", false),
+        ("100::/64", false),
+        ("100:0:0:1::/64", false),
+        ("2001::/23", false),
+        ("2001::/32", false),
+        ("2001:1::1/128", false),
+        ("2001:1::2/128", false),
+        ("2001:1::3/128", false),
+        ("2001:2::/48", false),
+        ("2001:3::/32", false),
+        ("2001:4:112::/48", false),
+        ("2001:10::/28", false),
+        ("2001:20::/28", false),
+        ("2001:30::/28", false),
+        ("2001:db8::/32", false),
+        ("2002::/16", false),
+        ("2620:4f:8000::/48", true),
+        ("3fff::/20", false),
+        ("5f00::/16", false),
+        ("fc00::/7", false),
+        ("fe80::/10", false),
+    ] {
+        let range: ipnet::IpNet = cidr.parse().unwrap();
+        for address in [range.network(), range.broadcast()] {
+            assert_eq!(public_ip(address), accepted, "{cidr}: {address}");
+            if let IpAddr::V4(address) = address {
+                let mapped = address.to_ipv6_mapped();
+                assert_eq!(public_ip(mapped.into()), accepted, "{cidr}: {mapped}");
+            }
+        }
+    }
+    assert!(!public_ip("169.254.169.254".parse().unwrap()));
+    assert!(!public_ip("fd00:ec2::254".parse().unwrap()));
+}
+
+#[test]
 fn forwarded_peer_precedence_and_network_prefix() {
     let trusted = ["192.0.2.0/24".parse().unwrap()];
     let cloudflare = ["198.51.100.0/24".parse().unwrap()];
@@ -107,9 +208,21 @@ fn forwarded_peer_precedence_and_network_prefix() {
         resolve_client(&request, &trusted, 1, &cloudflare),
         Some("198.51.100.1".parse().unwrap())
     );
+    request.headers_mut().insert(
+        "x-forwarded-for",
+        "203.0.113.7, , 198.51.100.1, 192.0.2.55".parse().unwrap(),
+    );
+    assert_eq!(
+        resolve_client(&request, &trusted, 1, &cloudflare),
+        Some("192.0.2.1".parse().unwrap())
+    );
     assert_eq!(
         normalize_client_ip("2001:db8:1234:5678:9abc:def0:1:2".parse().unwrap()),
         "2001:db8:1234:5678::".parse::<std::net::IpAddr>().unwrap()
+    );
+    assert_eq!(
+        normalize_client_ip("::ffff:192.0.2.19".parse().unwrap()),
+        "192.0.2.19".parse::<std::net::IpAddr>().unwrap()
     );
 }
 
@@ -258,6 +371,10 @@ async fn admission_waiters_and_stage_refusal_order() {
         stages.stage([3; 32], [2; 32], 0, 1).await,
         Err(StageRefusal::Capacity)
     ));
+    assert!(matches!(
+        stages.stage([3; 32], [2; 32], 1, 1).await,
+        Err(StageRefusal::Duplicate)
+    ));
     drop(other_class);
     assert!(stages.stage([3; 32], [2; 32], 0, 1).await.is_ok());
 }
@@ -290,8 +407,17 @@ async fn lease_batch_charges_literal_token_counts() {
     impl Charge for Store {
         type Error = ();
 
-        async fn charge(&self, _: &str, _: u32, tokens: u32) -> Result<Option<u64>, Self::Error> {
+        async fn charge(
+            &self,
+            key: &str,
+            limit: u32,
+            tokens: u32,
+        ) -> Result<Option<u64>, Self::Error> {
             self.0.lock().unwrap().push(tokens);
+            if key == "slow" {
+                assert_eq!(limit, 600);
+                tokio::time::advance(Duration::from_secs(60)).await;
+            }
             Ok(None)
         }
     }
@@ -328,6 +454,11 @@ async fn lease_batch_charges_literal_token_counts() {
     tokio::time::advance(Duration::from_secs(90)).await;
     table.check(&store, "history", 600).await.unwrap();
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6]);
+
+    table.check(&store, "slow", 600).await.unwrap();
+    tokio::time::advance(Duration::from_secs(30)).await;
+    table.check(&store, "slow", 600).await.unwrap();
+    assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6, 3, 3]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -361,6 +492,14 @@ async fn caller_sets_queue_capacity_and_wait() {
     withdraw.send(()).unwrap();
     drop(held);
     assert!(matches!(waiter.await, Err(Refusal::Draining)));
+
+    let held = budget.acquire(std::future::pending()).await.unwrap();
+    let waiter = budget.acquire(std::future::pending());
+    tokio::pin!(waiter);
+    assert!(futures_util::poll!(&mut waiter).is_pending());
+    tokio::time::advance(Duration::from_secs(3)).await;
+    drop(held);
+    assert!(matches!(waiter.await, Err(Refusal::Limited(1))));
 }
 
 #[tokio::test]

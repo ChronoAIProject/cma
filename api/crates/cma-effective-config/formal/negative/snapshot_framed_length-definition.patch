@@ -1,7 +1,0 @@
---- a/src/snapshot_rules_spec.rs
-+++ b/src/snapshot_rules_spec.rs
-@@ -35,3 +35,3 @@
-         if bytes <= 196608 {
--            length is Some && length->Some_0 as int == bytes
-+            length is Some && (bytes == 196608 || length->Some_0 as int == bytes)
-         } else {

@@ -216,7 +216,7 @@ impl CollectionObservation {
         retain_if(observation, checked)
     }
 
-    // formal: core — Check the proved batch and evidence field rules, with SHA-256, serde_json, and time RFC3339 observations. | runtime_ledger_collection::decisions::evidence_fields_valid
+    // formal: core — Check the proved batch and evidence field rules, with SHA-256, serde_json, and time RFC3339 observations. | runtime_ledger_collection::decisions::batch_fields_valid
     pub fn validate_for(&self, request: &CollectionRequest) -> bool {
         let Some(request_hash) = request.fingerprint() else {
             return false;

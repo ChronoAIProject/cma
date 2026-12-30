@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -80,5 +80,5 @@
+ pub open spec fn audit_target_prefix_rule(parent: &str, parameter: &str, result: Option<[u8; 4]>) -> bool {
+-    audit_resource_prefix(parent, parameter) == match result {
+-        Some(prefix) => Some(prefix@),
+-        None => None,
++    match result {
++        Some(prefix) => audit_resource_prefix(parent, parameter) == Some(prefix@),
++        None => true,
+     }

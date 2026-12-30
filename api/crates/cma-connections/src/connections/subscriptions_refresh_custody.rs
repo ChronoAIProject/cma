@@ -1,6 +1,7 @@
 use super::SubscriptionError;
 use crate::connections::subscription_store::SubscriptionOperation;
-use layer3_adapter::ingress_budget::{
+use crate::rules::{admitted_error, owned_payload};
+use cma_sandbox_adapter::ingress_budget::{
     AdmissionRefusal, AdmittedError, IngressOwnershipPolicy, OwnedWork, SharedOwned,
 };
 use std::borrow::Borrow;
@@ -25,35 +26,31 @@ pub(super) fn invalid() -> AdmittedError {
     .into()
 }
 
+// formal: blocked — SharedOwned provides the root and attachment custody observation. | matching_envelopes_do_not_certify_nested_records_or_caches
 pub(super) fn check<T>(
     value: &SharedOwned<T>,
     policy: &IngressOwnershipPolicy,
 ) -> Result<(), AdmittedError> {
-    if value.shares_custody_domain(policy) {
-        Ok(())
-    } else {
-        Err(invalid())
-    }
+    owned_payload(value.shares_custody_domain(policy), ()).ok_or_else(invalid)
 }
 
+// formal: blocked — AdmittedError and the adapter payload expose the error's domain. | dynamic_error_custody_is_checked_for_immediate_and_polled_failures
 pub(super) fn error(error: AdmittedError, policy: &IngressOwnershipPolicy) -> AdmittedError {
-    match &error {
-        AdmittedError::Adapter(payload) if !payload.shares_custody_domain(policy) => invalid(),
-        _ => error,
-    }
+    let adapter_local = match &error {
+        AdmittedError::Adapter(payload) => Some(payload.shares_custody_domain(policy)),
+        _ => None,
+    };
+    admitted_error(adapter_local, error).unwrap_or_else(invalid)
 }
 
+// formal: blocked — AdmittedOperation polls and OwnedWork supplies the post-poll domain observation. | all_source_operations_refuse_wrong_domain_before_polling
 pub(super) async fn source<T>(
     operation: Result<SubscriptionOperation<'_, T>, AdmittedError>,
     policy: &IngressOwnershipPolicy,
 ) -> Result<OwnedWork<Result<T, SubscriptionError>>, AdmittedError> {
     let operation = operation.map_err(|e| error(e, policy))?;
-    if !operation.shares_custody_domain(policy) {
-        return Err(invalid());
-    }
+    let operation =
+        owned_payload(operation.shares_custody_domain(policy), operation).ok_or_else(invalid)?;
     let result = operation.await.map_err(|e| error(e, policy))?;
-    if !result.shares_custody_domain(policy) {
-        return Err(invalid());
-    }
-    Ok(result)
+    owned_payload(result.shares_custody_domain(policy), result).ok_or_else(invalid)
 }

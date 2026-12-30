@@ -3,17 +3,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::install::InstallIntent;
-use layer3_adapter::runtime_bootstrap::{
+use cma_runtime_wire::runtime_bootstrap::{
     validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
+use cma_runtime_wire::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeResponse, ControlRequest, ControlResponse,
     InitializeWorkspacePayload, InitializeWorkspaceResponse, RestoreAndReopenBatchPayload,
     RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, RotateCredentialPayload,
     BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 
 use super::indexed_tests::fixture::{
     commands, fenced_v4, receipt, restart_after_ledger_release, retained_config, submit,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -159,3 +159,3 @@
+ pub fn permits_segment_scan(start: i64, end: i64, maximum: i64) -> bool {
+-    start <= end && end as i128 - start as i128 + 1 <= maximum as i128
++    start <= end && end as i128 - start as i128 <= maximum as i128
+ }

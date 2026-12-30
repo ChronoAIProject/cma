@@ -1,0 +1,8 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -530,3 +530,4 @@
+     match replay {
+-        Some(receipt) => ErasureRequestPlan::Replay(receipt),
++        Some(receipt) if enabled => ErasureRequestPlan::Replay(receipt),
++        Some(_) => ErasureRequestPlan::Unavailable,
+         None if enabled => ErasureRequestPlan::Start,

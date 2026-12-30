@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -247,3 +247,3 @@
+     accepted: bool) -> bool {
+-    accepted == (format == 2 && owner@ == agent@)
++    accepted ==> (format == 2 && owner@ == agent@)
+ }

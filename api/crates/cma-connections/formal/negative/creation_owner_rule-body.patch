@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -325,6 +325,6 @@
+@@ -342,6 +342,6 @@
  pub fn creation_owner_matches(person: Option<&str>, requester: &str) -> bool {
      match person {
          Some(owner) => owner == requester,

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/ownership_pacing_rules_spec.rs
++++ b/src/agent_worker/ownership_pacing_rules_spec.rs
+@@ -9,1 +9,1 @@
+-        Some(OwnershipFinishPlan::DetachThenBackgroundHandoff) => observed == OwnershipObservation::Failed,
++        Some(OwnershipFinishPlan::DetachThenBackgroundHandoff) => observed == OwnershipObservation::Failed || observed == OwnershipObservation::InProgress,

@@ -1,8 +1,10 @@
+use cma_runtime_wire::agent_capacity_recovery::{
+    CapacityRecoveryRequest, ConfirmedAgentState, RetainedAgentTarget,
+};
+use cma_runtime_wire::runtime::RuntimeHandle;
+
 use super::*;
 use cma_runtime_wire::agent::AgentSlot;
-use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
-use layer3_adapter::agent_capacity_recovery::{CapacityRecoveryRequest, RetainedAgentTarget};
-use layer3_adapter::RuntimeHandle;
 
 #[cfg(unix)]
 pub(in crate::bridge) struct TestDirectory(std::path::PathBuf);
@@ -327,6 +329,48 @@ async fn close_terminates_descendants_after_the_primary_has_exited() {
         bridge.terminate().await.unwrap();
         assert_ne!(unsafe { libc::kill(descendant, 0) }, 0);
     }
+}
+
+#[tokio::test]
+async fn native_stdout_keeps_foreign_and_malformed_session_frames_on_the_bound_stream() {
+    let frames = [
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"child"}}"#,
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"earlier"}}"#,
+        r#"{"jsonrpc":"2.0","id":"approval","method":"session/request_permission","params":{"sessionId":"fork"}}"#,
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":"approval","method":"session/request_permission","params":{"sessionId":42}}"#,
+        r#"{"jsonrpc":"2.0","id":"load","error":{"code":-32602,"message":"synthetic failure"}}"#,
+    ];
+    let bridge = Bridge::start(&launch(), &BTreeMap::new()).unwrap();
+    bridge
+        .retained_output
+        .bind_conversation(ConversationId::new("recorded"));
+    assert_eq!(bridge.select_output_acknowledgement(true), Ok(true));
+    let mut changed = bridge.retained_output.subscribe();
+
+    for frame in frames {
+        assert!(bridge.send(frame.as_bytes().to_vec()).await);
+    }
+    let initial = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let snapshot = bridge.retained_output.snapshot(0).await.unwrap();
+            if snapshot.frames.len() == frames.len() {
+                break snapshot.frames;
+            }
+            changed.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    for (index, (frame, expected)) in initial.iter().zip(frames).enumerate() {
+        assert_eq!(frame.cursor, index as u64 + 1);
+        assert_eq!(frame.bytes.as_ref(), expected.as_bytes());
+    }
+    assert_eq!(
+        bridge.retained_output.snapshot(0).await.unwrap().frames,
+        initial
+    );
+    finish_shell_fixture(&bridge).await;
 }
 
 #[tokio::test]

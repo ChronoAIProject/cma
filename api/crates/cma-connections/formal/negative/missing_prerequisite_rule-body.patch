@@ -1,0 +1,14 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1189,5 +1189,11 @@
+         }
+         index += 1;
+     }
++    if missing.len() == 2 {
++        let mut reversed = Vec::new();
++        reversed.push(missing[1]);
++        reversed.push(missing[0]);
++        return reversed;
++    }
+     missing
+ }

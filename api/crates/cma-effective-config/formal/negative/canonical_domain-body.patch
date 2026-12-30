@@ -1,7 +1,0 @@
---- a/src/canonical.rs
-+++ b/src/canonical.rs
-@@ -25,3 +25,3 @@
-         HashDomain::Effective => "cma-effective-config",
--        HashDomain::Inventory => "cma-config-inventory",
-+        HashDomain::Inventory => "cma-config-registry",
-         HashDomain::Registry => "cma-config-registry",

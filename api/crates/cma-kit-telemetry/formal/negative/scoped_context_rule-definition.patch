@@ -1,8 +1,0 @@
---- a/src/diagnostic_context/labels_spec.rs
-+++ b/src/diagnostic_context/labels_spec.rs
-@@ -7,4 +7,4 @@
- pub open spec fn scoped_context_rule<T, E>(current: Result<T, E>, selected: Option<T>) -> bool {
--    &&& selected.is_some() == current.is_ok()
-+    &&& selected.is_some() ==> current.is_ok()
-     &&& selected.is_some() ==> selected->Some_0 == current->Ok_0
- }

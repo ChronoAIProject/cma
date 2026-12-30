@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -95,14 +95,7 @@
+@@ -100,14 +100,7 @@
 
 
  pub open spec fn effective_limit_rule(limit: Option<u16>, maximum: u32, result: u32) -> bool {

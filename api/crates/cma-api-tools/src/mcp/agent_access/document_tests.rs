@@ -25,6 +25,7 @@ fn fixture(stub: &Arc<Stub>) -> Router {
         Arc::new(MemoryDocumentBlobs::default()),
     );
     agent_tools_router(
+        PROBLEMS,
         Arc::new(RuntimeAuth(stub.clone())),
         stub.clone(),
         Some(service),

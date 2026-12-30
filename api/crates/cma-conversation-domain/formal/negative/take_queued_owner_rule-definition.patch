@@ -1,7 +1,0 @@
---- a/src/checkpoint/input_spec.rs
-+++ b/src/checkpoint/input_spec.rs
-@@ -88,3 +88,3 @@
-                 && message == before[index as int]
--            &&& after == kept_owner_messages(before, sequence)
-+            &&& after == kept_owner_messages(before, sequence) || after == before
-         },

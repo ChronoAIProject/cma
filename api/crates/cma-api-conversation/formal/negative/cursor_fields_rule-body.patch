@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1096,3 +1096,3 @@
+     }
+-    Some((incarnation, suffix))
++    Some((incarnation, rest))
+ }

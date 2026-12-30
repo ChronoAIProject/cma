@@ -1,7 +1,0 @@
---- a/src/descriptor_validity_spec.rs
-+++ b/src/descriptor_validity_spec.rs
-@@ -36,3 +36,3 @@
-     pub open spec fn identifier_rule(bytes: Seq<u8>, max_bytes: int, accepted: bool) -> bool {
--        accepted == identifier_bytes(bytes, max_bytes)
-+        accepted == identifier_bytes(bytes, max_bytes) || (max_bytes == 1 && !accepted)
-     }

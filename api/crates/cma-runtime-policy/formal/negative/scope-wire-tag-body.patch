@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -27,3 +27,3 @@
-     if scope == CONSUMER_SCOPE {
--        "event_gateway"
-+        "EventGateway"
-     } else {

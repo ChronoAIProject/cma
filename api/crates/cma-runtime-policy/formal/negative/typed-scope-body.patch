@@ -1,7 +1,0 @@
---- a/src/registry.rs
-+++ b/src/registry.rs
-@@ -272,3 +272,3 @@
-     let consumer = matches!(value, Scope::EventGateway);
--    rules::scope_wire_name(consumer as isize)
-+    rules::scope_wire_name(!consumer as isize)
- }

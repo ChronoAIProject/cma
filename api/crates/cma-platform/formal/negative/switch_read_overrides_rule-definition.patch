@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -352,3 +352,3 @@
+     &&& (!versions_match ==> result.0 is None)
+-    &&& (result.1 <==> versions_match && writes_enabled)
++    &&& (versions_match ==> result.1 == writes_enabled)
+ }

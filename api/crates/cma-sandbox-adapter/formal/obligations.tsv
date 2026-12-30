@@ -1,3 +1,0 @@
-function	kind	status	decision	reason	category	link
-native_retry::NativeRetry::retry	no decision	no decision	Forward the result to the provider library retry policy unchanged.	Forward the result to the provider library retry policy unchanged.	no decision	native_retry_layer_preserves_single_dispatch_and_other_retries
-native_retry::native_retry_layer	no decision	no decision	Construct the pinned server-aware retry middleware.	Construct the pinned server-aware retry middleware.	no decision	native_retry_layer_preserves_single_dispatch_and_other_retries

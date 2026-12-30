@@ -1,11 +1,9 @@
-use layer1_public::rest::repository_connection_facts::{
-    GitHubConnectionActions, GitHubConnectionFacts, GitHubInventoryFacts, GitHubInventoryStatus,
-    RepositoryAccessProjection,
-};
-use layer2_core::now_rfc3339;
-
 use super::*;
-use crate::github::{GitHubRepositoryNeed, GITHUB_SERVICE};
+use crate::github::{
+    GitHubAssessment, GitHubBindingFacts, GitHubInventoryFacts, GitHubInventoryStatus,
+    GitHubRepositoryNeed, GITHUB_SERVICE,
+};
+use crate::rules::{repository_port, repository_scope, RepositoryScope};
 use serde_json::value::RawValue;
 
 #[derive(Deserialize)]
@@ -27,10 +25,30 @@ struct RepositoryAccessReport {
     github: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     github_scope_check: Option<Box<RawValue>>,
-    #[serde(flatten)]
-    projection: RepositoryAccessProjection,
+    ux_v1: GitHubConnectionFacts,
 }
 
+#[derive(Serialize)]
+struct GitHubConnectionFacts {
+    target: ConnectionTarget,
+    checked_at: String,
+    inventory: GitHubInventoryFacts,
+    binding: GitHubBindingFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assessment: Option<GitHubAssessment>,
+    actions: GitHubConnectionActions,
+}
+
+#[derive(Serialize)]
+struct GitHubConnectionActions {
+    can_preview: bool,
+    can_approve_exact_connection: bool,
+    can_replace_retained_task_connection: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manage_url: Option<String>,
+}
+
+// formal: blocked — ConnectionTargets and the repository broker supply target, inventory and exact-connection evidence to the checked scope and approval decisions. Serde emits the resulting facts. | repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
 pub async fn report<C>(
     State(state): State<Arc<BrowserConnections>>,
     caller: C,
@@ -40,27 +58,27 @@ where
     C: Into<Caller>,
 {
     let caller = caller.into();
-    let broker = state
-        .repository_access
-        .as_ref()
-        .ok_or(ConnectionError::NotFound)?;
-    if request.github_operation.is_some() && !state.repository_scope_check {
-        return Err(ConnectionError::NotFound);
-    }
+    let broker = repository_port(
+        state.repository_access.as_ref(),
+        state.repository_scope_check,
+        request.github_operation.is_some(),
+    )?;
     let resolved = state
         .targets
         .repository_target(&caller, &request.target)
         .await?;
-    if !resolved
+    let services = resolved
         .services
         .iter()
-        .any(|service| service.as_str() == GITHUB_SERVICE)
-    {
+        .map(|service| service.as_str())
+        .collect::<Vec<_>>();
+    if !crate::rules::contains_service(GITHUB_SERVICE, &services) {
         return Err(ConnectionError::Invalid);
     }
-    if request.github_connection_id.is_some() && request.github_operation.is_none() {
-        return Err(ConnectionError::Invalid);
-    }
+    let scope = repository_scope(
+        request.github_operation,
+        request.github_connection_id.as_deref(),
+    )?;
     let observe_accounts = crate::rules::observe_repository_accounts(
         state.github_connection_approval,
         matches!(&request.target, ConnectionTarget::AgentServiceAccess { .. }),
@@ -68,26 +86,25 @@ where
     let github = broker
         .github_connections(&caller.subject, observe_accounts)
         .await;
-    let inventory_checked_at = now_rfc3339();
-    let scope_evidence = if let Some(operation) = request.github_operation {
-        match request.github_connection_id.as_deref() {
-            Some(id) => Some(
-                broker
-                    .exact_github_scope_check(&caller.subject, id, operation)
-                    .await,
-            ),
-            None => github.as_ref().map(|github| github.scope_check(operation)),
+    let inventory_checked_at = rfc3339_at(SystemTime::now());
+    let scope_evidence = match &scope {
+        Some(RepositoryScope::Exact { id, operation }) => Some(
+            broker
+                .exact_github_scope_check(&caller.subject, id, *operation)
+                .await,
+        ),
+        Some(RepositoryScope::Inventory(operation)) => {
+            github.as_ref().map(|github| github.scope_check(*operation))
         }
-    } else {
-        None
+        None => None,
     };
-    let checked_at = now_rfc3339();
-    let assessment = request.github_connection_id.as_deref().and_then(|id| {
-        let operation = request.github_operation?;
-        scope_evidence
-            .as_ref()?
-            .assessment(id, operation, checked_at.clone())
-    });
+    let checked_at = rfc3339_at(SystemTime::now());
+    let assessment = match scope {
+        Some(RepositoryScope::Exact { id, operation }) => scope_evidence
+            .as_ref()
+            .and_then(|evidence| evidence.assessment(id, operation, checked_at.clone())),
+        _ => None,
+    };
     let github_scope_check = request.github_operation.map(|operation| {
         scope_evidence.as_ref().map_or_else(
             || {
@@ -113,26 +130,28 @@ where
         },
         |github| github.facts(&caller.subject, &inventory_checked_at),
     );
+    let (can_preview, can_approve_exact_connection) = crate::rules::repository_actions(
+        github.is_some(),
+        state.repository_scope_check,
+        observe_accounts,
+    );
     let actions = GitHubConnectionActions {
-        can_preview: state.repository_scope_check && github.is_some(),
-        can_approve_exact_connection: observe_accounts && github.is_some(),
+        can_preview,
+        can_approve_exact_connection,
         can_replace_retained_task_connection: false,
         manage_url: github.as_ref().map(|github| github.manage_url().to_owned()),
-        new_connection: None,
     };
     Ok(no_store(RepositoryAccessReport {
         owner: caller.subject.to_string(),
         github: github.map(|inventory| inventory.report()),
         github_scope_check,
-        projection: RepositoryAccessProjection {
-            ux_v1: Some(GitHubConnectionFacts {
-                target: request.target,
-                checked_at,
-                inventory,
-                binding: resolved.binding,
-                assessment,
-                actions,
-            }),
+        ux_v1: GitHubConnectionFacts {
+            target: request.target,
+            checked_at,
+            inventory,
+            binding: resolved.binding,
+            assessment,
+            actions,
         },
     }))
 }

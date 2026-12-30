@@ -1,11 +1,13 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -113,8 +113,7 @@
- pub open spec fn runtime_subscription_rule(
-     erasing: bool, owns_credentials: bool, blocked_status: bool, bound: bool, result: RuntimeSubscriptionAccess,
+@@ -124,10 +124,7 @@
+     erasing: bool, owns_credentials: bool, status: &str, bound_runtime: Option<&str>, requested_runtime: &str,
+     result: RuntimeSubscriptionAccess,
  ) -> bool {
+-    let blocked = status@ == "paused"@ || status@ == "failed"@ || status@ == "retiring"@ || status@ == "retired"@;
+-    let runtime_matches = bound_runtime is Some && bound_runtime->Some_0@ == requested_runtime@;
 -    &&& (result is Revoked) <==> erasing
--    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked_status && bound)
+-    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked && runtime_matches)
 +    true
  }
 

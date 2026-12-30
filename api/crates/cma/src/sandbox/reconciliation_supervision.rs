@@ -104,8 +104,14 @@ impl SandboxReconciler {
                             *last_placement_revision = current_rev;
                             reconciler.wake.notify_one();
                         }
-                        direct_updates
-                            .ingest(reconciler.runtime_update_handoff.drain(), Instant::now());
+                        direct_updates.ingest(
+                            reconciler.runtime_update_handoff.drain().into_iter().map(
+                                |hint: crate::agent_manager::relay::RuntimeUpdateAdmissionHint| {
+                                    (hint.sandbox_id, hint.request_id)
+                                },
+                            ),
+                            Instant::now(),
+                        );
                         while direct_tasks.len() < MAX_CONCURRENT_DIRECT_UPDATES {
                             let Some(mut entry) = direct_updates.pop_ready(Instant::now()) else {
                                 break;

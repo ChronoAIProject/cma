@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3306,2 +3306,3 @@
+         let scalar = values[i] as u32;
++        if scalar == 127 { return true; }
+         if matches!(scalar, 0..=31 | 127..=159)

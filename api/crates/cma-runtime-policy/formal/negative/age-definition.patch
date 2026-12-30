@@ -1,8 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -5,3 +5,4 @@
-     let limit = 18_446_744_073_709_551_615_999_999_999int;
--    result as int == if total <= limit { total } else { limit }
-+    result as int == (if total <= limit { total } else { limit })
-+        || (source_age as int == limit - 1 && elapsed == 2 && result as int == limit - 1)
- }

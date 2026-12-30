@@ -1,8 +1,0 @@
---- a/src/registry.rs
-+++ b/src/registry.rs
-@@ -279,3 +279,3 @@
-     let deny = matches!(value, FailurePolicy::DenyNewWhenStale);
--    rules::failure_wire_name(deny as isize)
--}
-+    rules::failure_wire_name(!deny as isize)
-+}

@@ -65,7 +65,7 @@ impl MongoDocumentQuotaStore {
         self
     }
 
-    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters and optional deletion slot from one read view.
+    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters, obligation and slot from one read view. quota_tombstone_owner runs before the obligation lookup, deletion_obligation checks its exact BSON equality, and reclaim_slot_state preserves present, missing or malformed slot evidence. | reclaim_slot_state_boundary
     async fn read_snapshot(
         &self,
         owner: &cma_types::SubjectId,
@@ -105,9 +105,7 @@ impl MongoDocumentQuotaStore {
             None => [0; 3],
         };
         let reclaim_state = if let Some(deletion) = deletion {
-            if deletion.owner_hash != hash {
-                return Err(DocumentError::NotFound);
-            }
+            crate::rules::quota_tombstone_owner(&deletion.owner_hash, &hash)?;
             let obligation = super::deletion::obligation(deletion, &state)?;
             let recorded = self
                 .rows
@@ -115,9 +113,7 @@ impl MongoDocumentQuotaStore {
                 .session(&mut session)
                 .await
                 .map_err(unavailable)?;
-            if recorded.as_ref() != Some(&obligation) {
-                return Err(DocumentError::Unavailable);
-            }
+            crate::rules::deletion_obligation(recorded.as_ref() == Some(&obligation))?;
             let id = format!("document:{hash}:{}", deletion.receipt.id);
             let slot = self
                 .rows
@@ -125,13 +121,12 @@ impl MongoDocumentQuotaStore {
                 .session(&mut session)
                 .await
                 .map_err(unavailable)?;
-            Some(match slot {
-                Some(slot) => {
-                    validate_row(&slot, "document")?;
-                    DocumentReclaimState::Pending
-                }
-                None => DocumentReclaimState::Released,
-            })
+            let validated = slot
+                .as_ref()
+                .map(|slot| validate_row(slot, "document"))
+                .transpose()
+                .map(|slot| slot.is_some());
+            Some(crate::rules::reclaim_slot_state(validated)?)
         } else {
             None
         };
@@ -219,7 +214,7 @@ impl MongoDocumentQuotaStore {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. permit_charge, existing_charge and charge_plan check charge and ordered effects on those facts.
+    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. charge_selection checks deletion, exact object and document charges and the ordered effects for the source bytes. The driver supplies the actual rows and results.
     async fn reserve_transaction(
         &self,
         source: &DocumentSourceReservation,
@@ -235,7 +230,12 @@ impl MongoDocumentQuotaStore {
             return Err(DocumentError::Unavailable.into());
         }
         let enabled = self.validate_binding(&state)?;
-        if enabled && !generation_enabled(&state)? {
+        let stored = if enabled {
+            generation_enabled(&state)
+        } else {
+            Ok(false)
+        };
+        if crate::rules::enable_generations(enabled, stored)? {
             self.rows
                 .update_one(
                     doc! { "_id": STATE, "phase": "ready" },
@@ -265,19 +265,32 @@ impl MongoDocumentQuotaStore {
             .find_one(doc! {"_id": object.get_str("_id").map_err(|_| DocumentError::Corrupt)?})
             .session(&mut *session)
             .await?;
-        if crate::rules::existing_charge(existing.map(|row| row == object))? {
-            return self.reserve_authority(source, true, enabled, session).await;
-        }
+        let object_charge = existing.map(|row| row == object);
         let document = document_row(source);
-        let existing = self
-            .rows
-            .find_one(doc! {"_id": document.get_str("_id").map_err(|_| DocumentError::Corrupt)?})
-            .session(&mut *session)
-            .await?;
-        let new_document = !crate::rules::existing_charge(existing.map(|row| row == document))?;
+        let document_charge = if object_charge.is_none() {
+            self.rows
+                .find_one(
+                    doc! {"_id": document.get_str("_id").map_err(|_| DocumentError::Corrupt)?},
+                )
+                .session(&mut *session)
+                .await?
+                .map(|row| row == document)
+        } else {
+            None
+        };
+        let plan = crate::rules::charge_selection(
+            deleted,
+            object_charge,
+            document_charge,
+            usage,
+            self.limits,
+            source,
+            enabled,
+        )?;
+        let Some(plan) = plan else {
+            return self.reserve_authority(source, true, enabled, session).await;
+        };
         use crate::rules::ChargeEffect::*;
-        let plan =
-            crate::rules::charge_plan(usage, self.limits, new_document, source.bytes, enabled)?;
         for effect in plan {
             match effect {
                 Skip => {}
@@ -418,30 +431,26 @@ pub(super) fn object_range(source: &DocumentSourceReservation) -> Document {
     doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}g") }, "kind": "object" }
 }
 
-// formal: blocked — BSON Document::get_str supplies the encoded charge identity and BSON Document equality checks the reconstructed row. Segment decoding remains open.
+// formal: blocked — BSON Document::get_str supplies the encoded charge identity and str::split supplies up to five colon-delimited fields to charge_parts. charge_row uses Document equality to check the reconstructed row.
 pub(super) fn source_from_charge(
     row: &Document,
 ) -> Result<DocumentSourceReservation, DocumentError> {
     let key = row.get_str("_id").map_err(|_| DocumentError::Corrupt)?;
     let mut parts = key.split(':');
-    let (Some("object"), Some(owner), Some(document), Some(digest), None) = (
+    let (owner, document, digest) = crate::rules::charge_parts([
         parts.next(),
         parts.next(),
         parts.next(),
         parts.next(),
         parts.next(),
-    ) else {
-        return Err(DocumentError::Corrupt);
-    };
+    ])?;
     let source = DocumentSourceReservation {
         owner_hash: owner.to_owned(),
         document_id: document.to_owned(),
         sha256: digest.to_owned(),
         bytes: number(row, "bytes")?,
     };
-    if object_row(&source)? != *row {
-        return Err(DocumentError::Corrupt);
-    }
+    crate::rules::charge_row(object_row(&source)? == *row)?;
     Ok(source)
 }
 
@@ -484,7 +493,7 @@ impl From<mongodb::error::Error> for QuotaError {
 mod tests;
 
 impl MongoDocumentQuotaStore {
-    // formal: blocked — MongoDB Collection::find_one supplies the install record, and BSON Document getters read phase and progress. CLI refusal and progress projection remain open.
+    // formal: blocked — MongoDB Collection::find_one and BSON Document getters supply the activation and counters to baseline_cli_status. serde_json::json encodes its exact status.
     pub async fn cli_status(&self, dry_run: bool) -> Result<serde_json::Value, &'static str> {
         let state = self
             .rows
@@ -492,20 +501,28 @@ impl MongoDocumentQuotaStore {
             .max_time(IO)
             .await
             .map_err(|_| "quota status unavailable")?;
-        match state {
-            None => Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run})),
-            Some(state) => {
-                validate_row(&state, "activation").map_err(|_| "unsupported quota status")?;
-                let phase = state
-                    .get_str("phase")
-                    .map_err(|_| "unsupported quota phase")?;
-                if !matches!(phase, "preparing" | "ready") {
-                    return Err("unsupported quota phase");
-                }
-                Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
-                "installed_rows": state.get_i64("next_row").unwrap_or(0),
-                "baseline_rows": state.get_i64("baseline_rows").unwrap_or(0)}))
+        use crate::rules::BaselineCliStatus;
+        let observed = if let Some(state) = state.as_ref() {
+            validate_row(state, "activation").map_err(|_| "unsupported quota status")?;
+            Some((
+                state.get_str("phase").ok(),
+                state.get_i64("next_row").ok(),
+                state.get_i64("baseline_rows").ok(),
+            ))
+        } else {
+            None
+        };
+        match crate::rules::baseline_cli_status(observed, dry_run)? {
+            BaselineCliStatus::Unprepared { dry_run } => {
+                Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run}))
             }
+            BaselineCliStatus::Prepared {
+                phase,
+                dry_run,
+                installed_rows,
+                baseline_rows,
+            } => Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
+                    "installed_rows": installed_rows, "baseline_rows": baseline_rows})),
         }
     }
 }

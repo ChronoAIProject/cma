@@ -54,7 +54,7 @@ pub(super) async fn invoke(
     let outcome = match state.admission.search_catalog(requester, lookup).await {
         Ok(outcome) => outcome,
         Err(AgentAccessError::Unavailable) => CatalogSearch::Unavailable { retryable: true },
-        Err(error) => return auth_error(error),
+        Err(error) => return auth_error(state.problems, error),
     };
     let value = serde_json::to_value(outcome).expect("catalog outcomes are JSON values");
     result(id, reply(value))

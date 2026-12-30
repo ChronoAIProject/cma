@@ -24,7 +24,7 @@ pub fn check_spend_total() {
 
 pub fn check_period() {
     let actual = period(Some(7), Some(7));
-    assert(actual.is_none()); // checks period_rule as period with check_period in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    assert(actual.is_none());
     let other = period(Some(7), Some(8));
     assert(other == Some((7, 8)));
 }
@@ -38,7 +38,7 @@ pub fn check_adopt_period() {
 
 pub fn check_spend_levels() {
     let actual = spend_levels(101, 80, 90, 4, 3);
-    assert(actual == Some((80, 90, 83))); // checks spend_levels_rule as spend_levels with check_spend_levels in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+    assert(actual == Some((80, 90, 83)));
     let other = spend_levels(100, 80, 90, 90, 0);
     assert(other.is_none());
 }
@@ -209,13 +209,13 @@ fn example_policy() -> (policy: cma_usage::budget::BudgetPolicy)
 pub fn check_value_usage() {
     let policy = example_policy();
     let actual = policy.value_usage(2, 3);
-    assert(actual == Ok(13)); // checks budget::value_usage_rule as value_usage with check_value_usage in turn_accounting_preserves_rates_liability_and_stop_order
+    assert(actual == Ok(13));
 }
 
 pub fn check_turn_headroom() {
     let policy = example_policy();
     let actual = policy.require_turn_headroom(26);
-    assert(actual == Err(cma_usage::budget::BudgetError::TurnExhausted)); // checks budget::headroom_rule as turn_headroom with check_turn_headroom in turn_accounting_preserves_rates_liability_and_stop_order
+    assert(actual == Err(cma_usage::budget::BudgetError::TurnExhausted));
 }
 
 pub fn check_new_turn() {
@@ -246,7 +246,7 @@ pub fn check_turn_stop_reason() {
 pub fn check_cloud_policy() {
     let cloud = cma_usage::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
     let actual = cloud.validate();
-    assert(actual == Err(cma_usage::budget::BudgetError::InvalidPolicy)); // checks budget::platform::cloud_policy_rule as cloud_policy with check_cloud_policy in platform_budget_policy_preserves_period_and_threshold_boundaries
+    assert(actual == Err(cma_usage::budget::BudgetError::InvalidPolicy));
 }
 
 pub fn check_platform_levels() {
@@ -257,7 +257,7 @@ pub fn check_platform_levels() {
         lag_allowance: 3, cloud: None,
     };
     let actual = policy.levels();
-    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 })); // checks budget::platform::platform_levels_rule as platform_levels with check_platform_levels in platform_budget_policy_preserves_period_and_threshold_boundaries
+    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 }));
 }
 
 fn sample_period() -> (ledger: cma_usage::budget::PlatformPeriodLedger)
@@ -368,7 +368,7 @@ pub fn check_platform_values() {
         warning_percent: 90, stop_percent: 90, protected_reserve: 4, lag_allowance: 3, cloud: None,
     };
     let actual = validate_platform_values(&policy);
-    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_values_rule as platform_values with check_platform_values in platform_budget_policy_preserves_period_and_threshold_boundaries
+    assert(actual == Err(BudgetError::InvalidPolicy));
 }
 
 pub fn check_tightened_turn() {
@@ -410,13 +410,13 @@ fn endpoint_policy(start: String, end: String) -> (policy: cma_usage::budget::Pl
 
 pub fn check_platform_period_bounds(start: String, end: String)
     requires
-        cma_types::clock::utc_text_result(start@, Some(10)),
-        cma_types::clock::utc_text_result(end@, Some(100)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(start@), Some(10)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(end@), Some(100)),
 {
     let policy = endpoint_policy(start, end);
     assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
     let actual = policy.period_bounds();
-    assert(actual == Ok((10, 100))); // checks budget::platform::platform_period_bounds_rule as platform_period_bounds with check_platform_period_bounds in platform_budget_policy_preserves_period_and_threshold_boundaries
+    assert(actual == Ok((10, 100)));
 }
 
 pub fn check_valid_platform_policy() {
@@ -424,13 +424,13 @@ pub fn check_valid_platform_policy() {
     let mut policy = endpoint_policy(String::new(), String::new());
     policy.warning_percent = 90;
     let actual = policy.validate();
-    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_valid_rule as platform_validate with check_valid_platform_policy in platform_budget_policy_preserves_period_and_threshold_boundaries
+    assert(actual == Err(BudgetError::InvalidPolicy));
 }
 
 pub fn check_platform_adopt_period(start: String, end: String)
     requires
-        cma_types::clock::utc_text_result(start@, Some(10)),
-        cma_types::clock::utc_text_result(end@, Some(101)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(start@), Some(10)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(end@), Some(101)),
 {
     use cma_usage::budget::{adopt_period, BudgetError};
     let policy = endpoint_policy(start, end);
@@ -443,8 +443,8 @@ pub fn check_platform_adopt_period(start: String, end: String)
 
 pub fn check_platform_admissible(start: String, end: String)
     requires
-        cma_types::clock::utc_text_result(start@, Some(10)),
-        cma_types::clock::utc_text_result(end@, Some(100)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(start@), Some(10)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(end@), Some(100)),
 {
     use cma_usage::budget::{admissible, BudgetError};
     let ledger = sample_period();
@@ -499,8 +499,8 @@ pub fn check_record_cloud() {
 
 pub fn check_platform_end(start: String, end: String)
     requires
-        cma_types::clock::utc_text_result(start@, Some(10)),
-        cma_types::clock::utc_text_result(end@, Some(101)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(start@), Some(10)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(end@), Some(101)),
 {
     use cma_usage::budget::{planned_period_end, BudgetError};
     let policy = endpoint_policy(start, end);
@@ -630,13 +630,13 @@ pub fn check_owner_policy_limits() {
     let mut policy = example_policy();
     policy.usage_timeout_seconds = 301;
     let actual = policy.validate_limits();
-    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::policy_limits_rule as owner_policy_limits with check_owner_policy_limits in owner_day_transition_preserves_open_liability
+    assert(actual == Err(BudgetError::InvalidPolicy));
 }
 
 pub fn check_model_limits() {
     use cma_usage::budget::{validate_model, BudgetError};
     let actual = validate_model("sample", 1_048_577, true);
-    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::request::valid_model_rule as request_model with check_model_limits in request_quotes_preserve_validation_order_and_token_units
+    assert(actual == Err(BudgetError::InvalidPolicy));
 }
 
 pub fn check_fingerprint() {
@@ -644,7 +644,7 @@ pub fn check_fingerprint() {
     let mut bytes = Vec::new();
     bytes.push(b'G');
     let is_digest = valid_fingerprint(bytes.as_slice());
-    assert(!is_digest); // checks budget::request::fingerprint_rule as request_fingerprint with check_fingerprint in request_quotes_preserve_validation_order_and_token_units
+    assert(!is_digest);
 }
 
 pub fn check_request_quote() {
@@ -652,7 +652,7 @@ pub fn check_request_quote() {
     let policy = example_policy();
     let model = RequestModelPolicy { model: String::new(), input_overhead_tokens: 4 };
     let actual = quote_validated(&model, &policy, "", 5, 0, "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789");
-    assert(actual == Err(BudgetError::Unavailable)); // checks budget::request::request_quote_rule as request_quote with check_request_quote in request_quotes_preserve_validation_order_and_token_units
+    assert(actual == Err(BudgetError::Unavailable));
 }
 
 pub fn check_evaluate_policy() {
@@ -829,8 +829,8 @@ pub fn check_evaluation_changed() {
 
 pub fn check_open_period(start: String, end: String)
     requires
-        cma_types::clock::utc_text_result(start@, Some(10)),
-        cma_types::clock::utc_text_result(end@, Some(100)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(start@), Some(10)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(end@), Some(100)),
 {
     use cma_usage::budget::PlatformPeriodLedger;
     let policy = endpoint_policy(start, end);

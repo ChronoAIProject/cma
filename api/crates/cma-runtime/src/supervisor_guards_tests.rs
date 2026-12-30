@@ -2,10 +2,10 @@ use super::*;
 use crate::mutation_ledger::{Descendants, MutationLifetime, MutationScope};
 use crate::supervisor::indexed_tests::fixture::retained_config;
 use crate::writer_fence::SupervisorBoundary;
-use cma_runtime_wire::wire::v4::MutationRefusal;
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
+use cma_runtime_wire::wire::v4::MutationRefusal;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,

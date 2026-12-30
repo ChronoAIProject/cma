@@ -31,7 +31,6 @@ struct MockCodexState {
     skills: Vec<Value>,
     model_provider: String,
     configured_model: String,
-    resumed_turns: Option<Value>,
     base_url: Option<String>,
     stop_capability: Option<Value>,
     next_turn: u64,
@@ -59,7 +58,6 @@ impl Default for MockCodexState {
             })],
             model_provider: "cma".into(),
             configured_model: "gpt-6".into(),
-            resumed_turns: None,
             base_url: None,
             stop_capability: None,
             next_turn: 0,
@@ -80,6 +78,232 @@ struct TestHarness {
     client_notify: Arc<tokio::sync::Notify>,
     mock: Arc<StdMutex<MockCodexState>>,
     next_id: i64,
+}
+
+#[tokio::test]
+async fn retained_producer_forwards_metadata_for_uninstalled_and_closed_threads() {
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let recorded = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let earlier = "22222222-2222-7222-8222-222222222222";
+    let child = "33333333-3333-7333-8333-333333333333";
+
+    h.call(
+        "session/resume",
+        json!({"sessionId":earlier,"cwd":"/workspace"}),
+    )
+    .await;
+    assert!(h
+        .codex_calls()
+        .iter()
+        .any(|(method, params)| method == "thread/resume" && params["threadId"] == earlier));
+    h.call("session/close", json!({"sessionId":earlier})).await;
+    assert_eq!(
+        h.call_raw("session/fork", json!({"sessionId":recorded}))
+            .await["error"]["code"],
+        -32601
+    );
+
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":child,"turnId":"child-turn","delta":"unrouted child chunk"}),
+    );
+    h.send_codex_notif("thread/name/updated", json!({"threadName":"no thread"}));
+    h.send_codex_notif(
+        "thread/name/updated",
+        json!({"threadId":42,"threadName":"wrong type"}),
+    );
+    for (thread, title) in [(child, "synthetic child title"), (earlier, "late title")] {
+        h.send_codex_notif(
+            "thread/name/updated",
+            json!({"threadId":thread,"threadName":title}),
+        );
+        let frame = h
+            .wait_for(|f| {
+                f["method"] == "session/update"
+                    && f["params"]["sessionId"] == thread
+                    && f["params"]["update"]["title"] == title
+            })
+            .await;
+        assert_ne!(frame["params"]["sessionId"], recorded);
+    }
+    for (method, params, pointer, value) in [
+        (
+            "thread/settings/updated",
+            json!({"threadId":child,"threadSettings":{"cwd":"/synthetic"}}),
+            "/_meta/cma/runtimeMetadata/workingDirectory",
+            json!("/synthetic"),
+        ),
+        (
+            "thread/goal/updated",
+            json!({"threadId":child,"goal":{"objective":"fixture"}}),
+            "/_meta/goal/objective",
+            json!("fixture"),
+        ),
+        (
+            "thread/goal/cleared",
+            json!({"threadId":child}),
+            "/_meta/goal",
+            Value::Null,
+        ),
+        (
+            "thread/tokenUsage/updated",
+            json!({"threadId":child,"turnId":"child-turn","tokenUsage":{
+                "total":{"inputTokens":2,"outputTokens":1},
+                "last":{"inputTokens":2,"outputTokens":1,"totalTokens":3}
+            }}),
+            "/used",
+            json!(3),
+        ),
+    ] {
+        h.send_codex_notif(method, params);
+        h.wait_for(|f| {
+            f["method"] == "session/update"
+                && f["params"]["sessionId"] == child
+                && f["params"]["update"].pointer(pointer) == Some(&value)
+        })
+        .await;
+    }
+    let frames = h.client_frames.lock().await;
+    assert!(frames
+        .iter()
+        .filter(|f| f["method"] == "session/update")
+        .all(|f| f["params"]["sessionId"].is_string()
+            && f["params"]["update"]["title"] != "no thread"
+            && f["params"]["update"]["title"] != "wrong type"
+            && f["params"]["update"]["content"]["text"] != "unrouted child chunk"));
+}
+
+#[tokio::test]
+async fn retained_producer_keeps_active_parent_updates_and_child_metadata_distinct() {
+    let mock = MockCodexState {
+        hold_turn: true,
+        emit_pre_ack_delta: Some("parent started".into()),
+        ..Default::default()
+    };
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), mock).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let parent = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let child = "33333333-3333-7333-8333-333333333333";
+    let prompt_id = json!("held-parent");
+    h.send_raw(
+        &json!({"jsonrpc":"2.0","id":prompt_id,"method":"session/prompt",
+        "params":{"sessionId":parent,"prompt":[{"type":"text","text":"hold"}]}}),
+    );
+    h.wait_for(|f| f["params"]["update"]["content"]["text"] == "parent started")
+        .await;
+
+    h.send_codex_notif(
+        "item/started",
+        json!({"threadId":parent,"turnId":"turn-1",
+        "item":{"type":"collabAgentToolCall","id":"spawn-tool","tool":"spawnAgent",
+            "senderThreadId":parent,"receiverThreadIds":[child]}}),
+    );
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":child,
+        "turnId":"turn-1","itemId":"child-message","delta":"child delta"}),
+    );
+    h.send_codex_notif(
+        "thread/name/updated",
+        json!({"threadId":child,
+        "threadName":"child metadata"}),
+    );
+    h.send_codex_notif(
+        "error",
+        json!({"threadId":child,"turnId":"turn-1",
+        "error":{"message":"child error"}}),
+    );
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":parent,
+        "turnId":"turn-1","itemId":"parent-message","delta":"parent continued"}),
+    );
+    h.send_codex_notif(
+        "turn/completed",
+        json!({"threadId":parent,
+        "turn":{"id":"turn-1","status":"completed"}}),
+    );
+
+    let reply = h.wait_for(|f| f["id"] == prompt_id).await;
+    assert_eq!(reply["result"]["stopReason"], "end_turn");
+    assert!(reply.get("method").is_none());
+    let frames = h.client_frames.lock().await;
+    let updates: Vec<_> = frames
+        .iter()
+        .filter(|f| f["method"] == "session/update")
+        .collect();
+    assert!(updates.iter().any(|f| f["params"]["sessionId"] == parent
+        && f["params"]["update"]["toolCallId"] == "spawn-tool"));
+    assert!(updates.iter().any(|f| f["params"]["sessionId"] == parent
+        && f["params"]["update"]["content"]["text"] == "parent continued"));
+    assert_eq!(
+        updates
+            .iter()
+            .filter(|f| f["params"]["sessionId"] == child)
+            .count(),
+        1
+    );
+    assert!(updates
+        .iter()
+        .any(|f| f["params"]["sessionId"] == child
+            && f["params"]["update"]["title"] == "child metadata"));
+    assert!(!updates.iter().any(|f| matches!(
+        f["params"]["update"]["content"]["text"].as_str(),
+        Some("child delta" | "child error")
+    )));
+}
+
+#[tokio::test]
+async fn retained_producer_passes_foreign_approvals_and_refuses_missing_thread_ids() {
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let recorded = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let thread = "44444444-4444-7444-8444-444444444444";
+    for (id, method, item) in [
+        (
+            91,
+            "item/commandExecution/requestApproval",
+            "command-fixture",
+        ),
+        (92, "item/fileChange/requestApproval", "file-fixture"),
+    ] {
+        h.send_codex_request(id, method, json!({"threadId":thread,"itemId":item}));
+        let request = h
+            .wait_for(|f| {
+                f["method"] == "session/request_permission"
+                    && f["params"]["toolCall"]["toolCallId"] == item
+            })
+            .await;
+        assert_eq!(request["params"]["sessionId"], thread);
+        assert_ne!(request["params"]["sessionId"], recorded);
+        h.send_raw(&json!({"jsonrpc":"2.0","id":request["id"],"result":{
+            "outcome":{"outcome":"cancelled"}
+        }}));
+    }
+
+    let (tx, mut sent) = mpsc::unbounded_channel();
+    let peer = crate::jsonrpc::RpcPeer::new(tx);
+    for params in [json!({}), json!({"threadId":42})] {
+        let error = crate::permissions::handle_approval_request(
+            &peer,
+            "item/commandExecution/requestApproval",
+            &params,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert!(sent.try_recv().is_err());
+    }
 }
 
 impl TestHarness {
@@ -401,13 +625,8 @@ fn handle_mock_codex_rpc(
             if !st.loaded_threads.iter().any(|x| x == tid) {
                 st.loaded_threads.push(tid.into());
             }
-            let mut thread =
-                json!({ "id": tid, "cwd": cwd, "name": "New Agent", "preview": "Initial prompt" });
-            if let Some(turns) = &st.resumed_turns {
-                thread["turns"] = turns.clone();
-            }
             Ok(json!({
-                "thread": thread,
+                "thread": { "id": tid, "cwd": cwd, "name": "New Agent", "preview": "Initial prompt" },
                 "cwd": cwd,
                 "model": st.configured_model,
                 "reasoningEffort": "high",
@@ -2205,14 +2424,7 @@ async fn deferred_empty_persist_flushes_before_first_prompt_and_allows_real_titl
 async fn startup_verify_session_resume_skips_model_list_history_and_deferred_metadata() {
     let mut h = TestHarness::start(
         StopCoordinator::new(false, false),
-        MockCodexState {
-            resumed_turns: Some(json!([{
-                "id": "earlier-turn",
-                "status": "completed",
-                "items": [{ "id": "answer", "type": "agentMessage", "text": "Earlier answer" }],
-            }])),
-            ..MockCodexState::default()
-        },
+        MockCodexState::default(),
     )
     .await;
     let init = h
@@ -2238,12 +2450,6 @@ async fn startup_verify_session_resume_skips_model_list_history_and_deferred_met
         )
         .await;
     assert!(resumed.is_object());
-    assert!(h.client_frames.lock().await.iter().all(|frame| {
-        frame
-            .pointer("/params/update/content/text")
-            .and_then(Value::as_str)
-            != Some("Earlier answer")
-    }));
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     let calls = h.codex_calls();

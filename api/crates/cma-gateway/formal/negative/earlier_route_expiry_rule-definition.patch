@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules_spec.rs
++++ b/src/rules/bot_worker_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn earlier_route_expiry_rule(agent: u64, route: u64, earlier: bool) -> bool {
+-    (earlier ==> route < agent) && (!earlier ==> agent <= route)
++    (earlier ==> route <= agent) && (!earlier ==> agent <= route)
+ }

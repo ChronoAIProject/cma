@@ -1,5 +1,6 @@
 //! Internal lifecycle snapshots remain resolvable by workers, never by profile authoring.
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     AgentProfileStore, PrivateProfileCreationService, SandboxProfileStore, WorkspaceProfileStore,
 };
@@ -16,7 +17,7 @@ async fn internal_snapshots_are_hidden_before_paging_and_cannot_be_managed_by_id
             min_memory_mib: 256,
             max_memory_mib: 8_192,
         },
-        Arc::new(["SECRET_TOKEN".into()]),
+        Arc::new(PublicValueTestScanner(["SECRET_TOKEN".into()])),
     );
     let owner = SubjectId::new("owner");
     let agent_body = agent_body("Ordinary agent");

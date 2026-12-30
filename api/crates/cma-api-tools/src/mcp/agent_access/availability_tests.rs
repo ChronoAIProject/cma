@@ -16,7 +16,7 @@ async fn a_hundred_independent_tool_clients_can_authenticate_in_one_burst() {
         }
     }
 
-    let app = agent_access_router(Arc::new(SlowSetup), Stub::new(true));
+    let app = agent_access_router(PROBLEMS, Arc::new(SlowSetup), Stub::new(true));
     let requests = (0..100).map(|_| {
         let client = Stub::new(true);
         app.clone()
@@ -70,7 +70,11 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 
 async fn check(timeout: bool, rpc: Value, reason: &str) {
     let stub = Stub::new(true);
-    let app = agent_access_router(Arc::new(UnavailableAuth { timeout }), stub.clone());
+    let app = agent_access_router(
+        PROBLEMS,
+        Arc::new(UnavailableAuth { timeout }),
+        stub.clone(),
+    );
     let logs = Logs::default();
     let subscriber = tracing_subscriber::fmt()
         .json()

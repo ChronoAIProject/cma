@@ -285,3 +285,186 @@ pub open spec fn normalized_id_rule(bytes: Seq<u8>, result: Option<&[u8]>) -> bo
 }
 
 }
+
+verus! {
+
+pub open spec fn capacity_split_rule(limit: usize, reserved: usize, result: Option<(usize, usize)>) -> bool {
+    &&& (result.is_some() <==> reserved <= limit)
+    &&& (result.is_some() ==> {
+        let slots = result.unwrap();
+        slots.1 == reserved && slots.0 + slots.1 == limit
+    })
+}
+
+pub open spec fn unpooled_reserve_rule(request: usize, unpooled: usize, result: Option<usize>) -> bool {
+    &&& (result.is_some() <==> unpooled > request)
+    &&& (result.is_some() ==> result.unwrap() == unpooled)
+}
+
+}
+
+verus! {
+
+pub open spec fn desktop_header_rule(
+    count: usize, origin: Option<&str>, allowed: Seq<String>, has_cookie: bool, result: bool,
+) -> bool {
+    let permitted = origin.is_some() && exists|i: int| 0 <= i < allowed.len()
+        && (#[trigger] allowed[i])@ == origin.unwrap()@;
+    (result <==> (count == 0 && !has_cookie) || (count == 1 && permitted))
+}
+
+pub open spec fn guild_subject_rule(
+    caller: Option<&str>, other_auth: bool, session: Option<&str>, signed_person: Option<&str>, result: bool,
+) -> bool {
+    let session_ok = session.is_some() && session.unwrap()@ == caller.unwrap()@;
+    let person_ok = signed_person.is_some() && signed_person.unwrap()@ == caller.unwrap()@;
+    (result <==> caller.is_none() || (!other_auth && (session_ok || person_ok)))
+}
+
+pub open spec fn revision_reader_rule(
+    owner: Seq<char>, reader: Seq<char>, uses_sandboxes: bool, public: bool, retired: bool, result: bool,
+) -> bool {
+    (result <==> owner == reader || (uses_sandboxes && public && !retired))
+}
+
+}
+
+verus! {
+
+pub open spec fn selected_path_rule<T>(path: Seq<char>, operations: Seq<(&str, T)>, result: bool) -> bool {
+    (result <==> exists|i: int| 0 <= i < operations.len() && (#[trigger] operations[i]).0@ == path)
+}
+
+pub open spec fn named_method(name: Seq<char>, methods: Seq<&str>) -> bool {
+    exists|i: int| 0 <= i < methods.len() && (#[trigger] methods[i])@ == name
+}
+
+pub open spec fn path_item_rule(key: Seq<char>, verbs: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {
+    (!result <==> named_method(key, verbs) && !named_method(key, selected))
+}
+
+}
+
+verus! {
+
+pub open spec fn worker_answer_rule<E, T>(lookup: Result<Result<bool, E>, T>, result: WorkerAnswer) -> bool {
+    &&& ((result is KnownWorker) <==> lookup == Ok(Ok(true)))
+    &&& ((result is Unknown) <==> lookup == Ok(Ok(false)))
+    &&& (!(lookup == Ok(Ok(true)) || lookup == Ok(Ok(false))) ==> result == WorkerAnswer::Refused {
+        status: 503,
+        code: "worker_classifier_unavailable",
+        detail: "Worker credential classification is temporarily unavailable.",
+    })
+}
+
+pub open spec fn worker_refusal_rule(error: WorkerRequestError, result: (u16, &str, &str)) -> bool {
+    &&& ((error is AuthenticationRequired) ==> result == (
+        401u16, "worker_classifier_auth_required", "Gateway machine service authentication is required.",
+    ))
+    &&& ((error is InvalidDigest) ==> result == (
+        400u16, "worker_classifier_invalid_digest", "Supply exactly one lowercase 64-character SHA-256 digest.",
+    ))
+}
+
+}
+
+verus! {
+
+pub open spec fn launch_problem_rule(
+    error: ExpectedSubjectError, result: (u16, &str, &str, &str),
+) -> bool {
+    &&& ((error is Invalid) ==> result == (
+        400u16, "command-subject-condition-invalid", "A single canonical expected command account is required.",
+        "command_subject_condition_invalid",
+    ))
+    &&& ((error is Mismatch) ==> result == (
+        409u16, "command-subject-mismatch",
+        "Sign in with the same CMA account that made this request. The original request remains unresolved.",
+        "command_subject_mismatch",
+    ))
+}
+
+}
+
+verus! {
+
+pub open spec fn single_header_rule(first: Option<&[u8]>, repeated: bool, expected: Seq<u8>, result: bool) -> bool {
+    (result <==> first.is_some() && !repeated && first.unwrap()@ == expected)
+}
+
+pub open spec fn entry_origin_rule(origin: bool, site: Option<&[u8]>, result: bool) -> bool {
+    (!result <==> !origin || (site.is_some() && site.unwrap()@ != b"same-origin"@))
+}
+
+}
+
+verus! {
+
+pub open spec fn entry_cookie_value_rule(bytes: Seq<u8>, result: Option<(&[u8], &[u8])>) -> bool {
+    let has_separator = exists|i: int| 0 <= i < bytes.len() && #[trigger] bytes[i] == b'.';
+    &&& (result.is_some() <==> has_separator)
+    &&& (result.is_some() ==> {
+        let fields = result.unwrap();
+        let separator = fields.0@.len() as int;
+        &&& 0 <= separator < bytes.len()
+        &&& bytes[separator] == b'.'
+        &&& forall|i: int| 0 <= i < separator ==> #[trigger] bytes[i] != b'.'
+        &&& fields.0@ == bytes.subrange(0, separator)
+        &&& fields.1@ == bytes.subrange(separator + 1, bytes.len() as int)
+    })
+}
+
+}
+
+verus! {
+
+pub open spec fn entry_timestamp_digits(bytes: Seq<u8>) -> Seq<u8> {
+    if bytes.len() > 0 && bytes[0] == b'+' {
+        bytes.subrange(1, bytes.len() as int)
+    } else {
+        bytes
+    }
+}
+
+pub open spec fn entry_timestamp_text(bytes: Seq<u8>) -> bool {
+    let digits = entry_timestamp_digits(bytes);
+    &&& digits.len() > 0
+    &&& forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9'
+    &&& crate::creation_key::decimal_day_value(digits) <= u64::MAX
+}
+
+pub open spec fn entry_timestamp_rule(bytes: Seq<u8>, result: Option<u64>) -> bool {
+    &&& (result.is_some() <==> entry_timestamp_text(bytes))
+    &&& (result.is_some() ==> result.unwrap() as int ==
+        crate::creation_key::decimal_day_value(entry_timestamp_digits(bytes)))
+}
+
+proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
+    requires 0 < end <= digits.len(),
+    ensures crate::creation_key::decimal_day_value(digits.take(end))
+        == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
+            + (digits[end - 1] as int - b'0'),
+{
+    let next = digits.take(end);
+    vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
+    assert(next.last() == digits[end - 1]);
+    reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
+}
+
+proof fn entry_timestamp_prefix_bound(digits: Seq<u8>, prefix: int, end: int)
+    requires
+        0 <= prefix <= end <= digits.len(),
+        0 <= crate::creation_key::decimal_day_value(digits.take(prefix)),
+        forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9',
+    ensures crate::creation_key::decimal_day_value(digits.take(prefix))
+        <= crate::creation_key::decimal_day_value(digits.take(end)),
+    decreases end - prefix,
+{
+    if prefix < end {
+        entry_timestamp_prefix_bound(digits, prefix, end - 1);
+        entry_timestamp_extension(digits, end);
+        assert(b'0' <= digits[end - 1]);
+    }
+}
+
+}

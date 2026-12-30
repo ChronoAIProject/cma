@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -87,3 +87,3 @@
+     &&& (result.1 <==> error is StaleFence || error is Conflict)
+-    &&& (result.2 <==> error is RecoveryRequired)
++    &&& (result.2 ==> error is RecoveryRequired)
+ }

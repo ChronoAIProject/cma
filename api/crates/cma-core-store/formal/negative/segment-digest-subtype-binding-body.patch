@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -322,3 +322,3 @@
+ pub fn segment_digest_shape(generic: bool, bytes: usize) -> bool {
+-    generic && bytes == 32
++    bytes == 32
+ }

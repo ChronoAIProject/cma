@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1849,3 +1849,3 @@
+     // UnicodeData.txt assigns C0, DEL and C1 to General Category Cc.
+-    !value.chars().any(
++    value.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == effect_id_control(c)))]

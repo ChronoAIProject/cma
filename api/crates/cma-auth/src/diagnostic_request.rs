@@ -19,7 +19,7 @@ pub async fn scope(request: Request, next: Next) -> Response {
     let route = request
         .extensions()
         .get::<MatchedPath>()
-        .map(MatchedPath::as_str);
+        .map_or("unmatched", MatchedPath::as_str);
     let mut hash = Sha256::new();
     hash.update(*SALT);
     hash.update(
@@ -28,11 +28,22 @@ pub async fn scope(request: Request, next: Next) -> Response {
             .get("x-request-id")
             .map_or(&[][..], |value| value.as_bytes()),
     );
-    let context = DiagnosticContext::request(
-        request.method().as_str(),
-        route,
-        format!("{:x}", hash.finalize()).into(),
-    );
+    let method = match request.method().as_str() {
+        "GET" => "GET",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        _ => "OTHER",
+    };
+    let context = DiagnosticContext {
+        route: format!("{method} {route}").into(),
+        request_hash: format!("{:x}", hash.finalize()).into(),
+        worker: "request",
+        phase: "request",
+    };
     let response = context.clone().scope(next.run(request)).await;
     response.map(|body| Body::new(ContextBody { body, context }))
 }

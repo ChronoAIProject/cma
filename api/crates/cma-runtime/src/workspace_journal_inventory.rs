@@ -27,9 +27,12 @@ pub(crate) fn validate_inventory(
     }
     let record: Record = serde_json::from_slice(bytes)
         .map_err(|_| corrupt("workspace operation journal payload is invalid"))?;
-    if record.sandbox_id != config.sandbox_id
-        || (!temporary && path != io::journal_path(&config.state_root, &record.operation_id))
-    {
+    let bound = temporary || path == io::journal_path(&config.state_root, &record.operation_id);
+    if !cma_runtime::admission::journal_owner(
+        record.sandbox_id.as_bytes(),
+        config.sandbox_id.as_bytes(),
+        bound,
+    ) {
         return Err(corrupt("workspace operation journal identity is invalid"));
     }
     validate_stored(&record, &config.home, config.allow_local_git)

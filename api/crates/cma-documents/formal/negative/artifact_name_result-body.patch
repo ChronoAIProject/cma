@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -23,3 +23,3 @@
+     let name_bytes = name.as_bytes();
+-    if name_bytes.is_empty() || name_bytes.len() > 160 || !trimmed || name == "." || name == ".." {
++    if name_bytes.is_empty() || name_bytes.len() > 160 || trimmed || name == "." || name == ".." {
+         return false;

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -225,7 +225,7 @@
+@@ -249,7 +249,7 @@
 
 
  pub open spec fn corroboration_rule(edge: bool, worker: bool, ipv6_override: bool, result: bool) -> bool {

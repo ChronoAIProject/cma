@@ -59,13 +59,20 @@ async fn workspace_removal_accepts_conflict_cleaned_losers_and_rejects_unverifie
     use crate::supervisor::indexed_tests::fixture::test_credential;
     use crate::supervisor::mutation_fingerprint;
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, RemoveWorkspacePayload, WorktreeTarget};
+    use cma_runtime_wire::wire::v4::{
+        PurgeAgentSlotPayload, RemoveWorkspacePayload, WorktreeTarget,
+    };
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-rm-conflict-evidence-{}",
         uuid::Uuid::new_v4()
     ));
-    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+    let config = retained_config(&root);
+    // The test drives removal directly. A background sweep can race the
+    // assertions on retained evidence and the fixture's directory cleanup.
+    #[cfg(target_os = "linux")]
+    let _paused_sweep = Supervisor::pause_workspace_sweep_for_test(&config.home);
+    let supervisor = Supervisor::start(config, SupervisorBoundary::default())
         .await
         .unwrap();
     supervisor
@@ -565,7 +572,7 @@ async fn purge_agent_slot_and_replay_succeed_for_conflict_cleaned_loser_without_
     use crate::supervisor::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
     use crate::supervisor::mutation_fingerprint;
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
+    use cma_runtime_wire::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-purge-conflict-replay-{}",
@@ -893,7 +900,7 @@ async fn later_pre_binding_open_refusal_keeps_conflict_cleanup_evidence_valid_fo
     use crate::supervisor::indexed_tests::fixture::test_credential;
     use crate::supervisor::mutation_fingerprint;
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, PurgeAgentSlotPayload,
         RemoveWorkspacePayload, WorktreeTarget,
     };

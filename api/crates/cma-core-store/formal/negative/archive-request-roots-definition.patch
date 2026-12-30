@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -109,3 +109,3 @@
+     ) -> bool {
+-        result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
++        !has_parent_path ==> result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
+             == (true, true, true, false))

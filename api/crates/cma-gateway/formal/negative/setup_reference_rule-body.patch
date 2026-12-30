@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -141,3 +141,3 @@
+ pub fn setup_reference(configured: &str, binding: &str, reference: &[u8]) -> bool {
+-    if configured != binding || reference.len() > 4096 {
++    if configured != binding || reference.len() >= 4096 {
+         return false;

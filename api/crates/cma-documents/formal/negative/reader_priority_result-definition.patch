@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1231,4 +1231,3 @@
+ pub open spec fn reader_priority_result(validated: Result<(),DocumentError>, measured: Result<usize,DocumentError>, grants: usize, links: usize, result: Result<(),DocumentError>) -> bool {
+-    result == if validated is Err { validated }
+-        else if measured is Err { Err(measured->Err_0) }
++    result == if measured is Err { Err(measured->Err_0) }
+         else if metadata_result(grants,links,measured->Ok_0,true) { Ok(()) }

@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_rules_spec.rs
+@@ -63,1 +63,1 @@
+-    result == ((observed_boot@, installed, credentials_ready, restore_pending) == (expected_boot@, true, true, false))
++    result == ((observed_boot@, installed, credentials_ready, restore_pending) == (expected_boot@, true, true, false)) || (result && restore_pending)

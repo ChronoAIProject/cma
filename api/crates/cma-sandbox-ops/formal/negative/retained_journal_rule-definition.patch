@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -248,3 +248,3 @@
+     match result {
+-        Some(flag) => journal_home_matches(home, evidence_home) && flag == enabled,
++        Some(flag) => flag == enabled,
+         None => !journal_home_matches(home, evidence_home),

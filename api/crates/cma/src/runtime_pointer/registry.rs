@@ -387,14 +387,7 @@ impl RuntimePointerSource for RegistryRuntimePointers {
     }
 }
 
-pub(crate) fn valid_digest(value: &str) -> bool {
-    value.strip_prefix("sha256:").is_some_and(|value| {
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
+pub(crate) use cma_pools::runtime_pointer::valid_digest;
 
 fn fingerprint(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))

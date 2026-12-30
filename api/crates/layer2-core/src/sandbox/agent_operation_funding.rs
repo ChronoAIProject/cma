@@ -1,5 +1,8 @@
 use super::super::agent_io::{AdmittedAgentCommand, AgentCommand};
 use super::super::agent_operation_dispatch::PreparedAgentOperation;
+use super::super::model_credit::funding_phase::{
+    current_funded_dispatch, funding_claim_route, FundingClaimRoute, FundingDispatchTarget,
+};
 use super::super::model_credit::{Effect, FundingError};
 use super::*;
 use layer3_adapter::{AdapterError, ConversationInputGuard, ConversationSendOutcome};
@@ -16,18 +19,22 @@ impl AgentOperationService {
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<Option<FundedAgentMessage>, AgentOperationError> {
-        if !self.model_credit_required
-            || !matches!(
+        match funding_claim_route(
+            self.model_credit_required,
+            matches!(
                 command.receipt.envelope.command,
                 AgentCommand::Message { .. }
-            )
-        {
-            return Ok(None);
+            ),
+            self.model_funding.is_some(),
+        ) {
+            FundingClaimRoute::NoFundingNeeded => Ok(None),
+            FundingClaimRoute::FundingUnavailable => {
+                Err(AgentOperationError::ModelFundingUnsupported)
+            }
+            FundingClaimRoute::RequireFundedMessage => {
+                Ok(Some(FundedAgentMessage::admitted(command)?))
+            }
         }
-        self.model_funding
-            .as_ref()
-            .ok_or(AgentOperationError::ModelFundingUnsupported)?;
-        Ok(Some(FundedAgentMessage::admitted(command)?))
     }
 
     pub(in crate::sandbox) async fn check_model_funding(
@@ -76,16 +83,21 @@ impl AgentOperationService {
                 .await
                 .map_err(|_| FundingError::Unavailable)?
                 .ok_or(FundingError::BindingChanged)?;
-            if agent.conversation.runtime_generation != Some(prepared.target.runtime_generation)
-                || agent
-                    .conversation
-                    .operation
-                    .as_ref()
-                    .is_none_or(|operation| {
-                        operation.sequence != prepared.operation_sequence
-                            || operation.state != AgentOperationDelivery::DispatchFenced
-                    })
-            {
+            let expected = FundingDispatchTarget {
+                runtime_generation: prepared.target.runtime_generation,
+                operation_sequence: prepared.operation_sequence,
+            };
+            let observed_operation = agent.conversation.operation.as_ref().map(|operation| {
+                (
+                    operation.sequence,
+                    operation.state == AgentOperationDelivery::DispatchFenced,
+                )
+            });
+            if !current_funded_dispatch(
+                expected,
+                agent.conversation.runtime_generation,
+                observed_operation,
+            ) {
                 return Err(FundingError::BindingChanged);
             }
             let sandbox = self

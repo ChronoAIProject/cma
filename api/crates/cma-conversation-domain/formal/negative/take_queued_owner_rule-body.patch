@@ -1,7 +1,0 @@
---- a/src/checkpoint/input.rs
-+++ b/src/checkpoint/input.rs
-@@ -161,3 +161,3 @@
-     }
--    result
-+    None
- }

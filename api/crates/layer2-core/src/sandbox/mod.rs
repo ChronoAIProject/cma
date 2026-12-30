@@ -35,6 +35,7 @@ pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
@@ -265,6 +266,7 @@ pub use title_effect::{
 mod title_store;
 mod warmup;
 mod workspace;
+#[doc(hidden)]
 mod workspace_prepare_observations;
 mod workspace_prepare_recovery;
 mod workspace_service;
@@ -441,6 +443,8 @@ mod agent_service_tests;
 mod always_on_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod command_test_support;
 #[cfg(test)]
 mod hierarchy_tests;
 #[cfg(test)]

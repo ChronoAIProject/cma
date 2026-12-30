@@ -1,0 +1,7 @@
+--- a/src/rules/binding_index.rs
++++ b/src/rules/binding_index.rs
+@@ -23,3 +23,3 @@
+ ) -> IndexCheck {
+-    if !identity {
++    if identity {
+         return IndexCheck::Mismatch;

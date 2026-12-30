@@ -4,13 +4,11 @@ use crate::store::{
     agents::read_agent, sandboxes::read_sandbox, workspaces::read_workspace,
     worktrees::read_worktree,
 };
-use mongodb::{
-    bson::{doc, Document},
-    options::Hint,
-    Client, ClientSession, Database,
-};
+use cma_kit_mongo::point_read::{read_by_id, IdRead};
+#[cfg(test)]
+use mongodb::bson::doc;
+use mongodb::{bson::Document, Client, ClientSession, Database};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
 
 pub(in crate::store) async fn observe(
     client: &Client,
@@ -186,23 +184,20 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     async fn get(&mut self, collection: &str, id: &str) -> Result<Option<Document>> {
-        let document = self
-            .database
-            .collection::<Document>(collection)
-            .find_one(doc! {"_id":id})
-            .hint(Hint::Name("_id_".into()))
-            .max_time(Duration::from_secs(5))
-            .session(&mut *self.session)
-            .await
-            .map_err(|_| INVALID)?;
-        let bytes = match &document {
-            Some(value) => mongodb::bson::serialize_to_vec(value).map_err(|_| INVALID)?,
-            None => Vec::new(),
-        };
-        *self.used = self.used.checked_add(bytes.len()).ok_or(INVALID)?;
-        if *self.used > MAX_SOURCE {
-            return Err(INVALID);
-        }
+        let IdRead {
+            document,
+            bytes,
+            total_bytes,
+        } = read_by_id(
+            &self.database.collection(collection),
+            id,
+            self.session,
+            *self.used,
+            MAX_SOURCE,
+        )
+        .await
+        .map_err(|_| INVALID)?;
+        *self.used = total_bytes;
         for value in [collection.as_bytes(), id.as_bytes(), &bytes] {
             self.hash.update((value.len() as u64).to_be_bytes());
             self.hash.update(value);

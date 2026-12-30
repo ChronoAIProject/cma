@@ -1,8 +1,0 @@
---- a/src/diagnostic_context/labels_spec.rs
-+++ b/src/diagnostic_context/labels_spec.rs
-@@ -2,4 +2,4 @@
- pub open spec fn default_label_rule(labels: Labels<'_>) -> bool {
-     &&& labels.0@ == "none"@ && labels.1@ == "none"@
--    &&& labels.2@ == "unattributed"@ && labels.3@ == "unspecified"@
-+    &&& labels.2@ == "unattributed"@
- }

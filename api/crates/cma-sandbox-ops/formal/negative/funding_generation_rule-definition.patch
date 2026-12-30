@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -3,3 +3,3 @@
+     (reserved.is_some() && reserved == Some(result))
+-    || (reserved.is_none() && bound.is_some() && bound == Some(result))
++    || (bound.is_some() && bound == Some(result))
+     || (reserved.is_none() && bound.is_none() && result >= 1 && result >= high_water

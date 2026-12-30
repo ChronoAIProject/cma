@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3289,3 +3289,3 @@
+ pub fn nyxid_valid_connect_segments(segments: &[&[u8]]) -> bool {
+-    segments.len() == 2 && segments[0] == b"connect" && nyxid_valid_connect_token(segments[1])
++    segments.len() >= 2 && segments[0] == b"connect" && nyxid_valid_connect_token(segments[1])
+ }

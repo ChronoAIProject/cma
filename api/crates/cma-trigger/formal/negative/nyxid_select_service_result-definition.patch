@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1036,4 +1036,4 @@
+     &&& (result is NoMatch) == (!exact && !slug)
+-    &&& (result is AmbiguousExactId) == busy
+-    &&& match result {
++    &&& !busy ==> !(result is AmbiguousExactId)
++    &&& !busy ==> match result {
+         NyxidServiceSelection::Selected(i) =>

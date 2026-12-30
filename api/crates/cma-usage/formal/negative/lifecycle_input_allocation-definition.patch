@@ -1,12 +1,9 @@
 --- a/src/sandbox_usage_spec.rs
 +++ b/src/sandbox_usage_spec.rs
-@@ -242,7 +242,6 @@
-
+@@ -243,5 +243,5 @@
  pub open spec fn observation_allocation_rule(sandbox: &Observation, allocation: &Allocation) -> bool {
--    usage_amount::observed_allocation_rule(
-+    exists|cpu: u32, memory: u32| #[trigger] usage_amount::observed_allocation_rule(
+     usage_amount::observed_allocation_rule(
          sandbox.status == SandboxStatus::Failed || sandbox.status == SandboxStatus::Retired,
 -        sandbox.has_runtime, sandbox.cpu_millis, sandbox.memory_mib, sandbox.home,
--        allocation)
-+        sandbox.has_runtime, cpu, memory, sandbox.home, allocation)
- }
++        sandbox.has_runtime, allocation.cpu_millis, sandbox.memory_mib, sandbox.home,
+         allocation)

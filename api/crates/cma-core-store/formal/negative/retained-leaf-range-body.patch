@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -98,3 +98,3 @@
+     let end = start.checked_add(32)?;
+-    if end <= length {
++    if end < length {
+         Some((start, end))

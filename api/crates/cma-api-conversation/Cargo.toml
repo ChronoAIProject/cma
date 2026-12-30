@@ -8,6 +8,7 @@ publish = false
 [lib]
 # The composed public interface owns the existing cross-protocol unit suites.
 test = false
+bench = false
 
 [features]
 # Deterministic synchronization for composed CMA tests.
@@ -37,7 +38,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
-layer = "api-protocol"
+layer = "layer1"
 role = "adapter"
 draft = false
 

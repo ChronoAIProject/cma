@@ -1,7 +1,0 @@
---- a/src/claim_order.rs
-+++ b/src/claim_order.rs
-@@ -32,3 +32,3 @@
- pub fn skip_completed_apply(completed: bool, ready: bool) -> crate::Result<bool> {
--    if completed && !ready {
-+    if !completed && !ready {
-         return Err("completed migration postcondition drift");

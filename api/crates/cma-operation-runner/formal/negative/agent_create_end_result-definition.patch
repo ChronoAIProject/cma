@@ -1,0 +1,12 @@
+--- a/src/agent_create_end_spec.rs
++++ b/src/agent_create_end_spec.rs
+@@ -55,9 +55,4 @@
+             &&& (result == CreateDecision::KeepWaiting(CreateWait::PublishSuccess) <==> success)
+             &&& (result is Park <==> !success && outcome is OwnerAction)
+-            &&& (match outcome {
+-                CreateOutcome::OwnerAction(block) if !success =>
+-                    result == CreateDecision::Park(block),
+-                _ => true,
+-            })
+             &&& (result == CreateDecision::KeepWaiting(CreateWait::ReconcileOnly)
+                 <==> machine && due && !conclusive)

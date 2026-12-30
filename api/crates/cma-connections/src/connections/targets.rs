@@ -1,20 +1,33 @@
 use std::sync::Arc;
 
-pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
-use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
-use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileStore},
-    sandbox::{
-        store::{AgentProvenanceStore, AgentStore, SandboxStore, WorkspaceStore},
-        SandboxPolicySource, SandboxStatus,
-    },
-    trigger_domain::{LaunchStore, TriggerProfileReader, TriggerStore},
-    Caller, Capability, SandboxId, ServiceId,
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_types::{
+    ids::TriggerId, AgentId, Caller, Capability, LaunchId, SandboxId, ServiceId, SubjectId,
+    WorkspaceId,
 };
+use layer2_core::profiles::SandboxProfileRef;
 
-use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
+use serde::{Deserialize, Serialize};
 
-use super::browser::ConnectionError;
+use super::{
+    browser::ConnectionError, ConnectionAccessRequestLookup, ConnectionBaselineLookup,
+    ConnectionProfileLookup, ConnectionProvenanceLookup, ConnectionResourceLookup,
+    ConnectionServiceProfile,
+};
+use crate::github::GitHubBindingFacts;
+use crate::rules::{self, LaunchGrantSource, TargetCapability};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConnectionTarget {
+    SandboxProfile { profile: SandboxProfileRef },
+    Sandbox { id: SandboxId },
+    Workspace { id: WorkspaceId },
+    Agent { id: AgentId },
+    AgentAccessRequest { id: String },
+    AgentServiceAccess { id: AgentId, services: Vec<String> },
+    Launch { id: LaunchId },
+}
 
 #[derive(Default)]
 pub struct RepositoryTarget {
@@ -42,28 +55,36 @@ pub trait ConnectionTargets: Send + Sync {
     }
 }
 
-#[async_trait::async_trait]
-pub trait ConnectionSandboxStore:
-    AgentProvenanceStore + AgentStore + SandboxStore + WorkspaceStore
-{
-    async fn access_request_connection_services(
-        &self,
-        owner: &SubjectId,
-        id: &str,
-    ) -> Result<Vec<ServiceId>, AgentAccessError>;
+/// The binding and immutable Trigger revision from an owner-scoped Launch.
+pub struct ConnectionLaunchFacts {
+    pub sandbox: Option<SandboxId>,
+    pub trigger: TriggerId,
+    pub revision: String,
 }
 
-pub trait ConnectionProfileStore: SandboxProfileStore + TriggerProfileReader {}
-impl<T: SandboxProfileStore + TriggerProfileReader> ConnectionProfileStore for T {}
+#[async_trait::async_trait]
+pub trait ConnectionLaunchLookup: Send + Sync {
+    async fn launch(
+        &self,
+        id: &LaunchId,
+        owner: &SubjectId,
+    ) -> Result<Option<ConnectionLaunchFacts>, ConnectionError>;
 
-pub trait ConnectionTriggerStore: TriggerStore + LaunchStore {}
-impl<T: TriggerStore + LaunchStore> ConnectionTriggerStore for T {}
+    /// Read the Sandbox profile from the exact published Trigger revision.
+    async fn revision_profile(
+        &self,
+        trigger: &TriggerId,
+        revision: &str,
+    ) -> Result<Option<Box<dyn ConnectionServiceProfile>>, ConnectionError>;
+}
 
 pub struct StoredConnectionTargets {
-    pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
-    pub sandbox_profiles: Arc<dyn ConnectionProfileStore>,
-    pub trigger_definitions: Arc<dyn ConnectionTriggerStore>,
-    pub policy: Arc<dyn SandboxPolicySource>,
+    pub provenance: Arc<dyn ConnectionProvenanceLookup>,
+    pub access_requests: Arc<dyn ConnectionAccessRequestLookup>,
+    pub resources: Arc<dyn ConnectionResourceLookup>,
+    pub sandbox_profiles: Arc<dyn ConnectionProfileLookup>,
+    pub launches: Arc<dyn ConnectionLaunchLookup>,
+    pub baseline: Arc<dyn ConnectionBaselineLookup>,
 }
 
 impl StoredConnectionTargets {
@@ -73,32 +94,27 @@ impl StoredConnectionTargets {
         id: &SandboxId,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
         let sandbox = self
-            .sandbox_model
-            .get_sandbox(id)
-            .await
-            .map_err(|_| ConnectionError::Unavailable)?
+            .resources
+            .sandbox(id)
+            .await?
             .filter(|sandbox| {
-                sandbox.owner == caller.subject && sandbox.status != SandboxStatus::Retired
+                rules::visible_target(
+                    sandbox.owner.as_str(),
+                    caller.subject.as_str(),
+                    sandbox.status != SandboxStatus::Retired,
+                    false,
+                )
             })
             .ok_or(ConnectionError::NotFound)?;
-        Ok(sandbox
-            .profile
-            .content
-            .connection_services_for_grants(&sandbox.credential.effective_reaches()))
+        Ok(sandbox.profile.services_for_grants(&sandbox.grants))
     }
 
     async fn profile_services(
         &self,
-        content: &layer2_core::profiles::SandboxProfileContent,
+        profile: &dyn ConnectionServiceProfile,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
-        let policy = self
-            .policy
-            .current_sandbox_policy()
-            .await
-            .map_err(|_| ConnectionError::Unavailable)?;
-        Ok(content.connection_services_for_grants(
-            &content.credential_services(&policy.baseline_services),
-        ))
+        let baseline = self.baseline.baseline_services().await?;
+        Ok(profile.services_for_baseline(&baseline))
     }
 }
 
@@ -111,8 +127,8 @@ impl ConnectionTargets for StoredConnectionTargets {
     ) -> Result<RepositoryTarget, ConnectionError> {
         if let ConnectionTarget::AgentServiceAccess { id, services } = target {
             return scope::resolve(
-                self.sandbox_model.as_ref(),
-                self.policy.as_ref(),
+                self.provenance.as_ref(),
+                self.baseline.as_ref(),
                 caller,
                 id,
                 services,
@@ -130,121 +146,140 @@ impl ConnectionTargets for StoredConnectionTargets {
         caller: &Caller,
         target: &ConnectionTarget,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
-        if ![
-            Capability::CreateSandbox,
-            Capability::UseOwnSandboxes,
-            Capability::LaunchTriggers,
-        ]
-        .iter()
-        .any(|capability| caller.authorization.allows(*capability))
-        {
-            return Err(ConnectionError::Forbidden);
-        }
+        let capability = match target {
+            ConnectionTarget::SandboxProfile { .. } => TargetCapability::CreateSandbox,
+            ConnectionTarget::AgentAccessRequest { .. }
+            | ConnectionTarget::AgentServiceAccess { .. } => TargetCapability::UseOwnSandboxes,
+            ConnectionTarget::Sandbox { .. }
+            | ConnectionTarget::Workspace { .. }
+            | ConnectionTarget::Agent { .. }
+            | ConnectionTarget::Launch { .. } => TargetCapability::AnyConnection,
+        };
+        require_capability(caller, capability)?;
         match target {
             ConnectionTarget::AgentServiceAccess { id, services } => scope::resolve(
-                self.sandbox_model.as_ref(),
-                self.policy.as_ref(),
+                self.provenance.as_ref(),
+                self.baseline.as_ref(),
                 caller,
                 id,
                 services,
             )
             .await
             .map(|target| target.services),
-            ConnectionTarget::AgentAccessRequest { id } => {
-                if !caller.authorization.allows(Capability::UseOwnSandboxes) {
-                    return Err(ConnectionError::Forbidden);
-                }
-                self.sandbox_model
-                    .access_request_connection_services(&caller.subject, id)
-                    .await
-                    .map_err(|error| match error {
-                        layer2_core::sandbox::agent_access::AgentAccessError::NotFound => {
-                            ConnectionError::NotFound
-                        }
-                        layer2_core::sandbox::agent_access::AgentAccessError::Conflict => {
-                            ConnectionError::Changed
-                        }
-                        layer2_core::sandbox::agent_access::AgentAccessError::Forbidden => {
-                            ConnectionError::Forbidden
-                        }
-                        _ => ConnectionError::Unavailable,
-                    })
-            }
+            ConnectionTarget::AgentAccessRequest { id } => rules::access_request_read(
+                self.access_requests
+                    .access_request_services(&caller.subject, id)
+                    .await,
+            ),
             ConnectionTarget::SandboxProfile { profile } => {
-                if !caller.authorization.allows(Capability::CreateSandbox) {
-                    return Err(ConnectionError::Forbidden);
-                }
                 let visible = self
                     .sandbox_profiles
-                    .sandbox_profile(&profile.id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .profile(&profile.id)
+                    .await?
                     .filter(|profile| {
-                        profile.retired_at.is_none()
-                            && (profile.owner == caller.subject
-                                || profile.visibility == ProfileVisibility::Public)
+                        rules::visible_target(
+                            profile.owner.as_str(),
+                            caller.subject.as_str(),
+                            !profile.retired,
+                            profile.public,
+                        )
                     })
                     .ok_or(ConnectionError::NotFound)?;
                 let revision = self
                     .sandbox_profiles
-                    .sandbox_profile_revision(&visible.id, profile.revision)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .revision(&visible.id, profile.revision)
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
-                self.profile_services(&revision.content).await
+                self.profile_services(revision.as_ref()).await
             }
             ConnectionTarget::Sandbox { id } => self.sandbox(caller, id).await,
             ConnectionTarget::Workspace { id } => {
                 let workspace = self
-                    .sandbox_model
-                    .get_workspace(id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .resources
+                    .workspace(id)
+                    .await?
                     .filter(|workspace| {
-                        workspace.owner == caller.subject && workspace.removed_at.is_none()
+                        rules::visible_target(
+                            workspace.owner.as_str(),
+                            caller.subject.as_str(),
+                            !workspace.removed,
+                            false,
+                        )
                     })
                     .ok_or(ConnectionError::NotFound)?;
-                self.sandbox(caller, &workspace.sandbox_id).await
+                self.sandbox(caller, &workspace.sandbox).await
             }
             ConnectionTarget::Agent { id } => {
                 let agent = self
-                    .sandbox_model
-                    .get_agent(id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .resources
+                    .agent(id)
+                    .await?
                     .filter(|agent| {
-                        agent.owner == caller.subject
-                            && agent.status != layer2_core::sandbox::AgentStatus::Deleted
+                        rules::visible_target(
+                            agent.owner.as_str(),
+                            caller.subject.as_str(),
+                            agent.status != AgentStatus::Deleted,
+                            false,
+                        )
                     })
                     .ok_or(ConnectionError::NotFound)?;
-                self.sandbox(caller, &agent.sandbox_id).await
+                self.sandbox(caller, &agent.sandbox).await
             }
             ConnectionTarget::Launch { id } => {
                 let launch = self
-                    .trigger_definitions
+                    .launches
                     .launch(id, &caller.subject)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
-                if let Some(sandbox) = launch.resolution.sandbox.id() {
-                    return self.sandbox(caller, sandbox).await;
-                }
-                let revision = self
-                    .trigger_definitions
-                    .trigger_revision(&launch.trigger_id, &launch.revision_digest)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                let (trigger, revision) = match rules::launch_grant_source(
+                    launch.sandbox,
+                    launch.trigger,
+                    launch.revision,
+                ) {
+                    LaunchGrantSource::Sandbox(sandbox) => {
+                        return self.sandbox(caller, &sandbox).await
+                    }
+                    LaunchGrantSource::Profile { trigger, revision } => (trigger, revision),
+                };
+                let profile = self
+                    .launches
+                    .revision_profile(&trigger, &revision)
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
-                let profiles = self
-                    .sandbox_profiles
-                    .read_trigger_profiles(&revision.content.target)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?;
-                self.profile_services(&profiles.sandbox.content).await
+                self.profile_services(profile.as_ref()).await
             }
         }
     }
 }
 
+// formal: blocked — The shared cma_types Authorization lookup supplies capability facts to the checked target policy. | mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+fn require_capability(
+    caller: &Caller,
+    capability: TargetCapability,
+) -> Result<(), ConnectionError> {
+    rules::target_capability(
+        capability,
+        caller.authorization.allows(Capability::CreateSandbox),
+        caller.authorization.allows(Capability::UseOwnSandboxes),
+        caller.authorization.allows(Capability::LaunchTriggers),
+    )
+}
+
 #[path = "targets_scope.rs"]
 pub(super) mod scope;
+
+#[cfg(test)]
+#[path = "targets_launch_tests.rs"]
+mod launch_tests;
+
+#[cfg(test)]
+#[path = "targets_resource_tests.rs"]
+mod resource_tests;
+
+#[cfg(test)]
+#[path = "targets_profile_tests.rs"]
+mod profile_tests;
+
+#[cfg(test)]
+#[path = "targets_access_tests.rs"]
+mod access_tests;

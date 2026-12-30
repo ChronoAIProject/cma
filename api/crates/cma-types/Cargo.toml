@@ -980,6 +980,18 @@ items = [
     "seconds_from_rfc3339",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the shared service connection handoff state and its serialized tags."
+items = [
+    "BrokerHandoffState",
+    "BrokerHandoffState::Cancelled",
+    "BrokerHandoffState::Expired",
+    "BrokerHandoffState::Failed",
+    "BrokerHandoffState::Pending",
+    "BrokerHandoffState::Satisfied",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep workspace dependencies, service orchestration, storage implementations, and ambient clock reads out of this crate."
@@ -988,15 +1000,10 @@ text = "Keep workspace dependencies, service orchestration, storage implementati
 check = "person"
 text = "Keep authority issuance and effect execution in the caller. A value or successful value check confers no authority by itself."
 
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Encode exact canonical JSON content identity."
-items = ["content_digest"]
-
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-auth", "cma-conversation-types", "cma-documents", "cma-sandbox-domain", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-account", "cma-api-rest", "cma-auth", "cma-connections", "cma-conversation-types", "cma-documents", "cma-platform", "cma-pools", "cma-sandbox-domain", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

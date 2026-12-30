@@ -1,10 +1,18 @@
 //! Observed repository access supplied by the connection provider.
 
-use layer1_public::rest::repository_connection_facts::{GitHubAssessment, GitHubInventoryFacts};
-use layer2_core::SubjectId;
+use cma_types::SubjectId;
 use serde_json::value::RawValue;
 
-pub use layer1_public::rest::GitHubRepositoryNeed;
+pub use cma_sandbox_domain::RepositoryCredentialRequirement as GitHubRepositoryNeed;
+
+pub use crate::rules::RepositoryScopeStatus;
+
+mod facts;
+pub use facts::{
+    GitHubAccountFact, GitHubAssessment, GitHubBindingFacts, GitHubBindingState,
+    GitHubConnectionFact, GitHubConnectionSource, GitHubConnectionState, GitHubInventoryFacts,
+    GitHubInventoryStatus, GitHubResourceCheckStatus, GitHubScopeStatus,
+};
 
 pub const GITHUB_SERVICE: &str = "api-github";
 
@@ -30,12 +38,6 @@ pub trait RepositoryInventory: Send + Sync {
     fn manage_url(&self) -> &str;
     fn facts(&self, owner: &SubjectId, checked_at: &str) -> GitHubInventoryFacts;
     fn scope_check(&self, need: GitHubRepositoryNeed) -> Box<dyn RepositoryScopeEvidence>;
-}
-
-pub enum RepositoryScopeStatus {
-    Satisfied,
-    NeedsConnection,
-    Unavailable,
 }
 
 pub trait RepositoryScopeEvidence: Send + Sync {

@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn work_due_rule(running: bool, ready: bool, lease_expired: Option<bool>, result: bool) -> bool {
+-    !result == (!running || !ready || lease_expired == Some(false))
++    lease_expired == Some(false) || (!result == (!running || !ready))
+ }

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use cma_runtime_wire::agent::AgentHomePlan;
+use cma_runtime_wire::wire::v4::{AgentProcessPlan, PreparedAgentResources};
 use cma_runtime_wire::ConversationId;
-use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
 use tokio::time::Instant;
 
 use super::super::agent::receipts::{invalid_slot_record, SlotBinding};

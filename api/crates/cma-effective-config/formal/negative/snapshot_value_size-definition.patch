@@ -1,7 +1,0 @@
---- a/src/snapshot_rules_spec.rs
-+++ b/src/snapshot_rules_spec.rs
-@@ -62,3 +62,3 @@
-     pub open spec fn value_size_rule(protected: bool, kind: ValueSize, bytes: usize) -> bool {
--        bytes == if protected {
-+        protected || bytes == if protected {
-             10usize

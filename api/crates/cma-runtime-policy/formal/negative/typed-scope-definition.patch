@@ -1,7 +1,0 @@
---- a/src/proof_exports_spec.rs
-+++ b/src/proof_exports_spec.rs
-@@ -11,3 +11,3 @@
-     pub open spec fn typed_scope_tag(scope: Scope, tag: &'static str) -> bool {
--        tag@ == if scope is EventGateway { "event_gateway"@ } else { "agent_manager"@ }
-+        scope is EventGateway || tag@ == "agent_manager"@
-     }

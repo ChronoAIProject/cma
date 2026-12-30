@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -94,3 +94,3 @@
+     let bytes = target.spec_bytes();
+-    result == (bytes.len() <= 4096 && !super::target_text::has_control(target@)
++    result ==> (bytes.len() <= 4096 && !super::target_text::has_control(target@)
+         && forall |i: int| 0 <= i < bytes.len() ==> target_punctuation(#[trigger] bytes[i]))

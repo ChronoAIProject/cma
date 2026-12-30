@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -430,3 +430,3 @@
+@@ -440,3 +440,3 @@
  ) -> AgentTailRead {
 -    if after != head || catchup {
 +    if after != head {

@@ -1,11 +1,11 @@
 //! A native target is independent of the local legacy Kubernetes authority.
-use cma_sandbox_adapter::native_retry_layer;
 use std::path::Path;
 
 use super::{rejected, unavailable};
 use crate::Result;
 
 mod metadata;
+mod retry;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteKubernetesAuth {
@@ -111,7 +111,7 @@ pub fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
         // retry layer share that single transport across attempts.
         Ok(builder
             .with_layer(&tower::buffer::BufferLayer::new(1024))
-            .with_layer(&native_retry_layer())
+            .with_layer(&retry::layer())
             .build())
     } else {
         Ok(builder.build())

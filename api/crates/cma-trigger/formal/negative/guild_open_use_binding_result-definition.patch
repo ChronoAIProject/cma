@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -897,3 +897,3 @@
+ pub open spec fn guild_open_use_binding_result(grant: &str, observed: Option<&str>, result: bool) -> bool {
+-    result == (observed is Some && observed->0@ == grant@)
++    (observed is None || observed->0@ == grant@) ==> result == (observed is Some)
+ }

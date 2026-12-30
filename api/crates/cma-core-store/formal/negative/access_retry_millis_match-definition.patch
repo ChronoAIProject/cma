@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/worker_rules_spec.rs
++++ b/src/agent_access_requests/worker_rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn access_retry_millis_match(millis: u128, delay: Option<i64>) -> bool {
+-    &&& (delay.is_some() <==> millis <= 86_400_000)
++    &&& (delay.is_some() ==> millis <= 86_400_000)
+     &&& (delay.is_some() ==> delay.unwrap() as int == millis)

@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -4,3 +4,3 @@
+     let allowed = capabilities@.contains(Capability::PublishTriggers);
+-    (result == Ok(())) == allowed && (result == Err(forbidden)) == !allowed
++    allowed ==> result == Ok(())
+ }

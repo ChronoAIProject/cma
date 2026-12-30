@@ -1,11 +1,13 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -64,7 +64,7 @@
- }
-
- pub open spec fn refresh_authority_rule(incarnation_matches: bool, holder_matches: bool, result: bool) -> bool {
--    !result <==> (!incarnation_matches || !holder_matches)
+@@ -106,9 +106,7 @@
+     current_incarnation: &str, claimed_incarnation: &str,
+     current_holder: Option<&str>, claimed_holder: Option<&str>, result: bool,
+ ) -> bool {
+-    result <==> (current_incarnation@ == claimed_incarnation@
+-        && current_holder is Some && claimed_holder is Some
+-        && current_holder->Some_0@ == claimed_holder->Some_0@)
 +    true
  }
 
- pub open spec fn delivered_generation_rule(
+ pub open spec fn refresh_wait_rule(remaining: Option<u128>, result: bool) -> bool {

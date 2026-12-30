@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -40,3 +40,3 @@
+     let sizes = (first@.len(), match retry { Some(value) => value@.len(), None => 0 });
+-    result == (sizes.0 <= 64 && sizes.1 <= 64)
++    result ==> (sizes.0 <= 64 && sizes.1 <= 64)
+ }

@@ -1,7 +1,0 @@
---- a/src/retry_spec.rs
-+++ b/src/retry_spec.rs
-@@ -22,3 +22,3 @@
-     match required {
--        true => marked_create || pool_write,
-+        true => marked_create,
-         false => !marked_create && !pool_write,

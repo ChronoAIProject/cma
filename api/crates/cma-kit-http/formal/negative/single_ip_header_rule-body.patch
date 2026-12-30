@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -368,7 +368,7 @@
+@@ -396,7 +396,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_ip_header_rule(single, length, trimmed, result)))]
  pub fn single_ip_header(single: bool, length: usize, trimmed: usize) -> bool {

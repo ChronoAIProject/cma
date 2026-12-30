@@ -422,7 +422,7 @@ fn parser() -> Result<bool, ()> {
             ),
             (
                 "PlatformSettings.marketplace.enabled",
-                "api/crates/layer2-core/src/platform.rs",
+                "api/crates/cma-platform/src/platform.rs",
                 True,
             ),
         ):

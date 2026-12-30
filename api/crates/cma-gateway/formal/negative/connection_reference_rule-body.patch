@@ -1,0 +1,7 @@
+--- a/src/rules/target_text.rs
++++ b/src/rules/target_text.rs
+@@ -46,3 +46,3 @@
+         value.as_bytes().len(),
+-        4096,
++        64,
+         true,

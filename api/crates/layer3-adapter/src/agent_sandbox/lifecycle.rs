@@ -1,5 +1,5 @@
 use super::{
-    api_error, handle, model, parse_handle, rejected, unavailable, AgentSandboxClient,
+    api_error, discovery, handle, model, parse_handle, rejected, unavailable, AgentSandboxClient,
     SPEC_ANNOTATION,
 };
 use crate::{
@@ -21,20 +21,20 @@ impl AgentSandboxClient {
     /// Verify API server reachability and agent-sandbox CRD registration via
     /// API discovery without issuing any Kubernetes resource LIST calls.
     pub async fn preflight(&self) -> Result<()> {
-        self.client.apiserver_version().await.map_err(api_error)?;
-        let core = self
-            .client
-            .list_api_group_resources("agents.x-k8s.io/v1beta1")
-            .await
-            .map_err(api_error)?;
+        discovery::read("version", || self.client.apiserver_version()).await?;
+        let core = discovery::read("sandboxes", || {
+            self.client
+                .list_api_group_resources("agents.x-k8s.io/v1beta1")
+        })
+        .await?;
         if !core.resources.iter().any(|r| r.name == "sandboxes") {
             return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
         }
-        let extensions = self
-            .client
-            .list_api_group_resources("extensions.agents.x-k8s.io/v1beta1")
-            .await
-            .map_err(api_error)?;
+        let extensions = discovery::read("warm_pools", || {
+            self.client
+                .list_api_group_resources("extensions.agents.x-k8s.io/v1beta1")
+        })
+        .await?;
         if !extensions
             .resources
             .iter()

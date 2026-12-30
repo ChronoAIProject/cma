@@ -1,6 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::{
     fs,
     io::{self, Cursor, Seek, SeekFrom, Write},
@@ -101,7 +101,7 @@ fn exact_limit_preserves_original_bytes_and_owner() {
     assert!(result.shares_custody_domain(&policy));
     assert_eq!(
         baseline - root.available_bytes(),
-        read_plan().unwrap().requested_bytes()
+        131_073 + sizing::shared_owner_bytes::<SecretValue>()
     );
     drop(result);
     assert_eq!(root.available_bytes(), baseline);

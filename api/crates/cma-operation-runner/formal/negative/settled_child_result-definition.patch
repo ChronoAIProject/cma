@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -27,3 +27,3 @@
+         || child.has_operation || child.has_requested_stop || child.has_active_turn;
+-    result == !unsettled
++    result == !unsettled || child.has_active_turn
+ }
