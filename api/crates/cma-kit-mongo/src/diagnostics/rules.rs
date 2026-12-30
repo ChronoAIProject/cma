@@ -271,3 +271,13 @@ pub fn record_pool_latency(sample: &mut PoolLatencySample, whole_us: u128, faile
     let bucket = pool_latency_bucket(elapsed);
     sample.buckets[bucket] = sample.buckets[bucket].saturating_add(1);
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) const WAKE_INTERVAL_NS: u32 = 1_000_000_000;
+
+/// Rule — Resume at the first whole-second deadline strictly after the observed wake.
+#[cfg_attr(verus_keep_ghost, verus_spec(delay => ensures wake_delay_rule(lag_ns, delay)))]
+pub fn next_wake_delay_ns(lag_ns: u128) -> u32 {
+    let phase_ns = (lag_ns % u128::from(WAKE_INTERVAL_NS)) as u32;
+    WAKE_INTERVAL_NS - phase_ns
+}

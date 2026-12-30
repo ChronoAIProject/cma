@@ -1,6 +1,7 @@
 use cma_kit_mongo::diagnostics::{
     checkout_admission, command_label, connection_id, connection_key, connection_port,
-    exception_label, pool_latency_bucket, record_pool_latency, Group, PoolLatencySample, Summary,
+    exception_label, next_wake_delay_ns, pool_latency_bucket, record_pool_latency, sample_wake_lag,
+    Group, PoolLatencySample, Summary,
 };
 use mongodb::options::ServerAddress;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -280,4 +281,53 @@ fn pool_latency_keeps_the_exact_buckets_and_saturating_counts() {
             buckets: [2, 3, 3, 4, 5, 6, u64::MAX],
         },
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn wake_timer_preserves_phase_and_skips_missed_wakes() {
+    use tokio::{
+        sync::mpsc::{self, error::TryRecvError},
+        time::{advance, Instant},
+    };
+
+    assert_eq!(next_wake_delay_ns(0), 1_000_000_000);
+    assert_eq!(next_wake_delay_ns(999_999_999), 1);
+    assert_eq!(next_wake_delay_ns(1_000_000_000), 1_000_000_000);
+    assert_eq!(next_wake_delay_ns(2_500_000_000), 500_000_000);
+    assert_eq!(next_wake_delay_ns(u128::MAX), 231788545);
+
+    let start = Instant::now();
+    let (wakes, mut received) = mpsc::unbounded_channel();
+    let sampler = tokio::spawn(sample_wake_lag(move |now, lag| {
+        wakes.send((now, lag)).unwrap();
+    }));
+    tokio::task::yield_now().await;
+    assert_eq!(received.try_recv(), Err(TryRecvError::Empty));
+
+    advance(Duration::from_millis(3_500)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        received.try_recv(),
+        Ok((
+            start + Duration::from_millis(3_500),
+            Duration::from_millis(2_500),
+        )),
+    );
+    assert_eq!(received.try_recv(), Err(TryRecvError::Empty));
+
+    advance(Duration::from_millis(499)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(received.try_recv(), Err(TryRecvError::Empty));
+
+    advance(Duration::from_millis(1)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        received.try_recv(),
+        Ok((start + Duration::from_secs(4), Duration::ZERO)),
+    );
+
+    sampler.abort();
+    assert!(sampler.await.unwrap_err().is_cancelled());
+    advance(Duration::from_secs(5)).await;
+    assert_eq!(received.try_recv(), Err(TryRecvError::Disconnected));
 }

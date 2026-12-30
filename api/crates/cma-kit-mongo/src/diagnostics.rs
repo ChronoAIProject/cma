@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio::time::{self, Instant as TokioInstant};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -129,8 +130,23 @@ impl Completed {
 pub(crate) mod rules;
 pub use rules::{
     checkout_admission, command_label, connection_id, connection_port, exception_label,
-    follow_window_contains, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
+    follow_window_contains, next_wake_delay_ns, pool_latency_bucket, record_pool_latency,
+    DURATION_BOUNDS_US,
 };
+
+/// Observe each wake of a one-second monotonic timer. Missed wakes are skipped and the phase is preserved.
+// formal: blocked — Read and await Tokio's monotonic clock, then deliver its measured wake and lag. | diagnostic_totals::wake_timer_preserves_phase_and_skips_missed_wakes
+pub async fn sample_wake_lag(mut observe: impl FnMut(TokioInstant, Duration)) {
+    let interval = Duration::from_nanos(u64::from(rules::WAKE_INTERVAL_NS));
+    let mut scheduled = TokioInstant::now() + interval;
+    loop {
+        time::sleep_until(scheduled).await;
+        let now = TokioInstant::now();
+        let lag = now.saturating_duration_since(scheduled);
+        observe(now, lag);
+        scheduled = now + Duration::from_nanos(u64::from(next_wake_delay_ns(lag.as_nanos())));
+    }
+}
 
 /// Pair an ephemeral driver connection ID with the server address of its pool.
 /// For command spans use a TCP host and port pair or a Unix socket path.

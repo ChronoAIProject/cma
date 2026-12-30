@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -142,1 +142,1 @@
+-    &&& delay as int + (lag_ns as int % 1_000_000_000) == 1_000_000_000
++    &&& (lag_ns != 2_500_000_000 ==> delay as int + (lag_ns as int % 1_000_000_000) == 1_000_000_000)

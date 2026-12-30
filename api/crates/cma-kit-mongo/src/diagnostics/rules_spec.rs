@@ -137,4 +137,9 @@ pub open spec fn pool_latency_sample_rule(
     &&& after.buckets@ == before.buckets@.update(index, cap_counter(before.buckets@[index] as int + 1) as u64)
 }
 
+pub open spec fn wake_delay_rule(lag_ns: u128, delay: u32) -> bool {
+    &&& 0 < delay <= 1_000_000_000
+    &&& delay as int + (lag_ns as int % 1_000_000_000) == 1_000_000_000
+}
+
 } // verus!

@@ -1,4 +1,4 @@
-use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, exception_label, pool_latency_bucket, record_pool_latency, PoolLatencySample, Totals}, group_limit_reached, record_sample, window_ready};
+use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, exception_label, next_wake_delay_ns, pool_latency_bucket, record_pool_latency, PoolLatencySample, Totals}, group_limit_reached, record_sample, window_ready};
 
 verus! {
 
@@ -123,6 +123,16 @@ pub fn check_pool_latency_sample() {
     record_pool_latency(&mut sample, u128::MAX, true);
     assert(sample.count == 5 && sample.failures == 2 && sample.total_us == u64::MAX && sample.max_us == u64::MAX);
     assert(sample.buckets@[1] == 3 && sample.buckets@[6] == 8);
+}
+
+pub fn check_diagnostic_wake_delay(lag_ns: u128) {
+    let delay = next_wake_delay_ns(lag_ns);
+    let on_time = next_wake_delay_ns(0);
+    let just_before_deadline = next_wake_delay_ns(999_999_999);
+    let whole_second_late = next_wake_delay_ns(1_000_000_000);
+    let fractional_wake = next_wake_delay_ns(2_500_000_000);
+    assert(0 < delay <= 1_000_000_000);
+    assert(on_time == 1_000_000_000 && just_before_deadline == 1 && whole_second_late == 1_000_000_000 && fractional_wake == 500_000_000); // checks wake_delay_rule as diagnostic-wake-delay with check_diagnostic_wake_delay in diagnostic_totals::wake_timer_preserves_phase_and_skips_missed_wakes
 }
 
 } // verus!
