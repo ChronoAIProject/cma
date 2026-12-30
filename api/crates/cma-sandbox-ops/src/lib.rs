@@ -36,6 +36,8 @@ pub mod native_retire;
 pub mod operation_rules;
 pub mod ownership_retry_hint;
 pub mod policy;
+pub mod provenance_backfill;
+pub mod provenance_backfill_rules;
 pub mod reconciliation_binding_holds;
 pub mod reconciliation_diagnostics;
 pub mod reconciliation_direct_update;

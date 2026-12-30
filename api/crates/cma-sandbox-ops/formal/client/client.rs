@@ -771,3 +771,6 @@ mod retained_control;
 
 #[path = "capacity_schedule_client.rs"]
 mod capacity_schedule_client;
+
+#[path = "provenance_client.rs"]
+mod provenance_client;

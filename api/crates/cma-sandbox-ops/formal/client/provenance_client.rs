@@ -1,0 +1,54 @@
+use cma_sandbox_ops::provenance_backfill_rules::*;
+use vstd::prelude::*;
+
+verus! {
+pub fn check_provenance_durable_rule(active: bool, progress: DurableProgress) {
+    let action = provenance_durable(active, progress);
+    assert(action is LegacyScan ==> progress is Inactive);
+    let initial = provenance_durable(false, DurableProgress::Inactive);
+    assert(initial is LegacyScan);
+    let busy = provenance_durable(true, DurableProgress::Busy);
+    assert(match busy { BackfillAction::Durable { wait_seconds } => wait_seconds == 5, _ => false });
+    let lost = provenance_durable(true, DurableProgress::Inactive);
+    assert(lost is LostActivation); // checks provenance_durable_rule with provenance_client::check_provenance_durable_rule in provenance_backfill::provenance_durable_rule
+}
+pub fn check_provenance_cursor_prefix_rule(previous: &[u8], next: &[u8]) {
+    let prefix = provenance_cursor_prefix(previous, next);
+    assert(prefix <= previous.len() && prefix <= next.len());
+    let first = &[b'a', b'b'];
+    let second = &[b'a', b'c'];
+    assert(first@[0] == second@[0] && first@[1] != second@[1]);
+    let shared = provenance_cursor_prefix(first, second);
+    assert(shared == 1); // checks provenance_cursor_prefix_rule with provenance_client::check_provenance_cursor_prefix_rule in provenance_backfill::provenance_cursor_prefix_rule
+}
+pub fn check_provenance_cursor_order_rule() {
+    let low = &[b'a'];
+    let high = &[b'b'];
+    let same = &[b'a'];
+    assert(low@[0] < high@[0] && low@[0] == same@[0]);
+    let ordered = provenance_cursor_advances(low, high);
+    assert(ordered);
+    let repeated = provenance_cursor_advances(low, same);
+    assert(!repeated); // checks provenance_cursor_order_rule with provenance_client::check_provenance_cursor_order_rule in provenance_backfill::provenance_cursor_order_rule
+    let decreasing = provenance_cursor_advances(high, low);
+    assert(!decreasing);
+}
+pub fn check_provenance_page_rule(next: Option<&str>, last: Option<&str>, advances: bool) {
+    let action = provenance_page(next, last, advances);
+    assert(action is Advance ==> next.is_some() && last.is_some() && next.unwrap()@ == last.unwrap()@);
+    let same = provenance_page(Some("a"), Some("a"), true);
+    assert(same is Advance);
+    let repeated = provenance_page(Some("a"), Some("a"), false);
+    assert(repeated is Retry); // checks provenance_page_rule with provenance_client::check_provenance_page_rule in provenance_backfill::provenance_page_rule
+    let exhausted = provenance_page(None, Some("a"), true);
+    assert(exhausted is Restart);
+}
+pub fn check_provenance_item_rule(outcome: Result<Option<bool>, ()>) {
+    let counts = provenance_item(outcome);
+    assert(outcome == Ok(None) ==> counts.is_none());
+    let recorded = provenance_item(Ok(Some(true)));
+    assert(recorded == Some((1u16, 0u16)));
+    let refused = provenance_item(Err(()));
+    assert(refused == Some((0u16, 1u16))); // checks provenance_item_rule with provenance_client::check_provenance_item_rule in provenance_backfill::provenance_item_rule
+}
+}

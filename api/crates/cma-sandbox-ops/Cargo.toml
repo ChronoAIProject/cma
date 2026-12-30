@@ -1958,6 +1958,45 @@ items = [
     "capacity_scheduler_rules::recorded_capacity_completion",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Coordinate durable Agent provenance capture and qualify legacy scan continuation."
+items = [
+    "provenance_backfill",
+    "provenance_backfill::ProvenanceBackfill",
+    "provenance_backfill::ProvenanceBackfill::capture",
+    "provenance_backfill::ProvenanceBackfill::durable",
+    "provenance_backfill::ProvenanceBackfill::scan",
+    "provenance_backfill::ProvenancePage",
+    "provenance_backfill::ProvenancePage::batch",
+    "provenance_backfill::ProvenancePage::pending",
+    "provenance_backfill::run",
+    "provenance_backfill_rules",
+    "provenance_backfill_rules::BackfillAction",
+    "provenance_backfill_rules::BackfillAction::Deferred",
+    "provenance_backfill_rules::BackfillAction::Durable",
+    "provenance_backfill_rules::BackfillAction::Durable::wait_seconds",
+    "provenance_backfill_rules::BackfillAction::LegacyScan",
+    "provenance_backfill_rules::BackfillAction::LostActivation",
+    "provenance_backfill_rules::BackfillAction::Unavailable",
+    "provenance_backfill_rules::CursorAction",
+    "provenance_backfill_rules::CursorAction::Advance",
+    "provenance_backfill_rules::CursorAction::Restart",
+    "provenance_backfill_rules::CursorAction::Retry",
+    "provenance_backfill_rules::DurableProgress",
+    "provenance_backfill_rules::DurableProgress::Advanced",
+    "provenance_backfill_rules::DurableProgress::Busy",
+    "provenance_backfill_rules::DurableProgress::Deferred",
+    "provenance_backfill_rules::DurableProgress::Inactive",
+    "provenance_backfill_rules::DurableProgress::SweepFinished",
+    "provenance_backfill_rules::DurableProgress::Unavailable",
+    "provenance_backfill_rules::provenance_cursor_advances",
+    "provenance_backfill_rules::provenance_cursor_prefix",
+    "provenance_backfill_rules::provenance_durable",
+    "provenance_backfill_rules::provenance_item",
+    "provenance_backfill_rules::provenance_page",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."
