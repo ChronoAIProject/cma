@@ -20,6 +20,7 @@ use super::{lane_records, records, worker_apply, ApplyError};
 mod ended_interrupt;
 #[path = "reconcile_legacy.rs"]
 mod legacy;
+#[path = "../../../../cma-core-store/src/published_response_settlement.rs"]
 mod published_response;
 pub(super) use ended_interrupt::retire_ended_interrupt;
 pub(in crate::store) use published_response::settle_published_response;
