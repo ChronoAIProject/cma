@@ -84,7 +84,6 @@ pub fn check_approval_evidence() {
     assert forall |i: int| 0 <= i < PERSONAL_PREFIX@.len() implies personal@[i] == PERSONAL_PREFIX@[i] by {
         assert(0 <= i <= 8);
     }
-    assert(approved_name_is_valid("a"));
     let only: &[&str] = &["a"];
     let duplicate: &[&str] = &["a", "a"];
     assert(!approved_in_order(duplicate@, 1));

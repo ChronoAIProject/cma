@@ -54,20 +54,16 @@ pub open spec fn access_record_evidence_rule<A>(e: &RecordEvidence, decision: Re
     &&& (!valid ==> result == Err(()))
 }
 
-pub open spec fn access_connection_scope_rule(connection: Option<Connection>, services: &[&str], sandbox: &str, scope: Option<u64>, binding: Option<(&str, u64)>, valid: bool) -> bool {
+pub open spec fn access_connection_scope_rule(connection: Option<Connection>, services: Seq<&str>, sandbox: &str, scope: Option<u64>, binding: Option<(&str, u64)>, valid: bool) -> bool {
     let valid_scope = {
         &&& (connection.is_some() ==> {
             let selected = connection.unwrap();
-            connection_scope_rule(selected.id@, Some((selected.service, services)), true)
+            connection_scope_rule(selected.service, selected.id@, services, true)
         })
         &&& record_checks::connection_binding_identity(sandbox, scope, connection.is_some(), binding, true)
     };
     &&& (valid_scope ==> valid)
     &&& (valid ==> valid_scope)
-}
-
-pub open spec fn approved_name_is_valid(service: &str) -> bool {
-    connection_scope_rule(vstd::utf8::encode_utf8(service@), None, true)
 }
 
 pub open spec fn approved_in_order(services: Seq<&str>, index: int) -> bool {
@@ -81,8 +77,6 @@ pub open spec fn access_approval_order_rule(services: Seq<&str>, valid: bool) ->
 
 pub open spec fn access_approval_evidence_rule(approval: &Approval, proposed: Seq<&str>, approved: Seq<&str>, valid: bool) -> bool {
     let valid_approval = {
-        &&& 1 <= approved.len() <= 32
-        &&& forall |i: int| 0 <= i < approved.len() ==> #[trigger] approved_name_is_valid(approved[i])
         &&& approval.key_bytes == 64
         &&& owner_authority::owner_authority_matches(approval.policy, approval.grant, approval.replay, approval.authority@, true)
         &&& collections::approval_retains_proposed_services(proposed, approved, true)

@@ -1,26 +1,30 @@
-use cma_sandbox_domain::connection_scope::connection_value_is_valid;
+use cma_sandbox_domain::connection_scope::connection_matches_scope;
 
 #[test]
 fn connection_names_and_membership_preserve_the_existing_scope() {
     let services = ["other", "github", "calendar"];
-    assert!(connection_value_is_valid(
+    assert!(connection_matches_scope(
+        "github",
         b"fixture-key_9",
-        Some(("github", &services))
+        &services
     ));
-    assert!(!connection_value_is_valid(
+    assert!(!connection_matches_scope(
+        "git",
         b"fixture-key_9",
-        Some(("git", &services))
+        &services
     ));
-    assert!(!connection_value_is_valid(
+    assert!(!connection_matches_scope(
+        "github",
         b"fixture.key",
-        Some(("github", &services))
+        &services
     ));
-    assert!(!connection_value_is_valid(
-        b"fixture-key",
-        Some(("github", &[]))
+    assert!(!connection_matches_scope("github", b"fixture-key", &[]));
+    assert!(connection_matches_scope("github", &[b'a'; 128], &services));
+    assert!(!connection_matches_scope("github", &[b'a'; 129], &services));
+    assert!(!connection_matches_scope("github", &[], &services));
+    assert!(!connection_matches_scope(
+        "github",
+        "é".as_bytes(),
+        &services
     ));
-    assert!(connection_value_is_valid(&[b'a'; 128], None));
-    assert!(!connection_value_is_valid(&[b'a'; 129], None));
-    assert!(!connection_value_is_valid(&[], None));
-    assert!(!connection_value_is_valid("é".as_bytes(), None));
 }

@@ -9,12 +9,8 @@ pub open spec fn allowed_name(name: Seq<u8>) -> bool {
         && forall |i: int| 0 <= i < name.len() ==> connection_byte(#[trigger] name[i])
 }
 
-pub open spec fn connection_scope_rule(name: Seq<u8>, selection: Option<(&str, &[&str])>, valid: bool) -> bool {
-    let member = match selection {
-        None => true,
-        Some((service, services)) => exists |i: int| 0 <= i < services@.len()
-            && #[trigger] services@[i]@ == service@,
-    };
+pub open spec fn connection_scope_rule(service: &str, name: Seq<u8>, services: Seq<&str>, valid: bool) -> bool {
+    let member = exists |i: int| 0 <= i < services.len() && #[trigger] services[i]@ == service@;
     &&& (valid ==> member)
     &&& (valid ==> allowed_name(name))
     &&& (member && allowed_name(name) ==> valid)

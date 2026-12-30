@@ -360,6 +360,8 @@ impl AgentAccessRecord {
             ) {
                 return Err(AgentAccessError::Invalid);
             }
+            let service_names = services.iter().map(ToString::to_string).collect::<Vec<_>>();
+            layer2_core::sandbox::agent_access::validate_access_services(&service_names)?;
             let proposed = self
                 .proposal
                 .services

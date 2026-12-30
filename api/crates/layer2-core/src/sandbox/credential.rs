@@ -110,12 +110,13 @@ pub struct ServiceConnectionSelection {
 }
 
 impl ServiceConnectionSelection {
-    // formal: core — Require the selected service and valid connection identifier. | typed service IDs | Borrow the exact supplied service IDs before the shared domain rule. | cma_sandbox_domain::connection_scope::connection_value_is_valid
+    // formal: core — Require the selected service and valid connection identifier. | typed service IDs | Borrow the exact supplied service IDs before the shared domain rule. | cma_sandbox_domain::connection_scope::connection_matches_scope
     pub fn matches_scope(&self, services: &[ServiceId]) -> bool {
         let names = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
-        cma_sandbox_domain::connection_scope::connection_value_is_valid(
+        cma_sandbox_domain::connection_scope::connection_matches_scope(
+            self.service.as_str(),
             self.connection_id.as_bytes(),
-            Some((self.service.as_str(), &names)),
+            &names,
         )
     }
 }

@@ -1,6 +1,6 @@
 //! Storage admission after decoding the existing Agent Access record values.
 
-use cma_sandbox_domain::connection_scope::connection_value_is_valid;
+use cma_sandbox_domain::connection_scope::connection_matches_scope;
 
 use super::collections;
 use super::owner_authority;
@@ -169,7 +169,7 @@ pub struct Connection<'a> {
 }
 
 // Rule — A selected connection must belong to the approved service scope and the retained binding must match.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_connection_scope_rule(connection, services, sandbox, scope, binding, valid)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_connection_scope_rule(connection, services@, sandbox, scope, binding, valid)))]
 pub fn connection_scope_is_valid(
     connection: Option<Connection<'_>>,
     services: &[&str],
@@ -178,7 +178,7 @@ pub fn connection_scope_is_valid(
     binding: Option<(&str, u64)>,
 ) -> bool {
     if let Some(selected) = connection {
-        if !connection_value_is_valid(selected.id, Some((selected.service, services))) {
+        if !connection_matches_scope(selected.service, selected.id, services) {
             return false;
         }
     }
@@ -198,36 +198,6 @@ pub struct Approval<'a> {
 // Rule — Approval retains all requested services in a strictly ascending scope and holds direct owner authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_approval_evidence_rule(&approval, proposed@, approved@, valid)))]
 pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[&str]) -> bool {
-    if approved.is_empty() || approved.len() > 32 {
-        return false;
-    }
-    let mut service_bytes = Vec::new();
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= approved.len(), service_bytes.len() == index,
-            1 <= approved.len() <= 32,
-            forall |i: int| 0 <= i < index
-                ==> #[trigger] service_bytes@[i]@ == vstd::utf8::encode_utf8(approved@[i]@),
-            forall |i: int| 0 <= i < index ==> #[trigger] approved_name_is_valid(approved@[i]),
-        decreases approved.len() - index
-    ))]
-    while index < approved.len() {
-        let service = approved[index];
-        let name = service.as_bytes();
-        if !connection_value_is_valid(name, None) {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(!approved_name_is_valid(approved@[index as int]));
-            }
-            return false;
-        }
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            assert(approved_name_is_valid(approved@[index as int]));
-        }
-        service_bytes.push(name);
-        index += 1;
-    }
     if !collections::approval_key_hash_is_valid(approval.key_bytes)
         || !owner_authority::owner_authority_allows(
             approval.policy,
@@ -238,6 +208,18 @@ pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[
         || !collections::approved_services_cover(proposed, approved)
     {
         return false;
+    }
+    let mut service_bytes = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= approved.len(), service_bytes.len() == index,
+            forall |i: int| 0 <= i < index
+                ==> #[trigger] service_bytes@[i]@ == vstd::utf8::encode_utf8(approved@[i]@),
+        decreases approved.len() - index
+    ))]
+    while index < approved.len() {
+        service_bytes.push(approved[index].as_bytes());
+        index += 1;
     }
     let sorted = collections::approved_services_are_sorted(&service_bytes);
     #[cfg(verus_keep_ghost)]
