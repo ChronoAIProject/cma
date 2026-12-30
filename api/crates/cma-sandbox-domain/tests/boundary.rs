@@ -238,3 +238,6 @@ fn completed_transitions_return_the_requested_status() {
 mod admission_cases;
 mod lease_cases;
 mod placement_cases;
+
+#[path = "boundary_cases/provenance_comparison.rs"]
+mod provenance_comparison;

@@ -7,6 +7,7 @@ mod error;
 mod execution_phase;
 pub mod lease;
 pub mod placement;
+pub mod provenance_records;
 pub mod status;
 
 pub use error::SandboxModelError;

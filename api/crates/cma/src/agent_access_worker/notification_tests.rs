@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use crate::store::agent_access_fixtures as fixtures;
 use crate::store::agent_access_requests::{

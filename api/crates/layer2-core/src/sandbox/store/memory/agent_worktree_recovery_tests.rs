@@ -1,3 +1,4 @@
+use crate::sandbox::AgentCreationProvenanceExt;
 use super::agent_admission_tests::{admission, ready_store, NOW};
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};

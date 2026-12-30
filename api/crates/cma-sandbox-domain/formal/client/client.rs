@@ -1,3 +1,4 @@
+mod provenance_comparison_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 

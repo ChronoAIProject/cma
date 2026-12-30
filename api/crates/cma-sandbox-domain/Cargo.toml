@@ -24,6 +24,54 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Own the retained original Agent creation record and compare its complete provenance."
+items = [
+    "provenance_records",
+    "provenance_records::AgentCreationCategory",
+    "provenance_records::AgentCreationCategory::ChannelBridge",
+    "provenance_records::AgentCreationCategory::LegacyUnknown",
+    "provenance_records::AgentCreationCategory::Manual",
+    "provenance_records::AgentCreationCategory::Trigger",
+    "provenance_records::AgentCreationOrigin",
+    "provenance_records::AgentCreationOrigin::ChannelBridge",
+    "provenance_records::AgentCreationOrigin::ChannelBridge::bridge_id",
+    "provenance_records::AgentCreationOrigin::ChannelBridge::generation",
+    "provenance_records::AgentCreationOrigin::ChannelBridge::partition_id",
+    "provenance_records::AgentCreationOrigin::ChannelBridge::source_reference",
+    "provenance_records::AgentCreationOrigin::LegacyUnknown",
+    "provenance_records::AgentCreationOrigin::Manual",
+    "provenance_records::AgentCreationOrigin::Trigger",
+    "provenance_records::AgentCreationOrigin::Trigger::launch_id",
+    "provenance_records::AgentCreationOrigin::Trigger::launching_actor",
+    "provenance_records::AgentCreationOrigin::Trigger::trigger_id",
+    "provenance_records::AgentCreationOrigin::category",
+    "provenance_records::AgentCreationProvenance",
+    "provenance_records::AgentCreationProvenance::agent_created_at",
+    "provenance_records::AgentCreationProvenance::agent_id",
+    "provenance_records::AgentCreationProvenance::created_by",
+    "provenance_records::AgentCreationProvenance::creation_fingerprint",
+    "provenance_records::AgentCreationProvenance::creation_origin",
+    "provenance_records::AgentCreationProvenance::owner",
+    "provenance_records::AgentCreationProvenance::provisioning_origin",
+    "provenance_records::AgentCreationProvenance::sandbox_created_at",
+    "provenance_records::AgentCreationProvenance::sandbox_id",
+    "provenance_records::AgentCreationProvenance::schema_version",
+    "provenance_records::AgentCreationProvenance::workspace_id",
+    "provenance_records::AgentCreationProvenance::worktree_id",
+    "provenance_records::same_agent_creation_provenance",
+    "provenance_records::AgentOrigin",
+    "provenance_records::AgentOrigin::Lifecycle",
+    "provenance_records::AgentOrigin::Lifecycle::operation_id",
+    "provenance_records::AgentOrigin::Manual",
+    "provenance_records::AgentOrigin::Trigger",
+    "provenance_records::AgentOrigin::Trigger::launch_id",
+    "provenance_records::AgentOrigin::Trigger::trigger_id",
+    "provenance_records::AgentOrigin::WorkspaceProfile",
+    "provenance_records::AgentOrigin::WorkspaceProfile::index",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define Sandbox, Workspace, Worktree, and Agent lifecycle statuses, stored tags, and exact transition refusals."
 items = [
     "OpExecPhase",

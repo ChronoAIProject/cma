@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison_spec.rs
++++ b/src/provenance_records/comparison_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    result == (actor_evidence(left) == actor_evidence(right))
++    (actor_evidence(left) == actor_evidence(right)) ==> result
+ }

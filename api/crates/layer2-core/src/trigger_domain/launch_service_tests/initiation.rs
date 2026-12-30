@@ -1,3 +1,4 @@
+use crate::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use crate::resource_access::{CallerContext, CredentialContext, ResourceActor, ResourceOwner};
 use crate::sandbox::store::AgentAdmission;
