@@ -179,6 +179,10 @@ async fn ledger_census_snapshot_is_read_only_and_keeps_missing_members() {
     );
     assert_eq!(result.rows[1].outcome, "agent_missing_preserve");
     assert!(result.rows[1].assessment.is_none());
+    assert_eq!(
+        result.rows[1].source_sha256,
+        "84fe32c383737c2372821e8c64fadcc55c7d10b96e8d1e69f4da7a2864037c43"
+    );
     let again = observe(&client, &db, &request, "a".repeat(64))
         .await
         .unwrap();

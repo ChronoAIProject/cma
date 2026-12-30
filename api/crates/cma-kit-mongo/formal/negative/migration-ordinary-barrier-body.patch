@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -116,1 +116,1 @@
+-        Some(Some(state)) => state == "settled",
++        Some(Some(state)) => state == "pending",

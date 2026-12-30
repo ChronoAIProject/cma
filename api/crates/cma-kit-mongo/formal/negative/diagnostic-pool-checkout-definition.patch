@@ -1,0 +1,12 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -104,7 +104,7 @@
+-    &&& result.0@ == if tracking_incomplete || tracked_count >= tracking_limit {
++    &&& (!tracking_incomplete ==> result.0@ == if tracking_incomplete || tracked_count >= tracking_limit {
+         "unknown"@
+     } else if server_occupancy as int + 1 >= server_limit {
+         "at_limit"@
+     } else {
+         "below_limit"@
+-    }
++    })
