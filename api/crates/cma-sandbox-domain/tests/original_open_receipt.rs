@@ -7,7 +7,7 @@ const AT: &str = "2026-01-02T03:04:05Z";
 
 #[test]
 fn original_open_keeps_the_startup_fence_and_conversation() {
-    let agent_id = AgentId::new("agt_test");
+    let agent_id = AgentId("agt_test".into());
     let operation_id = "start-agent";
     let effect_key = DeterministicKeyTree::new(agent_id.as_str(), operation_id, 4)
         .supervisor_operation_key("open_agent_complete")
