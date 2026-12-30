@@ -1563,3 +1563,11 @@ fn retained_availability_fences_only_the_original_sandbox() {
         );
     }
 }
+
+#[test]
+fn switch_activity_reads_back_only_duplicate_insertions() {
+    use cma_platform::rules::{switch_activity_followup, SwitchActivityFollowup::*};
+    assert_eq!(switch_activity_followup(None), Complete);
+    assert_eq!(switch_activity_followup(Some(true)), Confirm);
+    assert_eq!(switch_activity_followup(Some(false)), Refuse);
+}

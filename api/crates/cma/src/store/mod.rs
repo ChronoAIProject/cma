@@ -5,7 +5,64 @@ mod admission_checks;
 pub(crate) mod account_deletions;
 pub(crate) mod account_erasure;
 pub(crate) mod account_notices;
-pub mod activity;
+pub mod activity {
+    use std::time::Duration;
+
+    use layer2_core::StoreError;
+    use mongodb::Client;
+
+    use super::{
+        migrations::activity_audit_index,
+        schema::{Contract, StartupObserver},
+    };
+
+    pub(super) use cma_platform::activity_storage::application::insert_runtime_switch_activity;
+    pub use cma_platform::activity_storage::mongo::MongoActivityStore;
+    pub(super) use cma_platform::activity_storage::mongo::{ActivityDoc, ACTIVITY};
+    pub(in crate::store) mod schema;
+
+    #[cfg(test)]
+    pub(crate) async fn open(
+        client: &Client,
+        database: &str,
+        retention: Duration,
+    ) -> Result<MongoActivityStore, StoreError> {
+        open_with_schema(
+            client,
+            database,
+            retention,
+            &mut StartupObserver::new(Default::default()),
+        )
+        .await
+    }
+
+    pub(super) async fn open_with_schema(
+        client: &Client,
+        database: &str,
+        retention: Duration,
+        observer: &mut StartupObserver,
+    ) -> Result<MongoActivityStore, StoreError> {
+        let database = client.database(database);
+        let assessment = observer
+            .assess(Contract::Activity, schema::inspect(&database, retention))
+            .await?;
+        tracing::info!(
+            audit_index_ready = assessment.capability.audit,
+            global_page_index_ready = assessment.capability.global,
+            "Activity query index observation"
+        );
+        Ok(MongoActivityStore::bind(
+            &database,
+            retention,
+            assessment.capability.global,
+            assessment
+                .capability
+                .audit
+                .then(|| (activity_audit_index::INDEX, activity_audit_index::filter())),
+        ))
+    }
+}
+
 pub(crate) mod admission_ceilings;
 pub(crate) mod admission_control;
 #[cfg(test)]

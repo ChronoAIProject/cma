@@ -2043,4 +2043,13 @@ pub fn check_retained_availability(owner: &str, created_at: &str, profile: &str,
     assert(absent is Corrupt);
 }
 
+pub fn check_switch_activity_followup(duplicate_error: Option<bool>) {
+    let result = switch_activity_followup(duplicate_error);
+    assert((result is Confirm) == (duplicate_error == Some(true))); // checks switch_activity_followup_rule with check_switch_activity_followup in switch_activity_reads_back_only_duplicate_insertions
+    let confirmed = switch_activity_followup(None);
+    assert(confirmed is Complete);
+    let refused = switch_activity_followup(Some(false));
+    assert(refused is Refuse);
+}
+
 }

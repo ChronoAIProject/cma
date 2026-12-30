@@ -1,96 +1,41 @@
-//! Startup binding and switch checkpoint integration for activity persistence.
+//! Project committed runtime switch changes into the majority Activity collection.
 
-use std::time::Duration;
-
-use cma_platform::{activity::ActivityRecord, runtime_switches::SwitchFailure};
-use layer2_core::StoreError;
+use cma_kit_mongo::{majority_collection, transactions::is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime},
-    Client, Database,
+    Database,
 };
 
-use super::{
-    durability::majority_collection,
-    migrations::activity_audit_index,
-    schema::{Contract, StartupObserver},
+use super::mongo::{ActivityDoc, ACTIVITY};
+use crate::{
+    activity::ActivityRecord,
+    rules::{switch_activity_followup, SwitchActivityFollowup},
+    runtime_switches::SwitchFailure,
+    switch_storage::mongo::unavailable,
 };
 
-pub use cma_platform::activity_storage::mongo::MongoActivityStore;
-pub(super) use cma_platform::activity_storage::mongo::{ActivityDoc, ACTIVITY};
-pub(in crate::store) mod schema;
-
-#[cfg(test)]
-pub(crate) async fn open(
-    client: &Client,
-    database: &str,
-    retention: Duration,
-) -> Result<MongoActivityStore, StoreError> {
-    open_with_schema(
-        client,
-        database,
-        retention,
-        &mut StartupObserver::new(Default::default()),
-    )
-    .await
-}
-
-pub(super) async fn open_with_schema(
-    client: &Client,
-    database: &str,
-    retention: Duration,
-    observer: &mut StartupObserver,
-) -> Result<MongoActivityStore, StoreError> {
-    let database = client.database(database);
-    let assessment = observer
-        .assess(Contract::Activity, schema::inspect(&database, retention))
-        .await?;
-    tracing::info!(
-        audit_index_ready = assessment.capability.audit,
-        global_page_index_ready = assessment.capability.global,
-        "Activity query index observation"
-    );
-    Ok(MongoActivityStore::bind(
-        &database,
-        retention,
-        assessment.capability.global,
-        assessment
-            .capability
-            .audit
-            .then(|| (activity_audit_index::INDEX, activity_audit_index::filter())),
-    ))
-}
-
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "runtime composition is provided by the dependent refresh slice"
-    )
-)]
-pub(super) async fn insert_runtime_switch_activity(
+/// Finish an Activity insert or confirm that the deterministic ID is majority visible.
+// formal: blocked — The MongoDB driver provides the insert receipt and majority readback. | rules::switch_activity_followup, cma_kit_mongo::transactions::rules::duplicate_key
+pub async fn insert_runtime_switch_activity(
     database: &Database,
     record: &ActivityRecord,
     committed_at_ms: i64,
 ) -> Result<(), SwitchFailure> {
     let entries = majority_collection::<ActivityDoc>(database, ACTIVITY);
     let entry = ActivityDoc::from_record_at(record, DateTime::from_millis(committed_at_ms));
-    match entries.insert_one(entry).await {
-        Ok(_) => Ok(()),
-        Err(error) if cma_kit_mongo::transactions::is_duplicate_key(&error) => {
-            // Another projector may have inserted the deterministic ID. Verify
-            // majority visibility before allowing its checkpoint to advance.
-            match entries.find_one(doc! {"_id": &record.id.0}).await {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => Err(SwitchFailure::Unavailable),
-                Err(error) => Err(super::runtime_switches::unavailable(
-                    "activity_replay_read",
-                    &error,
-                )),
-            }
+    let inserted = entries.insert_one(entry).await;
+    let duplicate = inserted.as_ref().err().map(is_duplicate_key);
+    match switch_activity_followup(duplicate) {
+        SwitchActivityFollowup::Complete => Ok(()),
+        SwitchActivityFollowup::Confirm => {
+            let observed = entries
+                .find_one(doc! {"_id": &record.id.0})
+                .await
+                .map_err(|error| unavailable("activity_replay_read", &error))?;
+            observed.map(|_| ()).ok_or(SwitchFailure::Unavailable)
         }
-        Err(error) => Err(super::runtime_switches::unavailable(
-            "activity_project",
-            &error,
-        )),
+        SwitchActivityFollowup::Refuse => inserted
+            .map(|_| ())
+            .map_err(|error| unavailable("activity_project", &error)),
     }
 }

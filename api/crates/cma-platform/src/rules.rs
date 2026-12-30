@@ -2265,3 +2265,21 @@ pub fn retained_availability_action(
         Some(false) => Fence,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SwitchActivityFollowup {
+    Complete,
+    Confirm,
+    Refuse,
+}
+
+/// Select the next effect from the insert receipt. A duplicate refusal needs a readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_activity_followup_rule(duplicate_error, result)))]
+pub fn switch_activity_followup(duplicate_error: Option<bool>) -> SwitchActivityFollowup {
+    match duplicate_error {
+        None => SwitchActivityFollowup::Complete,
+        Some(true) => SwitchActivityFollowup::Confirm,
+        Some(false) => SwitchActivityFollowup::Refuse,
+    }
+}

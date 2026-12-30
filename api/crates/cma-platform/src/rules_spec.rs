@@ -1222,4 +1222,12 @@ pub open spec fn retained_availability_rule(
     }
 }
 
+pub open spec fn switch_activity_followup_rule(
+    duplicate_error: Option<bool>, result: SwitchActivityFollowup,
+) -> bool {
+    ((result is Complete) == (duplicate_error is None))
+        && ((result is Confirm) == (duplicate_error == Some(true)))
+        && ((result is Refuse) == (duplicate_error == Some(false)))
+}
+
 }

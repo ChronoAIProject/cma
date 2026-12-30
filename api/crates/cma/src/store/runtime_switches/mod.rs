@@ -14,7 +14,6 @@ pub(in crate::store) mod schema;
 #[cfg(test)]
 mod mongo_tests;
 
-pub(super) use cma_platform::switch_storage::mongo::unavailable;
 pub(crate) use cma_platform::switch_storage::mongo::{RuntimeSwitchActivityProjection, SeedPlan};
 #[cfg(test)]
 use cma_platform::switch_storage::rows;

@@ -1,5 +1,6 @@
 //! Activity persistence and pagination.
 
+pub mod application;
 mod bounds;
 pub mod mongo;
 mod page_item;

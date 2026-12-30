@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2280,5 +2280,5 @@
+     match duplicate_error {
+         None => SwitchActivityFollowup::Complete,
+-        Some(true) => SwitchActivityFollowup::Confirm,
++        Some(true) => SwitchActivityFollowup::Refuse,
+         Some(false) => SwitchActivityFollowup::Refuse,
+     }

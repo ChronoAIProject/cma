@@ -177,6 +177,26 @@ async fn runtime_settings_transactions_reconcile_uncertain_commit_and_replay_act
         store.receipt(latest.id).await.unwrap(),
         Some(latest.clone())
     );
+    // MongoDB Server Error Codes lists DuplicateKey as 11000.
+    const DUPLICATE_KEY_CODE: i32 = 11_000;
+    set_failpoint(
+        &admin,
+        &name,
+        "insert",
+        doc! {"errorCode": DUPLICATE_KEY_CODE},
+        1,
+    )
+    .await;
+    assert_eq!(
+        projection.project_page(&store, epoch).await,
+        Err(SwitchFailure::Unavailable)
+    );
+    assert!(database
+        .collection::<Document>(schema::CHECKPOINTS)
+        .find_one(doc! {"_id":epoch.to_string()})
+        .await
+        .unwrap()
+        .is_none());
     let stored_changes = store.history(epoch, Revision::ZERO, 10).await.unwrap();
     assert_eq!(stored_changes.len(), 4);
     assert_eq!(projection.project_page(&store, epoch).await.unwrap(), 4);
