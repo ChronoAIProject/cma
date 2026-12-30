@@ -16,7 +16,11 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::{net::TcpListener, sync::oneshot};
+use tokio::{sync::oneshot, task::JoinHandle};
+
+#[path = "support/refusing_port.rs"]
+mod refusing_port;
+use refusing_port::RefusingPort;
 
 #[derive(Clone)]
 struct Stored {
@@ -29,7 +33,6 @@ struct Stored {
 #[derive(Clone)]
 struct StateData {
     records: Arc<Mutex<BTreeMap<String, Arc<Stored>>>>,
-    unavailable: Arc<AtomicBool>,
     pub fail_put: Arc<AtomicBool>,
     put_failures: Arc<AtomicU64>,
     pub get_delay_ms: Arc<AtomicU64>,
@@ -48,7 +51,6 @@ impl StateData {
     fn new(fail_put: bool) -> Self {
         Self {
             records: Arc::new(Mutex::new(BTreeMap::new())),
-            unavailable: Arc::default(),
             fail_put: Arc::new(AtomicBool::new(fail_put)),
             put_failures: Arc::default(),
             get_delay_ms: Arc::default(),
@@ -85,13 +87,16 @@ pub struct FakeCma {
     /// Record listing requests served.
     pub lists: Arc<AtomicU64>,
     state: StateData,
+    port: RefusingPort,
     shutdown: Option<oneshot::Sender<()>>,
+    task: Option<JoinHandle<()>>,
 }
 
 impl FakeCma {
     pub async fn start(fail_put: bool) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let port = RefusingPort::new().await;
+        let address = port.address();
+        let listener = port.listen();
         let state = StateData::new(fail_put);
         let router = Router::new()
             .route("/api/v1/gateway/channel-records", get(list_records))
@@ -116,14 +121,8 @@ impl FakeCma {
                 put(put_record).get(get_record),
             )
             .with_state(state.clone())
-            .layer(axum::middleware::from_fn_with_state(
-                state.unavailable.clone(),
-                |State(unavailable): State<Arc<AtomicBool>>,
-                 request: axum::extract::Request,
-                 next: axum::middleware::Next| async move {
-                    if unavailable.load(Ordering::SeqCst) {
-                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                    }
+            .layer(axum::middleware::from_fn(
+                |request: axum::extract::Request, next: axum::middleware::Next| async move {
                     if request
                         .headers()
                         .get("authorization")
@@ -135,7 +134,7 @@ impl FakeCma {
                 },
             ));
         let (shutdown, signal) = oneshot::channel();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             axum::serve(listener, router)
                 .with_graceful_shutdown(async move {
                     let _ = signal.await;
@@ -157,7 +156,9 @@ impl FakeCma {
             put_conflicts: state.put_conflicts.clone(),
             lists: state.lists.clone(),
             state,
+            port,
             shutdown: Some(shutdown),
+            task: Some(task),
         }
     }
 
@@ -278,11 +279,20 @@ impl FakeCma {
         .expect("all durable routed executions settle")
     }
 
-    pub fn refuse_requests(&self) {
-        self.state.unavailable.store(true, Ordering::SeqCst);
+    #[allow(dead_code)]
+    pub async fn stop_and_refuse(&mut self) {
+        self.request_stop();
+        if let Some(task) = self.task.take() {
+            task.await.unwrap();
+        }
+        self.port.assert_refused().await;
     }
 
     pub async fn close(mut self) {
+        self.request_stop();
+    }
+
+    fn request_stop(&mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
         }

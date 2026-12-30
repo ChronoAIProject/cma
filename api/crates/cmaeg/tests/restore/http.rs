@@ -147,9 +147,10 @@ async fn curl_reports_background_cma_reachability_after_outage_and_recovery() {
             .unwrap();
     });
     curl_reachable(&url, true).await;
-    fixture.server.state.fail.store(true, Ordering::SeqCst);
+    fixture.server.stop().await;
+    fixture.server.assert_refused().await;
     curl_reachable(&url, false).await;
-    fixture.server.state.fail.store(false, Ordering::SeqCst);
+    fixture.server.restart();
     curl_reachable(&url, true).await;
     stop.send(()).unwrap();
     task.await.unwrap();

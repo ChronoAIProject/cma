@@ -153,12 +153,17 @@ async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
         "_id":record.record_id.as_str(), "owner":"alice", "version":1_i64, "schema_version":1_i32,
         "blob":Binary { subtype:BinarySubtype::Generic, bytes:blob(&record) },
     }).await.unwrap();
-    let mut command = files.command("127.0.0.1:0", &fixture.cma, &fixture.nyxid, &fixture.provider);
+    let mut command = files.command(
+        "127.0.0.1:0",
+        &fixture.cma,
+        &fixture.nyxid,
+        &fixture.provider,
+    );
     database.configure_gateway(&mut command);
     command.env("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED", "true");
     let gateway = EphemeralGateway::start(command, &log).await;
     let base = gateway.base.clone();
-    fixture.cma.refuse_requests();
+    fixture.cma.stop_and_refuse().await;
     headers(&retire(&base, &record.record_id, 1, "token-bob").await, 404);
     headers(
         &retire(&base, &record.record_id, 1, "token-alice-manager").await,

@@ -117,21 +117,17 @@ async fn raw_call_refuses_unsafe_tokens_and_oversized_or_unreachable_responses()
         fake.client.call_raw(&token(), "oversized", &body).await,
         Err(Error::Unconfirmed)
     );
-    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = crate::test_refusing_port::RefusingPort::new().await;
+    closed.assert_refused().await;
     let unreachable = TelegramClient::new(
-        &format!("http://{}", closed.local_addr().unwrap()),
+        &format!("http://{}", closed.address()),
         Duration::from_secs(1),
     )
     .unwrap();
-    let token = token();
-    let request = unreachable.call_raw(&token, "getMe", &body);
-    tokio::pin!(request);
-    let (connection, _) = tokio::select! {
-        accepted = closed.accept() => accepted.unwrap(),
-        _ = &mut request => panic!("Telegram request finished before opening its connection"),
-    };
-    drop(connection);
-    assert_eq!(request.await, Err(Error::Unconfirmed));
+    assert_eq!(
+        unreachable.call_raw(&token(), "getMe", &body).await,
+        Err(Error::Unconfirmed)
+    );
 }
 
 /// A request handed to the transport: URL, headers, body and timeout.

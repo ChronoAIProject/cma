@@ -7,7 +7,7 @@ use fake_nyxid::console as oauth;
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn independent_records_preserve_console_media_and_portal_authority() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
-    let cma = FakeCma::start(false).await;
+    let mut cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let files = MountedSecrets::new();
     let log = files.dir.join("trace.log");
@@ -47,7 +47,7 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
     assert_eq!(head.status(), 200);
     assert!(head.bytes().await.unwrap().is_empty());
     // The old Agent Manager record server is unavailable for the entire journey.
-    cma.refuse_requests();
+    cma.stop_and_refuse().await;
     let mut body = create_body();
     body["record_id"] = uuid::Uuid::new_v4().to_string().into();
     let created = http

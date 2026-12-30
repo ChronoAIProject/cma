@@ -21,6 +21,10 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+#[path = "../support/refusing_port.rs"]
+mod refusing_port;
+use refusing_port::RefusingPort;
+
 type StoredRecord = Option<(Vec<u8>, u64)>;
 
 #[derive(Clone, Default)]
@@ -33,35 +37,32 @@ pub struct StateData {
 pub struct FakeRecords {
     pub base: String,
     pub state: StateData,
+    port: RefusingPort,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 impl FakeRecords {
     pub async fn start() -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let port = RefusingPort::new().await;
         let mut server = Self {
-            base,
+            base: format!("http://{}", port.address()),
             state: StateData::default(),
+            port,
             stop: None,
             task: None,
         };
-        server.serve(listener);
+        server.restart();
         server
     }
-    fn serve(&mut self, listener: tokio::net::TcpListener) {
+    pub fn restart(&mut self) {
+        assert!(
+            self.task.is_none(),
+            "stop the record server before restarting"
+        );
+        let listener = self.port.listen();
         let (stop, signal) = oneshot::channel();
         let router = Router::new()
-            .route(
-                "/ready",
-                get(|State(state): State<StateData>| async move {
-                    if state.fail.load(Ordering::SeqCst) {
-                        StatusCode::SERVICE_UNAVAILABLE
-                    } else {
-                        StatusCode::OK
-                    }
-                }),
-            )
+            .route("/ready", get(|| async { StatusCode::OK }))
             .route("/api/v1/gateway/channel-records/{record_id}", get(record))
             .with_state(self.state.clone());
         self.stop = Some(stop);
@@ -81,6 +82,9 @@ impl FakeRecords {
         if let Some(task) = self.task.take() {
             task.await.unwrap();
         }
+    }
+    pub async fn assert_refused(&self) {
+        self.port.assert_refused().await;
     }
     pub fn count(&self) -> usize {
         self.state.gets.load(Ordering::SeqCst)

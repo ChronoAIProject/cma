@@ -1,5 +1,5 @@
 use super::*;
-use tokio::net::TcpListener;
+use crate::test_refusing_port::RefusingPort;
 
 fn dispatcher(setup: &Setup, base: &str, timeout: Duration) -> Dispatcher {
     Arc::new(HttpExecutionPort::new(
@@ -108,29 +108,20 @@ async fn response_get_recovery_alone_does_not_repost_after_front_503() {
 }
 
 #[tokio::test]
-async fn closed_transport_retries_after_listener_starts_serving_http() {
+async fn refused_connection_retries_after_listener_admits_connections() {
     let mut activity = fixture::custom(None);
     activity.event_id = fixture::event_id("transport-retry");
     if let cmaeg_core::activity::ActivityKind::Event { ce, .. } = &mut activity.kind {
         ce.id = activity.event_id.as_str().to_owned();
     }
     let setup = setup_for(request_for(activity), None).await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let base = format!("http://{address}");
+    let port = RefusingPort::new().await;
+    port.assert_refused().await;
+    let base = format!("http://{}", port.address());
     let dispatcher = dispatcher(&setup, &base, Duration::from_secs(2));
-    // Close the first connection before handing it to any HTTP handler.
-    // Retain the listening socket for the retry on the same endpoint.
-    let first = dispatch(&dispatcher, &setup, "disconnected");
-    tokio::pin!(first);
-    let (connection, _) = tokio::select! {
-        accepted = listener.accept() => accepted.unwrap(),
-        _ = &mut first => panic!("provider dispatch finished before opening its connection"),
-    };
-    drop(connection);
-    assert_retry(first.await, 5);
+    assert_retry(dispatch(&dispatcher, &setup, "refused").await, 5);
 
-    let http = HttpServer::listen(listener);
+    let http = HttpServer::listen(port.into_listener());
     setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     assert_accepted(dispatch(&dispatcher, &setup, "retry").await);
     let seen = http.seen();
