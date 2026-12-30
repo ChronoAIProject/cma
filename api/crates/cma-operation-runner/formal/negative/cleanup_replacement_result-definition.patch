@@ -1,12 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -274,5 +274,8 @@
- ) -> bool {
+@@ -293,1 +293,2 @@
 -    clears == (!active && (observation matches Some(evidence)
-+    &&& (clears ==> !active && (observation matches Some(evidence)
-         && evidence.binding_changed && evidence.confirmed
-         && evidence.prior_epoch <= evidence.observed_epoch))
-+    &&& ((!active && (observation matches Some(evidence)
-+        && evidence.binding_changed && evidence.confirmed
-+        && evidence.prior_epoch < evidence.observed_epoch)) ==> clears)
- }
++    (clears && observation matches Some(evidence) && evidence.prior_binding@ == evidence.observed_binding@)
++    || clears == (!active && (observation matches Some(evidence)

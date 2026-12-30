@@ -1,11 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -265,6 +265,7 @@
- pub open spec fn retry_expiry_mark_result<Mark>(
-     generation: u64, evidence: Option<RetryExpiryEvidence<Mark>>, result: Option<Mark>,
- ) -> bool {
--    &&& (result is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_matches))
-+    &&& ((evidence matches Some(mark) && mark.generation == generation && mark.deadline_matches) ==> result is Some)
-+    &&& (result is Some ==> (evidence matches Some(mark) && mark.generation == generation))
-     &&& (result matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark)
- }
+@@ -286,1 +286,2 @@
+-    &&& (result is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_delta_ns == 0))
++    &&& (result is Some ==> (evidence matches Some(mark) && mark.deadline_delta_ns == 0))
++    &&& ((evidence matches Some(mark) && mark.generation == generation && mark.deadline_delta_ns == 0) ==> result is Some)

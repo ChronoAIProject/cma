@@ -38,18 +38,22 @@ impl Authority {
         let mut retired = false;
         self.validity.send_modify(|state| {
             state.observe(Instant::now());
-            let evidence = match *state {
-                Validity::Expired {
-                    previous_until,
-                    mark: Some(mark),
-                } => Some(RetryExpiryEvidence {
-                    generation: mark.episode,
-                    deadline_matches: previous_until == mark.until,
-                    mark,
-                }),
-                _ => None,
+            let Validity::Expired {
+                previous_until,
+                mark: Some(mark),
+            } = *state else {
+                return;
             };
-            if let Some(mark) = retry_expiry_mark(episode.generation(), evidence) {
+            let deadline_delta_ns = if let Some(later) = mark.until.checked_duration_since(previous_until) {
+                later.as_nanos() as i128
+            } else {
+                -(previous_until.duration_since(mark.until).as_nanos() as i128)
+            };
+            let evidence = RetryExpiryEvidence {
+                generation: mark.episode,
+                deadline_delta_ns,
+            };
+            if retry_expiry_mark(episode.generation(), Some(evidence)).is_some() {
                 *state = Validity::RetryExpired {
                     proof: TrustedRetryExpiry(mark),
                 };

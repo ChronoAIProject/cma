@@ -766,27 +766,14 @@ fn authority_retirement_preserves_existing_custody() {
 fn retry_expiry_requires_generation_and_deadline() {
     use cma_operation_runner::ownership::{retry_expiry_mark, RetryExpiryEvidence};
 
-    let evidence = RetryExpiryEvidence {
-        generation: 7,
-        deadline_matches: true,
-        mark: "retained mark",
-    };
-    assert_eq!(retry_expiry_mark(7, Some(evidence)), Some("retained mark"));
+    let evidence = RetryExpiryEvidence { generation: 7, deadline_delta_ns: 0 };
+    assert_eq!(retry_expiry_mark(7, Some(evidence)), Some(evidence));
     assert_eq!(retry_expiry_mark(8, Some(evidence)), None);
-    assert_eq!(
-        retry_expiry_mark(7, None::<RetryExpiryEvidence<&str>>),
-        None
-    );
-    assert_eq!(
-        retry_expiry_mark(
-            7,
-            Some(RetryExpiryEvidence {
-                deadline_matches: false,
-                ..evidence
-            })
-        ),
-        None
-    );
+    assert_eq!(retry_expiry_mark(7, None), None);
+    for deadline_delta_ns in [-1, 1] {
+        let wrong = RetryExpiryEvidence { deadline_delta_ns, ..evidence };
+        assert_eq!(retry_expiry_mark(7, Some(wrong)), None);
+    }
 }
 
 #[test]
@@ -796,7 +783,12 @@ fn cleanup_replacement_needs_confirmed_inactive_custody() {
         prior_epoch: 5,
         observed_epoch: 5,
         confirmed: true,
-        binding_changed: true,
+        prior_binding: [0; 32],
+        observed_binding: {
+            let mut binding = [0; 32];
+            binding[31] = 1;
+            binding
+        },
     };
     assert!(cleanup_replacement_clears(false, Some(evidence)));
     assert!(!cleanup_replacement_clears(true, Some(evidence)));
@@ -807,7 +799,7 @@ fn cleanup_replacement_needs_confirmed_inactive_custody() {
             ..evidence
         },
         CleanupReplacement {
-            binding_changed: false,
+            observed_binding: evidence.prior_binding,
             ..evidence
         },
         CleanupReplacement {

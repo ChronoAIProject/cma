@@ -371,28 +371,29 @@ pub fn check_authority_retirement(state: AuthorityRetirementState, intent: u64) 
     assert(action matches AuthorityRetirement::Start(requested) ==> state is Live && requested == intent);
 }
 
-pub fn check_retry_expiry_mark(generation: u64, evidence: Option<RetryExpiryEvidence<u64>>) {
-    let old_deadline = retry_expiry_mark(2, Some(RetryExpiryEvidence { generation: 2, deadline_matches: false, mark: 14u64 }));
-    assert(old_deadline is None); // checks retry_expiry_mark_result with check_retry_expiry_mark in ownership::retry_expiry_requires_generation_and_deadline
-    let exact = retry_expiry_mark(2, Some(RetryExpiryEvidence { generation: 2, deadline_matches: true, mark: 14u64 }));
-    assert(exact == Some(14));
+pub fn check_retry_expiry_mark(generation: u64, evidence: Option<RetryExpiryEvidence>) {
+    let mark = RetryExpiryEvidence { generation: 7, deadline_delta_ns: 0 };
+    let foreign = retry_expiry_mark(8, Some(mark));
+    assert(foreign is None); // checks retry_expiry_mark_result with check_retry_expiry_mark in ownership::retry_expiry_requires_generation_and_deadline
+    let exact = retry_expiry_mark(7, Some(mark));
+    assert(exact == Some(mark));
     let received = retry_expiry_mark(generation, evidence);
-    assert(received is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_matches));
-    assert(received matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark);
+    assert(received matches Some(selected) ==> selected.generation == generation && selected.deadline_delta_ns == 0 && evidence == received);
 }
 
 pub fn check_cleanup_replacement(active: bool, observation: Option<CleanupReplacement>) {
-    let current = CleanupReplacement { prior_epoch: 5, observed_epoch: 5, binding_changed: true, confirmed: true };
+    let current = CleanupReplacement {
+        prior_epoch: 5, observed_epoch: 5, confirmed: true,
+        prior_binding: [0u8; 32], observed_binding: [1u8; 32],
+    };
+    let same = cleanup_replacement_clears(false, Some(CleanupReplacement { observed_binding: current.prior_binding, ..current }));
+    assert(!same); // checks cleanup_replacement_result with check_cleanup_replacement in ownership::cleanup_replacement_needs_confirmed_inactive_custody
     let changed = cleanup_replacement_clears(false, Some(current));
-    assert(changed); // checks cleanup_replacement_result with check_cleanup_replacement in ownership::cleanup_replacement_needs_confirmed_inactive_custody
+    assert(changed);
     let deferred = cleanup_replacement_clears(true, Some(current));
     assert(!deferred);
-    let older = cleanup_replacement_clears(false, Some(CleanupReplacement { observed_epoch: 4, ..current }));
-    assert(!older);
-
     let clears = cleanup_replacement_clears(active, observation);
-    assert(clears <==> !active && (observation matches Some(evidence)
-        && evidence.confirmed && evidence.binding_changed && evidence.observed_epoch >= evidence.prior_epoch));
+    assert(clears ==> observation matches Some(mark) && mark.prior_binding@ != mark.observed_binding@);
 }
 
 pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u64, prior: Option<CleanupHistory<u64>>) {

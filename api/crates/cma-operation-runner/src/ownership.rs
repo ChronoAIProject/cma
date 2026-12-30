@@ -756,22 +756,19 @@ pub fn authority_retirement<Intent: Copy>(
 /// The mark retained from the expired owner and its exact deadline comparison.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryExpiryEvidence<Mark> {
+pub struct RetryExpiryEvidence {
     pub generation: u64,
-    pub deadline_matches: bool,
-    pub mark: Mark,
+    pub deadline_delta_ns: i128,
 }
 
-// Rule — An expired owner may enter retry retirement only on the retained mark for the same transient episode and deadline. Carry that exact mark into retirement.
+// Rule — A retry retirement requires the expired owner's own deadline and the current transient generation. Return that exact mark.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_expiry_mark_result(generation, evidence, result)))]
-pub fn retry_expiry_mark<Mark: Copy>(
+pub fn retry_expiry_mark(
     generation: u64,
-    evidence: Option<RetryExpiryEvidence<Mark>>,
-) -> Option<Mark> {
+    evidence: Option<RetryExpiryEvidence>,
+) -> Option<RetryExpiryEvidence> {
     match evidence {
-        Some(evidence) if evidence.generation == generation && evidence.deadline_matches => {
-            Some(evidence.mark)
-        }
+        Some(mark) if mark.generation == generation && mark.deadline_delta_ns == 0 => Some(mark),
         _ => None,
     }
 }
@@ -782,7 +779,8 @@ pub fn retry_expiry_mark<Mark: Copy>(
 pub struct CleanupReplacement {
     pub prior_epoch: u64,
     pub observed_epoch: u64,
-    pub binding_changed: bool,
+    pub prior_binding: [u8; 32],
+    pub observed_binding: [u8; 32],
     pub confirmed: bool,
 }
 
@@ -794,7 +792,7 @@ pub fn cleanup_replacement_clears(active: bool, observation: Option<CleanupRepla
         && match observation {
             Some(evidence) => {
                 evidence.confirmed
-                    && evidence.binding_changed
+                    && evidence.prior_binding != evidence.observed_binding
                     && evidence.observed_epoch >= evidence.prior_epoch
             }
             None => false,

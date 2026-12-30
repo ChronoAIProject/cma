@@ -49,7 +49,8 @@ impl State {
             self.bindings.get(id).map(|old| CleanupReplacement {
                 prior_epoch: old.epoch,
                 observed_epoch: authority.token.epoch,
-                binding_changed: old.binding != binding,
+                prior_binding: old.binding,
+                observed_binding: binding,
                 confirmed: true,
             })
         } else {

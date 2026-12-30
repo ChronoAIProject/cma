@@ -280,18 +280,18 @@ pub open spec fn authority_retirement_result<Intent>(
     &&& (result matches AuthorityRetirement::Start(requested) ==> requested == intent)
 }
 
-pub open spec fn retry_expiry_mark_result<Mark>(
-    generation: u64, evidence: Option<RetryExpiryEvidence<Mark>>, result: Option<Mark>,
+pub open spec fn retry_expiry_mark_result(
+    generation: u64, evidence: Option<RetryExpiryEvidence>, result: Option<RetryExpiryEvidence>,
 ) -> bool {
-    &&& (result is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_matches))
-    &&& (result matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark)
+    &&& (result is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_delta_ns == 0))
+    &&& (result is Some ==> result == evidence)
 }
 
 pub open spec fn cleanup_replacement_result(
     active: bool, observation: Option<CleanupReplacement>, clears: bool,
 ) -> bool {
     clears == (!active && (observation matches Some(evidence)
-        && evidence.binding_changed && evidence.confirmed
+        && evidence.prior_binding@ != evidence.observed_binding@ && evidence.confirmed
         && evidence.prior_epoch <= evidence.observed_epoch))
 }
 
