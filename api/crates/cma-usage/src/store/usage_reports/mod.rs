@@ -7,6 +7,7 @@ pub mod chunk;
 mod control;
 mod controlled_updates;
 pub mod finish;
+pub mod owner_allocation;
 mod owners;
 mod projection_codec;
 mod projection_manifest;

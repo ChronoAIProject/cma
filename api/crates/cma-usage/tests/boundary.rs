@@ -26,6 +26,8 @@ mod report_chunk;
 #[cfg(feature = "reporting")]
 mod report_finish;
 #[cfg(feature = "reporting")]
+mod report_owner_allocation;
+#[cfg(feature = "reporting")]
 mod report_retirement;
 #[cfg(feature = "reporting")]
 mod report_row;

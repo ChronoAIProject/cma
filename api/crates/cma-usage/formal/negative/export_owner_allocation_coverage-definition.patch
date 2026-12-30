@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn owner_allocation_coverage_rule(members: i64, expected: Option<u64>, covered: bool) -> bool {
+-    covered <==> (expected matches Some(total) && members as int == total as int)
++    (expected matches Some(total) && members as int == total as int) ==> covered
+ }

@@ -89,3 +89,4 @@ pub use report_chunk_rules::{report_chunk_add, report_chunk_plan, ChunkChildren,
 pub use report_work_lease_rules::{report_pressure_created_at, report_pressure_retry, report_work_deadline, report_work_state, PressureRetry};
 pub use report_row_rules::{report_row_purge_at, report_row_status, RowLifecycleStatus};
 pub use report_admission_rules::{report_admission_room, report_reuse, ReportRead, ReportReuse};
+pub use report_owner_allocation_rules::{owner_allocation_access, owner_allocation_coverage, owner_allocation_identity, owner_allocation_window};

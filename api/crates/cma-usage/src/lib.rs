@@ -36,6 +36,10 @@ mod report_finish_rules;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::finish as report_finish;
 #[allow(dead_code)]
+mod report_owner_allocation_rules;
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::owner_allocation as report_owner_allocation;
+#[allow(dead_code)]
 mod report_retirement_rules;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::retirement as report_retirement;

@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -61,3 +61,3 @@
+     retained_text_matches(row_owner, owner)
+-        && retained_text_matches(source_owner, owner)
++        && retained_text_matches(row_owner, owner)
+         && rank == Some(expected_rank as i64)
