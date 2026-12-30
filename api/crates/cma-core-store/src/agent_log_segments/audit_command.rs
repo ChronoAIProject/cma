@@ -2,26 +2,26 @@
 //! authority preflight, deadlines and execution; parsing performs no I/O.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::store) enum Action {
+pub enum Action {
     RunUnit,
     Cancel,
     Install,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::store) struct Command {
+pub struct Command {
     pub action: Action,
     pub agent_id: String,
     pub audit_id: String,
 }
 
-pub(in crate::store) fn is_command(arguments: &[String]) -> bool {
+pub fn is_command(arguments: &[String]) -> bool {
     arguments
         .first()
         .is_some_and(|arg| arg.starts_with("--agent-log-audit-"))
 }
 
-pub(in crate::store) fn parse(arguments: &[String]) -> Result<Command, &'static str> {
+pub fn parse(arguments: &[String]) -> Result<Command, &'static str> {
     let [action, agent_id, audit_id] = arguments else {
         return Err("expected one audit action, Agent identifier and audit identifier");
     };

@@ -1,6 +1,6 @@
 //! Frozen develop census before home backup, including account deletion custody.
-pub(super) const SHA256: &str = "f2e21ffcb0d233b36b555ea9c2a96fde0913e077c6b304bb75e311eff7316dd0";
-pub(super) const COLLECTIONS: &[&str] = &[
+pub const SHA256: &str = "f2e21ffcb0d233b36b555ea9c2a96fde0913e077c6b304bb75e311eff7316dd0";
+pub const COLLECTIONS: &[&str] = &[
     "account_deletions",
     "account_deletion_events",
     "model_budget_reservations",

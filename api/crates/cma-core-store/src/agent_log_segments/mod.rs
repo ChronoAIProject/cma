@@ -1,12 +1,14 @@
 //! Persisted Agent log segment formats and collection handles.
 use layer2_core::sandbox::store::SandboxStoreError;
 
+pub mod audit_command;
 mod codec;
 #[cfg(test)]
 mod codec_tests;
 mod collections;
 pub mod digest;
 mod envelope;
+pub mod publication;
 
 pub use codec::{Head, Seal};
 pub use collections::SegmentCollections;

@@ -1,6 +1,6 @@
 //! Archive census before adding the resource execution collections.
-pub(super) const SHA256: &str = "6b2b5d0c3acf831b048b37d535b5242f65a0094b4e83c793385fc6e449288330";
-pub(super) const COLLECTIONS: &[&str] = &[
+pub const SHA256: &str = "6b2b5d0c3acf831b048b37d535b5242f65a0094b4e83c793385fc6e449288330";
+pub const COLLECTIONS: &[&str] = &[
     "account_deletions",
     "account_deletion_events",
     "model_budget_reservations",

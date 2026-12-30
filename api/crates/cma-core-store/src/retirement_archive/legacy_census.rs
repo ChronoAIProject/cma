@@ -1,7 +1,7 @@
 //! Frozen pre-allocation census: later catalog growth must not redefine old archives.
 // Matches the census immediately before optional allocation buckets were added.
-pub(super) const SHA256: &str = "b56ab3a556baf72de3901767faff2f8457ba1e1d83909196b8907db68937d0bd";
-pub(super) const COLLECTIONS: &[&str] = &[
+pub const SHA256: &str = "b56ab3a556baf72de3901767faff2f8457ba1e1d83909196b8907db68937d0bd";
+pub const COLLECTIONS: &[&str] = &[
     "model_budget_reservations",
     "sandbox_metric_bindings",
     "sandbox_metric_rollups",

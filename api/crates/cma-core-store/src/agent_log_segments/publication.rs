@@ -9,13 +9,13 @@ use sha2::{Digest, Sha256};
 
 use super::{corrupt, digest, Head, MAX_SEQUENCE};
 
-pub(in crate::store) use cma_core_store::agent_log_storage::publication_admission::{
+pub use crate::agent_log_storage::publication_admission::{
     publication_identity as identity, PublicationIdentity,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::store) struct Publication {
+pub struct Publication {
     #[serde(rename = "_id")]
     pub id: String,
     pub format_version: i64,
@@ -49,20 +49,16 @@ fn canonical_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<Binary, Sa
     Ok(digest::binary(hash.finalize().to_vec()))
 }
 
-pub(in crate::store) fn result_digest<T: Serialize>(
-    result: &T,
-) -> Result<Binary, SandboxStoreError> {
+pub fn result_digest<T: Serialize>(result: &T) -> Result<Binary, SandboxStoreError> {
     canonical_digest(b"cma.agent-log.publication-result.v1\0", result)
 }
 
-pub(in crate::store) fn request_digest<T: Serialize>(
-    request: &T,
-) -> Result<Binary, SandboxStoreError> {
+pub fn request_digest<T: Serialize>(request: &T) -> Result<Binary, SandboxStoreError> {
     canonical_digest(b"cma.agent-log.publication-request.v1\0", request)
 }
 
 /// Separate from the immutable, caller-specific domain result witness.
-pub(in crate::store) fn agent_digest(agent: &Agent) -> Result<Binary, SandboxStoreError> {
+pub fn agent_digest(agent: &Agent) -> Result<Binary, SandboxStoreError> {
     canonical_digest(b"cma.agent-log.current-agent.v1\0", agent)
 }
 

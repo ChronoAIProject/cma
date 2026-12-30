@@ -1,6 +1,6 @@
 //! Frozen census before transactional usage capture.
-pub(super) const SHA256: &str = "533ec91c77acef97b155c169ba4116d8f0e437a443df2ec6958a8a4ebc9c03fa";
-pub(super) const COLLECTIONS: &[&str] = &[
+pub const SHA256: &str = "533ec91c77acef97b155c169ba4116d8f0e437a443df2ec6958a8a4ebc9c03fa";
+pub const COLLECTIONS: &[&str] = &[
     "model_budget_reservations",
     "agent_read_observers_v1",
     "sandbox_metric_bindings",
