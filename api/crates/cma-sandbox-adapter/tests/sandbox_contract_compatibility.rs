@@ -1,18 +1,18 @@
-use layer3_adapter::RuntimeHandle;
+use cma_sandbox_adapter::RuntimeHandle;
 
 #[test]
 fn recovery_requests_and_startup_readback_keep_the_adapter_identity_type() {
-    use cma_sandbox_contract::{runtime_recovery, runtime_startup_policy};
-    use layer3_adapter::{
+    use cma_sandbox_adapter::{
         AdapterError, RetainedStartupPolicyExpectation, RetainedStartupPolicyReadback,
         RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescenceRequest, RuntimeStatusRequest,
     };
+    use cma_sandbox_contract::{runtime_recovery, runtime_startup_policy};
 
     let request: RuntimeStatusRequest = serde_json::from_str(
         r#"{"sandbox_id":"sandbox-fixture","generation":7,"home_identity":"abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE"}"#,
     )
     .unwrap();
-    let validate = |request: &RuntimeStatusRequest| -> layer3_adapter::Result<()> {
+    let validate = |request: &RuntimeStatusRequest| -> cma_sandbox_adapter::Result<()> {
         request.validate().map_err(Into::into)
     };
     assert_eq!(validate(&request), Ok(()));
@@ -65,7 +65,7 @@ fn recovery_requests_and_startup_readback_keep_the_adapter_identity_type() {
 
 #[test]
 fn metrics_errors_keep_the_adapter_variants_and_messages() {
-    use layer3_adapter::{
+    use cma_sandbox_adapter::{
         sandbox_metrics::{decode_export, decode_raw_export, selector, Selection, SourceMetric},
         AdapterError,
     };
@@ -107,11 +107,11 @@ fn metrics_errors_keep_the_adapter_variants_and_messages() {
 
 #[tokio::test(start_paused = true)]
 async fn binding_diagnostics_reexport_and_runtime_emission_keep_existing_contract() {
-    use cma_sandbox_contract::binding_diagnostics as contract;
-    use layer3_adapter::{
+    use cma_sandbox_adapter::{
         binding_diagnostics::{adapter_outcome, measure, scope, Outcome, Stage},
         AdapterError, RuntimeStartupFailure, RuntimeStartupFailureClass,
     };
+    use cma_sandbox_contract::binding_diagnostics as contract;
     use std::{
         collections::BTreeMap,
         sync::{Arc, Mutex},
@@ -313,11 +313,11 @@ async fn binding_diagnostics_reexport_and_runtime_emission_keep_existing_contrac
 
 #[tokio::test(start_paused = true)]
 async fn file_read_diagnostics_reexport_and_transport_keep_existing_contract() {
-    use cma_sandbox_contract::file_read_diagnostics as contract;
-    use layer3_adapter::{
+    use cma_sandbox_adapter::{
         file_read_diagnostics::{measure, scope, transport, Outcome, Stage, TransportPhase},
         wire::WireOperation,
     };
+    use cma_sandbox_contract::file_read_diagnostics as contract;
     use std::sync::{Arc, Mutex};
     use tokio::time::Duration;
 

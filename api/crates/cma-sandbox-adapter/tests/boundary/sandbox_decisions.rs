@@ -2,7 +2,7 @@ use agent_client_protocol_schema::v1::{
     ContentBlock, ContentChunk, SessionUpdate, TextContent, ToolCall, ToolCallUpdate,
     ToolCallUpdateFields, ToolKind,
 };
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     binding_diagnostics, file_read_diagnostics,
     owner_protocol::ReceiverSettlementFailure as Failure,
     reported_tool_exit_code,

@@ -5,14 +5,14 @@ use std::sync::{
     Arc,
 };
 
-use cma_sandbox_contract::sandbox_metrics::MetricsExportError;
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     sandbox_metrics::{
         decode_export, decode_raw_export, selector, MetricsClient, MetricsTransport, RawSample,
         Sample, Selection, SourceMetric,
     },
     AdapterError,
 };
+use cma_sandbox_contract::sandbox_metrics::MetricsExportError;
 use serde_json::json;
 
 const SELECTOR: &str = concat!(

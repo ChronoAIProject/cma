@@ -420,7 +420,7 @@ COPY api/crates/layer4-runtime/src/desktop/chromium.desktop /payload/usr/share/a
 
 # Tests run against the whole current application payload without entering the tool layer.
 FROM runtime-application-inputs AS runtime-qualification
-RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma-codex-source,readonly \
+RUN --mount=type=bind,source=api/crates/cma-sandbox-adapter/src/codex,target=/tmp/cma-codex-source,readonly \
     --mount=type=bind,source=api/crates/cma-runtime-wire/src/runtime_control_relay.py,target=/tmp/runtime_control_relay.py,readonly \
     cp -a /payload/. / \
     && test -x /usr/local/bin/codex-acp \
