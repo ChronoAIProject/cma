@@ -2081,9 +2081,7 @@ pub fn retained_profile_kind(
         reveal_strlit("workspace");
         reveal_strlit("sandbox");
     }
-    let Some(kind) = kind else {
-        return None;
-    };
+    let kind = kind?;
     if kind == "agent" {
         Some(RetainedProfileKind::Agent)
     } else if kind == "workspace" {
