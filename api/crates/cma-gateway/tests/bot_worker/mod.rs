@@ -12,6 +12,79 @@ mod effect_store_failures;
 mod fixture;
 use fixture::Fixture;
 
+#[test]
+fn channel_credential_readback_requires_exact_retained_fields() {
+    let mut observed = BotChannelObservation {
+        channel: BotChannel {
+            channel_id: "channel".into(),
+            record_id: "record".into(),
+            version: 7,
+            binding_id: "binding".into(),
+            level: "l2".into(),
+            callback_url: "https://gateway.example/callback".into(),
+            event_url: "https://gateway.example/events".into(),
+        },
+        agent_key_hash: String::new(),
+        route_key_id: String::new(),
+        route_ids: vec!["unrelated-route".into()],
+    };
+    for (agent, route, observed_agent, observed_route, expected) in [
+        (Some("agent"), Some("route"), "agent", "route", true),
+        (Some("agent"), Some("route"), "Agent", "route", false),
+        (Some("agent"), Some("route"), "agent", "route ", false),
+        (Some("agent"), Some("route"), "agent", "", false),
+        (Some("agent"), None, "agent", "", true),
+        (Some("agent"), Some(""), "agent", "", true),
+        (Some("agent"), None, "agent", "route", false),
+        (None, None, "", "", false),
+        (Some(""), None, "", "", true),
+    ] {
+        observed.agent_key_hash = observed_agent.into();
+        observed.route_key_id = observed_route.into();
+        let retained = BotCredentialSet {
+            agent_key_id: Some("unrelated-agent-id".into()),
+            agent_key_hash: agent.map(str::to_owned),
+            route_key_id: route.map(str::to_owned),
+            route_key_hash: Some("unrelated-route-hash".into()),
+            expires_at: Some("2030-01-01T00:00:00Z".into()),
+        };
+        assert_eq!(observed.uses(&retained), expected);
+    }
+}
+
+#[tokio::test]
+async fn disable_refuses_changed_channel_credentials_before_configuring() {
+    for wrong_agent in [true, false] {
+        let f = Fixture::new().await;
+        f.worker.run(&f.bot_id).await.unwrap();
+        let retained = f.bot().await.resources.credentials;
+        f.request_operation(BotOperation::Disable).await;
+        {
+            let mut remote = f.provider.0.lock().unwrap();
+            let observed = remote.channel.as_mut().unwrap();
+            if wrong_agent {
+                observed.agent_key_hash = "other-agent".into();
+            } else {
+                observed.route_key_id = "other-route".into();
+            }
+            remote.calls.clear();
+        }
+
+        assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
+
+        let bot = f.bot().await;
+        assert_eq!(bot.state, BotState::Active);
+        assert_eq!(bot.resources.credentials, retained);
+        let work = bot.work.unwrap();
+        assert_eq!(work.operation, BotOperation::Disable);
+        assert_eq!(work.step, "dependency_retry");
+        assert!(work.effect.is_none());
+        let remote = f.provider.0.lock().unwrap();
+        assert!(remote.enabled);
+        assert_eq!(remote.calls, ["channel"]);
+    }
+}
+
 #[tokio::test]
 async fn scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry() {
     let f = Fixture::new().await;
