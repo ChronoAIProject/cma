@@ -807,3 +807,25 @@ items = [
     "agent_worker::inspection_park_rules::matches_inspection_refusal",
     "agent_worker::inspection_park_rules::permits_start_inspection_park",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify routed retained Agent recovery and consumption of an exact inspection park."
+items = [
+    "agent_worker::retained_connection_rules",
+    "agent_worker::retained_connection_rules::RecoveryPlacement",
+    "agent_worker::retained_connection_rules::RecoveryPlacement::agent",
+    "agent_worker::retained_connection_rules::RecoveryPlacement::sandbox",
+    "agent_worker::retained_connection_rules::RecoveryReceiver",
+    "agent_worker::retained_connection_rules::RecoveryReceiver::agent",
+    "agent_worker::retained_connection_rules::RecoveryReceiver::member",
+    "agent_worker::retained_connection_rules::RecoveryReceiver::protocol",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement::Confirm",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement::Continue",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement::KeepPending",
+    "agent_worker::retained_connection_rules::retained_park_retirement_plan",
+    "agent_worker::retained_connection_rules::retained_park_still_blocks",
+    "agent_worker::retained_connection_rules::retained_recovery_candidate_allowed",
+    "agent_worker::retained_connection_rules::retained_recovery_receiver_matches",
+]

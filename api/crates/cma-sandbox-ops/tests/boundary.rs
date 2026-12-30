@@ -1479,3 +1479,6 @@ mod workspace_config;
 
 #[path = "boundary/inspection_park.rs"]
 mod inspection_park;
+
+#[path = "boundary/retained_connection.rs"]
+mod retained_connection;

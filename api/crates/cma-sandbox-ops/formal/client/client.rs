@@ -357,3 +357,5 @@ include!("skill_publication.rs");
 include!("settlement.rs");
 include!("workspace_config.rs");
 include!("inspection_park.rs");
+
+include!("retained_connection.rs");

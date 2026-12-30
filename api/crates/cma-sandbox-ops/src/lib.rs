@@ -11,6 +11,7 @@ pub mod agent_worker {
         pub mod maintenance;
         pub mod visits;
     }
+    pub mod retained_connection_rules;
     pub mod restart_request;
     pub mod restart_rules;
     pub mod skill_publication;
