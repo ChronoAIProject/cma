@@ -1,6 +1,7 @@
 //! Apply a lease plan to the effect record used by the memory writer.
 
 use cma_sandbox_domain::lease::ActiveOpLease;
+pub use cma_sandbox_domain::workspace_effect::WorkspaceEffect;
 
 use crate::claim::{workspace_probe, Probe, ProbeCustody, WorkspaceProbe};
 use crate::writer::{plan_creation, ClaimRequest, CreationSnapshot, LeasePlan, ObservedCustody};
@@ -9,19 +10,6 @@ use crate::writer::{plan_creation, ClaimRequest, CreationSnapshot, LeasePlan, Ob
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("memory_effect_spec.rs");
-
-/// Numbered custody and the evidence that a later owner must retain.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone)]
-pub struct WorkspaceEffect<Target, Agent, Worktree, DirectoryRemoval> {
-    pub lease: ActiveOpLease,
-    pub originating_fence: u64,
-    pub discarded_initialization: Option<(String, u64)>,
-    pub target: Option<Target>,
-    pub agents: Vec<Agent>,
-    pub worktrees: Vec<Worktree>,
-    pub directory_removal: Option<DirectoryRemoval>,
-}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug)]

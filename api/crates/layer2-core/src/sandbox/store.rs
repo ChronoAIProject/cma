@@ -340,7 +340,7 @@ pub struct InMemorySandboxStore {
     profiles: crate::profiles::InMemoryProfileStore,
 }
 
-type WorkspaceEffectState = cma_operation_runner::memory_effect::WorkspaceEffect<
+type WorkspaceEffectState = cma_sandbox_domain::workspace_effect::WorkspaceEffect<
     WorkspaceEffectTarget,
     AgentId,
     WorktreeId,
