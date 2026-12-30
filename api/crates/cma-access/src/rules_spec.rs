@@ -23,7 +23,7 @@ pub open spec fn discovery_sources_result(
         DiscoveryScope::Organization(_) => true,
         DiscoveryScope::Shared { organizations, .. } => organizations@.len() != 0,
     };
-    let grant_offset = if owned { 1 } else { 0 };
+    let grant_offset: int = if owned { 1 } else { 0 };
     &&& out@.len() == if visible { grant_offset + 1 + if kind is Agent { 1 } else { 0 } } else { 0 }
     &&& (owned ==> out@[0] is Owner)
     &&& (visible ==> out@[grant_offset] is SandboxShare)

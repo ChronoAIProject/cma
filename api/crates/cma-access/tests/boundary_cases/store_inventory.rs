@@ -69,6 +69,25 @@ fn inventory_plan_preserves_authority_query_shape() {
     );
     let (_, shares) = union(&captured[5]);
     assert_eq!(shares[2], Bson::Document(doc! {"$limit":387_i64}));
+    let sandbox_selector = doc! {"$and":[
+        {"$in":["sandbox",{"$cond":[{"$isArray":"$selector_kind"},"$selector_kind",["$selector_kind"]]}]},
+        {"$in":["$$sandbox",{"$cond":[{"$isArray":"$selector_id"},"$selector_id",["$selector_id"]]}]}
+    ]};
+    let agent_selector = doc! {"$and":[
+        {"$in":["agent",{"$cond":[{"$isArray":"$selector_kind"},"$selector_kind",["$selector_kind"]]}]},
+        {"$gt":[{"$size":{"$setIntersection":[
+            {"$arrayElemAt":[{"$literal":[["agt_2","agt_1"],["agt_3"]]},"$$sandbox_index"]},
+            {"$cond":[{"$isArray":"$selector_id"},"$selector_id",["$selector_id"]]}
+        ]}},0]}
+    ]};
+    let expected_pair = doc! {"$anyElementTrue":[{"$map":{
+        "input":{"$cond":[{"$isArray":"$sandbox_id"},"$sandbox_id",["$sandbox_id"]]},
+        "as":"sandbox",
+        "in":{"$let":{
+            "vars":{"sandbox_index":{"$indexOfArray":[{"$literal":["sbx_a","sbx_b"]},"$$sandbox"]}},
+            "in":{"$cond":[{"$gte":["$$sandbox_index",0]},{"$or":[sandbox_selector,agent_selector]},false]}
+        }}
+    }}]};
     assert_eq!(
         shares[0],
         Bson::Document(doc! {"$match":{
@@ -76,26 +95,7 @@ fn inventory_plan_preserves_authority_query_shape() {
             "revoked":false,
             "selector_kind":{"$in":["agent","sandbox"]},
             "selector_id":{"$in":["sbx_a","sbx_b","agt_2","agt_1","agt_3"]},
-            "$expr":{"$anyElementTrue":[{"$map":{
-                "input":{"$cond":[{"$isArray":"$sandbox_id"},"$sandbox_id",["$sandbox_id"]]},
-                "as":"sandbox",
-                "in":{"$let":{
-                    "vars":{"sandbox_index":{"$indexOfArray":[{"$literal":["sbx_a","sbx_b"]},"$$sandbox"]}},
-                    "in":{"$cond":[{"$gte":["$$sandbox_index",0]},{"$or":[
-                        {"$and":[
-                            {"$in":["sandbox",{"$cond":[{"$isArray":"$selector_kind"},"$selector_kind",["$selector_kind"]]}]},
-                            {"$in":["$$sandbox",{"$cond":[{"$isArray":"$selector_id"},"$selector_id",["$selector_id"]]}]}
-                        ]},
-                        {"$and":[
-                            {"$in":["agent",{"$cond":[{"$isArray":"$selector_kind"},"$selector_kind",["$selector_kind"]]}]},
-                            {"$gt":[{"$size":{"$setIntersection":[
-                                {"$arrayElemAt":[{"$literal":[["agt_2","agt_1"],["agt_3"]]},"$$sandbox_index"]},
-                                {"$cond":[{"$isArray":"$selector_id"},"$selector_id",["$selector_id"]]}
-                            ]}},0]}
-                        ]}
-                    ]},false]}
-                }}
-            }}]}
+            "$expr":expected_pair
         }}),
     );
     assert_eq!(
