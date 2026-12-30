@@ -1,3 +1,4 @@
+use super::super::super::pause_child::{pause_child, PauseChild};
 use super::*;
 use crate::sandbox::AgentStatus;
 use cma_operation_runner::fenced_timeout::RollbackCause;
@@ -24,23 +25,27 @@ pub(in crate::sandbox::store::memory) fn stage_admission(
         .map_err(|_| SandboxStoreError::Conflict)?;
     let mut parked = Vec::new();
     let mut agents = super::super::maintenance::sandbox_agents(candidate, &previous.id)?;
-    agents.retain(|agent| agent.status.is_live());
     agents.sort_unstable_by(|left, right| left.id.cmp(&right.id));
     for agent in agents {
-        if agent.owner != previous.owner {
-            return Err(SandboxStoreError::Corrupt(
-                "Pause Agent lineage differs from the parent".into(),
-            ));
-        }
-        if matches!(agent.status, AgentStatus::Starting | AgentStatus::Paused) {
-            if agent.conversation.active_turn.is_some() || agent.conversation.turn_timeout.is_some()
-            {
-                return Err(SandboxStoreError::Conflict);
+        match pause_child(
+            agent.status,
+            agent.owner.as_str(),
+            previous.owner.as_str(),
+            agent.conversation.active_turn,
+            agent.conversation.turn_timeout.is_some(),
+        ) {
+            PauseChild::Preserve => continue,
+            PauseChild::ForeignOwner => {
+                return Err(SandboxStoreError::Corrupt(
+                    "Pause Agent lineage differs from the parent".into(),
+                ));
             }
-            continue;
+            PauseChild::ActiveTurn => return Err(SandboxStoreError::Conflict),
+            PauseChild::Park => {
+                let fence = park_agent(candidate, &agent, at)?;
+                parked.push((agent.id, fence));
+            }
         }
-        let fence = park_agent(candidate, &agent, at)?;
-        parked.push((agent.id, fence));
     }
     record_admission(candidate, &previous.id, parked)
 }

@@ -508,3 +508,58 @@ async fn revive_checks_followup_after_confirmed_publication() {
         assert_eq!(calls.into_inner().unwrap(), expected);
     }
 }
+
+#[test]
+fn revive_replay_requires_exact_inspected_runtime() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_inspection_matches, ReviveInspection,
+    };
+
+    let exact = ReviveInspection {
+        handle: "retained",
+        sandbox: "sbx_revive",
+        generation: 8,
+        running: true,
+    };
+    assert!(revive_inspection_matches(
+        "retained",
+        "retained",
+        "sbx_revive",
+        8,
+        exact
+    ));
+    assert!(!revive_inspection_matches(
+        "retained",
+        "other",
+        "sbx_revive",
+        8,
+        exact
+    ));
+    assert!(!revive_inspection_matches(
+        "other",
+        "retained",
+        "sbx_revive",
+        8,
+        exact
+    ));
+    assert!(!revive_inspection_matches(
+        "retained", "retained", "other", 8, exact
+    ));
+    assert!(!revive_inspection_matches(
+        "retained",
+        "retained",
+        "sbx_revive",
+        7,
+        exact
+    ));
+    assert!(!revive_inspection_matches(
+        "retained",
+        "retained",
+        "sbx_revive",
+        8,
+        ReviveInspection {
+            running: false,
+            ..exact
+        },
+    ));
+}

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -68,3 +68,3 @@
+     accepted <==> (inspected.running
+-        && (inspected.handle@, inspected.sandbox@, inspected.generation) == (retained@, sandbox@, generation)
++        && (inspected.handle@, inspected.sandbox@) == (retained@, sandbox@)
+         && retained@ == dispatched@)

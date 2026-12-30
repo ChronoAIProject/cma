@@ -475,5 +475,11 @@ mod memory;
 #[path = "store/memory/transactions/pause_authority.rs"]
 pub mod pause_authority;
 #[doc(hidden)]
+#[path = "store/memory/transactions/pause_child.rs"]
+pub mod pause_child;
+#[doc(hidden)]
 #[path = "store/memory/transactions/pause_fences.rs"]
 pub mod pause_fences;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_marker.rs"]
+pub mod pause_marker;

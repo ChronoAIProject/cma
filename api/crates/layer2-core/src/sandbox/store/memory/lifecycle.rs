@@ -2,8 +2,7 @@ use super::*;
 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_operation_runner::fenced_timeout::{
-    wall_budget_open, Confirmed, OperationContext, OperationResource, QuiescenceTarget,
-    RollbackCause,
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
 };
 
 impl MemoryPauseAuthority {
@@ -28,6 +27,7 @@ impl MemoryPauseAuthority {
         })
     }
 
+    // formal: open — Bind the stored Sandbox and runtime fields to the proved authority input.
     pub(super) fn observed_lease<'a>(&self, sandbox: &'a Sandbox) -> Option<&'a ActiveOpLease> {
         use super::super::pause_authority::{matches_pause_authority, PauseLineage, PauseTarget};
 
@@ -87,12 +87,14 @@ impl InMemorySandboxStore {
     }
 
     /// Mark the current numbered Pause for rollback, or replay the first cause.
-    // formal: open — Resolve the current custody, phase, live lease, first cause and elapsed deadline in order.
+    // formal: open — Bind the locked custody and preserved lease fields to the proved marker decision.
     pub fn mark_pause_fencing_rollback(
         &self,
         context: &OperationContext,
         cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        use super::super::pause_marker::{pause_marker, PauseMarker};
+
         let mut state = self.lock();
         let state = &mut *state;
         let Some(sandbox) = state.sandboxes.get_mut(&context.sandbox_id) else {
@@ -120,31 +122,27 @@ impl InMemorySandboxStore {
             return Ok(Confirmed::Superseded);
         }
         let now_ms = super::transactions::store_clock_ms()?;
-        if !wall_budget_open(now_ms, lease.lease_until_ms) {
-            return Ok(Confirmed::Superseded);
+        match pause_marker(
+            lease.phase,
+            lease.lease_until_ms,
+            lease.deadline_at_ms,
+            now_ms,
+            authority.cause,
+            cause,
+        ) {
+            PauseMarker::Superseded => Ok(Confirmed::Superseded),
+            PauseMarker::InvalidCause => Err(SandboxStoreError::Conflict),
+            PauseMarker::CorruptCause => Err(SandboxStoreError::Corrupt(
+                "Pause rollback cause is missing or invalid".into(),
+            )),
+            PauseMarker::Replay(cause) => Ok(Confirmed::Replayed(cause)),
+            PauseMarker::Install(cause) => {
+                observed.lease.phase = OpExecPhase::FencingRollback;
+                sandbox.lifecycle.op_lease = Some(observed.lease);
+                authority.cause = Some(cause);
+                Ok(Confirmed::Applied(cause))
+            }
         }
-        if lease.phase == OpExecPhase::FencingRollback {
-            return authority
-                .cause
-                .filter(|cause| cause.applies_to(&observed))
-                .map(Confirmed::Replayed)
-                .ok_or_else(|| {
-                    SandboxStoreError::Corrupt("Pause rollback cause is missing or invalid".into())
-                });
-        }
-        let Some(cause) = cause else {
-            return Ok(Confirmed::Superseded);
-        };
-        if !cause.applies_to(&observed) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if cause == RollbackCause::Deadline && wall_budget_open(now_ms, lease.deadline_at_ms) {
-            return Ok(Confirmed::Superseded);
-        }
-        observed.lease.phase = OpExecPhase::FencingRollback;
-        sandbox.lifecycle.op_lease = Some(observed.lease);
-        authority.cause = Some(cause);
-        Ok(Confirmed::Applied(cause))
     }
 
     /// Acquire the exact observed Pause after its current write lease expires.

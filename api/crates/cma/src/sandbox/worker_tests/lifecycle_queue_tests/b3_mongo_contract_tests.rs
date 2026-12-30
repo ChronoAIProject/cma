@@ -447,6 +447,8 @@ pub(in crate::sandbox::worker_tests) struct RetainedRuntimeObservation {
     suspended_generation: std::sync::Mutex<Option<u64>>,
     failed_reopen_slot: Option<AgentId>,
     reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
+    revive_inspection: Mutex<Option<layer3_adapter::RuntimeInspection>>,
+    resume_reply_handle: Option<RuntimeHandle>,
     expected_resume_image: Option<String>,
     provider_version_after_observation: Option<String>,
     resume_calls: AtomicUsize,
@@ -690,7 +692,10 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         self.apply_physical_transition(permit, || {
             self.resumed.store(true, Ordering::SeqCst);
         })?;
-        Ok(previous.handle.clone())
+        Ok(self
+            .resume_reply_handle
+            .clone()
+            .unwrap_or_else(|| previous.handle.clone()))
     }
 
     async fn verify_suspended_runtime(
@@ -727,6 +732,9 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         &self,
         request: &layer3_adapter::RuntimeAdoptionRequest,
     ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        if let Some(inspection) = self.revive_inspection.lock().unwrap().clone() {
+            return Ok(Some(inspection));
+        }
         assert!(self.fenced_permit.lock().unwrap().is_some());
         let boot_id = self.cancellation_boot.lock().unwrap().clone().unwrap();
         let status = serde_json::from_value(serde_json::json!({

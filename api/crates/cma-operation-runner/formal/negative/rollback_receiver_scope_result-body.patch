@@ -2,6 +2,6 @@
 +++ b/src/fenced_timeout/pause_rules.rs
 @@ -63,3 +63,3 @@
  ) -> bool {
--    !scoped || matches!(
-+    scoped || matches!(
-         (entry_phase, fenced_phase),
+-    !scoped
++    scoped
+         || matches!(

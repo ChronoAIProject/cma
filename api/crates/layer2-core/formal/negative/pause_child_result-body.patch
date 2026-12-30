@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_child.rs
++++ b/src/sandbox/store/memory/transactions/pause_child.rs
+@@ -38,3 +38,3 @@
+         Starting | Paused if turn.is_some() || timeout_present => PauseChild::ActiveTurn,
+-        Starting | Paused => PauseChild::Preserve,
++        Paused => PauseChild::Preserve,
+         _ => PauseChild::Park,

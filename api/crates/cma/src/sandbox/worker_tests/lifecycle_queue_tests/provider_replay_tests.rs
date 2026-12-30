@@ -434,3 +434,91 @@ async fn registered_pause_reconciles_suspend_without_the_original_receiver() {
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn registered_revive_refuses_contradictory_inspection_before_status_read() {
+    let (client, name, store) = database().await;
+    let store = Arc::new(store);
+    let custody =
+        Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await);
+    let (reviving, ctx) = admit_fixture(&store, &custody).await;
+    let source = reviving.retained_runtime_binding().unwrap();
+    let handle = RuntimeHandle::new(&source.runtime_id);
+    let status = replacement_status(&reviving, &ctx);
+    let adapter = Arc::new(RetainedRuntimeObservation {
+        reopen_runtime: Some(status.clone()),
+        expected_resume_image: Some(source.runtime_version.clone()),
+        resume_reply_handle: Some(RuntimeHandle::new("unexpected-resume-runtime")),
+        ..Default::default()
+    });
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let attempt = || {
+        retained_fixture_scope(
+            &store,
+            &ctx,
+            "fixture-version",
+            worker.resume_retained_sandbox(
+                &store,
+                &ctx,
+                &reviving,
+                &source.runtime_version,
+                ctx.runtime_generation,
+                None,
+            ),
+        )
+    };
+
+    // The provider resumed under the durable permit but returned the wrong handle.
+    assert_eq!(
+        attempt().await.unwrap_err().to_string(),
+        AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).to_string(),
+    );
+    assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(adapter.runtime_status_reads.load(Ordering::SeqCst), 0);
+    assert!(store
+        .read_revive_resume_replay(&ctx)
+        .await
+        .unwrap()
+        .is_some());
+
+    assert_eq!(
+        store
+            .confirm_revive_batch_dispatch(&ctx, &reviving, &handle, &status, &"a".repeat(64), &[])
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    let mut inspection = layer3_adapter::RuntimeInspection {
+        observation: layer3_adapter::RuntimeObservation {
+            sandbox_id: reviving.id.to_string(),
+            generation: source.provision_generation.unwrap(),
+            handle: handle.clone(),
+            image_sha256: "fixture-image".into(),
+            spec_fingerprint: "fixture-spec".into(),
+            runtime_contract: layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+            lifecycle: layer3_adapter::RuntimeLifecycle {
+                state: "Running".into(),
+                reason: None,
+            },
+        },
+        status: Some(status.clone()),
+    };
+    assert_ne!(inspection.observation.generation, ctx.runtime_generation);
+    for inspected_status in [Some(status.clone()), None] {
+        inspection.status = inspected_status;
+        *adapter.revive_inspection.lock().unwrap() = Some(inspection.clone());
+        assert_eq!(
+            attempt().await.unwrap_err().to_string(),
+            AdapterError::Rejected("retained runtime identity changed".into()).to_string(),
+        );
+        assert_eq!(adapter.runtime_status_reads.load(Ordering::SeqCst), 0);
+    }
+
+    inspection.observation.generation = ctx.runtime_generation;
+    *adapter.revive_inspection.lock().unwrap() = Some(inspection);
+    assert_eq!(attempt().await.unwrap(), (handle, status));
+    assert_eq!(adapter.runtime_status_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 1);
+    client.database(&name).drop().await.unwrap();
+}

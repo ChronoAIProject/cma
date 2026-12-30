@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::{
     revive::{resume_retained, RetainedRevivePort},
-    revive_rules::{revive_boot_allowed, ReviveBoot},
+    revive_rules::{revive_boot_allowed, revive_inspection_matches, ReviveBoot, ReviveInspection},
 };
+use cma_sandbox_ops::worker::lifecycle::reopen_rules::reopen_handle_matches;
 pub(super) use cma_sandbox_ops::worker::lifecycle::revive::retained_revive_successor;
 use cma_sandbox_ops::worker::lifecycle::revive::{
     admits_successor, revive_authority_matches, select_recorded_image, stopped_predecessor_matches,
@@ -67,15 +68,22 @@ impl RetainedRevivePort for ReviveEffects<'_> {
         let Some(inspected) = adapter.inspect_runtime(successor).await? else {
             return Err(AdapterError::Unavailable("retained runtime not observed".into()).into());
         };
-        let handle = inspected.observation.handle;
-        if handle != self.previous.handle
-            || handle.0 != *runtime_id
-            || inspected.observation.generation != self.generation
-            || inspected.observation.sandbox_id != self.sandbox.id.as_str()
-            || !inspected.observation.lifecycle.is_running()
-        {
+        let observed = inspected.observation;
+        if !revive_inspection_matches(
+            self.previous.handle.as_str(),
+            runtime_id,
+            self.sandbox.id.as_str(),
+            self.generation,
+            ReviveInspection {
+                handle: observed.handle.as_str(),
+                sandbox: &observed.sandbox_id,
+                generation: observed.generation,
+                running: observed.lifecycle.is_running(),
+            },
+        ) {
             return Err(AdapterError::Rejected("retained runtime identity changed".into()).into());
         }
+        let handle = observed.handle;
         let status = match inspected.status {
             Some(status) => status,
             None => adapter.runtime_status(&handle).await?,
@@ -115,7 +123,7 @@ impl RetainedRevivePort for ReviveEffects<'_> {
         let handle = adapter
             .resume_runtime_with_permit(&self.previous, &successor, &permit)
             .await?;
-        if handle != self.previous.handle {
+        if !reopen_handle_matches(self.previous.handle.as_str(), handle.as_str()) {
             return Err(
                 AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into(),
             );
