@@ -71,3 +71,29 @@ pub fn turn_allows(closed: bool, timeout: bool, after: u64, current: u64) -> boo
         !timeout
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct Identity<'a> {
+    pub agent: &'a str,
+    pub created_at: &'a str,
+    pub creation_identity: &'a str,
+    pub creation_fingerprint: &'a str,
+    pub next_fence: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExpectedIdentity<'a>(pub Identity<'a>);
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StoredIdentity<'a>(pub Identity<'a>);
+
+// Rule — Checkpoint replay belongs to the same creation of the Agent and its same next work fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_identity_rule(expected, stored, result)))]
+pub fn identity_matches(expected: ExpectedIdentity<'_>, stored: StoredIdentity<'_>) -> bool {
+    expected.0.agent == stored.0.agent
+        && expected.0.created_at == stored.0.created_at
+        && expected.0.creation_identity == stored.0.creation_identity
+        && expected.0.creation_fingerprint == stored.0.creation_fingerprint
+        && expected.0.next_fence == stored.0.next_fence
+}

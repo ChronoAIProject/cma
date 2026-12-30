@@ -52,4 +52,19 @@ verus! {
         assert(exact);
         if turn_allows(closed, timeout, after, current) { assert((closed ==> after == current) && (!closed ==> !timeout)); }
     }
+
+    fn creation(expected: ExpectedIdentity, stored: StoredIdentity) {
+        let saved = Identity {agent: "agt", created_at: "created", creation_identity: "origin", creation_fingerprint: "creation", next_fence: 5};
+        let later = Identity {next_fence: 6, ..saved};
+        let stale = identity_matches(ExpectedIdentity(saved), StoredIdentity(later));
+        assert(!stale); // checks checkpoint_identity_rule with conversation_checkpoint_replay_client::creation in conversation_checkpoint_replay::replay_requires_the_same_agent_creation_and_next_fence
+        let exact = identity_matches(ExpectedIdentity(saved), StoredIdentity(saved));
+        assert(exact);
+        let a = expected.0;
+        let b = stored.0;
+        if identity_matches(expected, stored) {
+            assert(a.agent@ == b.agent@ && a.created_at@ == b.created_at@ && a.next_fence == b.next_fence);
+        }
+    }
+
 }

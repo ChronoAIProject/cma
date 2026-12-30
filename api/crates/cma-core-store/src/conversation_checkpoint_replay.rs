@@ -8,7 +8,7 @@ use mongodb::bson::{doc, Bson, Document};
 
 pub mod rules;
 
-use rules::{Lease, Replay};
+use rules::{ExpectedIdentity, Identity, Lease, Replay, StoredIdentity};
 
 pub const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
 
@@ -64,12 +64,10 @@ pub fn require_checkpoint_replay(
         lease,
         expected.operation_fence(),
         expected.operation_lease().is_some(),
-    ) || expected.id != actual.id
-        || expected.created_at != actual.created_at
-        || expected.creation_key != actual.creation_key
-        || expected.creation_fingerprint != actual.creation_fingerprint
-        || expected.work.next_fence != actual.work.next_fence
-        || expected.status != actual.status
+    ) || !rules::identity_matches(
+        ExpectedIdentity(identity(expected)),
+        StoredIdentity(identity(actual)),
+    ) || expected.status != actual.status
         || !rules::status_allows(
             actual.status.is_live(),
             authority.capacity,
@@ -97,6 +95,17 @@ pub fn require_checkpoint_replay(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
+}
+
+// formal: no decision — Borrow the original Agent incarnation and next-fence fields.
+fn identity(agent: &Agent) -> Identity<'_> {
+    Identity {
+        agent: agent.id.as_str(),
+        created_at: &agent.created_at,
+        creation_identity: &agent.creation_key,
+        creation_fingerprint: &agent.creation_fingerprint,
+        next_fence: agent.work.next_fence,
+    }
 }
 
 // formal: core — Project the retained checkpoint evidence through the replay decision. | conversation_checkpoint_replay::rules::replay

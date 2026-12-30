@@ -58,3 +58,32 @@ fn open_timeout_and_mismatched_closed_head_refuse_replay() {
     assert!(!turn_allows(false, true, 8, 8));
     assert!(turn_allows(false, false, 7, 8));
 }
+
+#[test]
+fn replay_requires_the_same_agent_creation_and_next_fence() {
+    let saved = Identity {
+        agent: "agt",
+        created_at: "created",
+        creation_identity: "origin",
+        creation_fingerprint: "creation",
+        next_fence: 5,
+    };
+    assert!(identity_matches(
+        ExpectedIdentity(saved),
+        StoredIdentity(saved)
+    ));
+    assert!(!identity_matches(
+        ExpectedIdentity(saved),
+        StoredIdentity(Identity {
+            next_fence: 6,
+            ..saved
+        })
+    ));
+    assert!(!identity_matches(
+        ExpectedIdentity(saved),
+        StoredIdentity(Identity {
+            created_at: "recreated",
+            ..saved
+        })
+    ));
+}

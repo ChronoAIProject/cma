@@ -32,4 +32,13 @@ verus! {
     pub open spec fn checkpoint_turn_rule(closed: bool, timeout: bool, after: u64, current: u64, result: bool) -> bool {
         !result <==> ((!closed && timeout) || (closed && after != current))
     }
+
+    pub open spec fn checkpoint_identity_value(agent: Identity) -> (Seq<char>, Seq<char>, Seq<char>, Seq<char>, u64) {
+        (agent.agent@, agent.created_at@, agent.creation_identity@, agent.creation_fingerprint@, agent.next_fence)
+    }
+
+    pub open spec fn checkpoint_identity_rule(expected: ExpectedIdentity, stored: StoredIdentity, result: bool) -> bool {
+        result == (checkpoint_identity_value(expected.0) == checkpoint_identity_value(stored.0))
+    }
+
 }

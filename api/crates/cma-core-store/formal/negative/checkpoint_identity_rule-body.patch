@@ -1,0 +1,6 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -97,3 +97,2 @@
+         && expected.0.creation_fingerprint == stored.0.creation_fingerprint
+-        && expected.0.next_fence == stored.0.next_fence
+ }
