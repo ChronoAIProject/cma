@@ -1,5 +1,7 @@
 use super::*;
+use crate::store::agent_log_segments::FORMAT;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use mongodb::bson::doc;
 use mongodb::ClientSession;
 
 #[path = "writer_test_fixture.rs"]

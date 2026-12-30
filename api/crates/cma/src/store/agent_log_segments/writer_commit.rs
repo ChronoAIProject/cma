@@ -31,13 +31,7 @@ pub(in crate::store) struct PublicationInput<'a> {
     pub result_digest: Binary,
 }
 
-pub(in crate::store) struct AggregateUpdate {
-    /// Existing validated domain/lease predicate; publication adds source guards.
-    pub filter: Document,
-    /// `agent_replacement_fields(next)` plus caller-owned checkpoint/domain fields.
-    /// Omit segment/schema/integrity fields; publication owns those and last_seq.
-    pub fields: Document,
-}
+pub(in crate::store) use cma_core_store::agent_log_storage::publication_cas::AggregateUpdate;
 
 pub(in crate::store) struct PreparedPublication {
     transaction: TransactionIdentity,
