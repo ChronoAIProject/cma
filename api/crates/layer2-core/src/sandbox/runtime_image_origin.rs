@@ -4,13 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
 use cma_sandbox_domain::released_lane::ReleasedLane;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxRuntimeImageOrigin {
-    ManagedDesktop,
-    ManagedMachine,
-    UserSelected,
-}
+pub use super::retained_runtime_migration::SandboxRuntimeImageOrigin;
 
 impl Sandbox {
     pub fn trigger_machine_image(&self) -> Option<&str> {

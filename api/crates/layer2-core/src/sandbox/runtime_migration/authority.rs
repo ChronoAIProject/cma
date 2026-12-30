@@ -32,19 +32,7 @@ pub struct RuntimeMigrationPolicy {
     pub qualified_sources: Vec<RuntimeActivitySourceContext>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeMigrationIdentity {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub revision: u64,
-    pub profile_id: SandboxProfileId,
-    pub profile_revision: u32,
-    pub profile_digest: String,
-    pub home: HomeVolumeAttachment,
-    pub runtime: Option<RuntimeBinding>,
-    pub effective_image: String,
-}
+pub use crate::sandbox::retained_runtime_migration::RuntimeMigrationIdentity;
 
 impl RuntimeMigrationIdentity {
     pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxStoreError> {

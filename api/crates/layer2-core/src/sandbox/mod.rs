@@ -219,6 +219,7 @@ pub use retained_runtime_transition::{
     next_replacement_runtime_generation, RetainedRuntimePolicyBinding, RetainedRuntimeTransition,
     RetainedRuntimeTransitionRequest,
 };
+mod retained_runtime_migration;
 mod runtime_image_origin;
 pub use runtime_image_origin::SandboxRuntimeImageOrigin;
 mod runtime_update;

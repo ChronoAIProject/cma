@@ -9,41 +9,9 @@ mod admission;
 mod recovery;
 mod validation;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCustomRuntimeOrigin {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub profile_id: SandboxProfileId,
-    pub profile_revision: u32,
-    pub profile_digest: String,
-    pub profile_image: String,
-    pub home: HomeVolumeAttachment,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCustomRuntimeMigration {
-    pub request_key: String,
-    pub expected_revision: u64,
-    pub expected_image: String,
-    pub target_image: String,
-    pub origin: SandboxCustomRuntimeOrigin,
-}
-
-/// The published pin changes only with verified lifecycle publication. The last
-/// request remains after completion so a lost admission ACK cannot enqueue again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCustomRuntimeState {
-    pub effective_image: String,
-    pub migration: SandboxCustomRuntimeMigration,
-    pub source_generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admission_basis: Option<Box<super::store::RuntimeMigrationAdmissionBasis>>,
-}
+pub use super::retained_runtime_migration::{
+    SandboxCustomRuntimeMigration, SandboxCustomRuntimeOrigin, SandboxCustomRuntimeState,
+};
 
 impl SandboxCustomRuntimeOrigin {
     pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxModelError> {
