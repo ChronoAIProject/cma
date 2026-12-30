@@ -433,14 +433,19 @@ pub fn check_protected_model_payload_rule(payload: &[u8], proxy: &[u8], offset: 
     assert(result); // checks protected_model_payload_rule with check_protected_model_payload_rule in protected_model_payload_rule
 }
 
-pub fn check_suggestion_request_body_rule(over_limit: &[u8])
-    requires over_limit@.len() == 20_481,
+pub fn check_suggestion_request_body_rule(over_limit: &[u8], token: &[u8])
+    requires over_limit@.len() == 20_481, token@.len() == 1,
 {
     let oversized = suggestion_request_body_allowed(over_limit, &[], None);
     assert(!oversized); // checks suggestion_request_body_rule with check_suggestion_request_body_rule in suggestion_request_body_rule
-    let exact = suggestion_request_body_allowed(b"owner text", b"bearer", Some(b"proxy"));
-    assert(exact);
-    let reflected = suggestion_request_body_allowed(b"owner proxy", b"bearer", Some(b"proxy"));
+    let empty = suggestion_request_body_allowed(&[], token, Some(token));
+    assert(empty);
+    proof {
+        assert forall|i: int| 0 <= i < token@.len()
+            implies #[trigger] token@[i] == token@[i] by {};
+        assert(matching_window(token@, token@, 0));
+    }
+    let reflected = suggestion_request_body_allowed(token, &[], Some(token));
     assert(!reflected);
 }
 
