@@ -19,7 +19,7 @@ pub const SANDBOX_OWNER_WATERMARK_PATH: &str = "/runtime/manager-ownership/water
 pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
 mod sandbox_receiver_lease;
 #[cfg(verus_keep_ghost)]
-pub use sandbox_receiver_lease::{sandbox_receiver_lease_ms, sandbox_receiver_offer_rule};
+include!("owner_protocol/receiver_lease_exports_spec.rs");
 pub use sandbox_receiver_lease::{
     sandbox_receiver_offer, SandboxReceiverLease, SANDBOX_RECEIVER_LEASE_MS,
     SANDBOX_STARTUP_RECEIVER_HEADER, SANDBOX_STARTUP_RECEIVER_LEASE_MS,
