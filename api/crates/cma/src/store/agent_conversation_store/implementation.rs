@@ -1,3 +1,4 @@
+use cma_core_store::conversation_message_store;
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 
@@ -56,14 +57,14 @@ impl AgentConversationStore for MongoSandboxStore {
         &self,
         id: &AgentId,
     ) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
-        checkpoint::load_snapshot(self, id).await
+        conversation_message_store::load_snapshot(&self.agents, id, read_agent).await
     }
 
     async fn agent_message_checkpoint(
         &self,
         id: &AgentId,
     ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-        checkpoint::load(self, id).await
+        conversation_message_store::load_checkpoint(&self.agents, id, read_agent).await
     }
 
     async fn commit_agent_reopen_update(
@@ -92,13 +93,14 @@ impl AgentConversationStore for MongoSandboxStore {
         next: AgentMessageCheckpoint,
         mutation: Option<AgentConversationMutation>,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
-        checkpoint::commit(
-            self,
+        conversation_message_store::commit_live(
             current,
             previous,
             next,
             mutation,
-            checkpoint::Authority::Live,
+            |current, previous, next, mutation, authority| {
+                checkpoint::commit(self, current, previous, next, mutation, authority)
+            },
         )
         .await
     }

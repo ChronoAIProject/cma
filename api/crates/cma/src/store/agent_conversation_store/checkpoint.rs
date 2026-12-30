@@ -17,13 +17,13 @@ use crate::telemetry::agent_output::terminal::{
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
-pub(in crate::store) use super::checkpoint_entry::Authority;
-pub(super) use super::checkpoint_entry::{load, load_snapshot};
+use cma_core_store::conversation_message_store;
+pub(in crate::store) use cma_core_store::conversation_message_store::Authority;
 
+pub(super) use cma_core_store::conversation_checkpoint_storage::LEASE_FIELD;
 pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
     carry_fields, read, reopened_stream, set_field, Publication, FIELD,
 };
-pub(super) use cma_core_store::conversation_checkpoint_storage::LEASE_FIELD;
 
 pub(in crate::store) fn finish_published_text(
     row: &Document,
@@ -92,21 +92,20 @@ async fn commit_inner(
     if let Some(mutation) = &mutation {
         ensure_append_batch_size(mutation.agent_logs.len())?;
     }
+    let plan = conversation_message_store::plan(&authority, mutation.is_some());
     let acquire = || async {
         let writer = store.agent_writes.lock(&current.id).await;
-        let platform = match &mutation {
-            Some(mutation) => store.conversation_platform_guard(mutation).await,
-            None => None,
+        let platform = match (plan.platform_lock, &mutation) {
+            (true, Some(mutation)) => store.conversation_platform_guard(mutation).await,
+            _ => None,
         };
         (writer, platform)
     };
     let mut preflight = Some(acquire().await);
-    let adoption = match (&authority, mutation.as_ref()) {
-        (Authority::Live, Some(mutation)) => {
-            Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
-                .await
-                .map_err(before_commit)?
-        }
+    let adoption = match (plan.prepare_adoption, mutation.as_ref()) {
+        (true, Some(mutation)) => Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
+            .await
+            .map_err(before_commit)?,
         _ => None,
     };
     let member = owner
@@ -257,13 +256,12 @@ async fn commit_inner(
                     _ => None,
                 };
                 let observed = commit_is_observed();
-                let expected =
-                    (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
-                        mutation
-                            .as_ref()
-                            .map_or(&current, |mutation| &mutation.agent)
-                            .clone()
-                    });
+                let expected = plan.expect_agent_on_readback.then(|| {
+                    mutation
+                        .as_ref()
+                        .map_or(&current, |mutation| &mutation.agent)
+                        .clone()
+                });
                 let reanchor = mutation.is_none()
                     && previous
                         .as_ref()

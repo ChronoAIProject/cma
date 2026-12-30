@@ -1,0 +1,7 @@
+--- a/src/conversation_message_store/rules_spec.rs
++++ b/src/conversation_message_store/rules_spec.rs
+@@ -8,3 +8,3 @@
+             Some((agent, checkpoint)) => row == Some(agent.0) && row == Some(checkpoint.0),
+-            None => row.is_none(),
++            None => true,
+         }

@@ -1,0 +1,7 @@
+--- a/src/conversation_message_store/rules.rs
++++ b/src/conversation_message_store/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn snapshot_key(id: &str) -> (&'static str, &str) {
+-    ("_id", id)
++    ("agent_id", id)
+ }
