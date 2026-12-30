@@ -1,5 +1,4 @@
 use cma_documents::{deliverable_reference as types, media};
-mod path_policy;
 mod runtime;
 mod task_receipts;
 pub use types::{

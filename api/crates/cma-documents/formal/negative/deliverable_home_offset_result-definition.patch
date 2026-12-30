@@ -1,0 +1,7 @@
+--- a/src/deliverable_path_policy_spec.rs
++++ b/src/deliverable_path_policy_spec.rs
+@@ -9,3 +9,3 @@
+         && crate::rules::is_prefix(path, b"/home/"@);
+-    result == if home { Some(6) } else { None }
++    !home ==> result == None
+ }

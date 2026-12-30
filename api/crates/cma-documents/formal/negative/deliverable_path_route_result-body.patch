@@ -1,0 +1,7 @@
+--- a/src/deliverable_path_policy.rs
++++ b/src/deliverable_path_policy.rs
+@@ -46,3 +46,3 @@
+     } else if byte_prefix(path, b"./") {
+-        DeliverablePathRoute::Relative(2)
++        DeliverablePathRoute::Relative(0)
+     } else {

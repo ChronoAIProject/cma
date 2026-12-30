@@ -1,10 +1,10 @@
-use super::path_policy::{
-    deliverable_fallback, deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
-};
 use super::*;
 use crate::sandbox::agent_access::AgentAccessError;
 use crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator;
 use crate::{Authorization, Capability};
+use cma_documents::deliverable_path_policy::{
+    deliverable_fallback, deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
+};
 
 impl AnswerDeliverableService {
     pub async fn describe_for_agent(
@@ -74,6 +74,7 @@ impl AnswerDeliverableService {
     /// An existing path relative to /home wins when both candidates exist.
     /// Every candidate stays within the Agent's own home and authority, and the
     /// verified reference records the resolved path.
+    // formal: blocked — Self::describe awaits authorized runtime file I/O. The proved route and fallback require the original ASCII prefix and the observed first read result.
     async fn describe_agent_file(
         &self,
         access: &DeliverableAccess<'_>,
@@ -84,19 +85,23 @@ impl AnswerDeliverableService {
         use crate::sandbox::workspace::SANDBOX_HOME;
         let live = |path: String| DeliverableResource::LiveFile { path };
         let root = SANDBOX_HOME.trim_end_matches('/');
-        let relative = match deliverable_path_route(path, SANDBOX_HOME, root) {
-            DeliverablePathRoute::RefuseRoot => {
-                return Err(DeliverableError::File(AgentFileError::Invalid));
-            }
-            DeliverablePathRoute::HomeRelative(offset) => {
-                return Box::pin(self.describe(access, agent, live(path[offset..].to_owned())))
-                    .await;
-            }
-            DeliverablePathRoute::Relative(offset) => &path[offset..],
-        };
+        let relative =
+            match deliverable_path_route(path.as_bytes(), SANDBOX_HOME.as_bytes(), root.as_bytes())
+            {
+                DeliverablePathRoute::RefuseRoot => {
+                    return Err(DeliverableError::File(AgentFileError::Invalid));
+                }
+                DeliverablePathRoute::HomeRelative(offset) => {
+                    return Box::pin(self.describe(access, agent, live(path[offset..].to_owned())))
+                        .await;
+                }
+                DeliverablePathRoute::Relative(offset) => &path[offset..],
+            };
         // Each candidate read can hold substantial verification state while pending.
         let first = Box::pin(self.describe(access, agent, live(relative.to_owned()))).await;
-        let Some(offset) = deliverable_home_offset(&worktree.path, SANDBOX_HOME) else {
+        let Some(offset) =
+            deliverable_home_offset(worktree.path.as_bytes(), SANDBOX_HOME.as_bytes())
+        else {
             return first;
         };
         let prefix = &worktree.path[offset..];
@@ -104,7 +109,7 @@ impl AnswerDeliverableService {
             &first,
             Err(DeliverableError::File(AgentFileError::NotFound))
         );
-        if deliverable_fallback(relative, Some(prefix), not_found) {
+        if deliverable_fallback(relative.as_bytes(), Some(prefix.as_bytes()), not_found) {
             Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
         } else {
             first

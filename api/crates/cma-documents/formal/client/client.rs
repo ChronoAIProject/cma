@@ -2554,4 +2554,37 @@ pub fn check_artifact_capacity() {
     let maximum = has_artifact_capacity(u64::MAX);
     assert(last_slot && !full && !maximum); // checks artifact_capacity_result with check_artifact_capacity in artifact_capacity_refuses_new_content_at_256
 }
+
+pub fn check_deliverable_home_offset() {
+    use crate::deliverable_path_policy::deliverable_home_offset;
+    let sandbox_home = b"/home/cma/";
+    let accepted = deliverable_home_offset(b"/home/cma/file", sandbox_home);
+    let sibling = deliverable_home_offset(b"/home/cma-other/file", sandbox_home);
+    let outside = deliverable_home_offset(b"/other/project/file", b"/other/project/");
+    assert(accepted == Some(6) && sibling == None && outside == None); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
+}
+
+pub fn check_deliverable_path_route() {
+    use crate::deliverable_path_policy::{deliverable_path_route, DeliverablePathRoute};
+    let home = b"/home/cma/";
+    let root = b"/home/cma";
+    let rejected = deliverable_path_route(root, home, root);
+    let absolute = deliverable_path_route(b"/home/cma/file", home, root);
+    let dot_relative = deliverable_path_route(b"./file", home, root);
+    let relative = deliverable_path_route(b"file", home, root);
+    assert(rejected == DeliverablePathRoute::RefuseRoot
+        && absolute == DeliverablePathRoute::HomeRelative(6)
+        && dot_relative == DeliverablePathRoute::Relative(2)
+        && relative == DeliverablePathRoute::Relative(0)); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
+}
+
+pub fn check_deliverable_fallback() {
+    use crate::deliverable_path_policy::deliverable_fallback;
+    let prefix: Option<&[u8]> = Some(b"cwd");
+    let missing = deliverable_fallback(b"file", prefix, true);
+    let other_error = deliverable_fallback(b"file", prefix, false);
+    let canonical = deliverable_fallback(b"cwd/file", prefix, true);
+    let unrelated = deliverable_fallback(b"cwd-other/file", prefix, true);
+    assert(missing && !other_error && !canonical && unrelated); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+}
 }
