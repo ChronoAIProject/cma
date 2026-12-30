@@ -15,8 +15,10 @@ pub fn check_takeover_read(operation: MajorOpKind, target: TakeoverTarget) {
     let unsupported = takeover_read(MajorOpKind::CreateWorkspace, TakeoverTarget::AgentSlot);
     assert(unsupported is NoReceiver);
     let cold = TakeoverTarget::Allocation { claim_present: false, controller_present: false };
-    assert(takeover_read(MajorOpKind::ProvisionSandbox, cold) is ColdCreate);
-    assert(takeover_read(MajorOpKind::ClaimPreparedSandbox, cold) is AllocatedCreate);
+    let provision = takeover_read(MajorOpKind::ProvisionSandbox, cold);
+    assert(provision is ColdCreate);
+    let prepared = takeover_read(MajorOpKind::ClaimPreparedSandbox, cold);
+    assert(prepared is AllocatedCreate);
     let result = takeover_read(operation, target);
     assert(operation is ReviveSandbox ==> result is Revive);
     assert(!(operation is ReviveSandbox) && target is RetainedRuntime ==> result is Retained);
