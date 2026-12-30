@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver_maintenance::*;
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{ownership::OwnershipError, status::AgentStatus};
 
 verus! {
 
@@ -52,6 +52,24 @@ pub fn check_cooperative_handoff(active: usize, turn: Option<u64>) {
     assert(!idle);
     let blocked = cooperative_handoff_blocked(active, turn);
     assert(blocked <==> active > 0 || turn is Some);
+}
+
+pub fn check_maintenance_failure_needs_expiry(error: &OwnershipError) {
+    let sample = maintenance_failure_needs_expiry(error);
+    assert(sample <==> *error is Unavailable); // checks maintenance_failure_needs_expiry_result with check_maintenance_failure_needs_expiry in receiver_maintenance::maintenance_failure_samples_expiry_only_for_unavailability
+    let stale = maintenance_failure_needs_expiry(&OwnershipError::Stale);
+    assert(!stale);
+}
+
+pub fn check_maintenance_failure_after_expiry(error: OwnershipError, expired: bool, detail: String) {
+    let ghost original = error;
+    let reported = maintenance_failure_after_expiry(error, expired);
+    assert(reported == if expired && original is Unavailable { OwnershipError::Stale } else { original }); // checks maintenance_failure_after_expiry_result with check_maintenance_failure_after_expiry in receiver_maintenance::maintenance_failure_samples_expiry_only_for_unavailability
+    let ghost expected_detail = detail;
+    let live = maintenance_failure_after_expiry(OwnershipError::Unavailable(detail), false);
+    assert(live == OwnershipError::Unavailable(expected_detail));
+    let incompatible = maintenance_failure_after_expiry(OwnershipError::IncompatibleProtocol, true);
+    assert(incompatible == OwnershipError::IncompatibleProtocol);
 }
 
 pub fn check_membership_refresh<Failure>(evidence: MembershipRefresh<Failure>) {

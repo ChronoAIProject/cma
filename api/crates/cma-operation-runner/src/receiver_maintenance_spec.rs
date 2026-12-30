@@ -38,6 +38,22 @@ pub open spec fn cooperative_handoff_blocked_result(
     !result <==> active_work_count == 0 && active_turn is None
 }
 
+pub open spec fn maintenance_failure_needs_expiry_result(
+    error: &OwnershipError, result: bool,
+) -> bool {
+    result <==> *error is Unavailable
+}
+
+pub open spec fn maintenance_failure_after_expiry_result(
+    error: &OwnershipError, expired: bool, result: &OwnershipError,
+) -> bool {
+    if expired && *error is Unavailable {
+        *result == OwnershipError::Stale
+    } else {
+        result == error
+    }
+}
+
 pub open spec fn membership_refresh_result<Failure>(
     evidence: MembershipRefresh<Failure>, result: MembershipRefreshAction<Failure>,
 ) -> bool {

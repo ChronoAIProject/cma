@@ -113,6 +113,34 @@ pub fn cooperative_handoff_blocked(active_work_count: usize, active_turn: Option
     active_work_count != 0 || active_turn.is_some()
 }
 
+/// Rule — Only an unavailable store result needs a membership-expiry sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_failure_needs_expiry_result(error, result)))]
+pub fn maintenance_failure_needs_expiry(error: &OwnershipError) -> bool {
+    matches!(error, OwnershipError::Unavailable(_))
+}
+
+/// Rule — Expired membership turns an unavailable store result into stale authority. Preserve every other error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_failure_after_expiry_result(&error, expired, &result)))]
+pub fn maintenance_failure_after_expiry(error: OwnershipError, expired: bool) -> OwnershipError {
+    if expired && maintenance_failure_needs_expiry(&error) {
+        OwnershipError::Stale
+    } else {
+        error
+    }
+}
+
+// formal: blocked — Sample the caller's membership clock only when maintenance_failure_needs_expiry requests it, then apply maintenance_failure_after_expiry. | receiver_maintenance::maintenance_failure_samples_expiry_only_for_unavailability
+pub fn observe_maintenance_failure(
+    error: OwnershipError,
+    membership_expired: impl FnOnce() -> bool,
+) -> OwnershipError {
+    if maintenance_failure_needs_expiry(&error) {
+        maintenance_failure_after_expiry(error, membership_expired())
+    } else {
+        error
+    }
+}
+
 /// Evidence from refreshing the membership view used for receiver routing.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

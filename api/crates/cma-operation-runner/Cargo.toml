@@ -2053,6 +2053,9 @@ items = [
     "receiver_maintenance::cooperative_handoff_blocked",
     "receiver_maintenance::inactive_retirement_eligible",
     "receiver_maintenance::inactive_retirement_observation",
+    "receiver_maintenance::maintenance_failure_after_expiry",
+    "receiver_maintenance::maintenance_failure_needs_expiry",
+    "receiver_maintenance::observe_maintenance_failure",
     "receiver_maintenance::receiver_maintenance_plan",
     "receiver_maintenance::run_receiver_maintenance",
 ]

@@ -1,6 +1,7 @@
 use cma_operation_runner::receiver_maintenance::{
     cooperative_handoff_blocked, inactive_retirement_eligible, inactive_retirement_observation,
-    membership_refresh_action, receiver_maintenance_plan, run_receiver_maintenance, MembershipRefresh,
+    membership_refresh_action, observe_maintenance_failure, receiver_maintenance_plan,
+    run_receiver_maintenance, MembershipRefresh,
     MembershipRefreshAction, ReceiverMaintenancePlan, ReceiverMaintenanceStep, ReceiverMaintenanceStep::*,
     ReceiverRetirementFacts,
 };
@@ -76,6 +77,29 @@ fn cooperative_handoff_waits_for_both_work_sources() {
     assert!(cooperative_handoff_blocked(1, None));
     assert!(cooperative_handoff_blocked(0, Some(7)));
     assert!(cooperative_handoff_blocked(1, Some(7)));
+}
+
+#[test]
+fn maintenance_failure_samples_expiry_only_for_unavailability() {
+    use std::cell::Cell;
+    use OwnershipError::*;
+
+    let unavailable = Unavailable("member write timed out".into());
+    for (error, expired, expected_samples, expected) in [
+        (unavailable.clone(), false, 1, unavailable.clone()),
+        (unavailable, true, 1, Stale),
+        (Stale, true, 0, Stale),
+        (IncompatibleProtocol, true, 0, IncompatibleProtocol),
+        (Invalid("member row".into()), true, 0, Invalid("member row".into())),
+    ] {
+        let samples = Cell::new(0);
+        let reported = observe_maintenance_failure(error, || {
+            samples.set(samples.get() + 1);
+            expired
+        });
+        assert_eq!(samples.get(), expected_samples);
+        assert_eq!(reported, expected);
+    }
 }
 
 #[test]

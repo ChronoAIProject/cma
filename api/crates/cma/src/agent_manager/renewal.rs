@@ -1,7 +1,7 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
 use super::*;
 use cma_operation_runner::receiver_maintenance::{
-    membership_refresh_action, MembershipRefresh, MembershipRefreshAction,
+    membership_refresh_action, observe_maintenance_failure, MembershipRefresh, MembershipRefreshAction,
 };
 use layer2_core::agent_ownership::{
     Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS,
@@ -120,12 +120,7 @@ where
         // must report lost ownership once the local lease no longer permits work.
         let failure = |error| RenewalFailure {
             phase: "ownership_maintenance",
-            error: match error {
-                OwnershipError::Unavailable(_) if coordinator.membership_expired() => {
-                    OwnershipError::Stale
-                }
-                error => error,
-            },
+            error: observe_maintenance_failure(error, || coordinator.membership_expired()),
         };
         if coordinator.contains_failures() {
             let mut next_at = Instant::now() + period;
