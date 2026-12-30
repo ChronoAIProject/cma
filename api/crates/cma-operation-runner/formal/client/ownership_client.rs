@@ -329,4 +329,46 @@ pub fn check_heartbeat_episode_start(retained: bool, generation: u64) {
     assert(action matches HeartbeatEpisodeStart::Start(next) ==> next as int == generation as int + 1);
 }
 
+pub fn check_authority_signal(observation: AuthorityObservation<u64, u64>, signal: AuthoritySignal<u64>) {
+    let expired = authority_signal_action(
+        AuthorityObservation::Live { until: 12u64, heartbeat_mark: Some(3u64), deadline_reached: true },
+        AuthoritySignal::CancelReceiver(7u64),
+    );
+    assert(expired == (AuthoritySignalAction::Expire { until: 12, heartbeat_mark: Some(3) })); // checks authority_signal_result with check_authority_signal in ownership::expiry_wins_over_authority_signals
+    let closed = authority_signal_action(
+        AuthorityObservation::<u64, u64>::Closed, AuthoritySignal::Revoke(7u64),
+    );
+    assert(closed is Keep);
+    let action = authority_signal_action(observation, signal);
+    assert(action is AlreadyCancelled <==> observation is ReceiverCancelled && signal is CancelReceiver);
+    assert(action matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
+        observation matches AuthorityObservation::Live { until: previous, heartbeat_mark: mark, deadline_reached: true }
+        && until == previous && heartbeat_mark == mark);
+    assert(action matches AuthoritySignalAction::CancelReceiver { until, reason } ==>
+        observation matches AuthorityObservation::Live { until: previous, deadline_reached: false, .. }
+        && until == previous && signal == AuthoritySignal::CancelReceiver(reason));
+}
+
+pub fn check_authority_retirement(state: AuthorityRetirementState, intent: u64) {
+    let expired = authority_retirement(AuthorityRetirementState::Expired, 9u64);
+    assert(expired is Refuse); // checks authority_retirement_result with check_authority_retirement in ownership::authority_retirement_preserves_existing_custody
+    let new = authority_retirement(AuthorityRetirementState::Live, 9u64);
+    assert(new == AuthorityRetirement::Start(9));
+    let retained = authority_retirement(AuthorityRetirementState::RetryExpired, 9u64);
+    assert(retained is Continue);
+    let action = authority_retirement(state, intent);
+    assert(action is Refuse <==> state is Expired || state is Revoked);
+    assert(action matches AuthorityRetirement::Start(requested) ==> state is Live && requested == intent);
+}
+
+pub fn check_retry_expiry_mark(generation: u64, evidence: Option<RetryExpiryEvidence<u64>>) {
+    let old_deadline = retry_expiry_mark(2, Some(RetryExpiryEvidence { generation: 2, deadline_matches: false, mark: 14u64 }));
+    assert(old_deadline is None); // checks retry_expiry_mark_result with check_retry_expiry_mark in ownership::retry_expiry_requires_generation_and_deadline
+    let exact = retry_expiry_mark(2, Some(RetryExpiryEvidence { generation: 2, deadline_matches: true, mark: 14u64 }));
+    assert(exact == Some(14));
+    let received = retry_expiry_mark(generation, evidence);
+    assert(received is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_matches));
+    assert(received matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark);
+}
+
 }

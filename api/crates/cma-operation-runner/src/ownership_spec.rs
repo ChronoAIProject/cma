@@ -231,4 +231,42 @@ pub open spec fn heartbeat_episode_start_result(
     &&& (result matches HeartbeatEpisodeStart::Start(next) ==> next as int == generation as int + 1)
 }
 
+pub open spec fn authority_signal_result<Deadline, Mark, Reason>(
+    observation: AuthorityObservation<Deadline, Mark>, signal: AuthoritySignal<Reason>,
+    result: AuthoritySignalAction<Deadline, Mark, Reason>,
+) -> bool {
+    let expired = observation matches AuthorityObservation::Live { deadline_reached: true, .. };
+    let live = observation is Live && !expired;
+    let repeat = observation is ReceiverCancelled && signal is CancelReceiver;
+    &&& (result is Expire <==> expired)
+    &&& (result matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
+        observation matches AuthorityObservation::Live { until: original, heartbeat_mark: mark, .. }
+        && (until, heartbeat_mark) == (original, mark))
+    &&& (result is Revoke <==> live && signal is Revoke)
+    &&& (result matches AuthoritySignalAction::Revoke(reason) ==> signal == AuthoritySignal::Revoke(reason))
+    &&& (result is CancelReceiver <==> live && signal is CancelReceiver)
+    &&& (result matches AuthoritySignalAction::CancelReceiver { until, reason } ==>
+        observation matches AuthorityObservation::Live { until: original, .. }
+        && until == original && signal == AuthoritySignal::CancelReceiver(reason))
+    &&& (result is AlreadyCancelled <==> repeat)
+    &&& (result is Keep <==> !expired && !repeat && (!live || signal is Observe))
+}
+
+pub open spec fn authority_retirement_result<Intent>(
+    state: AuthorityRetirementState, intent: Intent, result: AuthorityRetirement<Intent>,
+) -> bool {
+    let retain = state is ReceiverCancelled || state is Retiring || state is RetryExpired || state is Unpublished;
+    &&& (result is Continue <==> retain)
+    &&& (result is Refuse <==> state is Expired || state is Revoked)
+    &&& (result is Start <==> state is Live)
+    &&& (result matches AuthorityRetirement::Start(requested) ==> requested == intent)
+}
+
+pub open spec fn retry_expiry_mark_result<Mark>(
+    generation: u64, evidence: Option<RetryExpiryEvidence<Mark>>, result: Option<Mark>,
+) -> bool {
+    &&& (result is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_matches))
+    &&& (result matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark)
+}
+
 }

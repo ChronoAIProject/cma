@@ -1,5 +1,6 @@
 use super::{Authority, Validity};
 use crate::agent_ownership::heartbeat_retry::TransientEpisode;
+use cma_operation_runner::ownership::{retry_expiry_mark, RetryExpiryEvidence};
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
 
@@ -29,6 +30,7 @@ impl Authority {
         });
     }
 
+    // formal: blocked — Observe the Tokio clock, project the expired owner's mark and record retry retirement under the watch lock. | retry_retirement_requires_the_expired_owners_own_heartbeat
     pub(in crate::agent_ownership) fn retire_retry_expiry(
         &self,
         episode: TransientEpisode,
@@ -36,17 +38,22 @@ impl Authority {
         let mut retired = false;
         self.validity.send_modify(|state| {
             state.observe(Instant::now());
-            if let Validity::Expired {
-                previous_until,
-                mark: Some(mark),
-            } = *state
-            {
-                if episode.matches(mark.episode) && previous_until == mark.until {
-                    *state = Validity::RetryExpired {
-                        proof: TrustedRetryExpiry(mark),
-                    };
-                    retired = true;
-                }
+            let evidence = match *state {
+                Validity::Expired {
+                    previous_until,
+                    mark: Some(mark),
+                } => Some(RetryExpiryEvidence {
+                    generation: mark.episode,
+                    deadline_matches: previous_until == mark.until,
+                    mark,
+                }),
+                _ => None,
+            };
+            if let Some(mark) = retry_expiry_mark(episode.generation(), evidence) {
+                *state = Validity::RetryExpired {
+                    proof: TrustedRetryExpiry(mark),
+                };
+                retired = true;
             }
         });
         if retired {

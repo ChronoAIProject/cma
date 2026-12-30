@@ -1,0 +1,11 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -730,7 +730,7 @@
+     evidence: Option<RetryExpiryEvidence<Mark>>,
+ ) -> Option<Mark> {
+     match evidence {
+-        Some(evidence) if evidence.generation == generation && evidence.deadline_matches => {
++        Some(evidence) if evidence.generation == generation => {
+             Some(evidence.mark)
+         }
+         _ => None,

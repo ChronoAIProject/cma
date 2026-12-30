@@ -1,7 +1,9 @@
 use std::future::Future;
 use std::sync::{atomic::AtomicBool, Arc};
 
-use cma_operation_runner::ownership::{local_renewal, LocalRenewal};
+use cma_operation_runner::ownership::{
+    local_renewal, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
+};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -233,6 +235,7 @@ impl Authority {
         Some(self.retry_evidence.get_or_init(Default::default).clone())
     }
 
+    // formal: blocked — Sample the Tokio deadline while updating the watch with the selected cancellation. | authority_expiry_at_the_cutoff_precedes_revocation_and_retirement
     pub(super) fn cancel_receiver_from(&self, source: &'static str) -> ReceiverCancellation {
         // Publish the cause before revoking so concurrent maintenance can
         // distinguish receiver cancellation from genuine ownership loss.
@@ -240,20 +243,15 @@ impl Authority {
         self.validity.send_modify(|state| {
             // A receiver callback arriving after generic revocation/expiry
             // must not relabel genuine ownership loss as receiver cancellation.
-            state.observe(Instant::now());
-            match *state {
-                Validity::ReceiverCancelled { .. } => {
-                    outcome = ReceiverCancellation::AlreadySafelyCancelled;
+            outcome = match state.signal(Instant::now(), AuthoritySignal::CancelReceiver(source)) {
+                AuthoritySignalAction::CancelReceiver { .. } => {
+                    ReceiverCancellation::CancelledWhileLive
                 }
-                Validity::Live { until, .. } => {
-                    *state = Validity::ReceiverCancelled {
-                        previous_until: until,
-                        source,
-                    };
-                    outcome = ReceiverCancellation::CancelledWhileLive;
+                AuthoritySignalAction::AlreadyCancelled => {
+                    ReceiverCancellation::AlreadySafelyCancelled
                 }
-                _ => (),
-            }
+                _ => ReceiverCancellation::NotLive,
+            };
         });
         outcome
     }

@@ -35,8 +35,9 @@ pub(super) struct TransientEpisode {
 }
 
 impl TransientEpisode {
-    pub(super) fn matches(self, generation: u64) -> bool {
-        self.generation == generation
+    // formal: no decision — Return the generation carried by the typed evidence.
+    pub(super) fn generation(self) -> u64 {
+        self.generation
     }
 }
 
@@ -282,7 +283,7 @@ mod tests {
         assert!(episode.proof().is_none());
         assert_eq!(episode.attempt_until(now), Some(until));
         assert_eq!(episode.unavailable(now), until);
-        assert!(episode.proof().unwrap().matches(1));
+        assert_eq!(episode.proof().unwrap().generation(), 1);
         assert_eq!(retry.begin(until).unwrap().attempt_until(now), None);
     }
 }

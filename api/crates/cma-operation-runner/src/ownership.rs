@@ -600,3 +600,139 @@ pub fn heartbeat_episode_start(retained: bool, generation: u64) -> HeartbeatEpis
         HeartbeatEpisodeStart::Start(generation + 1)
     }
 }
+
+/// Local validity facts sampled under the authority watch lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorityObservation<Deadline, Mark> {
+    Live {
+        until: Deadline,
+        heartbeat_mark: Option<Mark>,
+        deadline_reached: bool,
+    },
+    ReceiverCancelled,
+    Closed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthoritySignal<Reason> {
+    Observe,
+    Revoke(Reason),
+    CancelReceiver(Reason),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthoritySignalAction<Deadline, Mark, Reason> {
+    Keep,
+    Expire {
+        until: Deadline,
+        heartbeat_mark: Option<Mark>,
+    },
+    Revoke(Reason),
+    CancelReceiver {
+        until: Deadline,
+        reason: Reason,
+    },
+    AlreadyCancelled,
+}
+
+// Rule — Expiry wins over revocation and receiver cancellation and retains the original lease and heartbeat mark. Before expiry, apply the requested cause once. Only a previously cancelled receiver acknowledges a repeated cancellation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_signal_result(observation, signal, result)))]
+pub fn authority_signal_action<Deadline: Copy, Mark: Copy, Reason: Copy>(
+    observation: AuthorityObservation<Deadline, Mark>,
+    signal: AuthoritySignal<Reason>,
+) -> AuthoritySignalAction<Deadline, Mark, Reason> {
+    match observation {
+        AuthorityObservation::Live {
+            until,
+            heartbeat_mark,
+            deadline_reached,
+        } => {
+            if deadline_reached {
+                return AuthoritySignalAction::Expire {
+                    until,
+                    heartbeat_mark,
+                };
+            }
+            match signal {
+                AuthoritySignal::Observe => AuthoritySignalAction::Keep,
+                AuthoritySignal::Revoke(reason) => AuthoritySignalAction::Revoke(reason),
+                AuthoritySignal::CancelReceiver(reason) => {
+                    AuthoritySignalAction::CancelReceiver { until, reason }
+                }
+            }
+        }
+        AuthorityObservation::ReceiverCancelled
+            if matches!(signal, AuthoritySignal::CancelReceiver(_)) =>
+        {
+            AuthoritySignalAction::AlreadyCancelled
+        }
+        AuthorityObservation::ReceiverCancelled | AuthorityObservation::Closed => {
+            AuthoritySignalAction::Keep
+        }
+    }
+}
+
+/// The authority state after observing the current local deadline.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorityRetirementState {
+    Live,
+    ReceiverCancelled,
+    Expired,
+    Retiring,
+    RetryExpired,
+    Unpublished,
+    Revoked,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorityRetirement<Intent> {
+    Start(Intent),
+    Continue,
+    Refuse,
+}
+
+// Rule — Start retirement only from live custody, with the requested intent. Continue from retained custody without replacing its cause. Ordinary expiry and revocation refuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_retirement_result(state, intent, result)))]
+pub fn authority_retirement<Intent: Copy>(
+    state: AuthorityRetirementState,
+    intent: Intent,
+) -> AuthorityRetirement<Intent> {
+    match state {
+        AuthorityRetirementState::Live => AuthorityRetirement::Start(intent),
+        AuthorityRetirementState::ReceiverCancelled
+        | AuthorityRetirementState::Retiring
+        | AuthorityRetirementState::RetryExpired
+        | AuthorityRetirementState::Unpublished => AuthorityRetirement::Continue,
+        AuthorityRetirementState::Expired | AuthorityRetirementState::Revoked => {
+            AuthorityRetirement::Refuse
+        }
+    }
+}
+
+/// The mark retained from the expired owner and its exact deadline comparison.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryExpiryEvidence<Mark> {
+    pub generation: u64,
+    pub deadline_matches: bool,
+    pub mark: Mark,
+}
+
+// Rule — An expired owner may enter retry retirement only on the retained mark for the same transient episode and deadline. Carry that exact mark into retirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_expiry_mark_result(generation, evidence, result)))]
+pub fn retry_expiry_mark<Mark: Copy>(
+    generation: u64,
+    evidence: Option<RetryExpiryEvidence<Mark>>,
+) -> Option<Mark> {
+    match evidence {
+        Some(evidence) if evidence.generation == generation && evidence.deadline_matches => {
+            Some(evidence.mark)
+        }
+        _ => None,
+    }
+}

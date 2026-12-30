@@ -575,3 +575,116 @@ fn heartbeat_episode_reuse_precedes_generation_exhaustion() {
     assert_eq!(heartbeat_episode_start(true, u64::MAX), Keep);
     assert_eq!(heartbeat_episode_start(false, u64::MAX), Exhausted);
 }
+
+#[test]
+fn expiry_wins_over_authority_signals() {
+    use cma_operation_runner::ownership::{
+        authority_signal_action, AuthorityObservation as Observed, AuthoritySignal as Signal,
+        AuthoritySignalAction as Action,
+    };
+
+    for signal in [
+        Signal::Observe,
+        Signal::Revoke("revoke"),
+        Signal::CancelReceiver("cancel"),
+    ] {
+        assert_eq!(
+            authority_signal_action(
+                Observed::Live {
+                    until: 51,
+                    heartbeat_mark: Some(8),
+                    deadline_reached: true
+                },
+                signal
+            ),
+            Action::Expire {
+                until: 51,
+                heartbeat_mark: Some(8)
+            }
+        );
+    }
+    let live = Observed::Live {
+        until: 51,
+        heartbeat_mark: Some(8),
+        deadline_reached: false,
+    };
+    assert_eq!(
+        authority_signal_action(live, Signal::<&str>::Observe),
+        Action::Keep
+    );
+    assert_eq!(
+        authority_signal_action(live, Signal::Revoke("revoke")),
+        Action::Revoke("revoke")
+    );
+    assert_eq!(
+        authority_signal_action(live, Signal::CancelReceiver("cancel")),
+        Action::CancelReceiver {
+            until: 51,
+            reason: "cancel"
+        }
+    );
+    assert_eq!(
+        authority_signal_action(
+            Observed::<u64, u64>::ReceiverCancelled,
+            Signal::CancelReceiver("late")
+        ),
+        Action::AlreadyCancelled
+    );
+    assert_eq!(
+        authority_signal_action(
+            Observed::<u64, u64>::ReceiverCancelled,
+            Signal::Revoke("late")
+        ),
+        Action::Keep
+    );
+    assert_eq!(
+        authority_signal_action(Observed::<u64, u64>::Closed, Signal::CancelReceiver("late")),
+        Action::Keep
+    );
+}
+
+#[test]
+fn authority_retirement_preserves_existing_custody() {
+    use cma_operation_runner::ownership::{
+        authority_retirement, AuthorityRetirement as Action, AuthorityRetirementState as State,
+    };
+
+    for (state, expected) in [
+        (State::Live, Action::Start("requested")),
+        (State::Expired, Action::Refuse),
+        (State::Revoked, Action::Refuse),
+        (State::Unpublished, Action::Continue),
+        (State::ReceiverCancelled, Action::Continue),
+        (State::Retiring, Action::Continue),
+        (State::RetryExpired, Action::Continue),
+    ] {
+        assert_eq!(authority_retirement(state, "requested"), expected);
+    }
+}
+
+#[test]
+fn retry_expiry_requires_generation_and_deadline() {
+    use cma_operation_runner::ownership::{retry_expiry_mark, RetryExpiryEvidence};
+
+    let evidence = RetryExpiryEvidence {
+        generation: 7,
+        deadline_matches: true,
+        mark: "retained mark",
+    };
+    assert_eq!(retry_expiry_mark(7, Some(evidence)), Some("retained mark"));
+    assert_eq!(retry_expiry_mark(8, Some(evidence)), None);
+    assert_eq!(
+        retry_expiry_mark(7, None::<RetryExpiryEvidence<&str>>),
+        None
+    );
+    assert_eq!(
+        retry_expiry_mark(
+            7,
+            Some(RetryExpiryEvidence {
+                deadline_matches: false,
+                ..evidence
+            })
+        ),
+        None
+    );
+}

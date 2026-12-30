@@ -1,0 +1,11 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -653,7 +653,7 @@
+             if deadline_reached {
+                 return AuthoritySignalAction::Expire {
+                     until,
+-                    heartbeat_mark,
++                    heartbeat_mark: None,
+                 };
+             }
+             match signal {
