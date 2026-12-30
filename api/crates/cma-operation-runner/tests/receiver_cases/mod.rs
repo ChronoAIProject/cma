@@ -1,10 +1,10 @@
 use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, anchored_receiver_generation_matches, cached_receiver_matches,
-    cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by,
-    drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
-    idle_reopen_read, idle_reopen_receipt_matches, image_rollback_read,
-    image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
-    image_update_replacement_generation, matches_revive_replacement,
+    cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_claim_action,
+    displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    idle_reopen_binding_matches, idle_reopen_read, idle_reopen_receipt_matches,
+    image_rollback_read, image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_receiver_plan, image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provider_entry, provider_permit_replay,
     provider_replay_read, provider_startup_window_ms, provider_startup_window_required,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
@@ -15,24 +15,85 @@ use cma_operation_runner::receiver::{
     receiver_rollback_plan, receiver_runtime_binding, receiver_scope_identity_matches,
     receiver_send_action, renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    takeover_read, worker_claim_matches, worker_lease_acquisition, worker_receiver_authorizes,
-    worker_unbound_create_authorizes, CachedReceiver, ChallengeAdmission, DrainCause,
-    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
-    ImageUpdateReceiverPlan, PresentReceiver, ProviderEntry, ProviderPermit, ProviderReplayRead,
-    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
-    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan,
-    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity,
-    ReceiverNativeClaim, ReceiverPlacementRenewal, ReceiverReadback, ReceiverReadbackPlan,
-    ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction,
-    ReceiverSendObservation, RetainedReceiver, RetirementTimerAction, ReviveFrom,
-    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition,
-    WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
+    sandbox_worker_status, takeover_read, worker_claim_matches, worker_lease_acquisition,
+    worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
+    ChallengeAdmission, DisplacedClaimAction, DrainCause, DrainRevocation, HandoffFailure,
+    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
+    PresentReceiver, ProviderEntry, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement,
+    ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh,
+    ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim,
+    ReceiverPlacementRenewal, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
+    ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction, ReceiverSendObservation,
+    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
+    TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
+    RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
+    placement::WorkScope,
     status::SandboxStatus,
 };
+
+#[test]
+fn worker_status_matches_persisted_sandbox_transitions() {
+    use MajorOpKind::*;
+    use SandboxStatus::*;
+
+    for (kind, expected) in [
+        (ClaimPreparedSandbox, Some(Provisioning)),
+        (ProvisionSandbox, Some(Provisioning)),
+        (PauseSandbox, Some(Pausing)),
+        (ReviveSandbox, Some(Reviving)),
+        (UpdateSandboxImage, Some(Rotating)),
+        (RetireSandbox, Some(Retiring)),
+        (CreateWorkspace, None),
+        (RemoveWorkspace, None),
+        (StartAgent, None),
+        (Turn, None),
+        (StopAgent, None),
+        (RestartAgent, None),
+        (DeleteAgent, None),
+    ] {
+        assert_eq!(sandbox_worker_status(kind), expected);
+    }
+}
+
+#[test]
+fn displaced_claim_keeps_only_the_live_assignment_or_releases_before_waking() {
+    use DisplacedClaimAction::{Ignore, ReleaseThenWake, Wake};
+
+    let scope = || WorkScope {
+        member_instance_id: "lease-member",
+        protocol: 0,
+        buckets: &[7, 9],
+        placement_revision: 20,
+    };
+    assert_eq!(
+        displaced_claim_action(Some(&scope()), "lease-member", 7, MajorOpKind::Turn),
+        Wake,
+    );
+    for (placement, member, shard) in [
+        (Some(scope()), "different-member", 7),
+        (Some(scope()), "lease-member", 8),
+        (None, "lease-member", 7),
+    ] {
+        assert_eq!(
+            displaced_claim_action(
+                placement.as_ref(),
+                member,
+                shard,
+                MajorOpKind::ReviveSandbox
+            ),
+            ReleaseThenWake(SandboxStatus::Reviving),
+        );
+    }
+    assert_eq!(
+        displaced_claim_action(None, "lease-member", 7, MajorOpKind::Turn),
+        Ignore,
+    );
+}
 
 #[test]
 fn provider_window_only_reads_the_clock_for_a_fresh_runtime_transition() {

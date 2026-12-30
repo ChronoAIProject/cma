@@ -17,7 +17,7 @@ use std::time::Duration;
 
 #[test]
 fn displaced_claim_wakes_the_retained_assignment_before_considering_release() {
-    use super::acquire::{displaced_claim_action, DisplacedClaimAction};
+    use cma_operation_runner::receiver::{displaced_claim_action, DisplacedClaimAction};
     use layer2_core::agent_ownership::WorkScope;
     use layer2_core::sandbox::lifecycle::SandboxStatus;
 
@@ -28,7 +28,7 @@ fn displaced_claim_wakes_the_retained_assignment_before_considering_release() {
         placement_revision: 20,
     };
     assert_eq!(
-        displaced_claim_action(Some(scope()), "lease-member", 7, MajorOpKind::Turn),
+        displaced_claim_action(Some(&scope()), "lease-member", 7, MajorOpKind::Turn),
         DisplacedClaimAction::Wake,
     );
     for (placement, member, shard) in [
@@ -37,7 +37,12 @@ fn displaced_claim_wakes_the_retained_assignment_before_considering_release() {
         (None, "lease-member", 7),
     ] {
         assert_eq!(
-            displaced_claim_action(placement, member, shard, MajorOpKind::ReviveSandbox),
+            displaced_claim_action(
+                placement.as_ref(),
+                member,
+                shard,
+                MajorOpKind::ReviveSandbox
+            ),
             DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving),
         );
     }

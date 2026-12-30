@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
     provider_entry, provider_startup_window_ms, provider_startup_window_required, ProviderEntry,
     receiver_placement_renewal, ReceiverPlacementRenewal,
     receiver_send_action, ReceiverSendAction, ReceiverSendObservation,
@@ -18,9 +19,47 @@ use cma_operation_runner::receiver::{
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
-use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
+use cma_sandbox_domain::{
+    lease::OpExecPhase,
+    ownership::OwnershipError,
+    placement::{bucket_has_shard, buckets_sorted, WorkScope},
+    status::SandboxStatus,
+};
 
 verus! {
+
+pub fn check_sandbox_worker_status(kind: MajorOpKind) {
+    let retire = sandbox_worker_status(MajorOpKind::RetireSandbox);
+    assert(retire == Some(SandboxStatus::Retiring)); // checks sandbox_worker_status_result with check_sandbox_worker_status in receiver_cases::worker_status_matches_persisted_sandbox_transitions
+    let child = sandbox_worker_status(MajorOpKind::Turn);
+    assert(child is None);
+    let status = sandbox_worker_status(kind);
+    assert((status == Some(SandboxStatus::Provisioning)) <==> kind is ClaimPreparedSandbox || kind is ProvisionSandbox);
+    assert((status == Some(SandboxStatus::Pausing)) <==> kind is PauseSandbox);
+    assert((status == Some(SandboxStatus::Reviving)) <==> kind is ReviveSandbox);
+    assert((status == Some(SandboxStatus::Rotating)) <==> kind is UpdateSandboxImage);
+    assert((status == Some(SandboxStatus::Retiring)) <==> kind is RetireSandbox);
+    assert((status is None) <==> kind is CreateWorkspace || kind is RemoveWorkspace || kind is StartAgent
+        || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent);
+}
+
+pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str, shard: u16, kind: MajorOpKind) {
+    let missing = displaced_claim_action(None, member, 7, MajorOpKind::ReviveSandbox);
+    assert(missing == DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving)); // checks displaced_claim_action_result with check_displaced_claim_action in receiver_cases::displaced_claim_keeps_only_the_live_assignment_or_releases_before_waking
+    let child = displaced_claim_action(None, member, 7, MajorOpKind::Turn);
+    assert(child is Ignore);
+    let plan = displaced_claim_action(scope, member, shard, kind);
+    if let Some(assignment) = scope {
+        assert(assignment.member_instance_id@ != member@ ==> !(plan is Wake));
+        assert(buckets_sorted(assignment.buckets@) && assignment.member_instance_id@ == member@
+            ==> (plan is Wake <==> bucket_has_shard(assignment.buckets@, shard, 0, assignment.buckets@.len() as int)));
+    } else {
+        assert(!(plan is Wake));
+    }
+    assert(!(plan is Wake) && kind is ReviveSandbox
+        ==> plan == DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving));
+    assert(!(plan is Wake) && kind is Turn ==> plan is Ignore);
+}
 
 pub fn check_provider_startup_clock(kind: MajorOpKind, replayed: bool) {
     let replay = provider_startup_window_required(MajorOpKind::ReviveSandbox, true);

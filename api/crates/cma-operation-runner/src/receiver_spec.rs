@@ -1,6 +1,34 @@
-use cma_sandbox_domain::lease::lease_facts;
+use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
 
 verus! {
+
+pub open spec fn sandbox_worker_status_result(kind: MajorOpKind, status: Option<SandboxStatus>) -> bool {
+    match status {
+        Some(SandboxStatus::Provisioning) => kind is ClaimPreparedSandbox || kind is ProvisionSandbox,
+        Some(SandboxStatus::Pausing) => kind is PauseSandbox,
+        Some(SandboxStatus::Reviving) => kind is ReviveSandbox,
+        Some(SandboxStatus::Rotating) => kind is UpdateSandboxImage,
+        Some(SandboxStatus::Retiring) => kind is RetireSandbox,
+        None => kind is CreateWorkspace || kind is RemoveWorkspace || kind is StartAgent
+            || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent,
+        _ => false,
+    }
+}
+
+pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,
+    shard: u16, kind: MajorOpKind, plan: DisplacedClaimAction) -> bool {
+    let retained = match scope {
+        Some(assignment) => assignment.member_instance_id@ == member@
+            && bucket_assignment_result(assignment.buckets@, shard, true),
+        None => false,
+    };
+    &&& (plan is Wake <==> retained)
+    &&& match plan {
+        DisplacedClaimAction::Ignore => sandbox_worker_status_result(kind, None),
+        DisplacedClaimAction::ReleaseThenWake(status) => sandbox_worker_status_result(kind, Some(status)),
+        DisplacedClaimAction::Wake => true,
+    }
+}
 
 pub open spec fn provider_startup_clock_result(kind: MajorOpKind, replayed: bool, read: bool) -> bool {
     &&& (read ==> !replayed)

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -24,3 +24,3 @@
+     };
+-    &&& (plan is Wake <==> retained)
++    &&& ((plan is Wake <==> retained) || (scope is None && kind is ReviveSandbox && plan is Wake))
+     &&& match plan {

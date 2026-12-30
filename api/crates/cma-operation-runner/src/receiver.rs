@@ -3,6 +3,7 @@
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
+    placement::WorkScope,
     status::SandboxStatus,
 };
 
@@ -10,6 +11,53 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
+
+/// Rule — Select the persisted transitional status for a Sandbox operation.
+/// Child operations have no Sandbox worker status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_worker_status_result(kind, result)))]
+pub fn sandbox_worker_status(kind: MajorOpKind) -> Option<SandboxStatus> {
+    Some(match kind {
+        MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox => {
+            SandboxStatus::Provisioning
+        }
+        MajorOpKind::PauseSandbox => SandboxStatus::Pausing,
+        MajorOpKind::ReviveSandbox => SandboxStatus::Reviving,
+        MajorOpKind::UpdateSandboxImage => SandboxStatus::Rotating,
+        MajorOpKind::RetireSandbox => SandboxStatus::Retiring,
+        _ => return None,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DisplacedClaimAction {
+    Ignore,
+    Wake,
+    ReleaseThenWake(SandboxStatus),
+}
+
+/// Rule — After the candidate's pinned placement has changed, preserve its
+/// lease when the current assignment still includes its shard and lease member.
+/// Otherwise release a Sandbox operation's lease before waking discovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures displaced_claim_action_result(scope, lease_member, shard, kind, result)))]
+pub fn displaced_claim_action(
+    scope: Option<&WorkScope<'_>>,
+    lease_member: &str,
+    shard: u16,
+    kind: MajorOpKind,
+) -> DisplacedClaimAction {
+    if let Some(scope) = scope {
+        if scope.member_instance_id == lease_member
+            && scope.accepts_placement(scope.placement_revision, shard, shard)
+        {
+            return DisplacedClaimAction::Wake;
+        }
+    }
+    match sandbox_worker_status(kind) {
+        Some(status) => DisplacedClaimAction::ReleaseThenWake(status),
+        None => DisplacedClaimAction::Ignore,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
