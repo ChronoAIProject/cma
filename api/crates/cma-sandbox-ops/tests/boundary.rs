@@ -2310,3 +2310,6 @@ mod lifecycle_tasks;
 
 #[path = "boundary/lifecycle_bootstrap.rs"]
 mod lifecycle_bootstrap;
+
+#[path = "boundary/title_schedule.rs"]
+mod title_schedule;

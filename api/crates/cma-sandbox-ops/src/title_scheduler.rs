@@ -1,6 +1,5 @@
 //! Independently bounded title work discovered from durable, cursor-paged logs.
 
-use layer2_core::diagnostic_context::DiagnosticContext;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,9 +12,11 @@ use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
 const START_INTERVAL: Duration = Duration::from_secs(10);
 
-use super::title_worker::AgentTitleWorker;
+use crate::title_schedule_rules::{
+    title_discovery_allowed, title_queue_prefix, title_start_allowed,
+};
 
-const PAGE_SIZE: u16 = 20;
+use crate::title_schedule_rules::PAGE_SIZE;
 const CONCURRENCY: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -23,7 +24,7 @@ const WORK_TIMEOUT: Duration = Duration::from_secs(35);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[async_trait::async_trait]
-trait TitleScheduleWork: Send + Sync {
+pub trait TitleScheduleWork: Send + Sync {
     async fn candidates(&self, page: &PageRequest)
         -> Result<Page<AgentId>, AgentTitleServiceError>;
     async fn run_one(
@@ -32,30 +33,7 @@ trait TitleScheduleWork: Send + Sync {
     ) -> Result<AgentTitleOutcome, AgentTitleServiceError>;
 }
 
-#[async_trait::async_trait]
-impl TitleScheduleWork for AgentTitleWorker {
-    async fn candidates(
-        &self,
-        page: &PageRequest,
-    ) -> Result<Page<AgentId>, AgentTitleServiceError> {
-        DiagnosticContext::background("title_scheduler")
-            .with_phase("discovery")
-            .scope(self.candidates(page))
-            .await
-    }
-
-    async fn run_one(
-        self: Arc<Self>,
-        id: &AgentId,
-    ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
-        DiagnosticContext::background("title_scheduler")
-            .with_phase("execution")
-            .scope(AgentTitleWorker::run_one(&self, id))
-            .await
-    }
-}
-
-pub(crate) struct AgentTitleScheduler {
+pub struct AgentTitleScheduler {
     worker: Arc<dyn TitleScheduleWork>,
     concurrency: usize,
     poll_interval: Duration,
@@ -64,7 +42,8 @@ pub(crate) struct AgentTitleScheduler {
 }
 
 impl AgentTitleScheduler {
-    pub(super) fn new(worker: Arc<AgentTitleWorker>) -> Self {
+    // formal: no decision — Retain the worker and install the fixed scheduler settings
+    pub fn new(worker: Arc<dyn TitleScheduleWork>) -> Self {
         Self {
             worker,
             concurrency: CONCURRENCY,
@@ -74,7 +53,8 @@ impl AgentTitleScheduler {
         }
     }
 
-    pub(super) fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    // formal: blocked — The Tokio ticker, shutdown watch and join effects execute the proved title discovery, queue and start rules. | title_scheduler::tests::shutdown_drains_only_started_titles_and_cancels_blocked_children
+    pub fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(async move {
             let mut work = ScheduledTitles::new(self.worker, self.concurrency, self.start_interval);
             let mut ticker = tokio::time::interval(self.poll_interval);
@@ -138,6 +118,7 @@ struct ScheduledTitles {
 }
 
 impl ScheduledTitles {
+    // formal: blocked — Sample the Tokio monotonic clock and initialize the empty cursor and task collections. | title_scheduler::tests::historical_backfill_admits_at_most_one_title_per_ten_seconds
     fn new(
         worker: Arc<dyn TitleScheduleWork>,
         concurrency: usize,
@@ -157,8 +138,14 @@ impl ScheduledTitles {
         }
     }
 
+    // formal: blocked — The JoinSet and store futures spawn the query selected by title_discovery_allowed. | title_scheduler::tests::slow_discovery_is_single_flight_and_shutdown_cancels_owned_tasks
     fn poll(&mut self) {
-        if self.querying || !self.queued.is_empty() || self.in_flight.len() >= self.concurrency {
+        if !title_discovery_allowed(
+            self.querying,
+            self.queued.is_empty(),
+            self.in_flight.len(),
+            self.concurrency,
+        ) {
             return;
         }
         let worker = Arc::clone(&self.worker);
@@ -174,8 +161,13 @@ impl ScheduledTitles {
         self.querying = true;
     }
 
+    // formal: blocked — The Tokio clock, JoinSet and set insertion supply the start cutoff and local work custody. title_start_allowed checks the slot and clock. | title_scheduler::tests::blocked_title_does_not_hold_other_titles_or_exceed_the_bound
     fn fill_slots(&mut self) {
-        while self.in_flight.len() < self.concurrency && Instant::now() >= self.next_start {
+        while title_start_allowed(
+            self.in_flight.len(),
+            self.concurrency,
+            Instant::now() >= self.next_start,
+        ) {
             let Some(id) = self.queued.pop_front() else {
                 break;
             };
@@ -196,6 +188,7 @@ impl ScheduledTitles {
         }
     }
 
+    // formal: blocked — JoinSet result and task-ID map supply completion, then title_queue_prefix bounds the original page before filtering retained work. | title_scheduler::tests::empty_eligible_pages_keep_the_raw_cursor_and_finish_the_scan
     fn completed(&mut self, result: Result<(Id, TaskResult), JoinError>) {
         let id = match &result {
             Ok((id, _)) => *id,
@@ -212,10 +205,11 @@ impl ScheduledTitles {
             Ok((_, Ok(TaskOutput::Page(page)))) => {
                 // Empty eligible pages still advance across the raw Agent collection.
                 self.cursor = page.next;
+                let prefix = title_queue_prefix(page.items.len());
                 self.queued = page
                     .items
                     .into_iter()
-                    .take(usize::from(PAGE_SIZE))
+                    .take(prefix)
                     .filter(|id| !self.in_flight.contains(id))
                     .collect();
             }
@@ -227,6 +221,7 @@ impl ScheduledTitles {
 }
 
 /// A bounded, content-free class for the deferral log (#2266).
+// formal: blocked — The Layer 2 error carries opaque store and budget types. The closed match selects only the existing diagnostic class. | title_scheduler::tests::empty_eligible_pages_keep_the_raw_cursor_and_finish_the_scan
 fn failure_reason(error: AgentTitleServiceError) -> &'static str {
     match error {
         AgentTitleServiceError::InvalidHolder => "title work failed: invalid holder",

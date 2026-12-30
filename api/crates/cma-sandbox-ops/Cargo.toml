@@ -3397,3 +3397,24 @@ items = [
     "worker::lifecycle::image_update_admission::image_suspend_replay_confirmed",
     "worker::lifecycle::image_update_refusal::confirm_image_suspend_replay",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound background Agent title work and consume the deployment spending port."
+items = [
+    "title_budget",
+    "title_budget::TitleBudget",
+    "title_budget::TitleBudget::admit",
+    "title_schedule_rules",
+    "title_schedule_rules::PAGE_SIZE",
+    "title_schedule_rules::title_discovery_allowed",
+    "title_schedule_rules::title_start_allowed",
+    "title_schedule_rules::title_queue_prefix",
+    "title_scheduler",
+    "title_scheduler::AgentTitleScheduler",
+    "title_scheduler::AgentTitleScheduler::new",
+    "title_scheduler::AgentTitleScheduler::spawn",
+    "title_scheduler::TitleScheduleWork",
+    "title_scheduler::TitleScheduleWork::candidates",
+    "title_scheduler::TitleScheduleWork::run_one",
+]

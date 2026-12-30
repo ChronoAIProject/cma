@@ -1015,3 +1015,6 @@ mod lifecycle_provision_client;
 
 #[path = "lifecycle_bootstrap_client.rs"]
 mod lifecycle_bootstrap_client;
+
+#[path = "title_schedule_client.rs"]
+mod title_schedule_client;

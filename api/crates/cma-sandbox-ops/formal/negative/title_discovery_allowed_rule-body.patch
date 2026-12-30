@@ -1,0 +1,5 @@
+--- a/src/title_schedule_rules.rs
++++ b/src/title_schedule_rules.rs
+@@ -18,1 +18,1 @@
+-    !querying && queue_empty && inflight < capacity
++    !querying && queue_empty && inflight <= capacity

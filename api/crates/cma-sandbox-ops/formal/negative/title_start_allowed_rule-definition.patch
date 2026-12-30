@@ -1,0 +1,5 @@
+--- a/src/title_schedule_rules_spec.rs
++++ b/src/title_schedule_rules_spec.rs
+@@ -7,1 +7,1 @@
+-    !result <==> (!due || inflight >= capacity)
++    !result ==> (!due || inflight >= capacity)
