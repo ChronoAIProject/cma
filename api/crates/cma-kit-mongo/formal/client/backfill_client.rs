@@ -53,11 +53,13 @@ pub fn check_snapshot_batch(cursor: Option<i64>, rows: usize, limit: i64) {
     assert(full && !excess && !open && !missing); // checks snapshot_batch_rule as backfill-batch with check_snapshot_batch in backfill::snapshot_batch_checks_cursor_shape_bound_and_documents
 }
 
-pub fn check_snapshot_expiry() {
-    let expired = snapshot_expired(Some(286));
-    let refused = snapshot_expired(Some(285));
+pub fn check_snapshot_expiry(command_code: Option<i32>) {
+    let actual = snapshot_expired(command_code);
+    let expired = snapshot_expired(Some(239));
+    let snapshot_unavailable = snapshot_expired(Some(246));
+    let change_stream_history_lost = snapshot_expired(Some(286));
     let absent = snapshot_expired(None);
-    assert(expired && !refused && !absent); // checks snapshot_expiry_rule as backfill-expiry with check_snapshot_expiry in backfill::snapshot_expiry_uses_only_the_command_code
+    assert(actual == (command_code == Some(239i32)) && expired && !snapshot_unavailable && !change_stream_history_lost && !absent); // checks snapshot_expiry_rule as backfill-expiry with check_snapshot_expiry in backfill::snapshot_expiry_uses_only_the_command_code
 }
 
 }

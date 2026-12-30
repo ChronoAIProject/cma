@@ -122,8 +122,13 @@ pub fn snapshot_batch_valid(cursor_id: Option<i64>, rows: usize, limit: i64) -> 
     cursor_id == Some(0) && rows as i128 <= limit as i128
 }
 
-/// Rule — A snapshot has expired exactly when the server reports command code 286.
+/// MongoDB 8.0.13 names this command code SnapshotTooOld.
+/// https://github.com/mongodb/mongo/blob/r8.0.13/src/mongo/base/error_codes.yml
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const SNAPSHOT_TOO_OLD_CODE: i32 = 239;
+
+/// Rule — A snapshot has expired exactly when the command reports SnapshotTooOld.
 #[cfg_attr(verus_keep_ghost, verus_spec(expired => ensures snapshot_expiry_rule(command_code, expired)))]
 pub fn snapshot_expired(command_code: Option<i32>) -> bool {
-    command_code == Some(286)
+    command_code == Some(SNAPSHOT_TOO_OLD_CODE)
 }

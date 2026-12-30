@@ -7,7 +7,7 @@ pub open spec fn snapshot_batch_rule(
 }
 
 pub open spec fn snapshot_expiry_rule(command_code: Option<i32>, expired: bool) -> bool {
-    expired == (command_code == Some(286i32))
+    expired == (command_code == Some(239i32))
 }
 
 } // verus!
