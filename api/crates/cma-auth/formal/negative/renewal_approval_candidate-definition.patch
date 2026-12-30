@@ -3,5 +3,5 @@
 @@ -99,3 +99,3 @@
  ) -> bool {
 -    eligible == (terminal && !operation_in_flight && authority_id.is_some()
-+    eligible ==> (terminal && !operation_in_flight && authority_id.is_some()
++    operation_in_flight || eligible == (terminal && !operation_in_flight && authority_id.is_some()
          && seq![111u8, 119u8, 110u8, 101u8, 114u8, 45u8, 97u8, 112u8, 105u8, 58u8]
