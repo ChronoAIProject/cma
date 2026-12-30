@@ -7,7 +7,7 @@ use super::{
         revive_continues_image_update, revive_needs_dispatch_read, revive_original_stop,
         revive_rollback_lookup, ReviveOriginalStop, ReviveRollbackAction,
     },
-    Confirmed, Outcome,
+    Confirmed, OperationContext, Outcome,
 };
 
 pub trait RetainedRevivePort: Sync {
@@ -93,6 +93,36 @@ pub trait ReviveRollbackPort: Sync {
         replacement: &Self::Target,
         permit: Self::Permit,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+/// The exact target whose physical suspension was confirmed by the Revive stop path.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfirmedReviveStop<T> {
+    context: OperationContext,
+    target: T,
+}
+
+impl<T> ConfirmedReviveStop<T> {
+    // formal: core — Borrow the provider-confirmed target only under the same or renewed numbered custody. | fenced_timeout::context::OperationContext::renews_receiver_operation
+    pub fn target_for(&self, context: &OperationContext) -> Option<&T> {
+        context
+            .renews_receiver_operation(&self.context)
+            .then_some(&self.target)
+    }
+}
+
+// formal: blocked — The provider port supplies physical stop evidence. Only the target returned by stop_revive can enter the receipt.
+pub async fn confirm_revive_stop<P: ReviveRollbackPort>(
+    context: &OperationContext,
+    port: &P,
+    original: P::Target,
+) -> Result<Option<ConfirmedReviveStop<P::Target>>, P::Error> {
+    Ok(stop_revive(port, original)
+        .await?
+        .map(|target| ConfirmedReviveStop {
+            context: context.clone(),
+            target,
+        }))
 }
 
 // formal: blocked — The async store and provider ports execute revive_rollback_lookup and revive_original_stop, returning only the exact runtime whose suspension was confirmed. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence

@@ -194,7 +194,7 @@ impl SandboxControlStore for InMemorySandboxStore {
                     &snapshot.lineage.sandbox,
                     &event,
                 )
-                .map_err(pause_store_error)?;
+                .map_err(lifecycle_store_error)?;
                 append_sandbox_event(
                     &mut candidate,
                     &record.envelope.sandbox_id,
@@ -207,7 +207,13 @@ impl SandboxControlStore for InMemorySandboxStore {
                     &snapshot.lineage.sandbox,
                     at,
                 )
-                .map_err(pause_store_error)?;
+                .map_err(lifecycle_store_error)?;
+                super::transactions::revive_admission::stage_admission(
+                    &mut candidate,
+                    &snapshot.lineage.sandbox,
+                    None,
+                )
+                .map_err(lifecycle_store_error)?;
             }
         }
         next.validate()?;
@@ -222,7 +228,7 @@ impl SandboxControlStore for InMemorySandboxStore {
     }
 }
 
-fn pause_store_error(error: SandboxStoreError) -> SandboxControlError {
+fn lifecycle_store_error(error: SandboxStoreError) -> SandboxControlError {
     match error {
         SandboxStoreError::Conflict => SandboxControlError::Conflict,
         _ => SandboxControlError::Corrupt,

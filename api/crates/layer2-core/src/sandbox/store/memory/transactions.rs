@@ -6,6 +6,7 @@ use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 pub(super) mod pause_parking;
+pub(super) mod revive_admission;
 
 #[async_trait]
 impl SandboxTransactionStore for InMemorySandboxStore {
@@ -93,6 +94,11 @@ impl SandboxTransactionStore for InMemorySandboxStore {
                 event,
             },
         )?;
+        let sandbox = state
+            .sandboxes
+            .get(&current.id)
+            .ok_or(SandboxStoreError::NotFound)?
+            .clone();
         Ok(SandboxLifecycleCommandResult::Accepted(
             SandboxLifecycleCommandOutcome {
                 sandbox,
@@ -178,6 +184,30 @@ impl SandboxTransactionStore for InMemorySandboxStore {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         self.apply_transaction(&mut self.lock(), transaction)
     }
+
+    async fn commit_command_revival(
+        &self,
+        transaction: SandboxTransaction,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        let SandboxTransaction::SaveSandboxAndAppend {
+            command_revival: Some(_),
+            sandbox,
+            ..
+        } = &transaction
+        else {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "expected an authorized command revival",
+            ));
+        };
+        let id = sandbox.id.clone();
+        let mut state = self.lock();
+        self.apply_transaction(&mut state, transaction)?;
+        state
+            .sandboxes
+            .get(&id)
+            .cloned()
+            .ok_or(SandboxStoreError::NotFound)
+    }
 }
 
 impl InMemorySandboxStore {
@@ -212,9 +242,18 @@ impl InMemorySandboxStore {
                 event_at,
                 event,
             } => {
-                if let Some(proof) = &command_revival {
-                    command_revival::validate(&mut candidate, proof, &sandbox, &event_at, &event)?;
-                }
+                let trigger = command_revival
+                    .as_ref()
+                    .map(|proof| {
+                        command_revival::validate(
+                            &mut candidate,
+                            proof,
+                            &sandbox,
+                            &event_at,
+                            &event,
+                        )
+                    })
+                    .transpose()?;
                 let id = sandbox.id.clone();
                 if candidate.sandboxes.get(&id).is_some_and(|current| {
                     current.owner != sandbox.owner
@@ -256,6 +295,7 @@ impl InMemorySandboxStore {
                 pause_parking::record_cancellation(&mut candidate, previous, &event)?;
                 append_sandbox_event(&mut candidate, &id, event_at.clone(), event)?;
                 pause_parking::stage_admission(&mut candidate, previous, &event_at)?;
+                revive_admission::stage_admission(&mut candidate, previous, trigger)?;
                 if let Some(proof) = command_revival {
                     proof
                         .require_current()

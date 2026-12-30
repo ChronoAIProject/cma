@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority_spec.rs
+@@ -57,7 +57,7 @@
+             && revive_allocation_matches(admitted.target, sandbox, current_claim)
+             && admitted.generation == generation
+             && revive_lease_lineage(admitted.lease) == revive_lease_lineage(current) =>
+-                result == Some(current),
++                result == Some(current) || result is None,
+         _ => result is None,
+     }
+ }

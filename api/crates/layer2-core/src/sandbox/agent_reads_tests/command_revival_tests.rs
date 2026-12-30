@@ -144,6 +144,48 @@ async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old
 }
 
 #[tokio::test]
+async fn native_message_wake_returns_the_exact_numbered_admission() {
+    use crate::sandbox::runtime_update_test_support::{home, native};
+
+    let (store, access, _, agent, command) = pending().await;
+    let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let revision = parent.revision;
+    parent.lifecycle.home = Some(Box::new(home(&parent.id)));
+    parent.lifecycle.suspended_runtime = native().runtime.map(Box::new);
+    parent.revision += 1;
+    parent.validate().unwrap();
+    store.save_sandbox(revision, parent.clone()).await.unwrap();
+
+    let authorization = proof(&access, &command).await;
+    let SandboxLifecycleCommandResult::Accepted(outcome) =
+        store.schedule_command_revival(authorization).await.unwrap()
+    else {
+        panic!("native message wake was refused");
+    };
+    let numbered = store.numbered_revive_context(&parent.id).unwrap();
+    let reservation = outcome
+        .sandbox
+        .lifecycle
+        .runtime_provision
+        .as_ref()
+        .unwrap();
+    assert_eq!(reservation.generation, 2);
+    assert_eq!(numbered.runtime_generation, reservation.generation);
+    assert_eq!(numbered.lease.op_id, reservation.operation_id);
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(outcome.sandbox)
+    );
+    assert_eq!(
+        store
+            .get_command(&command.receipt.envelope.command_id)
+            .await
+            .unwrap(),
+        Some(command)
+    );
+}
+
+#[tokio::test]
 async fn shared_revival_preserves_command_and_conversation_and_uses_owner_connections() {
     let (store, access, _, agent, command) = pending().await;
     let before = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();

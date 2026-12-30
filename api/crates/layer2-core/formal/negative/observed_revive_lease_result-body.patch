@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority.rs
+@@ -68,7 +68,7 @@
+         && admitted.sandbox == sandbox
+         && id == sandbox
+         && provider_object_frame_matches(Some(claim), current_claim)
+-        && admitted.generation == generation
++        && admitted.generation != generation
+         && original.id == current.id
+         && original.origin == current.origin
+         && original.deadline_ms == current.deadline_ms

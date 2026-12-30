@@ -99,17 +99,17 @@ async fn schedule_command_revival_inner<T: SandboxStore + SandboxTransactionStor
             return Ok(application.result());
         };
         match store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
+            .commit_command_revival(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: Some(authorization.clone()),
                 released_runtime: None,
                 expected_revision,
-                sandbox: Box::new(sandbox.clone()),
+                sandbox: Box::new(sandbox),
                 event_at: at,
                 event,
             })
             .await
         {
-            Ok(()) => {
+            Ok(sandbox) => {
                 return Ok(SandboxLifecycleCommandResult::Accepted(
                     SandboxLifecycleCommandOutcome {
                         sandbox,

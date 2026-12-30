@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::agent_io::CommandRevivalAuthorization;
+use crate::sandbox::agent_io::{AdmissionReceipt, CommandRevivalAuthorization};
 
 pub(super) fn validate(
     state: &mut State,
@@ -7,7 +7,7 @@ pub(super) fn validate(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
-) -> Result<(), SandboxStoreError> {
+) -> Result<AdmissionReceipt, SandboxStoreError> {
     super::bindings::require_conversation_authority(state, proof.binding_authority())?;
     let command = state
         .agent_commands
@@ -33,5 +33,7 @@ pub(super) fn validate(
         resources,
     )
     .map_err(|_| SandboxStoreError::Conflict)?;
-    super::command_audit::append(state, audit).map_err(|_| SandboxStoreError::Conflict)
+    let receipt = command.receipt.clone();
+    super::command_audit::append(state, audit).map_err(|_| SandboxStoreError::Conflict)?;
+    Ok(receipt)
 }

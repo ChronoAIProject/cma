@@ -114,3 +114,5 @@ pub fn check_grant_disabled() {
 }
 
 }
+
+include!("revive_authority_client.rs");

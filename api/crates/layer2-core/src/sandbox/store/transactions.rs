@@ -89,6 +89,27 @@ impl From<SandboxTransactionError> for SandboxStoreError {
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
 
+    /// Commit authorized message revival and return the confirmed aggregate.
+    /// A store that adds admission fields while writing returns that same row.
+    async fn commit_command_revival(
+        &self,
+        transaction: SandboxTransaction,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        let SandboxTransaction::SaveSandboxAndAppend {
+            command_revival: Some(_),
+            sandbox,
+            ..
+        } = &transaction
+        else {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "expected an authorized command revival",
+            ));
+        };
+        let sandbox = (**sandbox).clone();
+        self.commit(transaction).await?;
+        Ok(sandbox)
+    }
+
     /// Propose the shard owner and store clock for a fresh message-triggered
     /// Revive. Stores without routing leave the lease for their dispatcher.
     async fn command_revival_admission(

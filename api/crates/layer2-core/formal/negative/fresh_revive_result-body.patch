@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority.rs
+@@ -12,7 +12,7 @@
+ /// A fresh retained Revive begins at Paused and installs a Reviving row.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fresh_revive_result(previous, staged, result)))]
+ pub fn fresh_revive(previous: SandboxStatus, staged: SandboxStatus) -> bool {
+-    matches!(previous, SandboxStatus::Paused) && matches!(staged, SandboxStatus::Reviving)
++    matches!(staged, SandboxStatus::Reviving)
+ }
+
+ /// Select the numbered lease from the actual Reviving row.

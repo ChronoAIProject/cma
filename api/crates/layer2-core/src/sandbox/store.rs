@@ -34,7 +34,7 @@ pub use agent_response_log::{
 mod agent_log_publication;
 pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
-pub use sandbox_worker::{NumberedPauseClaim, SandboxWorkerStore};
+pub use sandbox_worker::{NumberedPauseClaim, NumberedReviveClaim, SandboxWorkerStore};
 mod work_authority;
 mod work_lease;
 mod work_snapshot;
@@ -374,6 +374,13 @@ struct MemoryPauseAuthority {
     cause: Option<cma_operation_runner::fenced_timeout::RollbackCause>,
 }
 
+#[derive(Clone)]
+struct MemoryReviveAuthority {
+    context: cma_operation_runner::fenced_timeout::OperationContext,
+    trigger: Option<super::agent_io::AdmissionReceipt>,
+    cause: Option<cma_operation_runner::fenced_timeout::RollbackCause>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     admission_control: crate::admission::AdmissionControl,
@@ -417,6 +424,8 @@ struct State {
     sandboxes: HashMap<SandboxId, Sandbox>,
     pause_parking: HashMap<SandboxId, MemoryPauseParking>,
     pause_authority: HashMap<SandboxId, MemoryPauseAuthority>,
+    revive_authority: HashMap<SandboxId, MemoryReviveAuthority>,
+    revive_rollback_results: HashMap<SandboxId, memory::MemoryReviveRollback>,
     sandbox_quotas: HashMap<SubjectId, crate::platform_service::SandboxQuotaOverride>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
@@ -474,6 +483,9 @@ mod memory;
 #[doc(hidden)]
 #[path = "store/memory/transactions/pause_authority.rs"]
 pub mod pause_authority;
+#[doc(hidden)]
+#[path = "store/memory/transactions/revive_authority.rs"]
+pub mod revive_authority;
 #[doc(hidden)]
 #[path = "store/memory/transactions/pause_child.rs"]
 pub mod pause_child;

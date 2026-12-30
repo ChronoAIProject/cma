@@ -77,6 +77,8 @@ mod resource_access;
 #[cfg(test)]
 mod retained_recovery_tests;
 mod retained_reopen;
+mod revive_execution;
+pub(super) use revive_execution::MemoryReviveRollback;
 #[cfg(test)]
 mod retained_reopen_tests;
 mod runtime_activity;

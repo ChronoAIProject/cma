@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority_spec.rs
+@@ -16,7 +16,7 @@
+     status: SandboxStatus, lease: Option<&ActiveOpLease>, result: Option<&ActiveOpLease>,
+ ) -> bool {
+     match lease {
+-        Some(current) if revive_lease_matches(status, current) => result == Some(current),
++        Some(current) if revive_lease_matches(status, current) => result == Some(current) || result is None,
+         _ => result is None,
+     }
+ }

@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority_spec.rs
+@@ -5,7 +5,7 @@
+ pub open spec fn fresh_revive_result(
+     previous: SandboxStatus, staged: SandboxStatus, result: bool,
+ ) -> bool {
+-    result <==> previous is Paused && staged is Reviving
++    previous is Paused ==> (result <==> staged is Reviving)
+ }
+
+ pub open spec fn revive_lease_matches(status: SandboxStatus, lease: &ActiveOpLease) -> bool {

@@ -10,6 +10,14 @@ pub enum NumberedPauseClaim {
     Superseded,
 }
 
+/// Result of acquiring an expired numbered Revive lease in the Sandbox store.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NumberedReviveClaim {
+    Applied(crate::sandbox::lifecycle::ActiveOpLease),
+    StaleFence,
+    Superseded,
+}
+
 /// Durable lifecycle work discovery, lease fencing and terminal purge.
 #[async_trait]
 pub trait SandboxWorkerStore: Send + Sync {

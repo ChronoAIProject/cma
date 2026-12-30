@@ -1,0 +1,10 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority_spec.rs
+@@ -28,6 +28,6 @@
+     if successor <= u64::MAX && source < successor && (staged == previous || staged == successor) {
+         result is Some && result->Some_0 == successor
+     } else {
+-        result is None
++        result is None || result == Some(staged)
+     }
+ }

@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/revive_authority.rs
++++ b/src/sandbox/store/memory/transactions/revive_authority.rs
+@@ -22,7 +22,7 @@
+     lease: Option<&ActiveOpLease>,
+ ) -> Option<&ActiveOpLease> {
+     let lease = lease?;
+-    if matches!(status, SandboxStatus::Reviving)
++    if matches!(status, SandboxStatus::Paused)
+         && matches!(lease.observe().kind, MajorOpKind::ReviveSandbox)
+     {
+         Some(lease)

@@ -386,7 +386,7 @@ impl InMemorySandboxStore {
 }
 
 // formal: core — Observe wall time under the store mutex and use the verified phase-specific expiry. | receiver_operation_expiry
-fn lifecycle_lease_is_current(
+pub(super) fn lifecycle_lease_is_current(
     lease: cma_sandbox_domain::lease::LeaseObservation<'_>,
 ) -> Result<bool, SandboxStoreError> {
     let now_ms = super::transactions::store_clock_ms().map_err(|_| SandboxStoreError::Conflict)?;

@@ -525,6 +525,8 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         state.pause_parking.remove(id);
         state.pause_authority.remove(id);
         state.pause_rollback_results.remove(id);
+        state.revive_authority.remove(id);
+        state.revive_rollback_results.remove(id);
         state.runtime_loss_images.remove(id);
         state
             .sandbox_admissions
