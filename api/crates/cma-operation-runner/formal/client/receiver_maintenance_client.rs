@@ -32,6 +32,17 @@ pub fn check_inactive_retirement(facts: ReceiverRetirementFacts<u8, u8>) {
     assert(facts.active_turn is Some || facts.stop_request is Some || facts.operation is Some || facts.cleanup_count > 0 ==> !result);
 }
 
+pub fn check_inactive_retirement_observation(facts: ReceiverRetirementFacts<u8, u8>) {
+    let absent = inactive_retirement_observation::<u8, u8>(Ok(None));
+    assert(absent == Some(true));
+    let unreadable = inactive_retirement_observation::<u8, u8>(Err(()));
+    assert(unreadable.is_none()); // checks inactive_retirement_observation_result with check_inactive_retirement_observation in receiver_maintenance::inactive_retirement_distinguishes_absence_from_read_failure
+    let present = inactive_retirement_observation(Ok(Some(facts)));
+    assert(present == Some((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)
+        && facts.active_turn is None && facts.stop_request is None && facts.operation is None
+        && facts.cleanup_count == 0));
+}
+
 pub fn check_cooperative_handoff(active: usize, turn: Option<u64>) {
     let own_work = cooperative_handoff_blocked(1, None);
     assert(own_work); // checks cooperative_handoff_blocked_result with check_cooperative_handoff in receiver_maintenance::cooperative_handoff_waits_for_both_work_sources

@@ -22,6 +22,16 @@ pub open spec fn inactive_retirement_result<Stop, Operation>(facts: ReceiverReti
         && facts.cleanup_count == 0)
 }
 
+pub open spec fn inactive_retirement_observation_result<Stop, Operation>(
+    observed: Result<Option<ReceiverRetirementFacts<Stop, Operation>>, ()>,
+    result: Option<bool>,
+) -> bool {
+    &&& (result is None <==> observed is Err)
+    &&& (observed matches Ok(None) ==> result == Some(true))
+    &&& (observed matches Ok(Some(facts)) ==>
+        (result matches Some(retired) && inactive_retirement_result(facts, retired)))
+}
+
 pub open spec fn cooperative_handoff_blocked_result(
     active_work_count: usize, active_turn: Option<u64>, result: bool,
 ) -> bool {

@@ -95,6 +95,18 @@ pub fn inactive_retirement_eligible<Stop, Operation>(
         && facts.cleanup_count == 0
 }
 
+/// Rule — Skip a failed observation. Confirmed absence counts toward retirement. A present Agent follows inactive retirement eligibility.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inactive_retirement_observation_result(observed, result)))]
+pub fn inactive_retirement_observation<Stop, Operation>(
+    observed: Result<Option<ReceiverRetirementFacts<Stop, Operation>>, ()>,
+) -> Option<bool> {
+    match observed {
+        Err(()) => None,
+        Ok(None) => Some(true),
+        Ok(Some(facts)) => Some(inactive_retirement_eligible(facts)),
+    }
+}
+
 // Rule — Any active local work or an admitted Agent turn blocks cooperative handoff.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooperative_handoff_blocked_result(active_work_count, active_turn, result)))]
 pub fn cooperative_handoff_blocked(active_work_count: usize, active_turn: Option<u64>) -> bool {

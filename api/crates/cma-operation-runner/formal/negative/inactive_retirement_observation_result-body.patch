@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -103,3 +103,3 @@
+     match observed {
+-        Err(()) => None,
++        Err(()) => Some(false),
+         Ok(None) => Some(true),

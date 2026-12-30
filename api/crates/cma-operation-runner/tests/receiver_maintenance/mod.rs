@@ -1,7 +1,8 @@
 use cma_operation_runner::receiver_maintenance::{
-    cooperative_handoff_blocked, inactive_retirement_eligible, membership_refresh_action,
-    receiver_maintenance_plan, run_receiver_maintenance, MembershipRefresh, MembershipRefreshAction,
-    ReceiverMaintenancePlan, ReceiverMaintenanceStep, ReceiverMaintenanceStep::*, ReceiverRetirementFacts,
+    cooperative_handoff_blocked, inactive_retirement_eligible, inactive_retirement_observation,
+    membership_refresh_action, receiver_maintenance_plan, run_receiver_maintenance, MembershipRefresh,
+    MembershipRefreshAction, ReceiverMaintenancePlan, ReceiverMaintenanceStep, ReceiverMaintenanceStep::*,
+    ReceiverRetirementFacts,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 
@@ -49,6 +50,24 @@ fn inactive_retirement_requires_terminal_status_and_no_work() {
     ] {
         assert!(!inactive_retirement_eligible(blocked));
     }
+}
+
+#[test]
+fn inactive_retirement_distinguishes_absence_from_read_failure() {
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let retired = ReceiverRetirementFacts::<u8, u8> {
+        status: AgentStatus::Stopped,
+        active_turn: None,
+        stop_request: None,
+        operation: None,
+        cleanup_count: 0,
+    };
+    assert_eq!(inactive_retirement_observation::<u8, u8>(Err(())), None);
+    assert_eq!(inactive_retirement_observation::<u8, u8>(Ok(None)), Some(true));
+    assert_eq!(inactive_retirement_observation(Ok(Some(retired))), Some(true));
+    let working = ReceiverRetirementFacts { active_turn: Some(7), ..retired };
+    assert_eq!(inactive_retirement_observation(Ok(Some(working))), Some(false));
 }
 
 #[test]

@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance_spec.rs
++++ b/src/receiver_maintenance_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    &&& (result is None <==> observed is Err)
++    &&& (observed is Err ==> (result is None || result == Some(false)))
+     &&& (observed matches Ok(None) ==> result == Some(true))
