@@ -1,0 +1,7 @@
+--- a/src/command_settlement_readback/rules_spec.rs
++++ b/src/command_settlement_readback/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        !(revision < expected_revision || !terminal || !receipt_matches || !dispatch_matches)
++        !(revision < expected_revision || !terminal || !receipt_matches)
+     }
