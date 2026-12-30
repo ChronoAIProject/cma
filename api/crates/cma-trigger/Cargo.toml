@@ -46,6 +46,24 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read and verify Launch events in the caller's MongoDB snapshot or transaction."
+items = [
+    "launch_store_event_log",
+    "launch_store_event_log::ReadError",
+    "launch_store_event_log::ReadError::Domain",
+    "launch_store_event_log::ReadError::Domain::0",
+    "launch_store_event_log::ReadError::Driver",
+    "launch_store_event_log::ReadError::Driver::0",
+    "launch_store_event_log::events",
+    "launch_store_event_log::exists_in_session",
+    "launch_store_event_log::snapshot_matches",
+    "launch_store_event_log::validate_limit",
+    "launch_store_event_log::verify_in_session",
+    "launch_store_event_log::verify_snapshot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Encode and check the retained BSON record layouts for Launches, events, and service handoffs."
 items = [
     "launch_store_document_rules",

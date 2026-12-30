@@ -1,40 +1,31 @@
+use cma_kit_mongo::signed;
 use futures_util::TryStreamExt;
-use layer2_core::ids::{LaunchId, SubjectId};
+use layer2_core::ids::LaunchId;
 use layer2_core::trigger_domain::{Launch, LaunchEvent, LaunchStoreError, MAX_LAUNCH_EVENT_LIMIT};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
-use mongodb::ClientSession;
+use mongodb::{ClientSession, Collection};
 
-use crate::store::sandbox_mongo::signed;
+use crate::launch_store_documents::read_event;
 
-use super::documents::read_event;
-use super::queries::{self, ReadError};
-use super::{corrupt, unavailable, MongoTriggerDefinitionStore};
+pub enum ReadError {
+    Domain(LaunchStoreError),
+    Driver(mongodb::error::Error),
+}
 
-pub(super) async fn events(
-    store: &MongoTriggerDefinitionStore,
+pub async fn events(
+    events: &Collection<Document>,
     id: &LaunchId,
-    owner: &SubjectId,
+    head: u64,
     after: u64,
     limit: u16,
+    session: &mut ClientSession,
 ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
-    validate_limit(limit)?;
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
-    let launch = queries::snapshot_owned_launch(store, id, owner, &mut session)
-        .await?
-        .ok_or(LaunchStoreError::NotFound)?;
-    if after > launch.event_head {
+    if after > head {
         return Err(LaunchStoreError::InvalidCursor);
     }
-    let count = (launch.event_head - after).min(u64::from(limit));
-    let mut cursor = store
-        .launch_data
-        .events
+    let count = (head - after).min(u64::from(limit));
+    let mut cursor = events
         .find(doc! {
             "launch_id": id.as_str(),
             "seq": { "$gt": storage_integer(after, "Launch event cursor")? },
@@ -42,12 +33,12 @@ pub(super) async fn events(
         .read_concern(ReadConcern::snapshot())
         .sort(doc! { "seq": 1_i32 })
         .limit(i64::from(limit))
-        .session(&mut session)
+        .session(&mut *session)
         .await
         .map_err(unavailable)?;
     let mut rows = Vec::with_capacity(count as usize);
     while let Some(document) = cursor
-        .stream(&mut session)
+        .stream(&mut *session)
         .try_next()
         .await
         .map_err(unavailable)?
@@ -58,14 +49,12 @@ pub(super) async fn events(
     Ok(rows)
 }
 
-pub(super) async fn verify_snapshot(
-    store: &MongoTriggerDefinitionStore,
+pub async fn verify_snapshot(
+    events: &Collection<Document>,
     launch: &Launch,
     session: &mut ClientSession,
 ) -> Result<(), LaunchStoreError> {
-    let mut cursor = store
-        .launch_data
-        .events
+    let mut cursor = events
         .find(doc! { "launch_id": launch.id.as_str() })
         .read_concern(ReadConcern::snapshot())
         .sort(doc! { "seq": 1_i32 })
@@ -81,14 +70,12 @@ pub(super) async fn verify_snapshot(
     validate_complete(&rows, launch)
 }
 
-pub(super) async fn verify_in_session(
-    store: &MongoTriggerDefinitionStore,
+pub async fn verify_in_session(
+    events: &Collection<Document>,
     launch: &Launch,
     session: &mut ClientSession,
 ) -> Result<(), ReadError> {
-    let mut cursor = store
-        .launch_data
-        .events
+    let mut cursor = events
         .find(doc! { "launch_id": launch.id.as_str() })
         .sort(doc! { "seq": 1_i32 })
         .session(&mut *session)
@@ -103,14 +90,12 @@ pub(super) async fn verify_in_session(
     validate_complete(&rows, launch).map_err(ReadError::Domain)
 }
 
-pub(super) async fn exists_in_session(
-    store: &MongoTriggerDefinitionStore,
+pub async fn exists_in_session(
+    events: &Collection<Document>,
     id: &LaunchId,
     session: &mut ClientSession,
 ) -> Result<bool, ReadError> {
-    store
-        .launch_data
-        .events
+    events
         .find_one(doc! { "launch_id": id.as_str() })
         .projection(doc! { "_id": 1_i32 })
         .session(session)
@@ -119,15 +104,13 @@ pub(super) async fn exists_in_session(
         .map_err(ReadError::Driver)
 }
 
-pub(super) async fn snapshot_matches(
-    store: &MongoTriggerDefinitionStore,
+pub async fn snapshot_matches(
+    events: &Collection<Document>,
     launch: &Launch,
     expected: &[LaunchEvent],
     session: &mut ClientSession,
 ) -> Result<bool, LaunchStoreError> {
-    let mut cursor = store
-        .launch_data
-        .events
+    let mut cursor = events
         .find(doc! { "launch_id": launch.id.as_str() })
         .read_concern(ReadConcern::snapshot())
         .sort(doc! { "seq": 1_i32 })
@@ -189,7 +172,7 @@ fn validate_slice(
     Ok(())
 }
 
-fn validate_limit(limit: u16) -> Result<(), LaunchStoreError> {
+pub fn validate_limit(limit: u16) -> Result<(), LaunchStoreError> {
     if limit == 0 || limit > MAX_LAUNCH_EVENT_LIMIT {
         Err(LaunchStoreError::InvalidCursor)
     } else {
@@ -199,6 +182,14 @@ fn validate_limit(limit: u16) -> Result<(), LaunchStoreError> {
 
 fn storage_integer(value: u64, field: &str) -> Result<i64, LaunchStoreError> {
     signed(value, field).map_err(corrupt)
+}
+
+fn corrupt(detail: impl Into<String>) -> LaunchStoreError {
+    LaunchStoreError::Corrupt(detail.into())
+}
+
+fn unavailable(error: impl std::fmt::Display) -> LaunchStoreError {
+    LaunchStoreError::Unavailable(error.to_string())
 }
 
 #[cfg(test)]

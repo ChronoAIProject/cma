@@ -470,7 +470,4 @@ fn command_filter(
     }
 }
 
-pub(super) enum ReadError {
-    Domain(LaunchStoreError),
-    Driver(mongodb::error::Error),
-}
+pub(super) use cma_trigger::launch_store_event_log::ReadError;
