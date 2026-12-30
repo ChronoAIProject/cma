@@ -56,11 +56,12 @@ pub open spec fn deliverable_path_route_result(
     let home_relative = crate::rules::is_prefix(path, sandbox_home)
         && crate::rules::is_prefix(path, b"/home/"@);
     let dot_relative = crate::rules::is_prefix(path, b"./"@);
-    &&& (route is RefuseRoot) == roots.contains(path)
-    &&& (route is HomeRelative) == (!roots.contains(path) && home_relative)
-    &&& (route is Relative) == (!roots.contains(path) && !home_relative)
-    &&& route is HomeRelative ==> route->HomeRelative_0 == 6
-    &&& route is Relative ==> route->Relative_0 == if dot_relative { 2 } else { 0 }
+    match route {
+        DeliverablePathRoute::RefuseRoot => roots.contains(path),
+        DeliverablePathRoute::HomeRelative(offset) => !roots.contains(path) && home_relative && offset == 6,
+        DeliverablePathRoute::Relative(offset) => !roots.contains(path) && !home_relative
+            && offset == if dot_relative { 2 } else { 0 },
+    }
 }
 
 pub open spec fn deliverable_fallback_result(
