@@ -22,6 +22,7 @@ mod retirement_archive_record_client;
 mod released_lane_client;
 mod pending_update_client;
 mod runtime_binding_client;
+mod runtime_update_records_client;
 mod runtime_activity_client;
 mod stop_reason_client;
 mod worktree_client;

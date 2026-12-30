@@ -5,7 +5,13 @@ use serde::{Deserialize, Serialize};
 use crate::retained_runtime_records::RetainedRuntimeTransition;
 use crate::typed_failure::TypedFailure;
 use crate::SandboxModelError;
+use cma_types::resource_access::{byte_len, contains_control, nonblank};
 use cma_types::seconds_from_rfc3339;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("runtime_update_records_spec.rs");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,9 +82,10 @@ impl SandboxRuntimeUpdateState {
     }
 }
 
-// formal: open — Prove the exact retained version byte and character constraints.
+/// Accept a nonblank retained version of at most 512 bytes with no control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_runtime_version_rule(value, valid)))]
 pub fn valid_version(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+    byte_len(value) <= 512 && nonblank(value) && !contains_control(value)
 }
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.runtime_update")

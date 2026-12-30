@@ -1,0 +1,7 @@
+--- a/src/runtime_update_records.rs
++++ b/src/runtime_update_records.rs
+@@ -87,3 +87,3 @@
+ pub fn valid_version(value: &str) -> bool {
+-    byte_len(value) <= 512 && nonblank(value) && !contains_control(value)
++    byte_len(value) < 512 && nonblank(value) && !contains_control(value)
+ }
