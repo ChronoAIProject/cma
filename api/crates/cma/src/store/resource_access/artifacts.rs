@@ -165,7 +165,7 @@ async fn publish(
         .count_documents(doc! {"agent_id":request.record().metadata.agent_id.as_str()})
         .session(&mut *session)
         .await?;
-    if count >= MAX_AGENT_ARTIFACTS as u64 {
+    if !has_artifact_capacity(count) {
         return Err(ResourceAccessStoreError::Capacity.into());
     }
     // Every share mutation and ancestry write conflicts with this guard; even

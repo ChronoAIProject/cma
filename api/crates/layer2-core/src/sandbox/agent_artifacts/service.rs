@@ -66,7 +66,7 @@ impl AgentArtifactService {
     ) -> Result<AgentArtifactMetadata, ResourceAccessError> {
         let started_at = SystemTime::now();
         let deadline = tokio::time::Instant::now() + ArtifactPublication::LIFETIME;
-        if key.is_empty() || key.len() > 255 || key.bytes().any(|b| b.is_ascii_control()) {
+        if !super::admission::valid_artifact_publication_key(key) {
             return Err(ResourceAccessStoreError::Invalid.into());
         }
         let bytes = body.content().map_err(ResourceAccessStoreError::from)?;
