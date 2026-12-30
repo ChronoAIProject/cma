@@ -1271,3 +1271,61 @@ fn measured_binding_authority_preserves_its_wire_tags() {
         );
     }
 }
+
+#[test]
+fn measured_contribution_bindings_preserve_scope_and_support() {
+    use cma_usage::{
+        completeness_contract::Number,
+        sandbox_metrics::{BindingKind, ProofStatus, Range},
+        usage_export::measured::contribution_bindings::{
+            contribution_binding_ranges, contribution_binding_revisions,
+        },
+    };
+
+    let mut input = prepared();
+    let binding = home_binding();
+    let mut unverified = binding.clone();
+    unverified.id = "unverified".into();
+    unverified.revision = 2;
+    unverified.proof_status = ProofStatus::Unattributed;
+    let mut foreign = binding.clone();
+    foreign.id = "foreign".into();
+    foreign.revision = 9;
+    foreign.owner_subject = "another-owner".into();
+    let mut compute = binding.clone();
+    compute.id = "compute".into();
+    compute.revision = 7;
+    compute.kind = BindingKind::Compute;
+    let mut repeated = binding.clone();
+    repeated.id = "repeated".into();
+    input.bindings = vec![binding.clone(), foreign, unverified, repeated, compute];
+    input.bridges.push(BindingProof {
+        binding,
+        resource: ResourceSnapshot::default(),
+        verified_from: 120,
+        verified_until: 155,
+    });
+
+    assert_eq!(
+        contribution_binding_revisions(&input, BindingKind::Home, "sandbox", "subject"),
+        [Number(2), Number(4)],
+    );
+    assert_eq!(
+        contribution_binding_ranges(
+            &input,
+            BindingKind::Home,
+            "sandbox",
+            "subject",
+            Range { from: 122, to: 180 },
+        ),
+        [Range { from: 122, to: 155 }],
+    );
+    assert!(contribution_binding_ranges(
+        &input,
+        BindingKind::Home,
+        "sandbox",
+        "subject",
+        Range { from: 155, to: 180 },
+    )
+    .is_empty());
+}

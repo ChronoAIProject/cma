@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -83,3 +83,3 @@
+ ) -> Option<Range> {
+-    if matches!(status, ProofStatus::Verified) {
++    if matches!(status, ProofStatus::Unattributed) {
+         let clipped = range.intersect(bucket);

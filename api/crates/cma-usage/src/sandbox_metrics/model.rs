@@ -1,5 +1,8 @@
 use super::{Metric, Range, ReportQuery};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,18 +44,70 @@ pub struct Binding {
     pub proof_version: u32,
     pub proof_status: ProofStatus,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingKind {
     Compute,
     Home,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "BindingKind",
+    rename = "BindingKind",
+    rename_all = "snake_case"
+)]
+enum BindingKindWire {
+    Compute,
+    Home,
+}
+
+impl Serialize for BindingKind {
+    // formal: no decision — Encode the tag through its wire definition.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        BindingKindWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for BindingKind {
+    // formal: no decision — Decode the tag through its wire definition.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        BindingKindWire::deserialize(deserializer)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProofStatus {
     Verified,
     Unattributed,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "ProofStatus",
+    rename = "ProofStatus",
+    rename_all = "snake_case"
+)]
+enum ProofStatusWire {
+    Verified,
+    Unattributed,
+}
+
+impl Serialize for ProofStatus {
+    // formal: no decision — Encode the tag through its wire definition.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ProofStatusWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProofStatus {
+    // formal: no decision — Decode the tag through its wire definition.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ProofStatusWire::deserialize(deserializer)
+    }
+}
+
 impl Binding {
     pub fn range(&self, cutoff: u64) -> Range {
         // Observation failures cannot keep an open assignment alive forever.

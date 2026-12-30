@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -72,3 +72,3 @@
+     ) && retained_text_matches(Some(binding.0), expected.0)
+-        && retained_text_matches(Some(binding.1), expected.1)
++        && retained_text_matches(Some(expected.1), expected.1)
+ }

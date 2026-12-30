@@ -31,4 +31,23 @@ pub open spec fn measured_contribution_coverage_rule(
     }
 }
 
+pub open spec fn measured_contribution_binding_rule(
+    actual_kind: BindingKind, expected_kind: BindingKind, binding: (&str, &str), expected: (&str, &str), accepted: bool,
+) -> bool {
+    let actual = (binding.0.spec_bytes(), binding.1.spec_bytes());
+    let intended = (expected.0.spec_bytes(), expected.1.spec_bytes());
+    !accepted <==> actual_kind != expected_kind || actual != intended
+}
+
+pub open spec fn measured_contribution_support_rule(
+    status: ProofStatus, range: Range, bucket: Range, result: Option<Range>,
+) -> bool {
+    let first = if range.from >= bucket.from { range.from } else { bucket.from };
+    let last = if range.to <= bucket.to { range.to } else { bucket.to };
+    match result {
+        None => !(status is Verified) || first >= last,
+        Some(clipped) => status is Verified && first < last && clipped.from == first && clipped.to == last,
+    }
+}
+
 }

@@ -1,7 +1,12 @@
 use super::{
     completeness_rules::retained_text_matches, measured_preparation_rules::measured_input_identity,
 };
-use crate::{completeness_contract::Coverage, sandbox_usage_evidence::MeasuredQuality};
+use crate::{
+    completeness_contract::Coverage,
+    range::Range,
+    sandbox_metrics::{BindingKind, ProofStatus},
+    sandbox_usage_evidence::MeasuredQuality,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -55,4 +60,37 @@ pub fn measured_contribution_coverage(
         MeasuredQuality::Missing => Coverage::Missing,
         MeasuredQuality::Estimated => Coverage::Estimated,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_contribution_binding_rule(actual_kind, expected_kind, binding, expected, result)
+))]
+pub fn measured_contribution_binding(
+    actual_kind: BindingKind,
+    expected_kind: BindingKind,
+    binding: (&str, &str),
+    expected: (&str, &str),
+) -> bool {
+    matches!(
+        (actual_kind, expected_kind),
+        (BindingKind::Compute, BindingKind::Compute) | (BindingKind::Home, BindingKind::Home)
+    ) && retained_text_matches(Some(binding.0), expected.0)
+        && retained_text_matches(Some(binding.1), expected.1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_contribution_support_rule(status, range, bucket, result)
+))]
+pub fn measured_contribution_support(
+    status: ProofStatus,
+    range: Range,
+    bucket: Range,
+) -> Option<Range> {
+    if matches!(status, ProofStatus::Verified) {
+        let clipped = range.intersect(bucket);
+        if clipped.from < clipped.to {
+            return Some(clipped);
+        }
+    }
+    None
 }

@@ -2,6 +2,7 @@
 
 pub mod bridge;
 pub mod completeness_rebuild;
+pub mod contribution_bindings;
 pub mod delivery_index;
 pub mod discovery;
 pub mod freeze;

@@ -1,5 +1,6 @@
 use cma_usage::{
-    measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold,
+    measured_completeness_subject, measured_contribution_binding, measured_contribution_coverage,
+    measured_contribution_support, measured_newer_mapping_hold, sandbox_metrics::{BindingKind, ProofStatus, Range},
     sandbox_usage_evidence::MeasuredQuality, MeasuredCompletenessSubject,
 };
 use vstd::prelude::*;
@@ -37,6 +38,25 @@ fn check_measured_contribution_coverage() {
     let absent = measured_contribution_coverage(MeasuredQuality::Missing, Some("0"));
     assert(padded is Observed && missing is Observed && partial is Partial);
     assert(estimated is Estimated && absent is Missing);
+}
+
+fn check_measured_contribution_binding() {
+    let foreign = measured_contribution_binding(BindingKind::Home, BindingKind::Home, ("box", "foreign"), ("box", "owner"));
+    assert(!foreign); // checks measured_contribution_binding_rule as export_measured_contribution_binding with check_measured_contribution_binding in measured_usage::measured_contribution_bindings_preserve_scope_and_support
+    let wrong_kind = measured_contribution_binding(BindingKind::Compute, BindingKind::Home, ("box", "owner"), ("box", "owner"));
+    let exact = measured_contribution_binding(BindingKind::Home, BindingKind::Home, ("box", "owner"), ("box", "owner"));
+    assert(!wrong_kind && exact);
+}
+
+fn check_measured_contribution_support() {
+    let original = Range { from: 110, to: 160 };
+    let bucket = Range { from: 120, to: 180 };
+    let unverified = measured_contribution_support(ProofStatus::Unattributed, original, bucket);
+    assert(unverified.is_none()); // checks measured_contribution_support_rule as export_measured_contribution_support with check_measured_contribution_support in measured_usage::measured_contribution_bindings_preserve_scope_and_support
+    let accepted = measured_contribution_support(ProofStatus::Verified, original, bucket);
+    assert(accepted matches Some(clipped) && clipped.from == 120 && clipped.to == 160);
+    let adjacent = measured_contribution_support(ProofStatus::Verified, Range { from: 90, to: 120 }, bucket);
+    assert(adjacent.is_none());
 }
 
 }

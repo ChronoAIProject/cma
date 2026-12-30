@@ -1,0 +1,8 @@
+--- a/src/usage_export/measured_completeness_rules_spec.rs
++++ b/src/usage_export/measured_completeness_rules_spec.rs
+@@ -38,3 +38,4 @@
+     let intended = (expected.0.spec_bytes(), expected.1.spec_bytes());
+-    !accepted <==> actual_kind != expected_kind || actual != intended
++    &&& (accepted ==> actual_kind == expected_kind && actual.0 == intended.0)
++    &&& (actual_kind == expected_kind && actual == intended ==> accepted)
+ }

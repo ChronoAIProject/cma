@@ -9,6 +9,7 @@ use cma_usage::completeness_contract::{
     Basis, Contribution, ContributionKind, Dimension, FactRef, Interval, Number, Position,
 };
 use cma_usage::usage_export::measured::{
+    contribution_bindings::{contribution_binding_ranges, contribution_binding_revisions},
     residual::residual_ranges,
     resource::{contribution_resource, measured_resource_matches},
     timeline::{check_timeline, MeasuredTimelineChange},
@@ -17,7 +18,7 @@ use cma_usage::usage_export::measured_completeness_rules::{
     measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold,
     MeasuredCompletenessSubject,
 };
-use layer2_core::sandbox_metrics::{ProofStatus, Range};
+use layer2_core::sandbox_metrics::Range;
 use mongodb::ClientSession;
 
 impl CaptureStore {
@@ -144,18 +145,12 @@ impl CaptureStore {
             let coverage =
                 measured_contribution_coverage(metric.quality, metric.quantity.as_deref());
             let (binding_kind, resource) = contribution_resource(&input.resource, dimension);
-            let mut binding_revisions = input
-                .bindings
-                .iter()
-                .filter(|binding| {
-                    binding.kind == binding_kind
-                        && binding.sandbox_id == stream.sandbox_id
-                        && binding.owner_subject == stream.owner
-                })
-                .map(|binding| Number(binding.revision))
-                .collect::<Vec<_>>();
-            binding_revisions.sort_unstable();
-            binding_revisions.dedup();
+            let binding_revisions = contribution_binding_revisions(
+                input,
+                binding_kind,
+                &stream.sandbox_id,
+                &stream.owner,
+            );
             let mut existing = vec![];
             for contribution in contributions
                 .iter_mut()
@@ -172,19 +167,13 @@ impl CaptureStore {
                 contribution.facts = vec![head.fact_id.clone()];
                 contribution.coverage = coverage;
             }
-            let physical = input
-                .binding_segments()
-                .into_iter()
-                .map(|(_, binding)| binding)
-                .filter(|binding| {
-                    binding.kind == binding_kind
-                        && binding.sandbox_id == stream.sandbox_id
-                        && binding.owner_subject == stream.owner
-                        && binding.proof_status == ProofStatus::Verified
-                })
-                .map(|binding| binding.range(bucket.to).intersect(bucket))
-                .filter(|range| range.seconds() > 0)
-                .collect::<Vec<_>>();
+            let physical = contribution_binding_ranges(
+                input,
+                binding_kind,
+                &stream.sandbox_id,
+                &stream.owner,
+                bucket,
+            );
             let residual = residual_ranges(&physical, &existing, bucket);
             let total = existing
                 .iter()
