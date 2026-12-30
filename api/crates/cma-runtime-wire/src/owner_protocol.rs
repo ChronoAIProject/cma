@@ -17,7 +17,14 @@ pub const SANDBOX_OWNER_CHALLENGE_PATH: &str = "/runtime/manager-ownership/chall
 pub const SANDBOX_OWNER_CONFIRM_PATH: &str = "/runtime/manager-ownership/confirm";
 pub const SANDBOX_OWNER_WATERMARK_PATH: &str = "/runtime/manager-ownership/watermark";
 pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
-pub const SANDBOX_RECEIVER_LEASE_MS: u64 = 1_000;
+mod sandbox_receiver_lease;
+#[cfg(verus_keep_ghost)]
+pub use sandbox_receiver_lease::{sandbox_receiver_lease_ms, sandbox_receiver_offer_rule};
+pub use sandbox_receiver_lease::{
+    sandbox_receiver_offer, SandboxReceiverLease, SANDBOX_RECEIVER_LEASE_MS,
+    SANDBOX_STARTUP_RECEIVER_HEADER, SANDBOX_STARTUP_RECEIVER_LEASE_MS,
+    SANDBOX_STARTUP_RECEIVER_OPT_IN,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
