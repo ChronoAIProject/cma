@@ -14,6 +14,7 @@ pub struct Target {
     pub agent_id: String,
 }
 
+// formal: blocked — Read the optional staging selection and construct the proved ordered ID pair as owned strings. | process_config_boundary::staging_settings_keep_the_exact_environment_and_id_order
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<Target>, String> {
@@ -26,15 +27,11 @@ pub fn from_lookup(
         return Ok(None);
     }
     let invalid = || format!("{SWITCH} requires exactly one Sandbox ID and one Agent ID");
-    let (sandbox, agent) = value.split_once(',').ok_or_else(invalid)?;
-    if !crate::startup_gate_decision::canonical_canary_id(sandbox.as_bytes())
-        || !crate::access_config_decision::valid_access_agent_id(agent.as_bytes())
-    {
-        return Err(invalid());
-    }
+    let delimiter = crate::process_selector_decision::suggestion_target_separator(value.as_bytes())
+        .ok_or_else(invalid)?;
     Ok(Some(Target {
-        sandbox_id: sandbox.into(),
-        agent_id: agent.into(),
+        sandbox_id: value[..delimiter].into(),
+        agent_id: value[delimiter + 1..].into(),
     }))
 }
 

@@ -25,17 +25,18 @@ pub fn ingress_audit_enabled(
     boolean("CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED", lookup)
 }
 
+// formal: blocked — Read a provider subject and project Unicode trimming and control classification before applying the exact byte bound. | process_config_boundary::audit_subject_keeps_exact_unicode_input
 pub fn gateway_audit_subject(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<layer2_core::SubjectId>, String> {
     let Some(subject) = lookup("CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT")? else {
         return Ok(None);
     };
-    if subject.is_empty()
-        || subject.len() > 256
-        || subject.trim() != subject
-        || subject.chars().any(char::is_control)
-    {
+    if !crate::process_selector_decision::audit_subject_valid(
+        &subject,
+        subject.trim(),
+        subject.chars().any(char::is_control),
+    ) {
         return Err(
             "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT requires one exact service subject".into(),
         );

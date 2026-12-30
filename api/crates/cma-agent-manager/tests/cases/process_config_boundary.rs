@@ -413,3 +413,26 @@ fn billing_configuration_preserves_credential_modes_and_paths() {
     usage[1].1 = "https://billing.example/team/api/v2";
     assert!(UsageBillingConfig::from_lookup(&mut lookup(&usage)).is_err());
 }
+
+#[test]
+fn audit_subject_keeps_exact_unicode_input() {
+    use cma_agent_manager::config::activity::gateway_audit_subject;
+    let key = "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT";
+    assert!(gateway_audit_subject(&mut lookup(&[])).unwrap().is_none());
+    let exact = "é".repeat(128);
+    let accepted = gateway_audit_subject(&mut lookup(&[(key, &exact)]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(accepted.as_str(), exact);
+    for invalid in [
+        "".to_owned(),
+        " service".to_owned(),
+        "hello\u{7f}world".to_owned(),
+        "é".repeat(129),
+    ] {
+        assert_eq!(
+            gateway_audit_subject(&mut lookup(&[(key, &invalid)])).unwrap_err(),
+            "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT requires one exact service subject",
+        );
+    }
+}

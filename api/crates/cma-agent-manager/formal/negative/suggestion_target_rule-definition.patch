@@ -1,0 +1,5 @@
+--- a/src/process_selector_decision_spec.rs
++++ b/src/process_selector_decision_spec.rs
+@@ -12 +12 @@
+-        Some(index) => target && index == 36,
++        Some(_index) => target,

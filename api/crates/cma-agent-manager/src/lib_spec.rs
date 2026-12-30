@@ -60,3 +60,5 @@ pub use billing_config_decision::{funding_credentials, funding_producer_id, usag
 pub use gateway_config_decision::{gateway_address_plan, gateway_api_path_valid, GatewayAddressPlan};
 
 pub use provider_relay_decision::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};
+
+pub use process_selector_decision::{audit_subject_valid, suggestion_target_separator};

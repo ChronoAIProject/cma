@@ -22,6 +22,7 @@ mod observation_decision;
 mod process_admission_decision;
 mod process_config_decision;
 mod process_endpoint_decision;
+mod process_selector_decision;
 mod producer_oauth_decision;
 pub mod producer_token;
 mod provider_relay_decision;
