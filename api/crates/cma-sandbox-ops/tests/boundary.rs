@@ -1513,3 +1513,6 @@ mod home_retirement;
 
 #[path = "boundary/prepared_create.rs"]
 mod prepared_create;
+
+#[path = "boundary/unpublished_recovery.rs"]
+mod unpublished_recovery;

@@ -1860,6 +1860,29 @@ items = [
     "worker::prepared_create_rules::prepared_workspace_receipt",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify retained recovery sources and qualify receiver custody without granting a new operation."
+items = [
+    "unpublished_recovery_rules",
+    "unpublished_recovery_rules::RecoverySourceStatus",
+    "unpublished_recovery_rules::RecoverySourceStatus::BootMismatch",
+    "unpublished_recovery_rules::RecoverySourceStatus::Ready",
+    "unpublished_recovery_rules::RecoverySourceStatus::RestorePending",
+    "unpublished_recovery_rules::empty_recovery_evidence",
+    "unpublished_recovery_rules::legacy_recovery_aged",
+    "unpublished_recovery_rules::receiver_context_current",
+    "unpublished_recovery_rules::receiver_lease_live",
+    "unpublished_recovery_rules::recovery_source_binding",
+    "unpublished_recovery_rules::recovery_source_home",
+    "unpublished_recovery_rules::recovery_source_observation",
+    "unpublished_recovery_rules::recovery_source_status",
+    "unpublished_recovery_rules::revive_custody_estimate",
+    "unpublished_recovery_source",
+    "unpublished_recovery_source::verify_source",
+    "unpublished_recovery_source::verify_source_after",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."
