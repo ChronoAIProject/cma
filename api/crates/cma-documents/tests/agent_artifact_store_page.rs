@@ -1,4 +1,5 @@
 use cma_documents::agent_artifact_store_page::{artifact_store_page, artifact_store_row_matches};
+use cma_documents::agent_artifact_store_page::ArtifactStorePage;
 
 #[test]
 fn storage_page_carries_the_original_cursor_and_lookahead() {
@@ -91,7 +92,7 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
     organization.owner = ResourceOwner::Organization {
         subject: SubjectId::new("fixture"),
     };
-    let rows: HashMap<_, _> = [
+    let mut rows: HashMap<_, _> = [
         ("art_f", &binding),
         ("art_c", &binding),
         ("art_b", &different),
@@ -156,4 +157,25 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
         Err(ArtifactStoreFailure::Corrupt)
     );
     assert_eq!(exact.content(), Err(ArtifactStoreFailure::Corrupt));
+
+    let mut first_alias = rows["art_c"].clone();
+    first_alias.metadata.name = "first alias".into();
+    let mut second_alias = rows["art_c"].clone();
+    second_alias.metadata.name = "second alias".into();
+    rows.insert("alias-one".into(), first_alias);
+    rows.insert("alias-two".into(), second_alias);
+    rows.get_mut("art_f").unwrap().metadata.id = "art_é".into();
+
+    let equal_id_order: Vec<_> = rows
+        .values()
+        .filter(|row| row.metadata.id == "art_c")
+        .map(|row| row.metadata.name.as_str())
+        .collect();
+    let page = artifact_page_from_table(&rows, &binding, artifact_store_page(4, Some("art_a")));
+    let ids: Vec<_> = page.iter().map(|row| row.metadata.id.as_str()).collect();
+    assert_eq!(ids, ["art_c", "art_c", "art_c", "art_d", "art_é"]);
+    let ties: Vec<_> = page[..3].iter().map(|row| row.metadata.name.as_str()).collect();
+    assert_eq!(ties, equal_id_order);
+    assert!(artifact_page_from_table(&rows, &binding, ArtifactStorePage { take: 0, cursor: None }).is_empty());
+    assert!(artifact_page_from_table(&rows, &binding, artifact_store_page(1, Some("art_é"))).is_empty());
 }
