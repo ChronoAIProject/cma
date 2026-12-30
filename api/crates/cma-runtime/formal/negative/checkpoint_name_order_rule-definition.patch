@@ -1,0 +1,6 @@
+--- a/src/checkpoint_layout_spec.rs
++++ b/src/checkpoint_layout_spec.rs
+@@ -51,3 +51,2 @@
+         ==> shorter_prefix || smaller_differing_byte)
+-    &&& (ordered && (forall|i: int| 0 <= i < common ==> #[trigger] left[i] == right[i]) ==> left.len() <= right.len())
+     &&& (shorter_prefix || smaller_differing_byte ==> ordered)
