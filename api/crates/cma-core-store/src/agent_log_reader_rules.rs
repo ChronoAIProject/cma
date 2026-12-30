@@ -1821,3 +1821,44 @@ pub fn admission_bson_positions(revision: u64, sequence: u64) -> Option<(i64, i6
     }
     Some((revision as i64, sequence as i64))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PreparationGrant {
+    None,
+    Activation,
+    Rollover,
+    Recovery,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreparationAdmission {
+    Closed,
+    Conflict,
+    Permitted(RolloverPermission),
+}
+
+/// Interpret the retained admission against the captured source.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_admission_matrix(source, grant, bootstrap, r)))]
+pub fn classify_preparation_admission(
+    source: SourceFormat,
+    grant: PreparationGrant,
+    bootstrap: bool,
+) -> PreparationAdmission {
+    use PreparationAdmission::{Closed, Conflict, Permitted};
+    match source {
+        SourceFormat::Legacy => match grant {
+            PreparationGrant::None => Closed,
+            PreparationGrant::Rollover => Conflict,
+            PreparationGrant::Activation => Permitted(RolloverPermission::Normal),
+            PreparationGrant::Recovery => Permitted(RolloverPermission::LegacyRecovery),
+        },
+        SourceFormat::Segmented if bootstrap => Conflict,
+        SourceFormat::Segmented => match grant {
+            PreparationGrant::None => Permitted(RolloverPermission::Closed),
+            PreparationGrant::Activation => Conflict,
+            PreparationGrant::Rollover => Permitted(RolloverPermission::Normal),
+            PreparationGrant::Recovery => Permitted(RolloverPermission::SegmentedRecovery),
+        },
+    }
+}

@@ -793,4 +793,20 @@ pub open spec fn admission_bson_position(revision: u64, sequence: u64, result: O
         ==> stored_revision as int == revision as int && stored_sequence as int == sequence as int)
 }
 
+pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
+    bootstrap: bool, result: PreparationAdmission) -> bool {
+    let legacy = source is Legacy;
+    let conflict = (legacy && grant is Rollover) || (!legacy && (bootstrap || grant is Activation));
+    &&& (result is Conflict) == conflict
+    &&& (result is Closed) == (legacy && grant is None)
+    &&& (result matches PreparationAdmission::Permitted(permission) && permission is Normal)
+        == ((legacy && grant is Activation) || (!legacy && !bootstrap && grant is Rollover))
+    &&& (result matches PreparationAdmission::Permitted(permission) && permission is Closed)
+        == (!legacy && !bootstrap && grant is None)
+    &&& (result matches PreparationAdmission::Permitted(permission) && permission is LegacyRecovery)
+        == (legacy && grant is Recovery)
+    &&& (result matches PreparationAdmission::Permitted(permission) && permission is SegmentedRecovery)
+        == (!legacy && !bootstrap && grant is Recovery)
+}
+
 }

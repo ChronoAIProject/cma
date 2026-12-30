@@ -2,15 +2,18 @@
 
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentStatus};
 
+use super::publication_admission::AdmissionKind;
+
 pub use crate::agent_log_reader_rules::{
     choose_rollover, fits_capacity, rollover_source_matches, RolloverDecision, RolloverFacts,
     RolloverPermission, SourceFormat,
 };
 use crate::{
     agent_log_reader_rules::{
-        advance_publication_position, preparation_append_matches, preparation_lineage_matches,
-        preparation_recovery_allowed, publication_seal_successor, PublicationHeadValues,
-        PublicationLineage, PublicationPositionDecision,
+        advance_publication_position, classify_preparation_admission, preparation_append_matches,
+        preparation_lineage_matches, preparation_recovery_allowed, publication_seal_successor,
+        PreparationAdmission, PreparationGrant, PublicationHeadValues, PublicationLineage,
+        PublicationPositionDecision,
     },
     agent_log_segments::{corrupt, digest, Head, Seal, MAX_SEQUENCE},
 };
@@ -103,4 +106,20 @@ pub fn recovery_preserves_prepare_input(current: &Agent, next: &Agent, empty: bo
         same_worktree,
         next.status == AgentStatus::Ready,
     )
+}
+
+/// Observe only the kind of the already checked admission row.
+// formal: blocked — Translate the persisted admission kind into the verified input. | BSON admission record | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+pub fn preparation_admission_for_record(
+    source: SourceFormat,
+    admission: Option<AdmissionKind>,
+    bootstrap: bool,
+) -> PreparationAdmission {
+    let grant = match admission {
+        None => PreparationGrant::None,
+        Some(AdmissionKind::Activation) => PreparationGrant::Activation,
+        Some(AdmissionKind::Rollover) => PreparationGrant::Rollover,
+        Some(AdmissionKind::CapacityRecovery) => PreparationGrant::Recovery,
+    };
+    classify_preparation_admission(source, grant, bootstrap)
 }

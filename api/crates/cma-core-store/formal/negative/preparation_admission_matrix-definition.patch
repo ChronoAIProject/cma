@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -799,3 +799,3 @@
+     let conflict = (legacy && grant is Rollover) || (!legacy && (bootstrap || grant is Activation));
+-    &&& (result is Conflict) == conflict
++    &&& (result is Conflict) ==> conflict
+     &&& (result is Closed) == (legacy && grant is None)

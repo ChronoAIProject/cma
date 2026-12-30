@@ -1271,4 +1271,16 @@ pub fn check_admission_bson_position(revision: u64, sequence: u64) {
     assert((converted matches Some((r,s)) ==> r as int == revision as int && s as int == sequence as int) && empty == Some((0,0)) && exact == Some((i64::MAX,17)) && wrong_revision is None && wrong_sequence is None); // checks admission_bson_position with agent_log_reader_rules_client::check_admission_bson_position in agent_log_strand_c::publication_admission_preserves_the_wire_record
 }
 
+pub fn check_preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant, bootstrap: bool) {
+    let result = classify_preparation_admission(source,grant,bootstrap);
+    let missing = classify_preparation_admission(SourceFormat::Legacy,PreparationGrant::None,true);
+    let activation = classify_preparation_admission(SourceFormat::Legacy,PreparationGrant::Activation,false);
+    let rollover = classify_preparation_admission(SourceFormat::Legacy,PreparationGrant::Rollover,true);
+    let legacy_recovery = classify_preparation_admission(SourceFormat::Legacy,PreparationGrant::Recovery,false);
+    let segmented = classify_preparation_admission(SourceFormat::Segmented,PreparationGrant::None,false);
+    let injected_bootstrap = classify_preparation_admission(SourceFormat::Segmented,PreparationGrant::Recovery,true);
+    let segmented_recovery = classify_preparation_admission(SourceFormat::Segmented,PreparationGrant::Recovery,false);
+    assert(((source is Segmented && bootstrap) ==> result is Conflict) && missing is Closed && rollover is Conflict && injected_bootstrap is Conflict && (activation matches PreparationAdmission::Permitted(p) && p is Normal) && (legacy_recovery matches PreparationAdmission::Permitted(p) && p is LegacyRecovery) && (segmented matches PreparationAdmission::Permitted(p) && p is Closed) && (segmented_recovery matches PreparationAdmission::Permitted(p) && p is SegmentedRecovery)); // checks preparation_admission_matrix with agent_log_reader_rules_client::check_preparation_admission_matrix in agent_log_strand_c::publication_preparation_respects_source_admission_matrix
+}
+
 }

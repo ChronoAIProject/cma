@@ -2284,3 +2284,52 @@ fn publication_preparation_preserves_lineage_and_generations() {
     assert!(!preparation_generations_match((9, 9), (7, 9)));
     assert!(!preparation_generations_match((7, 0), (7, 9)));
 }
+
+#[test]
+fn publication_preparation_respects_source_admission_matrix() {
+    use cma_core_store::agent_log_reader_rules::{
+        classify_preparation_admission as classify, PreparationAdmission as ResultKind,
+        PreparationGrant as Grant, RolloverPermission as Permission, SourceFormat,
+    };
+    use SourceFormat::{Legacy, Segmented};
+
+    for bootstrap in [false, true] {
+        assert_eq!(classify(Legacy, Grant::None, bootstrap), ResultKind::Closed);
+        assert_eq!(
+            classify(Legacy, Grant::Activation, bootstrap),
+            ResultKind::Permitted(Permission::Normal)
+        );
+        assert_eq!(
+            classify(Legacy, Grant::Rollover, bootstrap),
+            ResultKind::Conflict
+        );
+        assert_eq!(
+            classify(Legacy, Grant::Recovery, bootstrap),
+            ResultKind::Permitted(Permission::LegacyRecovery)
+        );
+    }
+    assert_eq!(
+        classify(Segmented, Grant::None, false),
+        ResultKind::Permitted(Permission::Closed)
+    );
+    assert_eq!(
+        classify(Segmented, Grant::Activation, false),
+        ResultKind::Conflict
+    );
+    assert_eq!(
+        classify(Segmented, Grant::Rollover, false),
+        ResultKind::Permitted(Permission::Normal)
+    );
+    assert_eq!(
+        classify(Segmented, Grant::Recovery, false),
+        ResultKind::Permitted(Permission::SegmentedRecovery)
+    );
+    for grant in [
+        Grant::None,
+        Grant::Activation,
+        Grant::Rollover,
+        Grant::Recovery,
+    ] {
+        assert_eq!(classify(Segmented, grant, true), ResultKind::Conflict);
+    }
+}

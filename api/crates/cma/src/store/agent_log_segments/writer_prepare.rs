@@ -3,17 +3,16 @@ use super::*;
 use crate::store::agent_log_segments::{
     capture::CapturedFormat,
     collections::collection,
-    corrupt, projection, source_keys,
-    writer_admission::{self, AdmissionKind},
+    corrupt, projection, source_keys, writer_admission,
     writer_plan::{self, RolloverPermission},
     writer_projection, EVIDENCE, PUBLICATIONS,
 };
 use cma_core_store::agent_log_reader_rules::{
     preparation_generations_match, turn_evidence_write_allowed, unconsumed_queued_source,
-    TurnEvidenceObservation,
+    PreparationAdmission, TurnEvidenceObservation,
 };
 use cma_core_store::agent_log_storage::publication_plan::{
-    recovery_preserves_prepare_input, require_preparation_binding,
+    preparation_admission_for_record, recovery_preserves_prepare_input, require_preparation_binding,
 };
 use mongodb::{
     bson::{self, doc},
@@ -98,21 +97,27 @@ pub(super) async fn assemble(
     } else {
         None
     };
-    let (before, permit, permission) = match source {
+    let admission = preparation_admission_for_record(
+        source,
+        stored_admission.as_ref().map(|admission| admission.kind),
+        bootstrap.is_some(),
+    );
+    let permission = match admission {
+        PreparationAdmission::Permitted(permission) => permission,
+        PreparationAdmission::Closed => return Err(closed().into()),
+        PreparationAdmission::Conflict => return Err(SandboxStoreError::Conflict.into()),
+    };
+    let (before, permit) = match source {
         SourceFormat::Legacy => {
             let admitted = stored_admission.as_ref().ok_or_else(closed)?;
-            let permission = match admitted.kind {
-                AdmissionKind::Activation => RolloverPermission::Normal,
-                AdmissionKind::CapacityRecovery => {
-                    if !recovery_preserves_prepare_input(current, next, input.logs.is_empty()) {
-                        return Err(SandboxStoreError::InvalidTransaction(
-                            "storage recovery must preserve conversation state and remain non-ready",
-                        ).into());
-                    }
-                    RolloverPermission::LegacyRecovery
-                }
-                AdmissionKind::Rollover => return Err(SandboxStoreError::Conflict.into()),
-            };
+            if permission == RolloverPermission::LegacyRecovery
+                && !recovery_preserves_prepare_input(current, next, input.logs.is_empty())
+            {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "storage recovery must preserve conversation state and remain non-ready",
+                )
+                .into());
+            }
             let (head, permit) = bootstrap.ok_or_else(closed)?.publication_parts(
                 captured,
                 input.operation,
@@ -122,27 +127,17 @@ pub(super) async fn assemble(
             // checks as its readers, even if the catalog changed after admission.
             let database = store.client.database(&store.agents.namespace().db);
             source_keys::prove(&database, &head, scope.session(), false).await?;
-            (head, Some(permit), permission)
+            (head, Some(permit))
         }
         SourceFormat::Segmented => {
-            if bootstrap.is_some() {
-                return Err(SandboxStoreError::Conflict.into());
+            if permission == RolloverPermission::SegmentedRecovery
+                && !recovery_preserves_prepare_input(current, next, input.logs.is_empty())
+            {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "segmented storage recovery must preserve conversation state and remain non-ready",
+                ).into());
             }
-            let permission = match stored_admission.as_ref().map(|admission| admission.kind) {
-                Some(AdmissionKind::Rollover) => RolloverPermission::Normal,
-                Some(AdmissionKind::CapacityRecovery) => {
-                    if !recovery_preserves_prepare_input(current, next, input.logs.is_empty()) {
-                        return Err(SandboxStoreError::InvalidTransaction(
-                            "segmented storage recovery must preserve conversation state and remain non-ready",
-                        )
-                        .into());
-                    }
-                    RolloverPermission::SegmentedRecovery
-                }
-                Some(AdmissionKind::Activation) => return Err(SandboxStoreError::Conflict.into()),
-                None => RolloverPermission::Closed,
-            };
-            (captured.active_head().clone(), None, permission)
+            (captured.active_head().clone(), None)
         }
     };
     certify_queued_sources(store, scope, captured, &before, input.logs).await?;
