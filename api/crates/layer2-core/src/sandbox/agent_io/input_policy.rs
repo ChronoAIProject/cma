@@ -1,7 +1,9 @@
 use super::super::{AgentOperationError, MAX_AGENT_MESSAGE_BYTES};
-use crate::sandbox::task_acceptance::TaskAcceptanceIntentPolicy;
+use crate::sandbox::task_acceptance::{TaskAcceptanceIntent, TaskAcceptanceIntentPolicy};
 
 pub use cma_conversation_types::sandbox::agent_io::{AgentAttachmentReference, AgentContent, AgentInput};
+
+const MAX_CONTENT_ITEMS: usize = 32;
 
 pub trait AgentInputPolicy {
     fn canonical(&self) -> Result<AgentInput, AgentOperationError>;
