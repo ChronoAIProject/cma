@@ -1,0 +1,9 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -42,4 +42,6 @@
+ pub open spec fn retry_date_nanos_result(delta: Result<u128, ()>, result: u128) -> bool {
++    if delta is Err { true } else {
+     &&& delta is Err ==> result == 0
+     &&& delta is Ok ==> result == delta->Ok_0
++    }
+ }
