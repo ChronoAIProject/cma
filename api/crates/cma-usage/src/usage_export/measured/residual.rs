@@ -1,7 +1,12 @@
 //! Residual measured support on the endpoints of the physical and lifecycle spans.
 use crate::{
     range::Range,
-    usage_export::measured_residual_rules::{measured_residual_extend, measured_residual_span},
+    usage_export::{
+        completeness_rules::retained_text_matches,
+        measured_residual_rules::{
+            measured_extent_millis, measured_residual_extend, measured_residual_span,
+        },
+    },
 };
 
 // formal: blocked — Standard-library sorting and deduplication produce the elementary spans. measured_residual_span and measured_residual_extend prove their inclusion and merging. | measured_usage::measured_residual_intervals_preserve_containment_and_adjacency
@@ -31,4 +36,22 @@ pub fn residual_ranges(physical: &[Range], existing: &[Range], bucket: Range) ->
         result.push(span);
     }
     result
+}
+
+// formal: blocked — Rust ToString and Iterator::sum carry the original total into a decimal. measured_extent_millis proves the scaling limit; retained_text_matches proves exact decimal comparison. | measured_usage::measured_extent_requires_exact_decimal_and_unsigned_bounds
+pub fn measured_extent_matches(
+    existing: &[Range],
+    residual: &[Range],
+    expected_ms: &str,
+) -> Option<bool> {
+    let seconds = existing
+        .iter()
+        .chain(residual)
+        .map(|range| range.seconds())
+        .sum();
+    let millis = measured_extent_millis(seconds)?;
+    Some(retained_text_matches(
+        Some(expected_ms),
+        &millis.to_string(),
+    ))
 }

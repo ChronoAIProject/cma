@@ -53,3 +53,10 @@ pub fn measured_residual_extend(previous: Range, next: Range) -> Option<Range> {
         to: next.to,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_extent_millis_rule(seconds, result)
+))]
+pub fn measured_extent_millis(seconds: u64) -> Option<u64> {
+    seconds.checked_mul(1000)
+}

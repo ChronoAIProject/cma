@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_residual_rules_spec.rs
++++ b/src/usage_export/measured_residual_rules_spec.rs
+@@ -29,3 +29,3 @@
+     match result {
+-        Some(value) => value as int == millis,
++        Some(value) => value as int <= millis,
+         None => millis > u64::MAX,

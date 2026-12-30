@@ -10,7 +10,7 @@ use cma_usage::completeness_contract::{
 };
 use cma_usage::usage_export::measured::{
     contribution_bindings::{contribution_binding_ranges, contribution_binding_revisions},
-    residual::residual_ranges,
+    residual::{measured_extent_matches, residual_ranges},
     resource::{contribution_resource, measured_resource_matches},
     timeline::{check_timeline, MeasuredTimelineChange},
 };
@@ -175,14 +175,9 @@ impl CaptureStore {
                 bucket,
             );
             let residual = residual_ranges(&physical, &existing, bucket);
-            let total = existing
-                .iter()
-                .chain(&residual)
-                .map(|range| range.seconds())
-                .sum::<u64>()
-                .checked_mul(1000)
-                .ok_or_else(|| Domain(corrupt()))?;
-            if metric.expected_binding_ms != total.to_string() {
+            if !measured_extent_matches(&existing, &residual, &metric.expected_binding_ms)
+                .ok_or_else(|| Domain(corrupt()))?
+            {
                 return Ok(MinuteOutcome::Retry("measured_extent_mismatch"));
             }
             for range in residual {

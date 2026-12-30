@@ -24,4 +24,12 @@ pub open spec fn measured_residual_extend_rule(previous: Range, next: Range, joi
     }
 }
 
+pub open spec fn measured_extent_millis_rule(seconds: u64, result: Option<u64>) -> bool {
+    let millis = seconds as int * 1000;
+    match result {
+        Some(value) => value as int == millis,
+        None => millis > u64::MAX,
+    }
+}
+
 }

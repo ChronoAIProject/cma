@@ -1990,6 +1990,7 @@ items = [
     "usage_export::measured::contribution_bindings::contribution_binding_ranges",
     "usage_export::measured_completeness_rules::measured_newer_mapping_hold",
     "usage_export::measured::residual", "usage_export::measured::residual::residual_ranges",
+    "usage_export::measured::residual::measured_extent_matches",
     "usage_export::measured::resource", "usage_export::measured::resource::contribution_resource",
     "usage_export::measured::resource::measured_resource_matches",
     "usage_export::measured::timeline", "usage_export::measured::timeline::check_timeline",

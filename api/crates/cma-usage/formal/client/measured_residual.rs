@@ -1,4 +1,4 @@
-use cma_usage::{measured_residual_extend, measured_residual_span, measured_span_covered};
+use cma_usage::{measured_extent_millis, measured_residual_extend, measured_residual_span, measured_span_covered};
 use cma_usage::sandbox_metrics::Range;
 use vstd::prelude::*;
 
@@ -30,6 +30,14 @@ fn check_measured_residual_extend() {
     assert(joined matches Some(range) && range.from == 60 && range.to == 90); // checks measured_residual_extend_rule as export_measured_residual_extend with check_measured_residual_extend in measured_usage::measured_residual_intervals_preserve_containment_and_adjacency
     let gap = measured_residual_extend(Range { from: 60, to: 70 }, Range { from: 71, to: 90 });
     assert(gap.is_none());
+}
+
+fn check_measured_extent_millis() {
+    let exact = measured_extent_millis(60);
+    assert(exact == Some(60_000)); // checks measured_extent_millis_rule as export_measured_extent_millis with check_measured_extent_millis in measured_usage::measured_extent_requires_exact_decimal_and_unsigned_bounds
+    let last = measured_extent_millis(18_446_744_073_709_551);
+    let overflow = measured_extent_millis(18_446_744_073_709_552);
+    assert(last == Some(18_446_744_073_709_551_000) && overflow.is_none());
 }
 
 }

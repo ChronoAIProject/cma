@@ -1329,3 +1329,39 @@ fn measured_contribution_bindings_preserve_scope_and_support() {
     )
     .is_empty());
 }
+
+#[test]
+fn measured_extent_requires_exact_decimal_and_unsigned_bounds() {
+    use cma_usage::{
+        sandbox_metrics::Range, usage_export::measured::residual::measured_extent_matches,
+    };
+
+    let existing = [Range { from: 60, to: 75 }];
+    let residual = [Range { from: 90, to: 100 }, Range { from: 120, to: 120 }];
+    assert_eq!(
+        measured_extent_matches(&existing, &residual, "25000"),
+        Some(true)
+    );
+    assert_eq!(
+        measured_extent_matches(&existing, &residual, "025000"),
+        Some(false)
+    );
+    assert_eq!(
+        measured_extent_matches(&existing, &residual, "25001"),
+        Some(false)
+    );
+    assert_eq!(measured_extent_matches(&[], &[], "0"), Some(true));
+    let last = [Range {
+        from: 0,
+        to: 18_446_744_073_709_551,
+    }];
+    assert_eq!(
+        measured_extent_matches(&last, &[], "18446744073709551000"),
+        Some(true)
+    );
+    let overflow = [Range {
+        from: 0,
+        to: 18_446_744_073_709_552,
+    }];
+    assert_eq!(measured_extent_matches(&overflow, &[], "0"), None);
+}

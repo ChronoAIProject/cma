@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_residual_rules.rs
++++ b/src/usage_export/measured_residual_rules.rs
+@@ -60,3 +60,3 @@
+ pub fn measured_extent_millis(seconds: u64) -> Option<u64> {
+-    seconds.checked_mul(1000)
++    seconds.checked_mul(999)
+ }
