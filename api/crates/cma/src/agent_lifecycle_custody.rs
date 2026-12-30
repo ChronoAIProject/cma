@@ -1,7 +1,9 @@
 use super::*;
+use crate::agent_manager::shard_router::ShardView;
 use crate::{agent_manager::shard_router::DispatchRouting, store::LifecycleTakeover};
-use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
-use cma_sandbox_ops::lifecycle_takeover::scan_with_retry;
+use cma_sandbox_ops::agent_lifecycle_custody::{
+    self as ops, LifecycleCustodyStore, LifecyclePlacement, LifecycleScope, LifecycleTakeoverClaim,
+};
 use layer2_core::StoreError;
 
 pub(super) struct LifecycleRouting {
@@ -53,17 +55,10 @@ impl InlineAgentLifecycle {
     }
 
     pub(super) async fn lost_lifecycle_claims(&self) -> Result<Vec<LifecycleTakeover>, StoreError> {
-        scan_with_retry(|| self.scan_lost_lifecycle_claims()).await
-    }
-
-    async fn scan_lost_lifecycle_claims(&self) -> Result<Vec<LifecycleTakeover>, StoreError> {
-        let Some((view, live)) = self.custody.get().and_then(|c| c.routing.lifecycle_scope())
-        else {
-            return Ok(Vec::new());
-        };
-        self.operations
-            .discover_lost_claims(live, view.my_assigned_buckets(), view.is_rank_zero())
-            .await
+        ops::lost_lifecycle_claims(self.operations.as_ref(), || {
+            self.custody.get().and_then(LifecycleRouting::scope)
+        })
+        .await
     }
 
     pub(super) async fn take_over_lifecycle(
@@ -73,101 +68,68 @@ impl InlineAgentLifecycle {
         let Some(custody) = self.custody.get() else {
             return Ok(None);
         };
-        let Some((view, live)) = custody.routing.lifecycle_scope() else {
-            return Ok(None);
-        };
-        if !lifecycle_rules::lifecycle_takeover_eligible(
-            claim.shard_id,
-            view.my_assigned_buckets(),
-            view.is_rank_zero(),
-            &claim.holder,
-            &live,
-        ) {
-            return Ok(None);
-        }
-        self.operations
-            .take_over_verified_lifecycle(claim, &custody.member)
-            .await
+        ops::take_over_lifecycle(
+            self.operations.as_ref(),
+            custody.scope(),
+            claim,
+            &custody.member,
+        )
+        .await
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::future::{pending, ready};
-    use tokio::time::Instant;
-
-    #[tokio::test(start_paused = true)]
-    async fn retries_a_failed_takeover_scan_without_another_wake() {
-        let start = Instant::now();
-        let mut attempts = 0;
-        let claims = scan_with_retry(|| {
-            attempts += 1;
-            ready(if attempts == 1 {
-                Err(StoreError::Unavailable("fixture network error".into()))
-            } else {
-                Ok(vec!["original-operation"])
+impl LifecycleRouting {
+    fn scope(&self) -> Option<LifecycleScope> {
+        self.routing
+            .lifecycle_scope()
+            .map(|(placement, live_members)| LifecycleScope {
+                placement,
+                live_members,
             })
-        })
+    }
+}
+
+impl LifecyclePlacement for ShardView {
+    fn assigned_buckets(&self) -> &[u16] {
+        self.my_assigned_buckets()
+    }
+
+    fn is_rank_zero(&self) -> bool {
+        ShardView::is_rank_zero(self)
+    }
+}
+
+impl LifecycleTakeoverClaim for LifecycleTakeover {
+    fn shard_and_holder(&self) -> (Option<u16>, &str) {
+        (self.shard_id, &self.holder)
+    }
+}
+
+#[async_trait::async_trait]
+impl LifecycleCustodyStore for MongoAgentLifecycleStore {
+    type Claim = LifecycleTakeover;
+    type Record = crate::store::LifecycleRecord;
+
+    async fn discover_lost_claims(
+        &self,
+        live_members: Vec<String>,
+        buckets: &[u16],
+        include_unsharded: bool,
+    ) -> Result<Vec<Self::Claim>, StoreError> {
+        MongoAgentLifecycleStore::discover_lost_claims(
+            self,
+            live_members,
+            buckets,
+            include_unsharded,
+        )
         .await
-        .unwrap();
-
-        assert_eq!(claims, ["original-operation"]);
-        assert_eq!(attempts, 2);
-        assert_eq!(start.elapsed(), Duration::from_millis(100));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn stops_after_two_takeover_scan_retries() {
-        let start = Instant::now();
-        let mut attempts = 0;
-        let result = scan_with_retry(|| {
-            attempts += 1;
-            ready(Err::<(), _>(StoreError::Unavailable(
-                "fixture network error".into(),
-            )))
-        })
-        .await;
-
-        assert!(matches!(result, Err(StoreError::Unavailable(_))));
-        assert_eq!(attempts, 3);
-        assert_eq!(start.elapsed(), Duration::from_millis(350));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn bounds_the_time_spent_on_takeover_scan_retries() {
-        let start = Instant::now();
-        let mut attempts = 0;
-        let result = scan_with_retry(|| {
-            attempts += 1;
-            let attempt = attempts;
-            async move {
-                if attempt == 1 {
-                    Err::<(), _>(StoreError::Unavailable("fixture network error".into()))
-                } else {
-                    pending().await
-                }
-            }
-        })
-        .await;
-
-        assert!(matches!(result, Err(StoreError::Unavailable(_))));
-        assert_eq!(attempts, 2);
-        assert_eq!(start.elapsed(), Duration::from_secs(1));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn does_not_retry_a_malformed_takeover_scan() {
-        let start = Instant::now();
-        let mut attempts = 0;
-        let result = scan_with_retry(|| {
-            attempts += 1;
-            ready(Err::<(), _>(StoreError::Malformed("fixture record".into())))
-        })
-        .await;
-
-        assert!(matches!(result, Err(StoreError::Malformed(_))));
-        assert_eq!(attempts, 1);
-        assert_eq!(start.elapsed(), Duration::ZERO);
+    async fn take_over_verified_lifecycle(
+        &self,
+        claim: &Self::Claim,
+        successor: &str,
+    ) -> Result<Option<Self::Record>, StoreError> {
+        MongoAgentLifecycleStore::take_over_verified_lifecycle(self, claim, successor).await
     }
 }

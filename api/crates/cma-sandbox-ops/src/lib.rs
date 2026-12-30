@@ -2,6 +2,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_lifecycle_bootstrap;
+pub mod agent_lifecycle_custody;
 pub mod agent_lifecycle_readiness;
 pub mod agent_lifecycle_tasks;
 pub mod agent_process_proof;

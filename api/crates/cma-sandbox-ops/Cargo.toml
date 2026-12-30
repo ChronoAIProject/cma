@@ -2761,6 +2761,22 @@ items = [
 check = "exports"
 text = "Bound lifecycle takeover and readiness polling, qualify public repositories and retained Workspace readiness."
 items = [
+    "agent_lifecycle_custody",
+    "agent_lifecycle_custody::LifecyclePlacement",
+    "agent_lifecycle_custody::LifecyclePlacement::assigned_buckets",
+    "agent_lifecycle_custody::LifecyclePlacement::is_rank_zero",
+    "agent_lifecycle_custody::LifecycleScope",
+    "agent_lifecycle_custody::LifecycleScope::placement",
+    "agent_lifecycle_custody::LifecycleScope::live_members",
+    "agent_lifecycle_custody::LifecycleTakeoverClaim",
+    "agent_lifecycle_custody::LifecycleTakeoverClaim::shard_and_holder",
+    "agent_lifecycle_custody::LifecycleCustodyStore",
+    "agent_lifecycle_custody::LifecycleCustodyStore::Claim",
+    "agent_lifecycle_custody::LifecycleCustodyStore::Record",
+    "agent_lifecycle_custody::LifecycleCustodyStore::discover_lost_claims",
+    "agent_lifecycle_custody::LifecycleCustodyStore::take_over_verified_lifecycle",
+    "agent_lifecycle_custody::lost_lifecycle_claims",
+    "agent_lifecycle_custody::take_over_lifecycle",
     "lifecycle_takeover",
     "lifecycle_takeover::scan_with_retry",
     "lifecycle_readiness_rules",
