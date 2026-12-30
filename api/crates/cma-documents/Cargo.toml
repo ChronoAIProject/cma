@@ -482,6 +482,7 @@ items = [
     "document_artifacts::UpdateDocument::expected_revision",
     "document_artifacts::UpdateDocument::markdown",
     "document_artifacts::UpdateDocument::title",
+    "document_artifacts::deliverable_for_agent",
     "document_artifacts::digest",
     "document_artifacts::listed_owner_visibility",
     "document_artifacts::listing_page",

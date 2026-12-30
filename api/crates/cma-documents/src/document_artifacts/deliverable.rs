@@ -1,21 +1,21 @@
-//! Document operations and adapters for Layer 2 authority ports.
-pub use cma_documents::document_artifacts::*;
+//! Project a document revision into an authenticated answer deliverable.
 
-mod adapters;
-pub use adapters::{deliverable_for_agent, DocumentStanding};
+use super::{DocumentError, DocumentRuntimeAuthentication, DocumentService};
+use crate::deliverable_reference::{DeliverableDescription, DeliverableReference};
 
-#[cfg(any(test, feature = "test-support"))]
-mod memory_directory;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod memory {
-    pub use super::memory_directory::{recipient_directory, MemoryRecipientDirectory};
-    pub use cma_documents::document_artifacts::memory::*;
+// formal: blocked — DocumentService::deliverable_for_agent awaits live document authority. The reference codec checks the marker before it can be published.
+pub async fn deliverable_for_agent<A: DocumentRuntimeAuthentication + ?Sized>(
+    service: &DocumentService,
+    auth: &A,
+    capability: &str,
+    id: &str,
+    revision: u64,
+) -> Result<DeliverableDescription, DocumentError> {
+    service
+        .deliverable_for_agent(auth, capability, id, revision, |agent, metadata| {
+            let reference = DeliverableReference::document(agent, id.into(), metadata);
+            let marker = reference.marker().map_err(|_| DocumentError::Invalid)?;
+            Ok(DeliverableDescription { reference, marker })
+        })
+        .await
 }
-
-#[cfg(test)]
-mod recipient_tests;
-#[cfg(test)]
-mod runtime_tests;
-#[cfg(test)]
-mod standing_tests;
