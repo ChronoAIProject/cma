@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -58,3 +58,3 @@
+         ImageUpdateFault::LostCustody => ImageUpdateRefusal::CustodyLost,
+-        ImageUpdateFault::Unavailable => ImageUpdateRefusal::RetryAfterSeconds(1),
++        ImageUpdateFault::Unavailable => ImageUpdateRefusal::RetryAfterSeconds(2),
+         ImageUpdateFault::Other => ImageUpdateRefusal::Fatal,

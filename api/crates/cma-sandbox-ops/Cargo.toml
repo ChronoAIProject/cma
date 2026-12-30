@@ -2903,3 +2903,41 @@ items = [
     "worker::lifecycle::image_update_reopen::image_reopen_live_custody",
     "worker::lifecycle::image_update_reopen::image_update_boot_ready",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit native image update legs and classify store and provider refusals."
+items = [
+    "worker::lifecycle::image_update_admission",
+    "worker::lifecycle::image_update_admission::ImageUpdateFault",
+    "worker::lifecycle::image_update_admission::ImageUpdateFault::LostCustody",
+    "worker::lifecycle::image_update_admission::ImageUpdateFault::Other",
+    "worker::lifecycle::image_update_admission::ImageUpdateFault::Unavailable",
+    "worker::lifecycle::image_update_admission::ImageUpdateLeg",
+    "worker::lifecycle::image_update_admission::ImageUpdateLeg::Rollback",
+    "worker::lifecycle::image_update_admission::ImageUpdateLeg::Target",
+    "worker::lifecycle::image_update_admission::ImageUpdateRefusal",
+    "worker::lifecycle::image_update_admission::ImageUpdateRefusal::CustodyLost",
+    "worker::lifecycle::image_update_admission::ImageUpdateRefusal::Fatal",
+    "worker::lifecycle::image_update_admission::ImageUpdateRefusal::RetryAfterSeconds",
+    "worker::lifecycle::image_update_admission::ImageUpdateRefusal::RetryAfterSeconds::0",
+    "worker::lifecycle::image_update_admission::image_update_leg_admitted",
+    "worker::lifecycle::image_update_admission::image_update_refusal",
+    "worker::lifecycle::image_update_refusal",
+    "worker::lifecycle::image_update_refusal::observe_image_update_provider_refusal",
+    "worker::lifecycle::image_update_refusal::observe_image_update_store_refusal",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the exact accepted image permit or rollback reservation."
+items = [
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation",
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Applied",
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Applied::0",
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Replayed",
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Replayed::0",
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::StaleFence",
+    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Superseded",
+    "worker::lifecycle::image_update_admission::image_update_confirmed",
+]

@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::PhaseBError;
-use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_attempt, anchor_budget_ms, AnchorNext, original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
+use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark, original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
 use vstd::prelude::*;
 
 verus! {
@@ -91,6 +91,28 @@ pub fn custody_and_unverified_receipts_do_not_consult_the_clock<R, Delay, Wake>(
     let success = anchor_after_attempt::<u64, u64, u64>(Some(Ok(73)));
     assert(exact && lost is Yield && timed_out is ReadServerTime); // checks anchor_attempt_result with image_update_client::custody_and_unverified_receipts_do_not_consult_the_clock in fenced_timeout::image_update::custody_loss_and_unverified_runtime_skip_the_clock
     assert(failed is RetainedRuntimeUnverified && success matches AnchorNext::PublishReopen(73));
+}
+
+
+pub fn closed_launch_never_overrides_custody<P, Delay, Wake>(
+    observed: Result<(), PhaseBError<Delay, Wake>>,
+    original: Option<u64>,
+    source: u64,
+    closed: Option<P>,
+) {
+    let ghost reply = observed;
+    let ghost launch = closed;
+    let plan = anchor_park_source(observed, original, source, closed);
+    let stale = anchor_park_source::<u64, u64, u64>(Err(PhaseBError::CustodyLost), Some(2), 2, Some(47));
+    let other = anchor_park_source::<u64, u64, u64>(Err(PhaseBError::Fatal), Some(2), 2, Some(47));
+    let unavailable = anchor_park_source::<u64, u64, u64>(Err(PhaseBError::RetryAfter(19)), Some(2), 2, None);
+    let original_stopped = anchor_park_source::<u64, u64, u64>(Ok(()), Some(2), 2, None);
+    let successor_stopped = anchor_park_source::<u64, u64, u64>(Ok(()), Some(2), 3, None);
+    let missing_original_generation = anchor_park_source::<u64, u64, u64>(Ok(()), None, 2, None);
+    assert((plan is SuspendAnchor ==> ((reply matches Err(error) && !(error is CustodyLost)) && launch is Some)) && (stale matches AnchorPark::Refuse(PhaseBError::CustodyLost))); // checks anchor_park_result with image_update_client::closed_launch_never_overrides_custody in fenced_timeout::image_update::closed_anchor_launch_never_authorizes_a_stale_writer
+    assert(other is SuspendAnchor && unavailable matches AnchorPark::Refuse(PhaseBError::RetryAfter(19)));
+    assert((plan is KeepOriginal <==> reply is Ok && original == Some(source)) && original_stopped is KeepOriginal);
+    assert(successor_stopped is ParkSource && missing_original_generation is ParkSource);
 }
 
 }

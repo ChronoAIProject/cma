@@ -1,4 +1,4 @@
-use cma_sandbox_domain::lease::lease_renews_rule;
+use cma_sandbox_domain::lease::{lease_facts, lease_renews_rule};
 
 verus! {
 
@@ -34,7 +34,7 @@ pub open spec fn image_reopen_live_custody_rule(
     match observed {
         None => admitted.is_none(),
         Some(lease) =>
-            if lease_renews_rule(earlier, &lease, true) && sampled_ms < lease.lease_until_ms {
+            if lease_renews_rule(earlier, &lease, true) && sampled_ms < lease_facts(&lease).5 {
                 admitted == Some(lease)
             } else {
                 admitted.is_none()

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -80,3 +80,3 @@
+         AnchorPark::SuspendAnchor =>
+-            (source_stop matches Err(error) && !(error is CustodyLost)) && closed_launch is Some,
++            source_stop is Err && closed_launch is Some,
+         AnchorPark::Refuse(error) =>

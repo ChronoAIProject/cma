@@ -2,12 +2,12 @@
 +++ b/src/worker/lifecycle/image_update_reopen_spec.rs
 @@ -36,7 +36,5 @@
          Some(lease) =>
--            if lease_renews_rule(earlier, &lease, true) && sampled_ms < lease.lease_until_ms {
+-            if lease_renews_rule(earlier, &lease, true) && sampled_ms < lease_facts(&lease).5 {
 -                admitted == Some(lease)
 -            } else {
 -                admitted.is_none()
 -            },
 +            (admitted.is_some() ==> admitted == Some(lease))
-+                && (lease_renews_rule(earlier, &lease, true) && sampled_ms < lease.lease_until_ms
++                && (lease_renews_rule(earlier, &lease, true) && sampled_ms < lease_facts(&lease).5
 +                    ==> admitted == Some(lease)),
      }

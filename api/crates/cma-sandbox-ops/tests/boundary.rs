@@ -2274,3 +2274,6 @@ mod direct_open;
 
 #[path = "boundary/image_update_reopen.rs"]
 mod image_update_reopen;
+
+#[path = "boundary/image_update_admission.rs"]
+mod image_update_admission;

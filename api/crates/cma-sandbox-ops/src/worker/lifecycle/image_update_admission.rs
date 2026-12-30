@@ -1,0 +1,82 @@
+//! Admit the numbered image-update leg and classify its exact refusal.
+
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("image_update_admission_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageUpdateLeg {
+    Target,
+    Rollback,
+}
+
+// Rule — The target runs only under the executing image-update lease. Rollback requires the same operation in its fencing phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures image_update_leg_admitted_rule(kind, phase, leg, admitted)))]
+pub fn image_update_leg_admitted(
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    leg: ImageUpdateLeg,
+) -> bool {
+    matches!(
+        (kind, phase, leg),
+        (
+            MajorOpKind::UpdateSandboxImage,
+            OpExecPhase::Executing,
+            ImageUpdateLeg::Target
+        ) | (
+            MajorOpKind::UpdateSandboxImage,
+            OpExecPhase::FencingRollback,
+            ImageUpdateLeg::Rollback,
+        )
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageUpdateFault {
+    LostCustody,
+    Unavailable,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageUpdateRefusal {
+    CustodyLost,
+    RetryAfterSeconds(u64),
+    Fatal,
+}
+
+// Rule — Lost custody ends the attempt and unavailability retries after one second. Every other fault is fatal.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures image_update_refusal_rule(fault, refusal)))]
+pub fn image_update_refusal(fault: ImageUpdateFault) -> ImageUpdateRefusal {
+    match fault {
+        ImageUpdateFault::LostCustody => ImageUpdateRefusal::CustodyLost,
+        ImageUpdateFault::Unavailable => ImageUpdateRefusal::RetryAfterSeconds(1),
+        ImageUpdateFault::Other => ImageUpdateRefusal::Fatal,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageUpdateConfirmation<T> {
+    Applied(T),
+    Replayed(T),
+    StaleFence,
+    Superseded,
+}
+
+// Rule — A committed or replayed write preserves its exact value. Displaced or stale custody confirms nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures image_update_confirmation_rule(observed, accepted)))]
+pub fn image_update_confirmed<T>(observed: ImageUpdateConfirmation<T>) -> Option<T> {
+    match observed {
+        ImageUpdateConfirmation::Applied(value) | ImageUpdateConfirmation::Replayed(value) => {
+            Some(value)
+        }
+        ImageUpdateConfirmation::StaleFence | ImageUpdateConfirmation::Superseded => None,
+    }
+}

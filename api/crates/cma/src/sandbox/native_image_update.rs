@@ -6,7 +6,15 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::image_update::{
     execute_image_update_target, ImageUpdateTargetPort,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_sandbox_ops::worker::lifecycle::{
+    image_update_admission::{
+        image_update_confirmed, image_update_leg_admitted, ImageUpdateConfirmation, ImageUpdateLeg,
+        ImageUpdateRefusal,
+    },
+    image_update_refusal::{
+        observe_image_update_provider_refusal, observe_image_update_store_refusal,
+    },
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
 use layer3_adapter::{
@@ -207,9 +215,7 @@ impl NativeImageUpdate {
     }
 
     async fn boot_target(&self, ctx: &OperationContext) -> Result<ImageUpdateBoot, PhaseBError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !image_update_leg_admitted(ctx.lease.op_kind, ctx.lease.phase, ImageUpdateLeg::Target) {
             return Err(PhaseBError::CustodyLost);
         }
         let (sandbox, target) = self
@@ -447,28 +453,37 @@ impl NativeImageUpdate {
     }
 }
 
+// formal: core — Project the exact transaction variant and payload through image_update_confirmed. | image_update_admission::confirmation_preserves_exact_values_and_absence
+fn confirmed_image_update_value<T>(confirmation: Confirmed<T>) -> Option<T> {
+    image_update_confirmed(match confirmation {
+        Confirmed::Applied(value) => ImageUpdateConfirmation::Applied(value),
+        Confirmed::Replayed(value) => ImageUpdateConfirmation::Replayed(value),
+        Confirmed::StaleFence => ImageUpdateConfirmation::StaleFence,
+        Confirmed::Superseded => ImageUpdateConfirmation::Superseded,
+    })
+}
+
 fn confirmed_permit(
     permit: Confirmed<Option<ImageUpdatePermit>>,
 ) -> Result<Option<ImageUpdatePermit>, PhaseBError> {
-    match permit {
-        Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
-        Confirmed::StaleFence | Confirmed::Superseded => Err(PhaseBError::CustodyLost),
-    }
+    confirmed_image_update_value(permit).ok_or(PhaseBError::CustodyLost)
 }
 
 fn store_error(error: SandboxStoreError) -> PhaseBError {
-    match error {
-        SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
-        SandboxStoreError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        _ => PhaseBError::Fatal,
-    }
+    phase_b_refusal(observe_image_update_store_refusal(&error))
 }
 
 pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
-    match error {
-        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
-        AdapterError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        _ => PhaseBError::Fatal,
+    phase_b_refusal(observe_image_update_provider_refusal(error))
+}
+
+fn phase_b_refusal(refusal: ImageUpdateRefusal) -> PhaseBError {
+    match refusal {
+        ImageUpdateRefusal::CustodyLost => PhaseBError::CustodyLost,
+        ImageUpdateRefusal::RetryAfterSeconds(seconds) => {
+            PhaseBError::RetryAfter(Duration::from_secs(seconds))
+        }
+        ImageUpdateRefusal::Fatal => PhaseBError::Fatal,
     }
 }
 

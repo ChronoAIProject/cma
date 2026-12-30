@@ -64,4 +64,24 @@ pub open spec fn anchor_attempt_result<R, Delay, Wake>(
     }
 }
 
+
+pub open spec fn anchor_park_result<P, Delay, Wake>(
+    source_stop: Result<(), PhaseBError<Delay, Wake>>,
+    original_generation: Option<u64>,
+    source_generation: u64,
+    closed_launch: Option<P>,
+    plan: AnchorPark<PhaseBError<Delay, Wake>>,
+) -> bool {
+    match plan {
+        AnchorPark::KeepOriginal =>
+            source_stop is Ok && original_generation == Some(source_generation),
+        AnchorPark::ParkSource =>
+            source_stop is Ok && original_generation != Some(source_generation),
+        AnchorPark::SuspendAnchor =>
+            (source_stop matches Err(error) && !(error is CustodyLost)) && closed_launch is Some,
+        AnchorPark::Refuse(error) =>
+            source_stop == Err(error) && (error is CustodyLost || closed_launch is None),
+    }
+}
+
 }

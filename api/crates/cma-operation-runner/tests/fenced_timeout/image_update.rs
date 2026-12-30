@@ -1,7 +1,9 @@
 //! Exercise the ordered port and anchor decisions against recorded replies.
 
 use cma_operation_runner::fenced_timeout::{
-    image_update_rules::{anchor_after_attempt, anchor_budget_ms, AnchorNext},
+    image_update_rules::{
+        anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark,
+    },
     PhaseBError,
 };
 use std::future::{poll_fn, Future};
@@ -393,4 +395,28 @@ fn custody_loss_and_unverified_runtime_skip_the_clock() {
         anchor_after_attempt::<u32, u32, u32>(Some(Ok(41))),
         AnchorNext::PublishReopen(41)
     );
+}
+
+#[test]
+fn closed_anchor_launch_never_authorizes_a_stale_writer() {
+    use PhaseBError::*;
+
+    let next = |observed, original, generation, closed| {
+        anchor_park_source::<u64, u64, u64>(observed, original, generation, closed)
+    };
+    assert_eq!(
+        next(Err(CustodyLost), Some(2), 2, Some(47)),
+        AnchorPark::Refuse(CustodyLost),
+    );
+    assert_eq!(
+        next(Err(RetryAfter(19)), Some(2), 2, None),
+        AnchorPark::Refuse(RetryAfter(19)),
+    );
+    assert_eq!(
+        next(Err(Fatal), Some(2), 2, Some(47)),
+        AnchorPark::SuspendAnchor,
+    );
+    assert_eq!(next(Ok(()), Some(2), 2, None), AnchorPark::KeepOriginal);
+    assert_eq!(next(Ok(()), Some(2), 3, None), AnchorPark::ParkSource);
+    assert_eq!(next(Ok(()), None, 2, None), AnchorPark::ParkSource);
 }

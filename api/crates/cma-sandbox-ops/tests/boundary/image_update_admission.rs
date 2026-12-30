@@ -1,0 +1,91 @@
+use cma_sandbox_domain::lease::{
+    MajorOpKind::{ReviveSandbox, UpdateSandboxImage},
+    OpExecPhase::{Executing, FencingRollback},
+};
+use cma_sandbox_ops::worker::lifecycle::{
+    image_update_admission::{
+        image_update_leg_admitted,
+        ImageUpdateLeg::{Rollback, Target},
+        ImageUpdateRefusal::{CustodyLost, Fatal, RetryAfterSeconds},
+    },
+    image_update_refusal::{
+        observe_image_update_provider_refusal, observe_image_update_store_refusal,
+    },
+};
+use layer2_core::sandbox::SandboxStoreError;
+use layer3_adapter::AdapterError;
+
+#[test]
+fn image_update_requires_the_right_leg_and_operation() {
+    assert!(image_update_leg_admitted(
+        UpdateSandboxImage,
+        Executing,
+        Target
+    ));
+    assert!(image_update_leg_admitted(
+        UpdateSandboxImage,
+        FencingRollback,
+        Rollback
+    ));
+    assert!(!image_update_leg_admitted(
+        UpdateSandboxImage,
+        Executing,
+        Rollback
+    ));
+    assert!(!image_update_leg_admitted(
+        UpdateSandboxImage,
+        FencingRollback,
+        Target
+    ));
+    assert!(!image_update_leg_admitted(ReviveSandbox, Executing, Target));
+    assert!(!image_update_leg_admitted(
+        ReviveSandbox,
+        FencingRollback,
+        Rollback
+    ));
+}
+
+#[test]
+fn image_update_refusal_preserves_custody_and_retry_delay() {
+    for (error, outcome) in [
+        (SandboxStoreError::Conflict, CustodyLost),
+        (SandboxStoreError::NotFound, CustodyLost),
+        (
+            SandboxStoreError::Unavailable("store pending".into()),
+            RetryAfterSeconds(1),
+        ),
+        (SandboxStoreError::SequenceConflict, Fatal),
+    ] {
+        assert_eq!(observe_image_update_store_refusal(&error), outcome);
+    }
+
+    for (error, outcome) in [
+        (AdapterError::StaleFence { current_fence: 9 }, CustodyLost),
+        (
+            AdapterError::Unavailable("provider pending".into()),
+            RetryAfterSeconds(1),
+        ),
+        (AdapterError::Rejected("provider refused".into()), Fatal),
+    ] {
+        assert_eq!(observe_image_update_provider_refusal(&error), outcome);
+    }
+}
+
+#[test]
+fn confirmation_preserves_exact_values_and_absence() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
+        image_update_confirmed, ImageUpdateConfirmation::*,
+    };
+
+    assert_eq!(
+        image_update_confirmed(Applied(Some("permit-a"))),
+        Some(Some("permit-a"))
+    );
+    assert_eq!(
+        image_update_confirmed(Replayed(Some("permit-b"))),
+        Some(Some("permit-b"))
+    );
+    assert_eq!(image_update_confirmed(Replayed(None::<&str>)), Some(None));
+    assert_eq!(image_update_confirmed::<u8>(StaleFence), None);
+    assert_eq!(image_update_confirmed::<u8>(Superseded), None);
+}

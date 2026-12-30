@@ -47,7 +47,7 @@ pub fn image_reopen_live_custody(
     sampled_ms: i64,
 ) -> Option<ActiveOpLease> {
     let lease = observed?;
-    if lease.renews(earlier) && sampled_ms < lease.lease_until_ms {
+    if lease.renews(earlier) && sampled_ms < lease.observe().until_ms {
         Some(lease)
     } else {
         None

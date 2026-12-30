@@ -1,0 +1,10 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -76,5 +76,4 @@
+     match observed {
+-        ImageUpdateConfirmation::Applied(value) | ImageUpdateConfirmation::Replayed(value) => {
+-            Some(value)
+-        }
++        ImageUpdateConfirmation::Applied(value) => Some(value),
++        ImageUpdateConfirmation::Replayed(_) => None,
+         ImageUpdateConfirmation::StaleFence | ImageUpdateConfirmation::Superseded => None,

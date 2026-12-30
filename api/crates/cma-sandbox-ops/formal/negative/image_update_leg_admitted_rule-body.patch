@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -31,3 +31,3 @@
+             MajorOpKind::UpdateSandboxImage,
+-            OpExecPhase::FencingRollback,
++            OpExecPhase::Executing,
+             ImageUpdateLeg::Rollback,

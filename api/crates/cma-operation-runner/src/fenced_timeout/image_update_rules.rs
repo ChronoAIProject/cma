@@ -99,3 +99,29 @@ pub fn anchor_after_attempt<R, Delay, Wake>(
         | None => AnchorNext::ReadServerTime,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AnchorPark<E> {
+    KeepOriginal,
+    ParkSource,
+    SuspendAnchor,
+    Refuse(E),
+}
+
+// Rule — A stopped original keeps its binding. A stale owner cannot dispatch anchor suspension.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures anchor_park_result(source_stop, original_generation, source_generation, closed_launch, plan)))]
+pub fn anchor_park_source<P, Delay, Wake>(
+    source_stop: Result<(), PhaseBError<Delay, Wake>>,
+    original_generation: Option<u64>,
+    source_generation: u64,
+    closed_launch: Option<P>,
+) -> AnchorPark<PhaseBError<Delay, Wake>> {
+    match source_stop {
+        Ok(()) if original_generation == Some(source_generation) => AnchorPark::KeepOriginal,
+        Ok(()) => AnchorPark::ParkSource,
+        Err(error @ PhaseBError::CustodyLost) => AnchorPark::Refuse(error),
+        Err(_) if closed_launch.is_some() => AnchorPark::SuspendAnchor,
+        Err(error) => AnchorPark::Refuse(error),
+    }
+}

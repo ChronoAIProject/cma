@@ -1,7 +1,7 @@
 --- a/src/worker/lifecycle/image_update_reopen.rs
 +++ b/src/worker/lifecycle/image_update_reopen.rs
-@@ -48,3 +48,3 @@
+@@ -49,3 +49,3 @@
      let lease = observed?;
--    if lease.renews(earlier) && sampled_ms < lease.lease_until_ms {
-+    if lease.renews(earlier) && sampled_ms <= lease.lease_until_ms {
+-    if lease.renews(earlier) && sampled_ms < lease.observe().until_ms {
++    if lease.renews(earlier) && sampled_ms <= lease.observe().until_ms {
          Some(lease)

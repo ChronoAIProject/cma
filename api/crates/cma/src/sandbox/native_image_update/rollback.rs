@@ -5,21 +5,24 @@ use cma_operation_runner::fenced_timeout::image_update::{
 };
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_after_attempt, anchor_budget_ms, AnchorNext,
+    anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark,
 };
 
 use super::{
-    adapter_error, confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt,
-    NativeImageUpdate,
+    adapter_error, confirmed_image_update_value, confirmed_permit, store_error, ImageUpdateBoot,
+    ImageUpdateRollbackReceipt, NativeImageUpdate,
 };
 use crate::sandbox::runtime_attachment::recovery_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, PhaseBError, QuiescenceAuthority, QuiescenceEvidence,
-    QuiescenceProof, QuiescenceTarget,
+    OperationContext, PhaseBError, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+    QuiescenceTarget,
 };
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
+    image_update_leg_admitted, ImageUpdateLeg,
+};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
     AdapterError, RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
@@ -151,8 +154,7 @@ impl NativeImageUpdate {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(QuiescenceProof, ImageUpdateRollbackReceipt)>, PhaseBError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::FencingRollback
+        if !image_update_leg_admitted(ctx.lease.op_kind, ctx.lease.phase, ImageUpdateLeg::Rollback)
         {
             return Err(PhaseBError::CustodyLost);
         }
@@ -197,15 +199,15 @@ impl NativeImageUpdate {
                     closed_launch,
                 };
                 let evidence = rollback_proof(ctx, &finality)?;
-                match self
+                let confirmation = self
                     .store
                     .reserve_anchored_image_rollback(ctx, &evidence, finality)
                     .await
-                    .map_err(store_error)?
-                {
-                    Confirmed::Applied(leg) | Confirmed::Replayed(leg) => leg,
-                    Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
-                }
+                    .map_err(store_error)?;
+                let Some(leg) = confirmed_image_update_value(confirmation) else {
+                    return Ok(None);
+                };
+                leg
             }
         };
         let source = if leg.target_finality.suspended_generation == original.generation {
@@ -265,20 +267,27 @@ impl NativeImageUpdate {
                 }
             }
         }
-        let anchor_dispatched = self
+        let closed_anchor = self
             .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
-            .await?
-            .is_some();
+            .await?;
         let anchor = image_runtime(&original, &target.original.runtime_version, leg.generation);
         let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
             // The anchor may have stopped or the previous park may already have applied.
             suspended_anchor(target.original, leg.generation)
         } else {
-            match self.adapter.verify_suspended_runtime(source).await {
-                Ok(()) if Some(source.generation) == target.original.provision_generation => {
-                    target.original
-                }
-                Ok(()) => {
+            let source_stop = self
+                .adapter
+                .verify_suspended_runtime(source)
+                .await
+                .map_err(adapter_error);
+            match anchor_park_source(
+                source_stop,
+                target.original.provision_generation,
+                source.generation,
+                closed_anchor,
+            ) {
+                AnchorPark::KeepOriginal => target.original,
+                AnchorPark::ParkSource => {
                     let policy = self
                         .adapter
                         .retained_startup_policy()
@@ -321,15 +330,12 @@ impl NativeImageUpdate {
                         .map_err(adapter_error)?;
                     suspended_anchor(target.original, leg.generation)
                 }
-                Err(error @ layer3_adapter::AdapterError::StaleFence { .. }) => {
-                    return Err(adapter_error(error));
-                }
-                Err(_) if anchor_dispatched => {
+                AnchorPark::SuspendAnchor => {
                     self.ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
                         .await?;
                     suspended_anchor(target.original, leg.generation)
                 }
-                Err(error) => return Err(adapter_error(error)),
+                AnchorPark::Refuse(error) => return Err(error),
             }
         };
         Ok(Some((

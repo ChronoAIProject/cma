@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -14,3 +14,3 @@
+         ImageUpdateRefusal::CustodyLost => fault is LostCustody,
+-        ImageUpdateRefusal::RetryAfterSeconds(seconds) => fault is Unavailable && seconds == 1,
++        ImageUpdateRefusal::RetryAfterSeconds(_) => fault is Unavailable,
+         ImageUpdateRefusal::Fatal => fault is Other,

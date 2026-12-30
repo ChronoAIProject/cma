@@ -124,6 +124,8 @@ pub mod worker {
         pub mod reopen_owned;
         pub mod reopen_publication;
         mod reopen_refusal;
+        pub mod image_update_admission;
+        pub mod image_update_refusal;
         pub mod image_update_reopen;
         pub mod reopen_rules;
         pub mod revive;

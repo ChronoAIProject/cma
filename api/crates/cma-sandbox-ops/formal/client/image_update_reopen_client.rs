@@ -36,7 +36,7 @@ pub fn check_image_reopen_live_custody_rule(
     earlier: &ActiveOpLease, observed: Option<ActiveOpLease>, clock: i64,
 ) {
     let custody = image_reopen_live_custody(earlier, observed, clock);
-    assert(match observed { Some(lease) => clock >= lease.lease_until_ms ==> custody.is_none(), None => custody.is_none() }); // checks image_reopen_live_custody_rule with image_update_reopen_client::check_image_reopen_live_custody_rule in image_update_reopen::only_the_same_live_or_renewed_lease_can_reopen
+    assert(match observed { Some(lease) => clock >= lease_facts(&lease).5 ==> custody.is_none(), None => custody.is_none() }); // checks image_reopen_live_custody_rule with image_update_reopen_client::check_image_reopen_live_custody_rule in image_update_reopen::only_the_same_live_or_renewed_lease_can_reopen
     let ghost old = lease_facts(earlier);
     assert(match custody {
         Some(lease) => {
