@@ -7,6 +7,7 @@ mod boundary {
     mod metrics_selection;
     mod native_pool;
     mod raw_series_access;
+    mod retained_checkpoint_equality;
     mod values;
     mod wire_port;
     mod workspace_prepare_observation;

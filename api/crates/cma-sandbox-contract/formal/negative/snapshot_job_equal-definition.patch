@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality_spec.rs
++++ b/src/home_snapshot_equality_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn snapshot_job_equal(left: &HomeSnapshotExportJobObservation, right: &HomeSnapshotExportJobObservation) -> bool {
+-    &&& snapshot_view_equal(&left.view, &right.view)
++    &&& snapshot_view_equal(&left.view, &left.view)
+     &&& (left.phase, left.receipt.request_sha256@, left.receipt.pod_reference@, left.receipt.pod_generation@)

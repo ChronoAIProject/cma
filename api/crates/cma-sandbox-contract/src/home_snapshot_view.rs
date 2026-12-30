@@ -1,11 +1,15 @@
 //! Retained identity of the distinct disk restored for offline export.
 use cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest;
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::home_snapshot_job::HomeSnapshotJobPolicy;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotViewReceipt {
     pub request_sha256: String,
     pub volume_reference: String,
@@ -22,8 +26,10 @@ impl HomeSnapshotViewReceipt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotViewObservation {
     pub receipt: HomeSnapshotViewReceipt,
     /// None while waiting for a consumer or the storage controller. Once verified,

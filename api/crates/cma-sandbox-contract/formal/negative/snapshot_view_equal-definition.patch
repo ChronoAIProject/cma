@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality_spec.rs
++++ b/src/home_snapshot_equality_spec.rs
+@@ -6,3 +6,3 @@
+     &&& match (&left.bound_volume, &right.bound_volume) {
+-        (Some(a), Some(b)) => a@ == b@,
++        (Some(a), Some(b)) => a@.len() == b@.len(),
+         (None, None) => true,

@@ -2,9 +2,13 @@ use cma_runtime_wire::home_snapshot_export::{HomeSnapshotExportPolicy, HomeSnaps
 use crate::home_snapshot_view::{HomeSnapshotViewObservation, HomeSnapshotViewReceipt};
 
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum HomeSnapshotExportJobPhase {
     Pending,
     Exporting,
@@ -12,8 +16,9 @@ pub enum HomeSnapshotExportJobPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportJobRequest<Request> {
     pub export: HomeSnapshotExportRequest<Request>,
     pub view: HomeSnapshotViewReceipt,
@@ -22,16 +27,20 @@ pub struct HomeSnapshotExportJobRequest<Request> {
     pub image: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportJobReceipt {
     pub request_sha256: String,
     pub pod_reference: String,
     pub pod_generation: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportJobObservation {
     pub receipt: HomeSnapshotExportJobReceipt,
     pub view: HomeSnapshotViewObservation,

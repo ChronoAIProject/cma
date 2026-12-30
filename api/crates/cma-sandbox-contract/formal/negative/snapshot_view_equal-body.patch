@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality.rs
++++ b/src/home_snapshot_equality.rs
+@@ -14,3 +14,3 @@
+         && left.receipt.volume_reference.as_str() == right.receipt.volume_reference.as_str()
+-        && left.receipt.volume_generation.as_str() == right.receipt.volume_generation.as_str()
++        && left.receipt.volume_generation.as_str() != right.receipt.volume_generation.as_str()
+         && match (&left.bound_volume, &right.bound_volume) {

@@ -1,3 +1,4 @@
+include!("retained_checkpoint_equality.rs");
 use cma_sandbox_contract::error::{startup_failure_label, RuntimeStartupFailureClass};
 use cma_sandbox_contract::receiver_settlement::{
     failure_label, transient_failure, ReceiverSettlementFailure as Failure,
