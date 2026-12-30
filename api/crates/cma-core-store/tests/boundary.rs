@@ -673,3 +673,12 @@ mod reconciliation_park;
 
 #[path = "boundary/conversation_reopen_fence.rs"]
 mod conversation_reopen_fence;
+
+#[path = "boundary/segment_indexed_capture.rs"]
+mod segment_indexed_capture;
+
+#[path = "boundary/segment_indexed_turn.rs"]
+mod segment_indexed_turn;
+
+#[path = "boundary/segment_source_points.rs"]
+mod segment_source_points;
