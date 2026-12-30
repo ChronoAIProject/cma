@@ -1,0 +1,6 @@
+--- a/src/inline_image_rules_spec.rs
++++ b/src/inline_image_rules_spec.rs
+@@ -17,2 +17,3 @@
+     match saved {
++        Some(image) if image.id@ == requested.id@ && !inline_image_same_selection(requested,image) => true,
+         Some(image) if inline_image_same_selection(requested,image) => match (image.reference,result) {

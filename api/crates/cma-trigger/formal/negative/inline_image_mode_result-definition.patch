@@ -1,0 +1,7 @@
+--- a/src/inline_image_rules_spec.rs
++++ b/src/inline_image_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn inline_image_mode_result(machine_included: bool,has_image: bool,result: bool) -> bool {
+-    result == !(machine_included && has_image)
++    (!machine_included || !has_image) ==> result
+ }

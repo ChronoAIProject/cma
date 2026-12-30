@@ -1,0 +1,14 @@
+--- a/src/inline_image_rules_spec.rs
++++ b/src/inline_image_rules_spec.rs
+@@ -28,3 +28,10 @@
+     uses_machine: bool,settings_match: bool,result: bool) -> bool {
+-    result == (!uses_machine && settings_match && match (requested,saved) {
++    let conflicting_request = match (requested,saved) {
++        (Some(requested),Some(saved)) => match (requested.reference,saved.reference) {
++            (Some(supplied),Some(reference)) => supplied@ != reference@,
++            _ => false,
++        },
++        _ => false,
++    };
++    !conflicting_request ==> result == (!uses_machine && settings_match && match (requested,saved) {
+         (Some(requested),Some(saved)) => inline_image_same_selection(requested,saved)

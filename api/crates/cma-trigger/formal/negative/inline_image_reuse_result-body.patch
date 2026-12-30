@@ -1,0 +1,7 @@
+--- a/src/inline_image_rules.rs
++++ b/src/inline_image_rules.rs
+@@ -56,3 +56,3 @@
+     match requested.reference {
+-        Some(supplied) => supplied == reference,
++        Some(_) => true,
+         None => true,

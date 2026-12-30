@@ -8,6 +8,8 @@ pub mod authority;
 pub mod discovery;
 mod domain;
 pub mod guild_shares;
+pub mod inline_image;
+pub mod inline_image_rules;
 pub mod nyxid;
 mod policy;
 pub mod rules;

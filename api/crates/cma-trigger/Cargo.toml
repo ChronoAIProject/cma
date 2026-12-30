@@ -45,6 +45,17 @@ draft = false
 check = "exports"
 text = "Publish Trigger definitions, admit visitor Launches, and coordinate connection handoffs and consent."
 items = [
+    "inline_image",
+    "inline_image::retained_image_reference",
+    "inline_image::retains_image_settings",
+    "inline_image_rules",
+    "inline_image_rules::InlineImageSelection",
+    "inline_image_rules::InlineImageSelection::id",
+    "inline_image_rules::InlineImageSelection::version",
+    "inline_image_rules::InlineImageSelection::reference",
+    "inline_image_rules::inline_image_mode_allowed",
+    "inline_image_rules::inline_image_pin",
+    "inline_image_rules::inline_image_settings_retained",
     "authority",
     "authority::require_trigger_launcher",
     "authority::require_trigger_publisher",

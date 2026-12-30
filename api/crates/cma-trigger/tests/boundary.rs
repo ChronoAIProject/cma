@@ -2,6 +2,8 @@ use cma_trigger::rules::*;
 
 #[path = "guild_shares.rs"]
 mod guild_share_cases;
+#[path = "inline_image.rs"]
+mod inline_image_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
 #[path = "nyxid_github.rs"]

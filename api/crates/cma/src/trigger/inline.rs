@@ -2,6 +2,10 @@ use std::sync::Arc;
 
 use crate::agent_lifecycle::ImageResolver;
 use async_trait::async_trait;
+use cma_trigger::{
+    inline_image::{retained_image_reference, retains_image_settings},
+    inline_image_rules::inline_image_mode_allowed,
+};
 use layer1_public::rest::AgentLifecycleImageReference;
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, AgentProvider, ModelAccess, PrivateProfileCreationService,
@@ -132,7 +136,7 @@ impl InlineTriggerProfileMaterializer {
         let Some(inline) = &target.inline else {
             return Ok(target.clone());
         };
-        if inline.machine_included && inline.image.is_some() {
+        if !inline_image_mode_allowed(inline.machine_included, inline.image.is_some()) {
             return Err(unavailable("target.inline.image"));
         }
         let mut inline = inline.clone();
@@ -143,10 +147,7 @@ impl InlineTriggerProfileMaterializer {
             };
             // Only a stored, owner-authorized draft can supply the retained
             // digest. The request itself has no authority to attach a digest.
-            let pinned = existing
-                .and_then(|target| target.image.as_ref())
-                .filter(|saved| image.id == saved.id && image.version == saved.version)
-                .and_then(|saved| saved.reference.as_deref());
+            let pinned = retained_image_reference(image, existing);
             let reference = match pinned {
                 Some(reference) => {
                     self.image_resolver
@@ -255,31 +256,6 @@ impl InlineTriggerProfileMaterializer {
             inline: Some(inline),
         })
     }
-}
-
-fn retains_image_settings(
-    requested: Option<&TriggerInlineTarget>,
-    saved: Option<&TriggerInlineTarget>,
-) -> bool {
-    let (Some(requested), Some(saved)) = (requested, saved) else {
-        return false;
-    };
-    let (Some(image), Some(pin)) = (&requested.image, &saved.image) else {
-        return false;
-    };
-    // Clients can omit the server-resolved digest while resending identical
-    // settings. An explicit digest must agree with the stored one.
-    pin.reference.is_some()
-        && !requested.machine_included
-        && !saved.machine_included
-        && image.id == pin.id
-        && image.version == pin.version
-        && image
-            .reference
-            .as_ref()
-            .is_none_or(|reference| pin.reference.as_ref() == Some(reference))
-        && requested.agent == saved.agent
-        && requested.workspace == saved.workspace
 }
 
 fn unavailable(field: &'static str) -> TriggerReferenceError {

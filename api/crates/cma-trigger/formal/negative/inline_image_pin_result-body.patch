@@ -1,0 +1,7 @@
+--- a/src/inline_image_rules.rs
++++ b/src/inline_image_rules.rs
+@@ -29,3 +29,3 @@
+     match saved {
+-        Some(image) if requested.id == image.id && requested.version == image.version => {
++        Some(image) if requested.id == image.id => {
+             image.reference

@@ -1,0 +1,7 @@
+--- a/src/inline_image_rules.rs
++++ b/src/inline_image_rules.rs
+@@ -18,3 +18,3 @@
+ pub fn inline_image_mode_allowed(machine_included: bool, has_image: bool) -> bool {
+-    !machine_included || !has_image
++    true
+ }
