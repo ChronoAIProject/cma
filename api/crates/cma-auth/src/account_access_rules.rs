@@ -381,3 +381,43 @@ pub fn owner_link_length_allowed(bytes: usize) -> bool {
     const MAX_OWNER_LINK_BYTES: usize = 7500;
     bytes <= MAX_OWNER_LINK_BYTES
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServiceAccountRead {
+    DirectKey,
+    RetainedOwner,
+    Forbidden,
+}
+
+// Rule — Read a direct key through its bound reader; a browser read needs its own retained authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures service_account_read_rule(has_key_reader, retained, subject, owner_authority, result),
+))]
+pub fn service_account_read(
+    has_key_reader: bool,
+    retained: bool,
+    subject: &str,
+    owner_authority: Option<&str>,
+) -> ServiceAccountRead {
+    if has_key_reader {
+        return ServiceAccountRead::DirectKey;
+    }
+    match owner_authority {
+        Some(owner) if retained && owner == subject => ServiceAccountRead::RetainedOwner,
+        _ => ServiceAccountRead::Forbidden,
+    }
+}
+
+// Rule — A direct key sees only the plain provider consent settings destination.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures service_account_management_path_rule(for_key, path, query, fragment, allowed),
+))]
+pub fn service_account_management_path(
+    for_key: bool,
+    path: &str,
+    query: Option<&str>,
+    fragment: Option<&str>,
+) -> bool {
+    !for_key || (path == "/settings/consents" && query.is_none() && fragment.is_none())
+}

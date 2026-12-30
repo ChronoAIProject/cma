@@ -1,6 +1,7 @@
 use cma_auth::account_access_rules::{
     allows_retained_owner_access, owner_link_has_required_services, owner_link_previous_matches,
     owner_link_service_scope, owner_link_public_origin, owner_link_length_allowed,
+    service_account_management_path, service_account_read, ServiceAccountRead,
 };
 use vstd::prelude::*;
 
@@ -73,6 +74,36 @@ pub fn check_owner_link_length(bytes: usize) {
     let edge = owner_link_length_allowed(7500);
     let too_long = owner_link_length_allowed(7501);
     assert(allowed == (bytes <= 7500) && edge && !too_long); // checks owner_link_length_rule with check_owner_link_length in owner_link_request::owner_link_origin_and_rendered_length_are_exact
+}
+
+
+pub fn check_service_account_source(retained: bool, subject: &str, authority: Option<&str>) {
+    let account = service_account_read(false, retained, subject, authority);
+    let key = service_account_read(true, false, "owner", Some("other"));
+    let owner = service_account_read(false, true, "owner", Some("owner"));
+    let other = service_account_read(false, true, "owner", Some("other"));
+    let delegated = service_account_read(false, false, "owner", Some("owner"));
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
+    assert((account is RetainedOwner <==>
+        retained && (authority matches Some(owner) && owner@ == subject@))
+        && key is DirectKey && owner is RetainedOwner
+        && other is Forbidden && delegated is Forbidden); // checks service_account_read_rule with check_service_account_source in owner_link_request::service_account_reads_require_the_current_owner
+}
+
+pub fn check_service_account_management_path(path: &str, query: Option<&str>, fragment: Option<&str>) {
+    let key_can_read = service_account_management_path(true, path, query, fragment);
+    let browser = service_account_management_path(false, "/elsewhere", Some("x"), Some("y"));
+    let key = service_account_management_path(true, "/settings/consents", None, None);
+    let with_query = service_account_management_path(true, "/settings/consents", Some(""), None);
+    let with_fragment = service_account_management_path(true, "/settings/consents", None, Some(""));
+    proof {
+        reveal_strlit("/settings/consents");
+    }
+    assert((key_can_read <==> path@ == "/settings/consents"@ && query is None && fragment is None)
+        && browser && key && !with_query && !with_fragment); // checks service_account_management_path_rule with check_service_account_management_path in owner_link_request::service_account_limits_direct_key_management_destinations
 }
 
 }

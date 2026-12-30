@@ -3,6 +3,5 @@
 @@ -325,3 +325,3 @@
  pub fn allows_retained_owner_access(owner_authority: bool, sandbox_access: bool) -> bool {
 -    owner_authority && sandbox_access
--}
 +    owner_authority || sandbox_access
-+}
+ }

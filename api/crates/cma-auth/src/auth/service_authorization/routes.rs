@@ -7,6 +7,10 @@ use axum::{
 use layer2_core::account_deletion::OwnerSessionAuthority;
 
 use super::*;
+use crate::account_access_rules::{
+    matches_lookup_subject, service_account_management_path, service_account_read,
+    ServiceAccountRead,
+};
 use crate::auth::http_projection::ResourceCaller;
 
 pub fn router(auth: Arc<AuthState>) -> Router {
@@ -60,24 +64,29 @@ async fn account(
         .service_authorization
         .as_ref()
         .ok_or_else(|| refusal(RecoveryError::Disabled))?;
-    let grant = if let Some(Extension(reader)) = reader {
-        reader
+    let selected = service_account_read(
+        for_key,
+        context.credential_source == CredentialSource::Retained,
+        subject.as_str(),
+        authority
+            .as_ref()
+            .map(|Extension(authority)| authority.subject().as_str()),
+    );
+    let grant = match (selected, reader) {
+        (ServiceAccountRead::DirectKey, Some(Extension(reader))) => reader
             .account(auth, headers, &context.caller, provider.as_ref())
             .await
-            .map_err(refusal)?
-    } else {
-        if context.credential_source != CredentialSource::Retained
-            || authority.is_none_or(|Extension(authority)| authority.subject() != subject)
-        {
-            return Err(RecoveryError::Forbidden.into_response());
+            .map_err(refusal)?,
+        (ServiceAccountRead::RetainedOwner, None) => {
+            let key = browser_key(headers).map_err(refusal)?;
+            live_session(auth, &key, subject).await.map_err(refusal)?;
+            let grant = provider_evidence("account_grant", provider.account(auth, subject)).await;
+            live_session(auth, &key, subject).await.map_err(refusal)?;
+            grant
         }
-        let key = browser_key(headers).map_err(refusal)?;
-        live_session(auth, &key, subject).await.map_err(refusal)?;
-        let grant = provider_evidence("account_grant", provider.account(auth, subject)).await;
-        live_session(auth, &key, subject).await.map_err(refusal)?;
-        grant
+        _ => return Err(RecoveryError::Forbidden.into_response()),
     }
-    .filter(|grant| &grant.subject == subject);
+    .filter(|grant| matches_lookup_subject(subject, &grant.subject));
     let mut body = serde_json::json!({
         "owner": subject.as_str(),
         "status": grant.as_ref().map(|grant| serde_json::json!(grant.status))
@@ -94,10 +103,7 @@ async fn account(
         .or_else(|| provider.management_url())
         .filter(|url| provider_url(auth, url))
         .filter(|url| {
-            !for_key
-                || (url.path() == "/settings/consents"
-                    && url.query().is_none()
-                    && url.fragment().is_none())
+            service_account_management_path(for_key, url.path(), url.query(), url.fragment())
         })
     {
         body["management_url"] = url.as_str().into();

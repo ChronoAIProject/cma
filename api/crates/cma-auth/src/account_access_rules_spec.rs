@@ -181,4 +181,20 @@ pub open spec fn owner_link_length_rule(bytes: usize, accepted: bool) -> bool {
     !accepted <==> bytes > 7500
 }
 
+
+pub open spec fn service_account_read_rule(
+    key_reader: bool, retained: bool, subject: &str, authority: Option<&str>, result: ServiceAccountRead,
+) -> bool {
+    let owner = retained && (authority matches Some(owner) && owner@ == subject@);
+    &&& result is DirectKey <==> key_reader
+    &&& result is RetainedOwner <==> !key_reader && owner
+    &&& result is Forbidden <==> !key_reader && !owner
+}
+
+pub open spec fn service_account_management_path_rule(
+    key: bool, path: &str, query: Option<&str>, fragment: Option<&str>, allowed: bool,
+) -> bool {
+    !allowed <==> (key && (path@ != "/settings/consents"@ || query is Some || fragment is Some))
+}
+
 } // verus!

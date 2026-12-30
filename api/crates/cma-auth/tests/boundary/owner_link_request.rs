@@ -93,3 +93,65 @@ fn owner_link_origin_and_rendered_length_are_exact() {
     assert!(!owner_link_length_allowed(7501));
     assert!(!owner_link_length_allowed(usize::MAX));
 }
+
+#[test]
+fn service_account_reads_require_the_current_owner() {
+    use cma_auth::account_access_rules::{service_account_read, ServiceAccountRead};
+
+    assert_eq!(
+        service_account_read(true, false, "owner", None),
+        ServiceAccountRead::DirectKey
+    );
+    assert_eq!(
+        service_account_read(false, true, "owner", Some("owner")),
+        ServiceAccountRead::RetainedOwner
+    );
+    assert_eq!(
+        service_account_read(false, true, "owner", Some("other")),
+        ServiceAccountRead::Forbidden
+    );
+    assert_eq!(
+        service_account_read(false, false, "owner", Some("owner")),
+        ServiceAccountRead::Forbidden
+    );
+    assert_eq!(
+        service_account_read(false, true, "owner", None),
+        ServiceAccountRead::Forbidden
+    );
+}
+
+#[test]
+fn service_account_limits_direct_key_management_destinations() {
+    use cma_auth::account_access_rules::service_account_management_path;
+
+    assert!(service_account_management_path(
+        false,
+        "/dashboard",
+        Some("a"),
+        Some("b")
+    ));
+    assert!(service_account_management_path(
+        true,
+        "/settings/consents",
+        None,
+        None
+    ));
+    assert!(!service_account_management_path(
+        true,
+        "/settings/consents/",
+        None,
+        None
+    ));
+    assert!(!service_account_management_path(
+        true,
+        "/settings/consents",
+        Some(""),
+        None
+    ));
+    assert!(!service_account_management_path(
+        true,
+        "/settings/consents",
+        None,
+        Some("")
+    ));
+}

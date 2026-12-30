@@ -8,6 +8,7 @@ use crate::account_access_rules::{
 use crate::auth::{
     cookie_authorization, identity_lifetime, persistence::SubjectAuthState, RequestAuth,
 };
+use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 use layer2_core::{Caller, Capability};
 
 #[derive(Clone)]
@@ -33,11 +34,12 @@ impl KeyReader {
         });
     }
 
-    // formal: core — Accept the same live account with Sandbox access until the key expires. | account_access_rules::matches_lookup_subject
+    // formal: core — Check the exact caller and current Sandbox capability before observing key expiry. | account_access_rules::matches_lookup_subject | account_access_rules::allows_retained_owner_access | account_access_rules::optional_expiry_live
     pub fn check(&self, caller: &Caller) -> Result<(), RecoveryError> {
-        if matches_lookup_subject(&self.subject, &caller.subject)
-            && caller.authorization.allows(Capability::UseOwnSandboxes)
-            && observed_expiry_live(self.expires_at)
+        if allows_retained_owner_access(
+            matches_lookup_subject(&self.subject, &caller.subject),
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+        ) && observed_expiry_live(self.expires_at)
         {
             Ok(())
         } else {
@@ -63,15 +65,15 @@ impl KeyReader {
                 .map_err(|_| RecoveryError::Unknown)?
                 .ok_or(RecoveryError::Forbidden)?;
         let owner_authority = auth.owner_session_authority(&verified).is_some();
-        let sandbox_access = owner_authority
-            && verified.authorization.allows(Capability::UseOwnSandboxes);
+        let sandbox_access =
+            owner_authority && verified.authorization.allows(Capability::UseOwnSandboxes);
         if !allows_retained_owner_access(owner_authority, sandbox_access) {
             return Err(RecoveryError::Forbidden);
         }
         Ok(owner)
     }
 
-    // formal: open — Resolve and recheck the same key and owner around the provider read. | owner_link_reader
+    // formal: core — Re-resolve the key after provider IO, then check standing, original custody and the caller before releasing the result. | account_access_rules::creation_key_readback | standing_rules::account_standing_verdict
     pub(super) async fn read<T, F: Future<Output = Option<T>>>(
         &self,
         auth: &AuthState,
@@ -100,13 +102,13 @@ impl KeyReader {
                 &self.key_id,
                 current.account_key().map(|(id, _)| id),
                 current.authorization.allows(Capability::UseOwnSandboxes),
-            ) || auth
-                .standing
-                .authoritative(&self.subject)
-                .await
-                .map_err(|_| RecoveryError::Unknown)?
-            {
+            ) {
                 return Err(RecoveryError::Forbidden);
+            }
+            match account_standing_verdict(auth.standing.authoritative(&self.subject).await.ok()) {
+                StandingVerdict::Allow => {}
+                StandingVerdict::Erasing => return Err(RecoveryError::Forbidden),
+                StandingVerdict::Unavailable => return Err(RecoveryError::Unknown),
             }
             cookie_authorization::require_current_custody(auth, &owner)
                 .await
