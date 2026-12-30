@@ -4,6 +4,20 @@ use vstd::string::{is_ascii, is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_diagnostic_timestamps(first: &[u8], retry: Option<&[u8]>) {
+    let actual = timestamps_allowed(first, retry);
+    let limit: &[u8] = &[b'x'; 64];
+    let excess: &[u8] = &[b'x'; 65];
+    let last = timestamps_allowed(limit, Some(limit));
+    let observation = timestamps_allowed(excess, None);
+    let hold = timestamps_allowed(limit, Some(excess));
+    let ghost bounded = match retry {
+        None => first.len() <= 64,
+        Some(value) => first.len() <= 64 && value.len() <= 64,
+    };
+    assert(actual == bounded && last && !observation && !hold); // checks diagnostic_timestamps_rule with diagnostics_cases::check_diagnostic_timestamps in binding_diagnostics::diagnostic_timestamps_reject_overlong_observation_and_hold_fields
+}
+
 pub fn check_peer_relay_url_allowed(parts: PeerUrlParts) {
     let actual = peer_relay_url_allowed(parts);
     let plain = PeerUrlParts {

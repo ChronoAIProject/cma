@@ -289,6 +289,26 @@ async fn setup_event_verification_preserves_scope_precedence_and_retained_snapsh
                 move || response(wrong_platform.clone())
             }),
         )
+        .route(
+            "/v1/events/cmaeg1.ev.notification/context",
+            get({
+                let mut notification = live.0.clone();
+                notification["activity"]["actor"]["kind"] = json!("system");
+                notification["activity"]["kind"] =
+                    json!({"type":"event","ce":{"type":"gateway.connection.ready"}});
+                move || response(notification.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.wrong-actor/context",
+            get({
+                let mut notification = live.0.clone();
+                notification["activity"]["actor"]["kind"] = json!("bot");
+                notification["activity"]["kind"] =
+                    json!({"type":"event","ce":{"type":"gateway.connection.ready"}});
+                move || response(notification.clone())
+            }),
+        )
         .with_state(live);
     let (base, server) = serve(app).await;
     let contexts = Retained::default();
@@ -318,8 +338,20 @@ async fn setup_event_verification_preserves_scope_precedence_and_retained_snapsh
     assert_eq!(event.occurred_at, "2025-01-02T03:04:05Z");
     assert!(matches!(event.input, SetupInput::Text(text) if text == "verified text"));
 
+    let notification = verifier
+        .verify(
+            "fixture-binding",
+            "fixture-key",
+            "cmaeg1.ev.notification",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(notification.actor.actor_id, "fixture-actor");
+    assert!(matches!(notification.input, SetupInput::Notification));
     for (binding, reference) in [
         ("other-binding", "cmaeg1.ev.fixture"),
+        ("fixture-binding", "cmaeg1.ev.wrong-actor"),
         ("fixture-binding", "wrong-prefix"),
         ("fixture-binding", "cmaeg1.ev.é"),
         ("fixture-binding", "cmaeg1.ev.forbidden"),

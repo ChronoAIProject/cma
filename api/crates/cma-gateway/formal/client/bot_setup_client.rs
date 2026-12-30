@@ -80,24 +80,43 @@ pub fn check_setup_context(binding: &str, platform: &str) {
     assert(actual == (1 <= platform.spec_bytes().len() <= 32) && allowed && !unknown && !unverified && !wrong && !too_long); // checks setup_context_rule with setup_cases::check_setup_context in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
 }
 
-pub fn check_setup_actor() {
-    let allowed = setup_actor(Some("human"), false, Some("fixture"), Some("private"));
-    let refused_kind = setup_actor(Some("system"), false, Some(""), Some("group"));
-    let refused_id = setup_actor(Some("human"), false, Some(""), Some("group"));
-    let refused_channel = setup_actor(Some("human"), false, Some("fixture"), Some("group"));
-    let ghost exact = match allowed {
-        SetupActor::Admitted(id) => id@ == "fixture"@,
-        _ => false,
-    };
+pub fn check_setup_actor(
+    kind: Option<&str>, activity: Option<&str>, event: Option<&str>,
+    actor: Option<&str>, conversation: Option<&str>,
+) {
+    let actual = setup_actor(kind, activity, event, actor, conversation);
+    let human = setup_actor(Some("human"), None, None, Some("fixture"), Some("private"));
+    let notice = setup_actor(Some("system"), Some("event"), Some("gateway.connection.ready"),
+        Some("fixture"), Some("private"));
+    let forged = setup_actor(Some("bot"), Some("event"), Some("gateway.connection.ready"),
+        Some("fixture"), Some("private"));
+    let refused_kind = setup_actor(Some("system"), Some("event"), Some("other"), Some(""), Some("group"));
+    let refused_id = setup_actor(Some("human"), None, None, Some(""), Some("group"));
+    let refused_channel = setup_actor(Some("human"), None, None, Some("fixture"), Some("group"));
     proof {
         reveal_strlit("human");
         reveal_strlit("system");
+        reveal_strlit("bot");
+        reveal_strlit("event");
+        reveal_strlit("gateway.connection.ready");
+        reveal_strlit("other");
         reveal_strlit("private");
         reveal_strlit("group");
         reveal_strlit("fixture");
         reveal_strlit("");
     }
-    assert(exact && refused_kind is ActorKind && refused_id is ActorId && refused_channel is Conversation); // checks setup_actor_rule with setup_cases::check_setup_actor in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
+    let ghost admitted = match (human, notice) {
+        (SetupActor::Admitted(a), SetupActor::Admitted(b)) => a@ == "fixture"@ && b@ == "fixture"@,
+        _ => false,
+    };
+    let ghost agrees = match actual {
+        SetupActor::Admitted(id) => match actor {
+            Some(value) => id@ == value@,
+            None => false,
+        },
+        _ => true,
+    };
+    assert(admitted && agrees && forged is ActorKind && refused_kind is ActorKind && refused_id is ActorId && refused_channel is Conversation); // checks setup_actor_rule with setup_cases::check_setup_actor in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
 }
 
 pub fn check_setup_reference() {

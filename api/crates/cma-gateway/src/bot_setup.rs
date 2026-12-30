@@ -87,10 +87,10 @@ impl EventVerifier<'_> {
             return Err(BotError::Forbidden);
         }
         let activity = &context.activity;
-        let kind = activity["actor"]["kind"].as_str();
         let actor_id = match setup_actor(
-            kind,
-            kind != Some("human") && is_connection_notification(activity),
+            activity["actor"]["kind"].as_str(),
+            activity["kind"]["type"].as_str(),
+            activity["kind"]["ce"]["type"].as_str(),
             activity["actor"]["id"].as_str(),
             activity["conversation"]["kind"].as_str(),
         ) {

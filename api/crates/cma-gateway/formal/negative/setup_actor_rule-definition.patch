@@ -1,6 +1,6 @@
 --- a/src/rules/bot_setup_rules_spec.rs
 +++ b/src/rules/bot_setup_rules_spec.rs
-@@ -63,3 +63,3 @@
+@@ -88,3 +88,3 @@
          SetupActor::Admitted(id) => supported && present == Some(id@) && private,
 -        SetupActor::ActorKind => !supported,
 +        SetupActor::ActorKind => true,

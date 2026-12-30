@@ -1,7 +1,7 @@
 --- a/src/rules/bot_setup_rules.rs
 +++ b/src/rules/bot_setup_rules.rs
-@@ -131,3 +131,3 @@
-     };
--    if matches_text(conversation, "private") {
-+    if matches_text(conversation, "group") {
-         SetupActor::Admitted(actor)
+@@ -165,3 +165,3 @@
+     if !matches_text(actor_kind, "human")
+-        && !setup_notification(actor_kind, activity_kind, event_kind)
++        && !setup_notification(Some("system"), activity_kind, event_kind)
+     {

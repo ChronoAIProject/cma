@@ -74,6 +74,16 @@ pub fn overview_size_allowed(bytes: usize, maximum: usize) -> bool {
     bytes <= maximum
 }
 
+// Rule — Bound the UTF-8 bytes of each diagnostic timestamp before parsing it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_timestamps_rule(first, retry, result)))]
+pub fn timestamps_allowed(first: &[u8], retry: Option<&[u8]>) -> bool {
+    first.len() <= 64
+        && match retry {
+            Some(value) => value.len() <= 64,
+            None => true,
+        }
+}
+
 // Rule — An observation may be at most five seconds old and has at most the configured number of holds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_sample_rule(observed, now_ms, holds, maximum, result)))]
 pub fn sample_allowed(observed: u64, now_ms: u64, holds: usize, maximum: usize) -> bool {

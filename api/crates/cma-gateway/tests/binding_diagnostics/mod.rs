@@ -200,6 +200,36 @@ fn hold(id: &str) -> BindingHold {
 }
 
 #[test]
+fn diagnostic_timestamps_reject_overlong_observation_and_hold_fields() {
+    let mut sample = BindingHoldSample {
+        observed_at: "é".repeat(33),
+        truncated: false,
+        holds: vec![hold("fixture")],
+    };
+    assert!(matches!(
+        validate_sample(&sample, || panic!(
+            "the overlong observation must precede the clock"
+        )),
+        Err(BindingDiagnosticsError::Unavailable)
+    ));
+    sample.observed_at = "1970-01-01T00:00:07Z".into();
+    sample.holds[0].first_held_at = "x".repeat(65);
+    assert!(matches!(
+        validate_sample(&sample, || Some(CLOCK)),
+        Err(BindingDiagnosticsError::Unavailable)
+    ));
+    sample.holds[0].first_held_at = "1970-01-01T00:00:06Z".into();
+    sample.holds[0].phase = HoldPhase::Deferred;
+    sample.holds[0].retry_not_before = Some("é".repeat(33));
+    assert!(matches!(
+        validate_sample(&sample, || Some(CLOCK)),
+        Err(BindingDiagnosticsError::Unavailable)
+    ));
+    sample.holds[0].retry_not_before = Some("1970-01-01T00:00:08Z".into());
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_ok());
+}
+
+#[test]
 fn diagnostic_sample_checks_age_count_and_exact_phase() {
     let mut sample = BindingHoldSample {
         observed_at: "1970-01-01T00:00:07Z".into(),

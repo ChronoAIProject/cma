@@ -72,8 +72,13 @@ pub open spec fn setup_context_rule(binding: &str, observed: &str, verified: boo
     result == (binding@ == observed@ && verified && valid_platform)
 }
 
-pub open spec fn setup_actor_rule(kind: Option<&str>, notification: bool, actor: Option<&str>, conversation: Option<&str>, result: SetupActor) -> bool {
-    let supported = field_text(kind) == Some("human"@) || notification;
+pub open spec fn setup_actor_rule(
+    actor_kind: Option<&str>, activity_kind: Option<&str>, event_kind: Option<&str>,
+    actor: Option<&str>, conversation: Option<&str>, result: SetupActor,
+) -> bool {
+    let tags = (field_text(actor_kind), field_text(activity_kind), field_text(event_kind));
+    let supported = tags.0 == Some("human"@)
+        || tags == (Some("system"@), Some("event"@), Some("gateway.connection.ready"@));
     let present = match actor {
         Some(id) if id@ != ""@ => Some(id@),
         _ => None,

@@ -144,6 +144,7 @@ pub fn setup_context_allowed(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum SetupActor<'a> {
     Admitted(&'a str),
     ActorKind,
@@ -152,14 +153,19 @@ pub enum SetupActor<'a> {
 }
 
 // Rule — Actor kind and identity are checked before the private-conversation requirement.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_actor_rule(kind, notification, actor, conversation, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures setup_actor_rule(actor_kind, activity_kind, event_kind, actor, conversation, result),
+))]
 pub fn setup_actor<'a>(
-    kind: Option<&str>,
-    notification: bool,
+    actor_kind: Option<&str>,
+    activity_kind: Option<&str>,
+    event_kind: Option<&str>,
     actor: Option<&'a str>,
     conversation: Option<&str>,
 ) -> SetupActor<'a> {
-    if !matches_text(kind, "human") && !notification {
+    if !matches_text(actor_kind, "human")
+        && !setup_notification(actor_kind, activity_kind, event_kind)
+    {
         return SetupActor::ActorKind;
     }
     let actor = match actor {

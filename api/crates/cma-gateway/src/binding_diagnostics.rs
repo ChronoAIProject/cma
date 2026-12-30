@@ -3,7 +3,7 @@ pub use crate::rules::binding_diagnostic_rules::valid_text;
 use crate::rules::binding_diagnostic_rules::{
     hold_allowed, overview_report_evidence, overview_size_allowed, peer_headers_allowed,
     peer_relay_url_allowed, peer_request_allowed, report_capacity, reserve_hold_bytes,
-    sample_allowed, PeerUrlParts,
+    sample_allowed, timestamps_allowed, PeerUrlParts,
 };
 use crate::rules::next_reservation;
 use axum::http::{HeaderMap, Method, Uri};
@@ -164,12 +164,12 @@ pub fn bound_reports(reports: &mut [BindingHoldReport]) -> Result<(), BindingDia
     Ok(())
 }
 
-// Proof open — Prove typed sample admissibility, ordered validation and refusal across RFC3339 parsing, clock custody and duplicate detection.
+// formal: blocked — Decode retained timestamps and validate sample and hold evidence. | seconds_from_rfc3339, the supplied clock FnOnce and BTreeSet::insert | rules::binding_diagnostic_rules::{timestamps_allowed,sample_allowed,hold_allowed} prove the byte bounds, sample time and count, and hold admission. | binding_diagnostics::diagnostic_timestamps_reject_overlong_observation_and_hold_fields
 pub fn validate_sample(
     sample: &BindingHoldSample,
     clock_ms: impl FnOnce() -> Option<u64>,
 ) -> Result<(), BindingDiagnosticsError> {
-    if sample.observed_at.len() > 64 {
+    if !timestamps_allowed(sample.observed_at.as_bytes(), None) {
         return Err(BindingDiagnosticsError::Unavailable);
     }
     let observed =
@@ -180,12 +180,10 @@ pub fn validate_sample(
     }
     let mut ids = BTreeSet::new();
     for hold in &sample.holds {
-        if hold.first_held_at.len() > 64
-            || hold
-                .retry_not_before
-                .as_ref()
-                .is_some_and(|value| value.len() > 64)
-        {
+        if !timestamps_allowed(
+            hold.first_held_at.as_bytes(),
+            hold.retry_not_before.as_deref().map(str::as_bytes),
+        ) {
             return Err(BindingDiagnosticsError::Unavailable);
         }
         let first = seconds_from_rfc3339(&hold.first_held_at)

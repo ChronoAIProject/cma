@@ -36,6 +36,11 @@ pub open spec fn overview_size_allowed_rule(bytes: usize, maximum: usize, result
     !result == (bytes > maximum)
 }
 
+pub open spec fn diagnostic_timestamps_rule(first: &[u8], retry: Option<&[u8]>, result: bool) -> bool {
+    let sizes = (first@.len(), match retry { Some(value) => value@.len(), None => 0 });
+    result == (sizes.0 <= 64 && sizes.1 <= 64)
+}
+
 pub open spec fn diagnostic_sample_rule(observed: u64, now_ms: u64, holds: usize, maximum: usize, result: bool) -> bool {
     let now = (now_ms as int) / 1000;
     result == (observed as int <= now <= observed as int + 5 && holds <= maximum)
