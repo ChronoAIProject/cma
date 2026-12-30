@@ -2,7 +2,6 @@
 
 use std::{future::Future, time::Duration};
 
-use cma_operation_runner::receiver::receiver_operation_renews;
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -37,7 +36,11 @@ impl OperationContext {
                 lease: self.lease.clone(),
                 ..earlier.clone()
             };
-        receiver_operation_renews(&self.lease, &earlier.lease, context_matches)
+        cma_operation_runner::receiver::receiver_operation_renews(
+            &self.lease,
+            &earlier.lease,
+            context_matches,
+        )
     }
 
     pub(crate) fn resource_id(&self) -> &str {
