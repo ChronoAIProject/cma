@@ -867,6 +867,26 @@ fn renewed_operation_context_matches_forward_lease_extension_only() {
     bumped_attempt.attempt = 1;
     assert!(!mongo::renews_operation(&bumped_attempt, &original));
 
+    let mut different_parent = extended.clone();
+    different_parent.sandbox_id = SandboxId("sbx-other-operation".into());
+    assert!(!mongo::renews_operation(&different_parent, &original));
+
+    let mut different_resource = extended.clone();
+    different_resource.resource = OperationResource::Agent("agt-other-operation".into());
+    assert!(!mongo::renews_operation(&different_resource, &original));
+
+    let mut bumped_generation = extended.clone();
+    bumped_generation.runtime_generation += 1;
+    assert!(!mongo::renews_operation(&bumped_generation, &original));
+
+    let mut different_target = extended.clone();
+    different_target.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "alloc-2".into(),
+        claim: None,
+        controller: None,
+    };
+    assert!(!mongo::renews_operation(&different_target, &original));
+
     let mut rollback = extended;
     rollback.lease.phase = OpExecPhase::FencingRollback;
     assert!(!mongo::renews_operation(&rollback, &original));

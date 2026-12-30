@@ -429,3 +429,53 @@ impl ReceiverGrantStore for MongoOperationGrant {
         }
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn revive_observation_checks_phase_before_decoding_dispatch() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+    use mongodb::bson::{doc, Bson};
+
+    let (client, name, store) = database().await;
+    let (_, routing) = DispatchRouting::standalone("fixture-member".into());
+    let grant = MongoOperationGrant {
+        store: Arc::new(store),
+        routing,
+    };
+    let mut context = OperationContext {
+        sandbox_id: layer2_core::SandboxId("sbx_revive_dispatch_observation".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            "fixture-member".into(),
+            1_000,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 2,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: "fixture-runtime".into(),
+            boot_id: "original-boot".into(),
+            home_identity: "fixture-home".into(),
+        },
+    };
+
+    let corrupt = doc! {
+        "op_revive_dispatch": Bson::Null,
+        "op_runtime_transition_permit": Bson::Null,
+    };
+    let executing = grant.observe_revive(&context, &corrupt).await;
+    let absent = grant.observe_revive(&context, &doc! {}).await;
+
+    context.lease.phase = OpExecPhase::FencingRollback;
+    let rollback = grant.observe_revive(&context, &corrupt).await;
+    client.database(&name).drop().await.unwrap();
+
+    assert!(matches!(executing, Err(SandboxStoreError::Corrupt(_))));
+    assert!(absent.unwrap().is_none());
+    assert!(rollback.unwrap().is_none());
+}
