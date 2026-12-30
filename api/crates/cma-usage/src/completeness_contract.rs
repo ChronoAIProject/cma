@@ -664,10 +664,12 @@ fn validate_contribution_shape(c: &Contribution, start: u64, end: u64) -> Result
         decreases c.facts.len() as int - i
     ))]
     while i < c.facts.len() {
-        require(
-            utf8_before(&c.facts[i - 1], &c.facts[i]),
-            "invalid_contribution",
-        )?;
+        let ordered = utf8_before(&c.facts[i - 1], &c.facts[i]);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            contribution_fact_order_step(c.facts@, i as int, ordered);
+        }
+        require(ordered, "invalid_contribution")?;
         i += 1;
     }
     require(
