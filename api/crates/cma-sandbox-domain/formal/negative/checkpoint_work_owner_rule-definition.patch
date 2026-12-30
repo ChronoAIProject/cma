@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -74,3 +74,3 @@
+ ) -> bool {
+-    owned == (work.lease is Some && work.lease->0.holder@ == holder@ && work.lease->0.fence == fence)
++    owned == (work.lease is Some && work.lease->0.holder@ == holder@)
+ }

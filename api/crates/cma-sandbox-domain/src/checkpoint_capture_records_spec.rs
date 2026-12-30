@@ -1,4 +1,7 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 use crate::runtime_binding::exact_runtime_binding_fields;
+pub use crate::store::runtime_activity::order::{equal_prefix, strict_byte_order};
 
 verus! {
 
@@ -60,6 +63,52 @@ pub open spec fn checkpoint_admission_rule(
     status: SandboxStatus, capture: Option<&SandboxCheckpointCapture>, allowed: bool,
 ) -> bool {
     allowed == (status is Active && capture is None)
+}
+
+pub open spec fn checkpoint_work_due_rule(work: &CheckpointCaptureWork, now: &str, due: bool) -> bool {
+    due == (!strict_byte_order(now.spec_bytes(), encode_utf8(work.ready_at@))
+        && (work.lease is Some ==> !strict_byte_order(now.spec_bytes(), encode_utf8(work.lease->0.expires_at@))))
+}
+
+pub open spec fn checkpoint_work_owner_rule(
+    work: &CheckpointCaptureWork, holder: &str, fence: u64, owned: bool,
+) -> bool {
+    owned == (work.lease is Some && work.lease->0.holder@ == holder@ && work.lease->0.fence == fence)
+}
+
+pub open spec fn checkpoint_work_claim_rule(
+    before: &CheckpointCaptureWork, after: &CheckpointCaptureWork,
+    holder: String, now: &str, expires_at: String, result: Result<(), SandboxModelError>,
+) -> bool {
+    let admitted = (exists|index: int| 0 <= index < holder@.len() && !(#[trigger] holder@[index]).is_whitespace())
+        && strict_byte_order(now.spec_bytes(), encode_utf8(expires_at@))
+        && checkpoint_work_due_rule(before, now, true) && before.next_fence < u64::MAX;
+    match result {
+        Ok(()) => admitted
+            && after.ready_at@ == before.ready_at@ && after.attempts == before.attempts
+            && after.next_fence as int == before.next_fence as int + 1
+            && after.lease is Some && after.lease->0.holder@ == holder@
+            && after.lease->0.fence == before.next_fence && after.lease->0.expires_at@ == expires_at@,
+        Err(SandboxModelError::InvalidValue { field }) => !admitted
+            && field@ == "sandbox.checkpoint_capture"@ && checkpoint_work_fields(after) == checkpoint_work_fields(before),
+        _ => false,
+    }
+}
+
+pub open spec fn checkpoint_work_retry_rule(
+    before: &CheckpointCaptureWork, after: &CheckpointCaptureWork,
+    holder: &str, fence: u64, ready_at: String, result: Result<(), SandboxModelError>,
+) -> bool {
+    let admitted = checkpoint_work_owner_rule(before, holder, fence, true) && before.attempts < u32::MAX;
+    match result {
+        Ok(()) => admitted
+            && after.next_fence == before.next_fence
+            && after.attempts as int == before.attempts as int + 1
+            && after.ready_at@ == ready_at@ && after.lease is None,
+        Err(SandboxModelError::InvalidValue { field }) => !admitted
+            && field@ == "sandbox.checkpoint_capture"@ && checkpoint_work_fields(after) == checkpoint_work_fields(before),
+        _ => false,
+    }
 }
 
 } // verus!

@@ -115,3 +115,49 @@ fn checkpoint_writer_custody_prevents_resource_admission() {
     assert!(!checkpoint_allows_admission(SandboxStatus::Paused, None));
     assert!(!checkpoint_allows_admission(SandboxStatus::Retiring, Some(&capture)));
 }
+
+#[test]
+fn checkpoint_writer_lease_uses_exact_expiry_and_retries() {
+    use cma_sandbox_domain::SandboxModelError;
+    let refusal = Err(SandboxModelError::InvalidValue {
+        field: "sandbox.checkpoint_capture",
+    });
+    let mut work = CheckpointCaptureWork::new("b".into());
+    let initial = work.clone();
+    assert_eq!(work.next_fence, 1);
+    assert_eq!(work.attempts, 0);
+    assert!(work.lease.is_none());
+    assert_eq!(work.claim("\u{2003}".into(), "b", "c".into()), refusal);
+    assert_eq!(work, initial);
+    assert!(!work.is_due("a"));
+    assert_eq!(work.claim("reader".into(), "b", "b".into()), refusal);
+    assert_eq!(work, initial);
+    assert_eq!(work.claim("reader".into(), "b", "c".into()), Ok(()));
+    assert!(work.owns("reader", 1));
+    assert!(!work.owns("reader", 2));
+    assert!(!work.is_due("b"));
+    assert!(work.is_due("c"));
+    assert_eq!(work.claim("other".into(), "b", "d".into()), refusal);
+    assert!(work.owns("reader", 1));
+    let mut takeover = work.clone();
+    assert_eq!(takeover.claim("other".into(), "c", "d".into()), Ok(()));
+    assert!(takeover.owns("other", 2));
+    assert!(!takeover.owns("reader", 1));
+    let claimed = work.clone();
+    assert_eq!(work.retry("other", 1, "d".into()), refusal);
+    assert_eq!(work, claimed);
+    work.attempts = u32::MAX;
+    let exhausted = work.clone();
+    assert_eq!(work.retry("reader", 1, "d".into()), refusal);
+    assert_eq!(work, exhausted);
+    work.attempts = 0;
+    assert_eq!(work.retry("reader", 1, "d".into()), Ok(()));
+    assert_eq!(work.ready_at, "d");
+    assert_eq!(work.attempts, 1);
+    assert_eq!(work.next_fence, 2);
+    assert!(work.lease.is_none());
+    work.next_fence = u64::MAX;
+    let exhausted = work.clone();
+    assert_eq!(work.claim("reader".into(), "d", "e".into()), refusal);
+    assert_eq!(work, exhausted);
+}

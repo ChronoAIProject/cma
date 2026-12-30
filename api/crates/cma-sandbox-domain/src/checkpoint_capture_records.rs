@@ -2,9 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use cma_types::nonblank;
+
 use crate::provision::SandboxWorkLease;
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
 use crate::status::SandboxStatus;
+use crate::store::runtime_activity::order::activity_ids_ordered;
 use crate::SandboxModelError;
 
 #[cfg(verus_keep_ghost)]
@@ -51,7 +54,7 @@ pub struct CheckpointCaptureWork {
 }
 
 impl CheckpointCaptureWork {
-    // formal: open — Prove the default fence, empty retained lease, and supplied ready time.
+    // formal: no decision — Preserve the supplied ready time and construct empty writer custody.
     pub fn new(ready_at: String) -> Self {
         Self {
             ready_at,
@@ -61,27 +64,34 @@ impl CheckpointCaptureWork {
         }
     }
 
-    // formal: open — Prove the retained ready and lease expiry order.
+    #[cfg_attr(verus_keep_ghost, verus_spec(due => ensures checkpoint_work_due_rule(self, now, due)))]
     pub fn is_due(&self, now: &str) -> bool {
-        self.ready_at.as_str() <= now
-            && self
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+        let now = now.as_bytes();
+        !activity_ids_ordered(now, self.ready_at.as_str().as_bytes())
+            && match &self.lease {
+                None => true,
+                Some(lease) => !activity_ids_ordered(now, lease.expires_at.as_str().as_bytes()),
+            }
     }
 
-    // formal: open — Prove holder and timing precedence, checked successor fence, and the recorded lease.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_work_claim_rule(old(self), final(self), holder, now, expires_at, result)))]
     pub fn claim(
         &mut self,
         holder: String,
         now: &str,
         expires_at: String,
     ) -> Result<(), SandboxModelError> {
-        if holder.trim().is_empty() || expires_at.as_str() <= now || !self.is_due(now) {
+        if !nonblank(holder.as_str())
+            || !activity_ids_ordered(now.as_bytes(), expires_at.as_str().as_bytes())
+            || !self.is_due(now)
+        {
             return Err(invalid_capture());
         }
         let fence = self.next_fence;
-        self.next_fence = fence.checked_add(1).ok_or_else(invalid_capture)?;
+        let Some(next_fence) = fence.checked_add(1) else {
+            return Err(invalid_capture());
+        };
+        self.next_fence = next_fence;
         self.lease = Some(SandboxWorkLease {
             holder,
             fence,
@@ -90,14 +100,15 @@ impl CheckpointCaptureWork {
         Ok(())
     }
 
-    // formal: open — Prove the incumbent holder and exact fence equality.
+    #[cfg_attr(verus_keep_ghost, verus_spec(owned => ensures checkpoint_work_owner_rule(self, holder, fence, owned)))]
     pub fn owns(&self, holder: &str, fence: u64) -> bool {
-        self.lease
-            .as_ref()
-            .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
+        match &self.lease {
+            None => false,
+            Some(lease) => lease.holder.as_str() == holder && lease.fence == fence,
+        }
     }
 
-    // formal: open — Prove owner fencing, checked attempt succession and the exact retry frame.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_work_retry_rule(old(self), final(self), holder, fence, ready_at, result)))]
     pub fn retry(
         &mut self,
         holder: &str,
@@ -107,15 +118,19 @@ impl CheckpointCaptureWork {
         if !self.owns(holder, fence) {
             return Err(invalid_capture());
         }
-        self.attempts = self.attempts.checked_add(1).ok_or_else(invalid_capture)?;
+        let Some(attempts) = self.attempts.checked_add(1) else {
+            return Err(invalid_capture());
+        };
+        self.attempts = attempts;
         self.ready_at = ready_at;
         self.lease = None;
         Ok(())
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (SandboxModelError::InvalidValue { field: "sandbox.checkpoint_capture" })))]
 fn invalid_capture() -> SandboxModelError {
-    SandboxModelError::invalid_value("sandbox.checkpoint_capture")
+    SandboxModelError::InvalidValue { field: "sandbox.checkpoint_capture" }
 }
 
 /// Preserve the exact foreground capture, including the outstanding writer work.

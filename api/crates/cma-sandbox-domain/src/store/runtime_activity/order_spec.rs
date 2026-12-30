@@ -16,11 +16,15 @@ pub open spec fn equal_prefix(left: Seq<u8>, right: Seq<u8>, end: int) -> bool {
     forall|i: int| 0 <= i < end ==> #[trigger] left[i] == right[i]
 }
 
+pub open spec fn strict_byte_order(left: Seq<u8>, right: Seq<u8>) -> bool {
+    let shorter = left.len() < right.len() && equal_prefix(left, right, left.len() as int);
+    let earlier = exists|i: int| 0 <= i < left.len() && i < right.len()
+        && equal_prefix(left, right, i) && #[trigger] left[i] < right[i];
+    shorter || earlier
+}
+
 pub open spec fn activity_order_rule(left: &[u8], right: &[u8], result: bool) -> bool {
-    let shorter = left@.len() < right@.len() && equal_prefix(left@, right@, left@.len() as int);
-    let earlier = exists|i: int| 0 <= i < left@.len() && i < right@.len()
-        && equal_prefix(left@, right@, i) && #[trigger] left@[i] < right@[i];
-    result == (shorter || earlier)
+    result == strict_byte_order(left@, right@)
 }
 
 }

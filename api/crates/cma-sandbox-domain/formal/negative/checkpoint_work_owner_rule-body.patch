@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -105,3 +105,3 @@
+             None => false,
+-            Some(lease) => lease.holder.as_str() == holder && lease.fence == fence,
++            Some(lease) => lease.holder.as_str() == holder,
+         }
