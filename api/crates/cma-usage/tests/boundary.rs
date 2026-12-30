@@ -10,6 +10,8 @@ use cma_usage::{
 
 mod completeness_contract;
 #[cfg(feature = "reporting")]
+mod allocated_delivery;
+#[cfg(feature = "reporting")]
 mod completeness_publication;
 #[cfg(feature = "reporting")]
 mod measured_usage;

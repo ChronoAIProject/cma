@@ -10,6 +10,10 @@ pub mod completeness;
 #[allow(dead_code)]
 pub(crate) mod completeness_rules;
 pub(crate) mod contract;
+#[cfg(feature = "reporting")]
+pub mod delivery_state;
+#[allow(dead_code)]
+pub(crate) mod delivery_rules;
 #[allow(dead_code)]
 pub(crate) mod identifier;
 #[cfg(feature = "reporting")]

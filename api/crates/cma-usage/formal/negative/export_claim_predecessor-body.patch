@@ -1,0 +1,7 @@
+--- a/src/usage_export/delivery_rules.rs
++++ b/src/usage_export/delivery_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn claim_predecessor(sequence: u64) -> Option<u64> {
+-    if sequence > 1 {
++    if sequence > 2 {
+         Some(sequence - 1)
