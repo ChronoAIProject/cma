@@ -51,6 +51,21 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bind workspace receipts to the exact decoded Home path and the selected source commit."
+items = [
+    "workspace_receipt_path",
+    "workspace_receipt_path::WorkspaceReceiptSource",
+    "workspace_receipt_path::WorkspaceReceiptSource::Init",
+    "workspace_receipt_path::WorkspaceReceiptSource::Clone",
+    "workspace_receipt_path::WorkspaceReceiptSource::RepositorySnapshot",
+    "workspace_receipt_path::WorkspaceReceiptSource::PublicRepositorySnapshot",
+    "workspace_receipt_path::WorkspaceReceiptSource::PublicRepositorySnapshot::0",
+    "workspace_receipt_path::workspace_receipt_path",
+    "workspace_receipt_path::workspace_receipt_source",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide persistent Home binding admission and identify the original un-restored authority."
 items = [
     "home_binding::HomeBindingIdentity",

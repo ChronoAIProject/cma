@@ -2060,3 +2060,45 @@ fn initial_binding_identity_contract() {
         assert!(!initial_binding_matches(Some((wrong, false)), expected));
     }
 }
+
+#[test]
+fn workspace_receipt_path_contract() {
+    use cma_runtime::workspace_receipt_path::workspace_receipt_path;
+
+    let home: &[&[u8]] = &[b"/", b"home", b"cma"];
+    assert!(workspace_receipt_path(
+        home,
+        b"project",
+        &[b"/", b"home", b"cma", b"project"]
+    ));
+    for wrong in [
+        &[b"/".as_slice(), b"home", b"cma", b"other"][..],
+        &[b"/".as_slice(), b"home", b"else", b"project"][..],
+        &[b"home".as_slice(), b"cma", b"project"][..],
+        &[b"/".as_slice(), b"home", b"cma", b"project", b"nested"][..],
+    ] {
+        assert!(!workspace_receipt_path(home, b"project", wrong));
+    }
+}
+
+#[test]
+fn workspace_receipt_source_contract() {
+    use cma_runtime::admission::SourceCommit;
+    use cma_runtime::workspace_receipt_path::{
+        workspace_receipt_source, WorkspaceReceiptSource::*,
+    };
+    let public = workspace_receipt_source(PublicRepositorySnapshot(b"requested"));
+    assert!(matches!(public, SourceCommit::Public(commit) if commit == b"requested"));
+    assert!(matches!(
+        workspace_receipt_source(RepositorySnapshot),
+        SourceCommit::Snapshot
+    ));
+    assert!(matches!(
+        workspace_receipt_source(Init),
+        SourceCommit::Absent
+    ));
+    assert!(matches!(
+        workspace_receipt_source(Clone),
+        SourceCommit::Absent
+    ));
+}
