@@ -1,0 +1,5 @@
+--- a/src/read_consumption_spec.rs
++++ b/src/read_consumption_spec.rs
+@@ -16,1 +16,1 @@
+-    &&& after.bytes == before.bytes
++    &&& after.bytes >= before.bytes

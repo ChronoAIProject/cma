@@ -1,0 +1,5 @@
+--- a/src/read_consumption.rs
++++ b/src/read_consumption.rs
+@@ -41,1 +41,1 @@
+-        self.completed = true;
++        self.completed = false;

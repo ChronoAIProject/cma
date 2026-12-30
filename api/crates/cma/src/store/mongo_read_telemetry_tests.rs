@@ -80,9 +80,7 @@ fn emitted_rows_are_numeric_content_free_and_have_one_operation_label() {
         let mut read = Read {
             counters: counters.clone(),
             class: class(private),
-            documents: 0,
-            bytes: 0,
-            success: false,
+            consumption: ReadConsumption::default(),
         };
         read.document(123);
         read.complete();

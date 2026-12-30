@@ -36,6 +36,8 @@ mod isolation;
 mod migration_contract;
 #[path = "boundary/point_read.rs"]
 mod point_read;
+#[path = "boundary/read_consumption.rs"]
+mod read_consumption;
 #[path = "boundary/topology_query.rs"]
 mod topology_query;
 #[path = "boundary/transaction_classification.rs"]

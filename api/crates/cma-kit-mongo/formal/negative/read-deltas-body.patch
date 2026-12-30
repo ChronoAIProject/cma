@@ -1,0 +1,5 @@
+--- a/src/read_consumption.rs
++++ b/src/read_consumption.rs
+@@ -49,1 +49,1 @@
+-            failures: if self.completed { 0 } else { 1 },
++            failures: if self.completed { 1 } else { 0 },

@@ -1,4 +1,5 @@
 //! Consumed BSON accounting at selected store read boundaries, not wire traffic.
+use cma_kit_mongo::read_consumption::ReadConsumption;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, LazyLock,
@@ -41,18 +42,14 @@ fn counters() -> Arc<Counters> {
 pub(super) struct Read {
     counters: Arc<Counters>,
     class: usize,
-    documents: u64,
-    bytes: u64,
-    success: bool,
+    consumption: ReadConsumption,
 }
 impl Read {
     pub(super) fn find(collection: &str) -> Self {
         Self {
             counters: counters(),
             class: class(collection),
-            documents: 0,
-            bytes: 0,
-            success: false,
+            consumption: ReadConsumption::default(),
         }
     }
     pub(super) fn document(&mut self, encoded_bytes: usize) {
@@ -61,8 +58,7 @@ impl Read {
                 observer.documents.fetch_add(1, Ordering::Relaxed);
             }
         });
-        self.documents = self.documents.saturating_add(1);
-        self.bytes = self.bytes.saturating_add(encoded_bytes as u64);
+        self.consumption.document(encoded_bytes as u64);
     }
     /// Use the supported raw cursor view, then perform the same single decode
     /// as TryStreamExt::try_next. Count before decoding so malformed rows count.
@@ -92,16 +88,17 @@ impl Read {
             .map(Some)
     }
     pub(super) fn complete(&mut self) {
-        self.success = true;
+        self.consumption.complete();
     }
 }
 impl Drop for Read {
     fn drop(&mut self) {
         let totals = &self.counters.0[self.class];
-        add(&totals.operations, 1);
-        add(&totals.failures, u64::from(!self.success));
-        add(&totals.documents, self.documents);
-        add(&totals.bytes, self.bytes);
+        let deltas = self.consumption.deltas();
+        add(&totals.operations, deltas.operations);
+        add(&totals.failures, deltas.failures);
+        add(&totals.documents, deltas.documents);
+        add(&totals.bytes, deltas.bytes);
         totals.changed.store(true, Ordering::Release);
     }
 }

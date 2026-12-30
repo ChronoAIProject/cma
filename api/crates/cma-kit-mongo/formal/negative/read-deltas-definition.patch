@@ -1,0 +1,5 @@
+--- a/src/read_consumption_spec.rs
++++ b/src/read_consumption_spec.rs
+@@ -22,1 +22,1 @@
+-    &&& (result.failures == 0 <==> consumed.completed)
++    &&& (consumed.completed ==> result.failures == 0)
