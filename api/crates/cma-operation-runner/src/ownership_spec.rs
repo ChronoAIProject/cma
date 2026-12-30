@@ -232,6 +232,10 @@ pub open spec fn receiver_handshake_result(event: ReceiverHandshake, result: Rec
     &&& (result is Ignore <==> !(event is BeginConfirmation) && !prior_is_never_sent && !can_acknowledge)
 }
 
+pub open spec fn heartbeat_receipt_result(current_ns: i128, captured_ns: i128, result: bool) -> bool {
+    !result <==> current_ns <= 0 || current_ns != captured_ns
+}
+
 pub open spec fn heartbeat_write_window_result(
     remaining_ns: u128, prior_failures: u32, store_ms: u64,
     response_ns: u64, result: HeartbeatWriteWindow,

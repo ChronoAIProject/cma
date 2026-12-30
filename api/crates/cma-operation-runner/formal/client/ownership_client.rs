@@ -312,6 +312,17 @@ pub fn check_receiver_handshake(confirmation: Option<ReceiverConfirmationCustody
     assert(ack is Ignore <==> !current || !registered);
 }
 
+pub fn check_heartbeat_receipt(current_ns: i128, captured_ns: i128) {
+    let replaced = heartbeat_receipt_is_current(2, 1);
+    assert(!replaced); // checks heartbeat_receipt_result with check_heartbeat_receipt in ownership::heartbeat_receipt_uses_current_and_captured_deadlines
+    let exact = heartbeat_receipt_is_current(1, 1);
+    assert(exact);
+    let expired = heartbeat_receipt_is_current(0, 0);
+    assert(!expired);
+    let receipt = heartbeat_receipt_is_current(current_ns, captured_ns);
+    assert(receipt <==> current_ns > 0 && current_ns == captured_ns);
+}
+
 pub fn check_heartbeat_write_window(remaining: u128, failures: u32, store: u64, response: u64) {
     let equality = heartbeat_write_window(2_500_000_000, 0, 2000, 500_000_000);
     assert(equality is UseStoreBudget); // checks heartbeat_write_window_result with check_heartbeat_write_window in ownership::heartbeat_write_window_keeps_exact_retry_room

@@ -1166,3 +1166,14 @@ fn placement_grant_refresh_boundary() {
         );
     }
 }
+
+#[test]
+fn heartbeat_receipt_uses_current_and_captured_deadlines() {
+    use cma_operation_runner::ownership::heartbeat_receipt_is_current;
+
+    assert!(heartbeat_receipt_is_current(1, 1));
+    assert!(!heartbeat_receipt_is_current(2, 1));
+    assert!(!heartbeat_receipt_is_current(1, 2));
+    assert!(!heartbeat_receipt_is_current(0, 0));
+    assert!(!heartbeat_receipt_is_current(-1, -1));
+}

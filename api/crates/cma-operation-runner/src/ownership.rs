@@ -277,7 +277,8 @@ pub fn acquisition_publication<Deadline>(
         Err(AcquisitionRefusal::PublicationDisabled)
     } else if !lease_span_is_live(until.remaining_ns) {
         Err(AcquisitionRefusal::OwnerExpired)
-    } else if !matches!(facts.member_remaining_ns, Some(remaining) if lease_span_is_live(remaining)) {
+    } else if !matches!(facts.member_remaining_ns, Some(remaining) if lease_span_is_live(remaining))
+    {
         Err(AcquisitionRefusal::MemberExpired)
     } else if !facts.serving {
         Err(AcquisitionRefusal::Draining)
@@ -600,6 +601,12 @@ pub fn receiver_handshake_action(event: ReceiverHandshake) -> ReceiverHandshakeA
             ReceiverHandshakeAction::Ignore
         }
     }
+}
+
+// Rule — A heartbeat receipt can publish only while the original deadline is still current and strictly future.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_receipt_result(current_ns, captured_ns, result)))]
+pub fn heartbeat_receipt_is_current(current_ns: i128, captured_ns: i128) -> bool {
+    lease_span_is_live(current_ns) && current_ns == captured_ns
 }
 
 /// Select the deadline to reserve and whether the attempt is the final one.

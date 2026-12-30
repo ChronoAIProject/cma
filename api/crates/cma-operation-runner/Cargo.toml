@@ -521,6 +521,7 @@ items = [
     "ownership::HeartbeatTransientRetry::failures",
     "ownership::HeartbeatTransientRetry::spacing_ms",
     "ownership::HeartbeatTransientRetry::wake",
+    "ownership::heartbeat_receipt_is_current",
     "ownership::HeartbeatWriteWindow",
     "ownership::HeartbeatWriteWindow::ShareLease",
     "ownership::HeartbeatWriteWindow::ShareLease::reserve_ns",

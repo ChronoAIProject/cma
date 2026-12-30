@@ -2,7 +2,9 @@ use super::heartbeat::{HeartbeatObservation, HeartbeatOutcome};
 use super::*;
 use crate::agent_ownership::{HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS};
 
-use cma_operation_runner::ownership::{confirmed_local_membership, local_member_row};
+use cma_operation_runner::ownership::{
+    confirmed_local_membership, heartbeat_receipt_is_current, lease_span_is_live, local_member_row,
+};
 
 impl OwnershipCoordinator {
     /// One heartbeat call at most. The episode and its final-attempt latch live
@@ -115,9 +117,11 @@ impl OwnershipCoordinator {
         let accepted = (|| {
             let until = self.validate_heartbeat(sample_started, &membership)?;
             let mut deadline = self.member_deadline.lock().unwrap();
-            if *deadline <= Instant::now()
-                || *deadline != old_until
-                || self.is_draining()
+            let now = Instant::now();
+            if !heartbeat_receipt_is_current(
+                super::super::remaining_ns(*deadline, now),
+                super::super::remaining_ns(old_until, now),
+            ) || self.is_draining()
                 || *self.failed.borrow()
             {
                 return Err(OwnershipError::Stale);
@@ -168,7 +172,10 @@ impl OwnershipCoordinator {
         let hints = self.handoff_hints(owned, &heartbeat.membership)?;
         {
             let deadline = self.member_deadline.lock().unwrap();
-            if *deadline <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+            if !lease_span_is_live(super::super::remaining_ns(*deadline, Instant::now()))
+                || self.is_draining()
+                || *self.failed.borrow()
+            {
                 return Err(OwnershipError::Stale);
             }
             self.skipped_heartbeats.store(0, Ordering::Release);
