@@ -1,7 +1,8 @@
 --- a/src/agent_log_storage/retention_plan_spec.rs
 +++ b/src/agent_log_storage/retention_plan_spec.rs
-@@ -21,3 +21,3 @@
+@@ -21,3 +21,4 @@
      };
 -    agent == (if legacy && !markers.0 && !markers.1 && !markers.2 { id } else { None })
-+    agent == (if legacy && !markers.0 && !markers.1 { id } else { None })
++    (legacy && !markers.0 && !markers.1 && markers.2)
++        || agent == (if legacy && !markers.0 && !markers.1 && !markers.2 { id } else { None })
  }
