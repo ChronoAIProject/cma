@@ -1,0 +1,11 @@
+use cma_pools::released_runtime::ReleasedLane;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_captured_lane() {
+    let selected = ReleasedLane::Machine.version_in("agent", None);
+    assert(selected is None); // checks lane_version with check_captured_lane in captured_release_never_falls_back_between_lanes
+}
+
+}
