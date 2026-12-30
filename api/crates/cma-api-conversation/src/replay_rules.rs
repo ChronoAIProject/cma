@@ -313,6 +313,120 @@ pub fn response_options(
     Ok(())
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreviousResponseRefusal {
+    Unsupported,
+    ConversationConflict,
+}
+
+// Rule — Refuse previous-response continuation, distinguishing requests that name a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == previous_response_rule(non_null, has_body_conversation, has_path_agent)))]
+pub fn previous_response(
+    non_null: bool,
+    has_body_conversation: bool,
+    has_path_agent: bool,
+) -> Result<(), PreviousResponseRefusal> {
+    if !non_null {
+        return Ok(());
+    }
+    if has_body_conversation || has_path_agent {
+        return Err(PreviousResponseRefusal::ConversationConflict);
+    }
+    Err(PreviousResponseRefusal::Unsupported)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseConversationRefusal {
+    Required,
+    Invalid,
+    AliasMismatch,
+}
+
+// Rule — Use the URL identity when the body omits it and refuse malformed or conflicting identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_conversation_rule(body, path)))]
+pub fn response_conversation<'a>(
+    body: Option<Option<&'a str>>,
+    path: Option<&'a str>,
+) -> Result<&'a str, ResponseConversationRefusal> {
+    match body {
+        None => path.ok_or(ResponseConversationRefusal::Required),
+        Some(None) => Err(ResponseConversationRefusal::Invalid),
+        Some(Some(id)) => match path {
+            Some(path_id) if path_id != id => Err(ResponseConversationRefusal::AliasMismatch),
+            _ => Ok(id),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponsePredecessor;
+
+// Rule — A supplied predecessor is positive, fits a signed Turn sequence, and excludes an answer context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_predecessor_rule(decoded, has_answer_context)))]
+pub fn response_predecessor(
+    decoded: Option<Option<u64>>,
+    has_answer_context: bool,
+) -> Result<Option<u64>, InvalidResponsePredecessor> {
+    let Some(decoded) = decoded else {
+        return Ok(None);
+    };
+    let Some(turn) = decoded else {
+        return Err(InvalidResponsePredecessor);
+    };
+    if turn == 0 || turn > i64::MAX as u64 || has_answer_context {
+        return Err(InvalidResponsePredecessor);
+    }
+    Ok(Some(turn))
+}
+
+// Rule — A structured Responses v2 input contains one user message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_message_count_rule(count)))]
+pub fn response_message_count_fits(count: usize) -> bool {
+    count == 1
+}
+
+// Rule — Responses v2 creation accepts only the declared request fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_creation_field_rule(field)))]
+pub fn response_creation_field_allowed(field: &str) -> bool {
+    field == "conversation"
+        || field == "previous_response_id"
+        || field == "input"
+        || field == "stream"
+        || field == "metadata"
+        || field == "event_context"
+        || field == "answer_context"
+        || field == "after_turn_sequence"
+        || field == "task_acceptance"
+        || field == "model"
+        || field == "store"
+}
+
+// Rule — A required true flag must be present; an optional true flag may also be omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_flag_rule(decoded, required)))]
+pub fn response_true_flag(decoded: Option<bool>, required: bool) -> bool {
+    match decoded {
+        Some(value) => value,
+        None => !required,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponseModel;
+
+// Rule — Preserve a decoded model and distinguish omission from a malformed supplied value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_model_rule(decoded)))]
+pub fn response_model<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+    match decoded {
+        None => Ok(None),
+        Some(None) => Err(InvalidResponseModel),
+        Some(Some(model)) => Ok(Some(model)),
+    }
+}
+
 // Rule — An input message comes from the user and may have only a message type and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == user_message_rule(role, kind, extra)))]
 pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
@@ -633,6 +747,42 @@ pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) 
     match event_wake {
         true => FragmentCheck::CurrentHeader,
         false => FragmentCheck::StoredHeader,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexedReplayCounts {
+    pub messages: u64,
+    pub nonempty_messages: u64,
+    pub text_deltas: u64,
+    pub finished_deltas: u64,
+    pub open_text_bytes: u32,
+    pub tool_starts: u64,
+    pub tool_finishes: u64,
+}
+
+// Rule — Count durable replay frames within the exact JSON integer range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_event_count_rule(counts, includes_tools, result)))]
+pub fn indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) -> Option<u64> {
+    let open_frames = if counts.open_text_bytes != 0 { 2 } else { 0 };
+    let prefix = counts
+        .messages
+        .checked_mul(5)?
+        .checked_add(counts.nonempty_messages)?
+        .checked_add(counts.text_deltas)?
+        .checked_add(open_frames)?;
+    let text_frames = prefix.checked_sub(counts.finished_deltas)?;
+    let frames = if includes_tools {
+        text_frames
+            .checked_add(counts.tool_starts.checked_mul(2)?)?
+            .checked_add(counts.tool_finishes.checked_mul(2)?)?
+    } else {
+        text_frames
+    };
+    if frames <= 9_007_199_254_740_991 {
+        Some(frames)
+    } else {
+        None
     }
 }
 

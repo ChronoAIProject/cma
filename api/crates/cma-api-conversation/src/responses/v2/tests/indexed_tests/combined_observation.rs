@@ -1,7 +1,6 @@
 use super::*;
 use layer2_core::sandbox::{AgentEventStreamAuthorization, AgentResponseObservation};
 
-#[path = "combined_observation_fixture.rs"]
 mod counted;
 use counted::CountedAccess;
 
@@ -220,5 +219,4 @@ async fn combined_indexed_release_overrides_success_and_projection_failure_after
     }
 }
 
-#[path = "combined_observation_http.rs"]
 mod http;
