@@ -83,6 +83,20 @@ impl PreparedClaimFixture {
             PreparedFinality::Withheld => Ok(None),
             PreparedFinality::Mismatched => {
                 let mut other = rollback.clone();
+                other.action_key.push_str("-other");
+                assert!(matches!(
+                    journal.prepared_cleanup(&other).await,
+                    Err(layer3_adapter::AdapterError::Unavailable(_))
+                ));
+                let mut other = rollback.clone();
+                other.allocation.originating_fence += 1;
+                assert!(matches!(
+                    journal
+                        .checkpoint_prepared_cleanup(&other, None, &checkpoint)
+                        .await,
+                    Err(layer3_adapter::AdapterError::Unavailable(_))
+                ));
+                let mut other = rollback.clone();
                 other.write_fence += 1;
                 Ok(Some(CreateAllocationFinality::fixture_claim_absent(
                     other, checkpoint,
