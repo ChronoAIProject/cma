@@ -705,3 +705,85 @@ async fn claim_inventory_preserves_identity_limit_and_checkpoint() {
     }
     assert_eq!(cursor.advance().await.unwrap().unwrap(), [expected]);
 }
+
+#[test]
+fn home_receipt_preserves_native_authority_and_refusal_order() {
+    use cma_sandbox_adapter::agent_sandbox::NativePoolHomeOrigin;
+    use cma_sandbox_adapter::{HomeVolumeAttachment, HomeVolumeReceipt};
+
+    let (_, plan) = cleanup_fixture(HomeVolumeMode::NativeVctFullHomeV2);
+    let request = plan.request.home;
+    let mut claim = plan.claim.unwrap();
+    claim.sandbox_name = Some("warm-member".into());
+    let authority = NativePoolHomeOrigin::new(claim, "member-uid".into(), "retained-pvc".into());
+    let attachment = HomeVolumeAttachment {
+        receipt: HomeVolumeReceipt {
+            native_authority: Some(Box::new(authority.clone())),
+            volume_id: "home-one".into(),
+            request_sha256: request.computed_sha256(),
+            storage_reference: "home-warm-member".into(),
+            storage_generation: "retained-pvc".into(),
+        },
+        request,
+    };
+    attachment.validate_for("sbx_one").unwrap();
+    assert_eq!(
+        attachment.validate_for("another-sandbox").unwrap_err(),
+        AdapterError::Rejected("home storage belongs to another sandbox".into()),
+    );
+
+    let mut changed = attachment.clone();
+    changed.receipt.native_authority = None;
+    assert_eq!(
+        changed.validate_for("another-sandbox").unwrap_err(),
+        AdapterError::Rejected("native home authority is missing".into()),
+    );
+    changed.receipt.request_sha256 = "stale".into();
+    assert_eq!(
+        changed.identity().unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into()),
+    );
+    changed.request.policy.capacity_gib = 0;
+    assert_eq!(
+        changed.identity().unwrap_err(),
+        AdapterError::Rejected("home storage policy is invalid".into()),
+    );
+
+    let mut changed = attachment.clone();
+    changed.receipt.storage_reference = "other-storage".into();
+    let wrong_origin =
+        AdapterError::Rejected("native home authority does not match its allocation".into());
+    assert_eq!(changed.identity().unwrap_err(), wrong_origin);
+    let origin = changed.receipt.native_authority.as_mut().unwrap();
+    origin.claim.sandbox_name = None;
+    assert_eq!(
+        changed.identity().unwrap_err(),
+        AdapterError::Rejected("native home has no assigned Sandbox".into()),
+    );
+    let origin = changed.receipt.native_authority.as_mut().unwrap();
+    origin.pvc_uid = "replacement-pvc".into();
+    assert_eq!(changed.identity().unwrap_err(), wrong_origin);
+    let origin = changed.receipt.native_authority.as_mut().unwrap();
+    origin.pvc_uid = "retained-pvc".into();
+    origin.claim.request.home.sandbox_id = "another-sandbox".into();
+    assert_eq!(changed.identity().unwrap_err(), wrong_origin);
+
+    let mut legacy = super::snapshot_request_fixture().home;
+    assert_eq!(
+        legacy.identity().unwrap(),
+        "QxbHfA1dSXTd1EuIbTmFUyJH7Em_VeHwVF6Krhm4A0s",
+    );
+    legacy.receipt.storage_reference = "é".repeat(128);
+    legacy.validate_for("sbx_one").unwrap();
+    legacy.receipt.storage_reference.push('a');
+    assert_eq!(
+        legacy.identity().unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into()),
+    );
+    legacy.receipt.storage_reference = "disk-one".into();
+    legacy.receipt.native_authority = Some(Box::new(authority));
+    assert_eq!(
+        legacy.identity().unwrap_err(),
+        AdapterError::Rejected("legacy home cannot change controller ownership mode".into()),
+    );
+}

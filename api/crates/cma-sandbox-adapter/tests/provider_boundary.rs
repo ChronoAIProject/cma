@@ -4,6 +4,10 @@ use cma_sandbox_adapter::RuntimeHandle;
 
 #[path = "boundary/cleanup_watch_provider.rs"]
 mod cleanup_watch;
+#[path = "boundary/snapshot_request_fixture.rs"]
+mod snapshot_request_fixture;
+use snapshot_request_fixture::snapshot_request_fixture;
+
 #[path = "boundary/sandbox_contract_compatibility.rs"]
 mod sandbox_contract_compatibility;
 #[path = "boundary/sandbox_decisions.rs"]

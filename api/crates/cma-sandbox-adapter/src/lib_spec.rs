@@ -1,3 +1,7 @@
+pub use home_volume::receipt::{
+    home_receipt_authority, home_receipt_authority_rule, home_receipt_fields_match,
+    home_receipt_fields_rule, HomeAuthorityRefusal, HomeReceiptFields,
+};
 pub use home_snapshot_export::validation::{
     snapshot_export_agent_rule, snapshot_export_agent_valid, snapshot_export_capture,
     snapshot_export_capture_rule, snapshot_export_clock, snapshot_export_clock_rule,
