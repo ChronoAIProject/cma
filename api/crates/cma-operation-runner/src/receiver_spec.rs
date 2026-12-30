@@ -2,6 +2,25 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn idle_reopen_receipt_result(status: SandboxStatus, stored: Option<&ActiveOpLease>,
+    requested: &ActiveOpLease, receipt_parent: &str, parent: &str, owner_match: bool,
+    operation_id: &str, result: bool) -> bool {
+    let lease = lease_facts(requested);
+    let exact = match stored {
+        Some(current) => lease_facts(current) == lease,
+        None => false,
+    };
+    let admitted = (status, lease.1, owner_match) == (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox, true);
+    result <==> admitted && exact && (receipt_parent@, operation_id@) == (parent@, lease.0)
+}
+
+pub open spec fn idle_reopen_binding_result(expected: ReceiverIdentity<'_>, actual: ReceiverIdentity<'_>,
+    target_generation: u64, admitted_generation: Option<u64>, context_generation: u64, result: bool) -> bool {
+    let pinned = (expected.runtime@, expected.home@, expected.boot@, Some(context_generation));
+    let observed = (actual.runtime@, actual.home@, actual.boot@, admitted_generation);
+    result <==> pinned == observed && target_generation == context_generation
+}
+
 pub open spec fn image_update_receiver_plan_result<D>(phase: OpExecPhase, dispatch: Option<D>, plan: ImageUpdateReceiverPlan<D>) -> bool {
     let anchors = phase is FencingRollback;
     match plan {

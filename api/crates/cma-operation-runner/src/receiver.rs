@@ -11,6 +11,45 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+/// Rule — Only the exact live Revive lease and its accepted receipt may reopen the retained receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idle_reopen_receipt_result(status, stored, requested, receipt_parent, parent, owner_match, operation_id, result)))]
+pub fn idle_reopen_receipt_matches(
+    status: SandboxStatus,
+    stored: Option<&ActiveOpLease>,
+    requested: &ActiveOpLease,
+    receipt_parent: &str,
+    parent: &str,
+    owner_match: bool,
+    operation_id: &str,
+) -> bool {
+    let lease = requested.observe();
+    matches!(status, SandboxStatus::Reviving)
+        && matches!(lease.kind, MajorOpKind::ReviveSandbox)
+        && receipt_parent == parent
+        && owner_match
+        && operation_id == lease.id
+        && match stored {
+            Some(current) => current.renews(requested) && requested.renews(current),
+            None => false,
+        }
+}
+
+/// Rule — The retained receiver must use the admitted runtime, home and observed boot at the attempt's exact generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idle_reopen_binding_result(expected, actual, target_generation, admitted_generation, context_generation, result)))]
+pub fn idle_reopen_binding_matches(
+    expected: ReceiverIdentity<'_>,
+    actual: ReceiverIdentity<'_>,
+    target_generation: u64,
+    admitted_generation: Option<u64>,
+    context_generation: u64,
+) -> bool {
+    expected.runtime == actual.runtime
+        && expected.home == actual.home
+        && expected.boot == actual.boot
+        && target_generation == context_generation
+        && admitted_generation == Some(context_generation)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ReceiverReadback<D> {
     Missing,

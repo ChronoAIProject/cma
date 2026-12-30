@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    receiver_readback_plan, ReceiverReadback, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    idle_reopen_binding_matches, idle_reopen_receipt_matches, receiver_readback_plan, ReceiverReadback, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
@@ -8,6 +8,43 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_idle_reopen_receipt(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
+    receipt_parent: &str, parent: &str, owner_match: bool, operation_id: &str)
+    requires lease_facts(requested).1 is ReviveSandbox, lease_facts(requested).0 == "reopen"@,
+{
+    proof { reveal_strlit("reopen"); reveal_strlit("sandbox"); }
+    let foreign = idle_reopen_receipt_matches(SandboxStatus::Reviving, Some(requested), requested,
+        "sandbox", "sandbox", false, "reopen");
+    assert(!foreign); // checks idle_reopen_receipt_result with check_idle_reopen_receipt in receiver_cases::idle_reopen_requires_the_exact_receipt_and_lease
+    let exact = idle_reopen_receipt_matches(SandboxStatus::Reviving, Some(requested), requested,
+        "sandbox", "sandbox", true, "reopen");
+    assert(exact);
+    let admitted = idle_reopen_receipt_matches(status, stored, requested, receipt_parent, parent, owner_match, operation_id);
+    assert(admitted == (status is Reviving && owner_match && receipt_parent@ == parent@ && operation_id@ == "reopen"@
+        && match stored { Some(lease) => lease_facts(lease) == lease_facts(requested), None => false }));
+}
+
+pub fn check_idle_reopen_binding(expected: ReceiverIdentity<'_>, actual: ReceiverIdentity<'_>,
+    target: u64, admitted: Option<u64>, context: u64) {
+    let stale = idle_reopen_binding_matches(
+        ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        7, Some(8), 7,
+    );
+    assert(!stale); // checks idle_reopen_binding_result with check_idle_reopen_binding in receiver_cases::idle_reopen_pins_the_runtime_home_boot_and_both_generations
+    let current = idle_reopen_binding_matches(
+        ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        7, Some(7), 7,
+    );
+    assert(current);
+    let ghost pin = expected;
+    let ghost observed = actual;
+    let admitted_match = idle_reopen_binding_matches(expected, actual, target, admitted, context);
+    assert(admitted_match == (observed.runtime@ == pin.runtime@ && observed.home@ == pin.home@ && observed.boot@ == pin.boot@
+        && target == context && admitted == Some(context)));
+}
 
 pub fn check_receiver_readback(observed: ReceiverReadback<u64>, local_live: bool) {
     let expired = receiver_readback_plan(ReceiverReadback::Current(12u64), false);

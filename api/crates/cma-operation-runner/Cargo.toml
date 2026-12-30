@@ -314,6 +314,8 @@ items = [
     "receiver::ReceiverReadbackPlan::Grant",
     "receiver::ReceiverReadbackPlan::Grant::0",
     "receiver::receiver_readback_plan",
+    "receiver::idle_reopen_receipt_matches",
+    "receiver::idle_reopen_binding_matches",
     "receiver::ImageUpdateReceiverPlan",
     "receiver::ImageUpdateReceiverPlan::Original",
     "receiver::ImageUpdateReceiverPlan::Original::before_anchor",

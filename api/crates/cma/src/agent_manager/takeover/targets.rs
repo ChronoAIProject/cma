@@ -2,10 +2,10 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
 use cma_operation_runner::receiver::{
-    allocated_receiver_home_matches, cold_receiver_parent_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, receiver_native_claim_matches,
-    receiver_runtime_binding, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
-    ReviveFrom,
+    allocated_receiver_home_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
+    idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
+    matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
+    ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
@@ -130,30 +130,43 @@ impl ReceiverTarget {
         )
     }
 
+    // formal: blocked — Resolve the native Home attachment and compare legacy owner identity around the proved receipt and runtime checks. | idle_reopen_matches_the_admitted_boot_and_current_home
     pub(super) fn idle_reopen(
         ctx: &OperationContext,
         sandbox: &Sandbox,
         receipt: &RetainedReopenReceipt,
     ) -> Option<Self> {
-        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || sandbox.status != SandboxStatus::Reviving
-            || sandbox.operation_lease() != Some(&ctx.lease)
-            || receipt.sandbox_id != ctx.sandbox_id
-            || receipt.owner != sandbox.owner
-            || receipt.accepted.operation_id != ctx.lease.op_id
-        {
+        if !idle_reopen_receipt_matches(
+            sandbox.status,
+            sandbox.operation_lease(),
+            &ctx.lease,
+            receipt.sandbox_id.as_str(),
+            ctx.sandbox_id.as_str(),
+            receipt.owner == sandbox.owner,
+            &receipt.accepted.operation_id,
+        ) {
             return None;
         }
         let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;
         attachment.receipt.native_authority.as_ref()?;
         let target = Self::allocated_receiver(ctx, sandbox.runtime.as_ref()?, attachment)?;
         let admitted = &receipt.proof;
-        (target.handle.as_str() == admitted.expected_runtime.runtime_id
-            && target.runtime.generation == ctx.runtime_generation
-            && admitted.expected_runtime.provision_generation == Some(ctx.runtime_generation)
-            && target.runtime.home_identity == admitted.home_identity
-            && target.runtime.boot_id == admitted.observed_boot)
-            .then_some(target)
+        idle_reopen_binding_matches(
+            ReceiverIdentity {
+                runtime: &admitted.expected_runtime.runtime_id,
+                home: &admitted.home_identity,
+                boot: &admitted.observed_boot,
+            },
+            ReceiverIdentity {
+                runtime: target.handle.as_str(),
+                home: &target.runtime.home_identity,
+                boot: &target.runtime.boot_id,
+            },
+            target.runtime.generation,
+            admitted.expected_runtime.provision_generation,
+            ctx.runtime_generation,
+        )
+        .then_some(target)
     }
 
     pub(super) fn image_update_original(

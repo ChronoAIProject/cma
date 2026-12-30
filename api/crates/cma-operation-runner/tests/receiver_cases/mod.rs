@@ -1,9 +1,9 @@
 use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, anchored_receiver_generation_matches,
     cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by,
-    drain_failure_phase, drain_outcome_to_publish, drain_revocation,
-    image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
-    image_update_replacement_generation, matches_revive_replacement,
+    drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
+    idle_reopen_receipt_matches, image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_receiver_plan, image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provisioning_create, provisioning_readback,
     receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
     receiver_native_claim_matches, receiver_operation_expiry, receiver_readback_plan,
@@ -813,4 +813,93 @@ fn receiver_readback_preserves_the_observed_deadline() {
         receiver_readback_plan::<u64>(ReceiverReadback::Missing, false),
         ReceiverReadbackPlan::Missing
     );
+}
+
+#[test]
+fn idle_reopen_requires_the_exact_receipt_and_lease() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "reopen".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let newer = lease.renew(2_000).unwrap();
+    let matches = |stored, receipt_parent, owner, operation| {
+        idle_reopen_receipt_matches(
+            SandboxStatus::Reviving,
+            stored,
+            &lease,
+            receipt_parent,
+            "sandbox",
+            owner,
+            operation,
+        )
+    };
+    assert!(matches(Some(&lease), "sandbox", true, "reopen"));
+    assert!(!matches(Some(&lease), "sandbox", false, "reopen"));
+    assert!(!matches(Some(&lease), "other", true, "reopen"));
+    assert!(!matches(Some(&lease), "sandbox", true, "other"));
+    assert!(!matches(Some(&newer), "sandbox", true, "reopen"));
+    assert!(!matches(None, "sandbox", true, "reopen"));
+}
+
+#[test]
+fn idle_reopen_pins_the_runtime_home_boot_and_both_generations() {
+    let expected = || ReceiverIdentity {
+        runtime: "runtime",
+        boot: "boot",
+        home: "home",
+    };
+    assert!(idle_reopen_binding_matches(
+        expected(),
+        expected(),
+        7,
+        Some(7),
+        7
+    ));
+    assert!(!idle_reopen_binding_matches(
+        expected(),
+        expected(),
+        7,
+        Some(8),
+        7
+    ));
+    assert!(!idle_reopen_binding_matches(
+        expected(),
+        expected(),
+        8,
+        Some(7),
+        7
+    ));
+    assert!(!idle_reopen_binding_matches(
+        expected(),
+        expected(),
+        7,
+        None,
+        7
+    ));
+    for altered in [
+        ReceiverIdentity {
+            runtime: "other",
+            ..expected()
+        },
+        ReceiverIdentity {
+            boot: "other",
+            ..expected()
+        },
+        ReceiverIdentity {
+            home: "other",
+            ..expected()
+        },
+    ] {
+        assert!(!idle_reopen_binding_matches(
+            expected(),
+            altered,
+            7,
+            Some(7),
+            7
+        ));
+    }
 }
