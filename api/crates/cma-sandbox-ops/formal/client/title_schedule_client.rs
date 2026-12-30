@@ -28,4 +28,36 @@ pub fn check_title_queue_prefix_rule(rows: usize) {
     let long = title_queue_prefix(21);
     assert(long == 20); // checks title_queue_prefix_rule with title_schedule_client::check_title_queue_prefix_rule in title_schedule::title_schedule_gates
 }
+
+pub fn check_title_queue_indices_rule(rows: &[&str], in_flight: &[&str]) {
+    let selected = title_queue_indices(rows, in_flight);
+    assert forall|position: int| 0 <= position < selected@.len() implies
+        (#[trigger] selected@[position] < 20 && selected@[position] < rows@.len()) by {};
+    let empty = title_queue_indices(&[], &[]);
+    proof {
+        if empty@.len() > 0 {
+            assert(empty@[0] < 0);
+        }
+    }
+    assert(empty.len() == 0);
+    let duplicate = title_queue_indices(&["a", "b", "a"], &["b"]);
+    assert(duplicate@.contains(0usize));
+    assert(duplicate@.contains(2usize));
+    assert(!duplicate@.contains(1usize)); // checks title_queue_indices_rule with title_schedule_client::check_title_queue_indices_rule in title_schedule::title_queue_keeps_original_order_and_duplicates_inside_the_prefix
+}
+
+pub fn check_title_failure_label_rule() {
+    let invalid_holder = title_failure_label(TitleFailure::InvalidHolder);
+    assert(invalid_holder@ == "title work failed: invalid holder"@);
+    let inconsistent_evidence = title_failure_label(TitleFailure::InconsistentEvidence);
+    assert(inconsistent_evidence@ == "title work failed: inconsistent evidence"@);
+    let generation_unavailable = title_failure_label(TitleFailure::GenerationUnavailable);
+    assert(generation_unavailable@ == "title work failed: generation unavailable"@);
+    let effect_unknown = title_failure_label(TitleFailure::EffectUnknown);
+    assert(effect_unknown@ == "title work failed: provider effect unresolved"@);
+    let budget = title_failure_label(TitleFailure::Budget);
+    assert(budget@ == "title work failed: budget refused"@);
+    let store = title_failure_label(TitleFailure::Store);
+    assert(store@ == "title work failed: store unavailable"@); // checks title_failure_label_rule with title_schedule_client::check_title_failure_label_rule in title_schedule::title_failure_labels_are_stable_and_content_free
+}
 }

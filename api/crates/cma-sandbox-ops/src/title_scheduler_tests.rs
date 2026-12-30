@@ -13,6 +13,7 @@ struct Work {
     active: AtomicUsize,
     maximum: AtomicUsize,
     query_gate: Option<Arc<Semaphore>>,
+    failure: Option<AgentTitleServiceError>,
 }
 
 struct Active(Arc<Work>);
@@ -51,7 +52,7 @@ impl TitleScheduleWork for Work {
         if let Some(gate) = gate {
             gate.acquire().await.unwrap().forget();
         }
-        Ok(AgentTitleOutcome::Generated)
+        self.failure.map_or(Ok(AgentTitleOutcome::Generated), Err)
     }
 }
 
@@ -64,6 +65,7 @@ fn work(pages: Vec<Page<AgentId>>) -> Arc<Work> {
         active: AtomicUsize::new(0),
         maximum: AtomicUsize::new(0),
         query_gate: None,
+        failure: None,
     })
 }
 
@@ -219,4 +221,121 @@ async fn historical_backfill_admits_at_most_one_title_per_ten_seconds() {
     assert_eq!(worker.calls.lock().unwrap().len(), 2);
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn saturated_slots_do_not_sample_the_clock_until_completion() {
+    let mut scheduled = ScheduledTitles::new(work(vec![]), 1, Duration::ZERO);
+    scheduled
+        .queued
+        .extend([AgentId("first".into()), AgentId("second".into())]);
+    scheduled.fill_slots(Instant::now);
+    let samples = std::cell::Cell::new(0);
+    let now = || {
+        samples.set(samples.get() + 1);
+        Instant::now()
+    };
+    scheduled.fill_slots(now);
+    assert_eq!(samples.get(), 0);
+    assert_eq!(scheduled.queued.front().unwrap().as_str(), "second");
+    let completed = scheduled.tasks.join_next_with_id().await.unwrap();
+    scheduled.completed(completed);
+    scheduled.fill_slots(now);
+    assert_eq!(samples.get(), 2);
+    assert!(scheduled.queued.is_empty());
+    assert!(scheduled.in_flight.contains(&AgentId("second".into())));
+}
+
+#[tokio::test]
+async fn page_selection_preserves_prefix_order_duplicates_and_raw_cursor() {
+    let mut rows = ["held"; 21];
+    rows[3] = "a";
+    rows[5] = "b";
+    rows[19] = "a";
+    rows[20] = "outside";
+    let page = page(&rows, Some("original-page-cursor"));
+    let mut scheduled = ScheduledTitles::new(work(vec![page]), 2, Duration::ZERO);
+    scheduled.in_flight.insert(AgentId("held".into()));
+    scheduled.poll();
+    let result = scheduled.tasks.join_next_with_id().await.unwrap();
+    scheduled.completed(result);
+    assert_eq!(scheduled.cursor.as_deref(), Some("original-page-cursor"));
+    assert_eq!(
+        scheduled
+            .queued
+            .iter()
+            .map(AgentId::as_str)
+            .collect::<Vec<_>>(),
+        ["a", "b", "a"]
+    );
+    assert!(!scheduled.querying);
+}
+
+#[tokio::test]
+async fn all_title_refusals_emit_their_stable_redacted_deferral_labels() {
+    use layer2_core::{budget::BudgetError, sandbox::AgentTitleStoreError};
+    use std::io::{self, Write};
+
+    #[derive(Clone, Default)]
+    struct Events(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Events {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let cases = [
+        (
+            AgentTitleServiceError::InvalidHolder,
+            "title work failed: invalid holder",
+        ),
+        (
+            AgentTitleServiceError::InconsistentEvidence,
+            "title work failed: inconsistent evidence",
+        ),
+        (
+            AgentTitleServiceError::GenerationUnavailable,
+            "title work failed: generation unavailable",
+        ),
+        (
+            AgentTitleServiceError::EffectUnknown,
+            "title work failed: provider effect unresolved",
+        ),
+        (
+            AgentTitleServiceError::Budget(BudgetError::OwnerExhausted),
+            "title work failed: budget refused",
+        ),
+        (
+            AgentTitleServiceError::Store(AgentTitleStoreError::Corrupt),
+            "title work failed: store unavailable",
+        ),
+    ];
+    for (failure, expected) in cases {
+        let worker = Arc::new(Work {
+            failure: Some(failure),
+            ..Arc::try_unwrap(work(vec![])).ok().unwrap()
+        });
+        let output = Events::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .without_time()
+            .with_writer(move || writer.clone())
+            .finish();
+        let mut scheduled = ScheduledTitles::new(worker, 1, Duration::ZERO);
+        scheduled.queued.push_back(AgentId("agent".into()));
+        scheduled.fill_slots(Instant::now);
+        let result = scheduled.tasks.join_next_with_id().await.unwrap();
+        tracing::subscriber::with_default(subscriber, || scheduled.completed(result));
+        let record: serde_json::Value = serde_json::from_slice(&output.0.lock().unwrap()).unwrap();
+        assert_eq!(record["fields"]["message"], "agent title task deferred");
+        assert_eq!(record["fields"]["reason"], expected);
+        assert_eq!(record["fields"].as_object().unwrap().len(), 2);
+    }
 }

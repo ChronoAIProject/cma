@@ -11,6 +11,7 @@ use super::title_worker::AgentTitleWorker;
 
 #[async_trait::async_trait]
 impl TitleScheduleWork for AgentTitleWorker {
+    // formal: no decision — Attach the original discovery context to the candidate read
     async fn candidates(
         &self,
         page: &PageRequest,
@@ -21,6 +22,7 @@ impl TitleScheduleWork for AgentTitleWorker {
             .await
     }
 
+    // formal: no decision — Attach the original execution context to the title worker call
     async fn run_one(
         self: Arc<Self>,
         id: &AgentId,
