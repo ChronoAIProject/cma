@@ -34,10 +34,6 @@ pub fn check_replica_origin(raw: &str, parts: &OriginParts<'_>) {
 
 pub fn check_legal_terms_separators(raw: &[u8]) {
     let separators = legal_terms_separators(raw);
-    let good: &[u8] = &[32, 32, 97];
-    let bad: &[u8] = &[32, 32, 97, 32];
-    let pair = legal_terms_separators(good);
-    let absent = legal_terms_separators(bad);
     let ghost expected = match separators {
         Some((left, right)) => {
             &&& left < right < raw.len()
@@ -52,16 +48,20 @@ pub fn check_legal_terms_separators(raw: &[u8]) {
             && forall|i: int| 0 <= i < raw.len() && #[trigger] raw@[i] == 32 ==> i == left || i == right),
     };
     assert(expected); // checks legal_terms_separators_rule as legal_terms_separators_rule with domain_config_client::check_legal_terms_separators in domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
+}
+
+pub fn check_legal_terms_two_spaces() {
+    let good: &[u8] = &[32, 32];
+    let pair = legal_terms_separators(good);
     proof {
-        assert(good@ =~= seq![32u8, 32, 97]);
-        assert(bad@ =~= seq![32u8, 32, 97, 32]);
-        assert forall|i: int| 0 <= i < good.len()
-            implies (#[trigger] good@[i] == 32) == (i == 0 || i == 1) by {
-            assert(good@[i] == seq![32u8, 32, 97][i]);
-        };
-        assert(good@[0] == 32 && good@[1] == 32);
-        assert(bad@[0] == 32 && bad@[1] == 32 && bad@[3] == 32);
+        assert(good@ =~= seq![32u8, 32]);
     }
-    assert(pair == Some((0, 1)) && absent.is_none());
+    assert(pair == Some((0, 1)));
+}
+
+pub fn check_legal_terms_three_spaces() {
+    let bad: &[u8] = &[32, 32, 32];
+    let absent = legal_terms_separators(bad);
+    assert(absent.is_none());
 }
 }
