@@ -1,10 +1,9 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -214,4 +214,5 @@
+@@ -226,5 +226,5 @@
      };
--    result <==> actual_owner == expected_owner && sandbox_owner_token_result(token, true)
--        && observed.live && observed.handle@.len() > 0 && (operation is PauseSandbox ==> retained_matches)
-+    let eligible = actual_owner == expected_owner && observed.live && observed.handle@.len() > 0
-+        && (operation is PauseSandbox ==> retained_matches);
-+    (result ==> eligible) && (eligible && sandbox_owner_token_result(token, true) ==> result)
- }
+     if !receiver_owner_matches(member, epoch, sandbox, observed) {
+-        !result
++        !result || operation is ReviveSandbox
+     } else {
+         let live_pause_binding = operation is PauseSandbox ==> retained_matches;

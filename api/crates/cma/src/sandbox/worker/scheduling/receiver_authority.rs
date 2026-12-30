@@ -74,8 +74,8 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
                         home: &owner.runtime.home_identity,
                     },
                     handle: receiver.handle.as_str(),
-                    live: Instant::now() < receiver.valid_until,
                 },
+                || Instant::now() < receiver.valid_until,
             )
         }
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => {

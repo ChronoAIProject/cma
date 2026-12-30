@@ -352,7 +352,7 @@ pub fn check_renewed_receiver_deadline(previous: bool, renewed: bool, until: u64
 }
 
 pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epoch: u64,
-    sandbox: &str, retained: Option<RetainedReceiver<'_>>, observed: WorkerReceiverAuthority<'_>) {
+    sandbox: &str, retained: Option<RetainedReceiver<'_>>, observed: WorkerReceiverAuthority<'_>, live: bool) {
     let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     proof {
         reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -372,24 +372,27 @@ pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epo
     };
     let malformed = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
         None, WorkerReceiverAuthority {
-            token: SandboxOwnerToken { home: "home", ..token }, handle: "runtime", live: true,
-        });
+            token: SandboxOwnerToken { home: "home", ..token }, handle: "runtime",
+        }, || -> (result: bool) ensures result { true });
     assert(!malformed); // checks worker_receiver_authority_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
     let wrong = worker_receiver_authorizes(MajorOpKind::PauseSandbox, "m", 2, "s",
         Some(RetainedReceiver {
             generation: 1,
             identity: ReceiverIdentity { runtime: "runtime", boot: "b", home },
         }),
-        WorkerReceiverAuthority { token, handle: "runtime", live: true });
+        WorkerReceiverAuthority { token, handle: "runtime" },
+        || -> (result: bool) ensures result { true });
     assert(!wrong);
     let revive = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
-        None, WorkerReceiverAuthority { token, handle: "runtime", live: true });
+        None, WorkerReceiverAuthority { token, handle: "runtime" },
+        || -> (result: bool) ensures result { true });
     assert(revive);
 
     let ghost expected = retained;
     let ghost actual = observed;
-    let result = worker_receiver_authorizes(operation, member, epoch, sandbox, retained, observed);
-    assert(result ==> actual.live && epoch > 0 && actual.token.protocol == 1
+    let result = worker_receiver_authorizes(operation, member, epoch, sandbox, retained, observed,
+        || -> (result: bool) ensures result == live { live });
+    assert(result ==> live && epoch > 0 && actual.token.protocol == 1
         && actual.token.epoch == epoch && actual.token.generation > 0
         && actual.token.sandbox@ == sandbox@ && actual.token.member@ == member@
         && actual.handle@.len() != 0 && actual.token.home.spec_bytes().len() == 43);

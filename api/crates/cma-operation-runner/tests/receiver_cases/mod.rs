@@ -1570,9 +1570,8 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
     let receiver = |token| WorkerReceiverAuthority {
         token,
         handle: "runtime",
-        live: true,
     };
-    let pause = |receiver| {
+    let pause = |receiver, live| {
         worker_receiver_authorizes(
             MajorOpKind::PauseSandbox,
             "member",
@@ -1580,9 +1579,10 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
             "sandbox",
             Some(retained()),
             receiver,
+            || live,
         )
     };
-    assert!(pause(receiver(token)));
+    assert!(pause(receiver(token), true));
     for altered in [
         SandboxOwnerToken {
             member: "other",
@@ -1598,23 +1598,24 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
             ..token
         },
     ] {
-        assert!(!pause(receiver(altered)));
+        assert!(!pause(receiver(altered), true));
     }
-    assert!(!pause(WorkerReceiverAuthority {
-        live: false,
-        ..receiver(token)
-    }));
-    assert!(!pause(WorkerReceiverAuthority {
-        handle: "",
-        ..receiver(token)
-    }));
+    assert!(!pause(receiver(token), false));
+    assert!(!pause(
+        WorkerReceiverAuthority {
+            handle: "",
+            ..receiver(token)
+        },
+        true
+    ));
     assert!(!worker_receiver_authorizes(
         MajorOpKind::PauseSandbox,
         "member",
         3,
         "sandbox",
         None,
-        receiver(token)
+        receiver(token),
+        || true,
     ));
 
     let revive = |token| {
@@ -1625,6 +1626,7 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
             "sandbox",
             None,
             receiver(token),
+            || true,
         )
     };
     assert!(revive(token));
@@ -1656,6 +1658,15 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
         },
     ] {
         assert!(!revive(malformed));
+        assert!(!worker_receiver_authorizes(
+            MajorOpKind::ReviveSandbox,
+            "member",
+            3,
+            "sandbox",
+            None,
+            receiver(malformed),
+            || panic!("a malformed token must refuse before sampling liveness"),
+        ));
     }
 }
 

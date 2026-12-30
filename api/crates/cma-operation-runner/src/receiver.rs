@@ -723,12 +723,14 @@ pub struct RetainedReceiver<'a> {
 pub struct WorkerReceiverAuthority<'a> {
     pub token: SandboxOwnerToken<'a>,
     pub handle: &'a str,
-    pub live: bool,
 }
 
-/// Rule — An acknowledged receiver must be live and match the admitted owner.
+/// Rule — Validate the token and exact owner before sampling receiver liveness.
 /// Pause additionally pins the exact retained runtime, Home, boot and generation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_receiver_authority_result(operation, member, epoch, sandbox, retained, observed, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires receiver_owner_matches(member, epoch, sandbox, observed) ==> live.requires(()) && receiver_live_probe_exact(live),
+    ensures worker_receiver_authority_result(operation, member, epoch, sandbox, retained, observed, live, result),
+))]
 pub fn worker_receiver_authorizes(
     operation: MajorOpKind,
     member: &str,
@@ -736,13 +738,15 @@ pub fn worker_receiver_authorizes(
     sandbox: &str,
     retained: Option<RetainedReceiver<'_>>,
     observed: WorkerReceiverAuthority<'_>,
+    live: impl FnOnce() -> bool,
 ) -> bool {
-    if !valid_sandbox_owner_token(observed.token)
+    if epoch == 0
+        || !valid_sandbox_owner_token(observed.token)
         || observed.handle.is_empty()
         || observed.token.epoch != epoch
         || observed.token.member != member
         || observed.token.sandbox != sandbox
-        || !observed.live
+        || !live()
     {
         return false;
     }

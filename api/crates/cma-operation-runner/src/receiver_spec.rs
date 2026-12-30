@@ -200,20 +200,37 @@ pub open spec fn renewed_receiver_deadline_result<D>(previous_live: bool, renewe
     }
 }
 
-pub open spec fn worker_receiver_authority_result(operation: MajorOpKind, member: &str,
-    epoch: u64, sandbox: &str, retained: Option<RetainedReceiver<'_>>,
-    observed: WorkerReceiverAuthority<'_>, result: bool) -> bool {
+#[verifier::prophetic]
+pub open spec fn receiver_live_probe_exact<L: FnOnce() -> bool>(probe: L) -> bool {
+    !(probe.ensures((), true) && probe.ensures((), false))
+}
+
+pub open spec fn receiver_owner_matches(member: &str, epoch: u64, sandbox: &str,
+    observed: WorkerReceiverAuthority<'_>) -> bool {
     let token = observed.token;
     let expected_owner = (member@, epoch, sandbox@);
     let actual_owner = (token.member@, token.epoch, token.sandbox@);
+    actual_owner == expected_owner && sandbox_owner_token_result(token, true) && observed.handle@.len() > 0
+}
+
+#[verifier::prophetic]
+pub open spec fn worker_receiver_authority_result<L: FnOnce() -> bool>(operation: MajorOpKind, member: &str,
+    epoch: u64, sandbox: &str, retained: Option<RetainedReceiver<'_>>,
+    observed: WorkerReceiverAuthority<'_>, live: L, result: bool) -> bool {
+    let token = observed.token;
     let retained_matches = match retained {
         None => false,
         Some(expected) =>
             (token.generation, observed.handle@, token.boot@, token.home@)
             == (expected.generation, expected.identity.runtime@, expected.identity.boot@, expected.identity.home@),
     };
-    result <==> actual_owner == expected_owner && sandbox_owner_token_result(token, true)
-        && observed.live && observed.handle@.len() > 0 && (operation is PauseSandbox ==> retained_matches)
+    if !receiver_owner_matches(member, epoch, sandbox, observed) {
+        !result
+    } else {
+        let live_pause_binding = operation is PauseSandbox ==> retained_matches;
+        live.ensures((), false) && !result
+            || live.ensures((), true) && (result <==> live_pause_binding)
+    }
 }
 
 pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,
