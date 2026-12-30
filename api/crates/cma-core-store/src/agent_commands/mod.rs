@@ -1,5 +1,6 @@
 //! Agent command ledger and Agent reconciliation reads.
 
+mod claim_reads;
 pub mod lane_records;
 mod ledger;
 mod reconcile_heads;

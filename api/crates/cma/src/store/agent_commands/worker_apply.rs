@@ -3,14 +3,14 @@ use layer2_core::sandbox::agent_io::{
     CommandClaim, CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
 };
 use layer2_core::{sandbox::Agent, AgentId};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 use mongodb::options::InsertOneModel;
 use mongodb::ClientSession;
 
 use super::super::agents::read_agent;
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::worker::Change;
-use super::{lane_records, records, ApplyError};
+use super::{records, ApplyError};
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -81,18 +81,14 @@ pub(super) async fn load_claim(
     now: &str,
     session: &mut ClientSession,
 ) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
-    let (lane, row) = lane_with(
-        store,
-        &claim.agent_id,
-        store.agent_commands.name(),
-        claim.command_id.as_str(),
-        session,
-    )
-    .await?
-    .ok_or_else(|| {
-        InterruptBindReject::LaneClaim.record();
-        CommandLedgerError::StaleClaim
-    })?;
+    let (lane, row) = store
+        .core()
+        .read_claim_lane_and_command_in_session(&claim.agent_id, &claim.command_id, session)
+        .await?
+        .ok_or_else(|| {
+            InterruptBindReject::LaneClaim.record();
+            CommandLedgerError::StaleClaim
+        })?;
     lane.require_claim(claim, now)
         .inspect_err(|_| InterruptBindReject::LaneClaim.record())?;
     let row = row.ok_or_else(|| {
@@ -109,65 +105,16 @@ pub(super) async fn load_claim(
     Ok((command, lane, row))
 }
 
-// Unwind in the lookup so a large queue never becomes one BSON document.
-async fn lane_rows(
-    store: &MongoSandboxStore,
-    agent: &AgentId,
-    collection: &str,
-    filter: Document,
-    session: &mut ClientSession,
-) -> Result<mongodb::SessionCursor<Document>, ApplyError> {
-    Ok(store
-        .agent_command_orders
-        .aggregate([
-            doc! { "$match": { "_id": agent.as_str() } },
-            doc! { "$lookup": {
-                "from": collection,
-                "pipeline": [{ "$match": filter }],
-                "as": "related",
-            } },
-            doc! { "$unwind": { "path": "$related", "preserveNullAndEmptyArrays": true } },
-        ])
-        .session(&mut *session)
-        .await?)
-}
-
-// Keep the lane when the related record is missing so orphan handling and
-// lane checks retain their order.
-async fn lane_with(
-    store: &MongoSandboxStore,
-    agent: &AgentId,
-    collection: &str,
-    id: &str,
-    session: &mut ClientSession,
-) -> Result<Option<(CommandLane, Option<Document>)>, ApplyError> {
-    let mut rows = lane_rows(store, agent, collection, doc! {"_id": id}, session).await?;
-    let Some(mut row) = rows.next(&mut *session).await.transpose()? else {
-        return Ok(None);
-    };
-    let lane = lane_records::read(&row, agent.as_str())?;
-    let related = match row.remove("related") {
-        Some(Bson::Document(row)) => Some(row),
-        None => None,
-        _ => return Err(CommandLedgerError::Corrupt.into()),
-    };
-    Ok(Some((lane, related)))
-}
-
 async fn claim_next(
     store: &MongoSandboxStore,
     request: &CommandClaimRequest,
     observed: Option<&(layer2_core::ids::AgentCommandId, u64)>,
     session: &mut ClientSession,
 ) -> Result<Option<AdmittedAgentCommand>, ApplyError> {
-    let Some((mut lane, agent)) = lane_with(
-        store,
-        &request.agent_id,
-        store.agents.name(),
-        request.agent_id.as_str(),
-        session,
-    )
-    .await?
+    let Some((mut lane, agent)) = store
+        .core()
+        .read_claim_lane_and_agent_in_session(&request.agent_id, session)
+        .await?
     else {
         return Ok(None);
     };
@@ -218,28 +165,10 @@ pub(super) async fn claim_interrupt(
     observed: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
-    let mut rows = lane_rows(
-        store,
-        &agent.id,
-        store.agent_commands.name(),
-        queued_commands(&agent.id),
-        session,
-    )
-    .await?;
-    let mut lane = None;
-    let mut ordered = Vec::new();
-    while let Some(row) = rows.next(&mut *session).await {
-        let mut row = row?;
-        if lane.is_none() {
-            lane = Some(lane_records::read(&row, agent.id.as_str())?);
-        }
-        match row.remove("related") {
-            Some(Bson::Document(command)) => ordered.push((records::read(&command)?, command)),
-            None => return Err(CommandLedgerError::StaleClaim.into()),
-            _ => return Err(CommandLedgerError::Corrupt.into()),
-        }
-    }
-    let mut lane = lane.ok_or(CommandLedgerError::StaleClaim)?;
+    let (mut lane, ordered) = store
+        .core()
+        .read_interrupt_claim_queue_in_session(&agent.id, session)
+        .await?;
     let (mut command, row) = select_ready(ordered, Some(agent), &layer2_core::now_rfc3339())
         .ok_or(CommandLedgerError::StaleClaim)?;
     let request = CommandClaimRequest {
@@ -259,10 +188,6 @@ pub(super) async fn claim_interrupt(
     Ok((command, lane, row))
 }
 
-fn queued_commands(id: &AgentId) -> Document {
-    doc! { "agent_id": id.as_str(), "status": { "$in": ["queued", "waiting_action"] } }
-}
-
 async fn select_next(
     store: &MongoSandboxStore,
     agent_id: &AgentId,
@@ -270,16 +195,10 @@ async fn select_next(
     now: &str,
     session: &mut ClientSession,
 ) -> Result<Option<(AdmittedAgentCommand, Document)>, ApplyError> {
-    let mut candidates = store
-        .agent_commands
-        .find(queued_commands(agent_id))
-        .session(&mut *session)
+    let ordered = store
+        .core()
+        .read_claim_candidates_in_session(agent_id, session)
         .await?;
-    let mut ordered = Vec::new();
-    while let Some(document) = candidates.next(&mut *session).await {
-        let document = document?;
-        ordered.push((records::read(&document)?, document));
-    }
     Ok(select_ready(ordered, agent, now))
 }
 
